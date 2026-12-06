@@ -1,4 +1,5 @@
 use super::*;
+use crate::sphere::CENTRE;
 
 /// The settings' defaults.
 fn defaults() -> Vec<f64> {

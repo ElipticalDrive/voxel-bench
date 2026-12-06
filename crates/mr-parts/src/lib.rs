@@ -122,6 +122,7 @@ pub mod pipeline;
 pub mod probe;
 pub mod random;
 pub mod sink;
+pub mod sphere;
 
 pub use feed::{Fed, Feeder};
 

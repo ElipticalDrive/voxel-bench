@@ -63,7 +63,7 @@ fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
 
 /// The cells of the shell world's spheres the shape's shells are, with no window cut.
 fn spheres(s: &Shape) -> HashSet<[i32; 3]> {
-    (0..s.shells).flat_map(|k| s.shell(k).whole(0)).map(|c| c.cell).collect()
+    (0..s.shells).flat_map(|k| s.shell(k).cells()).map(|c| c.0).collect()
 }
 
 #[test]

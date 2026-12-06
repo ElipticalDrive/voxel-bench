@@ -7,6 +7,8 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
+use crate::sphere::{edits, Cell, Sphere};
+
 use crate::edges::{
     lights::Lights,
     materials::{self, Material},
@@ -16,72 +18,24 @@ use crate::edges::{
 #[cfg(test)]
 mod tests;
 
-/// An integer hash.
-pub(super) fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
-
-/// The centre of the sphere, on each axis.
-pub(super) const CENTRE: i32 = 8;
-
 /// The shell's shape, from the settings' values.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Shape {
-    pub(super) radius: i32,
-    pub(super) thickness: i32,
-}
+type Shape = Sphere;
 
 impl Shape {
+    /// The whole shell (no cell of it is chosen by the seed).
+    fn whole(&self, _: u32) -> Vec<Change> {
+        changes_of(self.cells())
+    }
+
     fn of(values: &[f64]) -> Shape {
         let radius = (values[0] as i32).max(2);
-        Shape { radius, thickness: (values[1] as i32).clamp(1, radius) }
-    }
-
-    /// The cube it fills: its least coordinate on each axis, and its edge.
-    pub(super) fn cube(&self) -> (i32, i32) {
-        (CENTRE - self.radius, 2 * self.radius + 1)
-    }
-
-    /// Whether cell `c` is in the shell: its squared distance from the centre above the inner
-    /// radius' square and at most the outer one's.
-    pub(super) fn holds(&self, c: [i32; 3]) -> bool {
-        let d: i32 = c.iter().map(|a| (a - CENTRE).pow(2)).sum();
-        (self.radius - self.thickness).pow(2) < d && d <= self.radius.pow(2)
-    }
-
-    /// The whole shell (no cell of it is chosen by the seed): grass below the centre, blue above.
-    pub(super) fn whole(&self, _: u32) -> Vec<Change> {
-        let (lo, s) = self.cube();
-        let mut out = vec![];
-        for x in lo..lo + s {
-            for y in lo..lo + s {
-                for z in (lo..lo + s).filter(|&z| self.holds([x, y, z])) {
-                    out.push(Change { cell: [x, y, z], material: if y < CENTRE { 1 } else { 5 } });
-                }
-            }
-        }
-        out
+        Sphere { radius, thickness: (values[1] as i32).clamp(1, radius) }
     }
 }
 
-/// Value `f`'s edits (`f` >= 1): `n` cells (at most `s`) in a run along x (odd values) or z,
-/// wrapping within the cube of edge `s` from `lo` on each axis, so no cell appears twice.
-pub(super) fn edits(lo: i32, s: i32, n: u32, seed: u32, f: u32) -> Vec<Change> {
-    let s = s as u32;
-    let k = |x: u32| hash(seed.wrapping_mul(0x9e37_79b9).wrapping_add(x));
-    let (y, a, b) = (k(f.wrapping_mul(4)) % s, k(f.wrapping_mul(4).wrapping_add(1)) % s, k(f.wrapping_mul(4).wrapping_add(2)) % s);
-    (0..n.min(s))
-        .map(|i| {
-            let along = (b + i) % s;
-            let (x, z) = if f % 2 == 1 { (along, a) } else { (a, along) };
-            let cell = [x as i32 + lo, y as i32 + lo, z as i32 + lo];
-            Change { cell, material: (k(f.wrapping_mul(65536).wrapping_add(i + 3)) % 6) as u16 }
-        })
-        .collect()
+/// Changes from `(cell, material)` pairs.
+fn changes_of(cells: Vec<Cell>) -> Vec<Change> {
+    cells.into_iter().map(|(cell, material)| Change { cell, material }).collect()
 }
 
 /// The colours of materials 1 to 5 (grass, darker grass, stone, red, blue), then grey for every
@@ -107,7 +61,7 @@ fn changes(values: &[f64]) -> crate::Feed {
     let mut f = 0u32;
     Box::new(move || {
         let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole(seed) } else { edits(lo, s, edited, seed, f) };
+        let changes = if f == 0 { shape.whole(seed) } else { changes_of(edits(lo, s, edited, seed, f)) };
         f += 1;
         changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
     })

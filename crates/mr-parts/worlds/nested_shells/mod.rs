@@ -11,7 +11,8 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
-use super::shell::{self, edits, hash, CENTRE};
+use crate::random::hash;
+use crate::sphere::{edits, Sphere, CENTRE};
 use crate::edges::{
     lights::Lights,
     materials::{self, Material},
@@ -55,8 +56,8 @@ impl Shape {
     }
 
     /// Shell `k` (0 the innermost) as the shell world's sphere.
-    fn shell(&self, k: i32) -> shell::Shape {
-        shell::Shape { radius: self.spacing * (k + 1), thickness: self.thickness }
+    fn shell(&self, k: i32) -> Sphere {
+        Sphere { radius: self.spacing * (k + 1), thickness: self.thickness }
     }
 
     /// The cube it fills: its least coordinate on each axis, and its edge.
@@ -155,7 +156,9 @@ fn changes(values: &[f64]) -> crate::Feed {
     let mut f = 0u32;
     Box::new(move || {
         let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole(seed) } else { edits(lo, s, edited, seed, f) };
+        let changes = if f == 0 { shape.whole(seed) } else {
+            edits(lo, s, edited, seed, f).into_iter().map(|(cell, material)| Change { cell, material }).collect()
+        };
         f += 1;
         changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
     })
