@@ -80,6 +80,14 @@ Escape leaves. A command that cannot be made now is dim and says why: nothing to
 nothing selected, nothing copied, no graph shown, or a step only a script takes (`wait`,
 `window`, `shot`).
 
+**The tour.** The command `tour` (in the palette; the empty graph's hint names it) opens an
+empty graph (unless the one shown is empty) and a window at the bottom left that builds a first
+graph step by step, up to a picture in the view: each step says what to do and where, in the
+library's own words for what it names, and goes on once the graph or its program is as the step
+says, however it was done. `do it for me` makes the step's script lines, `back` shows the step
+before (it stays until the graph changes), `leave` closes it. The tour is a file of steps
+(`crates/mr-editor/tours/`), its format in `tour.rs`.
+
 **The toolbar,** left to right:
 
 - 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
@@ -480,7 +488,8 @@ an entry of a picker the line along the picker lists the picker's gestures; over
 status, the log or the cost, or a component of the library, the line along the pane lists the
 lists' gestures made there. The gap beside a dock lists its gestures as it rests. An
 empty graph says in the canvas's middle how to begin: the background's
-menu (add a node, add an input node), a component dragged from the library, 📂 Open. The
+menu (add a node, add an input node), a component dragged from the library, 📂 Open, the
+palette's `tour`. The
 Knobs, Inputs and Log panes with nothing to list say what they would list and how it gets there.
 
 **Everywhere**
@@ -752,6 +761,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `window` | `W H` | ask for that window size |
 | `shot` | `PATH` | save the window as a PNG |
 | `quit` |  | close the editor, unsaved edits dropped |
+| `tour` | `[do/back/leave]` | a guided first graph, step by step; do: the step done for you; back; leave |
 
 ## What it does not do
 

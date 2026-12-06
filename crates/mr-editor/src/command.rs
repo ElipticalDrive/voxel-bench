@@ -204,6 +204,8 @@ pub enum Command {
     PickerList(bool),
     /// The hint line along the canvas and the view shown or not.
     Hints(bool),
+    /// A tour: started, its step done for the user, gone back, left.
+    Tour(crate::tour::Touring),
 }
 
 /// Commands waiting for the editor.
@@ -585,6 +587,7 @@ impl Command {
             ["fullscreen", w] => Command::Fullscreen(on_off(w)?),
             ["exact", w] => Command::Exact(on_off(w)?),
             ["overlays", w] => Command::Overlays(on_off(w)?),
+            ["tour", w @ ..] => Command::Tour(crate::tour::Touring::parse(w)?),
             _ => return Err(format!("no such command: `{line}`")),
         })
     }

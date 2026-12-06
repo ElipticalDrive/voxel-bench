@@ -27,6 +27,7 @@ mod cost;
 mod explain;
 mod inputs;
 mod hint;
+mod tour;
 
 use crate::{
     command::{Command, Which},
@@ -159,6 +160,7 @@ impl Ui {
             egui::CentralPanel::no_frame().show(ui, |ui| self.alone(editor, ui));
         }
         self.windows(editor, &ctx, flying);
+        tour::draw(editor, &ctx);
         let alone = editor.alone();
         if editor.docks.place(Pane::GRAPH) != Place::Window || alone == Some(Pane::GRAPH) {
             let drawn = match alone {

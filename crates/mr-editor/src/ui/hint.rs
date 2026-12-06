@@ -95,6 +95,7 @@ pub fn begin(ui: &Ui, rect: Rect) {
         format!("{}: {}: {}, {}", keys::MENU.names(), keys::MENU.doc, menu::ADD_NODE, menu::ADD_INPUT),
         format!("{} in the library: {}", keys::ADD.names(), keys::ADD.doc),
         "📂 Open in the toolbar: a graph file".to_string(),
+        format!("{}, tour: {}", keys::PALETTE.names(), crate::script::COMMANDS.iter().find(|c| c.0 == "tour").map_or("", |c| c.2)),
     ];
     let painter = ui.painter_at(rect);
     let g = painter.layout(lines.join("\n"), FontId::proportional(14.0), Color32::from_gray(170), rect.width() * 0.8);

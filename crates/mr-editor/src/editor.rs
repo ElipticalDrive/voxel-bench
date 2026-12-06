@@ -186,6 +186,8 @@ pub struct Editor {
     /// What was read of the graph files the picker lists ([`Editor::read_heads`]), kept across
     /// openings; the picker opened the files were last looked at for, those looked at.
     pub heads: choose::Heads,
+    /// The tour played, if one is.
+    pub tour: Option<crate::tour::Playing>,
     heads_of: u64,
     looked: BTreeSet<PathBuf>,
     /// Each graph file's modification time and size when its head was last read: kept across
@@ -242,6 +244,7 @@ impl Default for Editor {
             cost_measures: None,
             files: Files::new(leaving.clone()),
             heads: Default::default(),
+            tour: None,
             heads_of: 0,
             looked: Default::default(),
             stamps: Default::default(),
@@ -404,6 +407,7 @@ impl Editor {
             self.note(&name, line);
         }
         self.look();
+        self.follow_tour();
         refused
     }
 
@@ -809,6 +813,7 @@ impl Editor {
             Command::TextScale(s) => self.scales.text = Scales::one(s)?,
             Command::Preferences(on) => self.preferences = on,
             Command::Heard => self.notice = None,
+            Command::Tour(t) => self.touring(t)?,
             Command::Pick { items, add } => {
                 let open = self.get(&Which::Shown)?;
                 if let Some(no) = items.iter().find(|i| !i.is_in(open.doc.graph())) {

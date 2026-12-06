@@ -176,6 +176,7 @@
 //! window 1200 700
 //! shot target/editor/some.png
 //! quit
+//! tour
 //! ```
 //!
 //! `open` shows the graph if it is open already, `open-beside` opens it another time,
@@ -368,6 +369,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("window", "W H", "ask for that window size"),
     ("shot", "PATH", "save the window as a PNG"),
     ("quit", "", "close the editor, unsaved edits dropped"),
+    ("tour", "[do/back/leave]", "a guided first graph, step by step; do: the step done for you; back; leave"),
 ];
 
 #[derive(Clone, Debug, PartialEq)]

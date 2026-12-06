@@ -1,0 +1,94 @@
+# A guided first graph: a camera and a world, one voxel storage, a walk, primary rays and
+# shading (graphs/spine.graph), ending with a picture in the view. The words in braces are the library's own.
+
+say Add an input node of the type View: right-click the canvas's background, choose "add an input
+say node" and pick its type, View.
+do ask input 0 0
+do choose View
+done input View
+
+say Add a node of pinhole_camera: drag it from the library onto the canvas. {doc pinhole_camera}
+do add-at pinhole_camera 220 0
+done node pinhole_camera
+
+say Drag from the port of the view input to the camera's port "view". A wire dragged lights where
+say it fits; the camera's port "view" carries {type pinhole_camera.view}.
+do connect view cam.view
+done wire View pinhole_camera.view
+
+say Add an input of the type Arc<Vec<Change>>, the world's changes, as you added the view.
+do ask input 0 200
+do choose Arc<Vec<Change>>
+done input Arc<Vec<Change>>
+
+say Drag a wire from that input's port and drop it on empty canvas: the picker lists the
+say components with a port it fits. Pick dense_grid. {doc dense_grid}
+do ask node 220 200 from change
+do choose dense_grid
+done wire Arc<Vec<Change>> dense_grid.changes
+
+say Likewise from the storage's port "volume", pick dda. {doc dda}
+do ask node 440 200 from grid.volume
+do choose dda
+done wire dense_grid.volume dda.volume
+
+say Likewise from the camera's port "camera", pick primary. {doc primary}
+do ask node 660 0 from cam.camera
+do choose primary
+done wire pinhole_camera.camera primary.camera
+
+say Drag from the walk's port "query" to the primary rays' port "query": both carry
+say {type primary.query}, so the wire fits.
+do connect dda.query prim.query
+done wire dda.query primary.query
+
+say The primary rays need the view's size too: drag from the view input to their port "view".
+do connect view prim.view
+done wire View primary.view
+
+say From the primary rays' port "hits", drop a wire on empty canvas and pick face_shade.
+say {doc face_shade}
+do ask node 880 0 from prim.hits
+do choose face_shade
+done wire primary.hits face_shade.hits
+
+say Add an input of the type Arc<Vec<Material>>, the colours of the materials, and drag a wire
+say from it to the shading's port "materials".
+do ask input 660 300
+do choose Arc<Vec<Material>>
+do connect material shade.materials
+done wire Arc<Vec<Material>> face_shade.materials
+
+say Add an input of the type Lights, the lighting, and drag a wire from it to the shading's port
+say "lights".
+do ask input 660 400
+do choose Lights
+do connect lights shade.lights
+done wire Lights face_shade.lights
+
+say And from the view input to the shading's port "view".
+do connect view shade.view
+done wire View face_shade.view
+
+say Choose the world that feeds the inputs: on the input node of the world's changes, click
+say "world: none chosen" and pick test_world. {world test_world}
+do worlds test_world
+done world Arc<Vec<Change>>
+done world Arc<Vec<Material>>
+done world Lights
+
+say Right-click the background, choose "add an output node" and pick what it shows: the
+say shading's port "colour".
+do ask output 1100 0
+do choose shade.colour
+done output face_shade.colour
+
+say The graph is compiled and run: the picture is in the view.
+do run
+done runs
+done picture
+
+say Turn a knob and watch the picture: on the primary rays' node, set tmax ({knob primary.tmax})
+say to 20 and press Enter. The program follows at once.
+do knob prim tmax 20
+done knob primary.tmax

@@ -35,6 +35,7 @@ pub mod values;
 pub mod cost;
 pub mod explain;
 pub mod palette;
+pub mod tour;
 
 use command::Command;
 use editor::Editor;
