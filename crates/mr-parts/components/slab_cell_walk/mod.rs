@@ -125,7 +125,7 @@ $end
         for (var b = 0; b < 3; b++) {
             let near = cell[b];
             let past = across[b];
-            let inside = clamp(i32(floor(exit_point[b])), min(near, past), max(near, past));
+            let inside = floor_within(exit_point[b], min(near, past), max(near, past));
             cell[b] = select(inside, past, b == a);
         }
         if (any(cell < lo) || any(cell >= hi)) { return miss; }

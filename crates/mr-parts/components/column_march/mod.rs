@@ -235,7 +235,7 @@ fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> $type.hits {
 $holds hits.orientation
     var n = vec3<f32>(0.0);
 $end
-    var y = clamp(i32(floor(r.origin.y)), col.bottom, col.top);
+    var y = floor_within(r.origin.y, col.bottom, col.top);
     if (axis >= 0) {
 $holds hits.orientation
         n[axis] = select(1.0, -1.0, r.dir[axis] > 0.0);
@@ -243,7 +243,7 @@ $end
         if (axis == 1) {
             y = select(col.bottom, col.top, r.dir.y < 0.0);
         } else {
-            y = clamp(i32(floor(r.origin.y + t0 * r.dir.y)), col.bottom, col.top);
+            y = floor_within(r.origin.y + t0 * r.dir.y, col.bottom, col.top);
         }
     }
     var h: $type.hits;

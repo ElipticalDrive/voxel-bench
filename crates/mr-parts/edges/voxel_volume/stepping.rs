@@ -230,7 +230,7 @@ fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> Volume
         let first = select(min(at, hi[a] - 1), max(at, lo[a]), step[a] > 0);
         cell[a] = first;
         if (axis == a || axis < 0 || d[a] == 0.0) { continue; }
-        cell[a] = clamp(i32(floor(o[a] + d[a] * t)), lo[a], hi[a] - 1);
+        cell[a] = floor_within(o[a] + d[a] * t, lo[a], hi[a] - 1);
         if ((cell[a] - first) * step[a] < 0) { cell[a] = first; }
         loop {
             if (cell[a] == first) { break; }

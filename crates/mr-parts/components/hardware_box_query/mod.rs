@@ -59,7 +59,7 @@ fn $self.enter(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32, cell: ptr<function
         }
         var v = o[a];
         if (d[a] != 0.0) { v = o[a] + e.x * d[a]; }
-        near[a] = clamp(i32(floor(v)), base[a], top[a]);
+        near[a] = floor_within(v, base[a], top[a]);
     }
     var best = vec2<f32>(-1.0, 0.0);
     var bc = near;

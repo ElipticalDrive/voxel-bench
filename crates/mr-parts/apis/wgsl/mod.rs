@@ -117,7 +117,9 @@ const PRELUDE: &str = concat!(
     "struct Ray { origin: vec3<f32>, dir: vec3<f32> }\nstruct Vec3 { x: f32, y: f32, z: f32 }\nalias Rgb = Vec3;\n",
     "const FAR: f32 = ",
     crate::far!(),
-    ";\n"
+    ";\n",
+    "// floor(v) as an integer kept within lo ..= hi (a cell coordinate within a range).\n",
+    "fn floor_within(v: f32, lo: i32, hi: i32) -> i32 { return clamp(i32(floor(v)), lo, hi); }\n"
 );
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
