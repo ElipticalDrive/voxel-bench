@@ -536,7 +536,8 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
         assert_eq!(p.frame().unwrap(), first);
         assert_eq!((p.ran().len(), p.outputs_read()), (0, 0));
         let stored = p.frame_stored().unwrap();
-        assert_eq!(stored.iter().map(|o| (&o.0, &o.1)).collect::<Vec<_>>(), vec![(&first[0].name, &first[0].words)]);
+        let words: Vec<_> = stored.iter().map(|o| (&o.0, &o.1)).collect();
+        assert_eq!(words, vec![(&first[0].name, &first[0].words)]);
         assert_eq!(p.outputs_read(), 0);
     }
     let off = Options { skip_unchanged: false, ..Options::default() };
