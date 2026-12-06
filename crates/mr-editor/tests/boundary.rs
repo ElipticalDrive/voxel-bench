@@ -488,6 +488,43 @@ fn alike(s: &Status) -> Status {
     Status { builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ran, units, ..s.clone() }
 }
 
+/// A storage a knob remakes is filled again from the world through the session, as at the first
+/// frame: for each knob the spine's storage declares, each value other than its default, the
+/// image after the knob is set live equals the image of the graph made with the value, and
+/// setting it back gives the image before; so too while the world is held, and in a process.
+#[test]
+fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
+    let g = graph("spine.graph");
+    let store = mr_testing::storage(&g).clone();
+    let knobs = mr_parts::library().component(&store.component).expect("the storage's component").knobs;
+    let mut cases = vec![];
+    for k in &knobs {
+        for value in mr_testing::other_values(k) {
+            let mut fresh = g.clone();
+            fresh.nodes.iter_mut().find(|n| n.id == store.id).unwrap().knobs.push((k.name.into(), value));
+            cases.push((k.name, k.default, value, settled(&mut editor(&fresh.to_string()), SIZE)));
+        }
+    }
+    assert!(!cases.is_empty(), "{} declares no knob", store.component);
+    let mut e = editor(&g.to_string());
+    let before = settled(&mut e, SIZE);
+    let tried = |e: &mut Editor, how: &str| {
+        for (knob, default, value, expected) in &cases {
+            make(e, &[&format!("knob {} {knob} {value}", store.id)]);
+            assert!(settled(e, SIZE) == *expected, "{how}: knob `{knob}` at {value}");
+            make(e, &[&format!("knob {} {knob} {default}", store.id)]);
+            assert!(settled(e, SIZE) == before, "{how}: knob `{knob}` back at {default}");
+        }
+    };
+    tried(&mut e, "by thread");
+    e.push(row(&lines(&e, mr_testing::world(&g)), "paused").set(Some(1.0)));
+    assert!(e.frame().is_empty() && e.held);
+    tried(&mut e, "the world held");
+    make(&mut e, &["isolate process"]);
+    assert_eq!(settled(&mut e, SIZE), before);
+    tried(&mut e, "in a process, the world held");
+}
+
 #[test]
 fn options_and_isolation_compile_anew() {
     let mut e = editor(&graph_text("spine.graph"));

@@ -42,11 +42,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
         }
         storages += 1;
         for k in &make().knobs {
-            let values: Vec<f64> = match k.modes {
-                [] => vec![if k.default == 0.0 { 1.0 } else { k.default * 2.0 }],
-                modes => modes.iter().map(|m| m.value).filter(|&v| v != k.default).collect(),
-            };
-            for value in values {
+            for value in mr_testing::other_values(k) {
                 let what = format!("{c}, knob `{}` at {value}", k.name);
                 let mut fresh = g.clone();
                 fresh.nodes.iter_mut().find(|n| n.id == store).unwrap().knobs.push((k.name.into(), value));

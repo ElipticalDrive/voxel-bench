@@ -181,6 +181,15 @@ pub fn unfed(g: &Graph) -> &mr_core::graph::NodeSpec {
         .expect("a camera feeding the rays")
 }
 
+/// The values other than its default a test sets knob `k` to: each mode other than its default;
+/// a magnitude: twice its default, or 1.
+pub fn other_values(k: &mr_core::KnobDecl) -> Vec<f64> {
+    match k.modes {
+        [] => vec![if k.default == 0.0 { 1.0 } else { k.default * 2.0 }],
+        modes => modes.iter().map(|m| m.value).filter(|&v| v != k.default).collect(),
+    }
+}
+
 /// The storage of a spine-shaped graph: the feeder of the walk.
 pub fn storage(g: &Graph) -> &mr_core::graph::NodeSpec {
     feeders(g, &walk(g).id).into_iter().next().expect("a storage feeding the walk")
