@@ -10,6 +10,20 @@ use std::sync::Arc;
 
 use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, math::rounding_steps, measure_of};
 
+/// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
+/// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
+macro_rules! corner_wgsl {
+    () => {
+        concat!(
+            "fn $self.corner(k: u32, c: u32) -> vec3<f32> {\n",
+            "    let w = 10u * k + 3u * c;\n",
+            "    return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use corner_wgsl;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Triangle {
     /// Its corners a, b, c.

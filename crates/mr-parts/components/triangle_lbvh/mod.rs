@@ -45,29 +45,23 @@ impl<O: Set> RayQuery<O> for Mesh {
 /// The same in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
 /// tree's nodes, eight words each (`lo`, `hi`, `first`, `count`, as [`tree::Tree::node_words`]);
 /// 2 the triangles' indices in the leaves' order.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.tris: array<u32>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.nodes: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.order: array<u32>;
 
-fn $self.corner(k: u32, c: u32) -> vec3<f32> {
-    let w = 10u * k + 3u * c;
-    return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));
-}
-
+",
+    crate::edges::triangles::corner_wgsl!(),
+    "
 // Where the ray meets triangle k within [0, tmax] (triangle_meet).
 fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
     return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
 }
 
-// Whether the ray passes through node n's box within [0, limit] (box_tree::box_enter).
-fn $self.enters(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {
-    let w = 8u * n;
-    let lo = vec3<f32>(bitcast<f32>($self.nodes[w]), bitcast<f32>($self.nodes[w + 1u]), bitcast<f32>($self.nodes[w + 2u]));
-    let hi = vec3<f32>(bitcast<f32>($self.nodes[w + 3u]), bitcast<f32>($self.nodes[w + 4u]), bitcast<f32>($self.nodes[w + 5u]));
-    return ray_query_box_enter(lo, hi, o, d, limit) >= 0.0;
-}
-
+",
+    crate::box_tree::enters_wgsl!(),
+    "
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let o = ray.origin;
     let d = ray.dir;
@@ -115,7 +109,8 @@ $holds query.orientation
 $end
     return h;
 }
-";
+"
+);
 
 /// Its query, for scalar code built together and its node's own `call` alike: the triangles
 /// it was given last and the tree over them.

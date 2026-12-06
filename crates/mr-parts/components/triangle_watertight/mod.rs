@@ -116,14 +116,13 @@ impl<O: Set> RayQuery<O> for Mesh {
 }
 
 /// The same in WGSL. Binding 0: the triangles, ten words each (their stored form).
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.tris: array<u32>;
 
-fn $self.corner(k: u32, c: u32) -> vec3<f32> {
-    let w = 10u * k + 3u * c;
-    return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));
-}
-
+",
+    crate::edges::triangles::corner_wgsl!(),
+    "
 fn $self.cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
@@ -217,7 +216,8 @@ $end
     return h;
 }
 
-";
+"
+);
 
 /// Its query, for scalar code built together and its node's own `call` alike: the triangles
 /// it was given last.

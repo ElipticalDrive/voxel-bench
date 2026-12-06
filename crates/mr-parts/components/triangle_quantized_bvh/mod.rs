@@ -46,17 +46,16 @@ impl<O: Set> RayQuery<O> for Mesh {
 /// tree's nodes, five words each (the children's quantised boxes, `first`, `count`, as
 /// [`tree::Tree::node_words`]); 2 the triangles' indices in the leaves' order; 3 the root's box
 /// (six `f32`).
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.tris: array<u32>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.nodes: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.order: array<u32>;
 @group(0) @binding($bind.3) var<storage, read_write> $self.root: array<f32>;
 
-fn $self.corner(k: u32, c: u32) -> vec3<f32> {
-    let w = 10u * k + 3u * c;
-    return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));
-}
-
+",
+    crate::edges::triangles::corner_wgsl!(),
+    "
 // Where the ray meets triangle k within [0, tmax] (triangle_meet).
 fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
     return triangle_meet($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
@@ -131,7 +130,8 @@ $holds query.orientation
 $end
     return h;
 }
-";
+"
+);
 
 /// Its query, for scalar code built together and its node's own `call` alike: the triangles
 /// it was given last and the tree over them.

@@ -177,6 +177,24 @@ pub fn meet(base: [i32; 3], extent: [u32; 3], o: [f32; 3], d: [f32; 3], tmax: f3
     best.or(Some((t0, axis, near)))
 }
 
+/// The WGSL of a tree's walk over the nodes a component keeps in its storage `$self.nodes` (eight
+/// words each: `lo`, `hi` as `f32`, `first`, `count`): `fn $self.enters(n, o, d, limit) -> bool`,
+/// whether the ray passes through node `n`'s box within `[0, limit]` ([`box_enter`]).
+macro_rules! enters_wgsl {
+    () => {
+        concat!(
+            "// Whether the ray passes through node n's box within [0, limit] (box_tree::box_enter).\n",
+            "fn $self.enters(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {\n",
+            "    let w = 8u * n;\n",
+            "    let lo = vec3<f32>(bitcast<f32>($self.nodes[w]), bitcast<f32>($self.nodes[w + 1u]), bitcast<f32>($self.nodes[w + 2u]));\n",
+            "    let hi = vec3<f32>(bitcast<f32>($self.nodes[w + 3u]), bitcast<f32>($self.nodes[w + 4u]), bitcast<f32>($self.nodes[w + 5u]));\n",
+            "    return ray_query_box_enter(lo, hi, o, d, limit) >= 0.0;\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use enters_wgsl;
+
 /// Where the ray from `o` along `d` enters the box `lo` .. `hi` within `[0, limit]`, `limit`
 /// taken a little longer than given (so an item met at `limit` is not passed by): the distance
 /// (0 where it starts inside), or none. The box entry of the techniques walking trees of boxes;
