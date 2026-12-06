@@ -48,7 +48,7 @@ pub fn pane(editor: &mut Editor, ui: &mut Ui) {
         }
         Explained::Legend => {
             ui.weak("Nothing is pointed at or selected: what the canvas's marks mean. Point at something or select it to have it explained.");
-            for m in MARKS {
+            for m in MARKS.iter() {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 18.0), Sense::hover());
                     canvas::sample(ui, r, m);

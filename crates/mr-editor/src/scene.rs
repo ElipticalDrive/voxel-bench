@@ -8,7 +8,7 @@ use mr_parts::flown::Pose;
 use crate::{
     boundary::{self, Around, Checked, Outside},
     describe::{self, Described, Place, PortAbout},
-    doc::{EdgeId, Item, Layout, Timing},
+    doc::{EdgeId, Item, Layout, Timing, fusion_word},
     layout::{self, Boxed, Laid, Side, Wire},
     routing::{Ends, Router, Way},
 };
@@ -467,7 +467,7 @@ impl Scene {
             let (Some(from), Some(to)) = (self.port(&e.from, true), self.port(&e.to, false)) else { continue };
             let item = Item::Edge(EdgeId::of(e));
             let name = EdgeId::of(e).to_string();
-            let mut marks: Vec<String> = e.fuse.map(|f| if f { "fuse" } else { "apart" }.to_string()).into_iter().collect();
+            let mut marks: Vec<String> = e.fuse.map(|f| fusion_word(f).to_string()).into_iter().collect();
             if !e.gates.is_empty() {
                 marks.push(format!("{GATES} {}", e.gates.len()));
             }

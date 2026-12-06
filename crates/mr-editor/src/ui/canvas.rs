@@ -10,7 +10,7 @@ use crate::{
     choose::Choice,
     command::{Ask, Asked, Camera, Command, Of, Which},
     describe,
-    doc::{EdgeId, Edit, Item, Timing},
+    doc::{EdgeId, Edit, Item, OUTCOME, Timing},
     editor::Editor,
     explain::Pointed,
     gesture::{self, Drag, Held, Loose, Target},
@@ -175,10 +175,10 @@ fn distance(path: &[Pos2], p: Pos2) -> f32 {
 /// How an edge came out, in a word; none where its style says it.
 fn outcome(how: &EdgeHow) -> Option<&'static str> {
     match how {
-        EdgeHow::Fused => Some("fused"),
-        EdgeHow::Stored(_) => Some("stored"),
-        EdgeHow::CompiledIn => Some("compiled in"),
-        EdgeHow::Called => Some("called"),
+        EdgeHow::Fused => Some(OUTCOME.fused),
+        EdgeHow::Stored(_) => Some(OUTCOME.stored),
+        EdgeHow::CompiledIn => Some(OUTCOME.compiled_in),
+        EdgeHow::Called => Some(OUTCOME.called),
         EdgeHow::Iterated | EdgeHow::Late | EdgeHow::Asynchronous { .. } => None,
     }
 }
@@ -187,8 +187,8 @@ fn outcome(how: &EdgeHow) -> Option<&'static str> {
 fn badges(line: &Line) -> Vec<String> {
     let timing = match line.timing {
         Timing::InFrame => None,
-        Timing::Late => Some("late"),
-        Timing::Async => Some("async"),
+        Timing::Late => Some(Timing::Late.word()),
+        Timing::Async => Some(Timing::Async.word()),
         Timing::Iterated => Some(scene::ITERATED),
     };
     // Once per way it was made, each outcome once.

@@ -143,6 +143,28 @@ impl Layout {
     }
 }
 
+/// The word of an edge's fusion mark: `fuse` (true) or `apart`.
+pub fn fusion_word(fuse: bool) -> &'static str {
+    FUSIONS.iter().find(|f| f.0 == Some(fuse)).expect("a fusion mark has its row").1
+}
+
+/// The words of how an edge came out compiled, shown as badges: the one home of the words.
+pub struct Outcome {
+    pub fused: &'static str,
+    pub stored: &'static str,
+    pub compiled_in: &'static str,
+    pub called: &'static str,
+}
+
+impl Outcome {
+    /// Every word, in the order of the fields.
+    pub fn all(&self) -> [&'static str; 4] {
+        [self.fused, self.stored, self.compiled_in, self.called]
+    }
+}
+
+pub const OUTCOME: Outcome = Outcome { fused: "fused", stored: "stored", compiled_in: "compiled in", called: "called" };
+
 /// Whether an edge is fused (`Some(true)`), kept apart, or as the rules decide (`None`): each with
 /// its word in a script and what it is.
 pub const FUSIONS: [(Option<bool>, &str, &str); 3] = [
@@ -167,6 +189,11 @@ impl Timing {
         (Timing::Async, "async", "handed on when it is ready, no frame waiting for it"),
         (Timing::Iterated, "iterated", "fed back to the node it comes from, round after round"),
     ];
+
+    /// Its word in a script.
+    pub fn word(self) -> &'static str {
+        Timing::ALL.iter().find(|t| t.0 == self).expect("a timing has its row").1
+    }
 
     /// Of an edge.
     pub fn of(e: &EdgeSpec) -> Timing {

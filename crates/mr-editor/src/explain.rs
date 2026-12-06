@@ -1,12 +1,14 @@
 //! The canvas's language in words: the marks it draws, in one table, and what is selected said
 //! in sentences built from the declarations and the compiled program's state. No UI but
 //! the marks' colours.
+use std::sync::LazyLock;
+
 use egui::Color32;
 use mr_core::{Graph, Need, graph::End};
 
 use crate::{
     boundary::{self, Line},
-    doc::{EdgeId, Item, Timing},
+    doc::{EdgeId, Item, OUTCOME, Timing, fusion_word},
     editor::{Editor, Open},
     ui::{
         GREEN, ORANGE, RED,
@@ -153,8 +155,13 @@ const HEADER_CHIP: Look = Look { width: 1.0, fill: Color32::from_black_alpha(110
 const BESIDE: Look = Look { width: 1.0, fill: Color32::from_black_alpha(230), ..Look::NONE };
 const BADGE: Look = Look { line: Color32::from_gray(84), width: 1.0, fill: Color32::from_gray(26), ..Look::NONE };
 
+/// A text made once from the tables' words, kept for the program's life.
+fn said(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
 /// Every mark the canvas draws, in the order the legend lists them (that of [`Key`]).
-pub static MARKS: &[Mark] = &[
+pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Needed, mark: "a red hollow ring on an input port", means: "it needs a connection and has none", sample: Sample::Ring, look: RING },
     Mark { key: Key::Optional, mark: "a grey hollow ring", means: "it may go without one", sample: Sample::Ring, look: Look { line: Color32::from_gray(130), words: DIM, ..RING } },
     Mark { key: Key::OneOf, mark: "an orange hollow ring", means: "one of its group (`one_of`) is needed, none bound", sample: Sample::Ring, look: Look { line: ORANGE, words: ORANGE, ..RING } },
@@ -165,12 +172,12 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::KnobChanged, mark: "a bright knob", means: "it differs from its default", sample: Sample::Knob, look: Look { words: BRIGHT, ..Look::NONE } },
     Mark { key: Key::Typed, mark: "a wire in its type's colour", means: "the edge carries that type; grey where the type is not known", sample: Sample::Untyped, look: Look { line: Color32::from_gray(150), ..WIRE } },
     Mark { key: Key::InFrame, mark: "a solid wire", means: concat!("in the frame (also `iterated`, which has a `", glyph!(iterated), "` badge)"), sample: Sample::Wire(Timing::InFrame), look: WIRE },
-    Mark { key: Key::Late, mark: "a dashed wire", means: "`late`", sample: Sample::Wire(Timing::Late), look: WIRE },
-    Mark { key: Key::Async, mark: "a dotted wire", means: "`async`", sample: Sample::Wire(Timing::Async), look: WIRE },
+    Mark { key: Key::Late, mark: "a dashed wire", means: said(format!("`{}`", Timing::Late.word())), sample: Sample::Wire(Timing::Late), look: WIRE },
+    Mark { key: Key::Async, mark: "a dotted wire", means: said(format!("`{}`", Timing::Async.word())), sample: Sample::Wire(Timing::Async), look: WIRE },
     Mark { key: Key::Wrong, mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong, look: Look { line: RED, words: RED, ..WIRE } },
     Mark { key: Key::Selected, mark: "a thick white-haloed wire", means: "selected", sample: Sample::Selected, look: Look { line: WHITE, width: 3.0, ..Look::NONE } },
-    Mark { key: Key::Outcome, mark: "`fused`, `stored`, `compiled in`, `called`", means: "how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way)", sample: Sample::Badge("fused · stored · compiled in · called"), look: BADGE },
-    Mark { key: Key::Fusion, mark: "`fuse`, `apart`", means: "the user's own fusion mark", sample: Sample::Badge("fuse · apart"), look: BADGE },
+    Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: "how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way)", sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
+    Mark { key: Key::Fusion, mark: said(format!("`{}`, `{}`", fusion_word(true), fusion_word(false))), means: "the user's own fusion mark", sample: Sample::Badge(said(format!("{} · {}", fusion_word(true), fusion_word(false)))), look: BADGE },
     Mark { key: Key::Gates, mark: concat!("`", glyph!(gates), " N`"), means: "N gates on the edge", sample: Sample::Badge(concat!(glyph!(gates), " 2")), look: BADGE },
     Mark { key: Key::Observed, mark: concat!("`", glyph!(observed), " NAME`"), means: "the edge is observed under NAME", sample: Sample::Badge(concat!(glyph!(observed), " NAME")), look: BADGE },
     Mark { key: Key::Target, mark: "a white ring around an input port while a wire is dragged", means: NOT_STATED, sample: Sample::Target, look: Look { line: WHITE, width: 1.8, ..Look::NONE } },
@@ -193,7 +200,7 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::DropRefused, mark: "red words beside a dragged wire's end", means: "why it cannot be let go on that port", sample: Sample::Beside("why not"), look: Look { line: RED, words: RED, ..BESIDE } },
     Mark { key: Key::RowRefused, mark: "a knob's or a field's value in red, red text under its row, on black under what is typed", means: "its value is refused, the text says why; on black, why what is typed is not a value", sample: Sample::Words("refused"), look: Look { words: RED, fill: Color32::BLACK, ..Look::NONE } },
     Mark { key: Key::Nowhere, mark: "red text under the canvas's top edge", means: "a reason that names nothing drawn", sample: Sample::Words("reason"), look: Look { words: RED, ..Look::NONE } },
-];
+]);
 
 /// The table of marks as docs/editor.md holds it: every row of [`MARKS`], in order.
 pub fn table() -> String {

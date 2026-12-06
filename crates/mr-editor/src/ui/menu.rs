@@ -7,7 +7,7 @@ use crate::{
     choose::Choice,
     command::{Ask, Asked, Command, Of, Which},
     describe::Described,
-    doc::{EdgeId, Edit, Item, Timing},
+    doc::{EdgeId, Edit, Item, Timing, fusion_word},
     editor::Editor,
     gesture,
 };
@@ -110,7 +110,7 @@ impl Menu {
                 }
             });
         };
-        let timing = [("in frame", Timing::InFrame), ("late", Timing::Late), ("async", Timing::Async), ("iterated", Timing::Iterated)];
+        let timing = [("in frame", Timing::InFrame), (Timing::Late.word(), Timing::Late), (Timing::Async.word(), Timing::Async), (Timing::Iterated.word(), Timing::Iterated)];
         let timing = timing.map(|(n, t)| {
             // An edge has one mark: a timing takes the place of `fuse` or `apart`, and back.
             let set = Edit::SetTiming { edge: id.clone(), timing: t };
@@ -121,7 +121,7 @@ impl Menu {
             (n, Timing::of(e) == t, edit)
         });
         one_of(ui, "timing", &timing);
-        let fusion = [("as the rules decide", None), ("fuse", Some(true)), ("apart", Some(false))].map(|(n, f)| {
+        let fusion = [("as the rules decide", None), (fusion_word(true), Some(true)), (fusion_word(false), Some(false))].map(|(n, f)| {
             let set = Edit::SetFusion { edge: id.clone(), fuse: f };
             let edit = match f.is_some() && Timing::of(e) != Timing::InFrame {
                 true => Edit::Several(vec![Edit::SetTiming { edge: id.clone(), timing: Timing::InFrame }, set]),
