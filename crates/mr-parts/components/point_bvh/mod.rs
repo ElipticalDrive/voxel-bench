@@ -6,7 +6,7 @@
 //! included); the nearest `t` wins, of equal ones the point whose cell is least by (z, y, x).
 //! Pruning is safe: a covered point's closest approach lies in its box, so its `t` is at least
 //! the box's entry. Scalar only: the tree is the node's state, made by code on the host.
-
+mod known;
 use crate::box_tree as tree;
 
 use std::sync::Arc;
@@ -133,7 +133,7 @@ pub fn component() -> Component {
         ],
         code: vec![("scalar", ray_query::holdings_code!("hits, build", "hits"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(points::known::answers),
+        known: mr_core::known_maker(known::answers),
         ..Component::new(
             "The nearest point whose cube the closest approach of the pixel's ray lies in, through a bounding volume hierarchy.",
             mr_core::node_maker(|k| {

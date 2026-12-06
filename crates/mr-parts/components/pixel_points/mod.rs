@@ -10,6 +10,7 @@
 //! cube's silhouette, so a pixel through a cube's corner or edge may be missed or covered by
 //! the point of a cell that is not the one entered; `t` is the closest approach, up to a cell
 //! nearer than the entry; the face is that of the ray's main axis, not the plane entered.
+mod known;
 
 use std::sync::Arc;
 
@@ -82,7 +83,7 @@ pub fn component() -> Component {
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
-        known: mr_core::known_maker(points::known::answers),
+        known: mr_core::known_maker(known::answers),
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Reference: the nearest point whose cube the closest approach of the pixel's camera ray lies in.",
