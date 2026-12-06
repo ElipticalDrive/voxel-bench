@@ -208,6 +208,8 @@ pub struct Kept {
     pub want: Option<f64>,
     /// The graph files listed, not shown as a tree.
     pub list: bool,
+    /// How the listed graph files are ordered.
+    pub sort: crate::choose::Sort,
     /// The hint line hidden.
     pub hints_off: bool,
 }
@@ -223,6 +225,7 @@ impl Kept {
             cap: editor.cap,
             want: editor.want,
             list: editor.picker_list,
+            sort: editor.picker_sort,
             hints_off: !editor.hints,
         }
     }
@@ -239,6 +242,9 @@ impl Kept {
         }
         if self.list {
             out += "picker list\n";
+        }
+        if !self.sort.is_default() {
+            out += &format!("picker-sort {} {}\n", self.sort.by.word(), if self.sort.down { "down" } else { "up" });
         }
         if self.hints_off {
             out += "hints off\n";
@@ -267,6 +273,10 @@ impl Kept {
                 ["cap", v] => k.cap = rate(v)?,
                 ["want", v] => k.want = rate(v)?,
                 ["picker", "list"] => k.list = true,
+                ["picker-sort", by, dir @ ("up" | "down")] => {
+                    let by = crate::choose::By::ALL.into_iter().find(|b| b.word() == *by).ok_or(format!("`{by}` is no order"))?;
+                    k.sort = crate::choose::Sort { by, down: *dir == "down" };
+                }
                 ["hints", "off"] => k.hints_off = true,
                 _ => return Err(format!("`{line}` says nothing of a session")),
             }
@@ -365,6 +375,7 @@ impl Store {
         let kept = self.read(editor, SESSION, Kept::parse).unwrap_or_default();
         editor.speed = kept.speed.unwrap_or(editor.speed);
         (editor.cap, editor.want, editor.picker_list) = (kept.cap, kept.want, kept.list);
+        editor.picker_sort = kept.sort;
         editor.hints = !kept.hints_off;
         let mut graphs = kept.graphs;
         if paths.is_empty() {

@@ -926,4 +926,10 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     frame(&mut app, vec![]);
     let texts = frame(&mut app, vec![]);
     assert!(app.editor.picker_list && has(&texts, "graphs/") && !has(&texts, "query_hits  ("), "{texts:?}");
+    // Listed, the header over it orders it, and its choice is kept as the command makes it.
+    assert!(has(&texts, "order by") && has(&texts, "name ▲") && !has(&texts, "▼"), "{texts:?}");
+    app.editor.push(Command::parse("picker-sort nodes down").unwrap());
+    frame(&mut app, vec![]);
+    let texts = frame(&mut app, vec![]);
+    assert!(has(&texts, "nodes ▼") && !has(&texts, "name ▲"), "{texts:?}");
 }

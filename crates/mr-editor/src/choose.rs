@@ -88,6 +88,74 @@ pub struct Entry {
     pub kinds: Vec<String>,
     /// A world's picture.
     pub picture: Option<crate::describe::Picture>,
+    /// A graph file's number of nodes, and when it last changed: what the list is sorted by.
+    pub nodes: Option<usize>,
+    pub changed: Option<std::time::SystemTime>,
+}
+
+/// What the list of graph files can be ordered by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum By {
+    #[default]
+    Name,
+    Changed,
+    Nodes,
+}
+
+impl By {
+    pub const ALL: [By; 3] = [By::Name, By::Changed, By::Nodes];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            By::Name => "name",
+            By::Changed => "changed",
+            By::Nodes => "nodes",
+        }
+    }
+}
+
+/// How the list of graph files is ordered: by what, ascending or descending.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sort {
+    pub by: By,
+    pub down: bool,
+}
+
+impl Sort {
+    /// The order after a click on the header of `by`: that one first ascending, again descending.
+    pub fn clicked(self, by: By) -> Sort {
+        Sort { by, down: self.by == by && !self.down }
+    }
+
+    pub fn is_default(self) -> bool {
+        self == Sort::default()
+    }
+}
+
+/// `groups` with each group's entries ordered by `sort`; entries without the fact (a file not
+/// read) last whichever way it goes, ties by name.
+pub fn sorted(groups: &[Group], sort: Sort) -> Vec<Group> {
+    groups
+        .iter()
+        .map(|g| {
+            let mut entries = g.entries.clone();
+            entries.sort_by(|a, b| {
+                let name = a.text.cmp(&b.text);
+                let by = match sort.by {
+                    By::Name => return if sort.down { name.reverse() } else { name },
+                    By::Changed => (a.changed.is_some(), b.changed.is_some(), a.changed.cmp(&b.changed)),
+                    By::Nodes => (a.nodes.is_some(), b.nodes.is_some(), a.nodes.cmp(&b.nodes)),
+                };
+                match (by.0, by.1) {
+                    (false, false) => name,
+                    (true, false) => std::cmp::Ordering::Less,
+                    (false, true) => std::cmp::Ordering::Greater,
+                    _ => (if sort.down { by.2.reverse() } else { by.2 }).then(name),
+                }
+            });
+            Group { entries, ..g.clone() }
+        })
+        .collect()
 }
 
 /// What hovering a graph file shows: its whole description, its facts by facet, its graph drawn
@@ -190,6 +258,8 @@ pub type Heads = HashMap<PathBuf, Result<Head, String>>;
 /// What a graph file says of itself: its leading comment and its graph, laid out small.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
+    /// When the file last changed, if the system says.
+    pub changed: Option<std::time::SystemTime>,
     pub description: String,
     pub graph: Graph,
     pub sketch: Sketch,
@@ -228,7 +298,8 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 /// What the graph file at `path` says of itself, or why it does not read; reads the file.
 pub fn head(path: &Path) -> Result<Head, String> {
     let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Content::parse(&t));
-    read.map(|c| Head { description: c.description(), sketch: Sketch::of(&c.graph), graph: c.graph })
+    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    read.map(|c| Head { changed, description: c.description(), sketch: Sketch::of(&c.graph), graph: c.graph })
 }
 
 /// What a graph is made of, as the library knows its parts: the node types of its nodes, their
@@ -266,6 +337,10 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
         Some(Ok(head)) => kinds(library, &head.graph),
         _ => vec![],
     };
+    let (nodes, changed) = match heads.get(path) {
+        Some(Ok(head)) => (Some(head.graph.nodes.len()), head.changed),
+        _ => (None, None),
+    };
     let (doc, no, sketch, facts, description) = match heads.get(path) {
         Some(Ok(head)) => {
             let said = facts(library, &head.graph);
@@ -283,7 +358,7 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
         None => (String::new(), None, None, vec![], String::new()),
     };
     let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, kinds, ..Entry::default() }
+    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, kinds, nodes, changed, ..Entry::default() }
 }
 
 /// The ranks graph files are classed by, the most telling first: how the image comes about

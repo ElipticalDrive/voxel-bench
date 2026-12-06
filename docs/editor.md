@@ -100,7 +100,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   of, and Enter opens the first left. Beside each file its graph is drawn small, without text:
   its boxes and wires laid out as the canvas lays them, inputs and outputs tinted by their type
   (laid out once, when the file is read; what was read is kept across openings of the picker,
-  and a file is read again only when its modification time or size changed). Hovering a file shows its card beside the picker (to
+  and a file is read again only when its modification time or size changed). Listed (not as a tree), a header over the list, `order by name | changed | nodes`, orders it: a click orders by that, ascending; again, descending (`picker-sort`; kept with the session as the choice of tree or list is; files not read go last; the tree keeps its own order). Hovering a file shows its card beside the picker (to
   its right, else its left; the list stays as it is): the file's whole leading comment, what it
   is made of by facet, and its graph drawn larger, each box with its name where it fits. Once
   the arrows move, the card is of the file they are at, until the pointer moves again. Above the list, chips: every value of what the files
@@ -690,6 +690,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `scale` | `N` | the interface scale (0.5 to 3) |
 | `text-scale` | `N` | the text scale beside it (0.5 to 3) |
 | `picker` | `tree/list` | graph files shown as a tree of their kinds, or listed |
+| `picker-sort` | `name/changed/nodes up/down` | the listed graph files ordered by name, last change or number of nodes |
 | `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |

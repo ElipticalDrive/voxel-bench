@@ -1348,7 +1348,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
-    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, hints_off: true };
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true };
     assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
     // The directory is where the variable says.
     let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
@@ -2373,4 +2373,62 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     app.editor.settle();
     typed(&mut app, "45");
     assert_eq!(text(&app), by_pane);
+}
+
+/// The listed graph files are ordered by name, last change or number of nodes, up or down, as the
+/// script says it; what is not read goes last either way (an entry of no fact).
+#[test]
+fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("picker-sorted");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // Three files of different sizes, named against their order of change and of size.
+    let mut by_nodes: Vec<(usize, String)> = shipped().iter().filter_map(|p| Some((Content::parse(&fs::read_to_string(p).ok()?).ok()?.graph.nodes.len(), fs::read_to_string(p).ok()?))).collect();
+    by_nodes.sort();
+    by_nodes.dedup_by_key(|b| b.0);
+    assert!(by_nodes.len() >= 3);
+    let picked = [&by_nodes[by_nodes.len() - 1], &by_nodes[0], &by_nodes[by_nodes.len() / 2]];
+    let names = ["b.graph", "c.graph", "a.graph"];
+    let epoch = std::time::SystemTime::UNIX_EPOCH;
+    let mut paths = vec![];
+    for (i, (n, name)) in picked.iter().zip(names).enumerate() {
+        let path = dir.join(name);
+        fs::write(&path, &n.1).unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(epoch + std::time::Duration::from_secs(1000 * [2, 3, 1][i])).unwrap();
+        paths.push(path);
+    }
+    let mut e = Editor::default();
+    e.recent = paths.clone();
+    e.push(Command::Ask(Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() }));
+    assert!(e.settle().is_empty());
+    let Some((_, Ask { asked: Asked::Pick(choice), .. })) = e.asked.clone() else { panic!("no picker") };
+    let groups = e.groups("", &choice);
+    let sort = |e: &mut Editor, line: &str| {
+        e.push(Command::parse(line).unwrap());
+        assert!(e.settle().is_empty());
+        let recent = choose::sorted(&groups, e.picker_sort).into_iter().find(|g| g.name == "recent").unwrap();
+        recent.entries.iter().map(|x| std::path::Path::new(&x.text).file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(sort(&mut e, "picker-sort name up"), ["a.graph", "b.graph", "c.graph"]);
+    assert_eq!(sort(&mut e, "picker-sort name down"), ["c.graph", "b.graph", "a.graph"]);
+    // By change: a (1000 s), b (2000 s), c (3000 s).
+    assert_eq!(sort(&mut e, "picker-sort changed up"), ["a.graph", "b.graph", "c.graph"]);
+    assert_eq!(sort(&mut e, "picker-sort changed down"), ["c.graph", "b.graph", "a.graph"]);
+    // By nodes: c has the fewest, b the most.
+    assert_eq!(sort(&mut e, "picker-sort nodes up"), ["c.graph", "a.graph", "b.graph"]);
+    assert_eq!(sort(&mut e, "picker-sort nodes down"), ["b.graph", "a.graph", "c.graph"]);
+    // An entry without the fact (a file not read) is last whichever way, ties by name.
+    let entry = |text: &str, nodes| choose::Entry { text: text.into(), nodes, ..Default::default() };
+    let one = [choose::Group { entries: vec![entry("n", None), entry("b", Some(2)), entry("a", Some(2)), entry("c", Some(1))], ..Default::default() }];
+    for (down, want) in [(false, ["c", "a", "b", "n"]), (true, ["a", "b", "c", "n"])] {
+        let got = choose::sorted(&one, choose::Sort { by: choose::By::Nodes, down });
+        assert_eq!(got[0].entries.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), want);
+    }
+    assert!(Command::parse("picker-sort size up").is_err() && Command::parse("picker-sort nodes sideways").is_err());
+    // A click on a header: the order, then its reverse; another header starts ascending.
+    use choose::{By, Sort};
+    let start = Sort::default();
+    assert_eq!(start.clicked(By::Nodes), Sort { by: By::Nodes, down: false });
+    assert_eq!(start.clicked(By::Nodes).clicked(By::Nodes), Sort { by: By::Nodes, down: true });
+    assert_eq!(start.clicked(By::Name), Sort { by: By::Name, down: true });
 }

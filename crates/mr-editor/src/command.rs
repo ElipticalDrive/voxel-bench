@@ -202,6 +202,8 @@ pub enum Command {
     Stay,
     /// The graph files listed (true) or as a tree of their kinds (false).
     PickerList(bool),
+    /// The listed graph files ordered by name, change or number of nodes, up or down.
+    PickerSort(crate::choose::Sort),
     /// The hint line along the canvas and the view shown or not.
     Hints(bool),
     /// A tour: started, its step done for the user, gone back, left.
@@ -575,6 +577,10 @@ impl Command {
             ["swap"] => Command::Swap,
             ["scale", v] => Command::Scale(given(v)? as f32),
             ["picker", w @ ("tree" | "list")] => Command::PickerList(*w == "list"),
+            ["picker-sort", by, dir @ ("up" | "down")] => {
+                let by = crate::choose::By::ALL.into_iter().find(|b| b.word() == *by).ok_or(format!("`{by}` is no order: name, changed or nodes"))?;
+                Command::PickerSort(crate::choose::Sort { by, down: *dir == "down" })
+            }
             ["hints", w @ ("on" | "off")] => Command::Hints(*w == "on"),
             ["text-scale", v] => Command::TextScale(given(v)? as f32),
             ["preferences", w] => Command::Preferences(on_off(w)?),

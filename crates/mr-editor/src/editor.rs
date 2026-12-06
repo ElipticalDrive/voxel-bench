@@ -131,6 +131,8 @@ pub struct Editor {
     pub want: Option<f64>,
     /// The graph files listed, not shown as a tree of their kinds.
     pub picker_list: bool,
+    /// How the listed graph files are ordered.
+    pub picker_sort: crate::choose::Sort,
     /// What starts a worker process.
     pub launch: Launch,
     pub view: View,
@@ -211,6 +213,7 @@ impl Default for Editor {
             held: false,
             cap: None,
             picker_list: false,
+            picker_sort: Default::default(),
             want: None,
             launch: Launch::default(),
             view: View { overlays: true, ..View::default() },
@@ -809,6 +812,7 @@ impl Editor {
             Command::Swap => self.docks.swap(),
             Command::Scale(s) => self.scales.interface = Scales::one(s)?,
             Command::PickerList(list) => self.picker_list = list,
+            Command::PickerSort(sort) => self.picker_sort = sort,
             Command::Hints(on) => self.hints = on,
             Command::TextScale(s) => self.scales.text = Scales::one(s)?,
             Command::Preferences(on) => self.preferences = on,

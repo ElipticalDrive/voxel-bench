@@ -49,6 +49,9 @@ pub struct Picker {
     toggled: Vec<String>,
     /// Whether the graph files are listed, as the editor keeps it; and a click on `tree | list`.
     list: bool,
+    /// How the list is ordered, as the editor keeps it; and a click on a header over it.
+    sort: choose::Sort,
+    ordered: Option<choose::Sort>,
     flip: Option<bool>,
 }
 
@@ -113,6 +116,7 @@ impl Picker {
             *self = Picker { of: count, filter, ..Picker::default() };
         }
         self.list = editor.picker_list;
+        self.sort = editor.picker_sort;
         let version = editor.shown().map_or(0, |o| o.doc.version());
         let now = (self.filter.clone(), version, editor.heads.len(), self.chosen.clone());
         if self.listed.as_ref() != Some(&now) {
@@ -148,6 +152,9 @@ impl Picker {
         }
         if let Some(list) = self.flip.take() {
             editor.push(Command::PickerList(list));
+        }
+        if let Some(sort) = self.ordered.take() {
+            editor.push(Command::PickerSort(sort));
         }
         if let Some(key) = picked {
             editor.push(Command::Choose(key));
@@ -189,6 +196,20 @@ impl Picker {
                 }
             });
         }
+        if kinds && self.list {
+            // The header over the list: a click orders by it, again reverses.
+            ui.horizontal(|ui| {
+                ui.weak("order by");
+                for by in choose::By::ALL {
+                    let now = self.sort.by == by;
+                    let arrow = if !now { "" } else if self.sort.down { " ▼" } else { " ▲" };
+                    if ui.selectable_label(now, format!("{}{arrow}", by.word())).clicked() {
+                        self.ordered = Some(self.sort.clicked(by));
+                    }
+                }
+            });
+        }
+        let groups = if kinds && self.list { choose::sorted(&groups, self.sort) } else { groups };
         let mut rows = vec![];
         if tree {
             let narrowed = !self.filter.trim().is_empty() || !self.chosen.is_empty();
