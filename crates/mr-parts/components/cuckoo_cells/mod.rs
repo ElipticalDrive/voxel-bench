@@ -196,7 +196,6 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mr_testing::same_bits::Made;
 
     fn made(cells: &[([i32; 3], u16)]) -> Cells {
         let mut t = Cells::default();
@@ -213,16 +212,7 @@ mod tests {
 
     #[test]
     fn it_says_empty_only_where_it_is() {
-        let mut m = Made::new(9);
-        for _ in 0..200 {
-            let cells = m.cells([-4; 3], [5; 3], 1, 6, 3);
-            let given = voxel_volume::Given { bounds: ([-4; 3], [5; 3]), cells: cells.clone() };
-            let t = made(&cells);
-            let c: Vec<[i32; 3]> = (0..2).map(|_| [0, 1, 2].map(|_| m.below(11) as i32 - 5)).collect();
-            let lo = [0, 1, 2].map(|a| c[0][a].min(c[1][a]));
-            let hi = [0, 1, 2].map(|a| c[0][a].max(c[1][a]));
-            assert!(!(t.empty(lo, hi) && !voxel_volume::empty_adapted(&given, lo, hi)));
-        }
+        voxel_volume::agree::says_empty_only_where_it_is(made);
     }
 
     #[test]
@@ -235,28 +225,11 @@ mod tests {
 
     #[test]
     fn it_holds_one_cell_and_the_far_ends() {
-        let t = made(&[([-1, 0, 0], 3), ([0, 0, 0], 4)]);
-        assert_eq!((t.material([-1, 0, 0]), t.material([0, 0, 0]), t.material([1, 0, 0])), (3, 4, 0));
-        let t = made(&[([0; 3], 1)]);
-        assert_eq!((t.material([0; 3]), t.material([1, 0, 0])), (1, 0));
-        let (lo, hi) = (-(1 << 20), (1 << 20) - 1);
-        let ends = [[lo; 3], [hi; 3], [lo, hi, 0]];
-        let t = made(&ends.iter().enumerate().map(|(i, &c)| (c, i as u16 + 1)).collect::<Vec<_>>());
-        for (i, &c) in ends.iter().enumerate() {
-            assert_eq!(t.material(c), i as u16 + 1);
-        }
-        assert_eq!(t.bounds(), ([lo; 3], [hi + 1; 3]));
+        voxel_volume::agree::holds_one_cell_and_the_far_ends(20, made);
     }
 
     #[test]
     fn it_finds_five_thousand_cells() {
-        let mut m = Made::new(1);
-        let cells = m.cells([0; 3], [20; 3], 5000, 8000, 5);
-        assert!(cells.len() > 4000);
-        let t = made(&cells);
-        for &(c, mat) in &cells {
-            assert_eq!(t.material(c), mat);
-        }
-        assert_eq!(t.material([20, 0, 0]), 0);
+        voxel_volume::agree::finds_five_thousand_cells(made);
     }
 }

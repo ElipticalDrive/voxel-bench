@@ -1,5 +1,6 @@
 //! The tests every storage made from cells shares: it answers the material of every cell as the
-//! reference [`Given`] does, its bounds hold every cell, it holds the ends of its region.
+//! reference [`Given`] does, its bounds hold every cell, it holds the ends of its region, it
+//! finds many cells, holds the far ends of a span, says empty only where it is.
 use super::{Given, VoxelVolume};
 use mr_testing::same_bits::{Made, same_bits};
 
@@ -56,4 +57,46 @@ pub fn holds_the_ends_of_its_region<V: VoxelVolume>(
         assert!(!t.empty(c, c.map(|v| v + 1)), "end {i} said empty");
     }
     assert!(t.empty([lo + 1; 3], [hi; 3]), "the inside between the ends said not empty");
+}
+
+/// Five thousand cells in a box of 20 a side, all found as given, a cell beside them not.
+pub fn finds_five_thousand_cells<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
+    let cells = Made::new(1).cells([0; 3], [20; 3], 5000, 8000, 5);
+    assert!(cells.len() > 4000);
+    let t = made(&cells);
+    for &(c, mat) in &cells {
+        assert_eq!(t.material(c), mat);
+    }
+    assert_eq!(t.material([20, 0, 0]), 0);
+}
+
+/// One cell, two beside the origin, and cells at the far ends of a span of `±2^bits` (the
+/// widest the storage takes), found as given, the bounds the span.
+pub fn holds_one_cell_and_the_far_ends<V: VoxelVolume>(bits: u32, made: impl Fn(&[([i32; 3], u16)]) -> V) {
+    let t = made(&[([-1, 0, 0], 3), ([0, 0, 0], 4)]);
+    assert_eq!((t.material([-1, 0, 0]), t.material([0, 0, 0]), t.material([1, 0, 0])), (3, 4, 0));
+    let t = made(&[([0; 3], 1)]);
+    assert_eq!((t.material([0; 3]), t.material([1, 0, 0])), (1, 0));
+    let (lo, hi) = (-(1 << bits), (1 << bits) - 1);
+    let ends = [[lo; 3], [hi; 3], [lo, hi, 0]];
+    let t = made(&ends.iter().enumerate().map(|(i, &c)| (c, i as u16 + 1)).collect::<Vec<_>>());
+    for (i, &c) in ends.iter().enumerate() {
+        assert_eq!(t.material(c), i as u16 + 1);
+    }
+    assert_eq!(t.bounds(), ([lo; 3], [hi + 1; 3]));
+}
+
+/// Random small boxes in cells of a box of 5 a side: where the storage says a box empty, the
+/// reference's adapter (every cell asked) agrees.
+pub fn says_empty_only_where_it_is<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
+    let mut m = Made::new(9);
+    for _ in 0..200 {
+        let cells = m.cells([-4; 3], [5; 3], 1, 6, 3);
+        let given = Given { bounds: ([-4; 3], [5; 3]), cells: cells.clone() };
+        let t = made(&cells);
+        let c: Vec<[i32; 3]> = (0..2).map(|_| [0, 1, 2].map(|_| m.below(11) as i32 - 5)).collect();
+        let lo = [0, 1, 2].map(|a| c[0][a].min(c[1][a]));
+        let hi = [0, 1, 2].map(|a| c[0][a].max(c[1][a]));
+        assert!(!(t.empty(lo, hi) && !super::empty_adapted(&given, lo, hi)));
+    }
 }
