@@ -19,8 +19,8 @@ use crate::{
         materials::{self, Material},
         world_changes::{self, Change},
     },
+    edits::edits,
     random::hash,
-    sphere::edits,
 };
 
 #[cfg(test)]
@@ -154,7 +154,7 @@ fn changes(values: &[f64]) -> crate::Feed {
         let changes: Vec<Change> = if f == 0 {
             shape.whole(seed)
         } else {
-            edits(lo, s, edited, seed, f).into_iter().map(|(cell, material)| Change { cell, material }).collect()
+            edits(lo, s, edited, seed, f)
         };
         f += 1;
         changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()

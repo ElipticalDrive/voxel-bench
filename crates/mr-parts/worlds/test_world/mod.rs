@@ -5,20 +5,12 @@
 //! it ideally looks, the same every value: the colours of its materials and its lights and sky.
 use std::any::TypeId;
 
+use crate::random::hash;
 use crate::edges::{
     lights::Lights,
     materials::{self, Material},
     world_changes::{self, Change},
 };
-
-/// An integer hash.
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
 
 /// Value `f`'s edits (`f` >= 1): `n` cells (at most `s`) in a run along x (odd values) or z,
 /// wrapping within the floor, so no cell appears twice; heights 0 (the floor) to `s` - 2.

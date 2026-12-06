@@ -7,6 +7,8 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
+use crate::edits::edits;
+use crate::random::hash;
 use crate::edges::{
     lights::Lights,
     materials::{self, Material},
@@ -15,15 +17,6 @@ use crate::edges::{
 
 #[cfg(test)]
 mod tests;
-
-/// An integer hash.
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
 
 /// The dust's shape, from the settings' values.
 #[derive(Clone, Copy, Debug)]
@@ -64,22 +57,6 @@ impl Shape {
         }
         out
     }
-}
-
-/// Value `f`'s edits (`f` >= 1): `n` cells (at most `s`) in a run along x (odd values) or z,
-/// wrapping within the cube of edge `s` from `lo` on each axis, so no cell appears twice.
-fn edits(lo: i32, s: i32, n: u32, seed: u32, f: u32) -> Vec<Change> {
-    let s = s as u32;
-    let k = |x: u32| hash(seed.wrapping_mul(0x9e37_79b9).wrapping_add(x));
-    let (y, a, b) = (k(f.wrapping_mul(4)) % s, k(f.wrapping_mul(4).wrapping_add(1)) % s, k(f.wrapping_mul(4).wrapping_add(2)) % s);
-    (0..n.min(s))
-        .map(|i| {
-            let along = (b + i) % s;
-            let (x, z) = if f % 2 == 1 { (along, a) } else { (a, along) };
-            let cell = [x as i32 + lo, y as i32 + lo, z as i32 + lo];
-            Change { cell, material: (k(f.wrapping_mul(65536).wrapping_add(i + 3)) % 6) as u16 }
-        })
-        .collect()
 }
 
 /// The colours of materials 1 to 5 (grass, darker grass, stone, red, blue), then grey for every

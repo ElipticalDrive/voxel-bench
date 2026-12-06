@@ -7,7 +7,8 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
-use crate::sphere::{edits, Cell, Sphere};
+use crate::edits::{edits, Cell};
+use crate::sphere::Sphere;
 
 use crate::edges::{
     lights::Lights,

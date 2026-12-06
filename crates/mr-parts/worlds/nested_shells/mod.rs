@@ -11,8 +11,9 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
+use crate::edits::edits;
 use crate::random::hash;
-use crate::sphere::{edits, Sphere, CENTRE};
+use crate::sphere::{Sphere, CENTRE};
 use crate::edges::{
     lights::Lights,
     materials::{self, Material},
@@ -157,7 +158,7 @@ fn changes(values: &[f64]) -> crate::Feed {
     Box::new(move || {
         let (lo, s) = shape.cube();
         let changes = if f == 0 { shape.whole(seed) } else {
-            edits(lo, s, edited, seed, f).into_iter().map(|(cell, material)| Change { cell, material }).collect()
+            edits(lo, s, edited, seed, f)
         };
         f += 1;
         changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()

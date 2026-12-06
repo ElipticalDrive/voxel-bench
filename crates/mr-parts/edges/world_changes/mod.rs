@@ -11,6 +11,12 @@ pub struct Change {
     pub material: u16,
 }
 
+impl From<([i32; 3], u16)> for Change {
+    fn from((cell, material): ([i32; 3], u16)) -> Change {
+        Change { cell, material }
+    }
+}
+
 /// What a world-changes edge carries: this frame's items, each cell at most once.
 pub type Value = Arc<Vec<Change>>;
 
