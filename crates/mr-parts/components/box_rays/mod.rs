@@ -9,7 +9,6 @@
 //! It agrees with the faces of the same world only where the boxes leave no gap or overlap
 //! between them (no entry through a side another solid cell hides is nearer than the exposed
 //! one: true of every cut of the solid cells) and the ray is not within rounding of an edge.
-mod known;
 
 use std::sync::Arc;
 
@@ -79,7 +78,7 @@ pub fn component() -> Component {
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
-        known: mr_core::known_maker(known::answers),
+        known: mr_core::known_maker(blocks::known::answers),
         ..Component::new(
             "Reference: the nearest box entered along each pixel's camera ray, by the slab method.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),

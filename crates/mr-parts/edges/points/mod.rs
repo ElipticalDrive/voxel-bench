@@ -3,6 +3,8 @@
 //! give). What a set shows is the cells its points stand in; two sets of the same cells show the
 //! same, in any order. A producer gives at least every solid cell through which the world can
 //! be seen; a cell holds at most one point.
+pub mod known;
+
 use std::sync::Arc;
 
 use mr_core::{ApiType, Field, Number, Port, Stored};

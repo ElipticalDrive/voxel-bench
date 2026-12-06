@@ -6,7 +6,7 @@
 //! wins, of equally near ones the first by the faces' shared order ([`faces::tie_key`]). A ray
 //! starting inside a block does not meet it. Nothing hit: `Hit::MISS`. Scalar only, as the
 //! reference: the tree is the node's state, made by code on the host.
-mod known;
+
 use crate::box_tree as tree;
 
 use std::sync::Arc;
@@ -120,7 +120,7 @@ pub fn component() -> Component {
         ],
         code: vec![("scalar", ray_query::holdings_code!("hits, build", "hits"))],
         meta: &[("is", "technique")],
-        known: mr_core::known_maker(known::answers),
+        known: mr_core::known_maker(blocks::known::answers),
         ..Component::new(
             "The nearest block entered through each pixel, through a bounding volume hierarchy.",
             mr_core::node_maker(|k| {

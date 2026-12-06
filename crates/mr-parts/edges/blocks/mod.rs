@@ -3,6 +3,8 @@
 //! set shows is the cells its blocks cover; two sets covering the same cells show the same,
 //! however they cut them into blocks. A producer gives at least every solid cell through which
 //! the world can be seen; a cell is covered at most once.
+pub mod known;
+
 use std::sync::Arc;
 
 use mr_core::{ApiType, Field, Number, Port, Stored};
