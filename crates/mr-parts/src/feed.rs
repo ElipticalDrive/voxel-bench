@@ -121,11 +121,30 @@ impl Feeder {
         self.fed.iter_mut().for_each(|f| f.feed = None);
     }
 
+    /// Starts anew each fed input of `inputs`: its next value is its world's first, the whole
+    /// world (for an input whose readers' state started over: [`Program::restarted`]).
+    pub fn restart_inputs(&mut self, inputs: &[String]) {
+        self.fed.iter_mut().filter(|f| inputs.contains(&f.input)).for_each(|f| f.feed = None);
+    }
+
     /// Each fed input's next value, in its stored form.
     pub fn values(&mut self) -> Vec<InputValue> {
+        self.values_where(|_| true)
+    }
+
+    /// [`Feeder::restart_inputs`] `inputs`, and their next values (the whole world), in their
+    /// stored form: for a frame whose other values are given already.
+    pub fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
+        self.restart_inputs(inputs);
+        self.values_where(|input| inputs.iter().any(|i| i == input))
+    }
+
+    /// The next value of each fed input `of` takes.
+    fn values_where(&mut self, of: impl Fn(&str) -> bool) -> Vec<InputValue> {
         let worlds = &self.worlds;
         self.fed
             .iter_mut()
+            .filter(|f| of(&f.input))
             .map(|f| {
                 let feed = f.feed.get_or_insert_with(|| (f.new)(&worlds[f.world].2));
                 (f.input.clone(), f.element.clone(), feed())
@@ -133,8 +152,10 @@ impl Feeder {
             .collect()
     }
 
-    /// Sets each fed input of `program` to its next value (from the next frame).
+    /// Sets each fed input of `program` to its next value (from the next frame), those whose
+    /// readers' state started over ([`Program::restarted`]) started anew first.
     pub fn feed(&mut self, program: &mut Program) -> Result<(), String> {
+        self.restart_inputs(&program.restarted());
         for (name, element, words) in self.values() {
             program.set_input(&name, &element, words)?;
         }

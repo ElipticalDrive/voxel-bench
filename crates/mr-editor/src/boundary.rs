@@ -778,6 +778,12 @@ impl Boundary {
         Ok(Values { driven, worlds })
     }
 
+    /// The worlds' first values again (the whole world) for the fed inputs of `inputs`, whose
+    /// readers' state started over ([`mr_core::Program::restarted`]); given even while held.
+    pub fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
+        self.feeder.refed(inputs)
+    }
+
     /// How many values the worlds gave.
     pub fn fed(&self) -> u64 {
         self.fed

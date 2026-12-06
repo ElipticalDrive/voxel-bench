@@ -340,6 +340,8 @@ pub struct Program {
     gives: Option<(asynchronous::Gives, Vec<(String, usize)>)>,
     /// The knobs set since compilation ([`Program::knobs_set`]).
     knobs_set: Vec<Knob>,
+    /// The input nodes read by a node a knob remade, not yet asked ([`Program::restarted`]).
+    restarted: Vec<String>,
     /// The inputs set since compilation ([`Program::inputs_set`]).
     inputs_set: Vec<InputSet>,
     /// What its gates' relays did ([`Program::traffic`]): a program compiled from it goes on

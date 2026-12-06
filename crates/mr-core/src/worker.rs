@@ -333,7 +333,7 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
     for r in &shot.refused {
         m = m.str(r);
     }
-    m = m.u64(shot.waits as u64);
+    m = count(m.u64(shot.waits as u64), &shot.restarted, |m, r| m.str(r));
     match &shot.outputs {
         Err(f) => failed(m.u32(0), f),
         Ok(outputs) => {
@@ -356,6 +356,7 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
     }
     let refused = (0..m.u64()?).map(|_| m.str()).collect::<io::Result<_>>()?;
     let waits = m.u64()? as usize;
+    let restarted = list(m, In::str)?;
     let outputs = match m.u32()? {
         0 => Err(failure_in(m)?),
         _ => Ok((0..m.u64()?)
@@ -373,6 +374,7 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
         outputs,
         refused,
         waits,
+        restarted,
     }))
 }
 

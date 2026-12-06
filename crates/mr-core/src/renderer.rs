@@ -50,6 +50,9 @@ pub struct Shot {
     pub refused: Vec<String>,
     /// The times the frame waited for a device.
     pub waits: usize,
+    /// The input nodes whose readers a knob set here remade ([`Program::restarted`]): the
+    /// caller gives each its first value again.
+    pub restarted: Vec<String>,
 }
 
 /// Why a renderer's program was not made: the text its failure carries, and, where the
@@ -321,6 +324,7 @@ pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, f
         outputs,
         refused,
         waits: program.waits(),
+        restarted: program.restarted(),
     }
 }
 

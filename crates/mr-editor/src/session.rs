@@ -232,14 +232,21 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
     }
 }
 
-/// Sets `knobs`, then makes a frame of inputs `values`; what the frame took.
-fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, values: Values) -> Result<Given, Failure> {
+/// Sets `knobs`, then makes a frame of inputs `values`, the inputs whose readers a knob remade
+/// given their first values again by `boundary` (as at the first frame); what the frame took.
+fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary: Option<&mut Boundary>) -> Result<Given, Failure> {
     let k = Instant::now();
-    let mut knobs_refused = vec![];
+    let (mut knobs_refused, mut restarted) = (vec![], vec![]);
     for knob in knobs {
         let node = knob.0.clone();
-        let refused = renderer.shoot(vec![knob], false).wait()?.refused;
-        knobs_refused.extend(refused.into_iter().map(|why| (node.clone(), why)));
+        let shot = renderer.shoot(vec![knob], false).wait()?;
+        knobs_refused.extend(shot.refused.into_iter().map(|why| (node.clone(), why)));
+        restarted.extend(shot.restarted);
+    }
+    if let Some(b) = boundary.filter(|_| !restarted.is_empty()) {
+        let refed = b.refed(&restarted);
+        values.worlds.retain(|w| !refed.iter().any(|r| r.0 == w.0));
+        values.worlds.extend(refed);
     }
     let t = Instant::now();
     let inputs = values.driven.into_iter().chain(values.worlds).collect();
@@ -279,7 +286,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                 driven.clone_from(&values.driven);
                 asks = first || !knobs.is_empty();
                 shared.lock().pace.asked();
-                given = Some(shot(renderer, knobs, values));
+                given = Some(shot(renderer, knobs, values, boundary.as_mut().ok()));
                 if let Some(Ok(g)) = &given {
                     parts.push(("set changed knobs", g.knobs_took));
                 }

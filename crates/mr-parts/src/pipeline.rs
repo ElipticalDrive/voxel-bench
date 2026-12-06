@@ -134,6 +134,8 @@ impl Checked {
     /// then on, saying why, when the reference refuses a value. Gives the pipeline's outputs,
     /// or why its frame failed (refusing a value among the reasons).
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
+        let restarted = self.pipeline.program.restarted();
+        self.pipeline.feeder.restart_inputs(&restarted);
         let values = self.pipeline.feeder.values();
         for (name, element, words) in &values {
             let set = self.pipeline.program.set_input(name, element, words.clone());

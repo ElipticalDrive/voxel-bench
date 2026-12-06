@@ -335,6 +335,7 @@ impl Program {
             feeds: asynchronous::feeds(arrivals),
             gives: None,
             knobs_set: vec![],
+            restarted: vec![],
             inputs_set: vec![],
             traffic: Default::default(),
             open_calls: Default::default(),

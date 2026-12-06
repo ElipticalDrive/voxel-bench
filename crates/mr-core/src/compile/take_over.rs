@@ -188,6 +188,7 @@ impl Program {
         self.kept = old.kept.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
         self.knobs_set = std::mem::take(&mut old.knobs_set);
+        self.restarted = std::mem::take(&mut old.restarted);
         self.failed = old.failed.take();
         self.gives = old.gives.take();
         self.frames_run = old.frames_run;

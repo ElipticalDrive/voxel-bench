@@ -128,6 +128,14 @@ impl Program {
             .ok_or(format!("no input node `{name}`"))
     }
 
+    /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade since this
+    /// was last asked, each once: their readers' state started over, as at the first frame, so
+    /// the program around gives each its first value again (of a world's changes: the whole
+    /// world), as it did at the first frame. Asking takes them.
+    pub fn restarted(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.restarted)
+    }
+
     /// The knobs [`Program::set_knob`] set since compilation, each once with its latest value,
     /// in the order of their latest change: what a program compiled anew needs to be set as
     /// this one is.
@@ -242,10 +250,52 @@ impl Program {
             let old = self.words_knobs(m);
             self.given_knobs.insert(m, old);
         }
+        let read = self.inputs_read(&now);
         self.make_anew(self.with_knob(now, knob, value)).map_err(refused)?;
+        for i in read {
+            if !self.restarted.contains(&i) {
+                self.restarted.push(i);
+            }
+        }
         self.states[n].copies.clear();
         self.states[n].stale = false;
         Ok(())
+    }
+
+    /// The input nodes filling the state of those of `nodes` that hold state, as at the first
+    /// frame: those the functions writing the state read, directly or through nodes holding no
+    /// state (whose outputs are made anew from their inputs each frame). A node holding state
+    /// on the way keeps its outputs: nothing behind it is given again.
+    fn inputs_read(&self, nodes: &[usize]) -> Vec<String> {
+        use crate::model::{Read, Write};
+        let inputs: Vec<String> = self.inputs().into_iter().map(|i| i.0).collect();
+        let holds = |m: usize| self.plan.nodes[m].decl.functions.iter().any(|f| f.writes.contains(&Write::State) || f.reads.contains(&Read::State));
+        // The inputs a node reads, by index: of a node holding state, those its state's writers read.
+        let read = |m: usize| -> Vec<usize> {
+            let fns = self.plan.nodes[m].decl.functions.iter().filter(|f| !holds(m) || f.writes.contains(&Write::State));
+            fns.flat_map(|f| f.reads.iter().filter_map(|r| match r {
+                Read::Input { input, .. } => Some(*input),
+                Read::State => None,
+            }))
+            .collect()
+        };
+        let (mut seen, mut found, mut i) = (nodes.iter().copied().filter(|&m| holds(m)).collect::<Vec<_>>(), vec![], 0);
+        while i < seen.len() {
+            let m = seen[i];
+            for s in read(m).into_iter().filter_map(|k| self.plan.nodes[m].bound.get(k).copied().flatten()) {
+                let Some(&(w, _)) = self.plan.writer.get(&s) else { continue };
+                let id = &self.plan.nodes[w].id;
+                if inputs.contains(id) {
+                    if !found.contains(id) {
+                        found.push(id.clone());
+                    }
+                } else if !holds(w) && !seen.contains(&w) {
+                    seen.push(w);
+                }
+            }
+            i += 1;
+        }
+        found
     }
 
     /// The knobs of each of `nodes`, `knob` at `value`.
