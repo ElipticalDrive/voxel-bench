@@ -4,14 +4,7 @@
 //! between 30 and 90 degrees and a lens shift between -1 and 1. `seed` chooses them.
 use crate::edges::camera_data::{self, View};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
+use crate::random::hash;
 
 struct Node {
     seed: u32,

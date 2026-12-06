@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::world_changes::{self, Change};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
+use crate::random::hash;
 
 struct Node {
     seed: u32,
@@ -17,14 +18,6 @@ struct Node {
     frame: u32,
     /// The world as emitted so far.
     world: BTreeMap<[i32; 3], u16>,
-}
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
 }
 
 impl Node {

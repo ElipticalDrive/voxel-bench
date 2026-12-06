@@ -9,14 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::camera::{self, PINHOLE_WGSL, Pinhole};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Mode, Out, Read, Write};
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
+use crate::random::hash;
 
 pub struct Node {
     seed: u32,

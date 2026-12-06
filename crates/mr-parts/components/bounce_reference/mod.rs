@@ -27,15 +27,7 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 use crate::image::Rgb;
-
-/// The mixing of one 32-bit word the direction is drawn by.
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
+use crate::random::hash;
 
 /// The direction drawn for pixel `px` in frame `frame`: s = hash(seed ^ hash(x ^ hash(y ^
 /// hash(frame)))), then per component s = hash(s) and the component (s >> 8) / 2^23 - 1.

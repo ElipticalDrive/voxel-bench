@@ -17,14 +17,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Samplings, Write};
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
+use crate::random::hash;
 
 pub struct Node {
     seed: u32,

@@ -10,14 +10,7 @@ use crate::edges::{
     heightfield::{self, Heightfield, Sample},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
+use crate::random::hash;
 
 fn sample<T: Heightfield + ?Sized>(h: &T, i: u32, seed: u32, range: u32) -> Sample {
     let s = hash(seed);

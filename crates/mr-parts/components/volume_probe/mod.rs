@@ -13,6 +13,7 @@ mod planted;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
+use crate::random::hash;
 
 use crate::edges::{
     camera_data,
@@ -28,14 +29,6 @@ use mr_core::{
 const CHOICES: [&str; 2] = ["empty", "cursor"];
 const EMPTY: u32 = 0;
 const CURSOR: u32 = 1;
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
 
 fn sample<T: VoxelVolume + ?Sized>(v: &T, i: u32, seed: u32, range: u32) -> Sample {
     let s = hash(seed);

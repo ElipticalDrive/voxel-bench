@@ -23,6 +23,7 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 use crate::image::Rgb;
+use crate::random::hash;
 
 /// How far the hit point is moved off the face, along its orientation.
 const OFFSET: f32 = 1.0 / 1024.0;
@@ -30,14 +31,6 @@ const OFFSET: f32 = 1.0 / 1024.0;
 const TMAX: f32 = 1000.0;
 /// How far a bounce ray goes, in units of its direction.
 const BOUNCE: f32 = 8.0;
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
 
 /// The bounce direction of pixel `px` in frame `frame`, before it is turned: each component a
 /// multiple of 2^-23 in [-1, 1).

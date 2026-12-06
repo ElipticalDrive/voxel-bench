@@ -19,6 +19,7 @@ use crate::edges::{
     world_changes::{self, Change},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use crate::random::hash;
 
 #[derive(Default)]
 pub struct Node {
@@ -52,15 +53,6 @@ fn words(v: &View) -> [u32; 10] {
 /// A cell's box's eight corners.
 fn corners(c: [i32; 3]) -> [[f32; 3]; 8] {
     std::array::from_fn(|k| [0, 1, 2].map(|a| (c[a] + (k >> a & 1) as i32) as f32))
-}
-
-/// An integer hash: the grid's offsets drawn from the count of frames.
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
 }
 
 impl Node {
