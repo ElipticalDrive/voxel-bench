@@ -225,11 +225,13 @@ mod tests {
     /// widest span it accepts), a cell one past either end lies outside it.
     #[test]
     fn it_holds_the_ends_of_its_region() {
-        voxel_volume::agree::holds_the_ends_of_its_region(&component(), |cells| {
+        let made = |cells: &[([i32; 3], u16)]| {
             let mut t = Dag::default();
             t.cells.extend(cells.iter().copied());
             t.rebuild();
             t
-        });
+        };
+        let ends = voxel_volume::agree::holds_the_ends_of_its_region;
+        ends(&component(), world_changes::of_cells, made);
     }
 }

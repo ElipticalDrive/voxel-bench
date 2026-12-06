@@ -26,6 +26,12 @@ pub fn put(cells: &mut std::collections::HashMap<[i32; 3], u16>, cell: [i32; 3],
     }
 }
 
+/// Changes of material 1 at `cells` as a value of the port, for tests of regions.
+pub fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
+    let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
+    Box::new(Arc::new(changes) as Value)
+}
+
 /// What a world-changes edge carries: this frame's items, each cell at most once.
 pub type Value = Arc<Vec<Change>>;
 

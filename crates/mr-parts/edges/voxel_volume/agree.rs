@@ -1,9 +1,6 @@
 //! The tests every storage made from cells shares: it answers the material of every cell as the
 //! reference [`Given`] does, its bounds hold every cell, it holds the ends of its region.
-use std::sync::Arc;
-
 use super::{Given, VoxelVolume};
-use crate::edges::world_changes::{self, Change};
 use mr_testing::same_bits::{Made, same_bits};
 
 /// Random cells in a box, 64 random cells asked of the storage `made` from them and of the
@@ -40,15 +37,12 @@ pub fn gives_the_materials_of_the_reference<V: VoxelVolume>(made: impl Fn(&[([i3
 /// outside the region, the bounds are the span, no end is said empty, the inside between is.
 pub fn holds_the_ends_of_its_region<V: VoxelVolume>(
     component: &mr_core::Component,
+    changes: fn(&[[i32; 3]]) -> mr_core::Value,
     made: impl Fn(&[([i32; 3], u16)]) -> V,
 ) {
     let region = component.inputs[0].within[0].region;
     let (lo, hi) = (-(1 << 29), (1 << 29) - 1);
     let ends = [[lo; 3], [hi; 3], [lo, hi, lo], [hi, lo, 0]];
-    let changes = |cells: &[[i32; 3]]| -> mr_core::Value {
-        let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
-        Box::new(Arc::new(changes) as world_changes::Value)
-    };
     assert!(region.contains(&changes(&ends)));
     assert!(!region.contains(&changes(&[[hi + 1, 0, 0]])));
     assert!(!region.contains(&changes(&[[0, lo - 1, 0]])));

@@ -301,6 +301,7 @@ mod tests {
     /// widest span it accepts), a cell one past either end lies outside it.
     #[test]
     fn it_holds_the_ends_of_its_region() {
-        voxel_volume::agree::holds_the_ends_of_its_region(&component(), tree_of);
+        let ends = voxel_volume::agree::holds_the_ends_of_its_region;
+        ends(&component(), world_changes::of_cells, tree_of);
     }
 }
