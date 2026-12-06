@@ -8,6 +8,34 @@ pub fn digit(r: [i32; 3], level: u32) -> usize {
     (d(2) * 2 + d(1)) * 2 + d(0)
 }
 
+/// Every octant of the tree (`nodes`: eight words a node, 0 an empty child, else the child's
+/// node + 1; `levels` of them from the root cube at `org`) that the box `lo .. hi` meets is
+/// empty, found by going down where one is not.
+pub fn empty(nodes: &[u32], org: [i32; 3], levels: u32, lo: [i32; 3], hi: [i32; 3]) -> bool {
+    if levels == 0 {
+        return true;
+    }
+    let mut stack = vec![(org, 0usize, levels)];
+    while let Some((org, node, level)) = stack.pop() {
+        let half = 1 << (level - 1);
+        for i in 0..8 {
+            let at = [0, 1, 2].map(|a| org[a] + if i >> a & 1 == 1 { half } else { 0 });
+            if (0..3).any(|a| at[a] >= hi[a] || at[a] + half <= lo[a]) {
+                continue;
+            }
+            let e = nodes[node * 8 + i];
+            if e == 0 {
+                continue;
+            }
+            if level == 1 {
+                return false;
+            }
+            stack.push((at, e as usize - 1, level - 1));
+        }
+    }
+    true
+}
+
 /// [`digit`] in WGSL, for a component's storage: `fn $self.digit(r, level) -> u32`.
 macro_rules! digit_wgsl {
     () => {

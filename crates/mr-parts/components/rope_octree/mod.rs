@@ -208,30 +208,8 @@ impl VoxelVolume for Octree {
     fn material(&self, cell: [i32; 3]) -> u16 {
         self.find(cell, &mut At { a_org: [0; 3], a: 0 })
     }
-    /// Every octant the box meets is empty, found by going down where one is not.
     fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
-        if self.levels == 0 {
-            return true;
-        }
-        let mut stack = vec![(self.org, 0usize, self.levels)];
-        while let Some((org, node, level)) = stack.pop() {
-            let half = 1 << (level - 1);
-            for i in 0..8 {
-                let at = [0, 1, 2].map(|a| org[a] + if i >> a & 1 == 1 { half } else { 0 });
-                if (0..3).any(|a| at[a] >= hi[a] || at[a] + half <= lo[a]) {
-                    continue;
-                }
-                let e = self.nodes[node * 8 + i];
-                if e == 0 {
-                    continue;
-                }
-                if level == 1 {
-                    return false;
-                }
-                stack.push((at, e as usize - 1, level - 1));
-            }
-        }
-        true
+        voxel_volume::octants::empty(&self.nodes, self.org, self.levels, lo, hi)
     }
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
         let mut c: At = at.get();
