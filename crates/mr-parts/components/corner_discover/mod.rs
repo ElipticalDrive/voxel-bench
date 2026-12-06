@@ -109,7 +109,7 @@ fn $self.sight() {
 }
 // The face of a hit at t in `cell` along `ray`: its normal and 1, or 0 for none.
 fn $self.face_of(ray: Ray, t: f32, cell: vec3<i32>) -> vec4<i32> {
-    var d = vec3<f32>(1e30);
+    var d = vec3<f32>(FAR);
     for (var a = 0u; a < 3u; a++) {
         if (ray.dir[a] != 0.0) {
             let plane = f32(cell[a]) + select(0.0, 1.0, ray.dir[a] < 0.0);

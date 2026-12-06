@@ -207,8 +207,8 @@ $end
     let dy = ray.dir.y;
     let limit = (hi.x - lo.x) + (hi.y - lo.y) + 1;
     for (var n = 0; n < limit; n++) {
-        var nx = 1e30;
-        var nz = 1e30;
+        var nx = FAR;
+        var nz = FAR;
         if (d.x != 0.0) { nx = (f32(cell.x + select(0, 1, step.x > 0)) - o.x) / d.x; }
         if (d.y != 0.0) { nz = (f32(cell.y + select(0, 1, step.y > 0)) - o.y) / d.y; }
         let i = select(1, 0, nx <= nz);
@@ -219,8 +219,8 @@ $end
             let top = f32(c.top) + 1.0;
             let inside = oy >= b && oy < top;
             let ahead = inside || (dy != 0.0 && (oy < b) == (dy > 0.0));
-            var y0 = 1e30;
-            var y1 = 1e30;
+            var y0 = FAR;
+            var y1 = FAR;
             if (dy != 0.0) {
                 y0 = (select(top, b, dy > 0.0) - oy) / dy;
                 y1 = (select(b, top, dy > 0.0) - oy) / dy;

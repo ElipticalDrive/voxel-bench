@@ -89,8 +89,8 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, blk: Block) {
     for (var y = r.y; y < r.w; y++) {
         for (var x = r.x; x < r.z; x++) {
             let ray = $camera.ray(vec2<u32>(x, y), screen);
-            var near = -1.0e30;
-            var far = 1.0e30;
+            var near = -FAR;
+            var far = FAR;
             var axis = 3u;
             var inside = true;
             for (var a = 0u; a < 3u; a++) {

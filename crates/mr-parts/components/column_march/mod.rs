@@ -210,7 +210,6 @@ fn refusal(c: u32) -> String {
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.refused: array<u32, 1>;
 const $self.CHUNK: u32 = max(1u, u32($knob.chunk));
-const $self.FAR: f32 = 1.0e30;
 fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> $type.hits {
     let lo = vec3<f32>(f32(x), f32(col.bottom), f32(z));
     let hi = vec3<f32>(f32(x) + 1.0, f32(col.top) + 1.0, f32(z) + 1.0);
@@ -302,7 +301,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
     for (var way = 0u; way < 2u; way++) {
         let gw = select(g, -g, way == 1u);
         // Whether pixel y goes this way; where along the line the first of them starts.
-        var first = $self.FAR;
+        var first = FAR;
         for (var y = 0u; y < h; y++) {
             let r = $self.ray(c, y, screen, o0, g);
             if ((dot(r.dir.xz, g) >= 0.0) == (way == 0u)) { first = min(first, dot(r.origin.xz - o0.xz, gw)); }
@@ -329,7 +328,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
             var left = m;
             // The part of the line over the heightfield's box (a cell of margin each side).
             var a = first;
-            var b = $self.FAR;
+            var b = FAR;
             var none = any(bmax <= bmin);
             for (var k = 0; k < 2; k++) {
                 let l = f32(bmin[k]) - 1.0;
@@ -349,8 +348,8 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
                 let q = o0.xz + gw * a;
                 var cell = vec2<i32>(floor(q));
                 let step = select(vec2<i32>(-1), vec2<i32>(1), gw > vec2<f32>(0.0));
-                var next = vec2<f32>($self.FAR);
-                var delta = vec2<f32>($self.FAR);
+                var next = vec2<f32>(FAR);
+                var delta = vec2<f32>(FAR);
                 for (var k = 0; k < 2; k++) {
                     if (gw[k] != 0.0) {
                         next[k] = a + (f32(cell[k]) + select(0.0, 1.0, gw[k] > 0.0) - q[k]) / gw[k];
