@@ -175,16 +175,9 @@ impl Node {
         let query = ray_query::input::<O>(io, 2);
         let tiles: &tiles::Value = io.input(3);
         let screen = io.extent;
-        let mut values = vec![Hit::<O>::MISS; screen[0] as usize * screen[1] as usize];
-        let (mut children, mut landed) = (vec![], vec![]);
-        let count = tiles.len() as u32;
-        for (i, t) in tiles.iter().enumerate() {
-            let (i, out) = (i as u32, &mut children);
-            discover::<O, O, _, _>(self, i, count, screen, &**cam, &*query, t, out, &mut landed);
-        }
-        for (k, _, hit) in landed {
-            values[k as usize] = hit;
-        }
+        let (children, values) = ray_query::settled::<O, _, _>(screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
+            discover::<O, O, _, _>(self, i, count, screen, &**cam, &*query, t, out, landed)
+        });
         io.put::<tiles::Value>(0, Arc::new(children));
         io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
     }

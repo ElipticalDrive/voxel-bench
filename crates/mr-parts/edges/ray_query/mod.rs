@@ -425,6 +425,26 @@ pub fn nearest_wins<S: Set, T>(
     (values, near)
 }
 
+/// The hits of a descent over tiles: `step` of each item (its index, the item count, the item,
+/// a list for the children it gives, a list for the pixel and the hit of each pixel it
+/// settles) over `size` pixels; the children and the hits (the last landed on a pixel wins).
+pub fn settled<S: Set, T, C>(
+    size: usize,
+    items: impl ExactSizeIterator<Item = T>,
+    mut step: impl FnMut(u32, u32, T, &mut Vec<C>, &mut Vec<(u32, f32, Hit<S>)>),
+) -> (Vec<C>, Vec<Hit<S>>) {
+    let mut values = vec![Hit::<S>::MISS; size];
+    let (mut children, mut landed) = (vec![], vec![]);
+    let count = items.len() as u32;
+    for (i, item) in items.enumerate() {
+        step(i as u32, count, item, &mut children, &mut landed);
+    }
+    for (k, _, hit) in landed {
+        values[k as usize] = hit;
+    }
+    (children, values)
+}
+
 /// The distances at output 0 as its keys if a reader wants them (`None` for a miss).
 pub fn put_distances(io: &mut Io, near: &[f32]) {
     if io.wants_keys(0) {
