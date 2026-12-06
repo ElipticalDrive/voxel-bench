@@ -6,6 +6,8 @@
 //! bounds are widened by a margin far above their rounding (2^-18 of their size, and 2^-18),
 //! so a ray meeting an item is found to pass every plane that bounds it.
 
+use crate::box_tree::margin;
+
 /// The most items a leaf holds (more where the centres coincide).
 const LEAF: usize = 4;
 /// The deepest a node lies (the walk's stack holds a few more).
@@ -33,12 +35,6 @@ pub struct Tree {
     pub order: Vec<u32>,
     pub lo: [f32; 3],
     pub hi: [f32; 3],
-}
-
-/// The margin a bound is widened by.
-#[inline]
-fn margin(x: f32) -> f32 {
-    x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0
 }
 
 #[inline]

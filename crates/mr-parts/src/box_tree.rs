@@ -33,10 +33,15 @@ pub struct Tree {
     pub order: Vec<u32>,
 }
 
-/// The box `lo` .. `hi` widened by the margin.
+/// The margin a bound at `x` is widened by: 2^-18 of its size, and 2^-18.
+#[inline]
+pub fn margin(x: f32) -> f32 {
+    x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0
+}
+
+/// The box `lo` .. `hi` widened by the [`margin`].
 pub fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let m = |x: f32| x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0;
-    (lo.map(|x| x - m(x)), hi.map(|x| x + m(x)))
+    (lo.map(|x| x - margin(x)), hi.map(|x| x + margin(x)))
 }
 
 /// The surface area of the box `lo` .. `hi` (an empty extent counts 0).
