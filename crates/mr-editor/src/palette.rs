@@ -176,6 +176,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         }
         "WHAT" if line.split_whitespace().next() == Some("ask") => forms(o, line, crate::command::ASKS),
         "WHERE" if line.split_whitespace().next() == Some("menu") => forms(o, line, crate::command::MENUS),
+        "WHAT" if line.split_whitespace().next() == Some("drag") => forms(o, line, crate::command::DRAGS),
         _ => vec![],
     };
     out.extend((!arg.word.contains('/') && arg.words.iter().any(|w| w == "-")).then(taken_out));

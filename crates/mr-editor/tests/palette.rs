@@ -103,9 +103,8 @@ const TYPED: &[&str] = &["PATH", "N", "SHARE", "X", "Y", "ZOOM", "WORDS", "FPS",
 
 /// The arguments whose values the editor holds but the palette does not offer yet, each with why:
 /// the fields of an output's value are known only once the program has given one; an edge's knobs
-/// are its timing's, and the edge the first ports offered name is none or has no knobs; a wire
-/// held is named with a place to drag it to, which is typed.
-const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB"), ("drag", "WHAT")];
+/// are its timing's, and the edge the first ports offered name is none or has no knobs.
+const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB")];
 
 #[test]
 fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_graph() {
@@ -156,14 +155,14 @@ fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
     assert!(kinds[0].entries.iter().all(|x| !x.doc.is_empty()), "{kinds:?}");
 }
 
-/// `ask` and `menu` offer each form of their tables (command::ASKS, command::MENUS) over the
-/// loaded graph, and each form offered is a command the editor takes.
+/// `ask`, `menu` and `drag` offer each form of their tables (command::ASKS, MENUS, DRAGS) over
+/// the loaded graph, and each form offered is a command the editor takes.
 #[test]
 fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command() {
-    use mr_editor::command::{ASKS, MENUS};
+    use mr_editor::command::{ASKS, DRAGS, MENUS};
     let mut app = App::new(&[format!("{ROOT}/graphs/faces-gpu.graph")], None);
     let e = &mut app.editor;
-    for (name, table) in [("ask", ASKS), ("menu", MENUS)] {
+    for (name, table, after) in [("ask", ASKS, ""), ("menu", MENUS, ""), ("drag", DRAGS, " 10 20")] {
         make(e, &format!("palette {name}"));
         let offered: Vec<String> = keys(&listed(e, "")).into_iter().filter(|k| k != AS_IT_IS).collect();
         make(e, "dismiss");
@@ -172,10 +171,11 @@ fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command()
             assert!(ours > 0 || spec.contains(' ') || ["NEW", "X Y"].contains(spec), "`{name} {first} {spec}`: nothing offered");
         }
         for k in &offered {
-            let line = format!("{name} {k}");
+            let line = format!("{name} {k}{after}");
             assert!(Command::parse(&line).is_ok(), "`{line}` offered, not taken: {:?}", Command::parse(&line).err());
         }
     }
     assert!(Command::parse("ask nothing").unwrap_err().contains("component"));
     assert!(Command::parse("menu nothing").unwrap_err().contains("background"));
+    assert!(Command::parse("drag nothing 1 2").unwrap_err().contains("into"));
 }

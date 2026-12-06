@@ -417,6 +417,15 @@ fn loose(words: &[&str]) -> Result<Loose, String> {
     }
 }
 
+/// A wire held, as `drag` names it before the place.
+fn held(words: &[&str]) -> Result<Held, String> {
+    match words {
+        ["edge", a, b, which @ ("from" | "into")] => Ok(Held::Edge { edge: edge(a, b)?, target: *which == "into" }),
+        ["output", n] => Ok(Held::Shown { output: n.to_string() }),
+        w => loose(w).map(Held::New).map_err(|_| format!("`{}` holds no wire: one of {} with its arguments", w.join(" "), firsts(DRAGS))),
+    }
+}
+
 /// A picker to be opened: what is chosen, then `filter` and what it starts as.
 /// The pickers `ask` opens: the first word, the arguments after it (the palette's words for
 /// them, `X Y` a place) and what is picked.
@@ -450,6 +459,15 @@ pub const MENUS: &[(&str, &str, &str)] = &[
     ("edge", "A.out B.in", "a wire"),
     ("out", "A.out", "an output port"),
     ("in", "B.in", "an input port"),
+];
+
+/// The wires `drag` holds: the first word, the arguments after it (before the place) and what
+/// is held.
+pub const DRAGS: &[(&str, &str, &str)] = &[
+    ("from", "A.out", "a new wire from an output port"),
+    ("into", "B.in", "a new wire into an input port"),
+    ("output", "OUTPUT", "what an output node shows"),
+    ("edge", "A.out B.in from/into", "a wire by its start or its end"),
 ];
 
 /// The first words of `table`, for a refusal.
@@ -491,13 +509,8 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
 }
 
 fn drag(words: &[&str]) -> Result<Drag, String> {
-    let (held, x, y) = match words {
-        ["edge", a, b, which @ ("from" | "into"), x, y] => (Held::Edge { edge: edge(a, b)?, target: *which == "into" }, x, y),
-        ["output", n, x, y] => (Held::Shown { output: n.to_string() }, x, y),
-        [w @ .., x, y] => (Held::New(loose(w)?), x, y),
-        _ => return Err(format!("`{}` is no wire dragged to X Y", words.join(" "))),
-    };
-    Ok(Drag { held, to: place(x, y)? })
+    let [w @ .., x, y] = words else { return Err(format!("`{}` is no wire dragged to X Y", words.join(" "))) };
+    Ok(Drag { held: held(w)?, to: place(x, y)? })
 }
 
 impl Command {
