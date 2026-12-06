@@ -4,6 +4,7 @@
 //! descends by computing child keys. A node of level >= 1 holds an eight-bit mask of its
 //! non-empty children. It offers `empty`, holds full cells, and accepts only changes within
 //! 2^29 cells of the origin (`world_changes::NEAR_2_29`), so its spans stay below 2^30.
+use crate::edges::voxel_volume::octants::digit;
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
@@ -24,12 +25,6 @@ fn hash(l: u32, p: [u32; 3]) -> u32 {
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^ (h >> 12)
-}
-
-/// The digit of the offset `r` at `level` (of the node whose children it picks).
-fn digit(r: [i32; 3], level: u32) -> usize {
-    let d = |a: usize| ((r[a] >> (level - 1)) & 1) as usize;
-    (d(2) * 2 + d(1)) * 2 + d(0)
 }
 
 #[derive(Clone, Default)]

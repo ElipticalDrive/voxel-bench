@@ -6,6 +6,7 @@
 //! stored once however many cubes of its level have its contents. It offers `empty`.
 //! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
 //! its spans stay below 2^30.
+use crate::edges::voxel_volume::octants::digit;
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
@@ -33,12 +34,6 @@ pub struct Dag {
     nodes: Vec<u32>,
     /// The root node.
     root: u32,
-}
-
-/// The digit of the offset `r` at `level` (of the node whose children it picks).
-fn digit(r: [i32; 3], level: u32) -> usize {
-    let d = |a: usize| ((r[a] >> (level - 1)) & 1) as usize;
-    (d(2) * 2 + d(1)) * 2 + d(0)
 }
 
 impl Dag {
@@ -133,14 +128,13 @@ impl VoxelVolume for Dag {
 
 /// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
 /// the root's level and the root node; the nodes.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.nodes: array<u32>;
-fn $self.digit(r: vec3<i32>, level: u32) -> u32 {
-    let d = (vec3<u32>(r) >> vec3<u32>(level - 1u)) & vec3<u32>(1u);
-    return (d.z * 2u + d.y) * 2u + d.x;
-}
-fn $self.volume.bounds_min() -> vec3<i32> {
+",
+    crate::edges::voxel_volume::octants::digit_wgsl!(),
+    "fn $self.volume.bounds_min() -> vec3<i32> {
     return vec3<i32>($self.box[0], $self.box[1], $self.box[2]);
 }
 fn $self.volume.bounds_max() -> vec3<i32> {
@@ -185,7 +179,8 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
     }
     return true;
 }
-";
+",
+);
 impl Layout for Dag {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {

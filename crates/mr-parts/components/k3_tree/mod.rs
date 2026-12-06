@@ -10,6 +10,7 @@
 //! materials, R the set bits that are not cells. It offers `empty`.
 //! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
 //! its spans stay below 2^30.
+use crate::edges::voxel_volume::octants::digit;
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
@@ -41,12 +42,6 @@ pub struct Tree {
     solid_above: u32,
     /// The materials of the cells, in the order of their bits.
     mats: Vec<u16>,
-}
-
-/// The digit of the offset `r` at `level` (of the node whose children it picks).
-fn digit(r: [i32; 3], level: u32) -> usize {
-    let d = |a: usize| ((r[a] >> (level - 1)) & 1) as usize;
-    (d(2) * 2 + d(1)) * 2 + d(0)
 }
 
 impl Tree {
@@ -151,16 +146,15 @@ impl VoxelVolume for Tree {
 
 /// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size, the
 /// root's level and R; the bit words; the cumulative counts; the materials, two to a word.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.bits: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.cum: array<u32>;
 @group(0) @binding($bind.3) var<storage, read_write> $self.mats: array<u32>;
-fn $self.digit(r: vec3<i32>, level: u32) -> u32 {
-    let d = (vec3<u32>(r) >> vec3<u32>(level - 1u)) & vec3<u32>(1u);
-    return (d.z * 2u + d.y) * 2u + d.x;
-}
-// The set bits at 0..=x if bit x is set, else 0 (a set bit has rank >= 1).
+",
+    crate::edges::voxel_volume::octants::digit_wgsl!(),
+    "// The set bits at 0..=x if bit x is set, else 0 (a set bit has rank >= 1).
 fn $self.rank(x: u32) -> u32 {
     let w = x / 32u;
     let b = x % 32u;
@@ -215,7 +209,8 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
     }
     return true;
 }
-";
+",
+);
 
 impl Layout for Tree {
     type By = world_changes::Value;
