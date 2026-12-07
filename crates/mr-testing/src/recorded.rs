@@ -2,7 +2,7 @@
 //! what it does not.
 use std::sync::{Arc, Mutex};
 
-use mr_core::{Backend, Bind, Buf, Built, Calls, DynNode, Group, Invalid, Io, Library, Plan};
+use mr_core::{ApiDecl, Backend, Bind, Buf, Built, Calls, DynNode, Group, Invalid, Io, Library, Plan};
 
 /// The sources a library's back ends have built.
 pub type Sources = Arc<Mutex<Vec<String>>>;
@@ -54,11 +54,15 @@ impl Backend for Recording {
     }
 }
 
-
 /// The library, every API's back end recording the sources it builds into `sources`.
 pub fn library(sources: &Sources) -> Library {
-    let mut lib = mr_parts::library();
-    for (_, api) in lib.apis_mut().iter_mut() {
+    recording(mr_parts::library(), sources, |_| true)
+}
+
+/// `lib`, the back ends of its APIs `which` takes recording the sources they build into
+/// `sources`.
+pub fn recording(mut lib: Library, sources: &Sources, which: impl Fn(&ApiDecl) -> bool) -> Library {
+    for (_, api) in lib.apis_mut().iter_mut().filter(|(_, a)| which(a)) {
         let (inner, sources) = (api.open.clone(), sources.clone());
         api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, sources.clone()))));
     }

@@ -18,14 +18,13 @@
 //! on: what gives it (a generator, an input, a producer, open functions, a node whose state is
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
-use mr_testing::unopened;
+use mr_testing::{recorded, unopened};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, Feature,
-    FnDecl, Graph, InputElement, Group, Invalid, Io, Library, Options, Out, Parts, Plan, Port, Program, Read, Stored,
-    TypePart, Value, Write,
+    Access, ApiType, Builds, Component, Domain, DynNode, Extent, Feature, FnDecl, Graph, InputElement, Io,
+    Library, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted;
 use mr_parts::planted::within;
@@ -53,7 +52,7 @@ struct Seen {
     /// The parts its planted nodes computed.
     counts: Counts,
     /// The sources its back ends built since the last [`Seen::recorded`].
-    sources: Mutex<Vec<String>>,
+    sources: recorded::Sources,
     /// How a call of the node object named crashes next: 0 none, else 10 times the node's
     /// number and 1 (giving its words), 2 (taking them), 3 (made), 4 (dropped).
     crash: AtomicU32,
@@ -858,7 +857,7 @@ fn glint() -> Component {
 }
 
 fn library(seen: &Arc<Seen>) -> Library {
-    let mut lib = recording(seen);
+    let mut lib = recorded::recording(mr_parts::library(), &seen.sources, |_| true);
     let (r1, r2) = (seen.clone(), seen.clone());
     let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
@@ -898,63 +897,6 @@ fn library(seen: &Arc<Seen>) -> Library {
 }
 
 // ---- Sources recorded by wrapping every API's back end.
-
-struct Recording(Box<dyn Backend>, Arc<Seen>);
-
-impl Backend for Recording {
-    fn device_name(&self) -> String {
-        self.0.device_name()
-    }
-    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
-        self.0.offers(plan, n, f)
-    }
-    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
-        self.0.can_fuse(plan, reader, writer)
-    }
-    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        if let Some(src) = self.0.source(plan, n, f) {
-            self.1.sources.lock().unwrap().push(src);
-        }
-        self.0.build(plan, n, f)
-    }
-    fn build_note(&self, built: &Built) -> String {
-        self.0.build_note(built)
-    }
-    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
-        self.0.bakes_knobs(plan, n)
-    }
-    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
-        self.0.call(node, f, io)
-    }
-    fn call_built(&self, built: &Built, group: &mut Group) {
-        self.0.call_built(built, group)
-    }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
-        self.0.run(built, binds, calls, extent)
-    }
-    fn upload(&self, words: &[u32]) -> Buf {
-        self.0.upload(words)
-    }
-    fn alloc(&self, words: usize) -> Buf {
-        self.0.alloc(words)
-    }
-    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
-        self.0.copy(buf, words, into)
-    }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.0.read(bufs, into)
-    }
-}
-
-/// The library, every API's back end recording the sources it builds into `seen`.
-fn recording(seen: &Arc<Seen>) -> Library {
-    let mut lib = mr_parts::library();
-    for (_, api) in lib.apis_mut().iter_mut() {
-        let (inner, seen) = (api.open.clone(), seen.clone());
-        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, seen.clone()))));
-    }
-    lib
-}
 
 // ---- Running graphs.
 

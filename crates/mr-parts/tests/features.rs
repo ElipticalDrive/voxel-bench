@@ -16,14 +16,14 @@
 //! unlit, no built source holds the lit code or the lights, no edge or input node binds them;
 //! `multirenderer show` lists each output's supported and left-out features and the copies it
 //! reads.
-use mr_testing::graph_text;
+use mr_testing::{graph_text, recorded};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Group,
-    Invalid, Io, Library, Options, Out, Plan, Port, Program, Read, Stored, Value, Write,
+    Access, ApiType, Builds, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Io, Library,
+    Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::pipeline::Checked;
 
@@ -38,7 +38,7 @@ struct Seen {
     /// Calls of `extra.spark`.
     sparks: AtomicU64,
     /// The sources its back ends built since the last [`Seen::recorded`].
-    sources: Mutex<Vec<String>>,
+    sources: recorded::Sources,
 }
 
 impl Seen {
@@ -178,7 +178,7 @@ fn extra(seen: Arc<Seen>) -> Component {
 }
 
 fn library(seen: &Arc<Seen>) -> Library {
-    let mut lib = recording(seen);
+    let mut lib = recorded::recording(mr_parts::library(), &seen.sources, |_| true);
     let spark = seen.clone();
     lib.components_mut().extend([
         ("base", mr_core::component_maker(base)),
@@ -740,63 +740,6 @@ fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made
 }
 
 // ---- Lighting, with the library: sources recorded by wrapping every API's back end.
-
-struct Recording(Box<dyn Backend>, Arc<Seen>);
-
-impl Backend for Recording {
-    fn device_name(&self) -> String {
-        self.0.device_name()
-    }
-    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
-        self.0.offers(plan, n, f)
-    }
-    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
-        self.0.can_fuse(plan, reader, writer)
-    }
-    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        if let Some(src) = self.0.source(plan, n, f) {
-            self.1.sources.lock().unwrap().push(src);
-        }
-        self.0.build(plan, n, f)
-    }
-    fn build_note(&self, built: &Built) -> String {
-        self.0.build_note(built)
-    }
-    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
-        self.0.bakes_knobs(plan, n)
-    }
-    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
-        self.0.call(node, f, io)
-    }
-    fn call_built(&self, built: &Built, group: &mut Group) {
-        self.0.call_built(built, group)
-    }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
-        self.0.run(built, binds, calls, extent)
-    }
-    fn upload(&self, words: &[u32]) -> Buf {
-        self.0.upload(words)
-    }
-    fn alloc(&self, words: usize) -> Buf {
-        self.0.alloc(words)
-    }
-    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
-        self.0.copy(buf, words, into)
-    }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.0.read(bufs, into)
-    }
-}
-
-/// The library, every API's back end recording the sources it builds into `seen`.
-fn recording(seen: &Arc<Seen>) -> Library {
-    let mut lib = mr_parts::library();
-    for (_, api) in lib.apis_mut().iter_mut() {
-        let (inner, seen) = (api.open.clone(), seen.clone());
-        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, seen.clone()))));
-    }
-    lib
-}
 
 fn spine(name: &str, lighting: Option<f64>) -> Graph {
     let mut g = parse(&graph_text(name));

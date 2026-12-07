@@ -8,15 +8,14 @@
 //! lacking it refused. With the library: the spine's walk over a storage offering `empty` and
 //! one not, on the CPU and the GPU, fused and not, equal to the reference, the choice reported
 //! per edge and seen in the shader.
-use mr_testing::{graph, unopened};
+use mr_testing::{graph, recorded, unopened};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiDecl, ApiType, Backend, Bind, Buf, Built, Builds, Calls, Component, Domain, DynNode, Extent, FnDecl,
-    FnGiven, Given, Graph, Group, Invalid, Io, Library, Options, Out, Plan, Port, Read, Stored, TypeFn, Value,
-    Write,
+    Access, ApiType, Builds, Component, Domain, DynNode, Extent, FnDecl, FnGiven, Given, Graph, Io, Library,
+    Options, Out, Port, Read, Stored, TypeFn, Value, Write,
 };
 use mr_parts::{image::Image, planted};
 
@@ -31,7 +30,7 @@ struct Seen {
     /// Calls of `get` on the CPU.
     gets: AtomicU64,
     /// The sources of the shaders the text API built since the last call of [`Seen::recorded`].
-    sources: Mutex<Vec<String>>,
+    sources: recorded::Sources,
 }
 
 impl Seen {
@@ -325,66 +324,12 @@ fn topper() -> Component {
     )
 }
 
-/// The text API's back end, recording each shader it builds.
-struct Recording(Box<dyn Backend>, Arc<Seen>);
-
-impl Backend for Recording {
-    fn device_name(&self) -> String {
-        self.0.device_name()
-    }
-    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
-        self.0.offers(plan, n, f)
-    }
-    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
-        self.0.can_fuse(plan, reader, writer)
-    }
-    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        if let Some(src) = self.0.source(plan, n, f) {
-            self.1.sources.lock().unwrap().push(src);
-        }
-        self.0.build(plan, n, f)
-    }
-    fn build_note(&self, built: &Built) -> String {
-        self.0.build_note(built)
-    }
-    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
-        self.0.bakes_knobs(plan, n)
-    }
-    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
-        self.0.call(node, f, io)
-    }
-    fn call_built(&self, built: &Built, group: &mut Group) {
-        self.0.call_built(built, group)
-    }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
-        self.0.run(built, binds, calls, extent)
-    }
-    fn upload(&self, words: &[u32]) -> Buf {
-        self.0.upload(words)
-    }
-    fn alloc(&self, words: usize) -> Buf {
-        self.0.alloc(words)
-    }
-    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
-        self.0.copy(buf, words, into)
-    }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.0.read(bufs, into)
-    }
-}
-
 /// The library with the planted parts, its text API recording shaders.
 fn library(seen: &Arc<Seen>) -> Library {
-    let mut lib = mr_parts::library();
+    let lib = mr_parts::library();
     let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
-    let text = lib.apis().iter().position(|(_, a)| !a.facts.native).unwrap();
-    let d = lib.apis()[text].1.clone();
-    let (inner, recording) = (d.open.clone(), seen.clone());
-    lib.apis_mut()[text].1 = ApiDecl {
-        open: mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, recording.clone())))),
-        ..d
-    };
+    let mut lib = recorded::recording(lib, &seen.sources, |a| !a.facts.native);
     let table = |make: fn(Arc<Seen>) -> Component| {
         let seen = seen.clone();
         mr_core::component_maker(move || make(seen.clone()))

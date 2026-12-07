@@ -5,76 +5,14 @@
 //! it, and a gate carries three words a pixel more. A sloped triangle's hits give its real unit
 //! normal, turned towards the eye, on every API (the node object, WGSL, the reference); voxel
 //! hits give the axis of the face entered. Names no part: the graphs do.
-use mr_testing::unopened;
-use std::sync::{Arc, Mutex};
+use mr_testing::{recorded, unopened};
 
-use mr_core::{Backend, Bind, Buf, Built, Builds, Calls, DynNode, Graph, Group, Invalid, Io, Library, Options, Plan, Program};
+use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
 
-// ---- Sources recorded by wrapping every API's back end.
-
-/// The sources a library's back ends have built.
-type Sources = Arc<Mutex<Vec<String>>>;
-
-struct Recording(Box<dyn Backend>, Sources);
-
-impl Backend for Recording {
-    fn device_name(&self) -> String {
-        self.0.device_name()
-    }
-    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
-        self.0.offers(plan, n, f)
-    }
-    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
-        self.0.can_fuse(plan, reader, writer)
-    }
-    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        if let Some(src) = self.0.source(plan, n, f) {
-            self.1.lock().unwrap().push(src);
-        }
-        self.0.build(plan, n, f)
-    }
-    fn build_note(&self, built: &Built) -> String {
-        self.0.build_note(built)
-    }
-    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
-        self.0.bakes_knobs(plan, n)
-    }
-    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
-        self.0.call(node, f, io)
-    }
-    fn call_built(&self, built: &Built, group: &mut Group) {
-        self.0.call_built(built, group)
-    }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
-        self.0.run(built, binds, calls, extent)
-    }
-    fn upload(&self, words: &[u32]) -> Buf {
-        self.0.upload(words)
-    }
-    fn alloc(&self, words: usize) -> Buf {
-        self.0.alloc(words)
-    }
-    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
-        self.0.copy(buf, words, into)
-    }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.0.read(bufs, into)
-    }
-}
-
-/// The library, every API's back end recording the sources it builds into `sources`.
-fn library(sources: &Sources) -> Library {
-    let mut lib = mr_parts::library();
-    for (_, api) in lib.apis_mut().iter_mut() {
-        let (inner, sources) = (api.open.clone(), sources.clone());
-        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, sources.clone()))));
-    }
-    lib
-}
 
 // ---- The graphs.
 
@@ -139,9 +77,9 @@ fn chain(lit: bool) -> String {
 /// `text` compiled (builds waited for), its world inputs fed, the sources built for it; `None`
 /// where a device does not open here.
 fn compiled(text: &str) -> Option<(Fed, Vec<String>)> {
-    let sources = Sources::default();
+    let sources = recorded::Sources::default();
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
+    match Program::compile_with(&g, &recorded::library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if unopened(&e) => None,
         Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
         Ok(p) => Some((mr_testing::fed(p), std::mem::take(&mut *sources.lock().unwrap()))),
