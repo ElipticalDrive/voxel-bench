@@ -55,8 +55,8 @@ fn slots_off_is_one_flat_plateau_and_jitter_zero_is_regular() {
 fn the_cross_knob_cuts_the_other_axis_and_jitter_moves_the_slots() {
     let c = Shape::of(&with("cross", 10.0));
     assert_eq!((c.column(5, 1), c.column(5, 5), c.column(1, 5), c.column(1, 1)), (8, 24, 8, 8));
-    let a = Shape::of(&[64.0, 24.0, 3.0, 16.0, 12.0, 0.0, 8.0, 1.0]);
-    let b = Shape::of(&[64.0, 24.0, 3.0, 16.0, 12.0, 0.0, 8.0, 2.0]);
+    let a = Shape::of(&[64.0, 24.0, 3.0, 16.0, 12.0, 0.0, 8.0, 1.0, 0.0]);
+    let b = Shape::of(&[64.0, 24.0, 3.0, 16.0, 12.0, 0.0, 8.0, 2.0, 0.0]);
     let row = |s: &Shape| (0..64).map(|x| s.column(x, 0)).collect::<Vec<_>>();
     assert_ne!(row(&a), row(&b), "jitter is by the seed");
     assert_eq!(row(&a), row(&a));
@@ -74,19 +74,19 @@ fn the_cross_knob_cuts_the_other_axis_and_jitter_moves_the_slots() {
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let values = defaults();
-    let mut a = changes(&values);
+    let mut a = world_changes::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4));
     let (lo, e) = Shape::of(&values).cube();
     assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = changes(&values);
+    let mut b = world_changes::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = changes(&with("seed", 1.0));
+    let mut other = world_changes::feed::<Shape>(&with("seed", 1.0));
     other();
-    let mut same = changes(&defaults());
+    let mut same = world_changes::feed::<Shape>(&defaults());
     same();
     assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
 }

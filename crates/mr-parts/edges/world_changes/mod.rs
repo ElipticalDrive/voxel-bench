@@ -56,6 +56,44 @@ pub trait Built: Send + 'static {
     fn edits(&self) -> (u32, u32);
 }
 
+/// A world whose edits' number and seed are its last two settings, the seed shaping the whole
+/// world too: what [`Edited`] needs of it to be [`Built`].
+pub trait Seeded: Send + 'static {
+    /// The world of the settings' values.
+    fn of(values: &[f64]) -> Self;
+    /// Every full cell of the world of `seed`, as changes from an empty world.
+    fn whole(&self, seed: u32) -> Vec<Change>;
+    /// The cube the edits fall in: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32);
+}
+
+/// A [`Seeded`] world with its seed and its edits' number, the last setting and the one before.
+pub struct Edited<S> {
+    world: S,
+    seed: u32,
+    edits: u32,
+}
+
+impl<S: Seeded> Built for Edited<S> {
+    fn of(values: &[f64]) -> Self {
+        let n = values.len();
+        let (seed, edits) = (values[n - 1] as u32, values[n - 2].max(0.0) as u32);
+        Edited { world: S::of(values), seed, edits }
+    }
+
+    fn whole(&self) -> Vec<Change> {
+        self.world.whole(self.seed)
+    }
+
+    fn cube(&self) -> (i32, i32) {
+        self.world.cube()
+    }
+
+    fn edits(&self) -> (u32, u32) {
+        (self.seed, self.edits)
+    }
+}
+
 /// The world changes of a [`Built`] world, value by value: the whole world first, then its
 /// edits, each in the stored form.
 pub fn feed<B: Built>(values: &[f64]) -> crate::Feed {

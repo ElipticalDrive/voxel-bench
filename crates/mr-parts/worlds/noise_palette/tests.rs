@@ -22,7 +22,7 @@ fn cells(words: &[u32]) -> Vec<Change> {
 
 /// How many distinct materials the first value of the settings `values` holds.
 fn distinct(values: &[f64]) -> usize {
-    let first = cells(&changes(values)());
+    let first = cells(&world_changes::feed::<Shape>(values)());
     first.iter().map(|c| c.material).collect::<std::collections::BTreeSet<_>>().len()
 }
 
@@ -59,24 +59,24 @@ fn the_materials_met_follow_the_knobs_at_their_ends() {
 
 #[test]
 fn its_colours_are_one_for_each_kind() {
-    let list = |v: &[f64]| colours(v)();
-    assert_eq!(list(&with("materials", 5.0)).len(), 5 * <Material as mr_core::Element>::WORDS);
+    let list = |v: &[f64]| materials::feed::<Shape>(v)();
+    assert_eq!(list(&with("materials", 5.0)).len(), 5 * <materials::Material as mr_core::Element>::WORDS);
     assert_ne!(list(&defaults()), list(&with("seed", 1.0)));
 }
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let values = defaults();
-    let mut a = changes(&values);
+    let mut a = world_changes::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
     assert!(first.iter().all(|c| c.cell.iter().all(|&a| (0..32).contains(&a))));
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4));
-    let mut b = changes(&values);
+    let mut b = world_changes::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = changes(&with("seed", 1.0));
+    let mut other = world_changes::feed::<Shape>(&with("seed", 1.0));
     assert_ne!(cells(&other()), first, "the materials are by the seed");
 }
 

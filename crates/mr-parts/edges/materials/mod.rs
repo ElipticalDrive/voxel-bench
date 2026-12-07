@@ -15,13 +15,19 @@ pub struct Material {
 pub trait Coloured {
     /// The colour of material 1, 2, ... (a material past the end has the last one).
     const COLOURS: &'static [[f32; 3]];
+    /// The colours of the settings' values: [`Coloured::COLOURS`], unless a world's colours
+    /// depend on its settings.
+    fn colours(_: &[f64]) -> Vec<[f32; 3]> {
+        Self::COLOURS.to_vec()
+    }
 }
 
 /// The colours of a [`Coloured`] world's materials, each value.
-pub fn feed<C: Coloured>(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
+pub fn feed<C: Coloured>(values: &[f64]) -> crate::Feed {
+    let colours = C::colours(values);
+    Box::new(move || {
         let mut out = vec![];
-        C::COLOURS.iter().for_each(|&colour| Material { colour }.write(&mut out));
+        colours.iter().for_each(|&colour| Material { colour }.write(&mut out));
         out
     })
 }

@@ -13,11 +13,10 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
-    world_changes::{self, Change},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
+    world_changes::{self, Built, Change},
 };
-use crate::edits::edits;
 use crate::random::{hash, hash3};
 
 #[cfg(test)]
@@ -32,24 +31,10 @@ struct Shape {
     door: i32,
     doors: u32,
     seed: u32,
+    edits: u32,
 }
 
 impl Shape {
-    fn of(values: &[f64]) -> Shape {
-        let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
-        // A room's inside is at least two cells, and a door no wider than it.
-        let pitch = at(1, 4, 64);
-        let wall = at(2, 1, pitch - 2);
-        Shape {
-            size: at(0, 4, 256),
-            pitch,
-            wall,
-            door: at(3, 1, pitch - wall),
-            doors: at(4, 0, 100) as u32,
-            seed: values[5] as u32,
-        }
-    }
-
     /// How many rooms stand along each axis (at least one: the cube is then at least pitch).
     fn rooms(&self) -> i32 {
         ((self.size - self.wall) / self.pitch).max(1)
@@ -97,6 +82,24 @@ impl Shape {
             _ => true,
         }
     }
+}
+
+impl Built for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
+        // A room's inside is at least two cells, and a door no wider than it.
+        let pitch = at(1, 4, 64);
+        let wall = at(2, 1, pitch - 2);
+        Shape {
+            size: at(0, 4, 256),
+            pitch,
+            wall,
+            door: at(3, 1, pitch - wall),
+            doors: at(4, 0, 100) as u32,
+            seed: values[5] as u32,
+            edits: values[6].max(0.0) as u32,
+        }
+    }
 
     /// Every full cell, as changes.
     fn whole(&self) -> Vec<Change> {
@@ -117,13 +120,22 @@ impl Shape {
     fn cube(&self) -> (i32, i32) {
         (0, self.size)
     }
+
+    fn edits(&self) -> (u32, u32) {
+        (self.seed, self.edits)
+    }
 }
 
-/// The colour of material 1, then grey for every material after it.
-const COLOURS: [[f32; 3]; 2] = [[0.75, 0.55, 0.4], [0.7, 0.7, 0.7]];
+impl Coloured for Shape {
+    /// The colour of material 1, then grey for every material after it.
+    const COLOURS: &'static [[f32; 3]] = &[[0.75, 0.55, 0.4], [0.7, 0.7, 0.7]];
+}
 
-/// A pale sky; warm light from above, cool from below, the sides between.
-const LIGHTS: Lights = Lights { sky: [0.75, 0.8, 0.9], sides: [0.9, 0.85, 0.75, 0.4, 0.5, 0.65] };
+impl Lighting for Shape {
+    /// A pale sky; warm light from above, cool from below, the sides between.
+    const LIGHTS: Lights =
+        Lights { sky: [0.75, 0.8, 0.9], sides: [0.9, 0.85, 0.75, 0.4, 0.5, 0.65] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
 const SETTINGS: &[(&str, f64, &str)] = &[
@@ -136,46 +148,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("edits", 4.0, "cells changed each value after the first"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let (shape, edited) = (Shape::of(values), values[6].max(0.0) as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole() } else { edits(lo, s, edited, shape.seed, f) };
-        f += 1;
-        changes
-            .iter()
-            .flat_map(|c: &Change| {
-                [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]
-            })
-            .collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The chambers as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "Chambers: a solid cube of `size` cells hollowed into box rooms on a grid of `pitch` cells with walls `wall` thick; each wall between two neighbouring rooms has, in `doors` per cent of them (100 = every wall, 0 = sealed rooms), a door `door` cells wide and high at a place along the wall hashed per wall under `seed`; outer walls and what the rooms leave of the cube are solid. Not a height field: a view ends within one room's length whatever the world's size (occlusion is everything: a walk does little work, a rasteriser draws every room's faces), long sight lines only through aligned doors, flat large faces for merging. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }

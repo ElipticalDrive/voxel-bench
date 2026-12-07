@@ -16,11 +16,10 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
-    world_changes::{self, Change},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
+    world_changes::{self, Built, Change},
 };
-use crate::edits::edits;
 use crate::random::hash3;
 
 #[cfg(test)]
@@ -34,20 +33,10 @@ struct Shape {
     wall: i32,
     storeys: i32,
     seed: u32,
+    edits: u32,
 }
 
 impl Shape {
-    fn of(values: &[f64]) -> Shape {
-        let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
-        Shape {
-            size: at(0, 1, 64),
-            width: at(1, 1, 16),
-            wall: at(2, 1, 8),
-            storeys: at(3, 1, 16),
-            seed: values[4] as u32,
-        }
-    }
-
     /// Cells from one maze cell to the next.
     fn pitch(&self) -> i32 {
         self.width + self.wall
@@ -91,6 +80,20 @@ impl Shape {
             _ => 3,
         }
     }
+}
+
+impl Built for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
+        Shape {
+            size: at(0, 1, 64),
+            width: at(1, 1, 16),
+            wall: at(2, 1, 8),
+            storeys: at(3, 1, 16),
+            seed: values[4] as u32,
+            edits: values[5].max(0.0) as u32,
+        }
+    }
 
     /// Every full cell, as changes.
     fn whole(&self) -> Vec<Change> {
@@ -114,13 +117,23 @@ impl Shape {
     fn cube(&self) -> (i32, i32) {
         (0, self.dims().into_iter().max().unwrap())
     }
+
+    fn edits(&self) -> (u32, u32) {
+        (self.seed, self.edits)
+    }
 }
 
-/// The colours of materials 1 to 3, then grey for every material after them.
-const COLOURS: [[f32; 3]; 4] = [[0.55, 0.5, 0.45], [0.7, 0.35, 0.3], [0.75, 0.7, 0.6], [0.7, 0.7, 0.7]];
+impl Coloured for Shape {
+    /// The colours of materials 1 to 3, then grey for every material after them.
+    const COLOURS: &'static [[f32; 3]] =
+        &[[0.55, 0.5, 0.45], [0.7, 0.35, 0.3], [0.75, 0.7, 0.6], [0.7, 0.7, 0.7]];
+}
 
-/// A pale sky; warm light from above, cool from below, the sides between.
-const LIGHTS: Lights = Lights { sky: [0.75, 0.8, 0.9], sides: [0.9, 0.85, 0.75, 0.4, 0.5, 0.65] };
+impl Lighting for Shape {
+    /// A pale sky; warm light from above, cool from below, the sides between.
+    const LIGHTS: Lights =
+        Lights { sky: [0.75, 0.8, 0.9], sides: [0.9, 0.85, 0.75, 0.4, 0.5, 0.65] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
 const SETTINGS: &[(&str, f64, &str)] = &[
@@ -132,44 +145,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("edits", 4.0, "cells changed each value after the first"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let (shape, edited) = (Shape::of(values), values[5].max(0.0) as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole() } else { edits(lo, s, edited, shape.seed, f) };
-        f += 1;
-        changes
-            .iter()
-            .flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32])
-            .collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The maze as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "A maze: a block of corridors `width` wide between walls `wall` thick, `size` by `size` maze cells a storey, `storeys` storeys, a binary-tree maze (each cell opens north or west by one hashed bit: a perfect maze, every cell asked alone) closed by an outer wall; then `edits` cells a value. From inside nearly everything is hidden behind the nearest wall (best for first-hit and occlusion, worst for what draws every face) with long axis-aligned runs and large boxes. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }
