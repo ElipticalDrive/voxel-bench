@@ -1,4 +1,5 @@
 //! The log: what happened, with its time, graph and kind.
+use crate::ui::tip::Tip;
 use std::sync::Arc;
 
 use egui::ScrollArea;
@@ -38,7 +39,7 @@ fn row(editor: &Editor, l: &Line) -> Vec<Cell> {
 pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
     let mut pushed = vec![];
     ui.horizontal_wrapped(|ui| {
-        if ui.button("copy").on_hover_text("the lines shown, to the clipboard").clicked() {
+        if ui.button("copy").tip("the lines shown, to the clipboard").clicked() {
             pushed.push(Command::CopyLog);
         }
         ui.separator();

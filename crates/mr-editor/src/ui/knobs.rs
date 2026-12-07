@@ -1,4 +1,5 @@
 //! A value's row, the same wherever values are listed: a mark | the value | its name.
+use crate::ui::tip::Tip;
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2};
 use mr_core::Mode;
 
@@ -122,7 +123,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
         let colour = if row.switch && r.hovered() { BRIGHT } else { Color32::from_gray(if row.switch { 190 } else { 95 }) };
         painter.text(place.center(), Align2::CENTER_CENTER, row.mark, font.clone(), colour);
         mark = row.switch && keys::SWITCH.clicked(&r);
-        r.on_hover_ui(|ui| {
+        r.tip_ui(|ui| {
             ui.label(row.marked);
             if row.switch {
                 ui.weak("a click changes who sets it");
@@ -138,7 +139,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
     let named = Rect::from_min_max(Pos2::new(field.max.x + 6.0 * scale, rect.min.y), rect.max);
     painter.text(named.left_center(), Align2::LEFT_CENTER, row.name, font.clone(), if changed { BRIGHT } else { DIM });
     let name = ui.interact(named, id.with("name"), Sense::click());
-    let name = name.on_hover_ui(|ui| {
+    let name = name.tip_ui(|ui| {
         ui.strong(row.name);
         if !row.doc.is_empty() {
             ui.label(row.doc);

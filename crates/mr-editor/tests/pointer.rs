@@ -1105,7 +1105,8 @@ fn closing_does_not_wait_for_a_renderer() {
     assert!(t.elapsed() > closed, "no frame was under way");
 }
 
-/// A button that asks for a choice does so also while another is open (the click closes that one).
+/// A button that asks for a choice does so also while a menu is open (the click closes it). The
+/// graph files' window is a window of its own: the editor's buttons stay beside it.
 #[test]
 fn a_button_works_while_a_picker_or_menu_is_open() {
     let mut h = Hand::new("spine.graph", CANVAS);
@@ -1114,19 +1115,16 @@ fn a_button_works_while_a_picker_or_menu_is_open() {
         Some(Asked::Pick(Choice::File { beside })) => Some(*beside),
         _ => None,
     };
-    h.press("📂 Open");
-    assert_eq!(file(&h), Some(false));
-    h.press("+");
-    assert_eq!(file(&h), Some(true));
-    h.press("📂 Open");
-    assert_eq!(file(&h), Some(false));
-    h.run("dismiss");
-    h.menu(EMPTY);
-    assert!(matches!(h.asked(), Some(Asked::Menu(Of::Background(_)))));
-    h.press("+");
-    assert_eq!(file(&h), Some(true));
+    for (button, beside) in [("📂 Open", false), ("+", true)] {
+        h.menu(EMPTY);
+        assert!(matches!(h.asked(), Some(Asked::Menu(Of::Background(_)))));
+        h.press(button);
+        assert_eq!(file(&h), Some(beside), "{button}");
+        h.run("dismiss");
+    }
     // Beside it, where nothing is asked: none is open.
-    h.click(EMPTY);
+    h.menu(EMPTY);
+    h.click(EMPTY - vec2(200.0, 0.0));
     assert!(h.asked().is_none());
 }
 
@@ -1813,4 +1811,122 @@ fn a_note_wider_than_the_pane_is_reached_by_scrolling_sideways() {
     let seen = h.clipped.iter().find(|t| t.0 == wide.0 && t.1.min.y == wide.1.min.y).expect("the note still painted");
     assert!(seen.1.max.x <= seen.2.max.x + 0.5 && seen.1.min.x < wide.1.min.x, "{seen:?}, before {wide:?}");
     assert_eq!(seen.1.width(), wide.1.width());
+}
+
+/// The rectangles of the areas of the order `order` shown last frame: of tips at
+/// `Order::Tooltip`, of menus and pickers at `Order::Foreground`.
+fn areas(h: &Hand, order: egui::Order) -> Vec<Rect> {
+    h.ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == order).filter_map(|l| m.area_rect(l.id)).collect())
+}
+
+/// Resting on the canvas's nodes, ports and wires paints no tip there: the hint line says it.
+#[test]
+fn a_tip_never_covers_the_canvas() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let cam = cam_id();
+    let carried = h.edge_from(&cam);
+    let doc = h.app.editor.library.component(&h.component(&cam)).map(|c| c.doc.to_string()).unwrap_or_default();
+    let out = h.output(&cam, &carried.from.port);
+    let wire = out.lerp(h.input(&carried.to.node, &carried.to.port), 0.5);
+    let canvas = Rect::from_min_max(pos2(0.0, h.find(&cam).min.y.min(wire.y) - 40.0), pos2(h.size.x, h.size.y));
+    for (what, at, says) in [("node", h.find(&cam).center(), doc.clone()), ("port", out, format!("output port {}", carried.from.port))] {
+        h.at(at);
+        h.frames(60);
+        let tips = areas(&h, egui::Order::Tooltip);
+        assert!(tips.iter().all(|t| !t.intersects(canvas)), "{what}: a tip at {tips:?}");
+        let first = says.lines().next().unwrap_or_default();
+        assert!(h.texts.iter().any(|t| t.0.contains(first)), "{what}: no `{first}` in the hint line");
+    }
+    // Cam's wire: sought up and down from its ends' middle.
+    for dy in (0..100).map(|k| if k % 2 == 0 { k * 2 } else { -k * 2 }) {
+        h.at(wire + vec2(0.0, dy as f32));
+        if h.texts.iter().any(|t| t.0.starts_with("a wire")) {
+            break;
+        }
+    }
+    h.frames(60);
+    assert!(h.texts.iter().any(|t| t.0.starts_with("a wire")), "no wire in the hint line");
+    let tips = areas(&h, egui::Order::Tooltip);
+    assert!(tips.iter().all(|t| !t.intersects(canvas)), "wire: a tip at {tips:?}");
+}
+
+/// A row of a menu or picker has its tip beside the whole of it, over none of its rows.
+#[test]
+fn a_tip_in_a_menu_covers_none_of_its_rows() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    h.menu(EMPTY);
+    h.press("add a node ⏵");
+    let Some(Asked::Pick(choice)) = h.asked().cloned() else { panic!("no picker: {:?}", h.asked()) };
+    let groups = h.app.editor.groups("", &choice);
+    let entry = groups.iter().flat_map(|g| &g.entries).find(|e| !e.doc.is_empty() && h.seen(&e.text).is_some()).expect("an entry with a description, shown").clone();
+    h.at(h.find(&entry.text).center());
+    h.frames(60);
+    let tips = areas(&h, egui::Order::Tooltip);
+    let menus = areas(&h, egui::Order::Foreground);
+    assert!(!tips.is_empty(), "no tip over {}", entry.text);
+    assert!(!menus.is_empty());
+    for t in &tips {
+        assert!(menus.iter().all(|m| !t.intersects(*m)), "the tip {t:?} over the picker {menus:?}");
+    }
+}
+
+/// Open shows the graph files in a window of their own: typed for, one is opened by Enter and
+/// by a double click, and the tab shows it; Escape closes it, opening nothing.
+#[test]
+fn the_graph_files_are_a_window_of_their_own() {
+    let mut shipped: Vec<PathBuf> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "graph")).collect();
+    shipped.sort();
+    let spine = mr_testing::graph("spine.graph");
+    let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a graph file not the spine's");
+    let stem = other.0.file_stem().unwrap().to_string_lossy().into_owned();
+    let mut h = Hand::new("spine.graph", "");
+    let open = |h: &mut Hand| {
+        h.click(h.find("📂 Open").center());
+        assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
+        assert!(h.seen("MultiRenderer: open").is_some(), "no window of graph files");
+    };
+    // Escape: closed, nothing opened.
+    open(&mut h);
+    h.key(Key::Escape);
+    h.frames(4);
+    assert!(h.asked().is_none());
+    assert!(h.seen("MultiRenderer: open").is_none());
+    assert_eq!(h.app.editor.shown().unwrap().doc.graph(), &spine);
+    // Typed for and Enter.
+    open(&mut h);
+    h.write(&stem);
+    for _ in 0..200 {
+        if h.app.editor.heads.len() >= shipped.len() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        h.frames(1);
+    }
+    h.frames(2);
+    h.key(Key::Enter);
+    h.frames(4);
+    assert!(h.asked().is_none());
+    assert_eq!(h.app.editor.shown().unwrap().doc.graph(), &other.1, "{stem}");
+    assert!(h.texts.iter().any(|t| t.0.contains(&stem)), "no tab of {stem}");
+    // A double click on its row.
+    let file = h.file.display().to_string();
+    h.run(&format!("open {file}"));
+    h.frames(4);
+    assert_eq!(h.app.editor.shown().unwrap().doc.graph(), &spine);
+    open(&mut h);
+    h.write(&stem);
+    h.frames(4);
+    let title = h.find("MultiRenderer: open");
+    // Its row names its file; within the window, under its title.
+    let window = areas(&h, egui::Order::Middle).into_iter().find(|w| w.contains_rect(title)).expect("the window");
+    let file = format!("{stem}.graph");
+    let rows: Vec<_> = h.texts.iter().filter(|t| t.0.ends_with(&file) && window.contains_rect(t.1) && t.1.min.y > title.max.y).collect();
+    let row = rows.first().unwrap_or_else(|| panic!("no row of {stem} in {:?}", h.texts)).1;
+    h.click(row.center());
+    assert!(matches!(h.asked(), Some(Asked::Pick(_))), "a click keys it, opening nothing");
+    h.double(row.center());
+    assert!(h.asked().is_none());
+    assert_eq!(h.app.editor.shown().unwrap().doc.graph(), &other.1, "{stem}");
 }

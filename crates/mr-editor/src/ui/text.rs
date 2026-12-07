@@ -2,6 +2,7 @@
 //! notes of what the canvas shows of it ([`Scene::facts`]): painted in the scrolled room, which
 //! is as wide as the widest note's end, no part of the text, so never saved or copied with it and
 //! never moving the caret or a line.
+use crate::ui::tip::Tip;
 use egui::{Align2, FontId, RichText, ScrollArea, TextEdit};
 use mr_core::Graph;
 
@@ -39,7 +40,7 @@ impl Text {
         let mut apply = false;
         let mut error = open.text_error.clone();
         ui.horizontal(|ui| {
-            apply = ui.add_enabled(changed, egui::Button::new("Apply")).on_hover_text(format!("as one edit ({})", keys::APPLY.names())).clicked();
+            apply = ui.add_enabled(changed, egui::Button::new("Apply")).tip(format!("as one edit ({})", keys::APPLY.names())).clicked();
             if ui.add_enabled(changed, egui::Button::new("Revert")).clicked() {
                 self.edited.clone_from(&now);
                 self.from.clone_from(&now);

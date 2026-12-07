@@ -2475,3 +2475,25 @@ fn a_graph_holding_a_gate_is_filed_under_the_variant_gated() {
     assert!(done);
     assert!(variant(&gated.join("\n")).contains("gated"), "{}", variant(&gated.join("\n")));
 }
+
+/// Every tip of the editor goes through `ui/tip.rs`, which lays it out beside what it describes:
+/// no other source shows one by egui's own calls.
+#[test]
+fn every_tip_goes_through_one_place() {
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut files = vec![std::path::PathBuf::from(src)];
+    let mut said = vec![];
+    while let Some(f) = files.pop() {
+        if f.is_dir() {
+            files.extend(std::fs::read_dir(&f).unwrap().map(|e| e.unwrap().path()));
+        } else if f.extension().is_some_and(|x| x == "rs") && !f.ends_with("ui/tip.rs") {
+            let text = std::fs::read_to_string(&f).unwrap();
+            for word in ["on_hover_text", "on_hover_ui", "on_disabled_hover", "Tooltip::"] {
+                if text.contains(word) {
+                    said.push(format!("{}: {word}", f.display()));
+                }
+            }
+        }
+    }
+    assert!(said.is_empty(), "{said:#?}");
+}

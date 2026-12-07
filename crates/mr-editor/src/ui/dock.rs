@@ -1,6 +1,7 @@
 //! The docks drawn: tabs dragged between them and the centre, dock sizes dragged, a collapsed
 //! dock as a strip that shows it while the pointer is there, panes in windows of their own,
 //! what the fullscreen shows.
+use crate::ui::tip::Tip;
 use egui::{Align, Align2, Area, Color32, Context, CursorIcon, DragAndDrop, FontId, Id, LayerId, Layout, Order, Popup, Pos2, Rect, Response, Sense, Stroke, StrokeKind, UiBuilder, Vec2, ViewportClass, ViewportCommand};
 
 use super::{Ui, keys, panes::Pane};
@@ -133,7 +134,7 @@ impl Ui {
     /// The gap beside a dock, dragged to size it.
     fn gap(&mut self, editor: &mut Editor, ui: &egui::Ui, side: Side, gap: Rect, all: Rect) {
         let (r, to) = sizer(ui, gap, Id::new(("dock size", side)), side != Side::Bottom);
-        let r = r.on_hover_text(super::hint::lines(keys::On::Panes, &[keys::At::Gap]));
+        let r = r.tip(super::hint::lines(keys::On::Panes, &[keys::At::Gap]));
         if keys::SIZE_DOCK.dragged(&r)
             && let Some(to) = to
         {
@@ -159,7 +160,7 @@ impl Ui {
                 self.group(editor, ui, at(*a), upper);
                 self.group(editor, ui, at(*b), lower);
                 let (r, to) = sizer(ui, gap, Id::new(("dock split", peek)), false);
-                let r = r.on_hover_text(super::hint::lines(keys::On::Panes, &[keys::At::Gap]));
+                let r = r.tip(super::hint::lines(keys::On::Panes, &[keys::At::Gap]));
                 if keys::SIZE_DOCK.dragged(&r)
                     && let Some(to) = to
                 {
@@ -251,7 +252,7 @@ impl Ui {
         match at {
             At::Centre => {}
             At::Peek(g) => {
-                if ui.small_button("📌").on_hover_text("keep this dock open").clicked() {
+                if ui.small_button("📌").tip("keep this dock open").clicked() {
                     editor.push(Command::Collapse(g.side(), false));
                     self.docks.peek = None;
                 }
@@ -264,12 +265,12 @@ impl Ui {
                 };
                 // Once for a dock.
                 let first = g.side().groups().iter().find(|g| !editor.docks.tabs(**g).panes.is_empty()) == Some(&g);
-                if first && ui.small_button(arrow).on_hover_text("collapse this dock to a strip (resting on the strip shows it)").clicked() {
+                if first && ui.small_button(arrow).tip("collapse this dock to a strip (resting on the strip shows it)").clicked() {
                     editor.push(Command::Collapse(g.side(), true));
                 }
             }
         }
-        if ui.small_button("↗").on_hover_text(format!("{} in a window of its own", shown.about().title)).clicked() {
+        if ui.small_button("↗").tip(format!("{} in a window of its own", shown.about().title)).clicked() {
             editor.push(Command::Dock(shown, Place::Window));
         }
     }
@@ -330,7 +331,7 @@ impl Ui {
             _ => self.docks.resting = Some((side, now)),
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(PEEK_DELAY / 3.0));
-        r.on_hover_text(collapsed(editor, side).words(keys::On::Panes, egui::Modifiers::NONE));
+        r.tip(collapsed(editor, side).words(keys::On::Panes, egui::Modifiers::NONE));
     }
 
     /// A collapsed dock shown over the rest until the pointer leaves it.
@@ -425,7 +426,7 @@ impl Ui {
                 let mut bar = ui.new_child(UiBuilder::new().id_salt("bar").max_rect(top.shrink2(Vec2::new(6.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
                 let r = bar.add(egui::Label::new(egui::RichText::new(t.pane.label()).strong()).sense(Sense::click()));
                 menu(editor, &r, t.pane);
-                back |= bar.small_button("↙").on_hover_text(format!("back into {}", said(t.back))).clicked();
+                back |= bar.small_button("↙").tip(format!("back into {}", said(t.back))).clicked();
                 if back {
                     editor.push(Command::Dock(t.pane, Place::Group(t.back)));
                 }
@@ -501,7 +502,7 @@ fn tab(editor: &mut Editor, ui: &mut egui::Ui, p: Pane, front: bool) -> Rect {
     let rect = r.rect;
     if !DragAndDrop::has_any_payload(ui.ctx()) {
         let (said, _) = keys::here(keys::On::Panes, &[keys::At::Tab], egui::Modifiers::NONE);
-        r.on_hover_text(format!("{}\n\n{}", p.about().doc, said.join("\n")));
+        r.tip(format!("{}\n\n{}", p.about().doc, said.join("\n")));
     }
     rect
 }

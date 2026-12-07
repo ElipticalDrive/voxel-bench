@@ -1,4 +1,5 @@
 //! The lines of the boundary ([`Line`]), drawn alike on the canvas and in the inspector.
+use crate::ui::tip::Tip;
 use egui::{Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 use super::{RED, knobs};
@@ -34,7 +35,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, line: &Line, scale: f32, at: Option<[
         painter.galley(place.min, g, knobs::BRIGHT);
         let clicked = r.clicked();
         if !doc.is_empty() {
-            r.on_hover_text(doc);
+            r.tip(doc);
         }
         clicked
     };

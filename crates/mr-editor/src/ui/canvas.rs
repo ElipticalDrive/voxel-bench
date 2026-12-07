@@ -1,5 +1,6 @@
 //! The shown graph's canvas: its nodes and wires, where they can be read, what is wrong with
 //! them, selected and moved.
+use crate::ui::tip::Tip;
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
 use mr_core::graph::End;
 
@@ -177,36 +178,25 @@ fn port_words(input: bool, name: &str, ty: Option<&str>) -> String {
     format!("{} port {name} ({})", if input { "input" } else { "output" }, ty.unwrap_or("type not known"))
 }
 
-/// What hovering a port says.
-fn port_tip(ui: &mut Ui, p: &describe::PortAbout) {
-    ui.horizontal(|ui| {
-        ui.strong(&p.name);
-        let ty = p.ty.as_deref();
-        ui.label(RichText::new(ty.unwrap_or("type not known")).color(type_colour(ty)));
-    });
-    p.notes.iter().for_each(|n| {
-        ui.weak(n);
-    });
+/// What the hint line says over a port beside its name and type: its notes.
+fn port_hint(words: String, p: &describe::PortAbout) -> String {
+    std::iter::once(words).chain(p.notes.iter().cloned()).collect::<Vec<_>>().join("; ")
 }
 
-fn wire_tip(ui: &mut Ui, line: &Line) {
-    if let Item::Edge(id) = &line.item {
-        ui.strong(id.to_string());
-    }
-    let ty = line.ty.as_deref();
-    ui.label(RichText::new(ty.unwrap_or("type not known")).color(type_colour(ty)));
-    for (ends, said) in line.said() {
-        // Made once per way: each by its own ends.
-        if let Some(ends) = ends {
-            ui.strong(ends);
-        }
-        said.iter().for_each(|s| {
-            ui.label(s);
-        });
-    }
-    line.reasons.iter().for_each(|r| {
-        ui.label(RichText::new(r).color(look(Key::Wrong).words));
+/// What the hint line says over a wire: its edge and type, what the program says of it (each
+/// way by its own ends where it was made once per way), why it is wrong.
+fn wire_hint(line: &Line) -> String {
+    let ty = line.ty.as_deref().unwrap_or("type not known");
+    let edge = match &line.item {
+        Item::Edge(id) => format!(" {id}"),
+        _ => String::new(),
+    };
+    let said = line.said().into_iter().map(|(ends, said)| match ends {
+        Some(ends) => format!("{ends}: {}", said.join(", ")),
+        None => said.join(", "),
     });
+    let parts = std::iter::once(format!("a wire{edge} ({ty})")).chain(said).chain(line.reasons.iter().cloned());
+    parts.collect::<Vec<_>>().join("; ")
 }
 
 /// What of the editor the canvas draws.
@@ -303,14 +293,14 @@ impl Canvas {
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.set_height(row);
             ui.add_space(4.0);
-            if ui.small_button("tidy").on_hover_text("every node to where the layout puts it").clicked() {
+            if ui.small_button("tidy").tip("every node to where the layout puts it").clicked() {
                 done.0.extend([Command::Tidy, Command::Look(Camera::Fit)]);
             }
             let about = format!("each box tinted by its share of the frame's measured time, with its milliseconds, averaged over the last {} frames; while on, the run measures the time of each function (the option time functions)", scene::WINDOW);
-            if ui.selectable_label(timed, "🔥 cost").on_hover_text(about).clicked() {
+            if ui.selectable_label(timed, "🔥 cost").tip(about).clicked() {
                 done.0.push(boundary::timed(!timed));
             }
-            if ui.small_button("fit").on_hover_text("the whole graph (double click on the background)").clicked() {
+            if ui.small_button("fit").tip("the whole graph (double click on the background)").clicked() {
                 done.0.push(Command::Look(Camera::Fit));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -323,7 +313,7 @@ impl Canvas {
                 match super::mark(state, paused) {
                     Some(m) => {
                         let label = RichText::new(m.label).color(Color32::BLACK).background_color(m.colour);
-                        ui.add(egui::Label::new(label).truncate()).on_hover_text(state.to_string());
+                        ui.add(egui::Label::new(label).truncate()).tip(state.to_string());
                     }
                     None => {
                         ui.add(egui::Label::new(RichText::new(state.to_string()).color(colour(state))).truncate());
@@ -348,7 +338,7 @@ impl Canvas {
             ui.add_space(4.0);
             let why = "A node of no kernel of its own is in the default kernel. It lives on the host's device, the one the system itself runs on: the graph does not say it and cannot change it.";
             let host = scene.host.as_deref().unwrap_or("none: no API of the library reaches the host");
-            ui.label(RichText::new(format!("default kernel = {host}")).color(knobs::DIM)).on_hover_text(why);
+            ui.label(RichText::new(format!("default kernel = {host}")).color(knobs::DIM)).tip(why);
             ui.add_space(8.0);
             for (name, on, reasons) in &scene.kernels {
                 let (title, devices) = (format!("kernel {name}"), format!("= {}", on.join(",")));
@@ -374,13 +364,13 @@ impl Canvas {
                             ui.close();
                         }
                     });
-                    if ui.button("remove").on_hover_text("a node in it stays in it, and says so").clicked() {
+                    if ui.button("remove").tip("a node in it stays in it, and says so").clicked() {
                         done.edit(Edit::RemoveKernel { name: name.clone() });
                         ui.close();
                     }
                 });
                 let wrong = if reasons.is_empty() { knobs::BRIGHT } else { RED };
-                let devices = ui.button(RichText::new(devices).color(wrong)).on_hover_text("the devices driving it");
+                let devices = ui.button(RichText::new(devices).color(wrong)).tip("the devices driving it");
                 if devices.clicked() {
                     done.0.push(Command::Ask(Ask::pick(Choice::KernelDevices { name: name.clone() }, under(&devices))));
                 }
@@ -450,13 +440,12 @@ impl Canvas {
             all.filter(|d| d.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1)
         });
         self.hovered = back.contains_pointer().then(|| hint::Under::at(&[At::Background], "the background"));
+        // A component dragged from the library: the hint line says where it goes, no tip follows the pointer.
+        if let Some(c) = egui::DragAndDrop::payload::<library::Dragged>(ui.ctx()).filter(|_| back.contains_pointer()) {
+            self.hovered = Some(hint::Under { at: &[At::Dragged], what: format!("{}: onto the canvas", c.0), drop: Some(Ok("a node of it here".into())), of: None });
+        }
         if let Some(line) = near.map(|i| &scene.lines[i]) {
-            let ty = line.ty.as_deref().unwrap_or("type not known");
-            let edge = match &line.item {
-                Item::Edge(id) => format!(" {id}"),
-                _ => String::new(),
-            };
-            self.hovered = Some(hint::Under::at(&[At::Wire], format!("a wire{edge} ({ty})")).of(Pointed::Item(line.item.clone())));
+            self.hovered = Some(hint::Under::at(&[At::Wire], wire_hint(line)).of(Pointed::Item(line.item.clone())));
         }
         self.background(ui, &back, &frame, scene, near, &boxes, done);
         if let Some(c) = back.dnd_release_payload::<library::Dragged>()
@@ -490,11 +479,6 @@ impl Canvas {
         self.badges(ui, scene, &paths, &boxes, &frame);
         for (node, r) in scene.nodes.iter().zip(&boxes) {
             self.node(ui, node, *r, &frame, drawn, scene, done);
-        }
-        if let Some(i) = near
-            && !back.dragged()
-        {
-            back.on_hover_ui_at_pointer(|ui| wire_tip(ui, &scene.lines[i]));
         }
         if let Some(from) = self.from
             && let Some(to) = ui.input(|i| i.pointer.latest_pos())
@@ -669,7 +653,9 @@ impl Canvas {
                 Item::Output(_) => "output node",
                 _ => "node",
             };
-            self.hovered = Some(hint::Under::at(&[At::Node], format!("{kind} {} ({})", node.title, node.subtitle)).of(Pointed::Item(node.item.clone())));
+            let doc = Some(node.doc.as_str()).filter(|d| !d.is_empty()).map(|d| format!("; {d}")).unwrap_or_default();
+            let what = format!("{kind} {} ({}){doc}", node.title, node.subtitle);
+            self.hovered = Some(hint::Under::at(&[At::Node], what).of(Pointed::Item(node.item.clone())));
         }
         if keys::PICK.clicked_at_all(&whole) || keys::MOVE_NODE.started(&whole) && !picked {
             done.0.push(Command::Pick { items: vec![node.item.clone()], add: keys::PICK_ALSO.clicked(&whole) });
@@ -785,13 +771,6 @@ impl Canvas {
                 self.port(ui, p, at, frame, (input, readable, lit), r, id, (&target, scene), done);
             }
         }
-        whole.on_hover_ui(|ui| {
-            ui.strong(&node.title);
-            ui.label(&node.subtitle);
-            if !node.doc.is_empty() {
-                ui.weak(&node.doc);
-            }
-        });
         self.rename(ui, node, r, frame, done);
     }
 
@@ -835,13 +814,11 @@ impl Canvas {
             };
         }
         let mut asked = keys::MENU.clicked_at_all(&dragged);
-        let words = port_words(input, &p.about.name, p.about.ty.as_deref());
+        let words = port_hint(port_words(input, &p.about.name, p.about.ty.as_deref()), &p.about);
         if dragged.contains_pointer() {
             self.hovered = Some(hint::Under::at(&[At::Port], words.clone()).of(target.pointed()));
         }
-        if !readable || p.about.name.is_empty() {
-            dragged.on_hover_ui(|ui| port_tip(ui, &p.about));
-        } else {
+        if readable && !p.about.name.is_empty() {
             let row = match input {
                 true => Rect::from_min_max(at - Vec2::new(size, 7.0 * z), Pos2::new(r.center().x, at.y + 7.0 * z)),
                 false => Rect::from_min_max(Pos2::new(r.center().x, at.y - 7.0 * z), at + Vec2::new(size, 7.0 * z)),
@@ -851,7 +828,6 @@ impl Canvas {
             if named.contains_pointer() {
                 self.hovered = Some(hint::Under::at(&[At::Port], words).of(target.pointed()));
             }
-            named.on_hover_ui(|ui| port_tip(ui, &p.about));
         }
         let of = match target {
             Target::Out(end) => Some(Of::Port { end: end.clone(), output: true }),
@@ -1092,8 +1068,8 @@ impl Canvas {
             if fold.clicked() {
                 done.0.push(Command::Fold { item: node.item.clone(), on: !node.folded });
             }
-            if what != whole {
-                fold.on_hover_text(whole);
+            if what != whole && fold.contains_pointer() {
+                self.hovered = Some(hint::Under::at(&[At::Node], whole.clone()).of(Pointed::Item(node.item.clone())));
             }
         }
         for k in &node.knobs {

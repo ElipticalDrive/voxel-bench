@@ -1,5 +1,6 @@
 //! The one picker of every list of choices: a filter, the entries in groups, what cannot fit
 //! last with why. The arrows move, Enter picks, Escape closes.
+use crate::ui::tip::Tip;
 use egui::{Color32, FontId, Popup, PopupCloseBehavior, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2};
 
 use super::{ORANGE, keys, knobs};
@@ -12,6 +13,8 @@ use crate::{
 /// The least width; it grows to fit its entries, up to the window's.
 const WIDTH: f32 = 460.0;
 const HEIGHT: f32 = 430.0;
+/// The size a window of graph files opens at.
+const WINDOW: [f32; 2] = [1000.0, 700.0];
 const ROW: f32 = 20.0;
 /// A row's height where entries are drawn small beside their names.
 const SKETCHED: f32 = 30.0;
@@ -53,6 +56,8 @@ pub struct Picker {
     sort: choose::Sort,
     ordered: Option<choose::Sort>,
     flip: Option<bool>,
+    /// Shown in a window of its own.
+    windowed: bool,
 }
 
 /// A facet and a value of it.
@@ -136,19 +141,23 @@ impl Picker {
         let mut open = true;
         let mut picked = None;
         let hints = editor.hints;
-        let shown = Popup::new(ui.id().with(("picker", count)), ui.ctx().clone(), pos, ui.layer_id())
-            .open_bool(&mut open)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .width(width)
-            .show(|ui| {
-                picked = self.inside(ui, &choice, width);
-                // An entry under the pointer: the hint line along the picker.
-                if hints {
-                    super::hint::draw(ui, ui.min_rect(), super::keys::On::Picker, None);
-                }
-            });
-        if let (Some(shown), Some(card)) = (shown, &self.card) {
-            card_beside(ui, shown.response.rect, card);
+        if choose::of_files(&choice) {
+            self.window(ui.ctx(), &choice, (&mut open, &mut picked), hints);
+        } else {
+            let shown = Popup::new(ui.id().with(("picker", count)), ui.ctx().clone(), pos, ui.layer_id())
+                .open_bool(&mut open)
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                .width(width)
+                .show(|ui| {
+                    picked = self.inside(ui, &choice, width, HEIGHT);
+                    // An entry under the pointer: the hint line along the picker.
+                    if hints {
+                        super::hint::draw(ui, ui.min_rect(), super::keys::On::Picker, None);
+                    }
+                });
+            if let (Some(shown), Some(card)) = (shown, &self.card) {
+                card_beside(ui, shown.response.rect, card);
+            }
         }
         if let Some(list) = self.flip.take() {
             editor.push(Command::PickerList(list));
@@ -164,7 +173,48 @@ impl Picker {
         }
     }
 
-    fn inside(&mut self, ui: &mut Ui, choice: &Choice, width: f32) -> Option<String> {
+    /// A picker of graph files, in a window of its own: the list with room, the card of the
+    /// file hovered or keyed beside it. A click keys an entry, a double click or Enter picks it;
+    /// Escape or closing the window closes it, picking nothing.
+    fn window(&mut self, ctx: &egui::Context, choice: &Choice, (open, picked): (&mut bool, &mut Option<String>), hints: bool) {
+        let id = egui::ViewportId::from_hash_of("graph files");
+        // As wide as its entries ask with the card beside, up to the editor's window.
+        let wide = (self.width + CARD + 40.0).max(WINDOW[0]).min(ctx.content_rect().width() - 2.0 * MARGIN);
+        let size = [wide, WINDOW[1]];
+        let builder = crate::icon::viewport(&format!("MultiRenderer: {}", title(choice))).with_inner_size(size);
+        ctx.show_viewport_immediate(id, builder, |ui, class| {
+            if class == egui::ViewportClass::Immediate && ui.input(|i| i.viewport().close_requested()) {
+                *open = false;
+            }
+            if keys::CLOSE.taken(ui.ctx()) {
+                *open = false;
+            }
+            if class != egui::ViewportClass::Immediate {
+                ui.set_min_size(size.into());
+            }
+            let all = ui.available_rect_before_wrap();
+            let all = if class == egui::ViewportClass::Immediate { ui.max_rect().union(all) } else { all };
+            ui.painter().rect_filled(all, 0.0, ui.visuals().panel_fill);
+            let all = all.shrink(8.0);
+            let card = (CARD + 16.0).min(all.width() - self.width.min(all.width()));
+            let (list, beside) = all.split_left_right_at_x(all.max.x - card);
+            let mut left = ui.new_child(egui::UiBuilder::new().id_salt("list").max_rect(list.with_max_x(list.max.x - 8.0)));
+            self.windowed = true;
+            let high = (list.height() - 160.0).max(4.0 * ROW);
+            let width = left.available_width();
+            *picked = self.inside(&mut left, choice, width, high);
+            if hints {
+                super::hint::draw(&left, left.min_rect(), super::keys::On::Picker, None);
+            }
+            if let Some(card) = &self.card {
+                let mut right = ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(beside));
+                ScrollArea::vertical().id_salt("card").show(&mut right, |ui| card_inside(ui, card));
+            }
+            ui.allocate_rect(all, Sense::hover());
+        });
+    }
+
+    fn inside(&mut self, ui: &mut Ui, choice: &Choice, width: f32, height: f32) -> Option<String> {
         ui.set_width(width);
         let sketched = self.groups.iter().flat_map(|g| &g.entries).any(|e| e.sketch.is_some() || e.picture.is_some());
         let tall = if sketched { SKETCHED } else { ROW } * super::text_scale(ui);
@@ -278,8 +328,8 @@ impl Picker {
             self.first &= step == 0;
             // What the keys are at stays in view.
             let place = rows.iter().position(|r| r.at() == Some(self.at)).unwrap_or(0) as f32 * tall;
-            let high = HEIGHT.min(tall * rows.len() as f32);
-            let mut list = ScrollArea::vertical().id_salt("list").max_height(HEIGHT).auto_shrink([false, true]);
+            let high = height.min(tall * rows.len() as f32);
+            let mut list = ScrollArea::vertical().id_salt("list").max_height(height).auto_shrink([false, true]);
             if step != 0 {
                 let top = if place <= tall { 0.0 } else { place };
                 self.offset = self.offset.clamp(place + tall - high, top.max(place + tall - high));
@@ -293,7 +343,7 @@ impl Picker {
                         Row::Group(g) => {
                             ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, &g.name, FontId::proportional(12.0 * super::text_scale(ui)), super::BLUE);
                             if !g.doc.is_empty() {
-                                response.on_hover_text(&g.doc);
+                                response.tip(&g.doc);
                             }
                         }
                         Row::Branch(k, Twig::Branch { depth, path, name, count, open }) => {
@@ -307,8 +357,11 @@ impl Picker {
                         Row::Branch(..) => {}
                         Row::Entry(k, depth, e) => {
                             entry(ui, e, rect.with_min_x(rect.min.x + *depth as f32 * INDENT), *k == self.at, response.hovered());
-                            if response.clicked() {
+                            // In a window a click keys it and a double click picks it; else a click picks it.
+                            if response.double_clicked() || response.clicked() && !self.windowed {
                                 picked = Some(e.key.clone());
+                            } else if response.clicked() {
+                                (self.at, self.keyed, self.first) = (*k, true, false);
                             }
                             if response.hovered() {
                                 hovered = Some(*k);
@@ -318,7 +371,7 @@ impl Picker {
                                 // Beside the list, which stays as it is.
                                 continue;
                             }
-                            response.on_hover_ui(|ui| {
+                            response.tip_ui(|ui| {
                                 ui.strong(&e.text);
                                 if !e.doc.is_empty() {
                                     ui.label(&e.doc);
@@ -395,13 +448,13 @@ fn chips(ui: &mut Ui, chips: &[Chip], open: &[String], chosen: &[Fact]) -> Optio
                         }
                         choose::Shown::More(f, more) => {
                             let text = RichText::new(format!("+{more}")).size(small).color(knobs::DIM);
-                            if ui.add(egui::Button::new(text)).on_hover_text(format!("every {f}")).clicked() {
+                            if ui.add(egui::Button::new(text)).tip(format!("every {f}")).clicked() {
                                 clicked = Some(Clicked::Facet(f.clone()));
                             }
                         }
                         choose::Shown::Fold(f) => {
                             let text = RichText::new("−").size(small).color(knobs::DIM);
-                            if ui.add(egui::Button::new(text)).on_hover_text("fold").clicked() {
+                            if ui.add(egui::Button::new(text)).tip("fold").clicked() {
                                 clicked = Some(Clicked::Facet(f.clone()));
                             }
                         }
@@ -425,34 +478,37 @@ fn card_beside(ui: &Ui, beside: Rect, card: &Card) {
     let room = ui.ctx().content_rect();
     let x = if beside.max.x + 8.0 + CARD + MARGIN <= room.max.x { beside.max.x + 8.0 } else { (beside.min.x - 8.0 - CARD - MARGIN).max(room.min.x) };
     egui::Area::new(ui.id().with("picker card")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(x, beside.min.y)).interactable(false).show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_width(CARD);
-            if !card.description.is_empty() {
-                ui.label(&card.description);
-                ui.add_space(4.0);
-            }
-            let small = 12.0 * super::text_scale(ui);
-            for (facet, values) in &card.facets {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new(facet).size(small).color(super::BLUE));
-                    ui.label(RichText::new(values.join(", ")).size(small).color(knobs::BRIGHT));
-                });
-            }
-            let left = ui.cursor().min + Vec2::new(0.0, 6.0);
-            if let Some((rect, boxes, wires)) = card.placed([left.x, left.y], CARD, CARD_SKETCH) {
-                let tints = card.sketch.as_ref().map_or(&[][..], |s| &s.1[..]);
-                let rect = Rect::from_min_max(Pos2::new(rect[0], rect[1]), Pos2::new(rect[2], rect[3]));
-                ui.allocate_rect(rect.expand2(Vec2::new(0.0, 3.0)), Sense::hover());
-                draw(ui, rect, &boxes, &wires, tints, true);
-            }
-            if let Some(p) = &card.picture {
-                let side = CARD_SKETCH.min(CARD);
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
-                picture(ui, rect, p);
-            }
-        });
+        egui::Frame::popup(ui.style()).show(ui, |ui| card_inside(ui, card));
     });
+}
+
+/// What a card shows, in `ui`.
+fn card_inside(ui: &mut Ui, card: &Card) {
+    ui.set_width(CARD);
+    if !card.description.is_empty() {
+        ui.label(&card.description);
+        ui.add_space(4.0);
+    }
+    let small = 12.0 * super::text_scale(ui);
+    for (facet, values) in &card.facets {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new(facet).size(small).color(super::BLUE));
+            ui.label(RichText::new(values.join(", ")).size(small).color(knobs::BRIGHT));
+        });
+    }
+    let left = ui.cursor().min + Vec2::new(0.0, 6.0);
+    if let Some((rect, boxes, wires)) = card.placed([left.x, left.y], CARD, CARD_SKETCH) {
+        let tints = card.sketch.as_ref().map_or(&[][..], |s| &s.1[..]);
+        let rect = Rect::from_min_max(Pos2::new(rect[0], rect[1]), Pos2::new(rect[2], rect[3]));
+        ui.allocate_rect(rect.expand2(Vec2::new(0.0, 3.0)), Sense::hover());
+        draw(ui, rect, &boxes, &wires, tints, true);
+    }
+    if let Some(p) = &card.picture {
+        let side = CARD_SKETCH.min(CARD);
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+        picture(ui, rect, p);
+    }
 }
 
 /// A graph drawn small in `rect`: its boxes, tinted as on the canvas, and its wires.

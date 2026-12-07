@@ -1,4 +1,5 @@
 //! The menus of the canvas: of its background, a node, an edge, a port.
+use crate::ui::tip::Tip;
 use egui::{Id, Popup, PopupCloseBehavior, Pos2, RichText, TextEdit, Ui};
 use mr_core::{Graph, graph::{EdgeSpec, End}};
 
@@ -141,7 +142,7 @@ impl Menu {
         for (i, gate) in e.gates.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.weak(format!("gate {i}"));
-                if ui.small_button("✖").on_hover_text("remove the gate").clicked() {
+                if ui.small_button("✖").tip("remove the gate").clicked() {
                     given.edit(Edit::RemoveGate { edge: id.clone(), gate: i });
                 }
             });

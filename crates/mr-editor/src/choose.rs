@@ -572,6 +572,11 @@ fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
     (typed, shipped.into_iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p))).collect())
 }
 
+/// Whether a choice is of graph files: its picker is a window of its own.
+pub fn of_files(choice: &Choice) -> bool {
+    matches!(choice, Choice::File { .. } | Choice::Copy | Choice::Reference)
+}
+
 /// The graph files a choice lists, whose leading comments it shows.
 pub fn listed(o: &Offer, choice: &Choice) -> Vec<PathBuf> {
     let copies = match choice {

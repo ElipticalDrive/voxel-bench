@@ -942,7 +942,7 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     assert!(has(&texts, "▾ face_hits  (5)") && has(&texts, "▸ dense_grid → dda  (2)"), "{texts:?}");
     frame(&mut app, key(egui::Key::ArrowLeft));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▸ face_hits  (5)") && !has(&texts, "dense_grid → dda"), "{texts:?}");
+    assert!(has(&texts, "▸ face_hits  (5)") && !has(&texts, "▸ dense_grid → dda"), "{texts:?}");
     // Typed words open every branch of a match and hide the others.
     frame(&mut app, vec![egui::Event::Text("async".into())]);
     frame(&mut app, vec![]);

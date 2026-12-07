@@ -1,5 +1,6 @@
 //! What lies over a tile's picture: the legend of a field's colours, the element under the
 //! pointer, the menu of how the value is shown; and a value as a table.
+use crate::ui::tip::Tip;
 use egui::{Align2, Color32, FontId, Galley, Id, Painter, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2};
 use mr_core::{Stored, compile::Output};
 use mr_parts::sink::Sink;
@@ -308,7 +309,7 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
             }
         }
         ui.separator();
-        if ui.button("save picture").on_hover_text("the tile as it is shown, and beside it the value's words, in runs/").clicked() {
+        if ui.button("save picture").tip("the tile as it is shown, and beside it the value's words, in runs/").clicked() {
             did.push(Command::SavePicture(which(), name(), unsaved(&open.doc.name(), &output.name)));
             ui.close();
         }

@@ -90,18 +90,19 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
 
 **The toolbar,** left to right:
 
-- 📂 Open: a picker of an empty graph (`New`), the file typed if there is one, the recent files
+- 📂 Open: a window of its own (as a pane's window; Esc or closing it closes it, opening
+  nothing) holding the picker of an empty graph (`New`), the file typed if there is one, the recent files
   and the graphs shipped, the basic graphs (`graphs/` beside the executable, else in the
   source tree it was built from), every one of them listed there and opened as a copy. The
   repository records no graph as verified correct (its scores are per component), so the list
   marks none. Each file says what it is, read from the file: its leading comment, then what it
   is made of (node types, components, input types, devices and APIs it states; with no comment,
   that first); the words typed narrow the list over the path, the comment and what it is made
-  of, and Enter opens the first left. Beside each file its graph is drawn small, without text:
+  of, and Enter opens the first left; a click keys a file, a double click opens it. Beside each file its graph is drawn small, without text:
   its boxes and wires laid out as the canvas lays them, inputs and outputs tinted by their type
   (laid out once, when the file is read; what was read is kept across openings of the picker,
-  and a file is read again only when its modification time or size changed). Listed (not as a tree), a header over the list, `order by name | changed | nodes`, orders it: a click orders by that, ascending; again, descending (`picker-sort`; kept with the session as the choice of tree or list is; files not read go last; the tree keeps its own order). Hovering a file shows its card beside the picker (to
-  its right, else its left; the list stays as it is): the file's whole leading comment, what it
+  and a file is read again only when its modification time or size changed). Listed (not as a tree), a header over the list, `order by name | changed | nodes`, orders it: a click orders by that, ascending; again, descending (`picker-sort`; kept with the session as the choice of tree or list is; files not read go last; the tree keeps its own order). Hovering a file shows its card beside the list, in
+  the window: the file's whole leading comment, what it
   is made of by facet, and its graph drawn larger, each box with its name where it fits. Once
   the arrows move, the card is of the file they are at, until the pointer moves again. Above the list, chips: every value of what the files
   listed are made of, by facet (node types, components, inputs, devices, APIs: nothing named by
@@ -124,7 +125,8 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   no kind (not read, or `New`) stands at the top. As a list, the files are in their groups as
   before. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
-  and the file read is refused there: a copy never writes it. The picker grows to fit its entries' names, up to the window's width; a path too
+  and the file read is refused there: a copy never writes it. Its picker is the same window,
+  and so is that of the reference graph. The list takes the window's room; a path too
   long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
   where the editor was started) and says when it replaces a file; Esc or a click beside the
   question leaves it. ⟲ ⟳ undo and redo.
@@ -193,7 +195,7 @@ readable (0.75) nor above 1.25; a graph too large for that is shown from its inp
 opens the picker of components of the same node type), and chips: its kernel (coloured per
 kernel, when not the default one), its API and devices when stated (a click picks them). Input
 ports are on its left edge, output ports on its right, each a dot in its edge type's colour
-with its name; hovering a port says its type and what its declaration says. Its knobs are rows
+with its name; over a port the hint line says its type and what its declaration says. Its knobs are rows
 under the ports. Where a function of it is being built, `◔ building` is on its upper edge.
 What the last frame ran is marked at the upper left: a box none of whose functions ran (what
 they read being as before) is dimmed with `◌ unchanged`; one whose function ran in rounds says
@@ -318,11 +320,12 @@ gestures](#keys-and-gestures)):
 - *Pickers.* One widget for every list of choices (components, stored types, outputs, kernels,
   APIs, devices, graph files, worlds, where an output goes, the reference graph): a filter field
   with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
-  by node type), an entry's documentation on hover, ✔ at what is chosen now. What cannot fit comes
+  by node type), an entry's documentation in its tip, ✔ at what is chosen now. What cannot fit comes
   last, dim, with the reason in words, and so does a component whose description the library
   refuses, with the library's reason; picking it still makes the edit, and the compile says what
   is wrong. Up, Down, PageUp, PageDown move (in the tree of graph files Left and Right fold and
-  open), Enter or a click picks, Esc closes.
+  open), Enter or a click picks, Esc closes. The pickers of graph files are a window of their
+  own (📂 Open above); the others open where they were asked for.
 - *A component changed.* Click a node's component: another of the same node type is picked, and
   the knobs it does not declare and the edges at ports it has not are dropped, which the log
   says; an output node at a port it has not stays and says so.
@@ -508,8 +511,15 @@ The Keys pane lists the same table. `Ctrl` is the platform's command key. Runs n
 commands of the script (below) a gesture runs; the palette shows a command's keys from this
 column, and so do the toolbar's tips.
 
+Every tip of the editor follows one rule: shown after a short rest of the pointer, it is laid
+out beside what it describes, never over it: a row of a menu or picker has its tip beside the
+whole menu (right of it, else left), over none of its rows; anything else has it below its
+own rectangle, else above. The canvas draws no tip: what its node, port, wire or fold would
+say, and a component dragged from the library, is said by the hint line.
+
 Along the canvas's bottom edge, the hint line names what the pointer is over (a node with its
-component, a port with its type, a wire with its type, the background) and lists the canvas's
+component and description, a port with its type and notes, a wire with its type, what the
+program says of it and why it is wrong, the background) and lists the canvas's
 gestures of this table made there; holding Shift, Alt or Ctrl lists those made with it (and
 the window's), and the line says which modifiers make more there. While a wire is dragged it
 names the port or the background under the pointer and what letting go there does, or why a

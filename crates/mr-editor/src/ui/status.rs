@@ -1,5 +1,6 @@
 //! How the open graphs run: an open graph's state as a line and the reasons it does not compile;
 //! the pane of every one's status.
+use crate::ui::tip::Tip;
 use std::time::Duration;
 
 use egui::{CollapsingHeader, RichText, ScrollArea, text::{LayoutJob, TextWrapping}};
@@ -98,7 +99,7 @@ fn group(editor: &Editor, ui: &mut egui::Ui, g: &Group, pushed: &mut Vec<Command
         pushed.push(Command::Section(key, !open));
     }
     if !whole {
-        r.header_response.on_hover_text(text);
+        r.header_response.tip(text);
     }
 }
 
@@ -136,7 +137,7 @@ pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
                                         plot(ui, open.id, &times, open.session.judged().0);
                                     }
                                 }
-                                "kept" if ui.button("clear").on_hover_text("removes every build kept on disk: the next that is needed is built anew").clicked() => {
+                                "kept" if ui.button("clear").tip("removes every build kept on disk: the next that is needed is built anew").clicked() => {
                                     pushed.push(Command::ClearBuilds);
                                 }
                                 _ => {}
@@ -152,7 +153,7 @@ pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
             if r.header_response.clicked() {
                 pushed.push(Command::Section(key, !shown));
             }
-            r.header_response.on_hover_text(said);
+            r.header_response.tip(said);
         }
     });
     editor.wanted.disk |= wanted;

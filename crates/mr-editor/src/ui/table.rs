@@ -1,5 +1,6 @@
 //! Rows of cells in columns: each column as wide as its widest cell where there is room, the
 //! last wrapped; what is cut short is whole in its tooltip; a cell naming an item can be clicked.
+use crate::ui::tip::Tip;
 use std::sync::Arc;
 
 use egui::{Color32, CursorIcon, FontId, Galley, Rect, ScrollArea, Sense, Stroke, TextStyle, Ui, Vec2, text::{LayoutJob, TextWrapping}};
@@ -183,7 +184,7 @@ fn lay(ui: &mut Ui, salt: &str, columns: &[Column], (titles, rows): (&Vec<Cell>,
             }
             let tip: Vec<&str> = [(cut, cell.text.as_str()), (!cell.tip.is_empty(), cell.tip.as_str())].into_iter().filter(|t| t.0).map(|t| t.1).collect();
             if !tip.is_empty() {
-                r = r.on_hover_text(tip.join("\n"));
+                r = r.tip(tip.join("\n"));
             }
             let _ = r;
             x += widths[i] + GAP;

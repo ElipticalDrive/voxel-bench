@@ -1,4 +1,5 @@
 //! The Cost pane: what the shown graph's last measured frame cost, row by row.
+use crate::ui::tip::Tip;
 use std::time::Duration;
 
 use egui::ScrollArea;
@@ -23,7 +24,7 @@ pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
     let fps = open.session.speed().map_or("–".into(), |(fps, _)| format!("{fps:.1}"));
     let share = 100.0 * cost::measured_share(c);
     ui.label(format!("frame {:.2} ms   {fps} fps   {share:.1} % measured", 1e3 * c.whole.as_secs_f64()))
-        .on_hover_text("the driver's turn giving the last measured frame; fps over the last second");
+        .tip("the driver's turn giving the last measured frame; fps over the last second");
     let rows = cost::cells(c, open.doc.graph());
     let mut picked = None;
     ScrollArea::vertical().id_salt("cost").auto_shrink(false).show(ui, |ui| {

@@ -1,4 +1,5 @@
 //! The library browsed: components by node type, edge types, APIs, worlds.
+use crate::ui::tip::Tip;
 use egui::{CollapsingHeader, RichText, ScrollArea, Sense, TextEdit, Ui};
 
 use super::{RED, canvas::type_colour, keys};
@@ -183,13 +184,10 @@ fn entry(editor: &Editor, ui: &mut Ui, of: &str, e: &Entry, pushed: &mut Vec<Com
         if keys::ADD.started(&r) {
             r.dnd_set_drag_payload(Dragged(e.key.clone()));
         }
-        if keys::ADD.dragged(&r) {
-            egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), r.id, egui::PopupAnchor::Pointer).show(|ui| ui.label(format!("{}: onto the canvas", e.text)));
-        }
         if r.hovered() {
             super::hint::mark(ui, keys::On::Lists, super::hint::Under::at(&[keys::At::Component], e.text.clone()));
         }
-        r.on_hover_text(&e.doc);
+        r.tip(&e.doc);
     }
 }
 
@@ -210,7 +208,7 @@ fn group(editor: &Editor, ui: &mut Ui, g: &Group, pushed: &mut Vec<Command>) {
         }
         g.entries.iter().for_each(|e| entry(editor, ui, COMPONENTS, e, pushed));
     });
-    r.on_hover_text(&g.doc);
+    r.tip(&g.doc);
 }
 
 impl Library {

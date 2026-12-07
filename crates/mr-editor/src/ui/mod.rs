@@ -1,5 +1,6 @@
 //! The window's UI: a toolbar, the view of the running graphs, the shown graph's text and
 //! state, the status, the library, the log. It reads the editor and pushes commands; it changes nothing itself.
+use crate::ui::tip::Tip;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use egui::{Color32, Panel, RichText, TextEdit};
@@ -28,6 +29,7 @@ mod explain;
 mod inputs;
 mod hint;
 mod tour;
+pub(crate) mod tip;
 
 use crate::{
     command::{Command, Which},
@@ -200,14 +202,14 @@ impl Ui {
             ui.add_enabled_ui(shown.is_some(), |ui| {
                 for (text, label, tip) in [(false, "✏ graph", "the canvas: boxes and wires"), (true, "📄 text", "the graph's text, editable")] {
                     let on = shown.is_some_and(|s| s.1 == text);
-                    if ui.selectable_label(on, label).on_hover_text(tip).clicked() && !on {
+                    if ui.selectable_label(on, label).tip(tip).clicked() && !on {
                         editor.push(Command::AsText(Which::Shown, text));
                     }
                 }
             });
             let mut all = editor.notes_all;
             let tip = "beside each line of the text all the canvas shows of it (kernel, API and devices, knobs, what the last frame ran, cost), not only what is wrong and how its edges came out";
-            if ui.checkbox(&mut all, "all notes").on_hover_text(tip).changed() {
+            if ui.checkbox(&mut all, "all notes").tip(tip).changed() {
                 editor.push(Command::Notes(all));
             }
         });

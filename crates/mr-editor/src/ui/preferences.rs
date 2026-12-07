@@ -1,5 +1,6 @@
 //! The preferences: what the kept files hold that the user sets (the interface's scale, the
 //! text's beside it, the speed flown, the frame cap and the rate wanted).
+use crate::ui::tip::Tip;
 use egui::{Context, Grid, Slider, Window};
 
 use crate::{command::Command, editor::Editor, prefs::Scales};
@@ -47,7 +48,7 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
     let middle = ctx.content_rect().center();
     Window::new("Preferences").pivot(egui::Align2::CENTER_CENTER).default_pos(middle).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
         Grid::new("scales").num_columns(2).show(ui, |ui| {
-            ui.label("interface scale").on_hover_text("the whole interface, its text with it (Ctrl +, Ctrl -, Ctrl 0)");
+            ui.label("interface scale").tip("the whole interface, its text with it (Ctrl +, Ctrl -, Ctrl 0)");
             // Let go of, so that it does not move under the pointer.
             let mut scale = ui.data(|d| d.get_temp(egui::Id::new("scaling"))).unwrap_or(to.interface);
             let r = ui.add(slider(&mut scale));
@@ -59,22 +60,22 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
                 }
             }
             ui.end_row();
-            ui.label("text scale").on_hover_text("the text, beside the interface's scale");
+            ui.label("text scale").tip("the text, beside the interface's scale");
             ui.add(slider(&mut to.text));
             ui.end_row();
-            ui.label("fly speed").on_hover_text("how fast the camera flies (the wheel over the view)");
+            ui.label("fly speed").tip("how fast the camera flies (the wheel over the view)");
             let mut speed = editor.speed;
             if ui.add(egui::DragValue::new(&mut speed).range(0.1..=10_000.0).speed(0.05).max_decimals(2)).changed() {
                 editor.push(Command::Speed(speed));
             }
             ui.end_row();
             let mut hints = editor.hints;
-            if ui.checkbox(&mut hints, "hint line").on_hover_text("along the canvas and the view: what the pointer is over and what can be done there").changed() {
+            if ui.checkbox(&mut hints, "hint line").tip("along the canvas and the view: what the pointer is over and what can be done there").changed() {
                 editor.push(Command::Hints(hints));
             }
             ui.end_row();
             let mut as_text = editor.open_as_text;
-            if ui.checkbox(&mut as_text, "open graphs as text").on_hover_text("the graph pane starts in the text form; the switch above it works as ever").changed() {
+            if ui.checkbox(&mut as_text, "open graphs as text").tip("the graph pane starts in the text form; the switch above it works as ever").changed() {
                 editor.push(Command::OpenAsText(as_text));
             }
             ui.end_row();
@@ -85,7 +86,7 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
             ];
             for (name, about, now, usual, command) in rates {
                 let mut on = now.is_some();
-                ui.checkbox(&mut on, name).on_hover_text(about);
+                ui.checkbox(&mut on, name).tip(about);
                 let mut fps = now.unwrap_or(usual);
                 let r = ui.add_enabled(on, egui::DragValue::new(&mut fps).range(1.0..=10_000.0).speed(0.5).max_decimals(1));
                 let to = on.then_some(fps);
@@ -95,7 +96,7 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
                 ui.end_row();
             }
         });
-        if ui.button("Reset").on_hover_text("both scales back to 1").clicked() {
+        if ui.button("Reset").tip("both scales back to 1").clicked() {
             to = Scales::default();
         }
     });
