@@ -1,0 +1,111 @@
+use super::*;
+use crate::edges::ray_query::Full;
+
+/// A roof: the plane y = 1 over x from `from` to `to` (every z), met within tmax.
+struct Roof {
+    from: f32,
+    to: f32,
+}
+
+impl RayQuery<Plain> for Roof {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Plain>> {
+        if ray.dir[1] <= 0.0 {
+            return None;
+        }
+        let t = (1.0 - ray.origin[1]) / ray.dir[1];
+        let x = ray.origin[0] + ray.dir[0] * t;
+        (t <= tmax && x >= self.from && x <= self.to).then_some(Hit { material: 1, ..Hit::MISS })
+    }
+}
+
+const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
+const LIST: [materials::Material; 2] = [materials::Material { colour: [0.5, 0.25, 1.0] }, materials::Material { colour: [0.3, 0.6, 0.9] }];
+
+/// A random case: a sun above the ground, a hit (or a miss) along a ray going down, a roof.
+fn case(next: &mut impl FnMut() -> u32, i: usize) -> (Sunlight, Roof, Hit<Full>, Ray) {
+    let mut f = || (next() >> 8) as f32 / 16_777_216.0;
+    let d = [f() * 2.0 - 1.0, f() + 1.0 / 16.0, f() * 2.0 - 1.0];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let sun = Sunlight { toward: d.map(|c| c / len), strength: [f(), f(), f()] };
+    let from = f() * 4.0 - 2.0;
+    let roof = Roof { from, to: from + f() * 4.0 };
+    let normals = [[0, 1, 0], [1, 0, 0], [0, 0, -1], [0, -1, 0]];
+    let material = if i.is_multiple_of(5) { 0 } else { 1 + i as u16 % 2 };
+    let h = ray_query::axis_hit(f() * 100.0, [0, -1, 0], normals[i % 4], material);
+    let ray = Ray { origin: [f() * 4.0 - 2.0, 0.5, f()], dir: [f() - 0.5, -1.0, f() - 0.5] };
+    (sun, roof, h, ray)
+}
+
+/// The surface as one shadow ray shows it (the sky on a miss), as `lights::sun::shade` states it.
+fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Sunlight, query: &Q) -> Rgb {
+    if h.material == 0 {
+        return LIGHTS.sky;
+    }
+    let dir = sun.toward;
+    let n = h.part::<Orientation>();
+    let c = materials::colour(&LIST, h.material);
+    sun::shade(c, n, h.t, ray, &LIGHTS, dir, sun.strength, |origin| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
+}
+
+/// Density 0 is the shading of one shadow ray bit for bit, whatever `steps` says: random suns,
+/// roofs and hits.
+#[test]
+fn density_0_is_one_shadow_ray() {
+    let mut s = 4243u64;
+    let mut next = move || crate::seeded::next(&mut s);
+    for i in 0..4000 {
+        let (sun, roof, h, ray) = case(&mut next, i);
+        let node = Node { held: 0, density: 0.0, steps: 1 + next() % MOST };
+        let got = shade::<Full, Plain, _>(&h, &ray, &node, &LIST, &LIGHTS, &sun, &roof);
+        assert_eq!(got.map(f32::to_bits), one_ray(&h, &ray, &sun, &roof).map(f32::to_bits), "case {i}");
+    }
+}
+
+/// In the open (nothing shadows the medium nor the surface) the shares telescope: the pixel is
+/// `lights::medium::through` of the surface towards the sun's strength, the closed form of a
+/// medium scattering the sun in, whatever the number of parts, within 4e-6 (each of up to 33
+/// exponentials off by half an ulp of 1 below 1, 33 * 6e-8 = 2e-6, times strengths below 1,
+/// plus the sums' rounding), at densities to 0.2, distances to 100 and on misses.
+#[test]
+fn in_the_open_the_closed_form() {
+    let mut s = 99u64;
+    let mut next = move || crate::seeded::next(&mut s);
+    let open = Roof { from: 1.0e9, to: 2.0e9 };
+    let mut worst = 0.0f32;
+    for i in 0..4000 {
+        let (sun, _, h, ray) = case(&mut next, i);
+        let density = (next() % 2001) as f32 * 1.0e-4;
+        let node = Node { held: 0, density, steps: 1 + next() % MOST };
+        let got = shade::<Full, Plain, _>(&h, &ray, &node, &LIST, &LIGHTS, &sun, &open);
+        let length = if h.material == 0 { FAR } else { h.t };
+        let want = lights::medium::through([density; 3], length, one_ray(&h, &ray, &sun, &open), sun.strength);
+        for k in 0..3 {
+            worst = worst.max((got[k] - want[k]).abs());
+        }
+    }
+    assert!(worst < 4.0e-6, "{worst}");
+}
+
+/// A shaft: the sun straight up, a roof over x >= 0, a level ray along +x from x = -10 to a hit
+/// at t 20 (in the roof's shadow): the parts whose middle is at x < 0 scatter the sun in, the
+/// others not; so the pixel lies strictly between the medium seen all shadowed and all seen, by
+/// exactly the shares of the parts before x = 0 (in f64, within 1e-6).
+#[test]
+fn a_shaft() {
+    let sun = Sunlight { toward: [0.0, 1.0, 0.0], strength: [1.0, 1.0, 1.0] };
+    let roof = Roof { from: 0.0, to: 100.0 };
+    let h = ray_query::axis_hit(20.0, [10, 0, 0], [-1, 0, 0], 1);
+    let ray = Ray { origin: [-10.0, 0.5, 0.25], dir: [1.0, 0.0, 0.0] };
+    let c = one_ray(&h, &ray, &sun, &roof);
+    for (density, steps) in [(0.05, 4), (0.05, 8), (0.2, 32), (0.01, 7)] {
+        let got = shade::<Full, Plain, _>(&h, &ray, &Node { held: 0, density, steps }, &LIST, &LIGHTS, &sun, &roof);
+        let (d, n) = (f64::from(density), f64::from(steps));
+        let left = |i: u32| (-d * 20.0 * f64::from(i) / n).exp();
+        let lit: f64 = (0..steps).filter(|&i| -10.0 + 20.0 * (f64::from(i) + 0.5) / n < 0.0).map(|i| left(i) - left(i + 1)).sum();
+        assert!(lit > 0.0 && lit < 1.0 - left(steps), "{density} {steps}");
+        for k in 0..3 {
+            let want = f64::from(c[k]) * left(steps) + lit;
+            assert!((f64::from(got[k]) - want).abs() < 1.0e-6, "{density} {steps}: {got:?} {want}");
+        }
+    }
+}
