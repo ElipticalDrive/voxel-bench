@@ -1,12 +1,16 @@
 //! A storage: the non-empty cells in a perfect spatial hash (Lefebvre and Hoppe, 2006): a hash
 //! table H with no collisions, made so by a small table Phi of offsets; a lookup reads one
-//! entry of Phi and one slot of H. Holds full cells: no region, not lossy.
+//! entry of Phi and one slot of H. Holds full cells: no region, not lossy. Kept by the changes
+//! alone: a cleared or changed cell writes its slot's material; a new one its free slot, or, if
+//! taken, its group of Phi is placed again at a new offset (its old slots freed). Made afresh,
+//! with room for half as many cells again, only where H has no room left or no offset fits the
+//! group.
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -19,6 +23,11 @@ fn gcd(a: usize, b: usize) -> usize {
 /// The least integer whose cube is at least `n` (at least 1).
 fn cube_root_up(n: usize) -> usize {
     (1..).find(|k| k * k * k >= n).unwrap_or(1)
+}
+
+/// Cells a side from `lo` to `hi` (both included), at most i32::MAX.
+fn span(lo: [i32; 3], hi: [i32; 3]) -> [i32; 3] {
+    [0, 1, 2].map(|a| (hi[a] as i64 - lo[a] as i64 + 1).min(i32::MAX as i64) as i32)
 }
 
 /// The cell's position modulo `n` per axis (never negative).
@@ -45,6 +54,14 @@ pub struct Cells {
     phi: Vec<[u32; 3]>,
     /// H: cell and material, material 0 free.
     slots: Vec<([i32; 3], u16)>,
+    /// Per entry of Phi the cells of its group held in H.
+    groups: Vec<Vec<[i32; 3]>>,
+    /// The extent of the cells (what the bounds are kept by).
+    extent: Extent,
+    /// Words written by changes kept without making all afresh.
+    touched: u64,
+    /// Times all were made afresh.
+    made: u64,
 }
 
 /// The slot in H of `c` for the offset `o`: (c mod m + o) mod m per axis.
@@ -56,9 +73,29 @@ fn landing(c: [i32; 3], o: [usize; 3], m: usize) -> usize {
 /// A cell and its material.
 type Slot = ([i32; 3], u16);
 
+/// Phi, H and the groups of Phi's entries.
+type Tables = (Vec<[u32; 3]>, Vec<Slot>, Vec<Vec<[i32; 3]>>);
+
+/// The first offset, from one set by the group `g`, at which every cell of the group lands on
+/// a free slot of H and no two on one; none where there is none.
+fn offset(slots: &[Slot], g: usize, cells: &[[i32; 3]], m: usize) -> Option<[usize; 3]> {
+    let total = m * m * m;
+    let start = (g as u64).wrapping_mul(2_654_435_761) as usize % total;
+    let found = (0..total).map(|k| (start + k) % total).find(|&o| {
+        let o = [o % m, o / m % m, o / m / m];
+        let mut at: Vec<usize> = cells.iter().map(|&c| landing(c, o, m)).collect();
+        if at.iter().any(|&s| slots[s].1 != 0) {
+            return false;
+        }
+        at.sort_unstable();
+        at.windows(2).all(|w| w[0] != w[1])
+    })?;
+    Some([found % m, found / m % m, found / m / m])
+}
+
 impl Cells {
-    /// Phi and H for `m` and `r`, or none where some group finds no offset.
-    fn attempt(&self, m: usize, r: usize) -> Option<(Vec<[u32; 3]>, Vec<Slot>)> {
+    /// Phi, H and the groups for `m` and `r`, or none where some group finds no offset.
+    fn attempt(&self, m: usize, r: usize) -> Option<Tables> {
         let mut groups: Vec<Vec<Slot>> = vec![vec![]; r * r * r];
         let mut sorted: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
         sorted.sort_unstable();
@@ -71,41 +108,35 @@ impl Cells {
         let mut phi = vec![[0u32; 3]; r * r * r];
         let mut slots = vec![([0; 3], 0u16); total];
         for g in order {
-            let start = (g as u64).wrapping_mul(2_654_435_761) as usize % total;
-            let found = (0..total).map(|k| (start + k) % total).find(|&o| {
-                let o = [o % m, o / m % m, o / m / m];
-                let mut at: Vec<usize> = groups[g].iter().map(|&(c, _)| landing(c, o, m)).collect();
-                if at.iter().any(|&s| slots[s].1 != 0) {
-                    return false;
-                }
-                at.sort_unstable();
-                at.windows(2).all(|w| w[0] != w[1])
-            })?;
-            let o = [found % m, found / m % m, found / m / m];
+            let cells: Vec<[i32; 3]> = groups[g].iter().map(|h| h.0).collect();
+            let o = offset(&slots, g, &cells, m)?;
             phi[g] = o.map(|v| v as u32);
             for &(c, mat) in &groups[g] {
                 slots[landing(c, o, m)] = (c, mat);
             }
         }
-        Some((phi, slots))
+        let groups = groups.into_iter().map(|g| g.into_iter().map(|h| h.0).collect()).collect();
+        Some((phi, slots, groups))
     }
 
-    /// The tables made afresh from the cells.
-    fn rebuild(&mut self) {
+    /// The tables made afresh from the cells, H with at least `room` slots.
+    fn rebuild(&mut self, room: usize) {
+        self.made += 1;
+        self.extent = Extent::of(self.cells.keys().copied());
         let lo = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
         let hi = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
         let (Some(lo), Some(hi)) = (lo, hi) else {
-            *self = Cells { cells: std::mem::take(&mut self.cells), ..Cells::default() };
+            let (cells, made) = (std::mem::take(&mut self.cells), self.made);
+            *self = Cells { cells, made, ..Cells::default() };
             return;
         };
-        self.min = lo;
-        self.size = [0, 1, 2].map(|a| (hi[a] as i64 - lo[a] as i64 + 1).min(i32::MAX as i64) as i32);
+        (self.min, self.size) = (lo, span(lo, hi));
         let n = self.cells.len();
-        let m = cube_root_up(n);
+        let m = cube_root_up(room.max(n));
         let mut r = (1..).find(|k| 6 * k * k * k >= n && gcd(*k, m) == 1).unwrap_or(1);
         loop {
-            if let Some((phi, slots)) = self.attempt(m, r) {
-                (self.m, self.r, self.phi, self.slots) = (m, r, phi, slots);
+            if let Some((phi, slots, groups)) = self.attempt(m, r) {
+                (self.m, self.r, self.phi, self.slots, self.groups) = (m, r, phi, slots, groups);
                 return;
             }
             r += 1;
@@ -113,6 +144,56 @@ impl Cells {
                 r += 1;
             }
         }
+    }
+
+    /// The group of `cell` and the slot it lands on.
+    fn place(&self, cell: [i32; 3]) -> (usize, usize) {
+        let g = index(wrap(cell, self.r), self.r);
+        (g, landing(cell, self.phi[g].map(|v| v as usize), self.m))
+    }
+
+    /// One change kept in H: `false` where it cannot be (made afresh then). Writes the slot's
+    /// material (one word) for a cell held; for a new one its slot (four), or where that is
+    /// taken its group again: 5 g + 1 words at most, g the cells of the group with it.
+    fn keep(&mut self, cell: [i32; 3], material: u16) -> bool {
+        let (g, at) = self.place(cell);
+        if self.slots[at].1 != 0 && self.slots[at].0 == cell {
+            self.slots[at].1 = material;
+            self.touched += 1;
+            if material == 0 {
+                self.groups[g].retain(|&c| c != cell);
+                self.extent.count(cell, false);
+            }
+            return true;
+        }
+        if material == 0 {
+            return true;
+        }
+        let mut cells = self.groups[g].clone();
+        if self.slots[at].1 == 0 {
+            self.slots[at] = (cell, material);
+            self.touched += 4;
+        } else {
+            let m = self.m;
+            let old: Vec<usize> = cells.iter().map(|&c| self.place(c).1).collect();
+            let held: Vec<Slot> = old.iter().map(|&s| self.slots[s]).collect();
+            old.iter().for_each(|&s| self.slots[s].1 = 0);
+            cells.push(cell);
+            let Some(o) = offset(&self.slots, g, &cells, m) else {
+                old.iter().zip(&held).for_each(|(&s, &h)| self.slots[s] = h);
+                return false;
+            };
+            self.phi[g] = o.map(|v| v as u32);
+            for (&c, mat) in cells.iter().zip(held.iter().map(|h| h.1).chain([material])) {
+                self.slots[landing(c, o, m)] = (c, mat);
+            }
+            self.touched += old.len() as u64 + 4 * cells.len() as u64 + 1;
+            cells.pop();
+        }
+        cells.push(cell);
+        self.groups[g] = cells;
+        self.extent.count(cell, true);
+        true
     }
 }
 
@@ -170,8 +251,25 @@ impl Layout for Cells {
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         world_changes::put(&mut self.cells, cell, material);
     }
-    fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+    /// Each change kept in H where H has room for the cells and every one is kept; else all
+    /// made afresh, H with room for half as many cells again. The bounds follow the cells'
+    /// extent.
+    fn settle(&mut self, changes: &Self::By) {
+        let room = self.cells.len() * 3 / 2;
+        if self.m == 0 || self.cells.len() > self.m.pow(3) {
+            return self.rebuild(room);
+        }
+        for ch in changes.iter() {
+            if !self.keep(ch.cell, ch.material) {
+                return self.rebuild(room);
+            }
+        }
+        let Some((lo, hi)) = self.extent.ends() else { return self.rebuild(room) };
+        let n = span(lo, hi);
+        if (lo, n) != (self.min, self.size) {
+            (self.min, self.size) = (lo, n);
+            self.touched += 6;
+        }
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let c = self;
@@ -206,11 +304,12 @@ pub fn component() -> Component {
 mod tests {
     use super::*;
     use crate::same_bits::Made;
+    use world_changes::Change;
 
     fn made(cells: &[([i32; 3], u16)]) -> Cells {
         let mut t = Cells::default();
         t.cells.extend(cells.iter().copied());
-        t.rebuild();
+        t.rebuild(0);
         t
     }
 
@@ -248,5 +347,46 @@ mod tests {
             assert_eq!(t.material(c), mat);
         }
         assert_eq!(t.material([20, 0, 0]), 0);
+    }
+
+    /// After random batches of changes in a box (cells set, changed, cleared), the tables kept
+    /// by the changes answer every cell of the box and the bounds as the ones made afresh do;
+    /// each change writes at most 5 g + 1 words (g the cells of its group of Phi at the end,
+    /// at most the cells held), the bounds 6 a batch; made afresh only now and then.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 31u64;
+        let (mut batches, mut remade) = (0, 0);
+        for round in 0..30 {
+            let mut r = |m: i32| (kept::next(&mut s) % m as u32) as i32;
+            let n = [2 + r(12), 2 + r(12), 2 + r(12)];
+            let mut kept = Cells::default();
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(40) {
+                    let c = [r(n[0]) - 1, r(n[1]) - 1, r(n[2]) - 1];
+                    batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(3) as u16 });
+                }
+                let changes: Vec<_> =
+                    batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                let (before, was) = (kept.touched, kept.made);
+                kept::updated(&mut kept, &Arc::new(changes.clone()));
+                let largest = kept.groups.iter().map(Vec::len).max().unwrap_or(0) as u64;
+                let bound = changes.len() as u64 * (5 * largest + 1) + 6;
+                assert!(kept.touched - before <= bound, "round {round}");
+                (batches, remade) = (batches + 1, remade + (kept.made - was));
+                let fresh = made(&kept.cells.iter().map(|(&c, &m)| (c, m)).collect::<Vec<_>>());
+                assert_eq!(kept.bounds(), fresh.bounds(), "round {round}");
+                for x in -2..n[0] {
+                    for y in -2..n[1] {
+                        for z in -2..n[2] {
+                            let c = [x, y, z];
+                            assert_eq!(kept.material(c), fresh.material(c), "round {round}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(remade * 4 < batches, "made afresh {remade} times in {batches} batches");
     }
 }
