@@ -83,7 +83,7 @@ fn output(p: &mut Program) -> Vec<u32> {
 /// is the type's empty value; set by the caller, the next frame's output is it and holds; set
 /// again, the next frame changes. The output (of any stored type) is handed over as its stored
 /// words, shown as an image only where an observer of its type exists. A type with fields
-/// given in the text starts with them.
+/// given in the text starts with them, as the type stores them.
 #[test]
 fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
     let lib = planted();
@@ -111,9 +111,16 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
             let given = format!("input i : {name} {}=3\nnode p = pass_{k}\nedge i.value -> p.in\noutput o = p.out\n", f.name);
             let mut p = Program::compile(&Graph::parse(&given).unwrap(), &lib).unwrap();
             let words = output(&mut p);
-            assert_eq!(words[f.word], f.word_of(3.0).unwrap(), "{name}: field given in the text");
+            // As the type itself stores an element holding the field alone (a type whose words
+            // form one structure stores the canonical form of what it is given, as above).
+            let kept = |x: f64| {
+                let mut e = vec![0; stored.words];
+                e[f.word] = f.word_of(x).unwrap();
+                canonical(&e)[f.word]
+            };
+            assert_eq!(words[f.word], kept(3.0), "{name}: field given in the text");
             p.set_input_field("i", f.name, 4.0).unwrap();
-            assert_eq!(output(&mut p)[f.word], f.word_of(4.0).unwrap(), "{name}: field set");
+            assert_eq!(output(&mut p)[f.word], kept(4.0), "{name}: field set");
         }
     }
 }
