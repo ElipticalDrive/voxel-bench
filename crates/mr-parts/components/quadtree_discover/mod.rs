@@ -39,7 +39,7 @@ fn clip(t: &Tile, r: [u32; 4]) -> Option<Tile> {
 }
 
 /// The same in WGSL, `sight` once, `discover` one call per tile; children land in any order.
-const WGSL: &str = "
+const WGSL: &str = concat!("
 @group(0) @binding($bind.0) var<storage, read_write> $self.seen: array<u32, 4>;
 fn $self.sight() {
     let view = $any.view(0u);
@@ -60,8 +60,11 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
     let c = Tile(max(t.x0, seen.x), max(t.y0, seen.y), min(t.x1, seen.z), min(t.y1, seen.w));
     if (c.x0 >= c.x1 || c.y0 >= c.y1) { return; }
     if (c.x1 - c.x0 == 1u && c.y1 - c.y0 == 1u) {
-        let h = $query.cast($camera.ray(vec2<u32>(c.x0, c.y0), screen), f32($knob.tmax));
-        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, $as.hits.query(h));
+        let ray = $camera.ray(vec2<u32>(c.x0, c.y0), screen);
+        let h = $query.cast(ray, f32($knob.tmax));
+        var out = $as.hits.query(h);
+", ray_query::placed_wgsl!(), "
+        $scatter.hits(c.y0 * screen.x + c.x0, 0.0, out);
         return;
     }
     let m = vec2<u32>((c.x0 + c.x1 + 1u) / 2u, (c.y0 + c.y1 + 1u) / 2u);
@@ -70,7 +73,7 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
     $self.quarter(Tile(m.x, c.y0, c.x1, m.y));
     $self.quarter(Tile(m.x, m.y, c.x1, c.y1));
 }
-";
+");
 
 /// What the camera sees of the volume's bounds on the output `view` gives the size of (nothing
 /// for an empty volume), set as its state from those alone; for scalar code built together
@@ -115,7 +118,7 @@ pub fn discover<I, O, C, Q>(
 {
     let Some(t) = clip(tile, node.seen) else { return };
     if t.size() == [1, 1] {
-        let hit = query.cast(&cam.ray([t.x0, t.y0], screen), node.tmax).map_or(Hit::MISS, Hit::to);
+        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), node.tmax);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
         children.extend(t.quarters());
@@ -176,7 +179,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![

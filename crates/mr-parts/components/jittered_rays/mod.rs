@@ -55,7 +55,7 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
 ) -> Hit<O> {
     let (k, j) = (node.grid, node.jitter());
     let ray = cam.ray([px[0] * k + j[0], px[1] * k + j[1]], [extent[0] * k, extent[1] * k]);
-    query.cast(&ray, node.tmax).map_or(Hit::MISS, Hit::to)
+    ray_query::cast_placed(query, &ray, node.tmax)
 }
 ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     cam: &C, query: &Q) -> Hit<O>);
@@ -91,7 +91,7 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         knobs: vec![
             knob("seed", 1.0, "which jitters"),
             knob("grid", 4.0, "sub-pixels along each axis a jitter chooses among (below 1 taken as 1: the centres, no jitter)"),
@@ -158,9 +158,10 @@ mod tests {
                 for (px, screen) in [([0, 0], [7, 5]), ([6, 4], [7, 5]), ([3, 9], [16, 10])] {
                     let got: Hit<Full> = hits::<Full, Full, _, _>(&node, px, screen, &cam, &Echo);
                     let want = cam.ray([px[0] * grid + j[0], px[1] * grid + j[1]], [screen[0] * grid, screen[1] * grid]);
-                    assert_eq!(got, Echo.cast(&want, 1000.0).expect("a hit"));
+                    assert_eq!(got, Echo.cast(&want, 1000.0).expect("a hit").placed(&want));
                     if grid == 1 {
-                        assert_eq!(got, Echo.cast(&cam.ray(px, screen), 1000.0).expect("a hit"));
+                        let ray = cam.ray(px, screen);
+                        assert_eq!(got, Echo.cast(&ray, 1000.0).expect("a hit").placed(&ray));
                     }
                 }
             }

@@ -1,5 +1,6 @@
 //! Known answers, derived by hand: each pixel holds what the query answers along the camera's
-//! ray through it, asked up to t = 1000, a miss where it answers nothing.
+//! ray through it, asked up to t = 1000, a miss where it answers nothing; a hit holds the place
+//! on the face where the ray met it.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -30,7 +31,9 @@ impl RayQuery<Full> for Two {
 fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit<Full>>) -> Known {
     let cam: camera::Value = Arc::new(Rays(dirs.into_iter().map(|dir| Ray { origin: [0.5, 0.5, 0.0], dir }).collect()));
     let query: ray_query::Value<Full> = Arc::new(Two);
-    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    // The near cell's place on its -z side, met at (0.5, 0.5, 4): u = 1 - x, v = 1 - y.
+    let placed = |h: Hit<Full>| if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]) } else { h };
+    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits.into_iter().map(placed).collect() });
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(query), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

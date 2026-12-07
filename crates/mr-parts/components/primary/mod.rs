@@ -1,4 +1,6 @@
-//! Primary rays: for every pixel, asks a ray query along the camera's ray.
+//! Primary rays: for every pixel, asks a ray query along the camera's ray. Its hits give the
+//! place on the face themselves (`ray_query::place`, from the hit's orientation), so every
+//! query giving the orientation gives it through them.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -12,15 +14,18 @@ use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, 
 /// The function per pixel.
 #[inline]
 fn hit<C: Camera + ?Sized, I: Set, O: Set, Q: RayQuery<I> + ?Sized>(cam: &C, query: &Q, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Hit<O> {
-    query.cast(&cam.ray(px, screen), tmax).map_or(Hit::MISS, Hit::to)
+    ray_query::cast_placed(query, &cam.ray(px, screen), tmax)
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!("
 fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
-    let h = $query.cast($camera.ray(px, screen), f32($knob.tmax));
-    return $as.hits.query(h);
+    let ray = $camera.ray(px, screen);
+    let h = $query.cast(ray, f32($knob.tmax));
+    var out = $as.hits.query(h);
+", ray_query::placed_wgsl!(), "
+    return out;
 }
-";
+");
 
 pub struct Node {
     tmax: f32,
@@ -69,7 +74,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],

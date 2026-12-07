@@ -55,7 +55,7 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     let (screen, x0, y) = ([view.w, view.h], px[0] * 2, px[1]);
     let cast = x0 + (y.wrapping_add(node.frame) & 1);
     let cast = if cast < screen[0] { cast } else { x0 };
-    let hit = query.cast(&cam.ray([cast, y], screen), node.tmax).map_or(Hit::MISS, Hit::to);
+    let hit = ray_query::cast_placed(query, &cam.ray([cast, y], screen), node.tmax);
     hits.extend((x0..(x0 + 2).min(screen[0])).map(|x| (y * screen[0] + x, 0.0, hit)));
 }
 ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
@@ -100,7 +100,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![
             FnDecl {
@@ -172,7 +172,10 @@ mod tests {
                         }
                     }
                 }
-                let at = |x: u32, y: u32| Echo.cast(&cam.ray([x, y], [w, h]), 1000.0);
+                let at = |x: u32, y: u32| {
+                    let ray = cam.ray([x, y], [w, h]);
+                    Echo.cast(&ray, 1000.0).map(|h| h.placed(&ray))
+                };
                 let mut exact = 0;
                 for y in 0..h {
                     for x in 0..w {

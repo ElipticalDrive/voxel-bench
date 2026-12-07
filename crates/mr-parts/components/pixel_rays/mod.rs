@@ -1,5 +1,6 @@
 //! The reference of primary rays: each pixel's camera ray asked of the query, up to 1000
-//! along it; a miss where nothing is met.
+//! along it; a miss where nothing is met. Its hits give the place on the face themselves, as
+//! primary rays' do.
 mod known;
 
 use std::sync::Arc;
@@ -26,7 +27,7 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     cam: &C,
     query: &Q,
 ) -> Hit<O> {
-    query.cast(&cam.ray(px, extent), 1000.0).map_or(Hit::MISS, Hit::to)
+    ray_query::cast_placed(query, &cam.ray(px, extent), 1000.0)
 }
 ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(
     node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, query: &Q) -> Hit<O>);
@@ -56,7 +57,7 @@ fn run<O: Set>(node: &Node, io: &mut Io) {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

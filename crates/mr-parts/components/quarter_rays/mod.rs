@@ -42,7 +42,7 @@ pub fn quarter<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
         return;
     }
     if t.size() == [1, 1] {
-        let hit = query.cast(&cam.ray([t.x0, t.y0], screen), 1000.0).map_or(Hit::MISS, Hit::to);
+        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), 1000.0);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
         children.extend(t.quarters());
@@ -80,7 +80,7 @@ fn run<O: Set>(node: &Node, io: &mut Io) {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },

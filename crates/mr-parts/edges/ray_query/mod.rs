@@ -9,6 +9,8 @@
 //! holds is its type ([`Hit`]`<S>`, `S` a [`Set`] of the declared parts, [`Full`] all, [`Plain`]
 //! none); a provider gives each part it states it gives by its own builder call
 //! ([`Hit::with`], [`Hit::orientation`]), which computes nothing where the part is not held.
+//! The place on the face ([`Place`]) is given by whoever casts the rays, from the hit's
+//! orientation ([`cast_placed`], [`placed_wgsl`]), and never asked of a query.
 //!
 //! Code per set held: scalar element functions by [`holdings`] (one module per set of the
 //! declared parts, [`holdings_code`] naming the one the ports' holdings choose), node objects
@@ -27,6 +29,8 @@ pub use mr_core::Set;
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
 pub const ORIENTATION: &str = "orientation";
+/// The part of a hit given on demand: the place on the face where the ray met it ([`Place`]).
+pub const PLACE: &str = "place";
 /// The kind of difference of a hit of another cell or material, or a hit for a miss.
 pub const WRONG_CELL: &str = "wrong cell";
 
@@ -57,12 +61,77 @@ impl ElementPart for Orientation {
     }
 }
 
+/// The place on the face, as a part of hits: where on the face of its cell the ray met it, `[u,
+/// v]` each 0 to 1 ([`place`]). Given by whoever casts the ray, from the hit's orientation, so
+/// every query giving the orientation gives it through its caster.
+pub struct Place;
+
+impl ElementPart for Place {
+    const PART: TypePart = TypePart {
+        name: PLACE,
+        doc: "where on the face of its cell the ray met it, u across and v down the side as seen from outside, each 0 to 1 (by the orientation; none: as facing up)",
+    };
+    type Value = [f32; 2];
+    const NONE: [f32; 2] = [0.0; 2];
+    const FIELDS: &'static [(&'static str, Number)] = &[("u", Number::F32), ("v", Number::F32)];
+    #[inline]
+    fn write(v: &[f32; 2], out: &mut Vec<u32>) {
+        out.extend(v.map(f32::to_bits));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> [f32; 2] {
+        [f32::from_bits(w[0]), f32::from_bits(w[1])]
+    }
+    /// In steps of [`math::UNIT_STEP`], as the orientation.
+    fn differ(a: &[f32; 2], b: &[f32; 2]) -> Option<Difference> {
+        let (a3, b3) = ([a[0], a[1], 0.0], [b[0], b[1], 0.0]);
+        (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| Difference { kind: PLACE, steps: Some(math::unit_steps(&a3, &b3).max(1)) })
+    }
+}
+
+/// The side of a cell a surface of orientation `n` looks most towards: 0 to 5 for +x, -x, +y,
+/// -y, +z, -z (the axis of its largest component, of equal ones the first, by its sign); all
+/// zero (a ray starting inside a cell) as facing up (+y).
+#[inline]
+pub fn side(n: [f32; 3]) -> usize {
+    if n == [0.0; 3] {
+        return 2;
+    }
+    let mut axis = 0;
+    for a in 1..3 {
+        if n[a].abs() > n[axis].abs() {
+            axis = a;
+        }
+    }
+    2 * axis + usize::from(n[axis] < 0.0)
+}
+
+/// The place on the face of a hit at `t` along `ray` in `cell`, on the side of orientation `n`
+/// ([`side`]): the hit point within the cell (clamped to it), as seen from outside the side, y
+/// up: on +x u = 1 - z, on -x u = z, on +z u = x, on -z u = 1 - x, v = 1 - y on the four; on +y
+/// u = x, v = z; on -y u = x, v = 1 - z. The same in WGSL: `ray_query_place` ([`WGSL`]).
+#[inline]
+pub fn place(ray: &Ray, t: f32, cell: [i32; 3], n: [f32; 3]) -> [f32; 2] {
+    let p = [0, 1, 2].map(|a| (ray.origin[a] + ray.dir[a] * t - cell[a] as f32).clamp(0.0, 1.0));
+    let [x, y, z] = p;
+    match side(n) {
+        0 => [1.0 - z, 1.0 - y],
+        1 => [z, 1.0 - y],
+        2 => [x, z],
+        3 => [x, 1.0 - z],
+        4 => [x, 1.0 - y],
+        _ => [1.0 - x, 1.0 - y],
+    }
+}
+
 /// Calls `$m!` with the parts hits declare, each `(TYPE, "name")` in the order of their bits,
 /// and the arguments after it.
 #[cfg(not(feature = "planted"))]
 macro_rules! declared {
     ($m:ident $(, $a:tt)*) => {
-        $crate::edges::ray_query::$m! { [($crate::edges::ray_query::Orientation, "orientation")] $(, $a)* }
+        $crate::edges::ray_query::$m! {
+            [($crate::edges::ray_query::Orientation, "orientation"), ($crate::edges::ray_query::Place, "place")] $(, $a)*
+        }
     };
 }
 /// Calls `$m!` with the parts hits declare: the crate's tests plant one more ([`planted`]).
@@ -70,7 +139,11 @@ macro_rules! declared {
 macro_rules! declared {
     ($m:ident $(, $a:tt)*) => {
         $crate::edges::ray_query::$m! {
-            [($crate::edges::ray_query::Orientation, "orientation"), ($crate::edges::ray_query::planted::Mark, "mark")] $(, $a)*
+            [
+                ($crate::edges::ray_query::Orientation, "orientation"),
+                ($crate::edges::ray_query::planted::Mark, "mark"),
+                ($crate::edges::ray_query::Place, "place")
+            ] $(, $a)*
         }
     };
 }
@@ -146,6 +219,13 @@ impl<S: Set> Hit<S> {
     pub fn orientation(self, f: impl FnOnce() -> [f32; 3]) -> Hit<S> {
         self.with::<Orientation>(f)
     }
+    /// It giving the place on the face of `ray`'s hit ([`place`]), from its orientation, only
+    /// where held.
+    #[inline]
+    pub fn placed(self, ray: &Ray) -> Hit<S> {
+        let n = self.part::<Orientation>();
+        self.with::<Place>(|| place(ray, self.t, self.cell, n))
+    }
     /// Part `X`; its value of none where not held.
     #[inline]
     pub fn part<X: ElementPart>(&self) -> X::Value {
@@ -157,6 +237,33 @@ impl<S: Set> Hit<S> {
         Hit { t: self.t, cell: self.cell, material: self.material, parts: self.parts.keep_in(P::NONE) }
     }
 }
+
+/// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving the place
+/// on the face where held ([`Hit::placed`]): every caster of rays the same way.
+#[inline]
+pub fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray, tmax: f32) -> Hit<O> {
+    query.cast(ray, tmax).map_or(Hit::MISS, |h| h.to::<O>().placed(ray))
+}
+
+/// The same as [`cast_placed`] in WGSL, after the cast, for `concat!` into a caster's WGSL: the
+/// variable `out` (the element of the port `hits`, as `$as.hits.query` made it from the
+/// query's hit along the variable `ray`) given the place on the face where `hits` holds it.
+macro_rules! placed_wgsl {
+    () => {
+        "$holds hits.place
+    var n = vec3<f32>(0.0);
+$holds hits.orientation
+    n = vec3<f32>(out.nx, out.ny, out.nz);
+$end
+    if (out.material != 0u) {
+        let p = ray_query_place(ray, out.t, vec3<i32>(out.cx, out.cy, out.cz), n);
+        out.u = p.x;
+        out.v = p.y;
+    }
+$end"
+    };
+}
+pub(crate) use placed_wgsl;
 
 /// The orientation of a voxel's face entered along `axis` by a ray stepping `dir` (none: the
 /// ray starts inside the cell, all zero).
@@ -214,6 +321,29 @@ fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
     let d = ray.dir;
     let s = behind / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     return vec3<i32>(floor(ray.origin + d * t + d * s));
+}
+
+// The side a surface of orientation n looks most towards, 0 to 5 (ray_query::side).
+fn ray_query_side(n: vec3<f32>) -> u32 {
+    if (all(n == vec3<f32>(0.0))) { return 2u; }
+    let a = abs(n);
+    var axis = 0u;
+    if (a.y > a.x) { axis = 1u; }
+    if (a.z > a[axis]) { axis = 2u; }
+    return 2u * axis + select(0u, 1u, n[axis] < 0.0);
+}
+
+// The place on the face of a hit at t in cell, of orientation n (ray_query::place).
+fn ray_query_place(ray: Ray, t: f32, cell: vec3<i32>, n: vec3<f32>) -> vec2<f32> {
+    let p = clamp(ray.origin + ray.dir * t - vec3<f32>(cell), vec3<f32>(0.0), vec3<f32>(1.0));
+    switch ray_query_side(n) {
+        case 0u: { return vec2<f32>(1.0 - p.z, 1.0 - p.y); }
+        case 1u: { return vec2<f32>(p.z, 1.0 - p.y); }
+        case 2u: { return vec2<f32>(p.x, p.z); }
+        case 3u: { return vec2<f32>(p.x, 1.0 - p.z); }
+        case 4u: { return vec2<f32>(p.x, 1.0 - p.y); }
+        default: { return vec2<f32>(1.0 - p.x, 1.0 - p.y); }
+    }
 }
 
 // Where the ray enters the box lo .. hi within [0, limit], or -1 (box_tree::box_enter).
@@ -790,13 +920,16 @@ impl<O: Set> PickParts for Narrow<'_, O> {
 
 /// The query on input `i` as one whose hits hold `O`: as given where it holds that, narrowed
 /// where it holds more (a reader whose own output holds less than another reader of the same
-/// value asks).
+/// value asks; or less by the place on the face, which a caster's hits give themselves).
 pub fn input<O: Set>(io: &Io, i: usize) -> Value<O> {
     let v = io.value(i).expect("a query bound");
     if let Some(q) = v.downcast_ref::<Value<O>>() {
         return q.clone();
     }
-    let wider = (0..1u32 << PARTS.len()).filter(|w| w & O::BITS == O::BITS);
+    // The place on the face is given by the caster asking it, never asked of its query.
+    let place = PARTS.iter().position(|p| p.name == PLACE).map_or(0, |b| 1 << b);
+    let need = O::BITS & !place;
+    let wider = (0..1u32 << PARTS.len()).filter(|w| w & need == need);
     wider.into_iter().find_map(|w| pick(w, Narrow::<O>(&**v, PhantomData))).expect("a query holds what any reader asks")
 }
 

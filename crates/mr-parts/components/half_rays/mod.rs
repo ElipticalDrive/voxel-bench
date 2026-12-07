@@ -42,7 +42,7 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     hits: &mut Vec<(u32, f32, Hit<O>)>,
 ) {
     let (screen, x0, y0) = ([view.w, view.h], px[0] * 2, px[1] * 2);
-    let hit = query.cast(&cam.ray([x0, y0], screen), node.tmax).map_or(Hit::MISS, Hit::to);
+    let hit = ray_query::cast_placed(query, &cam.ray([x0, y0], screen), node.tmax);
     for y in y0..(y0 + 2).min(screen[1]) {
         hits.extend((x0..(x0 + 2).min(screen[0])).map(|x| (y * screen[0] + x, 0.0, hit)));
     }
@@ -85,7 +85,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![
@@ -144,7 +144,8 @@ mod tests {
             }
             for y in 0..h {
                 for x in 0..w {
-                    let want = Echo.cast(&cam.ray([x & !1, y & !1], [w, h]), 1000.0);
+                    let ray = cam.ray([x & !1, y & !1], [w, h]);
+                    let want = Echo.cast(&ray, 1000.0).map(|h| h.placed(&ray));
                     assert_eq!(out[(y * w + x) as usize], want, "pixel {x} {y} of {w} x {h}");
                 }
             }

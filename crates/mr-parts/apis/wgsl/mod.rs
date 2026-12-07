@@ -35,7 +35,8 @@
 //!   so too;
 //! - `$as.PORT.FROM(value)`: `value`, an element of input or output `FROM`, as the element of
 //!   `PORT`: itself where they are one type, else each field of `PORT`'s element taken from
-//!   `value`'s of the same name (a type stating parts: one holding these parts or more);
+//!   `value`'s of the same name, zero where it has none (a type stating parts: a part `value`
+//!   does not hold at its value of none);
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
 //! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
@@ -712,11 +713,14 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     return Ok((String::new(), true));
                 }
                 let f = format!("{}_of_{}", to.name, from.name);
-                let take = into.iter().map(|t| match out.iter().any(|o| o.name == t.name) {
-                    true => Ok(format!("v.{}", t.name)),
-                    false => Err(format!("`$as.{name}.{sub}`: `{}` has no field `{}`", from.name, t.name)),
+                // A field `value` lacks is zero: a part it does not hold, at its value of none.
+                let take = into.iter().map(|t| match (out.iter().any(|o| o.name == t.name), t.number) {
+                    (true, _) => format!("v.{}", t.name),
+                    (false, mr_core::Number::F32) => "0.0".into(),
+                    (false, mr_core::Number::I32) => "0i".into(),
+                    (false, mr_core::Number::U32) => "0u".into(),
                 });
-                let take = take.collect::<Result<Vec<_>, _>>()?.join(", ");
+                let take = take.collect::<Vec<_>>().join(", ");
                 let made = format!("fn {f}(v: {}) -> {} {{\n    return {}({take});\n}}\n", from.name, to.name, to.name);
                 if !converters.contains(&made) {
                     converters.push(made);

@@ -4,9 +4,10 @@
 //! An input states the parts of its type its node reads ([`Port::reads`]), always or only with
 //! one of the node's own features on; an output carrying an input whose type states parts
 //! ([`Port::carries`]: its own type, or another stating parts of the same names, as a field of
-//! hits carries the query it asks) passes the demand on it to that input, part by name; a graph output or an observed
-//! edge asks every part of what it shows. An output gives the parts it states it gives
-//! ([`Port::gives`](field@Port::gives)) and those it carries: a part held and not given is its
+//! hits carries the query it asks) passes the demand on it to that input, part by name, but for
+//! the parts it gives itself; a graph output or an observed edge asks every part of what it
+//! shows. An output gives the parts it states it gives ([`Port::gives`](field@Port::gives))
+//! and those it carries: a part held and not given is its
 //! type's value of none, and a reader reading it (itself or through carrying nodes) bound to an
 //! output not giving it is refused. An input node gives on demand as any component: its
 //! caller's value is of the element held. A value read by several readers is one value: its
@@ -175,9 +176,11 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             *need_out.entry(o).or_default() |= need;
         }
         for &(o, i) in &carried {
-            let want = asked_out.get(&o).copied().unwrap_or(0);
+            // A part the output gives itself is not asked of what it carries.
+            let own = out_port(o).parts.as_ref().map_or(0, |parts| parts.bits(out_port(o).gives.iter().copied()));
+            let want = asked_out.get(&o).copied().unwrap_or(0) & !own;
             *asked_in.entry(i).or_default() |= by_name(out_port(o), in_port(i), want);
-            let need = need_out.get(&o).copied().unwrap_or(0);
+            let need = need_out.get(&o).copied().unwrap_or(0) & !own;
             *need_in.entry(i).or_default() |= by_name(out_port(o), in_port(i), need);
         }
         // Several values bound to one input are asked alike: one element there.
