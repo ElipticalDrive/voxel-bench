@@ -153,7 +153,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("thickness", 1.0, "cells through each shell (1 to radius / 2)"),
     ("windows", 12.0, "windows cut in each shell (0 to 32)"),
     ("window", 6.0, "across a window, cells (0 to radius / shells)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "the windows' directions, which shell cuts which, and which edits"),
 ];
 

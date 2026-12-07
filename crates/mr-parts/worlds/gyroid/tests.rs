@@ -96,7 +96,9 @@ fn it_has_no_large_empty_or_full_box_by_default() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let values = defaults();
+    let mut values = defaults();
+    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
+    values[edits] = 4.0;
     let mut a = world_changes::feed::<Edited<Shape>>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole(0));

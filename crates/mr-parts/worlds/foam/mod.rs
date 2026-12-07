@@ -138,7 +138,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("size", 64.0, "edge of the cube, cells (1 to 256)"),
     ("block", 12.0, "edge of the blocks, each holding one chamber's point, cells (4 to 64)"),
     ("thickness", 1.0, "most difference of the two nearest distances in a wall (1 to block / 2)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "where each block's point lies and its colour, and which edits"),
 ];
 

@@ -80,7 +80,7 @@ impl Lighting for Shape {
 const SETTINGS: &[(&str, f64, &str)] = &[
     ("size", 32.0, "edge of the cube, cells (at least 2)"),
     ("density", 0.05, "share of the cells of even coordinates holding a grain (0 to 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which cells hold grains and which edits"),
 ];
 

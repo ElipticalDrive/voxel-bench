@@ -117,7 +117,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("relief", 16.0, "cells from the lowest ground to the highest (1 to extent - 1)"),
     ("flat", 0.5, "share of each terrace that is level ground (0 to 1)"),
     ("step", 4.0, "cells from one terrace to the next (1 to relief)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which hills and which edits"),
 ];
 

@@ -57,7 +57,7 @@ impl Lighting for Shape {
 const SETTINGS: &[(&str, f64, &str)] = &[
     ("radius", 40.0, "outer radius, cells (at least 2)"),
     ("thickness", 1.0, "cells through the shell (1 to radius)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which edits"),
 ];
 

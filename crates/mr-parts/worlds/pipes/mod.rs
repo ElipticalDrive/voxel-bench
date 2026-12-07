@@ -105,7 +105,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("pitch", 12.0, "cells between the tubes' axes along each axis (4 to 64)"),
     ("bore", 5.0, "inner side of a tube, cells (1 to pitch - 3)"),
     ("seed", 0.0, "which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The pipes as a world the program feeds input nodes with.

@@ -249,7 +249,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("large", 7.0, "the largest radius of an island, cells (1 to (extent / squares - 3) / 2, squares the least number whose square holds islands)"),
     ("bridges", 0.6, "share of the pairs of islands side by side joined by a bridge (0 to 1)"),
     ("roughness", 0.5, "how much of its radius an island's surface loses at most, as a share of a half (0 to 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "where the islands float, their sizes, their surface, which are joined and which edits"),
 ];
 

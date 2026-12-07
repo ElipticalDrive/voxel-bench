@@ -122,7 +122,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("hill", 24.0, "cells between the hills' lattice points (2 to 256)"),
     ("level", 10.0, "columns lower than this are water up to it, 0 or 1 none (0 to 129)"),
     ("seed", 0.0, "which hills and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The lakes as a world the program feeds input nodes with.

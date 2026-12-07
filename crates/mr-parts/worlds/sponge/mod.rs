@@ -147,7 +147,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("split", 3.0, "how many parts a cell is cut into along each axis (3 to 5)"),
     ("cell", 1.0, "edge of the deepest blocks, cells (1 to 8)"),
     ("skip", 0.0, "share of the holes filled again as solid blocks (0 to 1; 0 is the exact figure)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which holes are filled again and which edits"),
 ];
 

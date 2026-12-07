@@ -124,7 +124,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("density", 0.5, "share of the squares holding a needle (0 to 1)"),
     ("low", 8.0, "the least height of a needle, cells (1 to high)"),
     ("high", 40.0, "the greatest height of a needle, cells (1 to extent - 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which squares hold a needle, where in them, how tall, and which edits"),
 ];
 

@@ -95,7 +95,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("slant", 0.0, "cells along z for each cell of rise, 0 none (0 to 64)"),
     ("rise", 16.0, "steps before the height wraps to the lowest (1 to 256)"),
     ("seed", 0.0, "which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The stairs as a world the program feeds input nodes with.

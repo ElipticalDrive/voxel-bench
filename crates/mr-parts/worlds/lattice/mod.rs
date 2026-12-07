@@ -85,7 +85,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("size", 32.0, "edge of the cube, cells (at least 4)"),
     ("period", 4.0, "cells from one bar to the next (at least 2)"),
     ("thickness", 1.0, "cells across a bar (1 to period - 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which edits"),
 ];
 

@@ -145,7 +145,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("hex", 12.0, "cells from a room's centre to each neighbour's (4 to 64, even)"),
     ("thickness", 1.0, "walls' thickness across, cells (1 to hex / 2)"),
     ("storey", 16.0, "cells from one floor to the next (2 to 64)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which rooms' floors are open, and which edits"),
 ];
 

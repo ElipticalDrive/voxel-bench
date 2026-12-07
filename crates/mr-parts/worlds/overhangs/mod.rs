@@ -123,7 +123,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("pillars", 16.0, "cells from one pillar to the next, along x and z (4 to 64)"),
     ("holes", 30.0, "share of the tiles of 4 by 4 cells that are holes in a floor, percent (0 to 100)"),
     ("seed", 0.0, "which holes, and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The overhangs as a world the program feeds input nodes with.

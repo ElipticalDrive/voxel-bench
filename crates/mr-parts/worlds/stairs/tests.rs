@@ -60,7 +60,9 @@ fn slant_zero_is_a_staircase_along_x_alone_and_one_surface_a_column() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let values = defaults();
+    let mut values = defaults();
+    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
+    values[edits] = 4.0;
     let mut a = world_changes::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
@@ -71,9 +73,11 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let mut b = world_changes::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = world_changes::feed::<Shape>(&with("seed", 1.0));
+    let mut seeded = values.clone();
+    seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
+    let mut other = world_changes::feed::<Shape>(&seeded);
     other();
-    let mut same = world_changes::feed::<Shape>(&defaults());
+    let mut same = world_changes::feed::<Shape>(&values);
     same();
     assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
 }

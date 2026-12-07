@@ -116,7 +116,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("window", 3.0, "edge of a square window, cells (1 to 64)"),
     ("bar", 1.0, "width of the bars between windows, cells (1 to 64)"),
     ("shift", 3.0, "most cells a wall's window grid is shifted by (0 to window + bar - 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "each wall's shift, and which edits"),
 ];
 

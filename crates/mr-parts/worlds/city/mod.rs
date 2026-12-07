@@ -109,7 +109,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("low", 4.0, "the lowest a building may be, cells above the ground (1 to high)"),
     ("high", 24.0, "the tallest a building may be, cells above the ground (1 to extent - 1)"),
     ("court", 0.25, "share of the lots left open as courts (0 to 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which lots are courts, the buildings' heights and which edits"),
 ];
 

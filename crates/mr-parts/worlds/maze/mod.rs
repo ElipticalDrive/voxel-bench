@@ -142,7 +142,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("wall", 1.0, "wall thickness, cells (1 to 8)"),
     ("storeys", 1.0, "storeys, each its own maze (1 to 16)"),
     ("seed", 0.0, "which maze, and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The maze as a world the program feeds input nodes with.

@@ -96,7 +96,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("nz", 3.0, "the normal's z, a whole number (-4 to 4); all three 0 is one full cube"),
     ("spacing", 12.0, "steps of the dot product from one sheet to the next (2 to 64)"),
     ("thickness", 2.0, "steps of the dot product a sheet is thick (1 to spacing: at spacing the cube is full)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which edits (the sheets are not random)"),
 ];
 

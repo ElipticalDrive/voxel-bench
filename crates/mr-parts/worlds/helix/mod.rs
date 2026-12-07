@@ -157,7 +157,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("spacing", 16.0, "edge of the squares, each holding one pillar, cells (4 to 64)"),
     ("width", 4.0, "cells from the pillar to a stair's outer edge (1 to (spacing - 2) / 2)"),
     ("storey", 12.0, "steps a turn, the height of one storey, cells (2 to 64)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "each stair's starting step and turning, and which edits"),
 ];
 

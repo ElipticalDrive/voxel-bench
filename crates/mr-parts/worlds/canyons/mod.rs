@@ -122,7 +122,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("cross", 0.0, "cells between slots along z, 0 none (0 to 256)"),
     ("jitter", 0.0, "most cells a slot's place is moved, 0 regular (0 to pitch - 1)"),
     ("seed", 0.0, "which jitter and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The canyons as a world the program feeds input nodes with.

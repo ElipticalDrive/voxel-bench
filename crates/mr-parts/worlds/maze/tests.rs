@@ -131,7 +131,9 @@ fn its_empty_cells_of_a_storey_are_one_flood_filled_space_and_a_run_is_long() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let values = defaults();
+    let mut values = defaults();
+    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
+    values[edits] = 4.0;
     let mut a = world_changes::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());

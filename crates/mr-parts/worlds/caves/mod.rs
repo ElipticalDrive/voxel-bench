@@ -92,7 +92,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("size", 32.0, "edge of the cube, cells (at least 2)"),
     ("scale", 8.0, "cells across a cell of the noise (at least 2)"),
     ("open", 0.45, "the noise's level below which a cell is carved (0: solid, 1: empty)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which cells are carved and which edits"),
 ];
 

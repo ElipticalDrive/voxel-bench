@@ -110,7 +110,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("materials", 8.0, "kinds of material (1 to 65535)"),
     ("patch", 1.0, "cells on a side of a patch of one material, 1 every cell by itself (1 to 256)"),
     ("seed", 0.0, "which materials where, and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The noise palette as a world the program feeds input nodes with.

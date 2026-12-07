@@ -103,7 +103,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("height", 32.0, "height of the walls, cells (1 to 256)"),
     ("holes", 0.25, "share of the wall cells open, by a hash (0 to 1)"),
     ("seed", 0.0, "which holes, and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The fins as a world the program feeds input nodes with.

@@ -114,7 +114,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("extent", 128.0, "edge of the cube, cells (at least 8)"),
     ("count", 12.0, "balls (1 to 64)"),
     ("size", 6.0, "cells across a ball (1 to extent / bins - 1, bins the cube root of count rounded up)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "where the balls are and which edits"),
 ];
 

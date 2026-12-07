@@ -145,7 +145,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("door", 4.0, "width and height of a door, cells (1 to the room's inside)"),
     ("doors", 60.0, "per cent of the walls between rooms with a door, 0 sealed (0 to 100)"),
     ("seed", 0.0, "which doors' places and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The chambers as a world the program feeds input nodes with.

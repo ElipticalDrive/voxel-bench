@@ -110,7 +110,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("tall", 2.0, "height of a bar above the floor, cells (1 to 64)"),
     ("alternate", 0.0, "1: every other bar a material of its own, stripes; 0 one material"),
     ("seed", 0.0, "which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The bars as a world the program feeds input nodes with.

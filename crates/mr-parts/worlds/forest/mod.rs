@@ -183,7 +183,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("high", 16.0, "the tallest a trunk may be, cells (1 to extent - 1)"),
     ("canopy", 3.0, "radius of a canopy around its trunk's top, cells (1 to extent / 4)"),
     ("leaves", 0.6, "share of a canopy's cells that are leaves, the rest holes (0 to 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "the ground's waves, where the trees stand, their heights, their leaves and which edits"),
 ];
 

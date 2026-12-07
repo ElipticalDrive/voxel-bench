@@ -117,7 +117,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("rarity", 512.0, "one column in about this many holds a post, 65536 none (1 to 65536)"),
     ("ripple", 0.0, "one column in about this many is one cell higher, 0 none (0 to 64; 1 is 2)"),
     ("seed", 0.0, "which posts, which ripples and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The prairie as a world the program feeds input nodes with.

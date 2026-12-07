@@ -66,7 +66,7 @@ impl Lighting for Shape {
 /// `seed`.
 const SETTINGS: &[(&str, f64, &str)] = &[
     ("size", 16.0, "edge of the cube, cells (at least 1)"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
     ("seed", 0.0, "which edits"),
 ];
 

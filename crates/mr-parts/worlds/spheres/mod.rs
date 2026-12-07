@@ -124,7 +124,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("spacing", 16.0, "edge of a grid cell holding one ball, cells (3 to 64)"),
     ("radius", 7.0, "largest radius of a ball, cells (1 to (spacing - 1) / 2)"),
     ("seed", 0.0, "which balls, and which edits"),
-    ("edits", 4.0, "cells changed each value after the first"),
+    ("edits", 0.0, "cells changed each value after the first"),
 ];
 
 /// The balls as a world the program feeds input nodes with.
