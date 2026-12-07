@@ -114,7 +114,7 @@ impl Placing<'_> {
         let (plan, node, engine) = (self.plan, &self.plan.nodes[n], &self.engines[e]);
         let decl = &node.decl.functions[f];
         let (api, native) = (engine.api, engine.facts.native);
-        if !decl.apis.contains(&api) || (!native && node.decl.code(api).is_none()) {
+        if !node.decl.runs_in(f, api, native) {
             self.errors.push(Invalid::unfit(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device)));
             return false;
         }

@@ -142,11 +142,28 @@ impl Library {
         c
     }
 
-    /// Whether `decl` has code in API `api` for every function it runs itself.
+    /// Whether a node of `decl` can be put in API `api`: every function it runs itself (all but
+    /// its open functions) runs there ([`Component::runs_in`], the compiler's own decision), and
+    /// unless native it gives code text there even when it runs none itself. Its open functions
+    /// run where their callers do, so they are asked of the callers' place ([`Library::open_in`]).
     pub fn has_code(&self, decl: &Component, api: &str) -> bool {
+        let Some((_, a)) = self.apis.iter().find(|(n, _)| *n == api) else { return false };
+        (a.facts.native || decl.code(api).is_some()) && self.runs(decl, api, |f| f.domain != Domain::Open)
+    }
+
+    /// Whether every open function of `decl` runs in API `api` ([`Component::runs_in`]): then
+    /// callers there may call them.
+    pub fn open_in(&self, decl: &Component, api: &str) -> bool {
+        self.runs(decl, api, |f| f.domain == Domain::Open)
+    }
+
+    /// Whether the library has API `api` and every function of `decl` that `which` holds runs
+    /// in it.
+    fn runs(&self, decl: &Component, api: &str, which: impl Fn(&FnDecl) -> bool) -> bool {
         let Some((name, api)) = self.apis.iter().find(|(n, _)| *n == api) else { return false };
-        let mut called = decl.functions.iter().filter(|f| f.domain != Domain::Open);
-        called.all(|f| f.apis.contains(name)) && (api.facts.native || decl.code(name).is_some())
+        let native = api.facts.native;
+        let mut asked = (0..decl.functions.len()).filter(|&f| which(&decl.functions[f]));
+        asked.all(|f| decl.runs_in(f, name, native))
     }
 }
 

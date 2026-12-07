@@ -916,22 +916,15 @@ pub struct Place {
     pub shown: String,
 }
 
-/// Every placement `c`'s code offers: each API it has code for, on each device that API
-/// reaches. Its open functions run where their callers do, the check's consumers at the place,
-/// so an API some open function has no code for is no placement.
+/// Every placement `c`'s code offers: each API some function of it runs in and every open
+/// function does ([`Component::runs_in`], [`Library::open_in`]), on each device that API
+/// reaches. Its open functions run where their callers do, the check's consumers at the place;
+/// where the node cannot be put whole ([`Library::has_code`]) only they run there.
 pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
-    let mut apis: Vec<&'static str> = vec![];
-    for f in &c.functions {
-        for a in &f.apis {
-            if !apis.contains(a) {
-                apis.push(a);
-            }
-        }
-    }
-    apis.retain(|a| c.functions.iter().all(|f| f.domain != crate::Domain::Open || f.apis.contains(a)));
     let mut out = vec![];
     for (name, decl) in lib.apis() {
-        if !apis.contains(name) {
+        let some = (0..c.functions.len()).any(|f| c.runs_in(f, name, decl.facts.native));
+        if !some || !lib.open_in(c, name) {
             continue;
         }
         for reach in (decl.reaches)() {
@@ -959,6 +952,7 @@ pub fn unplaced(lib: &Library, c: &Component) -> String {
         .map(|a| match (lib.apis().iter().find(|(n, _)| n == a), c.functions.iter().find(|f| f.domain == crate::Domain::Open && !f.apis.contains(a))) {
             (None, _) => format!("`{a}`: the library lacks it"),
             (_, Some(f)) => format!("`{a}`: its open function `{}` has no code there", f.name),
+            (Some((_, d)), None) if !d.facts.native && c.code(a).is_none() => format!("`{a}`: it gives no code text in it"),
             (Some((_, d)), None) if (d.reaches)().is_empty() => format!("`{a}`: it reaches no device"),
             (Some(_), None) => format!("`{a}`: offered"),
         })

@@ -628,3 +628,50 @@ fn an_output_not_asked_for_is_not_read_back() {
     assert_eq!(words(&p.frame().unwrap()), vec![pair("ob", 8)]);
     assert_eq!(p.outputs_read(), 1);
 }
+
+/// A component building its state in `built` and read through an open function listing
+/// `queried`, with code text in `text`.
+fn built_and_queried(built: &[&'static str], queried: &[&'static str]) -> Component {
+    Component {
+        outputs: vec![Port::of::<u32>("out")],
+        functions: vec![
+            FnDecl {
+                writes: vec![Write::State],
+                apis: built.to_vec(),
+                ..FnDecl::new("build", crate::Domain::Once)
+            },
+            FnDecl {
+                reads: vec![Read::State],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: queried.to_vec(),
+                ..FnDecl::new("query", crate::Domain::Open)
+            },
+        ],
+        code: vec![("text", "")],
+        ..Component::new("", crate::node_maker(|_| Box::new(Num(0))))
+    }
+}
+
+#[test]
+fn a_node_has_code_where_it_runs_its_functions_and_its_open_ones_run_where_callers_do() {
+    let mut lib = lib();
+    let only_open = || built_and_queried(&["native"], &["native", "text"]);
+    lib.components_mut().push(("only_open", crate::component_maker(only_open)));
+    let (open, half) = (only_open(), built_and_queried(&["native", "text"], &["native"]));
+    // Its only code in `text` is its open function: the node cannot be put there whole, callers
+    // there may call it, and a check places it there (only the open function running there).
+    assert!(lib.has_code(&open, "native") && !lib.has_code(&open, "text"));
+    assert!(lib.open_in(&open, "text"));
+    let apis =
+        |c: &Component| crate::check::placements(&lib, c).iter().map(|p| p.api).collect::<Vec<_>>();
+    assert_eq!(apis(&open), ["native", "text"]);
+    // The compiler refuses the node put there whole by the same decision.
+    let text = "kernel k = dev\nnode a = only_open in k\n";
+    let r = Program::compile(&Graph::parse(text).unwrap(), &lib);
+    let r: Vec<String> = r.err().expect("refused").iter().map(ToString::to_string).collect();
+    assert!(r.contains(&"a.build: runs on `dev` and has no `text` code".to_string()), "{r:?}");
+    // Built in `text` but its open function not: the node may be put there, its callers not.
+    assert!(lib.has_code(&half, "text") && !lib.open_in(&half, "text"));
+    assert_eq!(apis(&half), ["native"]);
+}
