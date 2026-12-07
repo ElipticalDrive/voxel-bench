@@ -2,7 +2,9 @@
 //! material's colour times the light on the face's side times the share of that light reaching
 //! the hit (1 where nothing occludes it), plus the material's colour times the sun's strength
 //! times n . toward times the share of the sun seen from the hit point, where n . toward is
-//! above 0 ([`lit`], [`shade`], each step an f32 one); the same in WGSL ([`shade_wgsl!`]),
+//! above 0 ([`lit`], [`shade`], each step an f32 one, the last sum the correctly rounded one
+//! of `crate::mean`, which no compiler fuses with its products); the same in WGSL
+//! ([`shade_wgsl!`], with `crate::mean`'s WGSL),
 //! and the share seen by one shadow ray in WGSL ([`shadow_wgsl!`]). The hit point: the ray at
 //! the hit's `t` ([`at`]), plus the orientation times [`OFFSET`] ([`point`]). And the places on
 //! the sun's disc its rays are cast towards, drawn per pixel ([`place`], [`basis`]).
@@ -32,7 +34,8 @@ pub fn point(at: [f32; 3], n: [f32; 3]) -> [f32; 3] {
 /// The colour of a hit of colour `c` oriented `n`, under lights `l` of which the share `open`
 /// of the side's light reaches it (1 where nothing occludes it) and the sun towards `toward` of
 /// `strength`: c side open + c strength direct, direct n . toward times the sun's share seen
-/// `seen()` (0 to 1), asked only where n . toward is above 0.
+/// `seen()` (0 to 1), asked only where n . toward is above 0; the two terms summed by
+/// `crate::mean::sum`.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, toward: Vec3, strength: Vec3, seen: impl FnOnce() -> f32) -> Rgb {
@@ -40,7 +43,7 @@ pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, toward: Vec3, strength: 
     let d = toward;
     let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
     let direct = if facing > 0.0 { facing * seen() } else { 0.0 };
-    [0, 1, 2].map(|k| c[k] * side * open + c[k] * strength[k] * direct)
+    [0, 1, 2].map(|k| crate::mean::sum([c[k] * side * open, c[k] * strength[k] * direct]))
 }
 
 /// [`lit`] for a hit at `t` along `ray`, unoccluded: the sun's share seen from the hit point
@@ -58,11 +61,14 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, toward: Vec3, 
 /// materials; the hit point from the camera's ray at the hit's `t`. It calls the node's own
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the
 /// side's light) and `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32`
-/// (the sun's share seen, asked only where n . d is above 0).
+/// (the sun's share seen, asked only where n . d is above 0). It holds `crate::mean`'s WGSL
+/// (the two terms summed by `$self.exact_sum2`).
 macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $lights:literal, $sun:literal, $camera:literal) => {
         concat!(
-            "fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
+            crate::mean::exact_wgsl!(),
+            "
+fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let l = $any.", $lights, "(0u);
     if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
     let count = $count.", $materials, ";
@@ -78,7 +84,7 @@ macro_rules! shade_wgsl {
     let facing = n.x * d.x + n.y * d.y + n.z * d.z;
     var direct = 0.0;
     if (facing > 0.0) { direct = facing * $self.seen(px, origin, d); }
-    return Rgb(m.r * side * open + m.r * s.r * direct, m.g * side * open + m.g * s.g * direct, m.b * side * open + m.b * s.b * direct);
+    return Rgb($self.exact_sum2(m.r * side * open, m.r * s.r * direct), $self.exact_sum2(m.g * side * open, m.g * s.g * direct), $self.exact_sum2(m.b * side * open, m.b * s.b * direct));
 }
 "
         )

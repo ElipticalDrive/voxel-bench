@@ -56,6 +56,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &
 /// The same per pixel, in WGSL: the side's light times the share of free occlusion rays, the
 /// sun seen by one ray.
 const WGSL: &str = concat!(
+    field::map::quotient_wgsl!(),
     lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
     lights::sun::shadow_wgsl!("query"),
     "
@@ -73,7 +74,7 @@ fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 {
         let q = $query.cast(Ray(origin, e), 2.0);
         if (q.material == 0u) { free += 1u; }
     }
-    return f32(free) / f32(rays);
+    return $self.quotient(i32(free), i32(rays));
 }
 
 fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32 { return $self.shadow(origin, d); }

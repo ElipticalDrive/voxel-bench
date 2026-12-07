@@ -126,6 +126,7 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
 
 pub mod box_tree;
 pub mod kd_tree;
+pub mod mean;
 pub mod edits;
 pub mod feed;
 pub(crate) mod featured;

@@ -6,7 +6,7 @@
 pub mod history;
 pub mod map;
 pub mod matrix;
-pub mod mean;
+pub use crate::mean;
 pub mod window;
 
 use std::sync::Arc;

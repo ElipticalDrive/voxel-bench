@@ -1,7 +1,11 @@
 //! The correctly rounded weighted mean of f32 values, written once for the techniques whose
-//! output is a mean (Kuwahara's smoothing, the binomial blur): the exact sum `Σ w x` of the
-//! values `x` times whole weights `w`, then one quotient by `Σ w` rounded to the nearest f32,
-//! ties to even ([`Exact`] in Rust, [`exact_wgsl!`] in WGSL, the same words). All of it is
+//! output is a mean (Kuwahara's smoothing, the binomial blur), and their correctly rounded sum
+//! for those whose output is a sum (the sun-lit shaders): the exact sum `Σ w x` of the
+//! values `x` times whole weights `w`, then one quotient by `Σ w` (by 1 for the sum) rounded to
+//! the nearest f32, ties to even ([`Exact`] in Rust, [`exact_wgsl!`] in WGSL, the same words;
+//! [`sum`] and `exact_sum2` for a few values). A sum so formed is what an f32 addition gives
+//! for two values, but no compiler can fuse it with the products feeding it (as a GPU's
+//! `a * b + c` may become one fused multiply-add) nor reorder a longer one. All of it is
 //! integer arithmetic on the values' bits, which no compiler rearranges: each finite f32 is its
 //! 24-bit significand times a power of two of at least 2^-149, so the sum is a whole number of
 //! 2^-149 held in [`LIMBS`] signed digits of 16 bits, each value added to the three digits its
@@ -56,6 +60,17 @@ impl Exact {
         if self.weight == 0 {
             return 0.0;
         }
+        self.quotient(self.weight as u32)
+    }
+
+    /// The sum itself (each value times its weight), rounded to the nearest f32, ties to even;
+    /// past the largest f32 infinite.
+    pub fn sum(&self) -> f32 {
+        self.quotient(1)
+    }
+
+    /// The sum over `d` (1 or more), rounded to the nearest f32, ties to even.
+    fn quotient(&self, d: u32) -> f32 {
         let mut q = [0u32; LIMBS];
         let mut carry = 0i32;
         for (q, &d) in q.iter_mut().zip(&self.digits) {
@@ -72,7 +87,6 @@ impl Exact {
                 c = t >> 16;
             }
         }
-        let d = self.weight as u32;
         let mut rem = 0u32;
         for q in q.iter_mut().rev() {
             let cur = (rem << 16) | *q;
@@ -92,7 +106,7 @@ impl Exact {
             let sticky = rem != 0 || q[b] & ((1 << bsh) - 1) != 0 || q[..b].iter().any(|&v| v != 0);
             guard && (sticky || bits & 1 == 1)
         };
-        bits += u32::from(up);
+        bits = (bits + u32::from(up)).min(0x7f80_0000);
         if negative {
             bits |= 1 << 31;
         }
@@ -100,10 +114,19 @@ impl Exact {
     }
 }
 
+/// The sum of `values` added in any order, correctly rounded: [`Exact::sum`] of each with
+/// weight 1.
+pub fn sum(values: impl IntoIterator<Item = f32>) -> f32 {
+    let mut e = Exact::default();
+    values.into_iter().for_each(|x| e.add(x, 1));
+    e.sum()
+}
+
 /// The WGSL of [`Exact`]: an `array<i32, 21>` (the digits, then the weights' sum; a new `var`
-/// is the empty sum), `fn $self.exact_add(a: ptr<function, array<i32, 21>>, x: f32, w: i32)`
-/// and `fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32`, statement for statement
-/// the Rust.
+/// is the empty sum), `fn $self.exact_add(a: ptr<function, array<i32, 21>>, x: f32, w: i32)`,
+/// `fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32` and
+/// `fn $self.exact_sum(a: ptr<function, array<i32, 21>>) -> f32`, statement for statement the
+/// Rust; and [`sum`] of two values, `fn $self.exact_sum2(a: f32, b: f32) -> f32`.
 macro_rules! exact_wgsl {
     () => {
         "fn $self.exact_add(a: ptr<function, array<i32, 21>>, x: f32, w: i32) {
@@ -130,6 +153,21 @@ fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32 {
     if (*a)[20] == 0 {
         return 0.0;
     }
+    return $self.exact_quotient(a, u32((*a)[20]));
+}
+
+fn $self.exact_sum(a: ptr<function, array<i32, 21>>) -> f32 {
+    return $self.exact_quotient(a, 1u);
+}
+
+fn $self.exact_sum2(x: f32, y: f32) -> f32 {
+    var a: array<i32, 21>;
+    $self.exact_add(&a, x, 1);
+    $self.exact_add(&a, y, 1);
+    return $self.exact_sum(&a);
+}
+
+fn $self.exact_quotient(a: ptr<function, array<i32, 21>>, d: u32) -> f32 {
     var q: array<u32, 20>;
     var carry = 0;
     for (var i = 0; i < 20; i++) {
@@ -146,7 +184,6 @@ fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32 {
             c = t >> 16u;
         }
     }
-    let d = u32((*a)[20]);
     var rem = 0u;
     for (var i = 19; i >= 0; i--) {
         let cur = (rem << 16u) | q[i];
@@ -181,6 +218,7 @@ fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32 {
     if up {
         bits += 1u;
     }
+    bits = min(bits, 0x7f800000u);
     if negative {
         bits = bits | 0x80000000u;
     }
@@ -265,7 +303,7 @@ pub fn rounded(values: &[(f32, i32)]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{rounded, rounded_correctly, Exact, MOST_WEIGHT};
+    use super::{rounded, rounded_correctly, sum, Exact, MOST_WEIGHT};
     use crate::same_bits::Made;
 
     fn mean(values: &[(f32, i32)]) -> f32 {
@@ -306,6 +344,37 @@ mod tests {
             assert_eq!(rounded(&values).to_bits(), r.to_bits(), "round {round}: the expansions' mean");
             let off = f32::from_bits(r.to_bits() + 1);
             assert!(!off.is_finite() || !rounded_correctly(&values, off), "round {round}: {off:e} passes too");
+        }
+    }
+
+    /// Two values' sum is their f32 addition to the bit (but an exact 0 is +0), past the
+    /// largest f32 infinite; up to 32 values within 2^28 of each other in size sum to their
+    /// exact sum (an f64 one) rounded once, whatever their order.
+    #[test]
+    fn the_sum_is_the_exact_one_rounded_to_nearest() {
+        let mut m = Made::new(12);
+        let finite = |m: &mut Made| Some(f32::from_bits(m.bits())).filter(|x| x.is_finite()).unwrap_or(1.0);
+        for round in 0..20000u32 {
+            let a = finite(&mut m);
+            let b = match round % 4 {
+                0 => finite(&mut m),
+                1 => -a * m.tie(0.5, 1.0),
+                2 => f32::from_bits(m.below(1 << 24)),
+                _ => a * m.tie(0.0, 1.0),
+            };
+            let r = sum([a, b]);
+            assert_eq!(r.to_bits(), if a + b == 0.0 { 0 } else { (a + b).to_bits() }, "{a:e} + {b:e}");
+        }
+        assert_eq!(sum([f32::MAX, f32::MAX]), f32::INFINITY);
+        assert_eq!(sum([-f32::MAX, -f32::MAX]), f32::NEG_INFINITY);
+        for round in 0..3000u32 {
+            let n = 1 + round % 32;
+            let scale = f32::from_bits(0x0100_0000 + m.below(0x7000_0000));
+            let mut values: Vec<f32> = (0..n).map(|_| scale * m.tie(-1.0, 1.0) * f32::from_bits(0x3f80_0000 - (m.below(28) << 23))).collect();
+            let exact = values.iter().map(|&x| f64::from(x)).sum::<f64>() as f32;
+            assert_eq!(sum(values.iter().copied()).to_bits(), if exact == 0.0 { 0 } else { exact.to_bits() }, "round {round}");
+            values.reverse();
+            assert_eq!(sum(values.iter().copied()).to_bits(), if exact == 0.0 { 0 } else { exact.to_bits() }, "round {round} reversed");
         }
     }
 
