@@ -16,7 +16,7 @@
 //! `f32` bits of red, green, blue), a picture's rows from the top, each row from the left.
 use std::sync::Arc;
 
-use mr_core::{ApiType, ElementPart, Feature, Port, Stored, TypePart, Vec3};
+use mr_core::{ApiType, ElementPart, Feature, Field, Number, Port, Stored, TypePart, Vec3};
 
 use super::Material;
 
@@ -165,12 +165,15 @@ pub(crate) use texel_wgsl;
 
 const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "struct PictureWord { w: u32 }\n" }];
 
+/// The one word of an item (what it means is stated by its place in the list).
+const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
+
 /// A port carrying pictures, existing only with [`TEXTURES`] and optional (left unconnected,
 /// the graph does not use textures); stored, one word per item; its WGSL readers given
 /// `ray_query_side`.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name)
-        .stored(Stored { types: TYPES, ..Stored::new(1, upload, download) })
+        .stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(1, upload, download) })
         .code("wgsl", crate::side::WGSL)
         .only_with(TEXTURES)
         .optional()

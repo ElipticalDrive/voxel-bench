@@ -499,7 +499,7 @@ impl DynNode for Pass {
 
 /// The planted pass-through of type `ty`: input `in`, output `out` carrying it.
 fn pass(ty: Port) -> Component {
-    let port = |name| Port { name, within: vec![], carries: vec![], ..ty.clone() };
+    let port = |name| Port { name, within: vec![], carries: vec![], gives: vec![], ..ty.clone() };
     Component {
         inputs: vec![port("in")],
         outputs: vec![port("out").carries("in")],
