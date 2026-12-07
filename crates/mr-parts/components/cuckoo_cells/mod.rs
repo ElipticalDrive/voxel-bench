@@ -1,12 +1,16 @@
 //! A storage: the non-empty cells in two cuckoo hash tables (Pagh and Rodler, 2001; on the
 //! GPU Alcantara et al., 2009): every cell lies in one of two slots, one per hash function,
 //! so a lookup reads at most two slots. Holds full cells: no region, not lossy.
+//!
+//! It is kept by the changes alone: a cleared or changed cell rewrites its slot, a new one is
+//! placed by a cuckoo walk. All is made afresh when no cell is left, when a walk finds no
+//! place in time or when a new cell would fill the tables past half.
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -42,13 +46,26 @@ pub struct Cells {
     seed: u32,
     /// The two tables, one after the other (2 m slots): cell and material, material 0 free.
     slots: Vec<([i32; 3], u16)>,
+    /// Per axis, how many cells lie at each coordinate: the bounds are its first and last.
+    counts: Extent,
+    /// Slots written by changes kept without making all afresh.
+    touched: u64,
+    /// Times all were made afresh.
+    made: u64,
+    /// A change of the batch could not be applied in place: settle makes it afresh.
+    afresh: bool,
+}
+
+/// The longest walk of a cell placed in tables of `m` slots each.
+fn limit(m: usize) -> usize {
+    32 + 4 * m.trailing_zeros() as usize
 }
 
 impl Cells {
     /// Tables of `m` slots with `seed`, or none if some cell found no place in time.
     fn attempt(&self, m: usize, seed: u32) -> Option<Vec<([i32; 3], u16)>> {
         let mut slots = vec![([0; 3], 0u16); 2 * m];
-        let limit = 32 + 4 * m.trailing_zeros() as usize;
+        let limit = limit(m);
         for (&c, &mat) in &self.cells {
             let mut cur = (c, mat);
             let mut t = 0;
@@ -72,14 +89,13 @@ impl Cells {
 
     /// The tables made afresh from the cells.
     fn rebuild(&mut self) {
-        let lo = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-        let hi = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-        let (Some(lo), Some(hi)) = (lo, hi) else {
-            *self = Cells { cells: std::mem::take(&mut self.cells), ..Cells::default() };
+        self.made += 1;
+        self.counts = Extent::of(self.cells.keys().copied());
+        self.bound();
+        if self.cells.is_empty() {
+            (self.m, self.seed, self.slots) = (0, 0, vec![]);
             return;
-        };
-        self.min = lo;
-        self.size = [0, 1, 2].map(|a| (hi[a] as i64 - lo[a] as i64 + 1).min(i32::MAX as i64) as i32);
+        }
         let mut m = self.cells.len().max(1).next_power_of_two();
         loop {
             for seed in 0..8 {
@@ -91,6 +107,53 @@ impl Cells {
             m *= 2;
             assert!(m <= 1 << 28, "cuckoo_cells: no table found for {} cells", self.cells.len());
         }
+    }
+
+    /// The bounds from the counts (cells a side held below 2^31).
+    fn bound(&mut self) {
+        let Some((lo, hi)) = self.counts.ends() else {
+            (self.min, self.size) = ([0; 3], [0; 3]);
+            return;
+        };
+        self.min = lo;
+        self.size = [0, 1, 2].map(|a| (hi[a] as i64 - lo[a] as i64 + 1).min(i32::MAX as i64) as i32);
+    }
+
+    /// The slot holding `cell`, if one does.
+    fn slot(&self, cell: [i32; 3]) -> Option<usize> {
+        (0..2).map(|t| t * self.m + hash(t, cell, self.m, self.seed)).find(|&at| {
+            let s = self.slots[at];
+            s.1 != 0 && s.0 == cell
+        })
+    }
+
+    /// `cell` given the material `m` (0: cleared) in the tables; false where a new cell finds
+    /// no place in time or the tables are more than half full (some cells then lost: all is
+    /// made afresh).
+    fn set(&mut self, cell: [i32; 3], m: u16) -> bool {
+        if let Some(at) = self.slot(cell) {
+            self.slots[at].1 = m;
+            self.touched += 1;
+            return true;
+        }
+        if m == 0 {
+            return true;
+        }
+        if self.cells.len() > self.m {
+            return false;
+        }
+        let (mut cur, mut t) = ((cell, m), 0);
+        for _ in 0..=limit(self.m) {
+            let at = t * self.m + hash(t, cur.0, self.m, self.seed);
+            self.touched += 1;
+            if self.slots[at].1 == 0 {
+                self.slots[at] = cur;
+                return true;
+            }
+            cur = std::mem::replace(&mut self.slots[at], cur);
+            t = 1 - t;
+        }
+        false
     }
 }
 
@@ -160,10 +223,21 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 impl Layout for Cells {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let old = self.cells.get(&cell).copied().unwrap_or(0);
+        if old == material {
+            return;
+        }
         world_changes::put(&mut self.cells, cell, material);
+        if (old == 0) != (material == 0) {
+            self.counts.count(cell, old == 0);
+        }
+        self.afresh = self.afresh || self.m == 0 || !self.set(cell, material);
     }
     fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+        if std::mem::take(&mut self.afresh) || self.cells.is_empty() {
+            return self.rebuild();
+        }
+        self.bound();
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let c = self;
@@ -231,5 +305,62 @@ mod tests {
     #[test]
     fn it_finds_five_thousand_cells() {
         voxel_volume::agree::finds_five_thousand_cells(made);
+    }
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random batches of cells set and cleared, in boxes across zero that widen as it
+    /// goes (now and then a far cell), the tables kept by the changes answer every lookup and
+    /// the bounds as tables made afresh; a change writes at most one slot per step of the
+    /// longest walk; and all is made afresh in few batches (when the tables are half full, the
+    /// cells doubled since, or a walk fails).
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 37u64;
+        for round in 0..30 {
+            let mut kept = Cells::default();
+            let mut rebuilt = 0;
+            for batch in 0..40 {
+                let mut r = |m: i32| (next(&mut s) % (2 * m as u32 + 1)) as i32 - m;
+                let reach = 2 + batch / 2 + round / 3;
+                let mut changes = vec![];
+                for _ in 0..r(10) + 10 {
+                    let far = r(30) == 30;
+                    let cell = [0; 3].map(|_| if far { r(1 << 30) } else { r(reach) });
+                    let material = if r(2) < 0 { 0 } else { 1 + r(2).unsigned_abs() as u16 };
+                    changes.push(world_changes::Change { cell, material });
+                }
+                for ch in &changes {
+                    let (before, made_before) = (kept.touched, kept.made);
+                    kept.apply(ch.cell, ch.material);
+                    kept.settle(&Default::default());
+                    if kept.made == made_before {
+                        let written = kept.touched - before;
+                        let bound = limit(kept.m) as u64 + 1;
+                        assert!(written <= bound, "round {round}: {written} > {bound}");
+                    }
+                }
+                rebuilt = kept.made;
+                let cells: Vec<_> = kept.cells.iter().map(|(&c, &m)| (c, m)).collect();
+                let fresh = made(&cells);
+                assert_eq!(kept.bounds(), fresh.bounds(), "round {round}");
+                for &(c, m) in &cells {
+                    assert_eq!(kept.material(c), m, "round {round}");
+                }
+                for z in -reach - 1..=reach + 1 {
+                    for y in -reach - 1..=reach + 1 {
+                        for x in -reach - 1..=reach + 1 {
+                            let c = [x, y, z];
+                            assert_eq!(kept.material(c), fresh.material(c), "round {round}");
+                        }
+                    }
+                }
+            }
+            // Once per doubling of the cells held (up to some 400: 9) and a few failed walks.
+            assert!(rebuilt <= 16, "round {round}: made afresh {rebuilt} times");
+        }
     }
 }

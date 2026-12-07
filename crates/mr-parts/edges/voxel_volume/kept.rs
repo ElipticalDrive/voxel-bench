@@ -79,14 +79,18 @@ impl Extent {
             }
         }
     }
-    /// The lowest cell and the cells a side (none: zeros).
-    pub fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+    /// The lowest and the highest cell (none: no cells).
+    pub fn ends(&self) -> Option<([i32; 3], [i32; 3])> {
         let ends = self.0.each_ref().map(|c| c.first_key_value().zip(c.last_key_value()));
         if ends.iter().any(|e| e.is_none()) {
-            return ([0; 3], [0; 3]);
+            return None;
         }
         let ends = ends.map(|e| e.map(|(lo, hi)| (*lo.0, *hi.0)).unwrap());
-        (ends.map(|e| e.0), ends.map(|e| e.1 - e.0 + 1))
+        Some((ends.map(|e| e.0), ends.map(|e| e.1)))
+    }
+    /// The lowest cell and the cells a side (none: zeros).
+    pub fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        self.ends().map_or(([0; 3], [0; 3]), |(lo, hi)| (lo, [0, 1, 2].map(|a| hi[a] - lo[a] + 1)))
     }
 }
 
