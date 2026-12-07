@@ -908,24 +908,39 @@ fn spread_apart(ways: &mut [Vec<[f32; 2]>], nets: &[usize], boxes: &[Rect], arou
             wires.iter().for_each(|w| about[*w] = bounds(&ways[*w]));
             continue;
         }
-        // Then neighbours exchanged while that takes crossings away.
+        // Then each track carried past its neighbours, one at a time, while that takes crossings
+        // away: past neighbours whose exchange changes nothing too (two tracks that cross twice
+        // may have a third between them), as far as the run crosses no more than before.
         let mut least = count(ways);
         let mut better = true;
         while better && least > 0 {
             better = false;
-            for k in 1..order.len() {
-                // Only the crossings of the two tracks exchanged change.
-                let two = [order[k - 1], order[k]];
-                let was = involving(ways, two);
-                order.swap(k - 1, k);
-                place(ways, &order, start);
-                let now = least - was + involving(ways, two);
-                if now < least {
-                    least = now;
-                    better = true;
-                } else {
-                    order.swap(k - 1, k);
+            for k in 0..order.len() {
+                for back in [false, true] {
+                    let (mut at, mut now, mut best) = (k, least, (least, k));
+                    while if back { at > 0 } else { at + 1 < order.len() } {
+                        let other = if back { at - 1 } else { at + 1 };
+                        // Only the crossings of the two tracks exchanged change.
+                        let two = [order[at], order[other]];
+                        let was = involving(ways, two);
+                        order.swap(at, other);
+                        place(ways, &order, start);
+                        now = now - was + involving(ways, two);
+                        at = other;
+                        if now < best.0 {
+                            best = (now, at);
+                        } else if now > least {
+                            break;
+                        }
+                    }
+                    let t = order.remove(at);
+                    order.insert(if best.0 < least { best.1 } else { k }, t);
                     place(ways, &order, start);
+                    if best.0 < least {
+                        least = best.0;
+                        better = true;
+                        break;
+                    }
                 }
             }
         }

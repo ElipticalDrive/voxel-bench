@@ -173,6 +173,31 @@ fn ways_are_near_the_shortest() {
 }
 
 #[test]
+fn two_tracks_crossing_twice_are_exchanged_past_a_third() {
+    // From a shipped graph: three wires up through one gap between two columns of boxes (b to
+    // e, c to g, d to g), one down (a to h). The wires from c and d crossed twice there: d's
+    // track left of c's, b's between them, whose exchange with either changes nothing.
+    let boxes = [
+        rect(0.0, 63.0, 241.0, 62.0),
+        rect(316.0, 116.0, 148.0, 163.0),
+        rect(100.0, 237.0, 141.0, 62.0),
+        rect(103.0, 321.0, 138.0, 62.0),
+        rect(539.0, 8.0, 117.0, 97.0),
+        rect(731.0, 73.0, 125.0, 114.0),
+        rect(931.0, 59.0, 182.0, 177.0),
+    ];
+    let wires = [
+        [[464.0, 163.75], [539.0, 73.0]],
+        [[241.0, 256.5], [731.0, 155.5]],
+        [[241.0, 340.5], [731.0, 173.0]],
+        [[241.0, 82.5], [931.0, 142.0]],
+    ];
+    let ways = route(&boxes, &wires);
+    assert_eq!(layout::crossings_of(&ways[1], &ways[2]), 0, "{ways:?}");
+    assert!(crossings(&ways) <= 3, "{ways:?}");
+}
+
+#[test]
 fn routing_is_fast() {
     let (boxes, wires) = strewn(7, 40, 60);
     // The quickest of several runs: a machine busy with other work slows any one run many
@@ -354,8 +379,11 @@ fn a_large_graph_is_routed_with_bounded_work_and_ways_as_good() {
     let (ways, work) = layout::route_counted(&boxes, &wires);
     let (crossed, long) = (crossings(&ways), ways.iter().map(|w| length(w)).sum::<f32>());
     println!("200 boxes, 300 wires: work {work}, crossings {crossed}, length {long}, {:?}", at.elapsed());
-    assert!(work <= 33_200_000, "{work}");
-    assert!(crossed <= 11334, "{crossed}");
-    assert!(long <= 402326.3, "{long}");
+    // With a track carried past neighbours whose exchange changes nothing, to where it takes
+    // crossings away (two tracks crossing twice had a third between them), 59_769_684 work for
+    // 10169 crossings (a tenth fewer) and a length of 402588 (0.07 % more: tracks moved).
+    assert!(work <= 59_900_000, "{work}");
+    assert!(crossed <= 10169, "{crossed}");
+    assert!(long <= 402588.0, "{long}");
 }
 
