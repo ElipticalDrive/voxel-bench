@@ -1,7 +1,9 @@
 //! Post-processing: a tone curve over a field of colour, each channel `c` (negative ones taken
 //! as 0) mapped to `c (1 + c / w²) / (1 + c)`, `w` the knob `white`: 0 stays 0, `w` becomes 1,
 //! brighter ones go above 1 ever more slowly. Only additions, products and quotients of f32,
-//! in this order, so every API that rounds them correctly gives the same words.
+//! in this order, each correctly rounded (the WGSL divides by `field::divide`, its own division
+//! being up to 2.5 units in the last place off): every API gives the same words, a few
+//! rounding steps from the reference's once-rounded f64.
 use crate::edges::{
     camera_data,
     field,
@@ -12,17 +14,18 @@ use mr_core::{Component, DynNode, Io, KnobDecl};
 /// One channel through the curve whose white is `w2` squared.
 #[inline]
 fn channel(c: f32, w2: f32) -> f32 {
-    let c = c.max(0.0);
+    let c = if c > 0.0 { c } else { 0.0 };
     c * (1.0 + c / w2) / (1.0 + c)
 }
 
 const WGSL: &str = concat!(
+    field::divide::divide_wgsl!(),
     "
 fn $self.channel(c0: f32) -> f32 {
     let w = f32($knob.white);
     let w2 = w * w;
-    let c = max(c0, 0.0);
-    return c * (1.0 + c / w2) / (1.0 + c);
+    let c = select(0.0, c0, c0 > 0.0);
+    return $self.divide(c * (1.0 + $self.divide(c, w2)), 1.0 + c);
 }
 ",
     field::map::channels!("toned")
