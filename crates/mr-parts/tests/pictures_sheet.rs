@@ -28,41 +28,43 @@ fn at(image: &Image, x: u32, y: u32) -> [u8; 3] {
 #[test]
 fn the_sheet_of_the_world_feeding_pictures_holds_its_texels_at_their_cells() {
     let s = sheet();
-    // Cells of 4 by 4 (the checker), six a row, three materials, a pixel between.
-    assert_eq!((s.w, s.h), (6 * 4 + 5, 3 * 4 + 2));
-    let cell = |side: u32, material: u32, i: u32, j: u32| at(&s, side * 5 + i, (material - 1) * 5 + j);
+    // Cells of N by N (the largest pictures, those from files), six a row, three materials, a
+    // pixel between; a picture of 4 by 4 shows each texel K by K.
+    const N: u32 = 16;
+    const K: u32 = N / 4;
+    assert_eq!((s.w, s.h), (6 * N + 5, 3 * N + 2));
+    let cell = |side: u32, material: u32, i: u32, j: u32| at(&s, side * (N + 1) + i, (material - 1) * (N + 1) + j);
+    let all = || (0..N).flat_map(|i| (0..N).map(move |j| (i, j)));
     let (white, red) = (byte([1.0; 3]), byte([0.5, 0.1, 0.1]));
-    // Material 1: the checker on every side, texel for pixel.
+    // Material 1: the checker on every side.
     for side in 0..6 {
-        for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
-            assert_eq!(cell(side, 1, i, j), if (i + j) % 2 == 0 { white } else { red }, "side {side} at {i} {j}");
+        for (i, j) in all() {
+            assert_eq!(cell(side, 1, i, j), if (i / K + j / K).is_multiple_of(2) { white } else { red }, "side {side} at {i} {j}");
         }
     }
     // Material 2: the strip (3 by 2) on +x and -x, the checker on +y and -y, the quarters on +z
-    // and -z, each enlarged by nearest texel.
+    // and -z, each enlarged by nearest texel (the texel under the middle of the pixel).
     let strip = |k: u32| byte([k as f32 / 5.0, 0.5, 1.0 - k as f32 / 5.0]);
     for side in [0, 1] {
-        // Columns at 1/8, 3/8, 5/8, 7/8 of 3: 0, 1, 1, 2; rows at 1/8 .. 7/8 of 2: 0, 0, 1, 1.
-        for (i, x) in [0, 1, 1, 2].into_iter().enumerate() {
-            for (j, y) in [0, 0, 1, 1].into_iter().enumerate() {
-                assert_eq!(cell(side, 2, i as u32, j as u32), strip(y * 3 + x), "side {side} at {i} {j}");
-            }
+        for (i, j) in all() {
+            let (x, y) = ((2 * i + 1) * 3 / (2 * N), (2 * j + 1) * 2 / (2 * N));
+            assert_eq!(cell(side, 2, i, j), strip(y * 3 + x), "side {side} at {i} {j}");
         }
     }
-    assert_eq!((cell(2, 2, 0, 0), cell(3, 2, 1, 0)), (white, red));
+    assert_eq!((cell(2, 2, 0, 0), cell(3, 2, K, 0)), (white, red));
     let quarters = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]].map(byte);
     for side in [4, 5] {
-        for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
-            assert_eq!(cell(side, 2, i, j), quarters[(j / 2 * 2 + i / 2) as usize], "side {side} at {i} {j}");
+        for (i, j) in all() {
+            assert_eq!(cell(side, 2, i, j), quarters[(j / (N / 2) * 2 + i / (N / 2)) as usize], "side {side} at {i} {j}");
         }
     }
-    // Material 3: no picture anywhere, every side marked: grey, its diagonals darker.
+    // Material 3: pictures from files on +x, +y and -y (no mark there); the other sides have
+    // none and are marked: grey, the diagonals darker.
     let (grey, dark) = (byte([0.5; 3]), byte([0.25; 3]));
-    for side in 0..6 {
-        assert_eq!([cell(side, 3, 0, 0), cell(side, 3, 3, 0), cell(side, 3, 1, 0), cell(side, 3, 0, 2)], [dark, dark, grey, grey]);
-    }
+    let marked = |side| [cell(side, 3, 0, 0), cell(side, 3, N - 1, 0), cell(side, 3, 1, 0), cell(side, 3, 0, 2)] == [dark, dark, grey, grey];
+    assert_eq!([0, 1, 2, 3, 4, 5].map(marked), [false, true, false, false, true, true]);
     // The lines between the cells.
-    assert!((0..s.h).all(|y| at(&s, 4, y) == [0; 3]) && (0..s.w).all(|x| at(&s, x, 9) == [0; 3]));
+    assert!((0..s.h).all(|y| at(&s, N, y) == [0; 3]) && (0..s.w).all(|x| at(&s, x, 2 * N + 1) == [0; 3]));
 }
 
 #[test]

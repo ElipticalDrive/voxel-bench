@@ -289,10 +289,11 @@ fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let look = values::usual(&v, &s, e.library.shows(&v.ty));
     assert_eq!(look, Look::Image);
     let Ok(Shown::Image(image)) = values::show(&v, &s, &look, None, Some(SIZE)) else { panic!("no image of {}", v.ty) };
-    assert_eq!((image.w, image.h), (6 * 4 + 5, 3 * 4 + 2));
+    // Cells of 16 by 16 (the largest pictures), the checker of 4 by 4 shown 4 pixels a texel.
+    assert_eq!((image.w, image.h), (6 * 16 + 5, 3 * 16 + 2));
     let (white, red) = ([255; 3], [128, 26, 26]);
-    for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
-        assert_eq!(image.rgb[j * image.w as usize + i], if (i + j) % 2 == 0 { white } else { red }, "at {i} {j}");
+    for (i, j) in (0..16).flat_map(|i| (0..16).map(move |j| (i, j))) {
+        assert_eq!(image.rgb[j * image.w as usize + i], if (i / 4 + j / 4).is_multiple_of(2) { white } else { red }, "at {i} {j}");
     }
 }
 
