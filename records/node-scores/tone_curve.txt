@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	5008/12276	x=3272 largest 2 by 0,3232,40	z=3228 largest 2 by 0,3160,68	y=3116 largest 2 by 0,3048,68	changed=12276/12276 of colour
+tone_curve vs tone_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	2676/12276	x=4652 largest 3 by 0,4404,248	y=4716 largest 3 by 0,4440,276	z=5072 largest 2 by 0,4740,332	changed=12248/12276 of colour
 tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	3864/12276	x=4012 largest 3 by 0,3880,132	y=3860 largest 3 by 0,3732,128	z=3864 largest 2 by 0,3668,196	changed=12276/12276 of colour
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	2352/12276	x=5116 largest 3 by 0,4712,404	y=5156 largest 3 by 0,4684,472	z=5452 largest 3 by 0,4916,536	changed=12248/12276 of colour

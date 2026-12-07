@@ -1,4 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 blue_noise_dither vs dither_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	dithered	10308/12276	r=720 largest 1 by 0,720	g=704 largest 1 by 0,704	b=740 largest 1 by 0,740
+blue_noise_dither vs dither_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	dithered	6948/12276	r=2404 largest 1 by 0,2404	g=2372 largest 1 by 0,2372	b=2444 largest 1 by 0,2444
 blue_noise_dither vs dither_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	dithered	10308/12276	r=720 largest 1 by 0,720	g=704 largest 1 by 0,704	b=740 largest 1 by 0,740
+blue_noise_dither vs dither_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	dithered	6948/12276	r=2404 largest 1 by 0,2404	g=2372 largest 1 by 0,2372	b=2444 largest 1 by 0,2444

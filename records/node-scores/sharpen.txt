@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 sharpen vs sharpen_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	sharpened	11220/12276	x=444 largest 1 by 0,444	z=312 largest 2 by 0,308,4	y=316 largest 2 by 0,304,12	changed=9548/12276 of colour
+sharpen vs sharpen_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	sharpened	10440/12276	z=616 largest 18 by 0,496,84,32,0,4	x=636 largest 33 by 0,472,120,24,12,4,4	y=696 largest 45 by 0,564,84,32,8,4,4	changed=7344/12276 of colour
 sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	sharpened	11328/12276	x=396 largest 1 by 0,396	z=260 largest 2 by 0,256,4	y=308 largest 2 by 0,296,12	changed=9548/12276 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	sharpened	10492/12276	z=600 largest 18 by 0,476,84,36,0,4	x=620 largest 33 by 0,460,112,32,8,4,4	y=668 largest 45 by 0,540,80,32,8,4,4	changed=7344/12276 of colour
