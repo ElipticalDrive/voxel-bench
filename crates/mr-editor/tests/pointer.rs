@@ -1506,8 +1506,7 @@ fn the_hint_line_over_a_name_in_the_status_log_and_cost_lists() {
 
 /// Every mark of the table is painted as its row says, by a scripted state of the editor: the
 /// draw list of a frame holds a stroke, words or a fill of each colour the row's look states
-/// (and a stroke of its width). A mark no state here reaches is listed with its reason; the
-/// test fails for a mark neither painted nor listed.
+/// (and a stroke of its width); the test fails for a mark no state here reaches.
 #[test]
 fn every_mark_is_painted_as_its_row_says() {
     use mr_editor::explain::{Key as Mark, MARKS};
@@ -1615,23 +1614,64 @@ fn every_mark_is_painted_as_its_row_says() {
     assert!(failed(&h), "columns' program did not fail");
     h.frames(3);
     check(&h, "a program that failed", &[Mark::FailedNode, Mark::Failed]);
-    let unscripted = "reachable, no scene of this test yet";
-    let unreached: &[(Mark, &str)] = &[
-        (Mark::Optional, unscripted),
-        (Mark::OneOf, "no shipped component declares a `one_of` group"),
-        (Mark::Building, unscripted),
-        (Mark::Rounds, unscripted),
-        (Mark::Unchanged, unscripted),
+    // Inputs no shipped component declares: a node of the test's own component, `prim`'s with
+    // an optional input and one of a group more, nothing bound to it.
+    let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+    h.settle();
+    let mut library = mr_parts::library();
+    let component = h.graph().nodes.iter().find(|n| n.id == prim).unwrap().component.clone();
+    let shipped = library.component(&component).unwrap();
+    library.components_mut().push((
+        "two_ways",
+        mr_core::component_maker(move || {
+            let mut c = shipped.clone();
+            let like = c.inputs[0].clone();
+            c.inputs.push(mr_core::Port { name: "maybe", ..like.clone() }.optional());
+            c.inputs.push(mr_core::Port { name: "either", ..like }.one_of("pair"));
+            c
+        }),
+    ));
+    h.app.editor.library = mr_editor::describe::Described::new(&library);
+    h.run("add-node ways two_ways");
+    h.settle();
+    check(&h, "a node with an optional input and one of a group unbound", &[Mark::Optional, Mark::OneOf]);
+    // Marks of what a program does as it runs, by a graph and the commands of the row: frame by
+    // frame until the state is there, the draw list of that frame holding each mark of the row.
+    type Holds = fn(&Hand) -> bool;
+    fn ran(h: &Hand) -> Vec<(String, usize)> {
+        let shown = h.app.editor.shown().unwrap();
+        shown.session.status().map_or(vec![], |s| mr_editor::scene::ran(shown.doc.graph(), s))
+    }
+    let building: Holds = |h| !h.app.editor.shown().unwrap().session.building().is_empty();
+    let rounds: Holds = |h| ran(h).iter().any(|n| n.1 > 1);
+    let unchanged: Holds = |h| ran(h).iter().any(|n| n.1 == 0);
+    let by_run: &[(&[Mark], &str, &[&str], Holds)] = &[
+        (&[Mark::Building], "spine.graph", &["option swap_checks 2"], building),
+        (&[Mark::Rounds], "discover.graph", &[], rounds),
+        (&[Mark::Unchanged], "spine.graph", &[], unchanged),
     ];
+    for (keys, graph, lines, holds) in by_run {
+        let mut h = Hand::new(graph, &format!("{CANVAS}\nzoom 1"));
+        h.settle();
+        lines.iter().for_each(|l| h.app.editor.push(Command::parse(l).unwrap()));
+        for _ in 0..2000 {
+            h.frame(vec![]);
+            if holds(&h) {
+                break;
+            }
+        }
+        assert!(holds(&h), "{keys:?}: {graph} with {lines:?} never in its state");
+        check(&h, &format!("{graph}; {}", lines.join("; ")), keys);
+    }
     for m in MARKS.iter() {
-        assert!(shown.contains(&m.key) || unreached.iter().any(|u| u.0 == m.key), "{:?} is neither painted by a scene nor listed", m.key);
+        assert!(shown.contains(&m.key), "{:?} is painted by no scene", m.key);
     }
     // Rows whose look the draw list of the scene does not show: the edge of the words beside a
-    // dragged wire is drawn at 0.6 of the row's colour, a selected wire's white is a halo of 0.45
-    // alpha around a wire in its type's colour, and the black under a typed value is not drawn
-    // (docs/editor.md states none of these in numbers): the test fails when one is mended, so
-    // that the entry goes.
-    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::RowRefused];
+    // dragged wire and of the chips saying rounds or unchanged over a node is drawn at 0.6 of the
+    // row's colour, a selected wire's white is a halo of 0.45 alpha around a wire in its type's
+    // colour, and the black under a typed value is not drawn (docs/editor.md states none of these
+    // in numbers): the test fails when one is mended, so that the entry goes.
+    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::RowRefused, Mark::Rounds, Mark::Unchanged];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
 }
