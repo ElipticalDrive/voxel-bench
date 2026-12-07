@@ -263,6 +263,11 @@ impl Playing {
         Playing { steps, at: 0, held: None }
     }
 
+    /// Whether the step shown reads the outputs of the graph shown (looks for a picture).
+    pub fn reads_outputs(&self) -> bool {
+        self.steps.get(self.at).is_some_and(|s| s.done.contains(&Done::Picture))
+    }
+
     pub fn step(&self) -> Option<&Step> {
         self.steps.get(self.at)
     }

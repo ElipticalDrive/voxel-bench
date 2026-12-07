@@ -151,6 +151,8 @@ struct Shares {
     held: bool,
     size: Option<[u32; 2]>,
     around: Arc<Around>,
+    /// The outputs shown or used, beside those written every frame (`None`: all).
+    shown: Option<Vec<String>>,
     /// Knobs to set before its next frame.
     knobs: Vec<Knob>,
     pace: Live,
@@ -201,7 +203,7 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, knobs: Vec<Knob> },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob> },
     Status,
     Stop,
 }
@@ -221,7 +223,8 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
         if first || !s.knobs.is_empty() || !s.paused && s.pace.due() {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
-            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around: s.around.clone(), knobs };
+            let (around, shown) = (s.around.clone(), s.shown.clone());
+            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, shown, knobs };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
         if stale.is_zero() {
@@ -254,10 +257,22 @@ fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary:
     Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
 }
 
+/// The outputs a frame is to give: those `shown` (`None`: all) and those written every frame,
+/// each once, in order.
+fn wanted(shown: Option<Vec<String>>, around: &Around) -> Option<Vec<String>> {
+    let mut names = shown?;
+    names.extend(around.write.iter().cloned());
+    names.sort();
+    names.dedup();
+    Some(names)
+}
+
 /// Drives `renderer`, running `graph`, until told to stop.
 fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Around) {
     let mut boundary = Boundary::of(graph, &mr_parts::library(), around);
     let (mut first, mut told) = (true, None::<Instant>);
+    // The outputs last asked of the renderer: all, as it starts.
+    let mut asked_for = None::<Vec<String>>;
     loop {
         let mut given = None;
         let mut frame = None;
@@ -267,9 +282,15 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
         match next(shared, first, told) {
             Next::Stop => return,
             Next::Status => {}
-            Next::Frame { pose, size, held, around, knobs } => {
+            Next::Frame { pose, size, held, around, shown, knobs } => {
                 let fed = Instant::now();
                 turn = Some(fed);
+                let wanted = wanted(shown, &around);
+                if wanted != asked_for {
+                    // Answered before the frame, on the same thread; its failure is the frame's.
+                    let _ = renderer.want_outputs(wanted.clone());
+                    asked_for = wanted;
+                }
                 let values = match &mut boundary {
                     Ok(b) => {
                         b.follow(&around);
@@ -393,6 +414,25 @@ impl WriteOne {
     }
 }
 
+/// The outputs of frame `new` with the last value of each of `old` it does not give (one not
+/// asked for now), and what is left of `old` (moved out of it where nothing else holds it).
+fn kept(new: Arc<Vec<Output>>, old: Arc<Vec<Output>>) -> (Arc<Vec<Output>>, Arc<Vec<Output>>) {
+    let missing = |o: &Output| !new.iter().any(|n| n.name == o.name);
+    if !old.iter().any(missing) {
+        return (new, old);
+    }
+    let (left, spent): (Vec<Output>, _) = match Arc::try_unwrap(old) {
+        Ok(old) => {
+            let (left, spent): (Vec<Output>, Vec<Output>) = old.into_iter().partition(missing);
+            (left, Arc::new(spent))
+        }
+        Err(old) => (old.iter().filter(|o| missing(o)).cloned().collect(), old),
+    };
+    let mut all = Arc::unwrap_or_clone(new);
+    all.extend(left);
+    (Arc::new(all), spent)
+}
+
 /// A program in its renderer, its driver, and what was last taken from it.
 struct Run {
     /// What it was made of, and how it was first fed.
@@ -425,7 +465,7 @@ struct Told {
 }
 
 impl Run {
-    fn start(name: &str, graph: &Graph, around: Arc<Around>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
+    fn start(name: &str, graph: &Graph, around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
         let (compiled, options) = (graph.clone(), around.options);
         let renderer: Box<dyn Isolated + Send> = match around.process.then(|| (drive.launch.0)(&options)) {
             None => Box::new(Renderer::start(name, move || Program::compile_with(&compiled, &mr_parts::library(), options))),
@@ -438,6 +478,7 @@ impl Run {
             held: drive.held,
             size,
             around: around.clone(),
+            shown: shown.clone(),
             knobs: vec![],
             pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
             stop: false,
@@ -499,7 +540,9 @@ impl Run {
             self.times.pop_front();
         }
         if let Some(outputs) = got.outputs.take() {
-            got.spent.push(std::mem::replace(&mut self.outputs, outputs));
+            let (outputs, old) = kept(outputs, std::mem::take(&mut self.outputs));
+            self.outputs = outputs;
+            got.spent.push(old);
             self.driven.clone_from(&got.driven);
             self.fed = got.fed;
         }
@@ -640,6 +683,8 @@ pub struct Session {
     frames: u64,
     rates: (Option<f64>, Option<f64>),
     around: Arc<Around>,
+    /// The outputs shown or used ([`Session::show`]).
+    shown: Option<Vec<String>>,
     /// What was written last, per output.
     written: Vec<(String, String)>,
     /// The check under way, and how the last came out; another is to follow.
@@ -687,6 +732,7 @@ impl Session {
             frames: 0,
             rates: (drive.cap, drive.want),
             around: Arc::new(around.clone()),
+            shown: None,
             written: vec![],
             checking: None,
             checked: None,
@@ -700,7 +746,7 @@ impl Session {
     /// Makes a program of the graph anew, beside the one running.
     fn compile(&mut self, drive: &Drive) {
         self.started += 1;
-        let run = Run::start(&self.name, &self.graph, self.around.clone(), self.size, drive);
+        let run = Run::start(&self.name, &self.graph, self.around.clone(), &self.shown, self.size, drive);
         if let Some(old) = self.next.replace(run) {
             self.leaving.leave(old);
         }
@@ -809,6 +855,18 @@ impl Session {
     /// Makes a program of the graph anew, as asked.
     pub fn restart(&mut self, drive: &Drive) {
         self.compile(drive);
+    }
+
+    /// Names the outputs shown or used (`None`: all, as it starts): its frames give those and
+    /// the ones written every frame; [`Session::outputs`] keeps the last value of the others.
+    pub fn show(&mut self, outputs: Option<Vec<String>>) {
+        if self.shown == outputs {
+            return;
+        }
+        self.shown = outputs;
+        for run in self.current.iter_mut().chain(&mut self.next) {
+            run.tell(|s| s.shown.clone_from(&self.shown));
+        }
     }
 
     /// The size of the tile its frames are shown in, in pixels.
@@ -925,7 +983,8 @@ impl Session {
         &self.reasons
     }
 
-    /// The last frame's outputs.
+    /// The last frame's outputs, and the last value of each not asked for since
+    /// ([`Session::show`]).
     pub fn outputs(&self) -> &[Output] {
         self.current.as_ref().map_or(&[], |r| &r.outputs)
     }

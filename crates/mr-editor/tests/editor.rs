@@ -274,6 +274,35 @@ fn a_session_follows_its_graph() {
 }
 
 #[test]
+fn an_output_not_shown_keeps_its_last_value() {
+    let drive = Drive::default();
+    let (prim, ..) = spine_ids();
+    let g = Graph::parse(&format!("{}output hits = {prim}.hits\n", graph("spine.graph"))).unwrap();
+    let mut s = Session::start("two", &g, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
+    until(&mut s, &drive, "both outputs", |s| value(s, "image").is_some() && value(s, "hits").is_some());
+    another(&mut s, &drive);
+    // One shown: the other is not read back, its last value kept.
+    s.show(Some(vec!["image".into()]));
+    another(&mut s, &drive);
+    let (image, hits) = (value(&s, "image").unwrap(), value(&s, "hits").unwrap());
+    s.follow(&edited(&g, &format!("knob {prim} tmax 1")), &drive);
+    until(&mut s, &drive, "the knob's frame", |s| value(s, "image").unwrap() != image);
+    another(&mut s, &drive);
+    assert_eq!(value(&s, "hits").unwrap(), hits, "an output not shown is read back");
+    // Shown again: its newest value.
+    s.show(Some(vec!["image".into(), "hits".into()]));
+    until(&mut s, &drive, "the shown output's newest value", |s| value(s, "hits").unwrap() != hits);
+    let newest = value(&s, "hits").unwrap();
+    // Hidden again: still there, with that value.
+    s.show(Some(vec!["image".into()]));
+    another(&mut s, &drive);
+    assert_eq!(value(&s, "hits"), Some(newest));
+    assert_eq!(s.counts().0, 1, "showing compiles nothing");
+}
+
+#[test]
 fn a_failure_is_kept_until_restart() {
     let g = graph("columns.graph");
     let level = mr_editor::boundary::pose(&g, &mr_parts::library()).unwrap();

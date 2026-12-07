@@ -164,6 +164,9 @@ impl Ui {
             Some(n) if n < tiles.len() => vec![n],
             _ => (0..tiles.len()).collect(),
         };
+        let narrowed = visible.len() < tiles.len();
+        let values = visible.iter().filter_map(|&i| tiles[i].value().map(|v| (tiles[i].graph, v.to_string())));
+        editor.view.narrowed = narrowed.then(|| values.collect());
         let cols = columns(visible.len(), all.size());
         let size = all.size() / Vec2::new(cols as f32, visible.len().div_ceil(cols) as f32);
         let mut sized = vec![];

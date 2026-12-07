@@ -39,9 +39,10 @@ use crate::{
     wire::{In, Out},
 };
 
-/// The kinds of request, the first field of each: a shot, the status.
+/// The kinds of request, the first field of each: a shot, the status, the outputs asked for.
 const SHOT: u32 = 0;
 const STATUS: u32 = 1;
+const WANT: u32 = 2;
 
 /// The environment variable telling a worker process where to connect.
 pub(crate) const ADDRESS: &str = "MR_WORKER";
@@ -65,6 +66,8 @@ struct Origin {
     knobs: Vec<Knob>,
     /// The inputs its program took, as last set.
     inputs: Vec<InputSet>,
+    /// The outputs asked for ([`Isolated::want_outputs`]).
+    wanted: Option<Vec<String>>,
 }
 
 /// The worker process and the connection to it, or why there is none.
@@ -174,6 +177,7 @@ impl Worker {
                 command,
                 source: source.to_string(),
                 knobs: vec![],
+                wanted: None,
                 inputs: vec![],
             })),
             jobs: None,
@@ -241,6 +245,15 @@ impl Isolated for Worker {
         Reply { answer }
     }
 
+    fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()> {
+        let (tell, answer) = channel();
+        self.hand(Box::new(move |link, from| {
+            from.wanted = names;
+            let _ = tell.send(wanting(link, &from.wanted));
+        }));
+        Reply { answer }
+    }
+
     /// In a new process, and on a new thread if the one speaking to it died.
     fn restart(&mut self) -> Reply<Vec<String>> {
         if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
@@ -258,8 +271,9 @@ impl Isolated for Worker {
             let inputs = inputs.collect::<Vec<_>>();
             let asked = asking(&from.knobs, &inputs, false);
             // The outputs of a shot with no frame say whether the knobs failed the program.
-            let restarted = ask(link, asked, from, inputs)
-                .and_then(|shot| shot.outputs.map(|_| shot.refused));
+            let restarted = ask(link, asked, from, inputs).and_then(|shot| shot.outputs.map(|_| shot.refused));
+            let wanted = from.wanted.clone();
+            let restarted = restarted.and_then(|r| wanting(link, &wanted).map(|()| r));
             let _ = tell.send(restarted);
         }));
         Reply { answer }
@@ -276,6 +290,15 @@ impl Worker {
         })?;
         status_in(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
+}
+
+/// Asks the worker process for the outputs `names` ([`Isolated::want_outputs`]).
+fn wanting(link: &mut Link, names: &Option<Vec<String>>) -> Result<(), Failure> {
+    let mut m = exchange(link, |stream| {
+        option(Out::new().u32(WANT), names, |m, n| strings_out(m, n)).send(stream)?;
+        In::receive(stream)
+    })?;
+    results(&mut m, |_| Ok(()), failure_in).map_err(|e| failure(format!("answered wrongly: {e}")))?
 }
 
 impl Drop for Worker {
@@ -676,6 +699,16 @@ pub fn serve<E: Into<Unmade>>(
                 }
                 Err(_) => break,
             },
+            Ok(WANT) => {
+                let Ok(names) = optional(&mut m, strings_in) else {
+                    break;
+                };
+                let wanted = renderer.want_outputs(names).wait();
+                if result(Out::new(), &wanted, |m, ()| m, failed).send(&mut stream).is_err() {
+                    break;
+                }
+                continue;
+            }
             Ok(SHOT) => {}
             _ => break,
         }

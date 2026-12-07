@@ -306,6 +306,18 @@ pub trait Isolated {
     /// the compiler gave); the reply is the renderer's own failure only when it cannot answer
     /// (its thread or process is gone).
     fn status(&self) -> Reply<Status>;
+
+    /// Names the outputs its frames give from now on ([`Program::want_outputs`]; `None`: all,
+    /// as it starts); a name of no output of its program is left out. Kept across a restart.
+    fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()>;
+}
+
+/// Names `names` on `program` ([`Isolated::want_outputs`]): those of none of its outputs left out.
+pub(crate) fn want(program: &mut Program, names: &Option<Vec<String>>) {
+    let outputs = program.outputs();
+    let known = |n: &&str| outputs.iter().any(|o| o.0 == *n);
+    let names: Option<Vec<&str>> = names.as_ref().map(|n| n.iter().map(String::as_str).filter(known).collect());
+    program.want_outputs(names.as_deref()).expect("only its outputs are named");
 }
 
 /// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
@@ -376,6 +388,8 @@ pub struct Renderer {
     knobs: Arc<Mutex<Vec<Knob>>>,
     /// The inputs set on the program, kept apart from it.
     inputs: Arc<Mutex<Vec<InputSet>>>,
+    /// The outputs asked for, kept apart from it.
+    wanted: Arc<Mutex<Option<Vec<String>>>>,
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -429,6 +443,7 @@ impl Renderer {
             reasons: Arc::default(),
             knobs: Arc::default(),
             inputs: Arc::default(),
+            wanted: Arc::default(),
             jobs: None,
             thread: None,
         };
@@ -536,17 +551,19 @@ fn discard(program: &mut Result<Program, Failure>, why: Failure) {
 }
 
 /// A restart's work on the renderer's thread: the old program dropped, a new one made and the
-/// recorded knobs and inputs set on it.
+/// recorded knobs, inputs and outputs asked for set on it.
 fn remake(
     program: &mut Result<Program, Failure>,
     make: &Mutex<Make>,
     reasons: &Mutex<Vec<Invalid>>,
     record: &Mutex<Vec<Knob>>,
     inputs: &Mutex<Vec<InputSet>>,
+    wanted: &Mutex<Option<Vec<String>>>,
 ) -> Result<Vec<String>, Failure> {
     discard(program, ended());
     *program = made(make, reasons);
     let p = program.as_mut().map_err(|f| f.clone())?;
+    want(p, &lock(wanted));
     let knobs = lock(record).clone();
     let mut refused: Vec<String> = knobs
         .iter()
@@ -586,13 +603,18 @@ impl Isolated for Renderer {
         Reply { answer }
     }
 
+    fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()> {
+        lock(&self.wanted).clone_from(&names);
+        self.ask(move |p| want(p, &names))
+    }
+
     /// On the renderer's thread, or on a new one if that died.
     fn restart(&mut self) -> Reply<Vec<String>> {
         let (tell, answer) = channel();
         let (make, record, inputs) = (self.make.clone(), self.knobs.clone(), self.inputs.clone());
-        let reasons = self.reasons.clone();
+        let (reasons, wanted) = (self.reasons.clone(), self.wanted.clone());
         let job: Job = Box::new(move |program| {
-            let _ = tell.send(remake(program, &make, &reasons, &record, &inputs));
+            let _ = tell.send(remake(program, &make, &reasons, &record, &inputs, &wanted));
         });
         let alive = self.thread.as_ref().is_some_and(|t| !t.is_finished());
         let unsent = match &self.jobs {

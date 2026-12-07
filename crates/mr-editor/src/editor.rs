@@ -105,6 +105,9 @@ pub struct View {
     pub pointed: Option<(usize, [u32; 2])>,
     /// The tile to be saved once it is drawn: graph, output, file.
     pub to_save: Option<(u64, String, PathBuf)>,
+    /// The values the view's tiles show, where it shows fewer than every output going to it
+    /// (one large): graph, output.
+    pub narrowed: Option<Vec<(u64, String)>>,
 }
 
 /// What is shown that is asked of the APIs.
@@ -327,6 +330,22 @@ impl Editor {
     }
 
     /// The graph shown.
+    /// The outputs of graph `i` shown or used ([`Session::show`]): those going to the view (but
+    /// those of tiles not shown), the one to be saved, and all while the tour looks for a
+    /// picture in the graph shown.
+    fn outputs_read(&self, i: usize) -> Option<Vec<String>> {
+        let open = &self.graphs[i];
+        let tour = self.tour.as_ref().is_some_and(|t| t.reads_outputs());
+        if tour && self.shown == Some(open.id) {
+            return None;
+        }
+        let tiled = |name: &str| self.view.narrowed.as_ref().is_none_or(|n| n.iter().any(|t| t.0 == open.id && t.1 == name));
+        let viewed = |name: &&String| open.around.goes(name) == Sink::Window && tiled(name);
+        let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).filter(viewed).cloned().collect();
+        names.extend(self.view.to_save.iter().filter(|s| s.0 == open.id).map(|s| s.1.clone()));
+        Some(names)
+    }
+
     pub fn shown(&self) -> Option<&Open> {
         self.graphs.iter().find(|o| Some(o.id) == self.shown)
     }
@@ -392,7 +411,9 @@ impl Editor {
         let mut said = vec![];
         for i in 0..self.graphs.len() {
             let name = self.graphs[i].name(&self.graphs);
+            let read = self.outputs_read(i);
             let open = &mut self.graphs[i];
+            open.session.show(read);
             open.selected.retain(|s| s.is_in(open.doc.graph()));
             // Paused, what runs stays as it was; running again, it follows what is shown now.
             if !self.paused {
