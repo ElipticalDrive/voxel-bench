@@ -10,12 +10,11 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
-use crate::edits::edits;
 use crate::random::hash;
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
-    world_changes::{self, Change},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
+    world_changes::{self, Edited, Seeded, Change},
 };
 
 #[cfg(test)]
@@ -31,18 +30,6 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(values: &[f64]) -> Shape {
-        let extent = (values[0] as i32).max(8);
-        let relief = (values[1] as i32).clamp(1, extent - 1);
-        let flat = if values[2].is_nan() { 0.0 } else { values[2].clamp(0.0, 1.0) };
-        Shape { extent, relief, flat, step: (values[3] as i32).clamp(1, relief) }
-    }
-
-    /// The cube it fills: its least coordinate on each axis, and its edge.
-    fn cube(&self) -> (i32, i32) {
-        (0, self.extent)
-    }
-
     /// The hills before the terraces at column (`x`, `z`) under `seed`, 0 to 1: two octaves of
     /// value noise (lattice values by hash, blended by smoothstep), the coarse one a third of
     /// `extent` across, the fine one half of it at half the weight.
@@ -77,6 +64,15 @@ impl Shape {
         };
         ((y.floor() as i32).clamp(0, self.relief), level)
     }
+}
+
+impl Seeded for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let extent = (values[0] as i32).max(8);
+        let relief = (values[1] as i32).clamp(1, extent - 1);
+        let flat = if values[2].is_nan() { 0.0 } else { values[2].clamp(0.0, 1.0) };
+        Shape { extent, relief, flat, step: (values[3] as i32).clamp(1, relief) }
+    }
 
     /// Every column, from the floor (y 0) up to its height: material 1 or 2 by its step where it
     /// is level, 3 on the slopes.
@@ -92,14 +88,27 @@ impl Shape {
         }
         out
     }
+
+    /// The cube it fills: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32) {
+        (0, self.extent)
+    }
 }
 
-/// The colours of materials 1 to 5 (grass, darker grass, stone, red, blue), then grey for every
-/// material after them.
-const COLOURS: [[f32; 3]; 6] = [[0.45, 0.6, 0.3], [0.35, 0.5, 0.25], [0.6, 0.55, 0.5], [0.8, 0.3, 0.25], [0.3, 0.4, 0.75], [0.7, 0.7, 0.7]];
+impl Coloured for Shape {
+    /// The colours of materials 1 to 5 (grass, darker grass, stone, red, blue), then grey for every
+    /// material after them.
+    const COLOURS: &'static [[f32; 3]] = &[
+        [0.45, 0.6, 0.3], [0.35, 0.5, 0.25], [0.6, 0.55, 0.5],
+        [0.8, 0.3, 0.25], [0.3, 0.4, 0.75], [0.7, 0.7, 0.7],
+    ];
+}
 
-/// A pale blue sky; full light from above, little from below, less along z than along x.
-const LIGHTS: Lights = Lights { sky: [0.55, 0.7, 0.9], sides: [0.8, 0.8, 1.0, 0.45, 0.65, 0.65] };
+impl Lighting for Shape {
+    /// A pale blue sky; full light from above, little from below, less along z than along x.
+    const LIGHTS: Lights =
+        Lights { sky: [0.55, 0.7, 0.9], sides: [0.8, 0.8, 1.0, 0.45, 0.65, 0.65] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
@@ -112,42 +121,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("seed", 0.0, "which hills and which edits"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let n = SETTINGS.len();
-    let (shape, edited, seed) = (Shape::of(values), values[n - 2].max(0.0) as u32, values[n - 1] as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole(seed) } else { edits(lo, s, edited, seed, f) };
-        f += 1;
-        changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The terraces as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "Terraced terrain, a heightfield: rolling hills of relief cells on an extent x extent ground cut into terraces step high, a flat share of each level (materials 1-3); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }

@@ -11,13 +11,12 @@
 //! materials and its lights and sky.
 use std::any::TypeId;
 
-use crate::edits::edits;
 use crate::random::hash;
 use crate::sphere::{Sphere, CENTRE};
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
-    world_changes::{self, Change},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
+    world_changes::{self, Edited, Seeded, Change},
 };
 
 #[cfg(test)]
@@ -46,24 +45,9 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(values: &[f64]) -> Shape {
-        let radius = (values[0] as i32).max(4);
-        let thickness = (values[2] as i32).clamp(1, radius / 2);
-        let shells = (values[1] as i32).clamp(1, radius / (thickness + 1));
-        let spacing = radius / shells;
-        let windows = (values[3].max(0.0) as u32).min(32);
-        let window = if values[4].is_nan() { 0.0 } else { values[4].clamp(0.0, spacing as f64) };
-        Shape { spacing, shells, thickness, windows, window }
-    }
-
     /// Shell `k` (0 the innermost) as the shell world's sphere.
     fn shell(&self, k: i32) -> Sphere {
         Sphere { radius: self.spacing * (k + 1), thickness: self.thickness }
-    }
-
-    /// The cube it fills: its least coordinate on each axis, and its edge.
-    fn cube(&self) -> (i32, i32) {
-        self.shell(self.shells - 1).cube()
     }
 
     /// The pool of window directions under `seed`: 2 x `windows` unit vectors, uniform over the
@@ -101,6 +85,18 @@ impl Shape {
     fn material(k: i32) -> u16 {
         1 + (k % 5) as u16
     }
+}
+
+impl Seeded for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let radius = (values[0] as i32).max(4);
+        let thickness = (values[2] as i32).clamp(1, radius / 2);
+        let shells = (values[1] as i32).clamp(1, radius / (thickness + 1));
+        let spacing = radius / shells;
+        let windows = (values[3].max(0.0) as u32).min(32);
+        let window = if values[4].is_nan() { 0.0 } else { values[4].clamp(0.0, spacing as f64) };
+        Shape { spacing, shells, thickness, windows, window }
+    }
 
     /// Every shell's cells outside its windows, each once.
     fn whole(&self, seed: u32) -> Vec<Change> {
@@ -122,21 +118,32 @@ impl Shape {
         }
         out
     }
+
+    /// The cube it fills: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32) {
+        self.shell(self.shells - 1).cube()
+    }
 }
 
-/// The colours of materials 1 to 5 (the shells inside out: amber, terracotta, mauve, slate
-/// blue, pale sky), then grey for every material after them.
-const COLOURS: [[f32; 3]; 6] = [
-    [0.9, 0.62, 0.25],
-    [0.78, 0.42, 0.3],
-    [0.6, 0.42, 0.55],
-    [0.38, 0.46, 0.68],
-    [0.6, 0.72, 0.82],
-    [0.7, 0.7, 0.7],
-];
+impl Coloured for Shape {
+    /// The colours of materials 1 to 5 (the shells inside out: amber, terracotta, mauve, slate
+    /// blue, pale sky), then grey for every material after them.
+    const COLOURS: &'static [[f32; 3]] =
+        &[
+        [0.9, 0.62, 0.25],
+        [0.78, 0.42, 0.3],
+        [0.6, 0.42, 0.55],
+        [0.38, 0.46, 0.68],
+        [0.6, 0.72, 0.82],
+        [0.7, 0.7, 0.7],
+    ];
+}
 
-/// A deep evening sky; light mostly from above, warm sides.
-const LIGHTS: Lights = Lights { sky: [0.25, 0.3, 0.5], sides: [0.75, 0.65, 1.0, 0.3, 0.7, 0.6] };
+impl Lighting for Shape {
+    /// A deep evening sky; light mostly from above, warm sides.
+    const LIGHTS: Lights =
+        Lights { sky: [0.25, 0.3, 0.5], sides: [0.75, 0.65, 1.0, 0.3, 0.7, 0.6] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
@@ -150,44 +157,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("seed", 0.0, "the windows' directions, which shell cuts which, and which edits"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let n = SETTINGS.len();
-    let (shape, edited, seed) = (Shape::of(values), values[n - 2].max(0.0) as u32, values[n - 1] as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole(seed) } else {
-            edits(lo, s, edited, seed, f)
-        };
-        f += 1;
-        changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The nested shells as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "Nested shells: `shells` hollow spheres thickness thick, evenly spaced out to radius and centred on cell (8, 8, 8) (materials 1-5 inside out), each with `windows` round windows `window` cells across along directions shared between shells by seed, so some line up; then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }

@@ -12,11 +12,10 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
-    world_changes::{self, Change},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
+    world_changes::{self, Edited, Seeded, Change},
 };
-use crate::edits::edits;
 
 #[cfg(test)]
 mod tests;
@@ -31,19 +30,6 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(values: &[f64]) -> Shape {
-        let extent = (values[0] as i32).max(8);
-        let normal = [values[1], values[2], values[3]].map(|v| (v as i32).clamp(-4, 4));
-        let spacing = (values[4] as i32).clamp(2, 64);
-        let thickness = (values[5] as i32).clamp(1, spacing);
-        Shape { extent, normal, spacing, thickness }
-    }
-
-    /// The cube it fills: its least coordinate on each axis, and its edge.
-    fn cube(&self) -> (i32, i32) {
-        (0, self.extent)
-    }
-
     /// The normal's dot product with cell `c`.
     fn dot(&self, c: [i32; 3]) -> i32 {
         (0..3).map(|i| self.normal[i] * c[i]).sum()
@@ -54,9 +40,19 @@ impl Shape {
         let d = self.dot(c);
         if d.rem_euclid(self.spacing) < self.thickness { (d.div_euclid(self.spacing).rem_euclid(3) + 1) as u16 } else { 0 }
     }
+}
+
+impl Seeded for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let extent = (values[0] as i32).max(8);
+        let normal = [values[1], values[2], values[3]].map(|v| (v as i32).clamp(-4, 4));
+        let spacing = (values[4] as i32).clamp(2, 64);
+        let thickness = (values[5] as i32).clamp(1, spacing);
+        Shape { extent, normal, spacing, thickness }
+    }
 
     /// Every full cell, as changes.
-    fn whole(&self) -> Vec<Change> {
+    fn whole(&self, _: u32) -> Vec<Change> {
         let e = self.extent;
         let mut out = vec![];
         for x in 0..e {
@@ -72,13 +68,24 @@ impl Shape {
         }
         out
     }
+
+    /// The cube it fills: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32) {
+        (0, self.extent)
+    }
 }
 
-/// The colours of materials 1 to 3, then grey for every material after them.
-const COLOURS: [[f32; 3]; 4] = [[0.8, 0.4, 0.3], [0.35, 0.65, 0.4], [0.3, 0.45, 0.8], [0.7, 0.7, 0.7]];
+impl Coloured for Shape {
+    /// The colours of materials 1 to 3, then grey for every material after them.
+    const COLOURS: &'static [[f32; 3]] =
+        &[[0.8, 0.4, 0.3], [0.35, 0.65, 0.4], [0.3, 0.45, 0.8], [0.7, 0.7, 0.7]];
+}
 
-/// A pale sky; warm light from above, cool from below, the sides between.
-const LIGHTS: Lights = Lights { sky: [0.75, 0.8, 0.9], sides: [0.9, 0.85, 0.75, 0.4, 0.5, 0.65] };
+impl Lighting for Shape {
+    /// A pale sky; warm light from above, cool from below, the sides between.
+    const LIGHTS: Lights =
+        Lights { sky: [0.75, 0.8, 0.9], sides: [0.9, 0.85, 0.75, 0.4, 0.5, 0.65] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
@@ -93,42 +100,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("seed", 0.0, "which edits (the sheets are not random)"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let n = SETTINGS.len();
-    let (shape, edited, seed) = (Shape::of(values), values[n - 2].max(0.0) as u32, values[n - 1] as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole() } else { edits(lo, s, edited, seed, f) };
-        f += 1;
-        changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The slanted sheets as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "Slanted sheets: cells full where (nx x + ny y + nz z) mod `spacing` is under `thickness`, parallel planes at an oblique integer normal, by integer arithmetic alone, three materials in turn; then `edits` cells a value. Stresses axis-aligned runs and boxes (no run longer than a few cells) while a ray along the sheets passes long empty slits. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }

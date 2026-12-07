@@ -15,11 +15,10 @@ use std::any::TypeId;
 
 use crate::{
     edges::{
-        lights::Lights,
-        materials::{self, Material},
-        world_changes::{self, Change},
+        lights::{self, Lighting, Lights},
+        materials::{self, Coloured},
+        world_changes::{self, Edited, Seeded, Change},
     },
-    edits::edits,
     random::hash,
 };
 
@@ -55,29 +54,13 @@ pub struct Shape {
 }
 
 impl Shape {
-    pub fn of(values: &[f64]) -> Shape {
-        let split = (values[1] as i32).clamp(3, 5);
-        let cell = (values[2] as i32).clamp(1, 8);
-        let mut s = Shape { levels: 1, split, cell, skip: 0.0 };
-        let deepest = (1..).take_while(|&l| Shape { levels: l, ..s }.edge() <= EDGE).last();
-        let levels = (values[0] as i32).max(1);
-        s.levels = deepest.map_or(1, |d| levels.min(d));
-        s.skip = if values[3].is_nan() { 0.0 } else { values[3].clamp(0.0, 1.0) };
-        s
-    }
-
     /// The cube's edge, cells.
-    pub fn edge(&self) -> i32 {
+    fn edge(&self) -> i32 {
         self.cell * self.split.pow(self.levels as u32)
     }
 
-    /// The cube it fills: its least coordinate on each axis, and its edge.
-    pub fn cube(&self) -> (i32, i32) {
-        (0, self.edge())
-    }
-
     /// How many of a cut's coordinates `d` lie at an end of the cut.
-    pub fn rims(&self, d: [i32; 3]) -> usize {
+    fn rims(&self, d: [i32; 3]) -> usize {
         d.iter().filter(|&&a| a == 0 || a == self.split - 1).count()
     }
 
@@ -117,21 +100,45 @@ impl Shape {
             }
         }
     }
+}
+
+impl Seeded for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let split = (values[1] as i32).clamp(3, 5);
+        let cell = (values[2] as i32).clamp(1, 8);
+        let mut s = Shape { levels: 1, split, cell, skip: 0.0 };
+        let deepest = (1..).take_while(|&l| Shape { levels: l, ..s }.edge() <= EDGE).last();
+        let levels = (values[0] as i32).max(1);
+        s.levels = deepest.map_or(1, |d| levels.min(d));
+        s.skip = if values[3].is_nan() { 0.0 } else { values[3].clamp(0.0, 1.0) };
+        s
+    }
 
     /// The whole sponge under `seed`; each cell once.
-    pub fn whole(&self, seed: u32) -> Vec<Change> {
+    fn whole(&self, seed: u32) -> Vec<Change> {
         let mut out = vec![];
         self.cut([0; 3], self.edge(), seed, &mut out);
         out
     }
+
+    /// The cube it fills: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32) {
+        (0, self.edge())
+    }
 }
 
-/// The colours of materials 1 to 3 (stone, brick, moss), then grey for every material after
-/// them.
-const COLOURS: [[f32; 3]; 4] = [[0.6, 0.6, 0.62], [0.7, 0.35, 0.25], [0.3, 0.55, 0.3], [0.7, 0.7, 0.7]];
+impl Coloured for Shape {
+    /// The colours of materials 1 to 3 (stone, brick, moss), then grey for every material after
+    /// them.
+    const COLOURS: &'static [[f32; 3]] =
+        &[[0.6, 0.6, 0.62], [0.7, 0.35, 0.25], [0.3, 0.55, 0.3], [0.7, 0.7, 0.7]];
+}
 
-/// A bright sky, so the tunnels' light falls in; sun from above, the sides between.
-const LIGHTS: Lights = Lights { sky: [0.7, 0.8, 0.95], sides: [0.75, 0.6, 1.0, 0.4, 0.8, 0.55] };
+impl Lighting for Shape {
+    /// A bright sky, so the tunnels' light falls in; sun from above, the sides between.
+    const LIGHTS: Lights =
+        Lights { sky: [0.7, 0.8, 0.95], sides: [0.75, 0.6, 1.0, 0.4, 0.8, 0.55] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
@@ -144,46 +151,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("seed", 0.0, "which holes are filled again and which edits"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let n = SETTINGS.len();
-    let (shape, edited, seed) = (Shape::of(values), values[n - 2].max(0.0) as u32, values[n - 1] as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes: Vec<Change> = if f == 0 {
-            shape.whole(seed)
-        } else {
-            edits(lo, s, edited, seed, f)
-        };
-        f += 1;
-        changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The sponge as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "A sponge: a block hollowed at every scale (the Menger rule generalised: each level cuts a cell into split^3 and removes those on fewer than two faces' rims), `levels` deep, its deepest blocks `cell` wide, a `skip` share of the holes filled again by seed. Long straight tunnels of every width, little to skip by coarse levels, extreme surface (materials 1-3); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }

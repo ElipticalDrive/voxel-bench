@@ -7,8 +7,8 @@ use std::any::TypeId;
 
 use crate::random::hash;
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
     world_changes::{self, Change},
 };
 
@@ -62,12 +62,23 @@ fn whole(s: i32) -> Vec<Change> {
     out
 }
 
-/// The colours of materials 1 to 5 (grass, darker grass, stone, the ball's red, blue), then grey
-/// for every material after them.
-const COLOURS: [[f32; 3]; 6] = [[0.45, 0.6, 0.3], [0.35, 0.5, 0.25], [0.6, 0.55, 0.5], [0.8, 0.3, 0.25], [0.3, 0.4, 0.75], [0.7, 0.7, 0.7]];
+/// How the test world looks.
+struct Look;
 
-/// A pale blue sky; full light from above, little from below, less along z than along x.
-const LIGHTS: Lights = Lights { sky: [0.55, 0.7, 0.9], sides: [0.8, 0.8, 1.0, 0.45, 0.65, 0.65] };
+impl Coloured for Look {
+    /// The colours of materials 1 to 5 (grass, darker grass, stone, the ball's red, blue), then
+    /// grey for every material after them.
+    const COLOURS: &'static [[f32; 3]] = &[
+        [0.45, 0.6, 0.3], [0.35, 0.5, 0.25], [0.6, 0.55, 0.5],
+        [0.8, 0.3, 0.25], [0.3, 0.4, 0.75], [0.7, 0.7, 0.7],
+    ];
+}
+
+impl Lighting for Look {
+    /// A pale blue sky; full light from above, little from below, less along z than along x.
+    const LIGHTS: Lights =
+        Lights { sky: [0.55, 0.7, 0.9], sides: [0.8, 0.8, 1.0, 0.45, 0.65, 0.65] };
+}
 
 /// The settings, in the order a feed is given their values.
 const SETTINGS: &[(&str, f64, &str)] = &[
@@ -87,20 +98,6 @@ fn changes(values: &[f64]) -> crate::Feed {
     })
 }
 
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The test world as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
@@ -108,8 +105,8 @@ pub fn world() -> crate::World {
         settings: SETTINGS,
         feeds: vec![
             (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<materials::Value>(), materials::feed::<Look>),
+            (TypeId::of::<Lights>(), lights::feed::<Look>),
         ],
     }
 }
