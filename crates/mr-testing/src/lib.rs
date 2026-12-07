@@ -24,6 +24,26 @@ pub fn shipped() -> Vec<(String, Graph)> {
     paths.into_iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).map(|n| (n.clone(), graph(&n))).collect()
 }
 
+/// The shipped reference graphs: those whose every node is a reference component.
+pub fn reference_graphs() -> Vec<(String, Graph)> {
+    let lib = mr_parts::library();
+    let reference = |c: &str| lib.component(c).and_then(|c| mr_core::meta::meaning(&lib, &c)) == Some(mr_core::Meaning::Reference);
+    shipped().into_iter().filter(|(_, g)| !g.nodes.is_empty() && g.nodes.iter().all(|n| reference(&n.component))).collect()
+}
+
+/// The shipped reference graphs whose input and output nodes have the names (and the inputs
+/// the types) of `g`'s: those a pipeline of `g` may be checked against, as a user names one.
+pub fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
+    let ends = |g: &Graph| {
+        let mut inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let mut outputs: Vec<String> = g.outputs.iter().map(|o| o.0.clone()).collect();
+        inputs.sort();
+        outputs.sort();
+        (inputs, outputs)
+    };
+    reference_graphs().into_iter().filter(|(_, r)| ends(r) == ends(g)).collect()
+}
+
 /// The shipped graph `name`, parsed.
 pub fn graph(name: &str) -> Graph {
     Graph::parse(&graph_text(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
@@ -593,6 +613,11 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
 /// `frames` frames at the frame size `s`: `None` where its devices cannot be opened here, else
 /// whether every output was the reference's in every frame, or why not.
 pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
+    as_reference(name, &graph("reference.graph"), world, settings, s, frames)
+}
+
+/// As [`as_the_reference`], checked against the reference graph `reference`.
+pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
     let g = graph(name);
     let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let program = match compiled(&g, &mr_parts::library(), options)? {
@@ -606,8 +631,7 @@ pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u
         for (setting, value) in settings {
             fed.feeder.set(&input, setting, *value)?;
         }
-        let reference = graph("reference.graph");
-        let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(&reference));
+        let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(reference));
         c.set_size(s)?;
         for _ in 0..frames {
             c.frame().map_err(|f| f.to_string())?;

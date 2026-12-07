@@ -1,6 +1,6 @@
 # The spine with textures: a picture on the sides of blocks' materials, the texel at the place
-# hit in place of the flat colour (pictures fed by the world of textured blocks). The reference
-# renderer reads no pictures: beside it this graph is said unchecked.
+# hit in place of the flat colour (pictures fed by the world of textured blocks). Checked
+# against the reference renderer with textures (textured-reference.graph), whose ends it has.
 input view : View w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view

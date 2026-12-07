@@ -1,6 +1,7 @@
 //! The check of a compiled pipeline as a black box ([`mr_parts::pipeline`]): every graph in
 //! `graphs/` with the reference renderer's ends is checked and its result read, a graph with
-//! other ends is said to be unchecked; a technique planted broken inside a pipeline is caught at
+//! other ends is said to be unchecked, and checked against each shipped reference graph with
+//! its ends (as a user names one); a technique planted broken inside a pipeline is caught at
 //! its ends; turned off, the reference runs not and the pipeline's frames are its own. The same
 //! check made where the program is out of reach ([`mr_parts::pipeline::side_by_side`]):
 //! renderers side by side on threads and in worker processes (this test binary run again,
@@ -37,10 +38,40 @@ fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
 
 /// `g` compiled with `lib` and checked against the reference (when `on`), at [`SIZE`].
 fn checked(g: &Graph, lib: &Library, on: bool) -> Result<Checked, String> {
-    let reference = reference();
-    let mut c = Checked::new(mr_testing::fed(compiled(g, lib)?), g, on.then_some(&reference));
+    checked_against(g, lib, on.then_some(&reference()))
+}
+
+/// `g` compiled with `lib` and checked against `reference` (none: unchecked), at [`SIZE`].
+fn checked_against(g: &Graph, lib: &Library, reference: Option<&Graph>) -> Result<Checked, String> {
+    let mut c = Checked::new(mr_testing::fed(compiled(g, lib)?), g, reference);
     c.set_size(SIZE)?;
     Ok(c)
+}
+
+/// Runs `c` (`g` checked against `reference`) for [`FRAMES`] frames and asserts it compared
+/// every output, as checked beside: whether every output was the reference's in every frame,
+/// `None` where it was not compiled here.
+fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Option<bool> {
+    for _ in 0..FRAMES {
+        if let Err(f) = c.frame() {
+            println!("{name}: not compiled here: {f}");
+            break;
+        }
+    }
+    // Checked beside (as an isolated renderer is): the same verdict.
+    let ours = c.pipeline.program.frame();
+    if let Ok(ours) = &ours {
+        let beside = Check::beside(g, &c.pipeline.program.stated(), reference).and_then(|mut b| b.compare(sized(g), ours));
+        assert!(beside.is_ok(), "{name}: checked, but not beside: {beside:?}");
+    }
+    let Some(check) = c.check() else { panic!("{name}: neither checked nor said why not") };
+    if check.frames == 0 {
+        return None;
+    }
+    assert_eq!(check.frames, FRAMES, "{name}: {}", check.said());
+    assert!(!check.compared.is_empty() && check.compared.iter().all(|o| o.total > 0), "{name}: {}", check.said());
+    println!("{name}: {}", check.said());
+    Some(check.compared.iter().all(|o| o.equal == o.total))
 }
 
 #[test]
@@ -52,7 +83,7 @@ fn every_graph_with_the_same_ends_is_checked() {
         let meaning = lib.component(&n.component).and_then(|c| mr_core::meta::meaning(&lib, &c));
         assert_eq!(meaning, Some(mr_core::Meaning::Reference), "the reference renderer's node `{}` is no reference component", n.id);
     }
-    let (mut checked_n, mut unchecked_n) = (0, 0);
+    let (mut checked_n, mut unchecked_n, mut own_n) = (0, 0, 0);
     let mut paths: Vec<_> = std::fs::read_dir(root().join("graphs")).unwrap().map(|e| e.unwrap().path()).collect();
     paths.sort();
     for path in paths {
@@ -65,7 +96,7 @@ fn every_graph_with_the_same_ends_is_checked() {
                 continue;
             }
         };
-        if let Some(why) = &c.not_checked {
+        if let Some(why) = c.not_checked.clone() {
             assert!(why.contains("node `"), "{name}: unchecked without naming the end: {why}");
             let beside = c.pipeline.program.frame().map(|ours| {
                 Check::beside(&g, &c.pipeline.program.stated(), &reference()).and_then(|mut b| b.compare(sized(&g), &ours))
@@ -73,33 +104,21 @@ fn every_graph_with_the_same_ends_is_checked() {
             assert!(!matches!(beside, Ok(Ok(()))), "{name}: unchecked, but checked beside");
             println!("{name}: {why}");
             unchecked_n += 1;
-            continue;
-        }
-        for _ in 0..FRAMES {
-            if let Err(f) = c.frame() {
-                println!("{name}: not compiled here: {f}");
-                break;
+            // Checked against each shipped reference graph with its ends, as a user names one.
+            for (r_name, r) in mr_testing::references_at_the_ends_of(&g) {
+                let c = checked_against(&g, &lib, Some(&r)).unwrap();
+                assert!(c.not_checked.is_none(), "{name}: unchecked against {r_name}, whose ends it has: {:?}", c.not_checked);
+                own_n += usize::from(runs_checked(&format!("{name} against {r_name}"), &g, c, &r).is_some());
             }
-        }
-        // Checked beside (as an isolated renderer is): the same verdict.
-        let ours = c.pipeline.program.frame();
-        if let Ok(ours) = &ours {
-            let beside = Check::beside(&g, &c.pipeline.program.stated(), &reference()).and_then(|mut b| b.compare(sized(&g), ours));
-            assert!(beside.is_ok(), "{name}: checked, but not beside: {beside:?}");
-        }
-        let Some(check) = c.check() else { panic!("{name}: neither checked nor said why not") };
-        if check.frames == 0 {
             continue;
         }
-        assert_eq!(check.frames, FRAMES, "{name}: {}", check.said());
-        assert!(!check.compared.is_empty() && check.compared.iter().all(|o| o.total > 0), "{name}: {}", check.said());
-        println!("{name}: {}", check.said());
+        let Some(equal) = runs_checked(&name, &g, c, &reference()) else { continue };
         if name == "reference.graph" || name == "spine.graph" {
-            assert!(check.compared.iter().all(|o| o.equal == o.total), "{name}: {}", check.said());
+            assert!(equal, "{name}: not the reference's");
         }
         checked_n += 1;
     }
-    assert!(checked_n >= 2 && unchecked_n >= 1, "{checked_n} checked, {unchecked_n} said unchecked");
+    assert!(checked_n >= 2 && unchecked_n >= 1 && own_n >= 1, "{checked_n} checked, {unchecked_n} said unchecked, {own_n} against their own");
 }
 
 /// The first technique of `g` reading an input node fed a world with a function writing only

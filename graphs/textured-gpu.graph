@@ -1,0 +1,26 @@
+# The spine with textures, its walk, primary rays and shading on the GPU; the camera, world and
+# storage on the CPU (pictures fed by the world of textured blocks). Checked against the
+# reference renderer with textures (textured-reference.graph), whose ends it has.
+kernel gpu = gpu
+input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node store = dense_grid
+node walk = dda in gpu
+node prim = primary in gpu
+node shade = face_shade in gpu
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> prim.view
+edge view -> shade.view
+input pictures : Arc<Pictures>
+edge pictures -> shade.pictures
+output image = shade.colour
