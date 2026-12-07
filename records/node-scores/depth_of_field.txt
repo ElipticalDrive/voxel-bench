@@ -1,0 +1,5 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+depth_of_field vs depth_of_field_reference (scalar on cpu; fed by random_colours, random_pose, box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)	blurred	12276/12276	changed=7409/12276 of colour
+depth_of_field vs depth_of_field_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, box_rays, random_camera, cell_boxes, random_changes, random_pose, random_pose)	blurred	12276/12276	changed=7409/12276 of colour
