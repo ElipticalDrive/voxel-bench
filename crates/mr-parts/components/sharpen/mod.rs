@@ -6,16 +6,12 @@
 //! s) + (w + e)) / 4), min, max), no ringing past it; a flat cross (max = min) gives c. A pixel
 //! beyond the frame's edge is the edge's own; one past the colours' end is black. `strength` 0
 //! gives the input back exactly. One function per pixel reading the cross (`Access::AtAny`),
-//! in f32 in this order; it differs from its f64 reference, rounded once, by rounding steps (a
-//! few units in the last place; none where the result is held at the cross's minimum or
-//! maximum, both exact). Every comparison is of exact values (minima, maxima, the clamp, the
-//! flat cross), so no rounding turns a choice. The weight is one quotient, `strength` · ((|max| +
-//! |min| - `adapt` · (max - min)) / (|max| + |min|)), whose numerator is exactly 0 where the
-//! weight is (`adapt` 1, a cross reaching 0) and never below: rounded, `adapt` · (max - min) stays
-//! at most |max| + |min|, contracted into one fused step or not. So a division that is not
-//! rounded correctly (WGSL allows 2.5 units in the last place) cannot make the weight negative
-//! and push a pixel held at a cross's 0 back inside it: 1 - contrast, with x / x a hair above 1,
-//! did (about 1e-7 where 0 was right).
+//! in f32 in this order, each quotient, product and sum one correctly rounded operation (in
+//! WGSL the sums by `exact_sum2` and the quotient by `divide`, which no compiler contracts or
+//! rounds otherwise): the words of its reference. Every comparison is of exact values (minima,
+//! maxima, the clamp, the flat cross), so no rounding turns a choice. The weight is one
+//! quotient, `strength` · ((|max| + |min| - `adapt` · (max - min)) / (|max| + |min|)), whose
+//! numerator is exactly 0 where the weight is (`adapt` 1, a cross reaching 0) and never below.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -51,7 +47,23 @@ fn sharpen(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
 const WGSL: &str = concat!(
     "\n",
     field::clamped_wgsl!("colour"),
-    "fn $self.sharpened(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
+    field::mean::exact_wgsl!(),
+    field::divide::divide_wgsl!(),
+    "fn $self.channel(c: f32, n: f32, s: f32, w: f32, e: f32, strength: f32, adapt: f32) -> f32 {
+    let hi = max(max(max(max(c, n), s), w), e);
+    let lo = min(min(min(min(c, n), s), w), e);
+    if hi == lo {
+        return c;
+    }
+    let sum = $self.exact_sum2(abs(hi), abs(lo));
+    let spread = $self.exact_sum2(hi, -lo);
+    let weight = strength * $self.divide($self.exact_sum2(sum, -(adapt * spread)), sum);
+    let mean = 0.25 * $self.exact_sum2($self.exact_sum2(n, s), $self.exact_sum2(w, e));
+    let d = $self.exact_sum2(c, -mean);
+    return min(max($self.exact_sum2(c, weight * d), lo), hi);
+}
+
+fn $self.sharpened(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let c = $self.at(px, 0, 0, screen);
     let strength = f32($knob.strength);
     if strength == 0.0 {
@@ -61,12 +73,10 @@ const WGSL: &str = concat!(
     let s = $self.at(px, 0, 1, screen);
     let w = $self.at(px, -1, 0, screen);
     let e = $self.at(px, 1, 0, screen);
-    let hi = max(max(max(max(c, n), s), w), e);
-    let lo = min(min(min(min(c, n), s), w), e);
-    let sum = abs(hi) + abs(lo);
-    let weight = strength * ((sum - f32($knob.adapt) * (hi - lo)) / sum);
-    let d = c - 0.25 * ((n + s) + (w + e));
-    let r = select(min(max(c + weight * d, lo), hi), c, hi == lo);
+    let a = f32($knob.adapt);
+    let r = vec3<f32>($self.channel(c.x, n.x, s.x, w.x, e.x, strength, a),
+        $self.channel(c.y, n.y, s.y, w.y, e.y, strength, a),
+        $self.channel(c.z, n.z, s.z, w.z, e.z, strength, a));
     return Rgb(r.x, r.y, r.z);
 }
 "
@@ -124,7 +134,6 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{sharpened}"))],
         meta: &[("is", "technique"), ("effect", "sharpening")],
-        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "Contrast-adaptive sharpening: each channel pushed from its neighbours' mean, less where the cross's contrast is high, held within the cross's range.",
             mr_core::node_maker(|k| {
