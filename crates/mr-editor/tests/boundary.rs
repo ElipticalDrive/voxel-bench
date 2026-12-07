@@ -664,3 +664,68 @@ fn a_check_names_the_corner_cases_the_reference_is_set_to() {
     assert!(groups.iter().any(|g| g.summary.contains("contact = step")));
     assert_eq!(e.log.iter().filter(|l| l.text.contains("contact = step")).count(), 1);
 }
+
+/// The one world feeding pictures.
+fn textured(e: &Editor) -> &'static str {
+    let feeds: Vec<&str> = e.library.feeding("Arc<Pictures>").iter().map(|w| w.name).collect();
+    match feeds[..] {
+        [one] => one,
+        _ => panic!("one world feeds pictures; these do: {feeds:?}"),
+    }
+}
+
+/// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
+/// the world feeding pictures.
+fn pictured() -> Editor {
+    let text = "input view : View w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5\n\
+         input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
+         input pictures : Arc<Pictures>\n\
+         node cam = pinhole_camera\nnode store = dense_grid\nnode walk = dda\nnode prim = primary\nnode shade = face_shade\n\
+         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
+         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
+         edge prim.hits -> shade.hits\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
+         edge view -> shade.view\nedge pictures -> shade.pictures\noutput image = shade.colour\n";
+    let mut e = unchosen(text);
+    let world = textured(&e);
+    let inputs: Vec<String> = boundary::sources(open(&e).doc.graph(), &e.library).into_iter().map(|(i, _)| i).collect();
+    for i in inputs {
+        make(&mut e, &[&format!("world {i} {world}")]);
+    }
+    e
+}
+
+#[test]
+fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
+    let mut e = pictured();
+    // The world is listed for the pictures, its knobs shown.
+    let sources = boundary::sources(open(&e).doc.graph(), &e.library);
+    assert!(sources.iter().any(|(i, w)| i == "pictures" && w.iter().any(|w| w.name == textured(&e))), "{:?}", sources.iter().map(|s| &s.0).collect::<Vec<_>>());
+    // One of its inputs holds its settings, the others say they are fed by the same world.
+    let inputs: Vec<String> = sources.iter().map(|s| s.0.clone()).collect();
+    let rows = |i: &String| lines(&e, i).into_iter().filter_map(|l| if let Line::Row(r) = l { Some(r) } else { None }).collect::<Vec<_>>();
+    let held: Vec<Vec<Row>> = inputs.iter().map(rows).filter(|r| r.iter().any(|r| r.name == "size")).collect();
+    assert_eq!(held.len(), 1, "{inputs:?}");
+    assert_eq!(held[0].iter().take(3).map(|r| (r.name.as_str(), r.value)).collect::<Vec<_>>(), [("size", 3.0), ("edits", 0.0), ("seed", 0.0)]);
+    let lit = settled(&mut e, SIZE);
+    until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
+    let r = row(&lines(&e, "image"), "textures");
+    assert_eq!((r.value, r.default), (1.0, Some(1.0)));
+    // Off: rebuilt, another frame, said.
+    e.push(r.set(Some(0.0)));
+    assert!(e.frame().is_empty());
+    assert!(open(&e).doc.text().contains("output image = shade.colour textures=0\n"));
+    until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
+    assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
+    e.push(row(&lines(&e, "image"), "textures").set(None));
+    e.frame();
+    assert_eq!(settled(&mut e, SIZE), lit);
+}
+
+#[test]
+fn a_graph_fed_no_pictures_says_textures_are_not_supported() {
+    let mut e = editor(&graph_text("spine.graph"));
+    settled(&mut e, SIZE);
+    until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
+    let l = lines(&e, "image");
+    assert!(says(&l, "textures: not supported here"), "{l:?}");
+}
