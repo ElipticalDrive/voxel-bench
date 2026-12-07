@@ -3,8 +3,13 @@
 //! keep a value from the last frame, its output back to its input `last` by a late edge. Where
 //! there is no last frame (the first frame, or after the view's size changed) the late edge
 //! gives a grid of black, so the frame starts at `w` times its colour and brightens frame by
-//! frame. Colours are blended as they are, negative ones too. One difference, one product and
-//! one sum of f32, in this order.
+//! frame. Colours are blended as they are, negative ones too. Each channel is the exact
+//! `last + w c - w last` rounded once to the nearest f32, ties to even: `last` and the two
+//! products added exactly by the family's exact sum ([`field::mean::Exact`],
+//! [`Exact::add_product`] and their WGSL), so no difference, product or sum is rounded on the
+//! way, no compiler can fuse or reorder them, and scalar code and WGSL give the same words. Exact
+//! while the products are (each factor's exponent and the weight's add to at least -103, see
+//! [`Exact::add_product`]); an exact 0 is +0.
 //!
 //! What the component cannot state: that `last` must be its own output of the frame before (any
 //! colours of the same view may be wired there); that is the graph's edge, not the component's.
@@ -12,7 +17,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    field::{self, Field},
+    field::{self, Field, mean::Exact},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
@@ -20,15 +25,30 @@ use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, 
 /// One channel `c` blended with the last frame's `l` by the new frame's share `w`.
 #[inline]
 fn channel(c: f32, l: f32, w: f32) -> f32 {
-    l + w * (c - l)
+    let mut a = Exact::default();
+    a.add(l, 1);
+    a.add_product(w, c);
+    a.add_product(-w, l);
+    a.sum()
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "\n",
+    field::mean::exact_wgsl!(),
+    "fn $self.channel(c: f32, l: f32, w: f32) -> f32 {
+    var a: array<i32, 21>;
+    $self.exact_add(&a, l, 1);
+    $self.exact_add_product(&a, w, c);
+    $self.exact_add_product(&a, -w, l);
+    return $self.exact_sum(&a);
+}
+
 fn $self.blended(px: vec2<u32>, screen: vec2<u32>, c: Rgb, last: Rgb) -> Rgb {
     let w = f32($knob.weight);
-    return Rgb(last.x + w * (c.x - last.x), last.y + w * (c.y - last.y), last.z + w * (c.z - last.z));
+    return Rgb($self.channel(c.x, last.x, w), $self.channel(c.y, last.y, w), $self.channel(c.z, last.z, w));
 }
-";
+"
+);
 
 pub struct Node {
     /// The knob `weight`.
@@ -76,12 +96,15 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::channel;
+    use crate::edges::field::mean::rounded_sum;
 
-    /// Over a few thousand pairs (equal ones, black last frames, negatives), the f32 blend stays
-    /// within 2 rounding steps of the once-rounded f64 blend, or within 2 steps of the largest
-    /// operand where the two nearly cancel.
+    /// Over a few thousand pairs (equal ones, black last frames, negatives) and four weights,
+    /// the blend is the exact one rounded once, bit for bit; equal colours stay. A pair where two
+    /// roundings (the difference, then the product and sum) are a step off: colour
+    /// 0x1.5ff286p-1, last 0x1.d624aap-3 at weight 1/4 blend to 0x1.604702p-2, not
+    /// 0x1.604704p-2.
     #[test]
-    fn within_rounding_of_the_plain_blend() {
+    fn the_exact_blend_rounded_once() {
         let mut s = 0x9e37_79b9_u32;
         let mut next = || {
             s ^= s << 13;
@@ -98,15 +121,17 @@ mod tests {
                     _ => next(),
                 };
                 let a = channel(c, l, w);
-                let b = (l as f64 + w as f64 * (c as f64 - l as f64)) as f32;
-                let ulp = f32::EPSILON * c.abs().max(l.abs()).max(1e-30);
-                assert!((a - b).abs() <= 2.0 * ulp, "c {c} last {l} weight {w}: {a} against {b}");
-                if k % 4 == 0 {
+                let (wc, wl) = (f64::from(w) * f64::from(c), f64::from(w) * f64::from(l));
+                assert_eq!(a.to_bits(), rounded_sum(&[f64::from(l), wc, -wl]).to_bits(), "c {c} last {l} weight {w}");
+                if k % 4 == 0 && c != 0.0 {
                     assert_eq!(a, c, "equal colours stay");
                 }
             }
         }
         assert_eq!(channel(1.0, 0.0, 0.25), 0.25);
         assert_eq!(channel(0.0, 1.0, 0.25), 0.75);
+        let (c, l) = (f32::from_bits(0x3f2f_f943), f32::from_bits(0x3e6b_1255));
+        assert_eq!(l + 0.25 * (c - l), f32::from_bits(0x3eb0_2382), "two roundings");
+        assert_eq!(channel(c, l, 0.25), f32::from_bits(0x3eb0_2381));
     }
 }
