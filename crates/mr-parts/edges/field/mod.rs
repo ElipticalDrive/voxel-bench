@@ -5,6 +5,7 @@
 //! of them.
 pub mod history;
 pub mod map;
+pub mod mean;
 pub mod window;
 
 use std::sync::Arc;

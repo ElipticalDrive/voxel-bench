@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-kuwahara vs kuwahara_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	smoothed	1864/12276	z=5892 largest 4 by 0,5352,532,8	x=5664 largest 4 by 0,5140,520,4	y=5472 largest 4 by 0,4980,488,4	changed=12264/12276 of colour
-kuwahara vs kuwahara_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	smoothed	1864/12276	z=5892 largest 4 by 0,5352,532,8	x=5664 largest 4 by 0,5140,520,4	y=5472 largest 4 by 0,4980,488,4	changed=12264/12276 of colour
+kuwahara vs kuwahara_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	smoothed	12276/12276	changed=12240/12276 of colour
+kuwahara vs kuwahara_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	smoothed	12276/12276	changed=12240/12276 of colour

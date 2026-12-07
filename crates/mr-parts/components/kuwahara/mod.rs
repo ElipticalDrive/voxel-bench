@@ -5,12 +5,10 @@
 //! The luma is `field::luma` taken to a whole level, `floor(255 luma)` held to 0 ..= 255, so
 //! the variance is compared as the whole number `n Σl² - (Σl)²` (the same `n` for all four,
 //! exact in i32 up to the largest radius, 8), the first quadrant kept on a tie: no rounding
-//! decides a choice. The mean is the f32 sum of the window row by row from its top left times
-//! the correctly rounded f32 of `1 / n` (in WGSL by `field::map::quotient_wgsl!`): the same
-//! words in scalar code and WGSL, a product with no sum after it, fused or not. The reference
-//! sums in f64 and divides, so the two differ by the f32 sum's rounding: a few units of the
-//! last place of a channel (at most 4 on the probe). `radius` 0 gives the input back exactly
-//! (a window of the pixel alone, times 1).
+//! decides a choice. The mean is the window's exact sum divided by `n` and rounded once to the
+//! nearest f32 (`field::mean`, the same words in scalar code and WGSL), as the reference's f64
+//! sum and quotient are wherever they are exact. `radius` 0 gives the input back exactly (a
+//! window of the pixel alone).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io, KnobDecl};
@@ -47,19 +45,18 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb {
         }
     }
     let o = corner(best);
-    let mut sum = at(o, 0);
-    for t in 1..n {
+    let mut sum = [field::mean::Exact::default(); 3];
+    for t in 0..n {
         let c = at(o, t);
-        sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
+        (0..3).for_each(|k| sum[k].add(c[k], 1));
     }
-    let k = 1.0 / n as f32;
-    sum.map(|c| c * k)
+    sum.map(|s| s.mean())
 }
 
 const WGSL: &str = concat!(
     "\n",
     field::luma_wgsl!("colour"),
-    field::map::quotient_wgsl!(),
+    field::mean::exact_wgsl!(),
     "fn $self.level(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> i32 {
     return i32(clamp(floor($self.luma(px, dx, dy, screen) * 255.0), 0.0, 255.0));
 }
@@ -88,12 +85,16 @@ fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     }
     let x0 = best % 2 * r - r;
     let y0 = best / 2 * r - r;
-    var sum = $self.at(px, x0, y0, screen);
-    for (var t = 1; t < n; t++) {
-        sum += $self.at(px, x0 + t % side, y0 + t / side, screen);
+    var a0: array<i32, 21>;
+    var a1: array<i32, 21>;
+    var a2: array<i32, 21>;
+    for (var t = 0; t < n; t++) {
+        let c = $self.at(px, x0 + t % side, y0 + t / side, screen);
+        $self.exact_add(&a0, c.x, 1);
+        $self.exact_add(&a1, c.y, 1);
+        $self.exact_add(&a2, c.z, 1);
     }
-    let c = sum * $self.quotient(1, n);
-    return Rgb(c.x, c.y, c.z);
+    return Rgb($self.exact_mean(&a0), $self.exact_mean(&a1), $self.exact_mean(&a2));
 }
 "
 );
