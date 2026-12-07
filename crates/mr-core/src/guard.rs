@@ -7,15 +7,17 @@
 //! [`crate::check::Score::variant`]), and what fed its inputs (the providers' components, the
 //! first way that compiles, last: `; fed by A, B (wgsl)`); a knob trading quality is therefore
 //! another key, and a trade never a failure. A component added to the library that now feeds
-//! a check gives a new key beside the recorded one, which is kept and not judged while its
+//! a check gives a new key beside the recorded one, which is never judged against it while its
 //! providers are components still ([`Verdict::Aside`]): a score measures its feeders'
-//! disagreements too, so it is never judged against one fed otherwise.
+//! disagreements too, so it is never judged against one fed otherwise. Aside is a failure until
+//! recorded anew (which drops the key): the new key is compared to no record, so a change of
+//! the technique would pass unseen.
 //!
 //! A score its check could not make is a failure ([`Verdict::Failed`], with the error's text)
 //! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
 //! checked, [`Verdict::Unchecked`]). A recorded key that a component which ran no longer gives
 //! is a failure ([`Verdict::Gone`]: record anew), unless a score of it at the key's placement
-//! was not checked, or it is aside, or it names a part the library judging states nowhere
+//! was not checked, or it is aside (a failure of its own), or it names a part the library judging states nowhere
 //! ([`Checked`]: the record is written by the tests' build, whose library states one part
 //! more, so it holds what the tests compare); a component that did not run is not judged,
 //! unless the run was of every component recorded ([`Records::judge_whole`]): one giving no
@@ -121,7 +123,8 @@ pub enum Verdict {
     /// Recorded, and its component ran but no longer gives it: a failure until recorded anew.
     Gone,
     /// Recorded fed by providers that are all components still, and its component's check is
-    /// fed by others now (the key apart from its providers given): kept, not judged.
+    /// fed by others now (the key apart from its providers given): not judged against the new
+    /// key, which no record holds; a failure until recorded anew.
     Aside,
 }
 
@@ -149,7 +152,7 @@ impl std::fmt::Display for Judged {
             Verdict::Unchecked(why) => write!(f, "{}: not checked: {why}", self.key),
             Verdict::Failed(why) => write!(f, "{}: failed: {why}", self.key),
             Verdict::Gone => write!(f, "{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
-            Verdict::Aside => write!(f, "{}: aside: its check is fed by other providers now; kept, not judged", self.key),
+            Verdict::Aside => write!(f, "{}: aside: its check is fed by other providers now, whose key no record holds: record anew", self.key),
         }
     }
 }
@@ -593,7 +596,7 @@ impl Records {
     }
 
     /// Records the new and the better scores judged; a worse one leaves its record as it was;
-    /// a gone key is dropped (recorded anew: its component's keys now are new); keys aside or
+    /// a gone or aside key is dropped (recorded anew: its component's keys now are new); keys
     /// not judged now (a device not reached here, a component not run) stay.
     pub fn take(&mut self, judged: &[Judged]) {
         for j in judged {
@@ -601,7 +604,7 @@ impl Records {
                 (Verdict::New | Verdict::Better(_) | Verdict::Equal, Some(now)) => {
                     self.scores.insert(j.key.clone(), now.clone());
                 }
-                (Verdict::Gone, _) => {
+                (Verdict::Gone | Verdict::Aside, _) => {
                     self.scores.remove(&j.key);
                 }
                 _ => {}
@@ -641,16 +644,40 @@ pub fn unstated(lib: &crate::Library, judged: &[Judged]) -> Vec<String> {
         .collect()
 }
 
-/// What among scores judged forbids recording them: each worse or failed one, shown (a record
-/// written then would keep a failure unseen, or drop the keys a failed check hides; a gone key
-/// is what recording anew is for).
-pub fn unrecordable(judged: &[Judged]) -> Vec<String> {
-    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_))).map(ToString::to_string).collect()
+/// Each new score whose key, apart from its providers, is that of a key judged aside, judged
+/// against the aside key's record ([`judge`]): what recording anew claims, as the new key
+/// stated against the one it replaces.
+pub fn anew(judged: &[Judged]) -> Vec<(String, Verdict)> {
+    let aside: Vec<(String, &Recorded)> = judged
+        .iter()
+        .filter(|j| j.verdict == Verdict::Aside)
+        .filter_map(|j| Some((split_fed(&j.key).0, j.was.as_ref()?)))
+        .collect();
+    let new = judged.iter().filter(|j| j.verdict == Verdict::New).filter_map(|j| Some((j, j.now.as_ref()?)));
+    new.flat_map(|(j, now)| {
+        let apart = split_fed(&j.key).0;
+        aside.iter().filter(move |(a, _)| *a == apart).map(move |(_, was)| (j.key.clone(), judge(Some(was), now)))
+    })
+    .collect()
 }
 
-/// The failures among scores judged: each worse, failed or gone one, shown.
+/// What among scores judged forbids recording them: each worse or failed one, and each new one
+/// worse than the aside key it replaces ([`anew`]), shown (a record written then would keep a
+/// failure unseen, or drop the keys a failed check hides; a gone or aside key is what
+/// recording anew is for).
+pub fn unrecordable(judged: &[Judged]) -> Vec<String> {
+    let failed = judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_))).map(ToString::to_string);
+    let worse = anew(judged).into_iter().filter_map(|(k, v)| match v {
+        Verdict::Worse(why) => Some(format!("{k}: worse than the key it replaces, fed otherwise ({why})")),
+        _ => None,
+    });
+    failed.chain(worse).collect()
+}
+
+/// The failures among scores judged: each worse, failed, gone or aside one, shown.
 pub fn failures(judged: &[Judged]) -> Vec<String> {
-    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone)).map(ToString::to_string).collect()
+    let failing = |v: &Verdict| matches!(v, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone | Verdict::Aside);
+    judged.iter().filter(|j| failing(&j.verdict)).map(ToString::to_string).collect()
 }
 
 #[cfg(test)]

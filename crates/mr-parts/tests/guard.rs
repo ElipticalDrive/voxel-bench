@@ -165,11 +165,12 @@ fn a_record_reads_back() {
 }
 
 /// Planted: a library gaining a provider (a copy of the first that fed the technique's check,
-/// first in the library, so the checker takes it where it took the original) changes no
-/// recorded key's verdict: each is equal, or aside (fed by components still there, its check
-/// fed otherwise now: kept, not judged, no failure); it only adds keys (new, fed by the planted
-/// provider), and recording keeps every recorded key with its score. A key recorded fed by a
-/// component that is none is gone.
+/// first in the library, so the checker takes it where it took the original): each recorded
+/// key is equal, or aside (fed by components still there, its check fed otherwise now), and
+/// the failures are the aside keys alone, for the new keys (fed by the planted provider) are
+/// compared to no record; each new key equals the aside one it replaces (`anew`, the provider
+/// being a copy), and recording drops the aside keys and keeps the rest with their scores. A
+/// key recorded fed by a component that is none is gone.
 #[test]
 fn a_provider_planted_first_only_adds_keys() {
     let lib = mr_parts::library();
@@ -189,7 +190,11 @@ fn a_provider_planted_first_only_adds_keys() {
     for j in &judged {
         println!("gained a provider: {j}");
     }
-    assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+    let aside: Vec<String> = judged.iter().filter(|j| j.verdict == Verdict::Aside).map(ToString::to_string).collect();
+    assert_eq!(failures(&judged), aside);
+    let anew = mr_core::guard::anew(&judged);
+    assert!(!anew.is_empty() && anew.iter().all(|(_, v)| *v == Verdict::Equal), "{anew:?}");
+    assert!(mr_core::guard::unrecordable(&judged).is_empty());
     for k in records.scores.keys() {
         let v = judged.iter().find(|j| &j.key == k).map(|j| &j.verdict);
         assert!(matches!(v, Some(Verdict::Equal | Verdict::Aside)), "{k}: {v:?}");
@@ -199,8 +204,10 @@ fn a_provider_planted_first_only_adds_keys() {
     assert!(!added.is_empty() && added.iter().all(|j| j.verdict == Verdict::New && j.key.contains("a_planted_provider")), "{added:#?}");
     let mut taken = records.clone();
     taken.take(&judged);
-    assert!(records.scores.iter().all(|(k, s)| taken.scores.get(k) == Some(s)), "recording dropped or changed a recorded key");
-    assert_eq!(taken.scores.len(), records.scores.len() + added.len());
+    let kept = |k: &String| !judged.iter().any(|j| &j.key == k && j.verdict == Verdict::Aside);
+    assert!(records.scores.iter().filter(|(k, _)| kept(k)).all(|(k, s)| taken.scores.get(k) == Some(s)), "recording dropped or changed a key not aside");
+    assert_eq!(taken.scores.len(), records.scores.len() - aside.len() + added.len());
+    assert!(failures(&taken.judge(&gained, &check(&gained, name, &sampling()))).is_empty(), "recorded anew, it still fails");
 
     // A key fed by a component that is none: gone.
     let (k, score) = records.scores.iter().find(|(k, _)| k.contains(&format!("fed by {provider}"))).expect("a key fed by the provider");
