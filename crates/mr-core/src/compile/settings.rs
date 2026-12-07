@@ -45,18 +45,48 @@ impl Program {
     /// no output is refused, the outputs given as before.
     pub fn want_outputs(&mut self, names: Option<&[&str]>) -> Result<(), String> {
         let Some(names) = names else {
-            (self.wanted, self.unwanted) = (None, HashSet::new());
+            self.wanted = None;
+            self.not_read();
             return Ok(());
         };
-        if let Some(n) = names.iter().find(|n| !self.outputs.iter().any(|o| o.0 == **n)) {
-            return Err(format!("no output `{n}`"));
-        }
-        let given = |name: &str| names.contains(&name);
-        let kept: HashSet<usize> =
-            self.outputs.iter().filter(|o| given(&o.0)).map(|o| o.1).collect();
-        self.unwanted = self.outputs.iter().map(|o| o.1).filter(|s| !kept.contains(s)).collect();
+        self.known_outputs(names)?;
         self.wanted = Some(names.iter().map(|n| n.to_string()).collect());
+        self.not_read();
         Ok(())
+    }
+
+    /// Names the outputs the frames from now on hand out where they live
+    /// ([`crate::compile::Output::lives`]), for a reader sharing the device they live on: not
+    /// read back to the host. The rest of those given are handed out as words, as a program
+    /// starts (none named). An output whose value lives on the host is handed out as its words
+    /// all the same. A name of no output is refused, the outputs handed out as before.
+    pub fn take_where_it_lives(&mut self, names: &[&str]) -> Result<(), String> {
+        self.known_outputs(names)?;
+        self.lives = names.iter().map(|n| n.to_string()).collect();
+        self.not_read();
+        Ok(())
+    }
+
+    /// Refuses the first of `names` naming no output.
+    fn known_outputs(&self, names: &[&str]) -> Result<(), String> {
+        match names.iter().find(|n| !self.outputs.iter().any(|o| o.0 == **n)) {
+            Some(n) => Err(format!("no output `{n}`")),
+            None => Ok(()),
+        }
+    }
+
+    /// Sets the slots a unit writing one does not read back at its end: those of outputs not
+    /// handed out as words, unless an output handed out as words has the same slot.
+    fn not_read(&mut self) {
+        let words = |name: &str| self.wants(name) && !self.lives.contains(name);
+        let kept: HashSet<usize> =
+            self.outputs.iter().filter(|o| words(&o.0)).map(|o| o.1).collect();
+        self.unwanted = self.outputs.iter().map(|o| o.1).filter(|s| !kept.contains(s)).collect();
+    }
+
+    /// Whether output `name` is handed out where it lives ([`Program::take_where_it_lives`]).
+    pub(super) fn lives(&self, name: &str) -> bool {
+        self.lives.contains(name)
     }
 
     /// Whether the frames give output `name` ([`Program::want_outputs`]).

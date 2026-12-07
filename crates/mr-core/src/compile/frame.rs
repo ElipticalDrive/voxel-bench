@@ -19,7 +19,44 @@ pub struct Output {
     pub words: Arc<[u32]>,
     /// The width and height of the grid it was written over, if it was.
     pub extent: Option<[u32; 2]>,
+    /// Where it lives, when it is handed out there ([`Program::take_where_it_lives`]) and lives
+    /// on a device: then not read back, and its `words` are empty.
+    pub lives: Option<Lives>,
 }
+
+/// An output where it lives: the device's buffer holding it in its type's stored form (its
+/// first `words` words, `stored.words` per element, element after element as the grid's rows
+/// run), for a reader sharing that device to bind. The handle keeps the buffer alive; what it
+/// holds is the frame's value until the program runs again (its next frame, or a change that
+/// runs its functions), which may write the same buffer.
+#[derive(Clone)]
+pub struct Lives {
+    /// The name of the device it lives on ([`crate::Backend::device_name`]).
+    pub device: String,
+    /// The buffer, as its back end holds it (the type its back end's buffers have).
+    pub buffer: crate::Buf,
+    /// How many words of it the value fills.
+    pub words: usize,
+    /// Its type's stored form.
+    pub stored: crate::Stored,
+    /// The engine of the program holding it.
+    engine: usize,
+}
+
+impl std::fmt::Debug for Lives {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Lives {{ device: {:?}, words: {} }}", self.device, self.words)
+    }
+}
+
+/// The same buffer, as much of it, on the same device.
+impl PartialEq for Lives {
+    fn eq(&self, o: &Lives) -> bool {
+        Arc::ptr_eq(&self.buffer, &o.buffer) && (self.words, self.engine) == (o.words, o.engine)
+    }
+}
+
+impl Eq for Lives {}
 
 /// One output of a frame as [`Program::frame_stored`] gives it: its name, its words (shared as
 /// [`Output::words`] are) and its type's stored form.
@@ -43,9 +80,13 @@ impl Program {
                 outputs
                     .into_iter()
                     .map(|(name, slot)| {
-                        let words = p.output_words(slot);
+                        let lives = if p.lives(&name) { p.where_it_lives(slot) } else { None };
+                        let words = match lives {
+                            Some(_) => Arc::from([]),
+                            None => p.output_words(slot),
+                        };
                         let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
-                        Output { name, ty, words, extent: p.slots[slot].extent }
+                        Output { name, ty, words, extent: p.slots[slot].extent, lives }
                     })
                     .collect()
             })
@@ -53,7 +94,7 @@ impl Program {
     }
 
     /// Runs one frame and gives every output in it asked for ([`Program::want_outputs`]): its
-    /// words and its type's stored form (words of one element, measure); or why the frame failed.
+    /// words (also of those asked for where they live) and its type's stored form (words of one element, measure); or why the frame failed.
     pub fn frame_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         crate::tally::time("frame", None, || self.frame_stored_untallied())
     }
@@ -75,6 +116,28 @@ impl Program {
                     .collect()
             })
         })
+    }
+
+    /// Where slot `slot`'s value lives, if on a back end holding words and not on the host.
+    fn where_it_lives(&self, slot: usize) -> Option<Lives> {
+        let s = &self.slots[slot];
+        if s.native.is_some() {
+            return None;
+        }
+        let stored = self.plan.ports[slot].stored.expect("checked: an output is stored");
+        let (engine, buffer, count) = s.held.first().cloned().expect("a value was not produced");
+        let device = self.engines[engine].backend.device_name();
+        Some(Lives { device, buffer, words: count * stored.words, stored, engine })
+    }
+
+    /// The words `lives` holds, an output of this program handed out where it lives: read back
+    /// to the host now (counted in [`Program::downloaded`]), for a reader not sharing its device.
+    pub fn read_lives(&mut self, lives: &Lives) -> Vec<u32> {
+        let mut words = vec![];
+        self.downloaded += 4 * lives.words;
+        let bufs = [(&lives.buffer, lives.words)];
+        self.engines[lives.engine].backend.read(&bufs, std::slice::from_mut(&mut words));
+        words
     }
 
     /// Slot `slot`'s value in its stored form for an output or a producer: the words last read

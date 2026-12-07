@@ -129,7 +129,7 @@ pub use builds::{BuildCost, BuildWhen};
 pub use checks::SwapCheck;
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
 pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, unreachable};
-pub use frame::{Output, StoredOutput};
+pub use frame::{Lives, Output, StoredOutput};
 pub use keep::Keep;
 pub use options::{Builds, OptionDecl, Options};
 pub(crate) use arrived::arrived_id;
@@ -266,6 +266,8 @@ pub struct Program {
     words_copied: usize,
     /// The outputs a frame gives, by name: all when none are named ([`Program::want_outputs`]).
     wanted: Option<HashSet<String>>,
+    /// The outputs a frame hands out where they live, by name ([`Program::take_where_it_lives`]).
+    lives: HashSet<String>,
     /// The slots of outputs not given that no given output reads: a unit writing one does not
     /// read it back at its end; asked for later, it is read then.
     unwanted: HashSet<usize>,

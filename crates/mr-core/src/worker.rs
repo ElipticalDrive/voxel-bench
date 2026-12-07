@@ -394,7 +394,7 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
                     0 => None,
                     _ => Some([m.u32()?, m.u32()?]),
                 };
-                Ok(Output { name, ty, words: words.into(), extent })
+                Ok(Output { name, ty, words: words.into(), extent, lives: None })
             })
             .collect::<io::Result<_>>()?),
     };

@@ -184,6 +184,10 @@ hostile to other instruction sets or platforms without a technical reason.
   by that value (owner, 2026-11-30). **◇** So the core knows no image, colour or screen.
 - An output node carries any stored type (a field of colour, a field of hits, a set of
   items); the program outside decides how to show or save it (owner, 2026-11-30).
+- An output is handed to its reader as words by default. A reader sharing the device the output
+  lives on may ask for it where it lives (the device's buffer, laid out in its type's stored
+  form), and then it is not read back; an output nobody asked for is not read (owner,
+  2026-12-07).
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.

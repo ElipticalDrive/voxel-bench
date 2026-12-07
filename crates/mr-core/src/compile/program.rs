@@ -300,6 +300,7 @@ impl Program {
             outputs_read: 0,
             words_copied: 0,
             wanted: None,
+            lives: HashSet::new(),
             unwanted: HashSet::new(),
             host_reads: form.host_reads,
             outputs,

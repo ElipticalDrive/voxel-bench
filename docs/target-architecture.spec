@@ -230,6 +230,8 @@ G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
 G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
 G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it"
+G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
+G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
 G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
