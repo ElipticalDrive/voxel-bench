@@ -313,10 +313,7 @@ mod tests {
     fn every_triangle_is_covered_by_its_leaves() {
         let mut s = 3u64;
         for n in [0usize, 1, 4, 5, 17, 300, 1000] {
-            let mut r = || {
-                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                (s >> 40) as f32 / 16777216.0
-            };
+            let mut r = || crate::seeded::unit(&mut s);
             // Long thin triangles overlap a lot, so spatial splits happen.
             let tris: Vec<[[f32; 3]; 3]> = (0..n)
                 .map(|_| {

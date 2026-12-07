@@ -179,14 +179,7 @@ mod tests {
         let mut s = 3u64;
         for n in [0usize, 1, 4, 5, 17, 300, 1000] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| {
-                    let mut r = || {
-                        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        ((s >> 40) % 64) as f32 * 0.5 - 16.0
-                    };
-                    let lo = [r(), r(), r()];
-                    [lo, lo.map(|x| x + (x.abs() % 3.0))]
-                })
+                .map(|_| crate::seeded::made_box(&mut s))
                 .collect();
             let tree = build(&boxes);
             let mut seen = vec![0; n];
@@ -214,14 +207,7 @@ mod tests {
         let mut s = 5u64;
         for n in [0usize, 1, 4, 5, 17, 300, 1000] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| {
-                    let mut r = || {
-                        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        ((s >> 40) % 64) as f32 * 0.5 - 16.0
-                    };
-                    let lo = [r(), r(), r()];
-                    [lo, lo.map(|x| x + (x.abs() % 3.0))]
-                })
+                .map(|_| crate::seeded::made_box(&mut s))
                 .collect();
             let tree = build(&boxes);
             let mut seen = vec![0; n];

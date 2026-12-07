@@ -138,14 +138,7 @@ mod tests {
         let mut s = 5u64;
         for n in [1usize, 3, 40, 500] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| {
-                    let mut r = || {
-                        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        ((s >> 40) % 64) as f32 * 0.5 - 16.0
-                    };
-                    let lo = [r(), r(), r()];
-                    [lo, lo.map(|x| x + (x.abs() % 3.0))]
-                })
+                .map(|_| crate::seeded::made_box(&mut s))
                 .collect();
             let g = build(&boxes, 2.0);
             assert!(g.res.iter().all(|&r| (1..=MOST).contains(&r)));

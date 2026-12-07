@@ -146,14 +146,7 @@ mod tests {
         let mut s = 3u64;
         for n in [0usize, 1, 4, 5, 17, 300, 1000] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| {
-                    let mut r = || {
-                        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        ((s >> 40) % 64) as f32 * 0.5 - 16.0
-                    };
-                    let lo = [r(), r(), r()];
-                    [lo, lo.map(|x| x + (x.abs() % 3.0))]
-                })
+                .map(|_| crate::seeded::made_box(&mut s))
                 .collect();
             let tree = build(&boxes);
             let mut seen = vec![0; n];
@@ -182,10 +175,7 @@ mod tests {
         assert_eq!((ql, qh), (63, 192));
         assert_eq!((decode(ql, 0.0, 10.0), decode(qh, 0.0, 10.0)), (2.4705882, 7.5294123));
         let mut s = 5u64;
-        let mut r = || {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            ((s >> 40) as f32 / 16777216.0 - 0.5) * 600.0
-        };
+        let mut r = || (crate::seeded::unit(&mut s) - 0.5) * 600.0;
         for round in 0..20000 {
             let (a, b) = (r(), r());
             let (plo, phi) = (a.min(b), a.max(b));
@@ -200,10 +190,7 @@ mod tests {
     #[test]
     fn the_walk_reaches_every_item_by_its_own_ray() {
         let mut s = 9u64;
-        let mut r = || {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            ((s >> 40) % 64) as f32 * 0.5 - 16.0
-        };
+        let mut r = || crate::seeded::below(&mut s, 64) as f32 * 0.5 - 16.0;
         let boxes: Vec<[[f32; 3]; 2]> = (0..500)
             .map(|_| {
                 let lo = [r(), r(), r()];
