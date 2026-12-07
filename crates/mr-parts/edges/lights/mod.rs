@@ -65,6 +65,16 @@ impl Lights {
     }
 }
 
+/// A world whose lights and sky are the same every value: what [`feed`] needs of it.
+pub trait Lighting {
+    const LIGHTS: Lights;
+}
+
+/// The lights and sky of a [`Lighting`] world, each value.
+pub fn feed<L: Lighting>(_: &[f64]) -> crate::Feed {
+    Box::new(|| L::LIGHTS.words())
+}
+
 const TYPES: &[ApiType] = &[ApiType {
     api: "wgsl",
     name: "Lights",

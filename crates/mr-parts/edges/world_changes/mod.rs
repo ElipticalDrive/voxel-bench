@@ -43,6 +43,40 @@ pub fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
     Box::new(Arc::new(changes) as Value)
 }
 
+/// A world built from its settings' values whose changes are the whole of it first, then
+/// `edits` cells a value (`crate::edits`): what [`feed`] needs of it.
+pub trait Built: Send + 'static {
+    /// The world of the settings' values.
+    fn of(values: &[f64]) -> Self;
+    /// Every full cell, as changes from an empty world.
+    fn whole(&self) -> Vec<Change>;
+    /// The cube the edits fall in: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32);
+    /// The edits' seed and their number a value.
+    fn edits(&self) -> (u32, u32);
+}
+
+/// The world changes of a [`Built`] world, value by value: the whole world first, then its
+/// edits, each in the stored form.
+pub fn feed<B: Built>(values: &[f64]) -> crate::Feed {
+    let world = B::of(values);
+    let mut f = 0u32;
+    Box::new(move || {
+        let changes: Vec<Change> = match f {
+            0 => world.whole(),
+            _ => {
+                let ((lo, s), (seed, n)) = (world.cube(), world.edits());
+                crate::edits::edits(lo, s, n, seed, f)
+            }
+        };
+        f += 1;
+        changes
+            .iter()
+            .flat_map(|c| [c.cell.map(|a| a as u32).as_slice(), &[c.material as u32]].concat())
+            .collect()
+    })
+}
+
 /// What a world-changes edge carries: this frame's items, each cell at most once.
 pub type Value = Arc<Vec<Change>>;
 

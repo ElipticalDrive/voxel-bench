@@ -11,6 +11,21 @@ pub struct Material {
     pub colour: Vec3,
 }
 
+/// A world whose materials look the same every value: what [`feed`] needs of it.
+pub trait Coloured {
+    /// The colour of material 1, 2, ... (a material past the end has the last one).
+    const COLOURS: &'static [[f32; 3]];
+}
+
+/// The colours of a [`Coloured`] world's materials, each value.
+pub fn feed<C: Coloured>(_: &[f64]) -> crate::Feed {
+    Box::new(|| {
+        let mut out = vec![];
+        C::COLOURS.iter().for_each(|&colour| Material { colour }.write(&mut out));
+        out
+    })
+}
+
 /// What WGSL code sees of a material.
 const WGSL: &str = "struct Material { r: f32, g: f32, b: f32 }\n";
 
