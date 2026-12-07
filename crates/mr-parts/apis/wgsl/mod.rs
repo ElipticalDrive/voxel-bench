@@ -35,8 +35,9 @@
 //!   so too;
 //! - `$as.PORT.FROM(value)`: `value`, an element of input or output `FROM`, as the element of
 //!   `PORT`: itself where they are one type, else each field of `PORT`'s element taken from
-//!   `value`'s of the same name, zero where it has none (a type stating parts: a part `value`
-//!   does not hold at its value of none);
+//!   `value`'s of the same name, zero where it has none and the field is of a part either
+//!   type states (a part `value` does not hold, at its value of none); any other field it
+//!   lacks is an error naming the port and the field;
 //! - `$bound.PORT`: `true` if its input `PORT` is connected, else `false` (calling an
 //!   unconnected input's functions is an error, so only optional or alternative inputs need it).
 //! - `$emit.PORT(item)`: emits one item into its output `PORT` (a set of items with a stored
@@ -128,6 +129,33 @@ const PRELUDE: &str = concat!(
 
 fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
+}
+
+/// The fields of the parts a port's type declares ([`mr_core::Parts`]): those of its type
+/// holding every part; none for a port absent or of a type declaring none.
+fn part_fields(p: Option<&Port>) -> Vec<&'static str> {
+    let Some(parts) = p.and_then(|p| p.parts.as_ref()) else { return vec![] };
+    let all = (parts.variant)((1u32 << parts.parts.len()) - 1);
+    all.stored.or(all.element).map_or(vec![], |s| s.fields.iter().map(|f| f.name).collect())
+}
+
+/// Field `t` of `$as.PORT.FROM`'s result (`ports`: PORT and FROM) taken from `v`, of fields
+/// `from`: `v`'s field of the same name, else zero where `t` is of a part a type declares
+/// (`declared`: the fields of the parts of both types), else an error naming both.
+fn taken(t: &mr_core::Field, from: &[mr_core::Field], declared: &[&str], ports: [&str; 2]) -> Result<String, String> {
+    let [port, of] = ports;
+    Ok(match t.number {
+        _ if from.iter().any(|o| o.name == t.name) => format!("v.{}", t.name),
+        _ if !declared.contains(&t.name) => {
+            let n = t.name;
+            return Err(format!(
+                "`$as.{port}.{of}`: `{n}` of port `{port}` is no field of port `{of}` nor of a part their types declare"
+            ));
+        }
+        mr_core::Number::F32 => "0.0".into(),
+        mr_core::Number::I32 => "0i".into(),
+        mr_core::Number::U32 => "0u".into(),
+    })
 }
 
 /// The WGSL type of a port's stored element (placement checked it has one).
@@ -643,8 +671,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let src = chosen(src, offered, |f| node.knobs.with(f), holds).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
         // The element of port `name` in WGSL (its stored form's, or that its open functions
         // answer with), and its fields.
+        let port = |name: &str| node.decl.inputs.iter().chain(&node.decl.outputs).find(|p| p.name == name);
         let element = |name: &str| {
-            let p = node.decl.inputs.iter().chain(&node.decl.outputs).find(|p| p.name == name)?;
+            let p = port(name)?;
             let s = p.stored.or(p.element)?;
             Some((s.element(API)?, s.fields))
         };
@@ -713,14 +742,11 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     return Ok((String::new(), true));
                 }
                 let f = format!("{}_of_{}", to.name, from.name);
-                // A field `value` lacks is zero: a part it does not hold, at its value of none.
-                let take = into.iter().map(|t| match (out.iter().any(|o| o.name == t.name), t.number) {
-                    (true, _) => format!("v.{}", t.name),
-                    (false, mr_core::Number::F32) => "0.0".into(),
-                    (false, mr_core::Number::I32) => "0i".into(),
-                    (false, mr_core::Number::U32) => "0u".into(),
-                });
-                let take = take.collect::<Vec<_>>().join(", ");
+                // A field `value` lacks is zero where it is of a part either type declares (not
+                // held: its value of none); any other is a mistake.
+                let declared: Vec<_> = [name, sub].into_iter().flat_map(|p| part_fields(port(p))).collect();
+                let take = into.iter().map(|t| taken(t, out, &declared, [name, sub]));
+                let take = take.collect::<Result<Vec<_>, _>>()?.join(", ");
                 let made = format!("fn {f}(v: {}) -> {} {{\n    return {}({take});\n}}\n", from.name, to.name, to.name);
                 if !converters.contains(&made) {
                     converters.push(made);
@@ -1123,4 +1149,56 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     });
     let src = format!("{enable}{PRELUDE}{}{}\n{code}\n{entry}", decls.concat(), converters.concat());
     Ok(Assembled { src, binds, boxes, scatters, pass, raster: covers, lens })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mr_core::{Field, Number};
+    use std::sync::OnceLock;
+
+    const F: fn(&'static str) -> Field = |name| Field { name, word: 0, number: Number::F32 };
+
+    /// A type of a word `k` declaring the parts `a` (fields `a0`, `a1`) and `b` (field `b0`):
+    /// its element holding the parts whose bits are set in `held`.
+    fn variant(held: u32) -> Port {
+        const K: Field = Field { name: "k", word: 0, number: Number::U32 };
+        const fn f(name: &'static str, word: usize) -> Field {
+            Field { name, word, number: Number::F32 }
+        }
+        const ALL: [&[Field]; 4] =
+            [&[K], &[K, f("a0", 1), f("a1", 2)], &[K, f("b0", 1)], &[K, f("a0", 1), f("a1", 2), f("b0", 3)]];
+        let f = ALL[held as usize];
+        let none = mr_core::Stored::new(f.len(), |_| vec![], |_, _| Box::new(()));
+        let stored = mr_core::Stored { fields: f, ..none };
+        let (a, b) = ("two words", "one word");
+        let parts = [mr_core::TypePart { name: "a", doc: a }, mr_core::TypePart { name: "b", doc: b }];
+        static PARTS: OnceLock<[mr_core::TypePart; 2]> = OnceLock::new();
+        let parts = mr_core::Parts { parts: PARTS.get_or_init(|| parts), variant: mr_core::variant(variant) };
+        Port::of::<()>("x").stored(stored).parts(parts)
+    }
+
+    /// The fields of the parts a type declares come from its own declaration: those of its
+    /// element holding every part; a port of a type declaring none has none.
+    #[test]
+    fn part_fields_come_from_the_types_declaration() {
+        let mut fields = part_fields(Some(&variant(0)));
+        fields.sort();
+        assert_eq!(fields, ["a0", "a1", "b0", "k"]);
+        assert!(part_fields(Some(&Port::of::<()>("y"))).is_empty());
+        assert!(part_fields(None).is_empty());
+    }
+
+    /// A field held is taken; a declared part's field not held is its none, zero; any other
+    /// name is refused, naming both ports and the name.
+    #[test]
+    fn as_takes_held_fields_zeroes_parts_and_refuses_others() {
+        let (from, declared) = ([F("t"), F("material")], ["u", "v"]);
+        assert_eq!(taken(&F("t"), &from, &declared, ["hits", "query"]), Ok("v.t".into()));
+        assert_eq!(taken(&F("u"), &from, &declared, ["hits", "query"]), Ok("0.0".into()));
+        let k = Field { number: Number::U32, ..F("v") };
+        assert_eq!(taken(&k, &from, &declared, ["hits", "query"]), Ok("0u".into()));
+        let e = taken(&F("tt"), &from, &declared, ["hits", "query"]).unwrap_err();
+        assert_eq!(e, "`$as.hits.query`: `tt` of port `hits` is no field of port `query` nor of a part their types declare");
+    }
 }
