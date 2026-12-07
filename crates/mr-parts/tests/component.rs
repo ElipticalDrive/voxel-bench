@@ -496,36 +496,6 @@ fn every_directive_of_a_components_code_names_what_it_declares() {
     assert!(found.is_empty(), "{} directives:\n{}", found.len(), found.join("\n"));
 }
 
-/// Scalar code chosen by what its ports hold is chosen by every port holding parts: built
-/// together, it names its types, so a port of a type stating parts that no `$holds` line asks
-/// about is taken as holding what another holds, and fails only where the two differ (a
-/// natively built reader of a called query holding fewer parts than its hits). Of every
-/// component whose scalar code has a `$holds` line: each part of each such input and output is
-/// asked about.
-#[test]
-fn scalar_code_chosen_by_holdings_asks_every_port_holding_parts() {
-    let lib = mr_parts::library();
-    let mut found = vec![];
-    for &(name, _) in lib.components() {
-        let c = lib.component(name).unwrap();
-        for (_, code) in c.code.iter().filter(|(api, _)| *api == "scalar") {
-            let asked: BTreeSet<(&str, &str)> =
-                code.lines().filter_map(|l| l.trim().strip_prefix("$holds ")).filter_map(|t| t.trim().split_once('.')).collect();
-            if asked.is_empty() {
-                continue;
-            }
-            for p in c.inputs.iter().chain(&c.outputs) {
-                for part in p.parts.iter().flat_map(|ps| ps.parts) {
-                    if !asked.contains(&(p.name, part.name)) {
-                        found.push(format!("{name}: no `$holds {}.{}` in its scalar code", p.name, part.name));
-                    }
-                }
-            }
-        }
-    }
-    assert!(found.is_empty(), "{} parts of ports not asked about:\n{}", found.len(), found.join("\n"));
-}
-
 /// The top-level names are found as written, those inside braces not, with each choice of a
 /// directive.
 #[test]

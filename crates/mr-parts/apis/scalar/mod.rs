@@ -61,6 +61,9 @@
 //! - an open edge type: `open(&V) -> &dyn Trait`, the carried value as its dynamic form, for an
 //!   open read the build does not make in place (its trait implemented for `&T`, so a value
 //!   made in place is passed by reference).
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
