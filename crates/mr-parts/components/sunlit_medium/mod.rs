@@ -22,6 +22,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::edges::{
@@ -29,11 +30,11 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, sun, Lights},
-    materials,
-    ray_query::{self, Hit, Orientation, Plain, RayQuery, Set},
+    materials::{self, pictures::{self, Pictures, Textured}},
+    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
 
 /// How far the medium reaches along a ray meeting nothing.
@@ -50,13 +51,15 @@ const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 {
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read), seen through the medium of `node`.
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, node: &Node, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q) -> Rgb {
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
+    h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>,
+) -> Rgb {
     let free = |origin: [f32; 3]| query.cast(&Ray { origin, dir: sun.toward }, sun::TMAX).is_none();
     let (c, length) = if h.material == 0 {
         (l.sky, FAR)
     } else {
         let n = h.part::<Orientation>();
-        let c = sun::shade(materials::colour(list, h.material), n, h.t, ray, l, sun.toward, sun.strength, |o| if free(o) { 1.0 } else { 0.0 });
+        let c = sun::shade(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, h.t, ray, l, sun.toward, sun.strength, |o| if free(o) { 1.0 } else { 0.0 });
         (c, h.t)
     };
     let density = node.density;
@@ -75,6 +78,9 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, node: &
 
 /// The same per pixel, in WGSL: the surface as one shadow ray shows it, then the march.
 const WGSL: &str = concat!(
+    "\n$with textures\n",
+    pictures::texel_wgsl!(),
+    "$end\n",
     lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
     lights::sun::shadow_wgsl!("query"),
     "
@@ -108,10 +114,11 @@ fn $self.shafts(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 );
 
 /// The node: the parts its hits hold, the medium's density and the parts of a ray.
-pub struct Node {
+pub struct Node<F> {
     held: u32,
     density: f32,
     steps: u32,
+    features: PhantomData<F>,
 }
 
 /// `shafts` per pixel, for scalar code built together (one function per holding of its hits
@@ -119,8 +126,8 @@ pub struct Node {
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shafts<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
-    node: &Node,
+pub fn shafts<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
+    node: &Node<F>,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -129,20 +136,23 @@ pub fn shafts<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     sun: &Sunlight,
     cam: &C,
     query: &Q,
+    _: F,
+    pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade(h, &cam.ray(px, extent), node, list, l, sun, query)
+    shade(h, &cam.ray(px, extent), node, list, l, sun, query, pics.map(|p| &**p))
 }
-ray_query::holdings!(shafts<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb);
+ray_query::holdings!(shafts<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+    h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb;
+    [textures: Textured => ref pics: Option<&pictures::Value>]);
 
-impl DynNode for Node {
+impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.held;
         ray_query::run(self, held, io)
     }
 }
 
-impl ray_query::Holding for Node {
+impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
@@ -150,11 +160,12 @@ impl ray_query::Holding for Node {
         let sun: Sunlight = *io.input::<Sunlight>(4);
         let cam: &camera::Value = io.input(5);
         let query = ray_query::input::<Plain>(io, 6);
+        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
         let (extent, rows) = (io.extent, io.rows);
         let row = hits.rows(extent[0], rows);
         let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
         let node = &*self;
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), node, list, &l, &sun, &*query));
+        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), node, list, &l, &sun, &*query, pics));
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
@@ -167,16 +178,30 @@ fn knobs() -> Vec<KnobDecl> {
     ]
 }
 
+/// Makes its node with the features it is given, from its fields.
+struct Make(Node<()>);
+
+impl PickParts for Make {
+    type Out = Box<dyn DynNode>;
+    fn make<F: Set>(self) -> Box<dyn DynNode> {
+        let Node { held, density, steps, .. } = self.0;
+        Box::new(Node::<F> { held, density, steps, features: PhantomData })
+    }
+}
+
 pub fn component() -> Component {
     Component {
         inputs: vec![
-            field::parted::<ray_query::Hits>("hits").reads(ray_query::ORIENTATION),
+            field::parted::<ray_query::Hits>("hits")
+                .reads(ray_query::ORIENTATION)
+                .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
             materials::port("materials"),
             lights::medium::port("lights"),
             sunlight::port("sun"),
             camera::port("camera"),
             ray_query::port("query"),
+            pictures::port("pictures"),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: knobs(),
@@ -188,6 +213,7 @@ pub fn component() -> Component {
                 Read::Input { input: 4, how: Access::AtAny },
                 Read::Input { input: 5, how: Access::Calls },
                 Read::Input { input: 6, how: Access::Calls },
+                Read::Input { input: 7, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
@@ -196,7 +222,7 @@ pub fn component() -> Component {
         }],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("shafts", "hits", "query")),
+            ("scalar", ray_query::holdings_code!("shafts", "hits", "query"; [textures])),
         ],
         meta: &[("is", "technique"), ("light", "medium")],
         // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density L
@@ -206,7 +232,7 @@ pub fn component() -> Component {
             "The surface as one shadow ray shows it, seen through a uniform medium: times exp(-density t), plus the sun's strength times the shares of 1 - exp(-density t) of the ray's parts whose middle sees the sun; sky on a miss, through the medium up to a far distance.",
             mr_core::node_maker(|k| {
                 let density = (k.get("density") as f32).max(0.0);
-                Box::new(Node { held: ray_query::held_in(k, 0), density, steps: (k.get("steps") as u32).clamp(1, MOST) })
+                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), density, steps: (k.get("steps") as u32).clamp(1, MOST), features: PhantomData }))
             }),
         )
     }

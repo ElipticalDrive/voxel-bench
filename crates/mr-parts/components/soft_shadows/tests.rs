@@ -25,11 +25,11 @@ const COLOUR: Rgb = [0.5, 0.25, 1.0];
 /// straight up, of `rays` rays at `radius`: read back from the colour.
 fn seen(x: f32, roof: &Roof, radius: f32, rays: u32) -> f32 {
     let sun = Sunlight { toward: [0.0, 1.0, 0.0], strength: [1.0, 1.0, 1.0] };
-    let node = Node { held: 0, rays, radius };
+    let node = Node { held: 0, rays, radius, features: PhantomData };
     let h = ray_query::axis_hit(1.0, [0, -1, 0], [0, 1, 0], 1);
     let ray = Ray { origin: [x, 1.0, 0.25], dir: [0.0, -1.0, 0.0] };
     let list = [materials::Material { colour: COLOUR }];
-    let c = shade::<Full, Plain, _>(&h, &ray, [3, 5], &node, &list, &LIGHTS, &sun, roof);
+    let c = shade::<Full, Plain, _, ()>(&h, &ray, [3, 5], &node, &list, &LIGHTS, &sun, roof, None);
     (c[0] - COLOUR[0] * LIGHTS.sides[2]) / COLOUR[0]
 }
 
@@ -68,9 +68,9 @@ fn radius_0_is_one_shadow_ray() {
         let normals = [[0, 1, 0], [1, 0, 0], [0, 0, -1], [0, -1, 0]];
         let h = ray_query::axis_hit(f(next()) * 2.0, [0, -1, 0], normals[i % 4], (next() % 3) as u16);
         let ray = Ray { origin: [f(next()) * 4.0 - 2.0, 0.5, f(next())], dir: [f(next()) - 0.5, -1.0, f(next()) - 0.5] };
-        let node = Node { held: 0, rays: 1 + next() % 16, radius: 0.0 };
+        let node = Node { held: 0, rays: 1 + next() % 16, radius: 0.0, features: PhantomData };
         let px = [next() % 320, next() % 200];
-        let got = shade::<Full, Plain, _>(&h, &ray, px, &node, &list, &LIGHTS, &sun, &roof);
+        let got = shade::<Full, Plain, _, ()>(&h, &ray, px, &node, &list, &LIGHTS, &sun, &roof, None);
         let dir = sun.toward;
         let c = if h.material == 0 { LIGHTS.sky } else { materials::colour(&list, h.material) };
         let n = h.part::<crate::edges::ray_query::Orientation>();

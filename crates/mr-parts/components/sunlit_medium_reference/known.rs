@@ -11,7 +11,7 @@ use crate::edges::{
     camera_data::View,
     field::{self, Field},
     lights::Lights,
-    materials::{self, Material},
+    materials::{self, Material, pictures::{self, Pictures}},
     ray_query::{self, Full, Hit, RayQuery},
     sunlight::Sunlight,
 };
@@ -65,6 +65,6 @@ fn case(name: &'static str, picked: &'static [usize]) -> Known {
         (0..want.len()).filter(|&i| far(i)).map(|i| format!("pixel {i}: {:?}, not {:?} within 1e-6", got.values[i], want[i])).collect()
     });
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
-    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(SUN), given(cam), given(query)];
+    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(SUN), given(cam), given(query), given(Arc::new(Pictures::default()) as pictures::Value)];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }

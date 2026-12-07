@@ -10,7 +10,7 @@ use crate::edges::{
     camera_data::View,
     field::{self, Field},
     lights::Lights,
-    materials::{self, Material},
+    materials::{self, Material, pictures::{self, Pictures}},
     ray_query::{self, Full, Hit, RayQuery},
     sunlight::Sunlight,
 };
@@ -50,6 +50,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<Rgb>) -> Know
             given(SUN),
             given(cam.clone()),
             given(query.clone()),
+            given(Arc::new(Pictures::default()) as pictures::Value),
         ],
         expect: vec![Some(Expect::stored(want.clone()))],
     };

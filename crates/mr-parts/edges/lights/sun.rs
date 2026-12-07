@@ -62,7 +62,10 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, toward: Vec3, 
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the
 /// side's light) and `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32`
 /// (the sun's share seen, asked only where n . d is above 0). It holds `crate::mean`'s WGSL
-/// (the two terms summed by `$self.exact_sum2`).
+/// (the two terms summed by `$self.exact_sum2`). With the feature `textures` (pictures on the
+/// node's port `pictures`, its hits holding their place) the material's colour is the texel at
+/// the place on the side hit by the node's own `$self.texel(m, side, place, c)` (the pictures'
+/// shared WGSL, which the node holds inside `$with textures`).
 macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $lights:literal, $sun:literal, $camera:literal) => {
         concat!(
@@ -84,7 +87,12 @@ fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let facing = n.x * d.x + n.y * d.y + n.z * d.z;
     var direct = 0.0;
     if (facing > 0.0) { direct = facing * $self.seen(px, origin, d); }
+$with textures
+    let c = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
+    return Rgb($self.exact_sum2(c.x * side * open, c.x * s.r * direct), $self.exact_sum2(c.y * side * open, c.y * s.g * direct), $self.exact_sum2(c.z * side * open, c.z * s.b * direct));
+$else
     return Rgb($self.exact_sum2(m.r * side * open, m.r * s.r * direct), $self.exact_sum2(m.g * side * open, m.g * s.g * direct), $self.exact_sum2(m.b * side * open, m.b * s.b * direct));
+$end
 }
 "
         )
