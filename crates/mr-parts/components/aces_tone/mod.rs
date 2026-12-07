@@ -1,8 +1,10 @@
 //! Post-processing: the fitted ACES curve (Narkowicz's fit of the ACES filmic tone mapping) over
 //! a field of colour, each channel `c` (negative ones taken as 0) mapped to
 //! `c (2.51 c + 0.03) / (c (2.43 c + 0.59) + 0.14)` and taken into [0, 1]: 0 stays 0, the curve
-//! reaches 1 near c = 10.4 and stays there. Worked in f32 in this order; it differs from its
-//! reference's once-rounded f64 by rounding steps.
+//! reaches 1 near c = 10.4 and stays there. Worked in f32 in this order, each product, sum and
+//! quotient one correctly rounded operation; the WGSL adds by `exact_sum2` (no product and sum
+//! contracted into one fused operation) and divides by `field::divide`, so both give the
+//! reference's words.
 use crate::edges::{
     camera_data,
     field,
@@ -13,15 +15,19 @@ use mr_core::{Component, DynNode, Io};
 /// One channel through the curve.
 #[inline]
 fn channel(c: f32) -> f32 {
-    let c = c.max(0.0);
+    let c = if c > 0.0 { c } else { 0.0 };
     (c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14)).clamp(0.0, 1.0)
 }
 
 const WGSL: &str = concat!(
+    field::mean::exact_wgsl!(),
+    field::divide::divide_wgsl!(),
     "
 fn $self.channel(c0: f32) -> f32 {
-    let c = max(c0, 0.0);
-    return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+    let c = select(0.0, c0, c0 > 0.0);
+    let n = c * $self.exact_sum2(2.51 * c, 0.03);
+    let d = $self.exact_sum2(c * $self.exact_sum2(2.43 * c, 0.59), 0.14);
+    return clamp($self.divide(n, d), 0.0, 1.0);
 }
 ",
     field::map::channels!("toned")
@@ -48,7 +54,6 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "aces")],
-        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "The fitted ACES curve: each channel c >= 0 to c (2.51 c + 0.03) / (c (2.43 c + 0.59) + 0.14), at most 1.",
             mr_core::node_maker(|_| Box::new(Node)),
