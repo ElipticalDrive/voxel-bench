@@ -799,8 +799,8 @@ is checked at compile time.
 
 ## Features
 
-- Features (lighting models, meshes, levels of detail, transparency, animation, world edits,
-  debug views, HDR, post effects and later ones) need not be universal.
+- Features (lighting models, textures, meshes, levels of detail, transparency, animation,
+  world edits, debug views, HDR, post effects and later ones) need not be universal.
 - The set of features is in effect constant: the whole set supported now keeps being
   supported (the list above, with animated non-voxel instances integrated with the world,
   lighting integrated with meshes, and transparent meshes and voxels among them), and most
@@ -811,6 +811,8 @@ is checked at compile time.
   2026-11-30). So are bloom, the emulation of light's interaction with fluids (haze and fog,
   the cyan tint under water) and every other interaction of light with a surface (owner,
   2026-12-01).
+- Textures are a feature and one the bench cannot be without: every block must be able to
+  have a texture, a picture on its faces in place of one flat colour (owner, 2026-12-07).
 - While the foundation is built, the mechanism of features is built and proven (lighting
   first) with one mesh path; the other features arrive in scaling, as additions of features.
   The exception is a feature whose later addition would leave technical debt: where the debt
