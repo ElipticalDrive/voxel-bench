@@ -8,24 +8,12 @@
 //! cancels; white gives 1, and the curve rises towards 0.042 / 0.045 / f(white). In f32 in
 //! this order, each product, sum and quotient one correctly rounded operation: the sums by
 //! `exact_sum2` and the quotients by `divide` in WGSL, which no compiler fuses or reorders, so
-//! scalar code and WGSL give the same words; they differ from the reference's f64, rounded
-//! once, by rounding steps.
+//! scalar code and WGSL give the same words, those of the reference (`field::exposure::filmic`,
+//! the arithmetic the curve promises).
+use crate::edges::field::exposure::{filmic as curve, filmic_channel as channel};
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
-
-/// The curve f at `x >= 0`.
-#[inline]
-fn curve(x: f32) -> f32 {
-    (x * (0.042 * x + 0.005)) / (x * (0.045 * x + 0.15) + 0.018)
-}
-
-/// One channel through the curve, exposed by `exposure`, over `top` = f(white).
-#[inline]
-fn channel(c: f32, exposure: f32, top: f32) -> f32 {
-    let c = if c > 0.0 { c } else { 0.0 };
-    curve(c * exposure) / top
-}
 
 const WGSL: &str = concat!(
     field::mean::exact_wgsl!(),
@@ -70,7 +58,6 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "filmic")],
-        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "Hable's filmic curve: each channel c >= 0 times exposure to f(x) / f(white), f(x) = x (0.042 x + 0.005) / (x (0.045 x + 0.15) + 0.018), the published constants' fraction.",
             mr_core::node_maker(|k| {

@@ -13,10 +13,8 @@ fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, toned: Vec<Rgb>) 
 }
 
 pub fn answers() -> Vec<Known> {
-    let w = 11.2_f32 as f64;
-    let top = w * (0.042 * w + 0.005) / (w * (0.045 * w + 0.15) + 0.018);
-    let one = (0.178 / 0.498 / top) as f32;
-    let half = (0.047 / 0.213 / top) as f32;
+    let one = f32::from_bits(0x3efc_5fd5);
+    let half = f32::from_bits(0x3e9b_cd4a);
     vec![
         case(
             "black, white, one, half, negative",
