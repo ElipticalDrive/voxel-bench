@@ -4,20 +4,15 @@
 //! edge's own, one past the field's end black, as bloom) is tighter around the colours than the
 //! RGB box; last frame's colour, if its YCoCg lies outside the box on any of the three, is
 //! clamped there and taken back to RGB, else kept unchanged (no round trip). Then each channel
-//! goes to `h + w (c - h)` with `h` the history and `w` the knob `weight`: one difference, one
-//! product, one sum of f32. Lossy by design: equal to the reference's plain blend where the
+//! goes to `h + w (c - h)` with `h` the history and `w` the knob `weight`, rounded once
+//! ([`crate::blend::blend`]). Lossy by design: equal to the reference's blend where the
 //! history lies inside the box. Reads the colours at any index (`Access::AtAny`); the late edge
 //! gives `last` (a grid of black in the first frame).
 
+use crate::blend::blend;
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
-
-/// One channel `c` blended with the clamped history `h` by the new frame's share `w`.
-#[inline]
-fn channel(c: f32, h: f32, w: f32) -> f32 {
-    h + w * (c - h)
-}
 
 /// The YCoCg of a colour.
 #[inline]
@@ -50,10 +45,12 @@ fn clamped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32) ->
     let y = to_ycocg(last);
     let inside = (0..3).all(|k| lo[k] <= y[k] && y[k] <= hi[k]);
     let h = if inside { *last } else { from_ycocg([0, 1, 2].map(|k| y[k].clamp(lo[k], hi[k]))) };
-    [0, 1, 2].map(|k| channel(own[k], h[k], w))
+    [0, 1, 2].map(|k| blend(own[k], h[k], w))
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    crate::blend::blend_wgsl!(),
+    "
 fn $self.colour_at(x: u32, y: u32, screen: vec2<u32>) -> vec3<f32> {
     let i = y * screen.x + x;
     if i >= $count.colour { return vec3<f32>(0.0); }
@@ -83,9 +80,10 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     let yl = $self.ycocg(l);
     var h = l;
     if (!(all(lo <= yl) && all(yl <= hi))) { h = $self.unycocg(clamp(yl, lo, hi)); }
-    return Rgb(h.x + w * (own.x - h.x), h.y + w * (own.y - h.y), h.z + w * (own.z - h.z));
+    return Rgb($self.blend(own.x, h.x, w), $self.blend(own.y, h.y, w), $self.blend(own.z, h.z, w));
 }
-";
+"
+);
 
 pub struct Node {
     /// The knob `weight`.
@@ -129,23 +127,19 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::{clamped, from_ycocg, to_ycocg};
+    use crate::blend::blend;
     use crate::same_bits::{Made, same_bits};
 
-    /// The pattern's blend: one difference, one product, one sum of f32.
-    fn plain(c: f32, l: f32, w: f32) -> f32 {
-        l + w * (c - l)
-    }
-
-    /// Where `last` is one of the 3x3 colours (its YCoCg then in the box), the box changes nothing: the plain f32 blend.
+    /// Where `last` is one of the 3x3 colours (its YCoCg then in the box), the box changes nothing: the shared exact blend.
     #[test]
-    fn inside_the_box_is_the_plain_blend() {
+    fn inside_the_box_is_the_blend() {
         let make = |m: &mut Made, _: usize| {
             let cs: Vec<[f32; 3]> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).collect();
             let last = cs[m.below(9) as usize];
             (cs, last, [0.25_f32, 0.1, 1.0, 0.0][m.below(4) as usize])
         };
         let ours = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| clamped(cs, [1, 1], [3, 3], last, *w).map(f32::to_bits);
-        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| plain(cs[4][k], last[k], *w).to_bits());
+        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
         same_bits(3000, 7, make, ours, reference);
     }
 
