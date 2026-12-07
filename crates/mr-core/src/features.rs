@@ -8,7 +8,8 @@
 //! ([`Port::carries`]), whatever they are.
 //!
 //! An output port supports a feature when it exists only with it, when a function writing it
-//! reads an input that exists only with it, or when it carries an input whose bound value
+//! reads an input that exists only with it (an optional one only where it is bound: left
+//! unconnected, the graph does not use the feature), or when it carries an input whose bound value
 //! supports it: as if the type of the value it gives held a flag per feature. An output node
 //! supports what the port it shows supports; two outputs of one graph may support different
 //! sets. Each feature an output node supports is a knob of it (`output NAME = A.out FEATURE=0`
@@ -100,6 +101,7 @@ impl Traced {
             let p = comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?;
             Some((n, p))
         };
+        let bound = |n: usize, input: &str| graph.edges.iter().any(|e| e.to.node == graph.nodes[n].id && e.to.port == input);
         let mut supports: HashMap<PortAt, BTreeSet<&'static str>> = HashMap::new();
         let mut carried: HashMap<PortAt, Vec<PortAt>> = HashMap::new();
         for (n, c) in comps.iter().enumerate() {
@@ -108,7 +110,12 @@ impl Traced {
                 let mut own: BTreeSet<&'static str> = out.only_with.iter().map(|f| f.name).collect();
                 for f in c.functions.iter().filter(|f| f.writes_output(p)) {
                     own.extend(
-                        c.inputs.iter().enumerate().filter(|&(i, _)| f.reads_input(i)).flat_map(|(_, i)| &i.only_with).map(|f| f.name),
+                        c.inputs
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, input)| f.reads_input(i) && (input.need != Need::Optional || bound(n, input.name)))
+                            .flat_map(|(_, i)| &i.only_with)
+                            .map(|f| f.name),
                     );
                 }
                 supports.insert((n, p), own);

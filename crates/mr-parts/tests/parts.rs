@@ -333,7 +333,7 @@ $end
 ";
 
 /// `sum`, reading the part only with its feature `shine` (which its optional input `glow`
-/// exists only with).
+/// exists only with, and gives where bound).
 fn lit() -> Component {
     let mut f = over_frame("lit", Some(Access::AtOwn), Out::One);
     f.reads.push(Read::Input { input: 2, how: Access::AtAny });
@@ -1175,7 +1175,8 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
 #[test]
 fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\nedge g.out -> l.x MARK\n";
+    // `glow` bound: an optional input existing only with a feature gives it only where bound.
+    let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\nedge z.size -> l.glow\nedge g.out -> l.x MARK\n";
     for how in HOWS {
         for (knob, parts, want) in [("", vec!["twice"], expect(|v| 3 * v + 1)), (" shine=0", vec![], expect(|v| v))] {
             let Some((mut prog, sources)) = compiled(&seen, &text(&format!("{body}output l = l.out{knob}\n"), how)) else { continue };

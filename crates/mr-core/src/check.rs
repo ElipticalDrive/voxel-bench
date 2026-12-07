@@ -440,9 +440,11 @@ fn sorted(ports: &[crate::Port]) -> Vec<TypeId> {
     t
 }
 
-/// A component's type: its inputs' and outputs' carried types, each sorted.
+/// A component's type: its inputs' (those [`crate::meta::taken`]) and outputs' carried types,
+/// each sorted.
 fn kind(c: &Component) -> (Vec<TypeId>, Vec<TypeId>) {
-    (sorted(&c.inputs), sorted(&c.outputs))
+    let inputs: Vec<crate::Port> = c.inputs.iter().filter(|p| crate::meta::taken(p)).cloned().collect();
+    (sorted(&inputs), sorted(&c.outputs))
 }
 
 /// Whether reference `r` of `c` probes the contract of a source's outputs: `c` has no inputs

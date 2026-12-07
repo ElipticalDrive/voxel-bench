@@ -89,22 +89,7 @@ impl ElementPart for Place {
     }
 }
 
-/// The side of a cell a surface of orientation `n` looks most towards: 0 to 5 for +x, -x, +y,
-/// -y, +z, -z (the axis of its largest component, of equal ones the first, by its sign); all
-/// zero (a ray starting inside a cell) as facing up (+y).
-#[inline]
-pub fn side(n: [f32; 3]) -> usize {
-    if n == [0.0; 3] {
-        return 2;
-    }
-    let mut axis = 0;
-    for a in 1..3 {
-        if n[a].abs() > n[axis].abs() {
-            axis = a;
-        }
-    }
-    2 * axis + usize::from(n[axis] < 0.0)
-}
+pub use crate::side::side;
 
 /// The place on the face of a hit at `t` along `ray` in `cell`, on the side of orientation `n`
 /// ([`side`]): the hit point within the cell (clamped to it), as seen from outside the side, y
@@ -310,7 +295,9 @@ pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
     [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
-/// The WGSL every ray query port declares: [`cell_behind`] as `ray_query_cell_behind(ray, t,
+pub use crate::side::WGSL as SIDE_WGSL;
+
+/// The WGSL every ray query port declares (with [`SIDE_WGSL`]): [`cell_behind`] as `ray_query_cell_behind(ray, t,
 /// behind)` and [`crate::box_tree::box_enter`] as `ray_query_box_enter(lo, hi, o, d, limit)`
 /// (-1: none), and the blocks' slab and meet ([`crate::box_tree::meet`]) as `ray_query_slab`,
 /// `ray_query_block_meet` and `ray_query_before`.
@@ -321,16 +308,6 @@ fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
     let d = ray.dir;
     let s = behind / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     return vec3<i32>(floor(ray.origin + d * t + d * s));
-}
-
-// The side a surface of orientation n looks most towards, 0 to 5 (ray_query::side).
-fn ray_query_side(n: vec3<f32>) -> u32 {
-    if (all(n == vec3<f32>(0.0))) { return 2u; }
-    let a = abs(n);
-    var axis = 0u;
-    if (a.y > a.x) { axis = 1u; }
-    if (a.z > a[axis]) { axis = 2u; }
-    return 2u * axis + select(0u, 1u, n[axis] < 0.0);
 }
 
 // The place on the face of a hit at t in cell, of orientation n (ray_query::place).
@@ -697,7 +674,7 @@ macro_rules! holdings {
             use super::*;
             /// The features stated, every one held.
             pub type Features = $crate::featured::features!([$($feat)*]);
-            $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [super::]
+            $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
                 [$crate::edges::ray_query::holdings_parts] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
     };
@@ -706,8 +683,8 @@ pub(crate) use holdings;
 
 /// The part levels of [`holdings`] inside its feature levels.
 macro_rules! holdings_parts {
-    (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($up:tt)*] $sig:tt) => {
-        $crate::edges::ray_query::declared!(holdings_tree, [$($up)*], $sig, { [$($s)*] [$($fargs)*] [$($v)*] });
+    (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] $sig:tt) => {
+        $crate::edges::ray_query::declared!(holdings_tree, [$($up)*], $sig, { [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*] });
     };
 }
 pub(crate) use holdings_parts;
@@ -733,7 +710,7 @@ macro_rules! holdings_tree {
     };
     // With features: `F` fixed too, the generic given the set of features last.
     (@level [] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }
-        { [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] }) => {
+        { [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
         #[allow(dead_code)]
@@ -745,7 +722,7 @@ macro_rules! holdings_tree {
         #[inline]
         #[allow(clippy::too_many_arguments)]
         pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
-            $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)*)
+            $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
         }
     };
     (@level [] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
@@ -883,6 +860,7 @@ impl PickParts for QueryPort {
         Port::of::<Value<S>>("")
             .code("scalar", concat!(module_path!(), "::{open}"))
             .code("wgsl", WGSL)
+            .code("wgsl", SIDE_WGSL)
             .element(hits)
             .empty(mr_core::Empty { native: misses::<S>, code: words(S::BITS).empty, offers: &[] })
     }

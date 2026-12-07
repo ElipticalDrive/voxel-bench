@@ -910,9 +910,9 @@ fn show_lists_each_outputs_features() {
     let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("# output node image features: supported lighting; left out none; not supported none; reads the copy `shade with lighting` of a node made once per way it is asked"), "{said}");
-    assert!(said.contains("# output node plain features: supported lighting; left out lighting; not supported none; reads the copy `shade without lighting`"), "{said}");
-    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting\n"), "{said}");
+    assert!(said.contains("# output node image features: supported lighting; left out none; not supported textures; reads the copy `shade with lighting` of a node made once per way it is asked"), "{said}");
+    assert!(said.contains("# output node plain features: supported lighting; left out lighting; not supported textures; reads the copy `shade without lighting`"), "{said}");
+    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting, textures\n"), "{said}");
     std::fs::write(&path, format!("{}output hits = prim.hits\n", text.replace("output image = shade.colour", "output image = shade.colour lighting=0"))).unwrap();
     let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).into_owned();

@@ -7,10 +7,15 @@
 //! hits hold parts state their features in `ray_query::holdings!` and `holdings_code!` alike.
 //!
 //! The statement lists each feature as `NAME: TYPE`, or `NAME: TYPE => ARG: &T` where the input
-//! existing only with it is read (its element or value `T`, the feature's value, a copy): the
-//! name is the feature's, the type its member (`ElementPart`, its name the same), the argument
-//! the one the scalar convention passes for that read. The features' arguments come after the
-//! others, in the order the features are listed.
+//! existing only with it is read (its element or value `T`, the feature's value, a copy), or
+//! `NAME: TYPE => ref ARG: &T` where that input is passed by reference instead (a value not to
+//! be copied, the member's value then saying only that the feature is on): the name is the
+//! feature's, the type its member (`ElementPart`, its name the same), the argument the one the
+//! scalar convention passes for that read. The features' arguments come after the others, in the
+//! order the features are listed. The generic element function takes, after the set, an
+//! `Option<&T>` per feature passed by reference, in the order listed: `None` where it is off,
+//! where on the argument the scalar convention passes (`&T`, or `Option<&T>` of an optional
+//! input, then stated so) made one.
 // Some macros serve only components without ray queries, of which the library may have none.
 #![allow(unused_macros, unused_imports)]
 
@@ -26,6 +31,9 @@ pub(crate) use set_of;
 /// The set of every feature of a statement held: its shape, for [`mr_core::pick_with`].
 macro_rules! features {
     ([]) => { mr_core::Nil };
+    ([$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?]) => {
+        mr_core::Has<$x, $crate::featured::features!([$($($rest)*)?])>
+    };
     ([$n:ident: $x:ty $(=> $fa:ident: $ft:ty)? $(, $($rest:tt)*)?]) => {
         mr_core::Has<$x, $crate::featured::features!([$($($rest)*)?])>
     };
@@ -46,7 +54,7 @@ macro_rules! featured {
             use super::*;
             /// The features stated, every one held.
             pub type Features = $crate::featured::features!([$($feat)*]);
-            $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [super::]
+            $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
                 [$crate::featured::featured_leaf] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
     };
@@ -54,11 +62,29 @@ macro_rules! featured {
 pub(crate) use featured;
 
 /// The modules of [`featured`], two levels per feature; at the end `CONT!(@features [SET]
-/// [ARGS] [VALUE] [UP] SIG)`: the set's shape, the features' arguments, the calls giving the set
-/// its values, the path up to the component's module.
+/// [ARGS] [VALUE] [REFS] [UP] SIG)`: the set's shape, the features' arguments, the calls giving
+/// the set its values, the arguments passed by reference after the set, the path up to the
+/// component's module.
 macro_rules! featured_tree {
+    (@level [$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
+        [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
+        pub mod $n {
+            #[allow(unused_imports)]
+            use super::$($up)* *;
+            const _: () = assert!(mr_core::named(stringify!($n), <$x as mr_core::ElementPart>::PART.name),
+                "a feature's module and member are named alike");
+            pub mod on {
+                $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Has)] [$($fargs)*, $fa: $ft]
+                    [$($v)*] [$($rf)*, ($fa).into()] [$($up)* super::super::] [$($cont)*] $sig);
+            }
+            pub mod off {
+                $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Not)] [$($fargs)*]
+                    [$($v)*] [$($rf)*, None] [$($up)* super::super::] [$($cont)*] $sig);
+            }
+        }
+    };
     (@level [$n:ident: $x:ty $(=> $fa:ident: $ft:ty)? $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
-        [$($v:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
+        [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
         pub mod $n {
             #[allow(unused_imports)]
             use super::$($up)* *;
@@ -66,23 +92,23 @@ macro_rules! featured_tree {
                 "a feature's module and member are named alike");
             pub mod on {
                 $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Has)] [$($fargs)* $(, $fa: $ft)?]
-                    [$($v)* $(.with::<$x>(|| *$fa))?] [$($up)* super::super::] [$($cont)*] $sig);
+                    [$($v)* $(.with::<$x>(|| *$fa))?] [$($rf)*] [$($up)* super::super::] [$($cont)*] $sig);
             }
             pub mod off {
                 $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Not)] [$($fargs)*]
-                    [$($v)*] [$($up)* super::super::] [$($cont)*] $sig);
+                    [$($v)*] [$($rf)*] [$($up)* super::super::] [$($cont)*] $sig);
             }
         }
     };
-    (@level [] [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        $($cont)*!(@features [$($s)*] [$($fargs)*] [$($v)*] [$($up)*] $sig);
+    (@level [] [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $($cont)*!(@features [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*] [$($up)*] $sig);
     };
 }
 pub(crate) use featured_tree;
 
 /// The innermost module of [`featured`].
 macro_rules! featured_leaf {
-    (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($up:tt)*]
+    (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*]
         { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
@@ -91,7 +117,7 @@ macro_rules! featured_leaf {
         #[inline]
         #[allow(clippy::too_many_arguments)]
         pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
-            $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)*)
+            $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
         }
     };
 }

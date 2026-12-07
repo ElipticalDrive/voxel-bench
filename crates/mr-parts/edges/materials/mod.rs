@@ -2,6 +2,8 @@
 //! of material `k` (1 and up; 0 is empty space, which has none) at index `k` - 1. A material past
 //! the end of the list has the list's last colour; an empty list colours nothing (black). Each
 //! colour is red, green and blue, 0 to 1 for what a white light shows as white.
+pub mod pictures;
+
 use std::sync::Arc;
 
 use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};

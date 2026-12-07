@@ -2,14 +2,16 @@
 //! else the colour of the material (material k at index k - 1, past the end the last, none in an
 //! empty list: black) times the light of the side the surface looks most towards (+x, -x, +y,
 //! -y, +z, -z: its orientation's largest component, of equal ones the first; none: up), each product an f32 one. The factors are powers of two and their sums, so the
-//! products are exact.
+//! products are exact. With pictures: where the material has a picture on the side hit, the
+//! texel at the place in place of its colour (column u times the width, row v times the height,
+//! cut, kept inside); no pictures (the cases before): the colours.
 use std::sync::Arc;
 
 use crate::edges::{
     field::{self, Field},
     lights::Lights,
-    materials::{self, Material},
-    ray_query::{Hit, Full},
+    materials::{self, Material, pictures::{self, Picture, Pictures}},
+    ray_query::{Hit, Full, Place},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
@@ -28,14 +30,31 @@ const ONE: Rgb = [0.5, 0.25, 1.0];
 const TWO: Rgb = [0.75, 0.5, 0.125];
 
 fn case(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
+    pictured(name, screen, hits, colours, Pictures::default(), colours_out)
+}
+
+fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], pics: Pictures, colours_out: Vec<Rgb>) -> Known {
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour }).collect());
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     Known {
         name,
-        frames: vec![Frame { inputs: vec![given(hits), given(screen), given(list), given(LIGHTS)], expect: vec![Some(Expect::stored(want))] }],
+        frames: vec![Frame {
+            inputs: vec![given(hits), given(screen), given(list), given(LIGHTS), given(Arc::new(pics) as pictures::Value)],
+            expect: vec![Some(Expect::stored(want))],
+        }],
     }
 }
+
+/// A hit of `material` facing `n` at the place `p` on its side.
+fn placed(material: u16, n: [i8; 3], p: [f32; 2]) -> Hit<Full> {
+    hit(material, n).with::<Place>(|| p)
+}
+
+const A: Rgb = [0.5, 0.5, 0.5];
+const B: Rgb = [1.0, 0.5, 0.25];
+const C: Rgb = [0.25, 0.75, 1.0];
+const D: Rgb = [0.0, 0.0, 1.0];
 
 fn times(c: Rgb, light: f32) -> Rgb {
     c.map(|x| x * light)
@@ -90,5 +109,35 @@ pub fn answers() -> Vec<Known> {
         ),
         // No colours: a hit is black, a miss the sky.
         case("an empty list", View { w: 2, h: 1, ..View::EMPTY }, vec![hit(3, [-1, 0, 0]), Hit::MISS], &[], vec![[0.0; 3], [0.1, 0.2, 0.3]]),
+        // Material 1 shows on +y a picture of 2 by 2 texels, A B above C D; elsewhere, and
+        // material 2 everywhere, the colours.
+        pictured(
+            "pictures: the texel at the place, the colour without a picture",
+            View { w: 5, h: 1, ..View::EMPTY },
+            vec![
+                placed(1, [0, 1, 0], [0.75, 0.25]),
+                placed(1, [0, 1, 0], [0.0, 1.0]),
+                placed(1, [1, 0, 0], [0.75, 0.25]),
+                placed(2, [0, 1, 0], [0.1, 0.9]),
+                placed(1, [0, 1, 0], [0.5, 0.5]),
+            ],
+            &[ONE, TWO],
+            Pictures {
+                sides: vec![[None, None, Some(0), None, None, None]],
+                pictures: vec![Picture { size: [2, 2], texels: vec![A, B, C, D] }],
+            },
+            vec![
+                // Column 1 of row 0, light 1.
+                B,
+                // v = 1 kept inside: row 1, column 0.
+                C,
+                // No picture on +x: the colour, light 0.5.
+                times(ONE, 0.5),
+                // Material 2 has no picture.
+                TWO,
+                // The middle: column 1 of row 1.
+                D,
+            ],
+        ),
     ]
 }

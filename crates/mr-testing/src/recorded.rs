@@ -1,0 +1,66 @@
+//! A library whose back ends record the sources they build: to show what a graph builds, and
+//! what it does not.
+use std::sync::{Arc, Mutex};
+
+use mr_core::{Backend, Bind, Buf, Built, Calls, DynNode, Group, Invalid, Io, Library, Plan};
+
+/// The sources a library's back ends have built.
+pub type Sources = Arc<Mutex<Vec<String>>>;
+
+struct Recording(Box<dyn Backend>, Sources);
+
+impl Backend for Recording {
+    fn device_name(&self) -> String {
+        self.0.device_name()
+    }
+    fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {
+        self.0.offers(plan, n, f)
+    }
+    fn can_fuse(&self, plan: &Plan, reader: (usize, usize), writer: (usize, usize)) -> Result<(), String> {
+        self.0.can_fuse(plan, reader, writer)
+    }
+    fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
+        if let Some(src) = self.0.source(plan, n, f) {
+            self.1.lock().unwrap().push(src);
+        }
+        self.0.build(plan, n, f)
+    }
+    fn build_note(&self, built: &Built) -> String {
+        self.0.build_note(built)
+    }
+    fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
+        self.0.bakes_knobs(plan, n)
+    }
+    fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+        self.0.call(node, f, io)
+    }
+    fn call_built(&self, built: &Built, group: &mut Group) {
+        self.0.call_built(built, group)
+    }
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+        self.0.run(built, binds, calls, extent)
+    }
+    fn upload(&self, words: &[u32]) -> Buf {
+        self.0.upload(words)
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        self.0.alloc(words)
+    }
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        self.0.copy(buf, words, into)
+    }
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.0.read(bufs, into)
+    }
+}
+
+
+/// The library, every API's back end recording the sources it builds into `sources`.
+pub fn library(sources: &Sources) -> Library {
+    let mut lib = mr_parts::library();
+    for (_, api) in lib.apis_mut().iter_mut() {
+        let (inner, sources) = (api.open.clone(), sources.clone());
+        api.open = mr_core::opener(move |device| Ok(Box::new(Recording(inner(device)?, sources.clone()))));
+    }
+    lib
+}

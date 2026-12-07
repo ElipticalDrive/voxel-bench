@@ -1,7 +1,8 @@
 //! The reference of shading hits by the look the world states: the colour of the hit's material
 //! (as the materials type states it) times the light on the side the face looks to (a hit
 //! with no normal, from inside a cell, as facing up); the sky on a miss. Without lighting: the
-//! material's colour as it is, black on a miss.
+//! material's colour as it is, black on a miss. With textures (pictures fed): in place of the
+//! flat colour the texel at the place on the side hit, where the material has a picture there.
 mod known;
 
 use std::marker::PhantomData;
@@ -11,23 +12,24 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, Lights},
-    materials,
-    ray_query::{self, Hit, Orientation, Set},
+    materials::{self, pictures::{self, Pictures, Textured}},
+    ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Has, Io, Nil, Out, PickParts, Read, Write};
 use crate::image::Rgb;
 
 /// The features it supports, every one held.
-type Features = Has<lights::Lit, Nil>;
+type Features = Has<lights::Lit, Has<Textured, Nil>>;
 
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is.
-fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F) -> Rgb {
+fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Pictures>) -> Rgb {
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
         return lit.map_or([0.0; 3], |l| l.sky);
     }
-    lights::lit::face(materials::colour(list, h.material), || h.part::<Orientation>(), f.get::<lights::Lit>())
+    let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
+    lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>())
 }
 
 /// The node, made with the features `F`; its field: the parts its hits hold.
@@ -45,7 +47,8 @@ impl<F: Set> ray_query::Holding for Node<F> {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
         let f = F::NONE.with::<lights::Lit>(|| *io.input::<Lights>(3));
-        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, &f)).collect();
+        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
+        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, &f, pics)).collect();
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
     }
 }
@@ -62,13 +65,23 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING), camera_data::port("view"), materials::port("materials"), lights::port("lights").only_with(lights::LIGHTING)],
+        inputs: vec![
+            field::parted::<ray_query::Hits>("hits")
+                .reads_with(ray_query::ORIENTATION, lights::LIGHTING)
+                .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
+                .reads_with(ray_query::PLACE, pictures::TEXTURES),
+            camera_data::port("view"),
+            materials::port("materials"),
+            lights::port("lights").only_with(lights::LIGHTING),
+            pictures::port("pictures"),
+        ],
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },
                 Read::Input { input: 2, how: Access::AtAny },
                 Read::Input { input: 3, how: Access::AtAny },
+                Read::Input { input: 4, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,

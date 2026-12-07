@@ -5,7 +5,7 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
-use crate::{ApiDecl, Component, EdgeOf, Library, Meaning, MetaField, NodeType, Takes};
+use crate::{ApiDecl, Component, EdgeOf, Library, Meaning, MetaField, Need, NodeType, Takes};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -15,8 +15,17 @@ fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
 }
 
 /// Whether `c`'s ports take and give exactly what is declared (port names and order aside).
+/// Whether the input `p` counts among what its node takes, for its node type and its kind: an
+/// optional input existing only with features does not (it adds a feature to the node, which a
+/// graph uses only where it is bound, not a kind of node).
+pub(crate) fn taken(p: &crate::Port) -> bool {
+    p.only_with.is_empty() || p.need != Need::Optional
+}
+
+/// Whether `c` takes and gives the edge types of a node type (its inputs [`taken`]).
 fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
-    sorted(inputs.iter().map(|e| e.ty)) == sorted(c.inputs.iter().map(|p| p.ty)) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
+    let taken = c.inputs.iter().filter(|p| taken(p));
+    sorted(inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.ty)) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
 }
 
 /// The library's declarations, each made once ([`Library::made`]).
