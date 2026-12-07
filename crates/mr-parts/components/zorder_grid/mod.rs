@@ -3,7 +3,8 @@
 //! Z curve so neighbours in space are near in memory. The index interleaves the bits of a cell's
 //! offset from the lowest cell, round-robin over the axes. Holds full cells: not lossy, no
 //! region; the memory is the padded box (2^(bits of x + y + z) words), so a sparse far-spread
-//! world costs much.
+//! world costs much. A batch whose non-empty changes are all inside the bounds writes each its
+//! cell's word; else (or where no cell is left) all is made afresh.
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
@@ -46,11 +47,16 @@ pub struct Grid {
     bits: [u32; 3],
     /// A material per index, 0 empty.
     array: Vec<u32>,
+    /// Words of the array written by changes kept without making all afresh.
+    touched: u64,
+    /// Times all were made afresh.
+    made: u64,
 }
 
 impl Grid {
     /// The array made afresh from the cells.
     fn rebuild(&mut self) {
+        self.made += 1;
         let lo = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
         let hi = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
         let (Some(lo), Some(hi)) = (lo, hi) else {
@@ -117,8 +123,19 @@ impl Layout for Grid {
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         world_changes::put(&mut self.cells, cell, material);
     }
-    fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+    /// The changes written in place where every non-empty one is inside the bounds and a cell
+    /// is left; else all made afresh.
+    fn settle(&mut self, changes: &world_changes::Value) {
+        let inside = |c: [i32; 3]| voxel_volume::within(c, self.min, self.size);
+        if self.cells.is_empty() || changes.iter().any(|ch| ch.material != 0 && inside(ch.cell).is_none()) {
+            return self.rebuild();
+        }
+        for ch in changes.iter() {
+            if let Some(r) = inside(ch.cell) {
+                self.array[index(r, self.bits)] = ch.material as u32;
+                self.touched += 1;
+            }
+        }
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let s = self;
@@ -150,6 +167,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use world_changes::Change;
 
     fn made(cells: &[([i32; 3], u16)]) -> Grid {
         let mut t = Grid::default();
@@ -201,5 +219,72 @@ mod tests {
         assert_eq!((t.material([-1, 0, 0]), t.material([0, 0, 0]), t.material([1, 0, 0])), (3, 4, 0));
         let t = made(&[([0; 3], 1)]);
         assert_eq!((t.material([0; 3]), t.material([1, 0, 0])), (1, 0));
+    }
+
+    /// `kept` kept by a batch of changes, as its node keeps it.
+    fn update(kept: &mut Grid, changes: &[Change]) {
+        let mut node = Node::default();
+        *node.layout() = std::mem::take(kept);
+        node.update(&Arc::new(changes.to_vec()));
+        let volume = node.volume();
+        drop(node);
+        *kept = Arc::unwrap_or_clone(volume);
+    }
+
+    fn next(s: &mut u64) -> u32 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u32
+    }
+
+    /// After random batches of changes inside a box set by the first, the array kept by the
+    /// changes is word for word the one made afresh (the box's corners kept solid), each change
+    /// writing one word; then the corners cleared too, it answers every cell as the one made
+    /// afresh does, and with no cell left it holds none.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 29u64;
+        for round in 0..40 {
+            let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
+            let n = [3 + r(14), 3 + r(14), 3 + r(14)];
+            let corners = [[-1; 3], n.map(|v| v - 2)];
+            let mut kept = Grid::default();
+            update(&mut kept, &corners.map(|cell| Change { cell, material: 1 }));
+            let made = kept.made;
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(30) {
+                    let c = [r(n[0]) - 1, r(n[1]) - 1, r(n[2]) - 1];
+                    if !corners.contains(&c) {
+                        batch.insert(c, if r(2) == 0 { 0 } else { 1 + r(3) as u16 });
+                    }
+                }
+                let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                let before = kept.touched;
+                update(&mut kept, &changes);
+                assert!(kept.touched - before <= changes.len() as u64, "round {round}");
+                let fresh = made_of(&kept);
+                assert_eq!(kept.words(), fresh.words(), "round {round}");
+            }
+            assert_eq!(kept.made, made, "round {round}");
+            update(&mut kept, &corners.map(|cell| Change { cell, material: 0 }));
+            let fresh = made_of(&kept);
+            for x in -1..n[0] - 1 {
+                for y in -1..n[1] - 1 {
+                    for z in -1..n[2] - 1 {
+                        assert_eq!(kept.material([x, y, z]), fresh.material([x, y, z]), "round {round}");
+                    }
+                }
+            }
+            let all: Vec<_> = kept.cells.keys().map(|&cell| Change { cell, material: 0 }).collect();
+            update(&mut kept, &all);
+            assert_eq!(kept.words(), made_of(&kept).words(), "round {round}");
+        }
+    }
+
+    /// The grid made afresh from `kept`'s cells.
+    fn made_of(kept: &Grid) -> Grid {
+        let mut fresh = Grid { cells: kept.cells.clone(), ..Grid::default() };
+        fresh.rebuild();
+        fresh
     }
 }
