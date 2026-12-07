@@ -4,6 +4,7 @@
 //! set at an input node by the world; read from no words, all zeros (a black sky, no light).
 pub mod lit;
 pub mod medium;
+pub mod sun;
 
 use mr_core::{ApiType, Difference, ElementPart, Feature, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
 

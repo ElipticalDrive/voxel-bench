@@ -11,7 +11,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
+    lights::{self, sun, Lights},
     materials,
     ray_query::{self, Hit, Orientation, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
@@ -19,30 +19,15 @@ use crate::edges::{
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Ray, Read, Write};
 use crate::image::Rgb;
 
-/// How far the hit point is moved off the face, along its orientation.
-const OFFSET: f32 = 1.0 / 1024.0;
-/// How far a shadow ray goes.
-const TMAX: f32 = 1000.0;
-
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
-/// read).
+/// read): the sun seen wholly where one ray towards it meets nothing.
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q) -> Rgb {
+    let dir = sun.toward;
     if h.material == 0 {
         return l.sky;
     }
-    let c = materials::colour(list, h.material);
     let n = h.part::<Orientation>();
-    let side = l.side(n);
-    let d = sun.toward;
-    let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-    let mut direct = 0.0;
-    if facing > 0.0 {
-        let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
-        if query.cast(&Ray { origin, dir: d }, TMAX).is_none() {
-            direct = facing;
-        }
-    }
-    [0, 1, 2].map(|k| c[k] * side + c[k] * sun.strength[k] * direct)
+    sun::shade(materials::colour(list, h.material), n, h.t, ray, l, sun.toward, sun.strength, |origin| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
 }
 
 /// The same per pixel, in WGSL.
