@@ -562,7 +562,7 @@ fn sized_program(mut program: Program, size: Option<[u32; 2]>) -> Result<Fed, St
         mr_parts::set_size(&mut program, size)?;
     }
     let feeder = feeder(&program.inputs())?;
-    Ok(Fed { program, feeder })
+    Ok(Fed::of(program, feeder))
 }
 
 /// The reference renderer's graph for the pipeline `graph` ([`reference`]), unless `--no-check`
@@ -611,7 +611,7 @@ fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, Stri
     let (graph, program) = compile(path)?;
     let feeder = feeder(&program.inputs())?;
     let graph = with_fields(graph)?;
-    let mut checked = mr_parts::pipeline::Checked::new(Fed { program, feeder }, &graph, reference_graph.as_ref());
+    let mut checked = mr_parts::pipeline::Checked::new(Fed::of(program, feeder), &graph, reference_graph.as_ref());
     if let Some(why) = &checked.not_checked {
         report(path, &Err(why.clone()));
     }

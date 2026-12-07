@@ -1,13 +1,14 @@
 //! The reference of film grain on one finished image, written another way than the technique:
 //! the frame's plane of offsets is made first, each pixel's (h - 2048) / 4096 from the upper 12
-//! bits h of [`random::hash3`] of the seed and its column and row, then applied: each channel
+//! bits h of [`random::hash3`] of the seed, its column and row and the frame's number read from
+//! the view, then applied: each channel
 //! plus strength times its pixel's offset in f64 (exact there), rounded to f32 once, held at 0
 //! from below. Strength 0 gives the input back.
 mod known;
 
 use std::sync::Arc;
 
-use crate::edges::{camera_data, field};
+use crate::edges::{camera_data::{self, View}, field};
 use crate::image::Rgb;
 use crate::random;
 use mr_core::{Component, DynNode, FnDecl, Io, KnobDecl};
@@ -21,10 +22,11 @@ struct Node {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
+        let frame = io.input::<View>(1).frame as i32;
         let [w, h] = io.extent;
         let plane: Vec<f64> = (0..w * h)
             .map(|i| {
-                let word = random::hash3(self.seed, (i % w) as i32, (i / w) as i32, 0);
+                let word = random::hash3(self.seed, (i % w) as i32, (i / w) as i32, frame);
                 ((word >> 20) as f64 - 2048.0) / 4096.0
             })
             .collect();
@@ -40,7 +42,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view").reads(camera_data::FRAME)],
         outputs: vec![field::port::<Rgb>("grained").carries("colour")],
         knobs: vec![
             KnobDecl {
@@ -56,11 +58,11 @@ pub fn component() -> Component {
                 ..Default::default()
             },
         ],
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("grained", camera_data::pixels) }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::also_whole(field::map::function("grained", camera_data::pixels), 1) }],
         meta: &[("is", "reference"), ("effect", "grain")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: film grain, the frame's plane of hashed offsets made first, then each channel moved by strength times its pixel's.",
+            "Reference: film grain, the frame's plane of offsets hashed with its number made first, then each channel moved by strength times its pixel's.",
             mr_core::node_maker(|k| {
                 let steps = ((k.get("strength") as f32).clamp(0.0, 1.0) * 4096.0).floor() as u32;
                 let seed = (k.get("seed") as f32).floor().clamp(0.0, 16777216.0) as u32;

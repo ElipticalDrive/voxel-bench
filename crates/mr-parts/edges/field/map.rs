@@ -21,6 +21,14 @@ pub fn function(name: &'static str, shape: fn(&[u32]) -> [u32; 2]) -> FnDecl {
     }
 }
 
+/// `map` (a [`function`]) also reading its node's input `input` whole, at any index (as a value
+/// the map's every pixel reads alike).
+pub fn also_whole(map: FnDecl, input: usize) -> FnDecl {
+    let mut reads = map.reads;
+    reads.push(Read::Input { input, how: Access::AtAny });
+    FnDecl { reads, ..map }
+}
+
 /// A map's run: output 0 the field of `f` of each pixel and its value of the field at input 0,
 /// over the rows the node is given.
 pub fn run<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> B) {

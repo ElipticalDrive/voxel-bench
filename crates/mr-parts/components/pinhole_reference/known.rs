@@ -14,7 +14,7 @@ fn frame(pose: ([f32; 3], [f32; 3]), screen: [u32; 2], asked: Vec<([u32; 2], Ray
 
 /// [`frame`] with the field of view `fov` (degrees) and the lens shift `shift`.
 fn lens((eye, target): ([f32; 3], [f32; 3]), screen: [u32; 2], (fov, shift): (f32, f32), asked: Vec<([u32; 2], Ray)>) -> Frame {
-    Frame { inputs: vec![given(View { eye, target, w: screen[0], h: screen[1], fov, shift })], expect: vec![Some(rays(asked, screen))] }
+    Frame { inputs: vec![given(View { eye, target, w: screen[0], h: screen[1], fov, shift, frame: 0 })], expect: vec![Some(rays(asked, screen))] }
 }
 
 pub fn answers() -> Vec<Known> {

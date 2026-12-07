@@ -1,7 +1,8 @@
 //! A generator of camera data for the checks of components: an output of `w` by `h`, and each
 //! frame an eye at a random place within `distance` cells of the origin, looking at a random
 //! point within 4 cells of it, never straight up or down, through a camera of a field of view
-//! between 30 and 90 degrees and a lens shift between -1 and 1. `seed` chooses them.
+//! between 30 and 90 degrees and a lens shift between -1 and 1, and a random frame's number
+//! (given where a reader reads it). `seed` chooses them.
 use crate::edges::camera_data::{self, View};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 use crate::random::hash;
@@ -27,7 +28,7 @@ impl Node {
         if (target[0] - eye[0]).hypot(target[2] - eye[2]) < 1.0 {
             target[0] = eye[0] + 1.0;
         }
-        View { eye, target, w: self.size[0], h: self.size[1], fov: 30.0 + 60.0 * r(6), shift: 2.0 * r(7) - 1.0 }
+        View { eye, target, w: self.size[0], h: self.size[1], fov: 30.0 + 60.0 * r(6), shift: 2.0 * r(7) - 1.0, frame: hash(s ^ 8) }
     }
 }
 
@@ -41,7 +42,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        outputs: vec![camera_data::port("view").within(camera_data::ODD, &[("w", 33.0), ("h", 33.0)])],
+        outputs: vec![camera_data::port("view").gives(camera_data::FRAME).within(camera_data::ODD, &[("w", 33.0), ("h", 33.0)])],
         knobs: vec![
             knob("seed", 1.0, "which poses and lenses"),
             knob("distance", 30.0, "eyes within this many cells of the origin"),

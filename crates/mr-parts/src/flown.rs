@@ -138,11 +138,18 @@ impl Given {
     pub fn of(graph: &Graph, lib: &Library) -> Result<Given, String> {
         let mut values = vec![];
         for i in &graph.inputs {
-            let port = input::stored_type(lib, &i.ty)?;
+            let (element, port) = crate::input_held(graph, lib, &i.name)?;
             let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));
-            values.push((i.name.clone(), InputElement::of(&i.ty, &[]), port, words));
+            values.push((i.name.clone(), element, port, words));
         }
         Ok(Given { values })
+    }
+
+    /// The fields to set for the frame's number `n` (the first frame 1) at each input whose
+    /// value holds it ([`crate::frames::fields`]), for [`Given::words`].
+    pub fn numbered(&self, n: u32) -> Vec<(String, Vec<(String, f64)>)> {
+        let set = self.values.iter().map(|(name, element, port, _)| (name.clone(), crate::frames::fields(port, element, n)));
+        set.filter(|(_, f)| !f.is_empty()).collect()
     }
 
     /// The words of each input `fields` names, its value in the graph with those fields set

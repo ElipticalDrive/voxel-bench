@@ -204,7 +204,9 @@ arrives: in this frame (possibly iterated), from the previous frame, or asynchro
   no grid extent of its own (an open function, a set of items, an input value) is carried
   across any change of size. Inputs such as the world and the view are set from outside the
   graph and never change during a frame, so they are read as they are at every point, late
-  or not (owner, 2026-12-02).
+  or not (owner, 2026-12-02). The frame's number (which frame this one is, counted from the
+  first) belongs to the view and is fed with it from outside; no node keeps a count of its own
+  for it (owner, 2026-12-07).
   - Last frame's value of an open function is the function over its node's state as it stood
     at the end of the frame before; the system keeps that state, paying a copy only where
     the state is written before the caller runs (owner, 2026-11-30).

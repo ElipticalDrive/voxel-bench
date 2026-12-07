@@ -1,11 +1,12 @@
 //! Post-processing: film grain on one finished image. Every channel of a pixel is moved by the
 //! same offset s (h - 1/2), h in [0, 1) the upper 12 bits of [`random::hash3`] of the knob
-//! `seed` and the pixel's column and row, over 4096; the result below 0 held at 0 (no negative
+//! `seed`, the pixel's column and row and the frame's number read from the view (its part
+//! [`camera_data::FRAME`]), over 4096: another grain each frame, the same for the same number; the result below 0 held at 0 (no negative
 //! light; above 1 left, as the frame's colours are). The strength s is the knob `strength`, 0 to
 //! 1, taken down to a whole number of 4096ths: so s (h - 1/2) is a product of two numbers of 13
 //! and 12 bits, exact in f32, and the sum is the only rounding, the same fused or not; scalar
 //! code and WGSL give the same words. `strength` 0 gives the input back bit for bit.
-use crate::edges::{camera_data, field};
+use crate::edges::{camera_data::{self, View}, field};
 use crate::image::Rgb;
 use crate::random;
 use mr_core::{Component, DynNode, Io, KnobDecl};
@@ -18,20 +19,20 @@ pub fn strength(knob: f64) -> f32 {
     ((knob as f32).clamp(0.0, 1.0) * 4096.0).floor() * (1.0 / 4096.0)
 }
 
-/// The offset of pixel `px` at strength `s` and seed `seed`.
+/// The offset of pixel `px` at strength `s`, seed `seed` and the frame's number `frame`.
 #[inline]
-fn offset(px: [u32; 2], s: f32, seed: u32) -> f32 {
-    let h = random::hash3(seed, px[0] as i32, px[1] as i32, 0) >> 20;
+fn offset(px: [u32; 2], s: f32, seed: u32, frame: u32) -> f32 {
+    let h = random::hash3(seed, px[0] as i32, px[1] as i32, frame as i32) >> 20;
     s * (h as f32 * (1.0 / 4096.0) - 0.5)
 }
 
-/// The colour `c` of pixel `px` with its grain.
+/// The colour `c` of pixel `px` with its grain in frame `frame`.
 #[inline]
-fn grain(px: [u32; 2], c: &Rgb, node: &Node) -> Rgb {
+fn grain(px: [u32; 2], c: &Rgb, node: &Node, frame: u32) -> Rgb {
     if node.strength == 0.0 {
         return *c;
     }
-    let g = offset(px, node.strength, node.seed);
+    let g = offset(px, node.strength, node.seed, frame);
     c.map(|c| (c + g).max(0.0))
 }
 
@@ -44,7 +45,7 @@ const WGSL: &str = concat!(
         return c;
     }
     let seed = u32(clamp(floor(f32($knob.seed)), 0.0, 16777216.0));
-    let h = $self.hash3(seed, i32(px.x), i32(px.y), 0) >> 20u;
+    let h = $self.hash3(seed, i32(px.x), i32(px.y), i32($any.view(0u).frame)) >> 20u;
     let g = s * (f32(h) * 0.000244140625 - 0.5);
     return Rgb(max(c.x + g, 0.0), max(c.y + g, 0.0), max(c.z + g, 0.0));
 }
@@ -60,13 +61,14 @@ pub struct Node {
 
 /// `grained` per pixel, for scalar code built together.
 #[inline]
-pub fn grained(node: &Node, px: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    grain(px, c, node)
+pub fn grained(node: &Node, px: [u32; 2], _: [u32; 2], c: &Rgb, view: &View) -> Rgb {
+    grain(px, c, node, view.frame)
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |px, c: &Rgb| grain(px, c, self));
+        let frame = io.input::<View>(1).frame;
+        field::map::run(io, |px, c: &Rgb| grain(px, c, self, frame));
     }
 }
 
@@ -89,14 +91,14 @@ const KNOBS: [KnobDecl; 2] = [
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
+        inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view").reads(camera_data::FRAME)],
         outputs: vec![field::port::<Rgb>("grained").carries("colour")],
         knobs: KNOBS.to_vec(),
-        functions: vec![field::map::function("grained", camera_data::pixels)],
+        functions: vec![field::map::also_whole(field::map::function("grained", camera_data::pixels), 1)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{grained}"))],
         meta: &[("is", "technique"), ("effect", "grain")],
         ..Component::new(
-            "Film grain: each pixel's channels moved by strength times a hash of the pixel and a seed, less 1/2.",
+            "Film grain: each pixel's channels moved by strength times a hash of the pixel, a seed and the frame's number, less 1/2.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     strength: strength(k.get("strength")),
@@ -129,14 +131,14 @@ mod tests {
         let (mut sum, mut differ) = (0.0, 0);
         for y in 0..64 {
             for x in 0..64 {
-                assert_eq!(grain([x, y], &c, &off).map(f32::to_bits), c.map(f32::to_bits));
-                let g = offset([x, y], 1.0, 3);
+                assert_eq!(grain([x, y], &c, &off, 0).map(f32::to_bits), c.map(f32::to_bits));
+                let g = offset([x, y], 1.0, 3, 0);
                 assert!((-0.5..0.5).contains(&g), "{g}");
                 let s = strength(0.3);
-                assert_eq!(offset([x, y], s, 3) as f64, s as f64 * g as f64);
-                assert!(grain([x, y], &[0.0; 3], &on).iter().all(|&v| v >= 0.0));
+                assert_eq!(offset([x, y], s, 3, 0) as f64, s as f64 * g as f64);
+                assert!(grain([x, y], &[0.0; 3], &on, 0).iter().all(|&v| v >= 0.0));
                 sum += g as f64;
-                differ += (offset([x, y], 1.0, 4) != g) as u32;
+                differ += (offset([x, y], 1.0, 4, 0) != g) as u32;
             }
         }
         assert!((sum / 4096.0).abs() < 0.02, "mean {}", sum / 4096.0);

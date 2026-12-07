@@ -729,6 +729,8 @@ pub struct Boundary {
     typed: Vec<(String, String)>,
     /// How many values the worlds gave.
     fed: u64,
+    /// The number of the frame last given values (the first 1).
+    frames: u32,
 }
 
 /// The values of a frame's inputs.
@@ -753,6 +755,7 @@ impl Boundary {
             feeder,
             typed: around.typed.clone(),
             fed: 0,
+            frames: 0,
         })
     }
 
@@ -771,6 +774,8 @@ impl Boundary {
         if let Some(size) = size {
             fields.extend(self.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
         }
+        self.frames = self.frames.wrapping_add(1);
+        fields.extend(self.given.numbered(self.frames));
         for (name, set) in &mut fields {
             set.retain(|f| !self.typed.iter().any(|t| t.0 == *name && t.1 == f.0));
         }

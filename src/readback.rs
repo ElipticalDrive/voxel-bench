@@ -93,17 +93,17 @@ fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
             }
             let mut taken = vec![];
             for i in 0..WARM + frames {
-                let mut inputs = vec![];
+                // The frame's number, where an input holds it, given with the values.
+                let mut fields = given.numbered(i as u32 + 1);
                 if moving {
-                    let mut fields = vec![];
                     for (pose, name, steer) in &mut poses {
                         pose.turn(TURN, 0.0);
                         let (eye, target) = pose.look();
                         fields.push((name.clone(), steer.set(eye, target)));
                     }
                     fields.extend(sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
-                    inputs = given.words(fields)?;
                 }
+                let mut inputs = given.words(fields)?;
                 fed.feeder.restart_inputs(&fed.program.restarted());
                 inputs.extend(fed.feeder.values());
                 let shot = shoot(&mut fed.program, vec![], inputs, true);

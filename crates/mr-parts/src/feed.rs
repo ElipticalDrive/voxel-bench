@@ -167,32 +167,48 @@ pub(crate) fn taken(set: Result<(), String>, program: &Program) -> Result<(), Fa
     }
 }
 
-/// A program with the worlds fed to its input nodes: each frame asked of it feeds them first.
-/// Otherwise it is the program.
+/// A program with the worlds fed to its input nodes: each frame asked of it feeds them first,
+/// and the frame's number where an input holds it ([`crate::frames`]). Otherwise it is the
+/// program.
 pub struct Fed {
     pub program: Program,
     pub feeder: Feeder,
+    /// The frames asked of it so far.
+    frames: u32,
 }
 
 impl Fed {
     /// `program` fed world `world` (at its default settings) at each input node of a type it
     /// feeds, any other input by the one world feeding its type ([`Feeder::of_world`]).
     pub fn with(program: Program, world: &str) -> Result<Fed, String> {
-        Ok(Fed { feeder: Feeder::of_world(&program.inputs(), world)?, program })
+        let feeder = Feeder::of_world(&program.inputs(), world)?;
+        Ok(Fed::of(program, feeder))
     }
 
-    /// [`Program::frame`], the worlds fed first; a value an input refuses fails the frame.
+    /// `program` fed by `feeder`, its first frame to come numbered 1.
+    pub fn of(program: Program, feeder: Feeder) -> Fed {
+        Fed { program, feeder, frames: 0 }
+    }
+
+    /// [`Program::frame`], the worlds and the frame's number fed first; a value an input
+    /// refuses fails the frame.
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
-        let fed = self.feeder.feed(&mut self.program);
-        taken(fed, &self.program)?;
+        self.fed()?;
         self.program.frame()
     }
 
-    /// [`Program::frame_stored`], the worlds fed first.
+    /// [`Program::frame_stored`], the worlds and the frame's number fed first.
     pub fn frame_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
+        self.fed()?;
+        self.program.frame_stored()
+    }
+
+    /// The next frame's inputs fed: the worlds, then its number.
+    fn fed(&mut self) -> Result<(), Failure> {
         let fed = self.feeder.feed(&mut self.program);
         taken(fed, &self.program)?;
-        self.program.frame_stored()
+        self.frames = self.frames.wrapping_add(1);
+        taken(crate::frames::number(&mut self.program, self.frames), &self.program)
     }
 }
 

@@ -42,6 +42,19 @@ pub struct Dimensions {
     pub fields: [&'static str; 2],
 }
 
+/// A way a stored type holds the frame's number (which frame this one is, counted from the
+/// first, 1) as a part given on demand: set from outside with its value once a frame, where the
+/// value holds the part ([`frames`]); edge types offer them (`frame_numbers()` in their
+/// `mod.rs`), found by type.
+#[derive(Clone, Copy)]
+pub struct FrameNumber {
+    pub ty: std::any::TypeId,
+    /// The part of the type holding it.
+    pub part: &'static str,
+    /// The field (`mr_core::Field`) holding it where the value holds the part.
+    pub field: &'static str,
+}
+
 /// A world the program feeds input nodes with, value by value, as the program around a graph
 /// does (a graph makes no world of its own): one entity feeding every input of a type it offers
 /// (its changes, how it ideally looks), all from one set of settings. Each is a part under
@@ -65,6 +78,18 @@ pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
 /// The input nodes of `graph`: name and type.
 pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
     graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
+}
+
+/// What input node `name` of `graph` holds (its type and the parts of it its readers read, as
+/// a program compiled of the graph holds), and the port of that element: a value set at it
+/// whole is of that. A graph the parts are not traced in (it does not compile) holds none.
+pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) -> Result<(mr_core::InputElement, mr_core::Port), String> {
+    let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
+    let port = mr_core::input::stored_type(lib, &spec.ty)?;
+    let traced = mr_core::features::apply(graph, lib).and_then(|(g, _)| mr_core::parts::apply(&g, lib));
+    let held = traced.map_or(0, |g| g.held(name).output(mr_core::graph::INPUT_PORT));
+    let element = mr_core::InputElement::of(&spec.ty, &mr_core::parts::names(&port, held));
+    Ok((element, port.holding(held)))
 }
 
 /// The input nodes among `inputs` (name, type as [`mr_core::input::type_name`] names it) whose
@@ -98,9 +123,9 @@ pub fn sized(graph: &mr_core::Graph, size: [u32; 2]) -> Result<Vec<mr_core::Inpu
     let mut out = vec![];
     for (name, d) in dimensioned(&inputs_of(graph)) {
         let spec = graph.inputs.iter().find(|i| i.name == name).expect("an input of the graph");
-        let port = mr_core::input::stored_type(&lib, &spec.ty)?;
+        let (element, port) = input_held(graph, &lib, &name)?;
         let words = mr_core::input::with_fields(&port, None, &spec.fields)?;
-        out.push((name, mr_core::InputElement::of(&spec.ty, &[]), mr_core::input::with_fields(&port, words, &d.set(size))?.expect("fields given")));
+        out.push((name, element, mr_core::input::with_fields(&port, words, &d.set(size))?.expect("fields given")));
     }
     Ok(out)
 }
@@ -131,6 +156,7 @@ pub mod edits;
 pub mod feed;
 pub(crate) mod featured;
 pub mod flown;
+pub mod frames;
 pub mod image;
 pub mod indirect;
 pub mod blend;

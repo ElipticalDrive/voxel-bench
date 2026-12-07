@@ -79,6 +79,8 @@ struct View {
     given: Given,
     /// The worlds fed to its input nodes, each frame.
     feeder: Feeder,
+    /// The number of the frame last given inputs (the first 1).
+    frames: u32,
     asked: Option<Reply<Shot>>,
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Restarted>>,
@@ -102,6 +104,8 @@ impl View {
         if let Some(size) = size {
             fields.extend(self.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
         }
+        self.frames = self.frames.wrapping_add(1);
+        fields.extend(self.given.numbered(self.frames));
         let mut inputs = self.given.words(fields)?;
         inputs.extend(self.feeder.values());
         Ok(inputs)
@@ -504,6 +508,7 @@ pub fn fly(
             sizes,
             given,
             feeder,
+            frames: 0,
             asked: None,
             restarting: None,
             outputs: vec![],
