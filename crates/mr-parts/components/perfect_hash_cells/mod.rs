@@ -351,8 +351,8 @@ mod tests {
 
     /// After random batches of changes in a box (cells set, changed, cleared), the tables kept
     /// by the changes answer every cell of the box and the bounds as the ones made afresh do;
-    /// each change writes at most 5 g + 1 words (g the cells of its group of Phi at the end,
-    /// at most the cells held), the bounds 6 a batch; made afresh only now and then.
+    /// each change writes at most 5 g + 1 words (g the cells of its group of Phi when it is
+    /// kept), the bounds 6 a batch; made afresh only now and then.
     #[test]
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 31u64;
@@ -369,9 +369,16 @@ mod tests {
                 }
                 let changes: Vec<_> =
                     batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                // A group's cells when a change is kept: at most those it held before the
+                // batch and every cell the batch sets in it (changes are kept in the batch's
+                // order, which is any, and a batch made afresh at its end drops these groups).
+                let mut most: Vec<usize> = kept.groups.iter().map(Vec::len).collect();
+                for ch in changes.iter().filter(|ch| ch.material != 0 && kept.m != 0) {
+                    most[kept.place(ch.cell).0] += 1;
+                }
                 let (before, was) = (kept.touched, kept.made);
                 kept::updated(&mut kept, &Arc::new(changes.clone()));
-                let largest = kept.groups.iter().map(Vec::len).max().unwrap_or(0) as u64;
+                let largest = most.into_iter().max().unwrap_or(0) as u64;
                 let bound = changes.len() as u64 * (5 * largest + 1) + 6;
                 assert!(kept.touched - before <= bound, "round {round}");
                 (batches, remade) = (batches + 1, remade + (kept.made - was));
