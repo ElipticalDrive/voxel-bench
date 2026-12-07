@@ -54,6 +54,23 @@ impl Exact {
         self.weight += w.abs();
     }
 
+    /// Adds the product `x y` exactly, as four values of weight 1 (the weights' sum grows by 4):
+    /// each factor split at its 12th significant bit by its bits ([`halves`]), each product of
+    /// halves has at most 24 significant bits, so it is exact in f32 whatever a compiler makes
+    /// of it (a fused multiply-add of an exact product is the same sum). Exact while those
+    /// products are whole numbers of 2^-149 and finite: the factors' exponents add to at least
+    /// -103 (or a factor is 0) and `|x y|` stays below 2^127; past that each product is
+    /// rounded once.
+    #[inline]
+    pub fn add_product(&mut self, x: f32, y: f32) {
+        let (xs, ys) = (halves(x), halves(y));
+        for a in xs {
+            for b in ys {
+                self.add(a * b, 1);
+            }
+        }
+    }
+
     /// The sum over the weights' sum, rounded to the nearest f32, ties to even; 0 with no
     /// weight.
     pub fn mean(&self) -> f32 {
@@ -114,6 +131,14 @@ impl Exact {
     }
 }
 
+/// `x` as two f32 of at most 12 significant bits each whose sum is `x` exactly: its bits with
+/// the lowest 12 cleared, and the rest (an exact difference).
+#[inline]
+pub fn halves(x: f32) -> [f32; 2] {
+    let hi = f32::from_bits(x.to_bits() & 0xffff_f000);
+    [hi, x - hi]
+}
+
 /// The sum of `values` added in any order, correctly rounded: [`Exact::sum`] of each with
 /// weight 1.
 pub fn sum(values: impl IntoIterator<Item = f32>) -> f32 {
@@ -126,7 +151,9 @@ pub fn sum(values: impl IntoIterator<Item = f32>) -> f32 {
 /// is the empty sum), `fn $self.exact_add(a: ptr<function, array<i32, 21>>, x: f32, w: i32)`,
 /// `fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32` and
 /// `fn $self.exact_sum(a: ptr<function, array<i32, 21>>) -> f32`, statement for statement the
-/// Rust; and [`sum`] of two values, `fn $self.exact_sum2(a: f32, b: f32) -> f32`.
+/// Rust; [`Exact::add_product`],
+/// `fn $self.exact_add_product(a: ptr<function, array<i32, 21>>, x: f32, y: f32)`; and [`sum`]
+/// of two values, `fn $self.exact_sum2(a: f32, b: f32) -> f32`.
 macro_rules! exact_wgsl {
     () => {
         "fn $self.exact_add(a: ptr<function, array<i32, 21>>, x: f32, w: i32) {
@@ -147,6 +174,18 @@ macro_rules! exact_wgsl {
     (*a)[i + 1u] += i32(((m << sh) >> 16u) & 0xffffu) * v;
     (*a)[i + 2u] += i32((m >> 16u) >> (16u - sh)) * v;
     (*a)[20] += w;
+}
+
+fn $self.exact_add_product(a: ptr<function, array<i32, 21>>, x: f32, y: f32) {
+    let xh = bitcast<f32>(bitcast<u32>(x) & 0xfffff000u);
+    let yh = bitcast<f32>(bitcast<u32>(y) & 0xfffff000u);
+    let xs = array<f32, 2>(xh, x - xh);
+    let ys = array<f32, 2>(yh, y - yh);
+    for (var i = 0; i < 2; i++) {
+        for (var j = 0; j < 2; j++) {
+            $self.exact_add(a, xs[i] * ys[j], 1);
+        }
+    }
 }
 
 fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32 {
@@ -264,12 +303,18 @@ pub fn sign(values: &[(f32, i32)], t: f64) -> f64 {
 /// `r` is the correctly rounded mean: the exact mean lies between the midpoints to its
 /// neighbours, on a midpoint only where `r` is even.
 pub fn rounded_correctly(values: &[(f32, i32)], r: f32) -> bool {
+    nearest(&|t| sign(values, t), r)
+}
+
+/// `r` is the f32 nearest to an exact value `v` (ties to even), told by `above(t)`, the sign of
+/// `v - t` for a midpoint `t`.
+fn nearest(above: &dyn Fn(f64) -> f64, r: f32) -> bool {
     let rd = f64::from(r);
     let lo = (rd + f64::from(r.next_down())) / 2.0;
     let hi = (rd + f64::from(r.next_up())) / 2.0;
     let even = r.to_bits() & 1 == 0;
-    let a = if lo.is_finite() { sign(values, lo) } else { 1.0 };
-    let b = if hi.is_finite() { sign(values, hi) } else { -1.0 };
+    let a = if lo.is_finite() { above(lo) } else { 1.0 };
+    let b = if hi.is_finite() { above(hi) } else { -1.0 };
     (a > 0.0 || (a == 0.0 && even)) && (b < 0.0 || (b == 0.0 && even))
 }
 
@@ -286,15 +331,36 @@ pub fn rounded(values: &[(f32, i32)]) -> f32 {
     }
     let mut e = Vec::new();
     values.iter().for_each(|&(x, w)| grow(&mut e, f64::from(x) * f64::from(w)));
-    let guess = e.iter().sum::<f64>() / total;
+    walk(&|t| sign(values, t), e.iter().sum::<f64>() / total)
+}
+
+/// The value of the f64 expansion `e` (any f64 values, their exact sum) rounded once to the
+/// nearest f32, ties to even, as [`rounded`] finds it; 0 takes the sign of the sum, an exact 0
+/// is +0; past the largest f32 the largest. The references' side of sums of
+/// [`Exact::add_product`]s: a product `a b` of f64 enters as `a * b` and its error
+/// `a.mul_add(b, -(a * b))`, both exact.
+pub fn rounded_sum(e: &[f64]) -> f32 {
+    let mut whole = Vec::new();
+    e.iter().for_each(|&x| grow(&mut whole, x));
+    let above = |t: f64| {
+        let mut d = whole.clone();
+        grow(&mut d, -t);
+        d.last().map_or(0.0, |v| v.signum())
+    };
+    walk(&above, whole.iter().sum())
+}
+
+/// From a first guess within a step, the f32 nearest to the exact value `above` tells of
+/// ([`nearest`]), then the sign of a 0.
+fn walk(above: &dyn Fn(f64) -> f64, guess: f64) -> f32 {
     let mut r = (guess as f32).clamp(-f32::MAX, f32::MAX);
-    while !rounded_correctly(values, r) {
+    while !nearest(above, r) {
         let below = (f64::from(r) + f64::from(r.next_down())) / 2.0;
-        r = if below.is_finite() && sign(values, below) < 0.0 { r.next_down() } else { r.next_up() };
+        r = if below.is_finite() && above(below) < 0.0 { r.next_down() } else { r.next_up() };
     }
     if r != 0.0 {
         r
-    } else if sign(values, 0.0) < 0.0 {
+    } else if above(0.0) < 0.0 {
         -0.0
     } else {
         0.0
@@ -303,7 +369,7 @@ pub fn rounded(values: &[(f32, i32)]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{rounded, rounded_correctly, sum, Exact, MOST_WEIGHT};
+    use super::{grow, rounded, rounded_correctly, rounded_sum, sum, Exact, MOST_WEIGHT};
     use crate::same_bits::Made;
 
     fn mean(values: &[(f32, i32)]) -> f32 {
@@ -376,6 +442,41 @@ mod tests {
             values.reverse();
             assert_eq!(sum(values.iter().copied()).to_bits(), if exact == 0.0 { 0 } else { exact.to_bits() }, "round {round} reversed");
         }
+    }
+
+    /// Products of f32 of every size and sign, of halves and wholes, cancelling ones, beside a
+    /// value: the sum with the products added exactly ([`Exact::add_product`]) is the exact one
+    /// (by f64 expansions, each product exact in f64) rounded once, and [`rounded_sum`] of the
+    /// same terms agrees to the bit.
+    #[test]
+    fn products_add_exactly() {
+        let mut m = Made::new(13);
+        let factor = |m: &mut Made, k: u32| match k % 4 {
+            0 => f32::from_bits(0x3000_0000 + m.below(0x1e00_0000)) * if m.chance(1, 2) { -1.0 } else { 1.0 },
+            1 => m.tie(-1.0, 1.0),
+            2 => [0.25, 0.5, 1.0, 0.0, -0.75][m.below(5) as usize],
+            _ => f32::from_bits(0x3f80_0000 + m.below(1 << 23)),
+        };
+        for round in 0..20000u32 {
+            let (v, x, y) = (factor(&mut m, round), factor(&mut m, round / 4), factor(&mut m, round / 16));
+            let z = if round % 3 == 0 { -v } else { factor(&mut m, round + 1) };
+            let mut e = Exact::default();
+            e.add(v, 1);
+            e.add_product(x, y);
+            e.add_product(-x, z);
+            let r = e.sum();
+            let terms = [f64::from(v), f64::from(x) * f64::from(y), -f64::from(x) * f64::from(z)];
+            let mut whole = Vec::new();
+            terms.iter().for_each(|&t| grow(&mut whole, t));
+            let exact = rounded_sum(&terms);
+            assert_eq!(r.to_bits(), exact.to_bits(), "round {round}: {v:e} + {x:e} ({y:e} - {z:e})");
+            let near = |q: f32| (whole.iter().sum::<f64>() - f64::from(q)).abs();
+            assert!(near(exact) <= near(exact.next_up()) && near(exact) <= near(exact.next_down()), "round {round}");
+        }
+        assert_eq!(rounded_sum(&[1.0, 2f64.powi(-24)]), 1.0);
+        assert_eq!(rounded_sum(&[1.0, 2f64.powi(-24), 2f64.powi(-60)]), 1.0 + f32::EPSILON);
+        assert_eq!(rounded_sum(&[1.0, -1.0]).to_bits(), 0);
+        assert_eq!(rounded_sum(&[-1.0e-50]).to_bits(), (-0.0f32).to_bits());
     }
 
     /// Known means: one value is itself, ties go to the even neighbour, the sum past the

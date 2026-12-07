@@ -1,5 +1,7 @@
 //! The reference of blends of a view's colours with the frame before's: each channel to
-//! `last + w (c - last)` with `w` the knob `weight`, worked in f64 and rounded to f32 once.
+//! `last + w (c - last)` with `w` the knob `weight`, exactly (an f64 expansion of `last`,
+//! `w c` and `-w last`, each product with its error by a fused multiply-add) and rounded to f32
+//! once ([`field::mean::rounded_sum`]).
 mod known;
 
 use std::sync::Arc;
@@ -17,8 +19,9 @@ struct Node {
 
 impl Node {
     fn channel(&self, c: f32, l: f32) -> f32 {
-        let (c, l) = (c as f64, l as f64);
-        (l + self.weight * (c - l)) as f32
+        let (c, l, w) = (f64::from(c), f64::from(l), self.weight);
+        let (wc, wl) = (w * c, w * l);
+        field::mean::rounded_sum(&[l, wc, w.mul_add(c, -wc), -wl, -w.mul_add(l, -wl)])
     }
 }
 
