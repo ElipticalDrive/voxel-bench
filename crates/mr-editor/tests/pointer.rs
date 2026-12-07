@@ -232,6 +232,13 @@ impl Hand {
         Rect::from_two_pos(self.output(from.0, from.1), self.input(to.0, to.1)).expand(8.0)
     }
 
+    /// The row of the knob `name` of `node`: across the node's box, from the top of its name to
+    /// a line under it, where what is said of its value is written.
+    fn row_box(&self, node: &str, name: &str) -> Rect {
+        let (named, b) = (self.near(node, name), self.node_box(node));
+        Rect::from_min_max(pos2(b.min.x, named.min.y), pos2(b.max.x, named.max.y + named.height()))
+    }
+
     /// The whole frame: a mark of the window, not of one thing drawn.
     fn window(&self) -> Rect {
         Rect::from_min_size(Pos2::ZERO, self.size)
@@ -1636,7 +1643,6 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::Async], &["timing cam.camera prim.camera async"], wire),
         (&[Mark::Selected], &["pick edge cam.camera prim.camera"], wire),
         (&[Mark::KnobChanged], &["knob prim tmax 500"], node),
-        (&[Mark::RowRefused], &["knob prim tmax nonsense"], node),
         (&[Mark::Gates], &["add-gate cam.camera prim.camera"], wire),
         (&[Mark::Observed], &["observe cam.camera prim.camera seen"], wire),
         (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"], wire),
@@ -1651,6 +1657,14 @@ fn every_mark_is_painted_as_its_row_says() {
         h.settle();
         check(&h, &lines.join("; "), keys, on(&h));
     }
+    // A value typed into a knob's row that is no number: clicked, typed and taken, as a user does.
+    let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+    h.settle();
+    let name = h.near(&prim, "tmax");
+    h.click(pos2(name.min.x - 40.0, name.center().y));
+    h.write("nonsense");
+    h.key(Key::Enter);
+    check(&h, "a value typed that is no number", &[Mark::RowRefused], h.row_box(&prim, "tmax"));
     // A program that fails: columns' march refuses a camera that is not level (the spine's does
     // not), as tests/inside.rs sets the pose.
     let mut h = Hand::new("columns.graph", &format!("{CANVAS}\nzoom 1"));
@@ -1727,11 +1741,9 @@ fn every_mark_is_painted_as_its_row_says() {
     // Rows whose look the draw list of the scene does not show: the edge of the words beside a
     // dragged wire and of the chips saying building, rounds or unchanged over a node is drawn at
     // 0.6 of the row's colour, a selected wire's white is a halo of 0.45 alpha around a wire in
-    // its type's colour, and the black under a typed value is not drawn (docs/editor.md states
-    // none of these in numbers); the refused knob's red words are not on its node (the script
-    // refuses the value, the node keeps the old one): the test fails when one is mended, so that
-    // the entry goes.
-    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::RowRefused, Mark::Building, Mark::Rounds, Mark::Unchanged];
+    // its type's colour (docs/editor.md states none of these in numbers): the test fails when one
+    // is mended, so that the entry goes.
+    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::Building, Mark::Rounds, Mark::Unchanged];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
 }
