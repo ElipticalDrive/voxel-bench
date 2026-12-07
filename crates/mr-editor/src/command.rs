@@ -206,6 +206,13 @@ pub enum Command {
     PickerSort(crate::choose::Sort),
     /// The hint line along the canvas and the view shown or not.
     Hints(bool),
+    /// A graph shown in the graph pane as its text (true) or its canvas (false).
+    AsText(Which, bool),
+    /// Graphs opened shown as their text (true) or their canvas.
+    OpenAsText(bool),
+    /// The text form's notes saying all the canvas shows (true), or only what is wrong and how
+    /// the edges came out.
+    Notes(bool),
     /// A tour: started, its step done for the user, gone back, left.
     Tour(crate::tour::Touring),
 }
@@ -582,6 +589,9 @@ impl Command {
                 Command::PickerSort(crate::choose::Sort { by, down: *dir == "down" })
             }
             ["hints", w @ ("on" | "off")] => Command::Hints(*w == "on"),
+            ["form", w @ ("text" | "graph")] => Command::AsText(Which::Shown, *w == "text"),
+            ["open-as-text", w @ ("on" | "off")] => Command::OpenAsText(*w == "on"),
+            ["notes", w @ ("all" | "first")] => Command::Notes(*w == "all"),
             ["text-scale", v] => Command::TextScale(given(v)? as f32),
             ["preferences", w] => Command::Preferences(on_off(w)?),
             ["heard"] => Command::Heard,

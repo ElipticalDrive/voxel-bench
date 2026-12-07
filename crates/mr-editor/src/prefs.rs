@@ -212,6 +212,10 @@ pub struct Kept {
     pub sort: crate::choose::Sort,
     /// The hint line hidden.
     pub hints_off: bool,
+    /// Graphs opened shown as their text.
+    pub as_text: bool,
+    /// The text form's notes saying all the canvas shows.
+    pub notes_all: bool,
 }
 
 impl Kept {
@@ -227,6 +231,8 @@ impl Kept {
             list: editor.picker_list,
             sort: editor.picker_sort,
             hints_off: !editor.hints,
+            as_text: editor.open_as_text,
+            notes_all: editor.notes_all,
         }
     }
 
@@ -248,6 +254,12 @@ impl Kept {
         }
         if self.hints_off {
             out += "hints off\n";
+        }
+        if self.as_text {
+            out += "open-as-text on\n";
+        }
+        if self.notes_all {
+            out += "notes all\n";
         }
         out + &self.graphs.iter().map(Was::lines).collect::<String>()
     }
@@ -278,6 +290,8 @@ impl Kept {
                     k.sort = crate::choose::Sort { by, down: *dir == "down" };
                 }
                 ["hints", "off"] => k.hints_off = true,
+                ["open-as-text", "on"] => k.as_text = true,
+                ["notes", "all"] => k.notes_all = true,
                 _ => return Err(format!("`{line}` says nothing of a session")),
             }
         }
@@ -377,6 +391,7 @@ impl Store {
         (editor.cap, editor.want, editor.picker_list) = (kept.cap, kept.want, kept.list);
         editor.picker_sort = kept.sort;
         editor.hints = !kept.hints_off;
+        (editor.open_as_text, editor.notes_all) = (kept.as_text, kept.notes_all);
         let mut graphs = kept.graphs;
         if paths.is_empty() {
             editor.pose = kept.pose;

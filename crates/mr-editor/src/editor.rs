@@ -45,6 +45,8 @@ pub struct Open {
     pub selected: Vec<Item>,
     /// What of it its canvas shows.
     pub camera: Camera,
+    /// Shown as its text in the graph pane, not as its canvas.
+    pub as_text: bool,
     /// The document's change the session follows.
     followed: u64,
 }
@@ -147,6 +149,11 @@ pub struct Editor {
     pub preferences: bool,
     /// The hint line along the canvas and the view shown.
     pub hints: bool,
+    /// Graphs opened shown as their text in the graph pane.
+    pub open_as_text: bool,
+    /// The text form's notes say all the canvas shows of each line, not only what is wrong and
+    /// how the edges came out.
+    pub notes_all: bool,
     /// What the editor has to say at its start.
     pub notice: Option<String>,
     pub log: Vec<Line>,
@@ -225,6 +232,8 @@ impl Default for Editor {
             scales: Scales::default(),
             preferences: false,
             hints: true,
+            open_as_text: false,
+            notes_all: false,
             notice: None,
             log: vec![],
             said: 0,
@@ -628,6 +637,24 @@ impl Editor {
     }
 
     /// What the boundary of `open` is drawn from.
+    /// What the canvas of `open` is of, drawn in `form`: its graph, the reasons it does not
+    /// compile, what its running program reports.
+    pub fn shown_of<'a>(&'a self, open: &'a Open, form: crate::scene::Form) -> crate::scene::Shown<'a> {
+        let session = &open.session;
+        crate::scene::Shown {
+            graph: open.doc.graph(),
+            layout: &open.doc.layout,
+            library: &self.library,
+            reasons: session.reasons(),
+            failure: session.failure(),
+            // Of a graph that does not compile none came out: what runs is another.
+            status: session.status().filter(|_| session.reasons().is_empty()),
+            building: session.building(),
+            form,
+            outside: self.outside(open),
+        }
+    }
+
     pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
         let s = &open.session;
         let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), checked: s.checked(), ..Outside::of(&open.around) };
@@ -682,7 +709,7 @@ impl Editor {
         }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
         let session = Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone());
-        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit });
+        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
         self.shown = Some(id);
     }
 
@@ -837,6 +864,12 @@ impl Editor {
             Command::PickerList(list) => self.picker_list = list,
             Command::PickerSort(sort) => self.picker_sort = sort,
             Command::Hints(on) => self.hints = on,
+            Command::OpenAsText(on) => self.open_as_text = on,
+            Command::Notes(all) => self.notes_all = all,
+            Command::AsText(which, on) => {
+                let at = self.find(&which)?;
+                self.graphs[at].as_text = on;
+            }
             Command::TextScale(s) => self.scales.text = Scales::one(s)?,
             Command::Preferences(on) => self.preferences = on,
             Command::Heard => self.notice = None,

@@ -28,11 +28,11 @@ pub static PANES: &[About] = &[
         pane: Pane::GRAPH,
         icon: "✏",
         title: "Graph",
-        doc: "the shown graph's canvas",
+        doc: "the shown graph's canvas or, by the switch above it, its text",
         home: Place::Centre,
         bare: true,
         window: [1200.0, 800.0],
-        draw: |u, e, ui| u.canvas.draw(e, ui),
+        draw: |u, e, ui| u.graph(e, ui),
     },
     About {
         pane: Pane::VIEW,

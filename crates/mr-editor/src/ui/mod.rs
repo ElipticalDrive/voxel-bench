@@ -191,6 +191,34 @@ impl Ui {
         }
     }
 
+    /// The graph pane: the switch between the shown graph's canvas and its text, and beside it
+    /// whether the text's notes say all the canvas shows; then the one chosen.
+    fn graph(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
+        let shown = editor.shown().map(|o| (o.id, o.as_text));
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.add_enabled_ui(shown.is_some(), |ui| {
+                for (text, label, tip) in [(false, "✏ graph", "the canvas: boxes and wires"), (true, "📄 text", "the graph's text, editable")] {
+                    let on = shown.is_some_and(|s| s.1 == text);
+                    if ui.selectable_label(on, label).on_hover_text(tip).clicked() && !on {
+                        editor.push(Command::AsText(Which::Shown, text));
+                    }
+                }
+            });
+            let mut all = editor.notes_all;
+            let tip = "beside each line of the text all the canvas shows of it (kernel, API and devices, knobs, what the last frame ran, cost), not only what is wrong and how its edges came out";
+            if ui.checkbox(&mut all, "all notes").on_hover_text(tip).changed() {
+                editor.push(Command::Notes(all));
+            }
+        });
+        match shown {
+            Some((id, true)) => {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| self.texts.entry(id).or_default().draw(editor, id, ui));
+            }
+            _ => self.canvas.draw(editor, ui),
+        }
+    }
+
     /// The shown graph's state, the reasons it does not compile, its text.
     fn text(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         ui.add_space(4.0);

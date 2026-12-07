@@ -2,13 +2,13 @@
 //! it gives how large text comes out.
 use std::{collections::VecDeque, time::Duration};
 
-use mr_core::{EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeTime, Status, graph::End};
+use mr_core::{EdgeHow, EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeTime, Status, graph::End};
 use mr_parts::flown::Pose;
 
 use crate::{
     boundary::{self, Around, Checked, Outside},
     describe::{self, Described, Place, PortAbout},
-    doc::{EdgeId, Item, Layout, Timing, fusion_word},
+    doc::{EdgeId, Item, Layout, OUTCOME, Timing, fusion_word},
     layout::{self, Boxed, Laid, Side, Wire},
     routing::{Ends, Router, Way},
 };
@@ -204,6 +204,54 @@ pub struct Line {
     pub end: [f32; 2],
     /// Its way from `start` to `end`, as `layout::route` leads it.
     pub way: Vec<[f32; 2]>,
+}
+
+/// How an edge came out, in a word; none where its style says it.
+fn outcome(how: &EdgeHow) -> Option<&'static str> {
+    match how {
+        EdgeHow::Fused => Some(OUTCOME.fused),
+        EdgeHow::Stored(_) => Some(OUTCOME.stored),
+        EdgeHow::CompiledIn => Some(OUTCOME.compiled_in),
+        EdgeHow::Called => Some(OUTCOME.called),
+        EdgeHow::Iterated | EdgeHow::Late | EdgeHow::Asynchronous { .. } => None,
+    }
+}
+
+impl Line {
+    /// The words of its badges: its timing, how it came out (each outcome once), its marks.
+    pub fn badges(&self) -> Vec<String> {
+        let timing = match self.timing {
+            Timing::InFrame => None,
+            Timing::Late => Some(Timing::Late.word()),
+            Timing::Async => Some(Timing::Async.word()),
+            Timing::Iterated => Some(ITERATED),
+        };
+        let mut how: Vec<_> = self.how.iter().filter_map(|h| outcome(&h.how)).collect();
+        how.sort_unstable();
+        how.dedup();
+        timing.into_iter().chain(how).map(str::to_string).chain(self.marks.iter().cloned()).collect()
+    }
+
+    /// What the program says of it, per edge made from it: that edge's ends where it was made
+    /// once per way (else none), and what is said, without the ends again, a line each.
+    pub fn said<'a>(&'a self) -> Vec<(Option<&'a str>, Vec<String>)> {
+        let one = |how: &'a EdgeShown| {
+            let said = how.to_string();
+            let said = said.strip_prefix(&how.edge).map_or(said.as_str(), |s| s.trim_start_matches(": ")).to_string();
+            let ends = (self.how.len() > 1).then_some(how.edge.as_str());
+            (ends, said.split("; ").map(str::to_string).collect())
+        };
+        self.how.iter().map(one).collect()
+    }
+}
+
+/// What the canvas shows of a node or a wire, in words: `first` what is wrong with it and how
+/// its edges came out; `rest` the others (kernel and chips, knobs, building, what the last frame
+/// ran of it and what it cost; a wire's type and badges).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    pub first: Vec<String>,
+    pub rest: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -452,6 +500,41 @@ impl Scene {
         Some((at, port.y))
     }
 
+    /// Made without routing its wires: for what it says, not where.
+    pub fn unrouted(shown: &Shown, measure: &mut Measure) -> Scene {
+        Scene::made(shown, measure, &mut |_, wires| vec![vec![]; wires.len()])
+    }
+
+    /// What it shows of `item` ([`Facts`]); `ran` and `costs` as [`ran`] and [`Heat::costs`] give.
+    pub fn facts(&self, item: &Item, ran: &[(String, usize)], costs: &[(String, Cost)]) -> Facts {
+        let mut facts = Facts::default();
+        if let Some(n) = self.nodes.iter().find(|n| n.item == *item).filter(|_| !matches!(item, Item::Edge(_))) {
+            let refused = n.knobs.iter().flat_map(|k| k.refused.iter().cloned());
+            facts.first = n.failures.iter().chain(&n.reasons).map(|s| s.text.clone()).chain(refused).collect();
+            let id = match item {
+                Item::Node(id) | Item::Input(id) | Item::Output(id) => id.as_str(),
+                Item::Edge(_) => "",
+            };
+            let rest = &mut facts.rest;
+            rest.extend(n.kernel.iter().cloned().chain(n.chips.iter().map(|c| c.1.clone())));
+            rest.extend(n.knobs.iter().map(|k| format!("{}={}", k.name, number(k.value))));
+            rest.extend(n.building.then(|| BUILDING.to_string()));
+            rest.extend(ran.iter().filter(|r| r.0 == id).filter_map(|r| match r.1 {
+                0 => Some(UNCHANGED.to_string()),
+                k if k > 1 => Some(format!("{ROUNDS} ×{k}")),
+                _ => None,
+            }));
+            rest.extend(costs.iter().filter(|c| c.0 == id).map(|c| c.1.said()));
+        }
+        if let Some(l) = self.lines.iter().find(|l| l.item == *item && matches!(item, Item::Edge(_))) {
+            facts.first.extend(l.reasons.iter().cloned());
+            let said = |(ends, lines): (Option<&str>, Vec<String>)| ends.map_or(String::new(), |e| format!("{e}: ")) + &lines.join("; ");
+            facts.first.extend(l.said().into_iter().map(said));
+            facts.rest.extend(l.ty.iter().cloned().chain(l.badges()));
+        }
+        facts
+    }
+
     /// Where the port `end` is.
     pub fn place(&self, end: &End, output: bool) -> Option<[f32; 2]> {
         let (n, y) = self.port(end, output)?;
@@ -667,6 +750,17 @@ impl Heat {
         }
         costs
     }
+}
+
+/// Per node, what the last frame ran of it and what it cost.
+pub type Ran = (Vec<(String, usize)>, Vec<(String, Cost)>);
+
+/// What the last frame ran of each node and what each cost ([`ran`], [`Heat::costs`]), `heat`
+/// fed the status where its functions are timed: of the program `shown` is of.
+pub fn run(shown: &Shown, heat: &mut Heat) -> Ran {
+    let ran = shown.status.map_or(vec![], |s| ran(shown.graph, s));
+    heat.feed(shown.status.filter(|_| shown.outside.around.options.time_functions));
+    (ran, heat.costs())
 }
 
 /// Per node of `graph` the program places, what the last frame ran of it: the most times one

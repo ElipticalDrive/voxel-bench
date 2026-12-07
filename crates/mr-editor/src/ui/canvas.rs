@@ -1,7 +1,7 @@
 //! The shown graph's canvas: its nodes and wires, where they can be read, what is wrong with
 //! them, selected and moved.
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
-use mr_core::{EdgeHow, graph::End};
+use mr_core::graph::End;
 
 use super::{RED, colour, dot, hint, keys::{self, At}, knobs, library, lines};
 use crate::{
@@ -10,13 +10,13 @@ use crate::{
     choose::Choice,
     command::{Ask, Asked, Camera, Command, Of, Which},
     describe,
-    doc::{EdgeId, Edit, Item, OUTCOME, Timing},
+    doc::{EdgeId, Edit, Item, Timing},
     editor::Editor,
     explain::Pointed,
     gesture::{self, Drag, Held, Loose, Target},
     layout,
     routing::Router,
-    scene::{self, BODY, BUILDING, CHIP, ROUNDS, UNCHANGED, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, Shown, TITLE},
+    scene::{self, BODY, BUILDING, CHIP, ROUNDS, UNCHANGED, Chip, Form, HEAD, KNOB, Lack, Line, Node, PAD, ROW, Scene, TITLE},
     session::State,
 };
 
@@ -172,32 +172,6 @@ fn distance(path: &[Pos2], p: Pos2) -> f32 {
     path.windows(2).map(to).fold(f32::INFINITY, f32::min)
 }
 
-/// How an edge came out, in a word; none where its style says it.
-fn outcome(how: &EdgeHow) -> Option<&'static str> {
-    match how {
-        EdgeHow::Fused => Some(OUTCOME.fused),
-        EdgeHow::Stored(_) => Some(OUTCOME.stored),
-        EdgeHow::CompiledIn => Some(OUTCOME.compiled_in),
-        EdgeHow::Called => Some(OUTCOME.called),
-        EdgeHow::Iterated | EdgeHow::Late | EdgeHow::Asynchronous { .. } => None,
-    }
-}
-
-/// The words of a wire's badges.
-fn badges(line: &Line) -> Vec<String> {
-    let timing = match line.timing {
-        Timing::InFrame => None,
-        Timing::Late => Some(Timing::Late.word()),
-        Timing::Async => Some(Timing::Async.word()),
-        Timing::Iterated => Some(scene::ITERATED),
-    };
-    // Once per way it was made, each outcome once.
-    let mut how: Vec<_> = line.how.iter().filter_map(|h| outcome(&h.how)).collect();
-    how.sort_unstable();
-    how.dedup();
-    timing.into_iter().chain(how).map(str::to_string).chain(line.marks.iter().cloned()).collect()
-}
-
 /// A port in words, for the hint line.
 fn port_words(input: bool, name: &str, ty: Option<&str>) -> String {
     format!("{} port {name} ({})", if input { "input" } else { "output" }, ty.unwrap_or("type not known"))
@@ -221,15 +195,12 @@ fn wire_tip(ui: &mut Ui, line: &Line) {
     }
     let ty = line.ty.as_deref();
     ui.label(RichText::new(ty.unwrap_or("type not known")).color(type_colour(ty)));
-    for how in &line.how {
+    for (ends, said) in line.said() {
         // Made once per way: each by its own ends.
-        if line.how.len() > 1 {
-            ui.strong(&how.edge);
+        if let Some(ends) = ends {
+            ui.strong(ends);
         }
-        // What the program says of it, without its ends again.
-        let said = how.to_string();
-        let said = said.strip_prefix(&how.edge).map_or(said.as_str(), |s| s.trim_start_matches(": "));
-        said.split("; ").for_each(|s| {
+        said.iter().for_each(|s| {
             ui.label(s);
         });
     }
@@ -279,18 +250,7 @@ impl Canvas {
             Camera::Fit => Form::Full,
             Camera::At { zoom, .. } | Camera::On { zoom, .. } => Form::at(*zoom),
         };
-        let shown = Shown {
-            graph,
-            layout: &open.doc.layout,
-            library: &editor.library,
-            reasons: session.reasons(),
-            failure: session.failure(),
-            // Of a graph that does not compile none came out: what runs is another.
-            status: session.status().filter(|_| session.reasons().is_empty()),
-            building: session.building(),
-            form,
-            outside: editor.outside(open),
-        };
+        let shown = editor.shown_of(open, form);
         let painter = ui.painter().clone();
         let mut measure = |text: &str, size: f32, width: f32| painter.layout(text.into(), FontId::proportional(size), TEXT, width).size().into();
         let router = &mut self.router;
@@ -314,10 +274,8 @@ impl Canvas {
             },
             _ => None,
         };
-        let ran = shown.status.map_or(vec![], |s| scene::ran(graph, s));
         let timed = shown.outside.around.options.time_functions;
-        self.heat.feed(shown.status.filter(|_| timed));
-        let costs = self.heat.costs();
+        let (ran, costs) = scene::run(&shown, &mut self.heat);
         let fits = |t: &Target| drag.as_ref().map(|d| gesture::fits(&editor.library, graph, &d.held, t));
         let mut done = Done::default();
         self.state(ui, (&state, timed), editor.paused, &scene, &mut done);
@@ -638,7 +596,7 @@ impl Canvas {
         let mut taken: Vec<Rect> = boxes.iter().map(|b| b.expand(1.0)).collect();
         for (line, path) in scene.lines.iter().zip(paths) {
             let mut rows: Vec<(std::sync::Arc<Galley>, Color32)> = vec![];
-            let words = badges(line);
+            let words = line.badges();
             if readable && !words.is_empty() {
                 let colour = type_colour(line.ty.as_deref());
                 let one = painter.layout_no_wrap(words.join(" · "), frame.font(CHIP), colour);

@@ -960,3 +960,107 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     let texts = frame(&mut app, vec![]);
     assert!(has(&texts, "nodes ▼") && !has(&texts, "name ▲"), "{texts:?}");
 }
+
+/// An app drawn frame after frame by `ctx`, at most two minutes in all; the texts each paints.
+fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rect)> + '_ {
+    let (t, mut time) = (Instant::now(), 0.0);
+    move |app: &mut App| {
+        assert!(t.elapsed() < Duration::from_secs(120));
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, ctx, time, vec![])
+    }
+}
+
+/// The shipped spine written where a test may save it, opened in `app` (with the preferences
+/// `before` set first).
+fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
+    let path = scratch().join(name);
+    fs::write(&path, graph_text("spine.graph")).unwrap();
+    let mut app = App::new(&[], None);
+    for c in before.iter().copied().chain([format!("open {}", path.display()).as_str()]) {
+        app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
+    }
+    (app, path)
+}
+
+#[test]
+fn the_switch_shows_the_graph_as_text_and_back_its_document_unchanged() {
+    let ctx = egui::Context::default();
+    let mut frame = framer(&ctx);
+    let (mut app, _) = spine_opened("switched.graph", &[]);
+    while app.editor.shown().is_none() {
+        frame(&mut app);
+    }
+    let (text, version) = (app.editor.shown().unwrap().doc.text(), app.editor.shown().unwrap().doc.version());
+    assert!(!app.editor.shown().unwrap().as_text);
+    let shows_text = |texts: &[(String, egui::Rect)]| texts.iter().any(|t| t.0 == text);
+    assert!(!shows_text(&frame(&mut app)));
+    for (form, as_text) in [("form text", true), ("form graph", false), ("form text", true)] {
+        app.editor.push(Command::parse(form).unwrap());
+        frame(&mut app);
+        let texts = frame(&mut app);
+        let o = app.editor.shown().unwrap();
+        assert_eq!((o.as_text, shows_text(&texts)), (as_text, as_text), "{form}");
+        assert_eq!((o.doc.text(), o.doc.version(), o.doc.dirty()), (text.clone(), version, false), "{form}");
+    }
+}
+
+#[test]
+fn with_the_preference_set_a_graph_opens_as_text() {
+    let ctx = egui::Context::default();
+    let mut frame = framer(&ctx);
+    let (mut app, _) = spine_opened("opened-as-text.graph", &["open-as-text on"]);
+    while app.editor.shown().is_none() {
+        frame(&mut app);
+    }
+    frame(&mut app);
+    let texts = frame(&mut app);
+    let o = app.editor.shown().unwrap();
+    assert!(app.editor.open_as_text && o.as_text);
+    assert!(texts.iter().any(|t| t.0 == o.doc.text()), "{texts:?}");
+    // The switch works as ever.
+    app.editor.push(Command::parse("form graph").unwrap());
+    frame(&mut app);
+    let texts = frame(&mut app);
+    assert!(!app.editor.shown().unwrap().as_text && !texts.iter().any(|t| t.0 == app.editor.shown().unwrap().doc.text()));
+}
+
+#[test]
+fn the_text_notes_how_an_edge_came_out_and_a_reason_and_the_file_holds_neither() {
+    let ctx = egui::Context::default();
+    let mut frame = framer(&ctx);
+    let (mut app, path) = spine_opened("noted.graph", &["check off", "form text"]);
+    let ran = |e: &Editor| e.compiled() && e.shown().is_some_and(|o| o.session.status().is_some());
+    while !ran(&app.editor) {
+        frame(&mut app);
+    }
+    app.editor.push(Command::parse("form text").unwrap());
+    frame(&mut app);
+    let texts = frame(&mut app);
+    // A note: painted apart from the text, which holds no such words.
+    let note = |texts: &[(String, egui::Rect)], said: &str| texts.iter().find(|t| t.0.contains(said) && !t.0.contains("node ")).map(|t| t.0.clone());
+    // An edge fused or stored: what the program says of it, without its ends.
+    let status = app.editor.shown().unwrap().session.status().unwrap().clone();
+    let fusion = |h: &mr_core::EdgeHow| matches!(h, mr_core::EdgeHow::Fused | mr_core::EdgeHow::Stored(_));
+    let made = status.edges.iter().find(|m| fusion(&m.how)).expect("an edge fused or stored");
+    let said = made.to_string();
+    let said = said.strip_prefix(&made.edge).unwrap().trim_start_matches(": ").split("; ").next().unwrap().to_string();
+    let fused = note(&texts, &said).unwrap_or_else(|| panic!("{said}: {texts:?}"));
+    // A knob no component has: the reason, noted on its node's line.
+    let node = app.editor.shown().unwrap().doc.graph().nodes[0].id.clone();
+    app.editor.push(Command::parse(&format!("knob {node} nonesuch 1")).unwrap());
+    while app.editor.shown().unwrap().session.reasons().is_empty() {
+        frame(&mut app);
+    }
+    frame(&mut app);
+    let texts = frame(&mut app);
+    let reason = app.editor.shown().unwrap().session.reasons()[0].reason.clone();
+    let noted = note(&texts, &reason).unwrap_or_else(|| panic!("{reason}: {texts:?}"));
+    // Saved, the file is the text alone.
+    app.editor.push(Command::parse("save").unwrap());
+    app.editor.settle();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, app.editor.shown().unwrap().doc.text());
+    assert!(saved.contains("nonesuch") && !saved.contains(&noted) && !saved.contains(&fused), "{saved}");
+}

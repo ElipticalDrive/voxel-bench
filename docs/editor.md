@@ -35,7 +35,7 @@ place: the centre, a group of tabs, or a window of its own.
 
 | Pane | Starts in | Shows |
 |---|---|---|
-| Graph | the centre | the shown graph's canvas |
+| Graph | the centre | the shown graph's canvas or, by the switch above it, its text |
 | View | the right dock, upper | what the open graphs give, flown through |
 | Inspector | the right dock, lower | what is selected, in full |
 | Knobs | the right dock, lower | every knob of the shown graph, by node, with a filter |
@@ -153,6 +153,15 @@ and in the View's tiles. It is one of:
 | failed | red | `failed at NODE: REASON`, with a `↻ restart` button |
 
 ## The canvas
+
+Above the graph pane, always, a switch: `✏ graph` shows the shown graph's canvas, `📄 text` its
+text, editable as in the Text pane (`form text`, `form graph`; per open graph; graphs open as
+text when the preference `open graphs as text` is on, `open-as-text on`). Beside a node's,
+input's, output's or edge's line, greyed, a note of what the canvas shows of it: first what is
+wrong with it and how its edges came out (fused, stored and why, ...); with `all notes` beside
+the switch (`notes all`) also its kernel, API and devices, knobs, type and badges, what the last
+frame ran of it and what it cost. The notes are painted beside the text, not in it: never saved,
+copied or moving the caret; the Text pane shows them too.
 
 The graph is drawn from the input nodes on the left to the output nodes on the right: columns
 by the longest path from the inputs (edges marked late, async or iterated do not count), rows
@@ -632,7 +641,8 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 interface scale (also Ctrl+Plus, Ctrl+Minus, Ctrl+0) and, apart from it, the text scale (text
 styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the frame cap and the
 rate wanted, each turned on (at 60 and 30 at first) or off; the hint line, on at first (kept
-with the session as `hints off` when turned off).
+with the session as `hints off` when turned off); open graphs as text, off at first (kept as
+`open-as-text on`; the text's `all notes` is kept as `notes all`).
 
 What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set, else
 `multirenderer/` in `$XDG_CONFIG_HOME` (or `$HOME/.config`), on Windows in `%APPDATA%`.
@@ -693,6 +703,9 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `picker` | `tree/list` | graph files shown as a tree of their kinds, or listed |
 | `picker-sort` | `name/changed/nodes up/down` | the listed graph files ordered by name, last change or number of nodes |
 | `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
+| `form` | `text/graph` | the shown graph in the graph pane as its text or its canvas (the switch above the pane) |
+| `open-as-text` | `on/off` | graphs opened shown as their text in the graph pane, or as their canvas |
+| `notes` | `all/first` | the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |

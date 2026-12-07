@@ -33,6 +33,10 @@
 //! picker list
 //! picker-sort nodes down
 //! hints off
+//! form text
+//! form graph
+//! open-as-text on
+//! notes all
 //! preferences on
 //! heard
 //! pick node n
@@ -277,6 +281,9 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("picker", "tree/list", "graph files shown as a tree of their kinds, or listed"),
     ("picker-sort", "name/changed/nodes up/down", "the listed graph files ordered by name, last change or number of nodes"),
     ("hints", "on/off", "the hint line along the canvas and the view shown, or not"),
+    ("form", "text/graph", "the shown graph in the graph pane as its text or its canvas (the switch above the pane)"),
+    ("open-as-text", "on/off", "graphs opened shown as their text in the graph pane, or as their canvas"),
+    ("notes", "all/first", "the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of GRAPH` shows that graph"),

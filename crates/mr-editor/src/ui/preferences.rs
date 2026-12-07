@@ -73,6 +73,11 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
                 editor.push(Command::Hints(hints));
             }
             ui.end_row();
+            let mut as_text = editor.open_as_text;
+            if ui.checkbox(&mut as_text, "open graphs as text").on_hover_text("the graph pane starts in the text form; the switch above it works as ever").changed() {
+                editor.push(Command::OpenAsText(as_text));
+            }
+            ui.end_row();
             type Rate = fn(Option<f64>) -> Command;
             let rates: [(&str, &str, Option<f64>, f64, Rate); 2] = [
                 ("frame cap", "frames per second at most", editor.cap, 60.0, Command::Cap),
