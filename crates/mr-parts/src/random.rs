@@ -23,6 +23,26 @@ pub fn hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
     hash(hash(hash(seed.wrapping_mul(0x9e37_79b9) ^ a as u32).wrapping_add(b as u32)) ^ c as u32)
 }
 
+/// The WGSL of [`hash`] and [`hash3`], word for word the same: `fn $self.hash(x: u32) -> u32`
+/// and `fn $self.hash3(seed: u32, a: i32, b: i32, c: i32) -> u32` (WGSL's u32 products wrap).
+macro_rules! hash_wgsl {
+    () => {
+        "fn $self.hash(x0: u32) -> u32 {
+    var x = x0;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16u);
+}
+fn $self.hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
+    return $self.hash($self.hash($self.hash((seed * 0x9e3779b9u) ^ u32(a)) + u32(b)) ^ u32(c));
+}
+"
+    };
+}
+pub(crate) use hash_wgsl;
+
 /// Whether the draw of random word `w` is a special one.
 pub fn special(w: u32) -> bool {
     w.is_multiple_of(SPECIAL)
