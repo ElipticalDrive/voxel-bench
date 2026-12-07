@@ -5,6 +5,7 @@ A test binary far over its usual time gets a SLOW line (the history: scripts/che
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
   scripts/check.py one NAME
   scripts/check.py component NAME [--no-record]
+  scripts/check.py records [--self-check]
 
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
@@ -35,7 +36,13 @@ name, at most a few graphs); (e) its score records written by
 `multirenderer scores record NAME` from the binary just built with the feature `planted`, as
 the tests build the library, so the record holds the keys they compare (`--no-record`: not), each new
 key below 100 % of a component whose declaration states no loss (`Component::loss`; the binary
-says `unstated loss:`) printed loudly, last."""
+says `unstated loss:`) printed loudly, last.
+`records`: the scan of the score records against what the checks give now, by the binary built
+as (e) builds it, every component checked: each record holding keys its component's check no
+longer gives because it is fed by other providers now (`aside`), each component whose record
+lacks keys its checks give now (`no record yet`), and each other failure of the guard, per
+component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
+binary's lines, on made lines, alone."""
 import collections
 import concurrent.futures
 import os
@@ -55,6 +62,8 @@ logs.mkdir(parents=True, exist_ok=True)
 what = sys.argv[1:] or ["spec", "build", "clippy", "test"]
 if what[0] == "one" and len(what) != 2:
     sys.exit("one: name one component")
+if what[0] == "records" and what[1:] not in ([], ["--self-check"]):
+    sys.exit("records: no argument but perhaps --self-check")
 if what[0] == "component" and len(what) not in (2, 3) or what[0] == "component" and what[2:] not in ([], ["--no-record"]):
     sys.exit("component: name one component (and perhaps --no-record)")
 if "all" in what:
@@ -296,6 +305,9 @@ def one(name, rebuild=True, quiet=False):
         shown = [l[:300] for l in lines if not plain.search(l)]
         text = "\n".join(shown + [f"({len(lines) - len(shown)} lines at 100 %, equal or new at 100 %: {logs / 'test-one.log'})"])
     print(text)
+    if aside := len(re.findall(r"^guard: .*: aside: ", t, re.M)):
+        print(f"one {name}: {aside} recorded keys aside (fed by other providers now, the new keys compared to"
+              f" no record): record anew (`component {name}`)")
     failed = tests(f"one {name}", s, t)
     # As after a test run: the plain dylib left in `target/verify`.
     if rebuild:
@@ -320,6 +332,70 @@ def panicked(t):
         if said := lead(m[0]):
             print(" FAIL", said)
         print("  " + "\n  ".join(l[:400] for l in lines[:12]) + ("\n  ..." if len(lines) > 12 else ""))
+
+
+def planted():
+    """The binary built again with the `planted` feature, as the tests build the library: its
+    records then hold the keys the tests compare (hits state a planted part `mark` there, so
+    each technique giving hits has variants a plain build has not). True if it failed."""
+    s, t = cargo(["build", "-q", "--workspace", "--profile", "verify", "--features", "mr-parts/planted"],
+                 logs / "test-rebuild.log")
+    return s != 0 and compiled("rebuild", s, t)
+
+
+# What the scan of the records counts, by the guard's words for a key (mr-core guard.rs).
+SCANNED = {"aside": ": aside: ", "no record": ": no record yet; ", "worse": ": worse (", "failed": ": failed: ",
+           "gone": ": gone: "}
+
+
+def scanned(text):
+    """The binary's judged lines (`multirenderer scores`) as {component: {word: [key]}}, only the
+    words of SCANNED: a key's component is its first word (before ` vs `)."""
+    out = collections.defaultdict(lambda: collections.defaultdict(list))
+    for l in text.splitlines():
+        for word, said in SCANNED.items():
+            if " vs " in l and said in l:
+                key = l.split(said, 1)[0]
+                out[key.split(" vs ", 1)[0]][word].append(key)
+                break
+    return out
+
+
+def scan_self_check():
+    """The scan's reading on made lines: each word found under its component, nothing else."""
+    made = "\n".join([
+        "a vs a_ref (scalar; fed by p): aside: its check is fed by other providers now, whose key no record holds: record anew",
+        "a vs a_ref (scalar; fed by q): no record yet; now colour 3/4",
+        "b vs b_ref (wgsl): equal to the record",
+        "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
+        "c vs c_ref (scalar): gone: c ran and no longer gives this key: record anew; recorded colour 1/1",
+        "flagged: d vs d_ref (scalar): no reference of its type decides case x y",
+        "recorded in records/node-scores",
+    ])
+    got = {c: dict(w) for c, w in scanned(made).items()}
+    want = {"a": {"aside": ["a vs a_ref (scalar; fed by p)"], "no record": ["a vs a_ref (scalar; fed by q)"]},
+            "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]}}
+    print(f"records --self-check: {'ok' if got == want else 'FAILED'}")
+    if got != want:
+        print(f" read {got}\n wanted {want}")
+    return int(got != want)
+
+
+def records_scan():
+    """`records` (see the doc); the exit status."""
+    if planted():
+        return 1
+    r = subprocess.run([str(ROOT / "target/verify/multirenderer"), "scores"], cwd=ROOT, capture_output=True, text=True)
+    (logs / "records-scan.log").write_text(r.stdout + r.stderr)
+    found = scanned(r.stdout)
+    for c in sorted(found):
+        print(f"{c}: " + ", ".join(f"{len(k)} {w}" for w, k in found[c].items()))
+    totals = collections.Counter({w: sum(len(f.get(w, [])) for f in found.values()) for w in SCANNED})
+    print(f"records: {'ok' if not found else 'FAILED'} components={len(found)} "
+          + " ".join(f"{w.replace(' ', '-')}={n}" for w, n in totals.items()) + f" ({took()}; {logs / 'records-scan.log'})")
+    if r.returncode != 0 and not found:
+        print("\n".join((r.stdout + r.stderr).splitlines()[-20:]))
+    return int(bool(found) or r.returncode != 0)
 
 
 def component(name, record):
@@ -385,11 +461,7 @@ def component(name, record):
     if s:
         panicked(t)
     stage("(g) sampled graphs", tests(f"(g) {name}: in sampled graphs", s, t))
-    # The binary built again with the `planted` feature, as the tests build the library: its
-    # records then hold the keys the tests compare (hits state a planted part `mark` there, so
-    # each technique giving hits has variants a plain build has not).
-    s, t = cargo(["build", "-q", *flags, "--features", "mr-parts/planted"], logs / "test-rebuild.log")
-    stage("rebuild", s != 0 and compiled("rebuild", s, t))
+    stage("rebuild", planted())
     if not record:
         print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
         return 0
@@ -421,6 +493,8 @@ if what[0] == "one":
     sys.exit(int(one(what[1])))
 if what[0] == "component":
     sys.exit(component(what[1], "--no-record" not in what))
+if what[0] == "records":
+    sys.exit(scan_self_check() if what[1:] else records_scan())
 for w in what:
     if w == "spec":
         r = subprocess.run([sys.executable, str(ROOT / "scripts/spec.py")], cwd=ROOT)
