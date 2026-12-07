@@ -45,7 +45,7 @@ pub use model::{Choices, No, Off, On, Pick, is_on, offers_chosen, pick};
 pub use model::{ElementPart, Has, Nil, Not, PickParts, Set, holds, named, pick_parts, pick_with, with_bits};
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
-pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Shot, Status, Unmade};
+pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Restarted, Shot, Status, Unmade};
 pub use worker::Worker;
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only

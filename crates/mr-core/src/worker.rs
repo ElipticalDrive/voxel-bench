@@ -35,7 +35,7 @@ use crate::{
     },
     features::Supported,
     input::{InputElement, InputSet},
-    renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Shot, Status, Unmade, keep, keep_inputs, lock},
+    renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out},
 };
 
@@ -255,7 +255,7 @@ impl Isolated for Worker {
     }
 
     /// In a new process, and on a new thread if the one speaking to it died.
-    fn restart(&mut self) -> Reply<Vec<String>> {
+    fn restart(&mut self) -> Reply<Restarted> {
         if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
             self.end();
             self.spawn();
@@ -274,6 +274,11 @@ impl Isolated for Worker {
             let restarted = ask(link, asked, from, inputs).and_then(|shot| shot.outputs.map(|_| shot.refused));
             let wanted = from.wanted.clone();
             let restarted = restarted.and_then(|r| wanting(link, &wanted).map(|()| r));
+            // Its program is made anew: the inputs filling its state are named by its status.
+            let restarted = restarted.and_then(|refused| {
+                let restarted = Self::status_of(link)?.state_inputs;
+                Ok(Restarted { refused, restarted })
+            });
             let _ = tell.send(restarted);
         }));
         Reply { answer }
@@ -626,7 +631,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m, &s.placement, |m, (a, b)| strings_out(m.str(a), b));
     let m = count(m, &s.stated, |m, s| m.str(&s.node).str(&s.api).str(&s.case).str(&s.mode));
     let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
-    let m = counts_out(m, &s.arrived).u64(s.waits as u64);
+    let m = strings_out(counts_out(m, &s.arrived), &s.state_inputs).u64(s.waits as u64);
     let m = strings_out(m, &s.ran).u64(s.units as u64);
     let nanos = |m: Out, t: &Duration| m.u64(t.as_nanos() as u64);
     let m = count(m, &s.times, |m, (f, t): &(String, Option<Duration>)| option(m.str(f), t, nanos));
@@ -654,6 +659,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         device_names: strings_in(m)?,
         replaced: counts_in(m)?,
         arrived: counts_in(m)?,
+        state_inputs: strings_in(m)?,
         waits: m.u64()? as usize,
         ran: strings_in(m)?,
         units: m.u64()? as usize,

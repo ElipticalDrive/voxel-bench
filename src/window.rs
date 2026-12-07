@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Shot, compile::Output};
+use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Restarted, Shot, compile::Output};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
     flown::{self, Flight, Given, Pose},
@@ -81,7 +81,7 @@ struct View {
     feeder: Feeder,
     asked: Option<Reply<Shot>>,
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
-    restarting: Option<Reply<Vec<String>>>,
+    restarting: Option<Reply<Restarted>>,
     outputs: Vec<Output>,
     /// The outputs shown, by name (`run`'s connections to the window); `None`: every one.
     only: Option<Vec<String>>,
@@ -211,7 +211,6 @@ impl Viewer {
         // A frame still asked for is of the program being dropped.
         view.asked = None;
         view.restarting = Some(view.renderer.restart());
-        view.feeder.restart();
         view.pace.restart();
         view.error = Some(said);
         view.failed = false;
@@ -229,7 +228,9 @@ impl Viewer {
                 view.restarting = None;
                 fresh |= v == shown;
                 match answer {
-                    Ok(refused) => {
+                    Ok(Restarted { refused, restarted }) => {
+                        // Its inputs whose readers' state started over are given whole again.
+                        view.feeder.restart_inputs(&restarted);
                         eprintln!("{}: restarted", view.renderer.name());
                         for r in &refused {
                             eprintln!("{}: {r}", view.renderer.name());

@@ -361,7 +361,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     let failure = w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     set("panic", false);
     assert_eq!(w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs, Err(failure));
-    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), one, "after a contained crash");
 
     // The process killed in the frame of a shot setting a knob.
@@ -372,10 +372,10 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     assert_eq!(failure.at, "the worker process");
     assert_eq!(w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
     assert_eq!(frames(&beside), alone_next(name, 1));
-    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), both, "after the process was killed");
     // Restarted without having failed: its state starts over.
-    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), both, "restarted healthy");
 
     // A restart that cannot compile.
@@ -387,7 +387,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         assert_eq!(w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
     }
     set("invalid", false);
-    assert_eq!(w.restart().wait(), Ok(vec![]));
+    assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), both, "after a restart that could not compile");
     assert_eq!(frames(&beside), alone_next(name, 2));
     assert_eq!(alone, alone_next(name, 0));
@@ -410,7 +410,7 @@ fn a_restarted_worker_has_its_inputs() {
     let set = outputs(&w);
     assert_ne!(set, plain, "the inputs do not show");
     for _ in 0..2 {
-        assert_eq!(w.restart().wait(), Ok(vec![]));
+        assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
         assert_eq!(outputs(&w), set);
     }
 }

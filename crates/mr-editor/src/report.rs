@@ -179,6 +179,8 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         shot: _,
         knobs_set: _,
         inputs: _,
+        // Asked at a restart, not shown.
+        state_inputs: _,
         outputs: _,
         handles: _,
         observed: _,

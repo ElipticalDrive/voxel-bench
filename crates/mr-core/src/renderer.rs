@@ -55,6 +55,18 @@ pub struct Shot {
     pub restarted: Vec<String>,
 }
 
+/// What a restart gives ([`Isolated::restart`]): the knobs and inputs set again but refused,
+/// and the input nodes whose readers' state started over, as [`Shot::restarted`] names them.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Restarted {
+    /// The knobs and inputs refused this time, each with the reason.
+    pub refused: Vec<String>,
+    /// The input nodes filling the state of the program made anew
+    /// ([`Program::state_inputs`]): the caller gives each its first value again (of a world's
+    /// changes: the whole world), as at the first frame.
+    pub restarted: Vec<String>,
+}
+
 /// Why a renderer's program was not made: the text its failure carries, and, where the
 /// compiler gave them, the reasons with their places.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -140,6 +152,8 @@ pub struct Status {
     pub replaced: Vec<(String, u64)>,
     /// Per source node of an asynchronous edge, how many values have arrived.
     pub arrived: Vec<(String, u64)>,
+    /// The input nodes filling its nodes' state ([`Program::state_inputs`]).
+    pub state_inputs: Vec<String>,
     /// The times the last frame waited for a device.
     pub waits: usize,
     /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
@@ -189,6 +203,7 @@ impl Status {
             device_names: program.device_names(),
             replaced: program.replaced(),
             arrived: program.arrived(),
+            state_inputs: program.state_inputs(),
             waits: program.waits(),
             ran: program.ran(),
             units: program.units(),
@@ -252,6 +267,7 @@ impl Status {
             device_names: vec![],
             replaced: vec![],
             arrived: vec![],
+            state_inputs: vec![],
             waits: 0,
             ran: vec![],
             units: 0,
@@ -293,12 +309,12 @@ pub trait Isolated {
     /// from the same as at the start, and the knobs and inputs set since then
     /// ([`Program::knobs_set`], [`Program::inputs_set`]) are set again. The reply is the knobs
     /// and inputs refused this time and why (the program runs without them; they are kept for
-    /// the next restart), or why there is no running program: the failure later answers give
-    /// too, until a restart succeeds. A failed restart keeps them all, so it may be tried
-    /// again. An input's last value is set again as it was: a world's last edits, not the
-    /// world; the caller gives its worlds whole again from the next frame, as at the first
-    /// (a feeder started anew).
-    fn restart(&mut self) -> Reply<Vec<String>>;
+    /// the next restart) with the input nodes whose readers' state started over, or why there
+    /// is no running program: the failure later answers give too, until a restart succeeds. A
+    /// failed restart keeps them all, so it may be tried again. An input's last value is set
+    /// again as it was: a world's last edits, not the world; the caller gives the inputs the
+    /// reply names their first value again from the next frame, as at the first.
+    fn restart(&mut self) -> Reply<Restarted>;
 
     /// Everything the renderer reports ([`Status`]), in one call, as of the work handed to it
     /// before. Answered by a renderer whose program failed (the status of that program, with
@@ -559,7 +575,7 @@ fn remake(
     record: &Mutex<Vec<Knob>>,
     inputs: &Mutex<Vec<InputSet>>,
     wanted: &Mutex<Option<Vec<String>>>,
-) -> Result<Vec<String>, Failure> {
+) -> Result<Restarted, Failure> {
     discard(program, ended());
     *program = made(make, reasons);
     let p = program.as_mut().map_err(|f| f.clone())?;
@@ -571,8 +587,11 @@ fn remake(
         .collect();
     let inputs = lock(inputs).clone();
     refused.extend(inputs.iter().filter_map(|i| p.set_input_again(i).err()));
+    // Those the knobs set again remade are among the program's own.
+    p.restarted();
+    let restarted = p.state_inputs();
     // A crash while setting them fails the new program.
-    p.failure().map_or(Ok(refused), |f| Err(f.clone()))
+    p.failure().map_or(Ok(Restarted { refused, restarted }), |f| Err(f.clone()))
 }
 
 impl Isolated for Renderer {
@@ -609,7 +628,7 @@ impl Isolated for Renderer {
     }
 
     /// On the renderer's thread, or on a new one if that died.
-    fn restart(&mut self) -> Reply<Vec<String>> {
+    fn restart(&mut self) -> Reply<Restarted> {
         let (tell, answer) = channel();
         let (make, record, inputs) = (self.make.clone(), self.knobs.clone(), self.inputs.clone());
         let (reasons, wanted) = (self.reasons.clone(), self.wanted.clone());

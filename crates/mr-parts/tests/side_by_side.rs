@@ -316,16 +316,16 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     for frame in [true, false] {
         assert_eq!(r.shoot(vec![], frame).wait().unwrap().outputs, Err(failure.clone()));
     }
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a crash in a node");
     // Restarted without having failed: its state starts over.
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "restarted healthy");
 
     // A crash in the work handed to it.
     let failure = r.ask::<()>(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
     assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a crash in the work");
 
     // The thread itself dying.
@@ -338,7 +338,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     let failure = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().expect_err("a dead thread answered");
     println!("thread died: {failure}");
     assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after the thread died");
     others(1);
 
@@ -353,7 +353,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
         }
         steer.making.store(SOUND, Ordering::SeqCst);
-        assert_eq!(r.restart().wait(), Ok(vec![]));
+        assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
         assert_eq!(frames(&r), expected, "after a restart that could not be made");
     }
     steer.knob_panics.store(true, Ordering::SeqCst);
@@ -362,16 +362,16 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     println!("restart: {failure}");
     assert!(failure.reason.contains("injected crash in a knob change"), "{failure}");
     assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs, Err(failure));
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a restart a knob crashed");
 
     // A knob refused at a restart is said, and set again by the next.
     steer.making.store(RENAMED, Ordering::SeqCst);
-    let refused = r.restart().wait().unwrap();
+    let refused = r.restart().wait().unwrap().refused;
     assert!(refused.len() == 1 && refused[0].contains("no node `post`"), "{refused:?}");
     r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.unwrap();
     steer.making.store(SOUND, Ordering::SeqCst);
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a refused knob");
     others(2);
 }
@@ -395,11 +395,11 @@ fn a_restart_sets_the_inputs_again() {
     let set = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     assert_ne!(set, plain, "the inputs do not show");
     for _ in 0..2 {
-        assert_eq!(r.restart().wait(), Ok(vec![]));
+        assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
         assert_eq!(r.shoot(vec![], true).wait().unwrap().outputs.unwrap(), set);
     }
     let _ = r.ask::<()>(|_| panic!("injected crash")).wait();
-    assert_eq!(r.restart().wait(), Ok(vec![]));
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(r.shoot(vec![], true).wait().unwrap().outputs.unwrap(), set, "after a crash");
 }
 

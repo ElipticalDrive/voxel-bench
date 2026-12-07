@@ -844,7 +844,10 @@ is checked at compile time.
   each output node's value goes.
 - Knobs and API are on the node, devices on its kernel; changes apply live where they can.
 - **◇** A knob changed live remakes its node from its knobs (its state starts over, as at the
-  first frame) and rebuilds only code that holds knob values.
+  first frame) and rebuilds only code that holds knob values. The core states which input nodes
+  fill a state that started over (so does a restart); the program around it (a feeder, the
+  editor) gives those their first value again by its first-frame path: the core cannot make a
+  whole world from a list of changes.
 - Views show how a pipeline is running, per pixel and per situation.
 - A concise text form of graphs, convertible to and from the canvas, may be added.
 

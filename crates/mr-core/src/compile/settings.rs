@@ -287,6 +287,13 @@ impl Program {
         Ok(())
     }
 
+    /// The input nodes filling the state of every node holding state: those a program made anew
+    /// is given their first value of (of a world's changes: the whole world), as at the first
+    /// frame; what [`Program::restarted`] names when every node is remade.
+    pub fn state_inputs(&self) -> Vec<String> {
+        self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>())
+    }
+
     /// The input nodes filling the state of those of `nodes` that hold state, as at the first
     /// frame: those the functions writing the state read, directly or through nodes holding no
     /// state (whose outputs are made anew from their inputs each frame). A node holding state

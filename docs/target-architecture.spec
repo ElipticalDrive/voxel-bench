@@ -805,6 +805,7 @@ E2  o  must   [G6a]                                           -- the editor owns
 E3  o  must   "knobs and API are on the node, devices on its kernel" and all x | "x can" => applies_live(x)
 E4  p  must   all k: Knob, n: Node | "k of n changed live" => remade(n) and "state(n) starts over, as at the first frame"
 E4a p  must   all k: Knob, x | "k changed live" and rebuilt(x) => holds_knob_values(x)   -- only code that holds knob values
+E4b p  must   all i: Input | "a state i fills started over" => "the core states i" and "the program around gives i its first value again"   -- by its first-frame path: the core cannot make a whole world from changes
 E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situation"
 E6  o  may    text_form(Graph)                                -- concise, convertible to and from the canvas
 

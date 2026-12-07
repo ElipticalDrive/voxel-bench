@@ -68,10 +68,11 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
 }
 
 /// A renderer started anew ([`Isolated::restart`]) while its world is fed edits shows the whole
-/// world again, as at its first frame, when its feeder starts anew with it (as `fly`'s window
-/// does): the restart replays the last value set, a list of edits, and the frame after gives
-/// the whole world in its place. Without the feeder started anew, the storage would hold the
-/// edits only: the restart alone does not refill it.
+/// world again, as at its first frame, when its feeder starts anew the inputs the restart's
+/// reply names (as `fly`'s window does): the restart replays the last value set, a list of
+/// edits, and the frame after gives the whole world in its place. The reply names the inputs
+/// filling a state that started over: among them those a knob remaking the storage names
+/// ([`Program::restarted`]: the world), each an input of the graph, each once.
 #[test]
 fn a_renderer_started_anew_is_given_the_whole_world() {
     use mr_core::{Isolated, Renderer};
@@ -96,8 +97,22 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     let first = shoot(&r, &mut feeder);
     let edited = (0..3).map(|_| shoot(&r, &mut feeder)).last().unwrap();
     assert_ne!(edited.matching(&first), 1.0, "the edits change the image");
-    assert_eq!(r.restart().wait(), Ok(vec![]));
-    feeder.restart();
+    let restarted = r.restart().wait().unwrap();
+    assert_eq!(restarted.refused, Vec::<String>::new());
+    let named = &restarted.restarted;
+    assert!(named.iter().all(|n| g.inputs.iter().any(|i| &i.name == n)), "{named:?}");
+    assert!(named.iter().enumerate().all(|(k, n)| !named[..k].contains(n)), "{named:?}");
+    let lib = mr_parts::library();
+    let store = mr_testing::storage(&g);
+    let component = lib.component(&store.component).expect("the storage's component");
+    let knob = component.knobs.first().expect("a storage's knob");
+    let value = mr_testing::other_values(knob)[0];
+    let mut p = Program::compile(&g, &lib).unwrap();
+    p.set_knob(&store.id, knob.name, value).unwrap();
+    let by_knob = p.restarted();
+    assert!(by_knob.contains(&mr_testing::world(&g).to_string()), "{by_knob:?}");
+    assert!(by_knob.iter().all(|i| named.contains(i)), "{by_knob:?} not all in {named:?}");
+    feeder.restart_inputs(&restarted.restarted);
     assert_eq!(shoot(&r, &mut feeder).matching(&first), 1.0, "the image after the restart");
 }
 
