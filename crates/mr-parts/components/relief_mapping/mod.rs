@@ -251,7 +251,7 @@ pub fn component() -> Component {
 mod tests {
     use super::*;
     use crate::edges::ray_query::{Full, Rules, nearest_cell_in};
-    use mr_testing::same_bits::Made;
+    use crate::same_bits::Made;
 
     fn march(h: heightfield::Given, step: f32, refine: u32) -> March<heightfield::Given> {
         let bounds = h.bounds();

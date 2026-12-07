@@ -136,6 +136,8 @@ pub mod paced;
 pub mod pipeline;
 pub mod probe;
 pub mod random;
+#[cfg(test)]
+pub(crate) mod same_bits;
 pub mod sink;
 pub mod sphere;
 

@@ -9,7 +9,9 @@
 //! were `empty` answering yes, a table world x world of how many pairs of walks flip order
 //! between the two, and for each world the pairs of walks whose order differs from the tests'
 //! world's. Long: ignored by default
-//! (`cargo test -p mr-parts --lib ranks -- --ignored --nocapture`).
+//! (`cargo test -p mr-parts --test linked voxel_volume -- --ignored --nocapture`). Linked
+//! against the library as other crates link it (`tests/linked.rs`): it reaches mr-testing,
+//! which the unit tests may not (`tests/one_library.rs`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::any::TypeId;
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use mr_core::graph::{EdgeSpec, End, NodeSpec};
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Graph, Io, Library, Options};
 use mr_core::{Out, Port, Program, Read, Stored, Write};
 
-use super::{Value, VoxelVolume};
+use mr_parts::edges::voxel_volume::{Value, VoxelVolume};
 
 /// The camera's grid: one ray per pixel.
 const SCREEN: [u32; 2] = [64, 40];
@@ -210,7 +212,7 @@ impl Spine {
 /// `counts`; the storages (parts reading what the spine's storage reads and giving a voxel
 /// volume), the walks (parts reading a voxel volume and giving what the spine's walk gives).
 fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Walk>) {
-    let mut lib = crate::library();
+    let mut lib = mr_parts::library();
     let volume = TypeId::of::<Value>();
     let changes = spine.ty(&lib, &spine.store, true);
     let query = spine.ty(&lib, &spine.walk, false);
@@ -244,8 +246,8 @@ type Work = (u64, u64, u64, u64);
 fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(Vec<u32>, Stored), String> {
     let options = Options { fuse: false, ..Options::default() };
     let p = Program::compile_with(g, lib, options).map_err(|e| format!("{e:?}"))?;
-    let mut p = crate::Fed::with(p, world)?;
-    crate::set_size(&mut p.program, SCREEN)?;
+    let mut p = mr_parts::Fed::with(p, world)?;
+    mr_parts::set_size(&mut p.program, SCREEN)?;
     let out = p.frame_stored().map_err(|f| f.to_string())?;
     let (_, words, stored) = out.into_iter().find(|(n, ..)| n == "hits").ok_or("no hits")?;
     Ok((words, stored))
@@ -288,7 +290,7 @@ fn calls_of_the_volume_per_ray_by_world() {
     let (spine, counts) = (spine(), Arc::new(Counts::default()));
     let (lib, stores, walks) = planted(&spine, &counts);
     let base = mr_testing::tests_world();
-    let mut worlds: Vec<&str> = crate::worlds().iter().map(|(n, _)| *n).collect();
+    let mut worlds: Vec<&str> = mr_parts::worlds().iter().map(|(n, _)| *n).collect();
     worlds.sort_by_key(|w| *w != base);
     let rays = f64::from(SCREEN[0] * SCREEN[1]);
     // Per walk and storage, the work on each world.

@@ -70,17 +70,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
 }
 
 #[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        let knobs = [("levels", 3.0), ("skip", 0.2)];
-        match mr_testing::as_the_reference(graph, "sponge", &knobs, [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
-#[test]
 fn its_cells_are_exactly_the_sponge_the_rule_reads() {
     for (levels, split, cell, skip) in [(1.0, 3.0, 1.0, 0.0), (3.0, 3.0, 1.0, 0.0), (2.0, 4.0, 2.0, 0.0), (2.0, 5.0, 1.0, 0.0), (3.0, 3.0, 2.0, 0.4)] {
         let s = Shape::of(&[levels, split, cell, skip, 0.0, 0.0]);

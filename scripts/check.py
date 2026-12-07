@@ -362,7 +362,7 @@ def component(name, record):
     stage("(a) unit tests", tests(f"(a) {name}: its unit tests", s, t))
     if not ran:
         print(f" {name}: no unit test of its own: write one first (its scalar code against its type's"
-              " reference on made inputs with ties, `mr_testing::same_bits`): seconds, where (d) takes minutes")
+              " reference on made inputs with ties, `crate::same_bits`): seconds, where (d) takes minutes")
     env = {"MR_CHECK_COMPONENT": name}
     s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact", "--nocapture",
                   "its_directory_keeps_the_naming_rule", "the_library_takes_it"], logs / "test-component-rules.log", env)

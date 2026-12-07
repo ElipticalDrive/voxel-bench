@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn it_is_the_reference_over_made_cells_and_boxes() {
-        use mr_testing::same_bits::{same_bits, Made};
+        use crate::same_bits::{same_bits, Made};
         for seed in 0..8 {
             let mut m = Made::new(seed);
             let cells = m.cells([-4; 3], [5; 3], 1, 3, 7);

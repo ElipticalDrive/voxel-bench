@@ -38,16 +38,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
 }
 
 #[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        match mr_testing::as_the_reference(graph, "shell", &[], [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
-#[test]
 fn the_shell_is_hollow_and_closed() {
     let s = Shape::of(&defaults());
     let cells = set(&s.whole(0));

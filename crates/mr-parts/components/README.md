@@ -20,7 +20,7 @@ answers, the check against its reference, its scores printed and guarded): secon
    where it is lossy by design, `Loss::Rounding` where it rounds otherwise than its reference, the APIs it has code for), its scalar code, its WGSL where PATTERN has some.
 3. Its unit test first: its scalar function against its type's reference, bit for bit, over a
    few thousand made inputs with ties, in seconds; the helper is
-   `use mr_testing::same_bits::{Made, same_bits};` in the test module.
+   `use crate::same_bits::{Made, same_bits};` in the test module.
 4. `scripts/check.py component NAME`: everything it meets, cheapest first, stopping at the
    first failure: (0) clippy, (a) its unit tests, (b) naming and metadata rules, (c) its WGSL,
    (d) `one NAME` (a probe through the first technique whose output it probes), (f) the

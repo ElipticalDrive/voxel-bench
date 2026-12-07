@@ -3,7 +3,7 @@
 //! seconds where the check against the reference through the library takes minutes.
 //!
 //! ```text
-//! use mr_testing::same_bits::{Made, same_bits};
+//! use crate::same_bits::{Made, same_bits};
 //! // A function and its reference, here the same; a component's test compares its own scalar
 //! // function with its node type's (e.g. `ray_query::nearest_cell_in`).
 //! let half = |x: &f32| (x * 0.5).to_bits();

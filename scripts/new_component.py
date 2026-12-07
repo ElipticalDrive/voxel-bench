@@ -78,7 +78,7 @@ def marked(text):
         elif re.match(r"\.\.Component::new\(", t) and i + 1 < len(lines):
             what = "doc", "the component's doc (next line): say what it does (lossy by design or rounding otherwise than its reference: `loss`)"
         elif t.startswith("fn it_") or (in_test and re.match(r"fn \w+\(\)", t)):
-            what = "test", "a unit test of the pattern: keep its form, compare with the reference (mr_testing::same_bits)"
+            what = "test", "a unit test of the pattern: keep its form, compare with the reference (crate::same_bits)"
         if what:
             out.append(f"{ind}{MARK} {what[0]}: {what[1]}\n")
             marks.append(what[0])
@@ -128,7 +128,7 @@ parts; `reads` on inputs): a technique giving fewer parts than the others cannot
 their place where a reader reads them (a hit without orientation where shading reads it):
 {parts}
 
-The unit test's helper: `use mr_testing::same_bits::{{Made, same_bits}};` (in the test module).
+The unit test's helper: `use crate::same_bits::{{Made, same_bits}};` (in the test module).
 
 To write, then drop each mark; the code places by
    grep -n 'NEW({name}) code' {dst.relative_to(ROOT)}/
@@ -138,7 +138,7 @@ To write, then drop each mark; the code places by
  2. the facts: cases (stepping, contact, crossing: Rules), regions, knobs, apis it has code for;
  3. its scalar code, and its WGSL where {pattern} has WGSL;
  4. its unit test first: its scalar function against its type's reference, bit for bit, over
-    a few thousand made inputs with ties (`mr_testing::same_bits`), in seconds.
+    a few thousand made inputs with ties (`crate::same_bits`), in seconds.
 Checks it will meet, cheapest first, each said with its seconds:
    scripts/check.py component {name}
  (0) clippy, failing on a lint in its directory; (a) its unit tests; (b) the naming rule for its directory, the library's refusals, its state

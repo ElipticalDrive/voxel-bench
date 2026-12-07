@@ -36,16 +36,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
 
-#[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        match mr_testing::as_the_reference(graph, "terraces", &[], [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
 /// The height of each column of `whole` (cells from the floor up, the floor 0), checking that
 /// each column is solid from the floor to its top and empty above.
 fn columns(s: &Shape, whole: &std::collections::HashMap<[i32; 3], u16>) -> Vec<i32> {

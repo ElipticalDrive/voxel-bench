@@ -1,7 +1,6 @@
 //! What the crates' tests share: the shipped graphs read, a program's frames at a size.
 
 pub mod exact;
-pub mod same_bits;
 
 use mr_core::compile::Output;
 use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, Stored};

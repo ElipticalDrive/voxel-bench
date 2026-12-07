@@ -2,7 +2,7 @@
 //! reference [`Given`] does, its bounds hold every cell, it holds the ends of its region, it
 //! finds many cells, holds the far ends of a span, says empty only where it is.
 use super::{Given, VoxelVolume};
-use mr_testing::same_bits::{Made, same_bits};
+use crate::same_bits::{Made, same_bits};
 
 /// Random cells in a box, 64 random cells asked of the storage `made` from them and of the
 /// reference: the same materials, over inputs holding both empty and filled answers.

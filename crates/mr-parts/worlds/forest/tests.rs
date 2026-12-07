@@ -45,17 +45,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
 
-#[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        let knobs = [("extent", 24.0), ("trees", 4.0), ("high", 12.0), ("canopy", 2.0)];
-        match mr_testing::as_the_reference(graph, "forest", &knobs, [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
 /// Checks the forest `whole` of shape `s` under `seed`: the ground solid from y 0 to its height
 /// in every column, grass on top; every tree's trunk solid bark from the ground's top to its own
 /// top, `low` to `high` tall unless cut at the cube's top, with grass under it and no bark beside

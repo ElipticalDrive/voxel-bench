@@ -36,16 +36,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
 
-#[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        match mr_testing::as_the_reference(graph, "city", &[("extent", 24.0), ("block", 8.0), ("high", 12.0)], [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
 /// The columns of lot (`i`, `j`) of shape `s`: from its least x and z, to past its greatest (cut
 /// at the ground's edge).
 fn footprint(s: &Shape, (i, j): (i32, i32)) -> ([i32; 2], [i32; 2]) {

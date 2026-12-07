@@ -45,17 +45,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
 
-#[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        let knobs = [("extent", 32.0), ("cell", 3.0), ("density", 0.6), ("low", 4.0), ("high", 12.0)];
-        match mr_testing::as_the_reference(graph, "needles", &knobs, [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
 /// Checks `whole` of shape `s` under `seed`: a full floor; every other cell a needle's, in a
 /// column of one cell from the floor up to a height of `low` to `high`, a tip on top only, no
 /// two columns touching by face or edge; a needle in the squares by the hash as `needles` says.

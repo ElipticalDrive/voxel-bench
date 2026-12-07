@@ -205,7 +205,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mr_testing::same_bits::Made;
+    use crate::same_bits::Made;
 
     fn made(cells: &[([i32; 3], u16)]) -> Cells {
         let mut t = Cells::default();

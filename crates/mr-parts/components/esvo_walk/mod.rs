@@ -247,7 +247,7 @@ mod tests {
     use super::*;
     use crate::edges::ray_query::{Contact, Full, Orientation, axis_hit, nearest_cell_in};
     use mr_core::On;
-    use mr_testing::same_bits::same_bits;
+    use crate::same_bits::same_bits;
 
     const CELLS: [[i32; 3]; 2] = [[0, 0, 1], [1, 1, 0]];
 

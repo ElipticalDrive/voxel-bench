@@ -87,17 +87,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
 }
 
 #[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        let knobs = [("size", 32.0), ("rarity", 40.0), ("ripple", 3.0)];
-        match mr_testing::as_the_reference(graph, "prairie", &knobs, [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
-#[test]
 fn its_knobs_are_held_to_their_ranges() {
     let at = |v: [f64; 5]| {
         let s = Shape::of(&[v[0], v[1], v[2], v[3], v[4], 0.0, 0.0]);

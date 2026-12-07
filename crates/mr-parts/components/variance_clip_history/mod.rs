@@ -141,7 +141,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::clipped;
-    use mr_testing::same_bits::{Made, same_bits};
+    use crate::same_bits::{Made, same_bits};
 
     /// The pattern's blend: one difference, one product, one sum of f32.
     fn plain(c: f32, l: f32, w: f32) -> f32 {

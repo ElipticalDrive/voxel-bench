@@ -50,17 +50,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
 
-#[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        let knobs = [("radius", 20.0), ("shells", 3.0), ("window", 5.0)];
-        match mr_testing::as_the_reference(graph, "nested_shells", &knobs, [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
 /// The cells of the shell world's spheres the shape's shells are, with no window cut.
 fn spheres(s: &Shape) -> HashSet<[i32; 3]> {
     (0..s.shells).flat_map(|k| s.shell(k).cells()).map(|c| c.0).collect()

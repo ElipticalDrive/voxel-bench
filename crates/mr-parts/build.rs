@@ -20,6 +20,7 @@ fn main() {
     let mut viewpoints = String::new();
     let mut dimensions = String::new();
     let mut worlds = String::new();
+    let mut linked = String::new();
     for (dir, kind) in [
         ("edges", "EdgeType"),
         ("components", "Component"),
@@ -28,6 +29,7 @@ fn main() {
         ("worlds", ""),
     ] {
         writeln!(code, "pub mod {dir} {{").unwrap();
+        writeln!(linked, "mod {dir} {{").unwrap();
         for root in &roots {
             let base = root.join(dir);
             println!("cargo::rerun-if-changed={}", base.display());
@@ -55,6 +57,11 @@ fn main() {
                     );
                 }
                 let path = base.join(&name).join("mod.rs");
+                let tests = base.join(&name).join("linked.rs");
+                if tests.is_file() {
+                    writeln!(linked, "    #[path = {:?}]\n    mod {name};", tests.display().to_string())
+                        .unwrap();
+                }
                 println!("cargo::rerun-if-changed={}", base.join(&name).display());
                 writeln!(
                     code,
@@ -91,6 +98,7 @@ fn main() {
             }
         }
         writeln!(code, "}}").unwrap();
+        writeln!(linked, "}}").unwrap();
     }
     writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
@@ -102,6 +110,8 @@ fn main() {
     writeln!(code, "/// Every way an edge type offers to give its values as a width and height.\npub fn dimensions() -> Vec<Dimensions> {{\n    let mut all = vec![];\n{dimensions}    all\n}}").unwrap();
     writeln!(code, "/// Every world the program may feed input nodes with, by name.\n#[allow(clippy::vec_init_then_push)]\npub fn worlds() -> Vec<(&'static str, World)> {{\n    let mut all = vec![];\n{worlds}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to steer its values as a viewpoint.\npub fn viewpoints() -> Vec<Viewpoint> {{\n    let mut all = vec![];\n{viewpoints}    all\n}}").unwrap();
+    // The parts' tests linked against the library as other crates link it (`tests/linked.rs`).
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("linked.rs"), linked).unwrap();
     fs::write(
         Path::new(&env::var("OUT_DIR").unwrap()).join("parts.rs"),
         code,

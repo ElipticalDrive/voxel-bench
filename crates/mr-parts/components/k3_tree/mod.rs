@@ -247,18 +247,18 @@ mod tests {
     #[test]
     fn it_is_the_reference_over_made_cells_and_boxes() {
         for seed in 0..8 {
-            let mut m = mr_testing::same_bits::Made::new(seed);
+            let mut m = crate::same_bits::Made::new(seed);
             let cells = m.cells([-4; 3], [5; 3], 1, 3, 7);
             let t = tree_of(&cells);
             let given = voxel_volume::Given { bounds: ([-4; 3], [5; 3]), cells };
-            mr_testing::same_bits::same_bits(
+            crate::same_bits::same_bits(
                 64,
                 seed,
                 |m, _| [0, 1, 2].map(|_| m.below(11) as i32 - 5),
                 |c| t.material(*c),
                 |c| given.material(*c),
             );
-            mr_testing::same_bits::same_bits(
+            crate::same_bits::same_bits(
                 64,
                 seed,
                 |m, _| {

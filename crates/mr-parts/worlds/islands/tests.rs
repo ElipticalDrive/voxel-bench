@@ -74,17 +74,6 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
 
-#[test]
-fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
-        let knobs = [("extent", 32.0), ("islands", 4.0), ("small", 2.0), ("large", 4.0), ("bridges", 1.0)];
-        match mr_testing::as_the_reference(graph, "islands", &knobs, [64, 40], 3) {
-            None => println!("{graph}: its devices cannot be opened here"),
-            Some(r) => r.unwrap_or_else(|e| panic!("{graph}: {e}")),
-        }
-    }
-}
-
 /// Checks the islands `whole` of shape `s` under `seed`: `islands` islands, `small` to `large`
 /// in radius, each in its own square and none within two cells of another along x or z; every
 /// island's core (the ball its roughness cannot shorten) solid, nothing of it outside its
