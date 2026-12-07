@@ -10,7 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -38,16 +38,29 @@ pub struct Octree {
     levels: u32,
     /// Slots (a power of two) minus one.
     mask: u32,
-    /// Five words per slot: level + 1 (0 free), offset x, y, z, entry.
+    /// Five words per slot: level + 1 (0 free, [`GONE`] a key removed), offset x, y, z, entry.
     table: Vec<u32>,
+    /// Slots not free (keys and removed keys).
+    used: usize,
+    /// The cells at each coordinate, per axis.
+    extent: Extent,
+    /// The table is to be made afresh when the batch is settled.
+    stale: bool,
+    /// Words of the table and the bounds written by changes since made (made afresh: none).
+    touched: u64,
+    /// Times made afresh.
+    made: u64,
 }
+
+/// The tag of a slot whose key was removed: a probe goes past it, no key matches it.
+const GONE: u32 = u32::MAX;
 
 impl Octree {
     /// The table made afresh from the cells.
     fn rebuild(&mut self) {
-        let lo = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-        let hi = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-        let (Some(lo), Some(hi)) = (lo, hi) else {
+        (self.made, self.stale, self.used) = (self.made + 1, false, 0);
+        self.extent = Extent::of(self.cells.keys().copied());
+        let Some((lo, hi)) = self.extent.ends() else {
             (self.min, self.size, self.levels, self.mask, self.table) = ([0; 3], [0; 3], 0, 0, vec![]);
             return;
         };
@@ -76,6 +89,92 @@ impl Octree {
             }
             self.table[5 * slot..5 * slot + 5]
                 .copy_from_slice(&[l + 1, p[0] as u32, p[1] as u32, p[2] as u32, e]);
+        }
+        self.used = entries.len();
+    }
+
+    /// The slot of the key (level, offset): `Ok` where it is, else `Err` of the slot it goes
+    /// in (the first removed or free one on its probe).
+    fn slot(&self, l: u32, p: [i32; 3]) -> Result<usize, usize> {
+        let q = p.map(|v| v as u32);
+        let (mut slot, mut gone) = ((hash(l, q) & self.mask) as usize, None);
+        loop {
+            let s = &self.table[5 * slot..5 * slot + 5];
+            if s[0] == 0 {
+                return Err(gone.unwrap_or(slot));
+            }
+            if s[0] == l + 1 && s[1..4] == q {
+                return Ok(slot);
+            }
+            if s[0] == GONE && gone.is_none() {
+                gone = Some(slot);
+            }
+            slot = (slot + 1) & self.mask as usize;
+        }
+    }
+
+    /// The key (level, offset) given `entry`, where it is or in a new slot (1 or 5 words);
+    /// `false`: no room left (the table is to be made afresh).
+    fn set(&mut self, l: u32, p: [i32; 3], entry: u32) -> bool {
+        match self.slot(l, p) {
+            Ok(at) => {
+                self.table[5 * at + 4] = entry;
+                self.touched += 1;
+            }
+            Err(at) => {
+                // At most three quarters of the slots taken, removed keys counted.
+                if 4 * (self.used + 1) > 3 * (self.mask as usize + 1) {
+                    self.stale = true;
+                    return false;
+                }
+                if self.table[5 * at] == 0 {
+                    self.used += 1;
+                }
+                let q = p.map(|v| v as u32);
+                self.table[5 * at..5 * at + 5].copy_from_slice(&[l + 1, q[0], q[1], q[2], entry]);
+                self.touched += 5;
+            }
+        }
+        true
+    }
+
+    /// One change on the table's path from the cell to the root: a new key per level until
+    /// one exists with the child's bit set; a cleared cell's key removed, and each node left
+    /// with no child (1 word a level).
+    fn edit(&mut self, cell: [i32; 3], material: u16) {
+        let r = [0, 1, 2].map(|a| cell[a] - self.min[a]);
+        if material == 0 {
+            let Ok(at) = self.slot(0, r) else { return };
+            (self.table[5 * at], self.touched) = (GONE, self.touched + 1);
+            for l in 1..=self.levels {
+                let Ok(at) = self.slot(l, r.map(|v| v >> l)) else { return };
+                let e = self.table[5 * at + 4] & !(1 << digit(r, l));
+                let w = if e == 0 { 5 * at } else { 5 * at + 4 };
+                (self.table[w], self.touched) = (if e == 0 { GONE } else { e }, self.touched + 1);
+                if e != 0 {
+                    return;
+                }
+            }
+            return;
+        }
+        // Higher roots over the old one, where the cell lies past the tree.
+        while (0..3).any(|a| r[a] as i64 >= 1 << self.levels) {
+            (self.levels, self.touched) = (self.levels + 1, self.touched + 1);
+            let had = self.find(self.levels - 1, [0; 3]) != 0;
+            if had && !self.set(self.levels, [0; 3], 1) {
+                return;
+            }
+        }
+        if !self.set(0, r, material as u32) {
+            return;
+        }
+        for l in 1..=self.levels {
+            let p = r.map(|v| v >> l);
+            let e = self.find(l, p);
+            let bit = 1 << digit(r, l);
+            if e & bit != 0 || !self.set(l, p, e | bit) {
+                return;
+            }
         }
     }
 
@@ -210,11 +309,33 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 
 impl Layout for Octree {
     type By = world_changes::Value;
+    /// The table kept by the change (at most 5 words a level, 5 more per new root), made
+    /// afresh where it was empty or the cell lies below the tree's first cell.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let was = self.cells.contains_key(&cell);
         world_changes::put(&mut self.cells, cell, material);
+        if was != (material != 0) {
+            self.extent.count(cell, !was);
+        }
+        let below = (0..3).any(|a| cell[a] < self.min[a]);
+        if self.table.is_empty() || (below && material != 0) {
+            self.stale = true;
+        }
+        if !self.stale && !below {
+            self.edit(cell, material);
+        }
     }
+    /// The bounds follow the cells (6 words); made afresh where the first cell moved.
     fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+        match self.extent.ends() {
+            Some((lo, hi)) if !self.stale && lo == self.min => {
+                let size = [0, 1, 2].map(|a| hi[a] - lo[a] + 1);
+                if size != self.size {
+                    (self.size, self.touched) = (size, self.touched + 3);
+                }
+            }
+            _ => self.rebuild(),
+        }
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let s = self;
@@ -293,5 +414,55 @@ mod tests {
     #[test]
     fn it_finds_five_thousand_cells() {
         voxel_volume::agree::finds_five_thousand_cells(made);
+    }
+
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 37u64;
+        let (mut batches, mut remade) = (0, 0);
+        for round in 0..30 {
+            let mut r = |m: i32| (crate::seeded::next(&mut s) % m as u32) as i32;
+            let n = [2 + r(12), 2 + r(12), 2 + r(12)];
+            let mut kept = Octree::default();
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(40) {
+                    let c = [r(n[0]) - 1, r(n[1]) - 1, r(n[2]) - 1];
+                    batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(3) as u16 });
+                }
+                let changes: Vec<_> = batch
+                    .iter()
+                    .map(|(&cell, &material)| world_changes::Change { cell, material })
+                    .collect();
+                let boxes: Vec<_> = (0..20)
+                    .map(|_| {
+                        let lo = [r(n[0] + 2) - 2, r(n[1] + 2) - 2, r(n[2] + 2) - 2];
+                        (lo, [0, 1, 2].map(|a| lo[a] + 1 + r(4)))
+                    })
+                    .collect();
+                let (before, was) = (kept.touched, kept.made);
+                kept::updated(&mut kept, &Arc::new(changes.clone()));
+                let l = kept.levels as u64;
+                let bound = changes.len() as u64 * 5 * (l + 1) + 6 * l + 3;
+                if kept.made == was {
+                    assert!(kept.touched - before <= bound, "round {round}");
+                }
+                (batches, remade) = (batches + 1, remade + (kept.made - was));
+                let fresh = made(&kept.cells.iter().map(|(&c, &m)| (c, m)).collect::<Vec<_>>());
+                assert_eq!(kept.bounds(), fresh.bounds(), "round {round}");
+                for x in -2..n[0] {
+                    for y in -2..n[1] {
+                        for z in -2..n[2] {
+                            let c = [x, y, z];
+                            assert_eq!(kept.material(c), fresh.material(c), "round {round}");
+                        }
+                    }
+                }
+                for (lo, hi) in boxes {
+                    assert_eq!(kept.empty(lo, hi), fresh.empty(lo, hi), "round {round}");
+                }
+            }
+        }
+        assert!(remade * 4 < batches, "made afresh {remade} times in {batches} batches");
     }
 }

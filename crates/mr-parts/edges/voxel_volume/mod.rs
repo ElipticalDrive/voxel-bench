@@ -8,6 +8,7 @@ use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn}
 
 pub mod kept;
 pub mod octants;
+pub mod pointer_tree;
 pub mod stepping;
 #[cfg(test)]
 pub mod agree;

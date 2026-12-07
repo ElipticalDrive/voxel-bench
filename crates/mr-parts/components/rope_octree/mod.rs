@@ -12,33 +12,41 @@
 //! octants) and the cursor.
 //! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
 //! its spans stay below 2^30.
-use std::{collections::HashMap, sync::Arc};
+//!
+//! It is kept by the changes alone: the nodes as [`PointerTree`] keeps them, the ropes
+//! re-linked only at and beside the leaves a batch made, freed or moved (a rope left 0 where
+//! the cube beside now lies in the root answers as `EMPTY` would: by descending).
+use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
+        pointer_tree::{PointerTree, octant, within},
     },
     world_changes,
 };
 use mr_core::{Component, Cursor, CursorValue};
 
+/// The nodes, kept by the changes ([`PointerTree`]), and their ropes.
 #[derive(Clone, Default)]
 pub struct Octree {
-    /// Every non-empty cell (what the nodes are made from).
-    cells: HashMap<[i32; 3], u16>,
-    /// The bounds of the cells: lowest cell and cells a side (none: zero).
-    min: [i32; 3],
-    size: [i32; 3],
-    /// The root's lowest cell and its level (0: no cells, no nodes).
-    org: [i32; 3],
-    levels: u32,
-    /// Eight words per node, the root first: octant (x + 2 y + 4 z, from the bit of the cell's
-    /// offset below the node's level) to 0 (empty) or 1 + the child's node (level >= 2),
-    /// or to the material (level 1).
-    nodes: Vec<u32>,
+    tree: PointerTree,
     /// Six words per node (as above, in the order of the nodes).
     ropes: Vec<u32>,
+}
+
+impl std::ops::Deref for Octree {
+    type Target = PointerTree;
+    fn deref(&self) -> &PointerTree {
+        &self.tree
+    }
+}
+
+impl std::ops::DerefMut for Octree {
+    fn deref_mut(&mut self) -> &mut PointerTree {
+        &mut self.tree
+    }
 }
 
 /// A rope word: the cube beside the leaf holds nothing.
@@ -63,27 +71,33 @@ impl CursorValue for At {
     }
 }
 
-/// The octant of the offset `r` below the bit `bit`.
-fn octant(r: [i32; 3], bit: u32) -> usize {
-    (0..3).map(|a| (((r[a] >> bit) & 1) as usize) << a).sum()
-}
-
-/// Whether the offset `r` is in the cube of `side` cells from the offset `org`.
-fn within(r: [i32; 3], org: [i32; 3], side: i64) -> bool {
-    (0..3).all(|a| r[a] >= org[a] && ((r[a] - org[a]) as i64) < side)
-}
-
 impl Octree {
-    /// The nodes made afresh from the cells.
-    fn rebuild(&mut self) {
-        let Some(built) = voxel_volume::octants::build(self.cells.iter().map(|(&c, &m)| (c, m))) else {
-            (self.min, self.size, self.org, self.levels) = ([0; 3], [0; 3], [0; 3], 0);
-            (self.nodes, self.ropes) = (vec![], vec![]);
-            return;
-        };
-        (self.min, self.size, self.org) = (built.min, built.size, built.min);
-        (self.levels, self.nodes) = (built.levels, built.nodes);
-        self.make_ropes();
+    /// The ropes of the leaves at and beside the cubes from `leaves` (their lowest cells),
+    /// where nodes were made, freed or moved: at most 42 words a cube.
+    fn relink(&mut self, leaves: &[[i32; 3]]) {
+        self.ropes.resize(self.nodes.len() / 8 * 6, 0);
+        for w in leaves {
+            let r = [0, 1, 2].map(|a| w[a] - self.org[a]);
+            for f in 0..7 {
+                let mut c = r;
+                if f < 6 {
+                    c[f / 2] += if f % 2 == 1 { 2 } else { -2 };
+                }
+                let leaf = self.locate(c);
+                if leaf == 0 || leaf == EMPTY {
+                    continue;
+                }
+                let leaf = leaf as usize - 1;
+                for g in 0..6 {
+                    let mut nb = c;
+                    nb[g / 2] += if g % 2 == 1 { 2 } else { -2 };
+                    let to = self.locate(nb);
+                    if self.ropes[leaf * 6 + g] != to {
+                        (self.ropes[leaf * 6 + g], self.tree.touched) = (to, self.tree.touched + 1);
+                    }
+                }
+            }
+        }
     }
 
     /// The rope of a cube of two cells beside a leaf at offset `nb`: the leaf holding it, 0 if
@@ -109,6 +123,9 @@ impl Octree {
     /// The ropes of every leaf.
     fn make_ropes(&mut self) {
         self.ropes = vec![0; self.nodes.len() / 8 * 6];
+        if self.levels == 0 {
+            return;
+        }
         let mut stack = vec![([0i32; 3], 0usize, self.levels)];
         while let Some((org, node, level)) = stack.pop() {
             if level == 1 {
@@ -298,16 +315,18 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 impl Layout for Octree {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        self.change(cell, material);
     }
+    /// The ropes made afresh with the nodes, else re-linked beside the leaves made, freed or
+    /// moved.
     fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+        match self.settled() {
+            Some(leaves) => self.relink(&leaves),
+            None => self.make_ropes(),
+        }
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let t = self;
-        let mut header: Vec<u32> = [t.min, t.size, t.org].concat().into_iter().map(|v| v as u32).collect();
-        header.extend([t.levels, 0, 0]);
-        vec![header, t.nodes.clone(), t.ropes.clone()]
+        vec![self.header(), self.nodes.clone(), self.ropes.clone()]
     }
 }
 
@@ -338,7 +357,8 @@ mod tests {
     fn octree_of(cells: &[([i32; 3], u16)]) -> Octree {
         let mut t = Octree::default();
         t.cells.extend(cells.iter().copied());
-        t.rebuild();
+        t.tree.rebuild();
+        t.make_ropes();
         t
     }
 
@@ -401,5 +421,19 @@ mod tests {
     fn it_holds_the_ends_of_its_region() {
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
         ends(&component(), world_changes::of_cells, octree_of);
+    }
+
+    /// The nodes and ropes kept by the changes answer as made afresh ([`PointerTree`]'s
+    /// `kept_as_made_afresh`); a change writes at most nine words per level it goes through,
+    /// sixteen per level the root grows and 84 of ropes (two leaves' cubes re-linked).
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        crate::edges::voxel_volume::pointer_tree::kept_as_made_afresh(31, 84, |cells| {
+            let mut t = Octree::default();
+            t.cells.extend(cells.iter().map(|(&c, &m)| (c, m)));
+            t.tree.rebuild();
+            t.make_ropes();
+            t
+        });
     }
 }
