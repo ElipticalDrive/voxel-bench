@@ -5,6 +5,7 @@
 //! of them.
 pub mod history;
 pub mod map;
+pub mod matrix;
 pub mod mean;
 pub mod window;
 
@@ -103,11 +104,14 @@ macro_rules! clamped_wgsl {
 }
 pub(crate) use clamped_wgsl;
 
-/// The luma of colour `c`, 0.299 r + 0.587 g + 0.114 b, added in this order (fxaa, the edge
-/// outline). The scalar side of [`luma_wgsl!`].
+/// The family's luma weights of red, green and blue.
+pub const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
+
+/// The luma of colour `c`, 0.299 r + 0.587 g + 0.114 b ([`LUMA`]), added in this order (fxaa,
+/// the edge outline). The scalar side of [`luma_wgsl!`].
 #[inline]
 pub fn luma(c: crate::image::Rgb) -> f32 {
-    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+    LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2]
 }
 
 /// The WGSL of [`luma`] at a pixel of a colour field read at any index, its input port named
