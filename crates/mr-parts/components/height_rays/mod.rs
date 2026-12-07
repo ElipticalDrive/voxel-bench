@@ -35,7 +35,8 @@ pub fn list<H: Heightfield + ?Sized>(node: &mut Node, h: &H) {
 /// and its node's own `call` alike.
 #[inline]
 pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O> {
-    ray_query::nearest_cell(&node.cells, &cam.ray(px, extent), 1000.0).unwrap_or(Hit::MISS)
+    let ray = cam.ray(px, extent);
+    ray_query::nearest_cell(&node.cells, &ray, 1000.0).map_or(Hit::MISS, |h| h.placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>);
 
@@ -69,7 +70,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), heightfield::port("heightfield"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::State],

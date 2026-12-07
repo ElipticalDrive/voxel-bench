@@ -39,7 +39,7 @@ fn meet<O: Set, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], screen: 
             return None;
         }
     }
-    Some(Hit::new(t, face.cell, face.material).orientation(|| face.normal.map(f32::from)))
+    Some(Hit::new(t, face.cell, face.material).orientation(|| face.normal.map(f32::from)).placed(&ray))
 }
 
 /// The face's four corners.
@@ -58,7 +58,7 @@ fn corners(face: &Face) -> [[f32; 3]; 4] {
 }
 
 /// The same in WGSL, one call per face.
-const WGSL: &str = "
+const WGSL: &str = concat!("
 fn $self.hits(i: u32, count: u32, screen: vec2<u32>, face: Face) {
     let cell = vec3<i32>(face.cx, face.cy, face.cz);
     let normal = vec3<i32>(face.nx, face.ny, face.nz);
@@ -93,11 +93,12 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, face: Face) {
 $holds hits.orientation
             h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
 $end
+", ray_query::placed_wgsl!("h"), "
             $scatter.hits(y * screen.x + x, t, h);
         }
     }
 }
-";
+");
 
 /// Face `face` drawn into the `screen`: each pixel it is met through from its front, with the
 /// distance and the hit, for scalar code built together (the camera compiled in where the build
@@ -154,7 +155,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],

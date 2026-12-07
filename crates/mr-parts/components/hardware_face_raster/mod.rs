@@ -7,7 +7,7 @@ use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, K
 struct Node;
 
 /// The cover of a face (pixels the camera bounds it to) and its exact meet at one pixel.
-const WGSL: &str = "
+const WGSL: &str = concat!("
 fn $self.plane(face: Face) -> vec4<f32> {
     let normal = vec3<i32>(face.nx, face.ny, face.nz);
     var a = 0u;
@@ -52,9 +52,10 @@ fn $self.hits_at(i: u32, count: u32, screen: vec2<u32>, face: Face, px: vec2<u32
 $holds hits.orientation
     h.nx = f32(face.nx); h.ny = f32(face.ny); h.nz = f32(face.nz);
 $end
+", ray_query::placed_wgsl!("h"), "
     $scatter.hits(px.y * screen.x + px.x, t, h);
 }
-";
+");
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, _: &mut Io) {
@@ -65,7 +66,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],

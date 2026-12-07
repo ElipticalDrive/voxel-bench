@@ -4,6 +4,7 @@
 //! an iterated edge give them). The camera bounds nothing, so the whole frame is in sight. A ray
 //! meets the wall at t = 4 in the cell under its origin, through the side facing -z: its hit
 //! holds normal (0, 0, -1).
+//! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -54,12 +55,13 @@ fn t(x0: u32, y0: u32, x1: u32, y1: u32) -> Tile {
 
 /// One call on `tiles` through the camera of `step` along `dir`: `children` and `hits` expected.
 fn frame(step: f32, dir: [f32; 3], tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 9]) -> Frame {
+    let rays: Vec<Ray> = (0..9).map(|i| Parallel { step, dir }.ray([i % 3, i / 3], [3, 3])).collect();
     let cam: camera::Value = Arc::new(Parallel { step, dir });
     let volume: voxel_volume::Value = Arc::new(Given { bounds: ([0, 0, 4], [2, 2, 5]), cells: WALL.to_vec() });
     let query: ray_query::Value<Full> = Arc::new(Wall);
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
-    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits.to_vec() });
+    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: ray_query::placed_along(hits.to_vec(), &rays) });
     Frame {
         inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],
         expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))],

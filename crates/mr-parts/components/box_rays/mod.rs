@@ -51,7 +51,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2]
             best = Some((t, f));
         }
     }
-    best.map_or(Hit::MISS, |(t, f)| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from)))
+    best.map_or(Hit::MISS, |(t, f)| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &blocks::Value) -> Hit<O>);
@@ -69,7 +69,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), blocks::port("blocks"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

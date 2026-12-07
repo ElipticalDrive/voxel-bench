@@ -81,6 +81,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
         Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
             triangles::orientation32(meet::normal(tri), facing)
         })
+        .placed(&ray)
     })
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
@@ -113,7 +114,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![
             KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "size", default: 16.0, doc: "the tiles' side in pixels", ..Default::default() },

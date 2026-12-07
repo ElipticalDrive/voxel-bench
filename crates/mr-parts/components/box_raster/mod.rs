@@ -30,7 +30,7 @@ fn corners(b: &Block) -> [[f32; 3]; 8] {
 }
 
 /// The same in WGSL, one call per block.
-const WGSL: &str = "
+const WGSL: &str = concat!("
 fn $self.hits(i: u32, count: u32, screen: vec2<u32>, blk: Block) {
     let base = vec3<i32>(blk.cx, blk.cy, blk.cz);
     let ext = vec3<i32>(i32(blk.ex), i32(blk.ey), i32(blk.ez));
@@ -79,11 +79,12 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, blk: Block) {
 $holds hits.orientation
             h.nx = n.x; h.ny = n.y; h.nz = n.z;
 $end
+", ray_query::placed_wgsl!("h"), "
             $scatter.hits(y * screen.x + x, near, h);
         }
     }
 }
-";
+");
 
 /// Block `block` drawn into the `screen`: each pixel it is entered through, with the distance
 /// and the hit, for scalar code built together (the camera compiled in where the build gives
@@ -103,7 +104,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
         for x in x0..x1 {
             let ray = cam.ray([x, y], screen);
             if let Some((t, cell, normal)) = block.enter(ray.origin, ray.dir, node.tmax) {
-                let hit = Hit::new(t, cell, block.material).orientation(|| normal.map(f32::from));
+                let hit = Hit::new(t, cell, block.material).orientation(|| normal.map(f32::from)).placed(&ray);
                 hits.push((y * screen[0] + x, t, hit));
             }
         }
@@ -142,7 +143,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), blocks::port("blocks"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],

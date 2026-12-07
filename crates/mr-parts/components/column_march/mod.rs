@@ -164,7 +164,7 @@ impl Node {
             // more than two cells behind the line's entry here cannot be beaten any more.
             pending.retain(|&i| match best[i] {
                 Some((hit, at)) if at < s - 2.0 => {
-                    out[i] = hit;
+                    out[i] = hit.placed(&rays[i]);
                     false
                 }
                 _ => true,
@@ -188,7 +188,7 @@ impl Node {
         });
         for i in pending {
             if let Some((hit, _)) = best[i] {
-                out[i] = hit;
+                out[i] = hit.placed(&rays[i]);
             }
         }
     }
@@ -207,7 +207,7 @@ fn refusal(c: u32) -> String {
 /// its own walk; a pixel's hit is the same as in one walk of all. A column refused in exact mode
 /// marks its refusal in binding 0 (one more than the column; nothing can stop a GPU call), read
 /// at the unit's end ([`DynNode::refused`]).
-const WGSL: &str = "
+const WGSL: &str = concat!("
 @group(0) @binding($bind.0) var<storage, read_write> $self.refused: array<u32, 1>;
 const $self.CHUNK: u32 = max(1u, u32($knob.chunk));
 fn $self.meet(r: Ray, x: i32, z: i32, col: Column, tmax: f32) -> $type.hits {
@@ -252,6 +252,12 @@ $holds hits.orientation
     h.nx = n.x; h.ny = n.y; h.nz = n.z;
 $end
     return h;
+}
+// The hit `found` along `ray` written to pixel `i`, the place on the face given where asked.
+fn $self.put(i: u32, ray: Ray, found: $type.hits) {
+    var h = found;
+", ray_query::placed_wgsl!("h"), "
+    $scatter.hits(i, 0.0, h);
 }
 // The ray through pixel (c, y), projected into the plane through o0 along g if asked.
 fn $self.ray(c: u32, y: u32, screen: vec2<u32>, o0: vec3<f32>, g: vec2<f32>) -> Ray {
@@ -361,7 +367,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
                     // A hit more than two cells behind the line's entry here cannot be beaten.
                     for (var k = 0u; k < m; k++) {
                         if (live[k] && best[k].material != 0u && at[k] < s - 2.0) {
-                            $scatter.hits(ys[k] * screen.x + c, 0.0, best[k]);
+                            $self.put(ys[k] * screen.x + c, rays[k], best[k]);
                             live[k] = false;
                             left--;
                         }
@@ -391,12 +397,12 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
                 }
             }
             for (var k = 0u; k < m; k++) {
-                if (live[k]) { $scatter.hits(ys[k] * screen.x + c, 0.0, best[k]); }
+                if (live[k]) { $self.put(ys[k] * screen.x + c, rays[k], best[k]); }
             }
         }
     }
 }
-";
+");
 
 /// Screen column `px[0]` marched: each of its pixels' hits (`Hit::MISS` where none) scattered
 /// there, for scalar code built together (camera and heightfield compiled in where the build
@@ -475,7 +481,7 @@ impl Ports {
         let camera = d.input(camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]));
         let heightfield = d.input(heightfield::port("heightfield"));
         let view = d.input(camera_data::port("view"));
-        let hits = d.output(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION));
+        let hits = d.output(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE));
         d.function(FnDecl {
             reads: vec![camera.read(Access::Calls), heightfield.read(Access::Calls), view.read(Access::AtAny)],
             writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(camera_data::pixels)))],

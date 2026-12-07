@@ -9,7 +9,8 @@
 //! corners (a cell in front of the face, a hole in it, a cell in the sky) is not seen. Nothing
 //! hit: `Hit::MISS`. Work that creates work: its children reach its own tiles by an iterated
 //! edge. What the camera sees of the volume's bounds is its state, made once a frame (`sight`).
-//! Its hits hold the face's normal as their orientation where asked.
+//! Its hits hold the face's normal as their orientation where asked, and the place on the face
+//! from it (`ray_query::place`) where asked.
 mod known;
 
 use std::sync::Arc;
@@ -77,14 +78,16 @@ fn ask<I: Set, Q: RayQuery<I> + ?Sized, V: VoxelVolume + ?Sized>(query: &Q, volu
     }
 }
 
-/// `hit` as a hit holding `O`, its orientation the face's normal.
-fn holding<I: Set, O: Set>(hit: Hit<I>, face: Option<Face>) -> Hit<O> {
+/// `hit` along `ray` as a hit holding `O`, its orientation the face's normal, the place on the
+/// face from it where held ([`Hit::placed`]).
+fn holding<I: Set, O: Set>(hit: Hit<I>, face: Option<Face>, ray: &Ray) -> Hit<O> {
     let n = face.map_or([0.0; 3], |f| f.normal.map(f32::from));
-    hit.to::<O>().orientation(|| n)
+    let h = hit.to::<O>().orientation(|| n);
+    if h.material == 0 { h } else { h.placed(ray) }
 }
 
 /// The same in WGSL, `sight` once, `discover` one call per tile; children land in any order.
-const WGSL: &str = "
+const WGSL: &str = concat!("
 @group(0) @binding($bind.0) var<storage, read_write> $self.seen: array<u32, 4>;
 fn $self.sight() {
     let view = $any.view(0u);
@@ -141,13 +144,17 @@ fn $self.meet(ray: Ray, cell: vec3<i32>, n: vec3<i32>) -> f32 {
     }
     return t;
 }
-fn $self.put(px: vec2<u32>, screen: vec2<u32>, t: f32, cell: vec3<i32>, material: u32, n: vec3<i32>) {
-    var h: $type.hits;
-    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = material;
+fn $self.put(px: vec2<u32>, screen: vec2<u32>, t: f32, cell: vec3<i32>, material: u32, normal: vec3<i32>) {
+    var out: $type.hits;
+    out.t = t; out.cx = cell.x; out.cy = cell.y; out.cz = cell.z; out.material = material;
 $holds hits.orientation
-    h.nx = f32(n.x); h.ny = f32(n.y); h.nz = f32(n.z);
+    out.nx = f32(normal.x); out.ny = f32(normal.y); out.nz = f32(normal.z);
 $end
-    $scatter.hits(px.y * screen.x + px.x, 0.0, h);
+$holds hits.place
+    let ray = $camera.ray(px, screen);
+$end
+", ray_query::placed_wgsl!(), "
+    $scatter.hits(px.y * screen.x + px.x, 0.0, out);
 }
 // A pixel cast: its hit, its face's normal and 1 in w (0 for none).
 fn $self.cast(px: vec2<u32>, screen: vec2<u32>, hit: ptr<function, $type.query>) -> vec4<i32> {
@@ -221,7 +228,7 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
         $self.quarter(Tile(m.x, m.y, c.x1, c.y1));
     }
 }
-";
+");
 
 /// What the camera sees of the volume's bounds on the output `view` gives the size of (nothing
 /// for an empty volume), set as its state from those alone; for scalar code built together
@@ -270,11 +277,12 @@ pub fn discover<I, O, C, V, Q>(
     at.dedup();
     at.sort();
     at.dedup();
-    let cast: Vec<_> = at.iter().map(|&px| ask::<I, _, _>(query, volume, &cam.ray(px, screen), node.tmax)).collect();
+    let rays: Vec<_> = at.iter().map(|&px| cam.ray(px, screen)).collect();
+    let cast: Vec<_> = rays.iter().map(|ray| ask::<I, _, _>(query, volume, ray, node.tmax)).collect();
     let [w, h] = t.size();
     if w <= 2 && h <= 2 {
-        for (&[x, y], &(hit, face)) in at.iter().zip(&cast) {
-            hits.push((index(x, y), 0.0, holding(hit, face)));
+        for ((&[x, y], &(hit, face)), ray) in at.iter().zip(&cast).zip(&rays) {
+            hits.push((index(x, y), 0.0, holding(hit, face, ray)));
         }
         return;
     }
@@ -287,10 +295,10 @@ pub fn discover<I, O, C, V, Q>(
             for x in t.x0..t.x1 {
                 let ray = cam.ray([x, y], screen);
                 let hit = match faces::meet(&f, ray.origin, ray.dir).filter(|&d| d <= node.tmax) {
-                    Some(d) => holding::<I, O>(Hit::new(d, f.cell, f.material), Some(f)),
+                    Some(d) => holding::<I, O>(Hit::new(d, f.cell, f.material), Some(f), &ray),
                     None => {
                         let (hit, face) = ask::<I, _, _>(query, volume, &ray, node.tmax);
-                        holding(hit, face)
+                        holding(hit, face, &ray)
                     }
                 };
                 hits.push((index(x, y), 0.0, hit));
@@ -362,7 +370,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![
             KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "sky", default: 4.0, doc: "the largest side (pixels) of a tile whose corners all miss accepted as empty", ..Default::default() },

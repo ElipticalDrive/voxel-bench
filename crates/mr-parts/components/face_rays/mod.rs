@@ -51,7 +51,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     let mut best: Option<(f32, &Face)> = None;
     // The nearest so far, where a tie is free.
     let mut tied: Vec<Hit<O>> = vec![];
-    let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from));
+    let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray);
     for f in set.iter() {
         let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
         if node.0 > 2 {
@@ -88,7 +88,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![
             mr_core::KnobDecl { name: "tie", doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE, ..Default::default() },
             ray_query::rank_knob(),

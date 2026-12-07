@@ -3,19 +3,21 @@
 //! turned back towards the ray's side; its cell is the cell holding the point 1/1024 past the
 //! hit along the ray. Each pixel holds the nearest triangle its camera ray meets, up to t =
 //! 1000, a miss where none.
+//! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
 use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Rays},
     camera_data::View,
     field::{self, Field},
-    ray_query::{Full, Hit},
+    ray_query::{self, Full, Hit},
     triangles::{self, Triangle},
 };
 use mr_core::Ray;
 use mr_core::known::{Expect, Frame, Known, given};
 
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Triangle>, hits: Vec<Hit<Full>>) -> Known {
+    let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: triangles::Value = Arc::new(set);
     let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });

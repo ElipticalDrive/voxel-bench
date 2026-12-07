@@ -5,6 +5,7 @@
 //! centre's coordinate along that axis, `t` = that minus the origin's, and the ray is within the
 //! cube when its other two coordinates are within `size / 2` of the centre's. The normal is the
 //! face the largest direction component runs against.
+//! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -18,6 +19,7 @@ use mr_core::Ray;
 use mr_core::known::{Expect, Frame, Known, given};
 
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Point>, hits: Vec<Hit<Full>>) -> Known {
+    let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: points::Value = Arc::new(set);
     let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });

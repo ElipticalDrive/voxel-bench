@@ -3,8 +3,16 @@
 point_splat vs pixel_points (scalar on cpu; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
 point_splat vs pixel_points (scalar on cpu; hits gives no mark; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
 point_splat vs pixel_points (scalar on cpu; hits gives no mark; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_splat vs pixel_points (scalar on cpu; hits gives no mark; hits gives no orientation; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_splat vs pixel_points (scalar on cpu; hits gives no mark; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
 point_splat vs pixel_points (scalar on cpu; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
-point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
-point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no mark; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
-point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no mark; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
-point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (scalar on cpu; hits gives no orientation; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_splat vs pixel_points (scalar on cpu; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, point_list, random_changes, random_pose)	hits	4472/12276	place=7216 largest 72 by 0,428,810,1648,2603,1518,207,2	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no mark; fed by random_camera, point_list, random_changes, random_pose)	hits	4472/12276	place=7216 largest 72 by 0,428,810,1648,2603,1518,207,2	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no mark; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	4379/12276	place=7387 largest 84 by 0,390,628,1429,2651,1812,463,14	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no mark; hits gives no orientation; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no mark; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	4379/12276	place=7387 largest 84 by 0,390,628,1429,2651,1812,463,14	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no orientation; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	7463/12276	t=4813 largest 5 by 0,3479,1261,73

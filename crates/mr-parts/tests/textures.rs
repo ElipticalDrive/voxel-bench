@@ -6,8 +6,9 @@
 //!
 //! Then the feature `textures` itself, on the world of textured blocks: shaded on CPU and GPU
 //! against the reference, known texels at chosen pixels; left out (or no pictures fed), nothing
-//! holds the place or builds the pictures; a graph whose hits come from a caster giving no place
-//! asks textures in vain.
+//! holds the place or builds the pictures. Hits made by corner discovery (no ray of its own per
+//! pixel cast) show the same texels. A graph whose hits come from a producer giving no place
+//! asks textures in vain, and every shipped output of hits gives the place.
 use mr_testing::unopened;
 
 use mr_core::{Builds, Graph, Options, Program};
@@ -166,6 +167,18 @@ fn shaded(reference: bool, knob: &str) -> String {
     )
 }
 
+/// Shaded hits of corner discovery over the dda: the tiles of the screen, split where their
+/// corners disagree; `knob` on the output.
+fn cornered(knob: &str) -> String {
+    format!(
+        "node walk = dda ON\nnode seed = screen_tiles\nnode prim = corner_discover ON\nnode shade = face_shade ON\n\
+         edge store.volume -> walk.volume\nedge store.volume -> prim.volume\nedge cam.camera -> prim.camera\n\
+         edge walk.query -> prim.query\nedge view -> seed.view\nedge seed.tiles -> prim.tiles\n\
+         edge prim.children -> prim.tiles iterated\nedge view -> prim.view\n\
+         edge prim.hits -> shade.hits\noutput image = shade.colour{knob}\n"
+    )
+}
+
 /// An image's pixels (r, g, b), the edges' parts and the sources built.
 type Shown = (Vec<[f32; 3]>, Vec<String>, Vec<String>);
 
@@ -194,9 +207,15 @@ type Way = (&'static str, Vec<[f32; 3]>, Vec<String>, Vec<String>);
 /// Every way of building the shading (reference, CPU, GPU) of the scene seen from `eye` at
 /// `at`.
 fn ways(eye: [f32; 3], at: [f32; 3], knob: &str, pictures: bool) -> Vec<Way> {
+    ways_by(eye, at, pictures, |reference| shaded(reference, knob))
+}
+
+/// [`ways`], the CPU's and GPU's graph (`body(false)`) and the reference's (`body(true)`) as
+/// `body` gives them.
+fn ways_by(eye: [f32; 3], at: [f32; 3], pictures: bool, body: impl Fn(bool) -> String) -> Vec<Way> {
     let mut out = vec![];
     for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
-        match image(&world_scene(eye, at, &shaded(reference, knob), gpu, pictures)) {
+        match image(&world_scene(eye, at, &body(reference), gpu, pictures)) {
             Some((i, e, b)) => out.push((name, i, e, b)),
             None => eprintln!("{name}: no device, skipped"),
         }
@@ -276,14 +295,60 @@ fn without_textures_nothing_holds_the_place_or_reads_pictures() {
     }
 }
 
-/// A graph whose shaded hits come from corner rays, rasterised (no place given), with pictures
-/// fed: textures are refused, the place being read of hits that do not give it; left out, it
-/// compiles.
+/// Through corner discovery, its hits made without a ray of its own cast per pixel: each block's
+/// -z side straight on shows the texel at the place hit as primary rays do, and seen aslant
+/// every way agrees with the reference but for pixels on a texel's edge or between agreeing
+/// corners (lossy by design).
+#[test]
+fn corner_discovery_shows_the_texel_at_the_place_hit() {
+    let body = |reference: bool| if reference { shaded(true, "") } else { cornered("") };
+    for (x, want) in [(0.25, [0.6, 0.6, 0.6]), (2.25, [0.0, 0.6, 0.0]), (4.25, [0.3 * 0.6, 0.4 * 0.6, 0.75 * 0.6])] {
+        for (name, img, edges, _) in &ways_by([x, 0.75, -5.0], [x, 0.75, 0.5], true, body) {
+            let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
+            assert!(close(got, want), "{name} at x {x}: {got:?}, expected {want:?}");
+            assert!(edges.iter().any(|e| e.contains("place")), "{name}: no edge holds the place: {edges:?}");
+        }
+    }
+    let on = ways_by([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5], true, body);
+    for (name, img, _, _) in &on[1..] {
+        let differ = img.iter().zip(&on[0].1).filter(|(a, b)| !close(**a, **b)).count();
+        assert!(differ * 100 <= img.len(), "{name}: {differ} pixels differ from the reference");
+    }
+}
+
+/// The graph of corner rays rasterised, with pictures fed to its shading, and the library with
+/// `planted`: the shipped component making the shaded hits, but its hits giving no place; with
+/// `planted` in its place where `plant`.
+fn planted(plant: bool) -> (String, mr_core::Library) {
+    let shipped = include_str!("../../../graphs/discover-incremental.graph");
+    let g = Graph::parse(shipped).unwrap_or_else(|e| panic!("{e}"));
+    let edge = g.edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").expect("shaded hits");
+    let maker = g.nodes.iter().find(|n| n.id == edge.from.node).expect("its maker").component.clone();
+    let text = format!("{shipped}input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n");
+    let text = if plant { text.replace(&format!("= {maker}\n"), "= planted\n") } else { text };
+    let mut lib = mr_parts::library();
+    lib.components_mut().push((
+        "planted",
+        mr_core::component_maker(move || {
+            let mut c = mr_parts::library().component(&maker).expect("shipped");
+            for p in &mut c.outputs {
+                p.gives.retain(|&g| g != "place");
+            }
+            c
+        }),
+    ));
+    (text, lib)
+}
+
+/// A graph whose shaded hits come from corner rays, rasterised by a planted raster giving no
+/// place, with pictures fed: textures are refused, the place being read of hits that do not
+/// give it; left out, it compiles; with the shipped raster, it compiles.
 #[test]
 fn textures_asked_of_hits_without_a_place_are_refused() {
-    let text = format!("{}input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n", include_str!("../../../graphs/discover-incremental.graph"));
+    let (text, lib) = planted(true);
+    assert!(text.contains("= planted\n"), "nothing planted:\n{text}");
     let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}"));
-    match Program::compile(&g, &mr_parts::library()) {
+    match Program::compile(&g, &lib) {
         Ok(_) => panic!("compiled"),
         Err(e) => {
             let said = e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
@@ -291,5 +356,74 @@ fn textures_asked_of_hits_without_a_place_are_refused() {
         }
     }
     let off = text.replace("output image = shade.colour", "output image = shade.colour textures=0");
-    Program::compile(&Graph::parse(&off).unwrap(), &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
+    Program::compile(&Graph::parse(&off).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let (shipped, lib) = planted(false);
+    Program::compile(&Graph::parse(&shipped).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+/// Components whose outputs of hits give no place, by what their metadata says they are
+/// (`is`), each with why.
+const PLACELESS: &[(&str, &str)] =
+    &[("probe", "a probe of queries for the checks: its hits are a query's own answers, and a query never gives the place")];
+
+/// Every shipped output of the type of hits some component reads the place of (what a shading
+/// technique can take) gives it, carries an input of that type (passing on what it holds), or
+/// is of a kind named in [`PLACELESS`] with its reason.
+#[test]
+fn every_output_of_hits_gives_the_place() {
+    let lib = mr_parts::library();
+    let made: Vec<_> = lib.components().iter().map(|(n, _)| (*n, lib.component(n).expect("made"))).collect();
+    let read: Vec<_> = made.iter().flat_map(|(_, c)| &c.inputs).filter(|p| p.reads.iter().any(|r| r.0 == "place")).map(|p| p.ty).collect();
+    assert!(!read.is_empty(), "no component reads the place");
+    let mut missing = vec![];
+    for (name, c) in &made {
+        let states = |p: &mr_core::Port| read.contains(&p.ty);
+        for out in c.outputs.iter().filter(|p| states(p)) {
+            let passes = out.carries.iter().any(|i| c.inputs.iter().any(|p| p.name == *i && states(p)));
+            let named = PLACELESS.iter().any(|&(is, _)| c.meta.contains(&("is", is)));
+            if !out.gives.contains(&"place") && !passes && !named {
+                missing.push(format!("{name}.{}", out.name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "outputs of hits giving no place: {missing:?}");
+    assert!(PLACELESS.iter().all(|&(_, why)| !why.is_empty()));
+}
+
+/// Every shipped graph with pictures fed to each node reading the place builds on every device
+/// it names, its shaders waited for: whatever makes its hits gives the place, in each language.
+#[test]
+fn every_shipped_graph_builds_with_textures() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let mut fed = 0;
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs")).expect("graphs") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "graph") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read");
+        let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+        let mut more = String::new();
+        for n in &g.nodes {
+            let Some(c) = lib.component(&n.component) else { continue };
+            let pictures = c.inputs.iter().find(|p| p.ty == mr_core::input::stored_type(&lib, "Arc<Pictures>").expect("pictures").ty);
+            if let Some(p) = pictures.filter(|_| c.inputs.iter().any(|p| p.reads.iter().any(|r| r.0 == "place"))) {
+                more.push_str(&format!("edge pictures -> {}.{}\n", n.id, p.name));
+            }
+        }
+        if more.is_empty() {
+            continue;
+        }
+        fed += 1;
+        let text = format!("{text}\ninput pictures : Arc<Pictures>\n{more}");
+        let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        match Program::compile_with(&g, &lib, options) {
+            Ok(_) => {}
+            Err(e) if unopened(&e) => eprintln!("{}: no device, skipped", path.display()),
+            Err(e) => panic!("{}: {e:?}", path.display()),
+        }
+    }
+    assert!(fed > 0, "no graph shades with textures");
 }

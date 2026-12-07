@@ -4,6 +4,7 @@
 //! -z lies in the plane z = cell z, with +z in z = cell z + 1 (likewise for x, y), covering the
 //! cell's square there; a ray of unit direction along an axis meets that plane at
 //! `t = |plane - origin|`.
+//! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -17,6 +18,7 @@ use crate::edges::camera_data::View;
 use mr_core::Ray;
 
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit<Full>>) -> Known {
+    let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: faces::Value = Arc::new(set);
     let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });

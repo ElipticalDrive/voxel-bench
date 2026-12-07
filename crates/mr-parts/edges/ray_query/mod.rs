@@ -94,7 +94,7 @@ pub use crate::side::side;
 /// The place on the face of a hit at `t` along `ray` in `cell`, on the side of orientation `n`
 /// ([`side`]): the hit point within the cell (clamped to it), as seen from outside the side, y
 /// up: on +x u = 1 - z, on -x u = z, on +z u = x, on -z u = 1 - x, v = 1 - y on the four; on +y
-/// u = x, v = z; on -y u = x, v = 1 - z. The same in WGSL: `ray_query_place` ([`WGSL`]).
+/// u = x, v = z; on -y u = x, v = 1 - z. The same in WGSL: `ray_query_place` ([`PLACE_WGSL`]).
 #[inline]
 pub fn place(ray: &Ray, t: f32, cell: [i32; 3], n: [f32; 3]) -> [f32; 2] {
     let p = [0, 1, 2].map(|a| (ray.origin[a] + ray.dir[a] * t - cell[a] as f32).clamp(0.0, 1.0));
@@ -223,6 +223,13 @@ impl<S: Set> Hit<S> {
     }
 }
 
+/// `hits`, each made along the ray of its place in `rays`, given the place on the face where
+/// held ([`Hit::placed`]), misses as they are: the known answers of whoever makes hits along
+/// rays, the place derived from the hit as every producer derives it (by hand: `pixel_rays`).
+pub fn placed_along<S: Set>(hits: Vec<Hit<S>>, rays: &[Ray]) -> Vec<Hit<S>> {
+    hits.into_iter().zip(rays).map(|(h, r)| if h.material == 0 { h } else { h.placed(r) }).collect()
+}
+
 /// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving the place
 /// on the face where held ([`Hit::placed`]): every caster of rays the same way.
 #[inline]
@@ -233,19 +240,28 @@ pub fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray
 /// The same as [`cast_placed`] in WGSL, after the cast, for `concat!` into a caster's WGSL: the
 /// variable `out` (the element of the port `hits`, as `$as.hits.query` made it from the
 /// query's hit along the variable `ray`) given the place on the face where `hits` holds it.
+/// `placed_wgsl!("h")`: the same of the variable `h`, a hit made along `ray` by its producer.
 macro_rules! placed_wgsl {
     () => {
-        "$holds hits.place
-    var n = vec3<f32>(0.0);
+        $crate::edges::ray_query::placed_wgsl!("out")
+    };
+    ($hit:literal) => {
+        concat!(
+            "$holds hits.place
+    {
+        var n = vec3<f32>(0.0);
 $holds hits.orientation
-    n = vec3<f32>(out.nx, out.ny, out.nz);
+        n = vec3<f32>(", $hit, ".nx, ", $hit, ".ny, ", $hit, ".nz);
 $end
-    if (out.material != 0u) {
-        let p = ray_query_place(ray, out.t, vec3<i32>(out.cx, out.cy, out.cz), n);
-        out.u = p.x;
-        out.v = p.y;
+        if (", $hit, ".material != 0u) {
+            let p = ray_query_place(ray, ", $hit, ".t, vec3<i32>(", $hit, ".cx, ", $hit, ".cy, ", $hit, ".cz), n);
+            ", $hit, ".u = p.x;
+            ", $hit, ".v = p.y;
+        }
     }
-$end"
+$end
+"
+        )
     };
 }
 pub(crate) use placed_wgsl;
@@ -297,6 +313,23 @@ pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
 
 pub use crate::side::WGSL as SIDE_WGSL;
 
+/// The WGSL of [`place`], `ray_query_place(ray, t, cell, n)` (with [`SIDE_WGSL`]): declared by
+/// every ray query port and by a port of hits holding the place, so whoever makes hits can give
+/// it ([`placed_wgsl`]).
+pub const PLACE_WGSL: &str = "// The place on the face of a hit at t in cell, of orientation n (ray_query::place).
+fn ray_query_place(ray: Ray, t: f32, cell: vec3<i32>, n: vec3<f32>) -> vec2<f32> {
+    let p = clamp(ray.origin + ray.dir * t - vec3<f32>(cell), vec3<f32>(0.0), vec3<f32>(1.0));
+    switch ray_query_side(n) {
+        case 0u: { return vec2<f32>(1.0 - p.z, 1.0 - p.y); }
+        case 1u: { return vec2<f32>(p.z, 1.0 - p.y); }
+        case 2u: { return vec2<f32>(p.x, p.z); }
+        case 3u: { return vec2<f32>(p.x, 1.0 - p.z); }
+        case 4u: { return vec2<f32>(p.x, 1.0 - p.y); }
+        default: { return vec2<f32>(1.0 - p.x, 1.0 - p.y); }
+    }
+}
+";
+
 /// The WGSL every ray query port declares (with [`SIDE_WGSL`]): [`cell_behind`] as `ray_query_cell_behind(ray, t,
 /// behind)` and [`crate::box_tree::box_enter`] as `ray_query_box_enter(lo, hi, o, d, limit)`
 /// (-1: none), and the blocks' slab and meet ([`crate::box_tree::meet`]) as `ray_query_slab`,
@@ -308,19 +341,6 @@ fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
     let d = ray.dir;
     let s = behind / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     return vec3<i32>(floor(ray.origin + d * t + d * s));
-}
-
-// The place on the face of a hit at t in cell, of orientation n (ray_query::place).
-fn ray_query_place(ray: Ray, t: f32, cell: vec3<i32>, n: vec3<f32>) -> vec2<f32> {
-    let p = clamp(ray.origin + ray.dir * t - vec3<f32>(cell), vec3<f32>(0.0), vec3<f32>(1.0));
-    switch ray_query_side(n) {
-        case 0u: { return vec2<f32>(1.0 - p.z, 1.0 - p.y); }
-        case 1u: { return vec2<f32>(p.z, 1.0 - p.y); }
-        case 2u: { return vec2<f32>(p.x, p.z); }
-        case 3u: { return vec2<f32>(p.x, 1.0 - p.z); }
-        case 4u: { return vec2<f32>(p.x, 1.0 - p.y); }
-        default: { return vec2<f32>(1.0 - p.x, 1.0 - p.y); }
-    }
 }
 
 // Where the ray enters the box lo .. hi within [0, limit], or -1 (box_tree::box_enter).
@@ -601,6 +621,9 @@ impl<C: Container> PickParts for HitsPort<C> {
         if let Some(s) = &mut port.stored {
             (s.types, s.fields) = (w.types, w.fields);
         }
+        if PARTS.iter().position(|p| p.name == PLACE).is_some_and(|b| S::BITS & 1 << b != 0) {
+            port = port.code("wgsl", PLACE_WGSL).code("wgsl", SIDE_WGSL);
+        }
         port
     }
 }
@@ -861,6 +884,7 @@ impl PickParts for QueryPort {
             .code("scalar", concat!(module_path!(), "::{open}"))
             .code("wgsl", WGSL)
             .code("wgsl", SIDE_WGSL)
+            .code("wgsl", PLACE_WGSL)
             .element(hits)
             .empty(mr_core::Empty { native: misses::<S>, code: words(S::BITS).empty, offers: &[] })
     }

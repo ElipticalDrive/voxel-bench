@@ -3,6 +3,7 @@
 //! `bottom <= y <= top`, each the box `x..x+1, y..y+1, z..z+1`; an axis-aligned ray of unit
 //! direction meets a box face at `t = |plane - origin|` along that axis, and the hit's normal
 //! points back against the ray on that axis.
+//! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -16,6 +17,7 @@ use crate::edges::camera_data::View;
 use mr_core::Ray;
 
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hit<Full>>) -> Known {
+    let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let h: heightfield::Value = Arc::new(h);
     let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });

@@ -24,7 +24,7 @@ pub struct Node {
 }
 
 /// The same in WGSL, one call per triangle.
-const WGSL: &str = "
+const WGSL: &str = concat!("
 fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
     let a = vec3<f32>(tri.ax, tri.ay, tri.az);
     let b = vec3<f32>(tri.bx, tri.by, tri.bz);
@@ -51,11 +51,12 @@ $holds hits.orientation
             let m = n / select(-l, l, met.y > 0.0);
             h.nx = m.x; h.ny = m.y; h.nz = m.z;
 $end
+", ray_query::placed_wgsl!("h"), "
             $scatter.hits(y * screen.x + x, t, h);
         }
     }
 }
-";
+");
 
 /// Triangle `tri` drawn into the `screen`: each pixel whose ray meets it, with the distance and
 /// the hit, for scalar code built together (the camera compiled in where the build gives it as
@@ -79,7 +80,8 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
             if let Some((t, facing)) = met {
                 let hit = Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
                     triangles::orientation32(meet::normal(tri), facing)
-                });
+                })
+                .placed(&ray);
                 hits.push((y * screen[0] + x, t, hit));
             }
         }
@@ -112,7 +114,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::Calls }],

@@ -3,4 +3,8 @@
 point_bvh vs pixel_points (scalar on cpu; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
 point_bvh vs pixel_points (scalar on cpu; hits gives no mark; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
 point_bvh vs pixel_points (scalar on cpu; hits gives no mark; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_bvh vs pixel_points (scalar on cpu; hits gives no mark; hits gives no orientation; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_bvh vs pixel_points (scalar on cpu; hits gives no mark; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
 point_bvh vs pixel_points (scalar on cpu; hits gives no orientation; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_bvh vs pixel_points (scalar on cpu; hits gives no orientation; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276
+point_bvh vs pixel_points (scalar on cpu; hits gives no place; fed by random_camera, point_list, random_changes, random_pose)	hits	12276/12276

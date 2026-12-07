@@ -3,6 +3,7 @@
 //! from `cell` of `extent` fills the interval `cell .. cell + extent` along each axis; a ray of
 //! unit direction along an axis enters it through the plane at the near end, `t = |plane -
 //! origin|`, into the cell that plane's face belongs to.
+//! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -16,6 +17,7 @@ use mr_core::Ray;
 use mr_core::known::{Expect, Frame, Known, given};
 
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Block>, hits: Vec<Hit<Full>>) -> Known {
+    let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: blocks::Value = Arc::new(set);
     let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });

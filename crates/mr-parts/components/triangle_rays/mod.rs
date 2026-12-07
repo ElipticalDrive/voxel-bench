@@ -91,7 +91,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32;
         let hits: Vec<Hit<O>> = near
             .into_iter()
             .map(|(t, n, facing, material)| {
-                Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material).orientation(|| triangles::orientation(n, facing))
+                Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material).orientation(|| triangles::orientation(n, facing)).placed(&ray)
             })
             .collect();
         match node.overlap {
@@ -139,7 +139,7 @@ fn node(k: &mr_core::Knobs) -> Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",
