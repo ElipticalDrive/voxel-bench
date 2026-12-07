@@ -8,7 +8,7 @@ use crate::{
     choose::Choice,
     command::{Ask, Asked, Command, Of, Which},
     describe::Described,
-    doc::{EdgeId, Edit, Item, Timing, fusion_word},
+    doc::{EdgeId, Edit, FUSIONS, Item, Timing, row_label},
     editor::Editor,
     gesture,
 };
@@ -101,36 +101,34 @@ impl Menu {
     fn edge(&mut self, ui: &mut Ui, library: &Described, graph: &Graph, e: &EdgeSpec, given: &mut Given) {
         let id = EdgeId::of(e);
         ui.strong(id.to_string());
-        let mut one_of = |ui: &mut Ui, what: &str, all: &[(&str, bool, Edit)]| {
-            ui.horizontal(|ui| {
-                ui.weak(what);
-                for (name, now, edit) in all {
-                    if ui.selectable_label(*now, *name).clicked() && !now {
-                        given.edit(edit.clone());
-                    }
+        // Each entry is a row of the script's table: its word and line as the label, its value set.
+        let mut one_of = |ui: &mut Ui, what: &str, all: Vec<(String, bool, Edit)>| {
+            ui.weak(what);
+            for (name, now, edit) in all {
+                if ui.selectable_label(now, name).clicked() && !now {
+                    given.edit(edit);
                 }
-            });
+            }
         };
-        let timing = [("in frame", Timing::InFrame), (Timing::Late.word(), Timing::Late), (Timing::Async.word(), Timing::Async), (Timing::Iterated.word(), Timing::Iterated)];
-        let timing = timing.map(|(n, t)| {
+        let timing = Timing::ALL.iter().map(|&(t, word, line)| {
             // An edge has one mark: a timing takes the place of `fuse` or `apart`, and back.
             let set = Edit::SetTiming { edge: id.clone(), timing: t };
             let edit = match t != Timing::InFrame && e.fuse.is_some() {
                 true => Edit::Several(vec![Edit::SetFusion { edge: id.clone(), fuse: None }, set]),
                 false => set,
             };
-            (n, Timing::of(e) == t, edit)
+            (row_label(word, line), Timing::of(e) == t, edit)
         });
-        one_of(ui, "timing", &timing);
-        let fusion = [("as the rules decide", None), (fusion_word(true), Some(true)), (fusion_word(false), Some(false))].map(|(n, f)| {
+        one_of(ui, "timing", timing.collect());
+        let fusion = FUSIONS.iter().map(|&(f, word, line)| {
             let set = Edit::SetFusion { edge: id.clone(), fuse: f };
             let edit = match f.is_some() && Timing::of(e) != Timing::InFrame {
                 true => Edit::Several(vec![Edit::SetTiming { edge: id.clone(), timing: Timing::InFrame }, set]),
                 false => set,
             };
-            (n, e.fuse == f, edit)
+            (row_label(word, line), e.fuse == f, edit)
         });
-        one_of(ui, "fusion", &fusion);
+        one_of(ui, "fusion", fusion.collect());
         let salt = Id::new(("edge menu", id.to_string()));
         if !e.declared_knobs().is_empty() || !e.knobs.is_empty() {
             ui.separator();

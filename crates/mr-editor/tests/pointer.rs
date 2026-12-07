@@ -13,7 +13,7 @@ use mr_editor::{
     App,
     command::{Asked, Camera, Command, Of},
     choose::Choice,
-    doc::{Item, Timing},
+    doc::{FUSIONS, Item, Timing, row_label},
     docks::{self, Group, Place},
     script::{self, Script},
     session::State,
@@ -640,20 +640,30 @@ fn the_menus_of_edge_and_port_do_what_they_say() {
         h.settle();
         assert_eq!(h.text(), was);
     };
-    for (entry, timing) in [("late", Timing::Late), ("async", Timing::Async), ("iterated", Timing::Iterated)] {
-        menu(&mut h);
+    // The entries are the script's tables, row by row in order; each sets its row's value.
+    let labels = |rows: Vec<(&str, &str)>| rows.into_iter().map(|(w, l)| row_label(w, l)).collect::<Vec<_>>();
+    let timings = labels(Timing::ALL.iter().map(|t| (t.1, t.2)).collect());
+    let fusions = labels(FUSIONS.iter().map(|f| (f.1, f.2)).collect());
+    menu(&mut h);
+    let shown = h.texts.iter().map(|t| &t.0).filter(|t| timings.contains(t) || fusions.contains(t)).collect::<Vec<_>>();
+    assert_eq!(shown, timings.iter().chain(&fusions).collect::<Vec<_>>());
+    h.key(Key::Escape);
+    let choose = |h: &mut Hand, entry: &str| {
+        menu(h);
         h.press(entry);
-        assert_eq!(Timing::of(&edge(&h)), timing);
+        let now = edge(h);
         h.key(Key::Escape);
         assert!(h.asked().is_none(), "{entry}");
-        undo(&mut h);
+        if h.text() != was {
+            undo(h);
+        }
+        now
+    };
+    for (row, entry) in Timing::ALL.iter().zip(&timings) {
+        assert_eq!(Timing::of(&choose(&mut h, entry)), row.0, "{entry}");
     }
-    for (entry, fuse) in [("fuse", true), ("apart", false)] {
-        menu(&mut h);
-        h.press(entry);
-        assert_eq!(edge(&h).fuse, Some(fuse));
-        h.key(Key::Escape);
-        undo(&mut h);
+    for (row, entry) in FUSIONS.iter().zip(&fusions) {
+        assert_eq!(choose(&mut h, entry).fuse, row.0, "{entry}");
     }
     menu(&mut h);
     h.press("add a gate");

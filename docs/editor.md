@@ -334,9 +334,9 @@ gestures](#keys-and-gestures)):
 - *Node menu:* component, kernel, API and devices (each a picker; devices only where the
   kernel has several or some are stated), rename, copy, duplicate, remove (an output node has no
   copy or duplicate). An input node's menu has its type; an output node's, what it shows.
-- *Edge menu:* timing (in frame, late, async, iterated), fusion (as the rules decide, `fuse`,
-  `apart`; an edge has one mark, so a timing takes the place of a fusion mark and back), the
-  edge's own knobs and each gate's knobs as rows, add a gate, a gate's ✖, `observe as` a name,
+- *Edge menu:* timing and fusion, one entry per word a script has for them, each labelled
+  with its word and what it is (`late: handed on to the next frame`; an edge has one mark, so
+  a timing takes the place of a fusion mark and back), the edge's own knobs and each gate's knobs as rows, add a gate, a gate's ✖, `observe as` a name,
   `show in the view`, `to X.port instead` / `from X.port instead` for the other ports the edge
   fits, remove.
 - *Port menu:* on an output port, `output` (an output node of it) and `show in the view`; on any

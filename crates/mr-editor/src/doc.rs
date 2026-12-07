@@ -143,6 +143,12 @@ impl Layout {
     }
 }
 
+/// A row of a table of words (its word, what it is) as one label: `word: line`, the line's full
+/// stop trimmed.
+pub fn row_label(word: &str, line: &str) -> String {
+    format!("{word}: {}", line.trim_end_matches('.'))
+}
+
 /// The word of an edge's fusion mark: `fuse` (true) or `apart`.
 pub fn fusion_word(fuse: bool) -> &'static str {
     FUSIONS.iter().find(|f| f.0 == Some(fuse)).expect("a fusion mark has its row").1
