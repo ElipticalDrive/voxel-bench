@@ -16,7 +16,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
+    lights::{self, sun, Lights},
     materials,
     ray_query::{self, Hit, Orientation, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
@@ -25,10 +25,6 @@ use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, 
 use crate::image::Rgb;
 use crate::random::hash;
 
-/// How far the hit point is moved off the face, along its orientation.
-const OFFSET: f32 = 1.0 / 1024.0;
-/// How far a shadow ray goes.
-const TMAX: f32 = 1000.0;
 /// How far a bounce ray goes, in units of its direction.
 const BOUNCE: f32 = 8.0;
 
@@ -63,16 +59,10 @@ fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 /// The ambient and direct terms of a hit of material `material` at `at` (before the offset)
 /// oriented `n`, its point moved off the face, and that point.
 fn lit<I: Set, Q: RayQuery<I> + ?Sized>(material: u16, at: [f32; 3], n: [f32; 3], list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q) -> (Rgb, [f32; 3]) {
-    let c = materials::colour(list, material);
-    let side = l.side(n);
+    let origin = sun::point(at, n);
     let d = sun.toward;
-    let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-    let origin = [0, 1, 2].map(|k| at[k] + n[k] * OFFSET);
-    let mut direct = 0.0;
-    if facing > 0.0 && query.cast(&Ray { origin, dir: d }, TMAX).is_none() {
-        direct = facing;
-    }
-    ([0, 1, 2].map(|k| c[k] * side + c[k] * sun.strength[k] * direct), origin)
+    let seen = || if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
+    (sun::lit(materials::colour(list, material), n, l, 1.0, d, sun.strength, seen), origin)
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
@@ -83,8 +73,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u3
         return l.sky;
     }
     let n = h.part::<Orientation>();
-    let at = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t);
-    let (own, origin) = lit(h.material, at, n, list, l, sun, query);
+    let (own, origin) = lit(h.material, sun::at(ray, h.t), n, list, l, sun, query);
     let e = drawn(seed, px, frame);
     let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
     let bounced = match query.cast(&Ray { origin, dir }, BOUNCE) {

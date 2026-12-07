@@ -1,9 +1,11 @@
 //! Shading lit by the sun, written once for the shaders of its family: a hit's colour is the
-//! material's colour times the light on the face's side, plus the
-//! material's colour times the sun's strength times n . toward times the share of the sun seen
-//! from the hit point, where n . toward is above 0 ([`shade`], each step an f32 one). The hit
-//! point: the camera's ray at the hit's `t`, plus the orientation times [`OFFSET`]. And the
-//! places on the sun's disc its rays are cast towards, drawn per pixel ([`place`], [`basis`]).
+//! material's colour times the light on the face's side times the share of that light reaching
+//! the hit (1 where nothing occludes it), plus the material's colour times the sun's strength
+//! times n . toward times the share of the sun seen from the hit point, where n . toward is
+//! above 0 ([`lit`], [`shade`], each step an f32 one); the same in WGSL ([`shade_wgsl!`]),
+//! and the share seen by one shadow ray in WGSL ([`shadow_wgsl!`]). The hit point: the ray at
+//! the hit's `t` ([`at`]), plus the orientation times [`OFFSET`] ([`point`]). And the places on
+//! the sun's disc its rays are cast towards, drawn per pixel ([`place`], [`basis`]).
 use mr_core::{Ray, Vec3};
 
 use super::Lights;
@@ -15,22 +17,90 @@ pub const OFFSET: f32 = 1.0 / 1024.0;
 /// How far a shadow ray goes.
 pub const TMAX: f32 = 1000.0;
 
-/// The colour of a hit of colour `c` at `t` along `ray`, oriented `n`, under lights `l` and the
-/// sun towards `toward` of `strength`: the sun's share seen from the hit point `seen(point)` (0
-/// to 1), asked only where the face looks towards the sun.
+/// The point `t` along `ray`, each step an f32 one.
+#[inline]
+pub fn at(ray: &Ray, t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t)
+}
+
+/// The hit point of a hit at `at` oriented `n`: moved off the face by [`OFFSET`].
+#[inline]
+pub fn point(at: [f32; 3], n: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|k| at[k] + n[k] * OFFSET)
+}
+
+/// The colour of a hit of colour `c` oriented `n`, under lights `l` of which the share `open`
+/// of the side's light reaches it (1 where nothing occludes it) and the sun towards `toward` of
+/// `strength`: c side open + c strength direct, direct n . toward times the sun's share seen
+/// `seen()` (0 to 1), asked only where n . toward is above 0.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, toward: Vec3, strength: Vec3, seen: impl FnOnce([f32; 3]) -> f32) -> Rgb {
+pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, toward: Vec3, strength: Vec3, seen: impl FnOnce() -> f32) -> Rgb {
     let side = l.side(n);
     let d = toward;
     let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-    let mut direct = 0.0;
-    if facing > 0.0 {
-        let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t + n[k] * OFFSET);
-        direct = facing * seen(origin);
-    }
-    [0, 1, 2].map(|k| c[k] * side + c[k] * strength[k] * direct)
+    let direct = if facing > 0.0 { facing * seen() } else { 0.0 };
+    [0, 1, 2].map(|k| c[k] * side * open + c[k] * strength[k] * direct)
 }
+
+/// [`lit`] for a hit at `t` along `ray`, unoccluded: the sun's share seen from the hit point
+/// `seen(point)`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, toward: Vec3, strength: Vec3, seen: impl FnOnce([f32; 3]) -> f32) -> Rgb {
+    let origin = point(at(ray, t), n);
+    lit(c, n, l, 1.0, toward, strength, || seen(origin))
+}
+
+/// The same as [`lit`] per pixel in WGSL, for a node of the family whose input ports are
+/// named `$hits` (hits holding their orientation), `$materials`, `$lights`, `$sun` and
+/// `$camera`: `fn $self.colour(px, screen, h) -> Rgb`, the sky on a miss, black without
+/// materials; the hit point from the camera's ray at the hit's `t`. It calls the node's own
+/// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the
+/// side's light) and `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32`
+/// (the sun's share seen, asked only where n . d is above 0).
+macro_rules! shade_wgsl {
+    ($hits:literal, $materials:literal, $lights:literal, $sun:literal, $camera:literal) => {
+        concat!(
+            "fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
+    let l = $any.", $lights, "(0u);
+    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
+    let count = $count.", $materials, ";
+    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
+    let m = $any.", $materials, "(min(h.material - 1u, count - 1u));
+    let n = vec3<f32>(h.nx, h.ny, h.nz);
+    let side = lights_side(l, n);
+    let s = $any.", $sun, "(0u);
+    let d = vec3<f32>(s.dx, s.dy, s.dz);
+    let r = $", $camera, ".ray(px, screen);
+    let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
+    let open = $self.open(px, origin, n);
+    let facing = n.x * d.x + n.y * d.y + n.z * d.z;
+    var direct = 0.0;
+    if (facing > 0.0) { direct = facing * $self.seen(px, origin, d); }
+    return Rgb(m.r * side * open + m.r * s.r * direct, m.g * side * open + m.g * s.g * direct, m.b * side * open + m.b * s.b * direct);
+}
+"
+        )
+    };
+}
+pub(crate) use shade_wgsl;
+
+/// The sun seen from `origin` by one shadow ray along `d` of the query on the node's port
+/// named `$query`, in WGSL: 1 where it meets nothing up to [`TMAX`], else 0;
+/// `fn $self.shadow(origin: vec3<f32>, d: vec3<f32>) -> f32`.
+macro_rules! shadow_wgsl {
+    ($query:literal) => {
+        concat!(
+            "fn $self.shadow(origin: vec3<f32>, d: vec3<f32>) -> f32 {
+    let q = $", $query, ".cast(Ray(origin, d), 1000.0);
+    return select(0.0, 1.0, q.material == 0u);
+}
+"
+        )
+    };
+}
+pub(crate) use shadow_wgsl;
 
 /// Half the side of the square of whole numbers a place is drawn from.
 pub const HALF: i32 = 2048;

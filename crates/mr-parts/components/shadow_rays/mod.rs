@@ -22,37 +22,23 @@ use crate::image::Rgb;
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read): the sun seen wholly where one ray towards it meets nothing.
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q) -> Rgb {
-    let dir = sun.toward;
     if h.material == 0 {
         return l.sky;
     }
     let n = h.part::<Orientation>();
-    sun::shade(materials::colour(list, h.material), n, h.t, ray, l, sun.toward, sun.strength, |origin| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
+    sun::shade(materials::colour(list, h.material), n, h.t, ray, l, sun.toward, sun.strength, |origin| if query.cast(&Ray { origin, dir: sun.toward }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
 }
 
-/// The same per pixel, in WGSL.
-const WGSL: &str = "
-fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-    let l = $any.lights(0u);
-    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
-    let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let side = lights_side(l, n);
-    let s = $any.sun(0u);
-    let d = vec3<f32>(s.dx, s.dy, s.dz);
-    let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-    var direct = 0.0;
-    if (facing > 0.0) {
-        let r = $camera.ray(px, screen);
-        let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
-        let q = $query.cast(Ray(origin, d), 1000.0);
-        if (q.material == 0u) { direct = facing; }
-    }
-    return Rgb(m.r * side + m.r * s.r * direct, m.g * side + m.g * s.g * direct, m.b * side + m.b * s.b * direct);
-}
-";
+/// The same per pixel, in WGSL: the side's light unoccluded, the sun seen by one ray.
+const WGSL: &str = concat!(
+    lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    lights::sun::shadow_wgsl!("query"),
+    "
+fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
+
+fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32 { return $self.shadow(origin, d); }
+"
+);
 
 /// The node; its field: the parts its hits hold.
 pub struct Node(u32);

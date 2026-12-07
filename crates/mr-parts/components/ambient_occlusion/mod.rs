@@ -14,18 +14,13 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
+    lights::{self, sun, Lights},
     materials,
     ray_query::{self, Hit, Orientation, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 use crate::image::Rgb;
-
-/// How far the hit point is moved off the face, along its orientation.
-const OFFSET: f32 = 1.0 / 1024.0;
-/// How far a shadow ray goes.
-const TMAX: f32 = 1000.0;
 
 /// How far an occlusion ray goes, in units of its direction (a cube's diagonal, length sqrt 3).
 const REACH: f32 = 2.0;
@@ -41,16 +36,8 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &
     if h.material == 0 {
         return l.sky;
     }
-    let c = materials::colour(list, h.material);
     let n = h.part::<Orientation>();
-    let side = l.side(n);
-    let d = sun.toward;
-    let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-    let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
-    let mut direct = 0.0;
-    if facing > 0.0 && query.cast(&Ray { origin, dir: d }, TMAX).is_none() {
-        direct = facing;
-    }
+    let origin = sun::point(sun::at(ray, h.t), n);
     let mut share = 1.0;
     if n != [0.0; 3] {
         let free = (0..rays)
@@ -62,48 +49,36 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, list: &
             .count();
         share = free as f32 / rays as f32;
     }
-    [0, 1, 2].map(|k| c[k] * side * share + c[k] * sun.strength[k] * direct)
+    let d = sun.toward;
+    sun::lit(materials::colour(list, h.material), n, l, share, d, sun.strength, || if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
 }
 
-/// The same per pixel, in WGSL.
-const WGSL: &str = "
-fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-    let l = $any.lights(0u);
-    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
-    let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let side = lights_side(l, n);
-    let s = $any.sun(0u);
-    let d = vec3<f32>(s.dx, s.dy, s.dz);
-    let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-    let r = $camera.ray(px, screen);
-    let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
-    var direct = 0.0;
-    if (facing > 0.0) {
-        let q = $query.cast(Ray(origin, d), 1000.0);
-        if (q.material == 0u) { direct = facing; }
+/// The same per pixel, in WGSL: the side's light times the share of free occlusion rays, the
+/// sun seen by one ray.
+const WGSL: &str = concat!(
+    lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    lights::sun::shadow_wgsl!("query"),
+    "
+fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (all(n == vec3<f32>(0.0))) { return 1.0; }
+    let rays = clamp(u32($knob.rays), 1u, 8u);
+    var free = 0u;
+    for (var i = 0u; i < rays; i++) {
+        // Diagonal i: -1 on each axis whose bit of i is set, turned to the face's side.
+        var e = vec3<f32>(1.0);
+        if ((i & 1u) != 0u) { e.x = -1.0; }
+        if ((i & 2u) != 0u) { e.y = -1.0; }
+        if ((i & 4u) != 0u) { e.z = -1.0; }
+        if (n.x * e.x + n.y * e.y + n.z * e.z < 0.0) { e = -e; }
+        let q = $query.cast(Ray(origin, e), 2.0);
+        if (q.material == 0u) { free += 1u; }
     }
-    var share = 1.0;
-    if (any(n != vec3<f32>(0.0))) {
-        let rays = clamp(u32($knob.rays), 1u, 8u);
-        var free = 0u;
-        for (var i = 0u; i < rays; i++) {
-            // Diagonal i: -1 on each axis whose bit of i is set, turned to the face's side.
-            var e = vec3<f32>(1.0);
-            if ((i & 1u) != 0u) { e.x = -1.0; }
-            if ((i & 2u) != 0u) { e.y = -1.0; }
-            if ((i & 4u) != 0u) { e.z = -1.0; }
-            if (n.x * e.x + n.y * e.y + n.z * e.z < 0.0) { e = -e; }
-            let q = $query.cast(Ray(origin, e), 2.0);
-            if (q.material == 0u) { free += 1u; }
-        }
-        share = f32(free) / f32(rays);
-    }
-    return Rgb(m.r * side * share + m.r * s.r * direct, m.g * side * share + m.g * s.g * direct, m.b * side * share + m.b * s.b * direct);
+    return f32(free) / f32(rays);
 }
-";
+
+fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32 { return $self.shadow(origin, d); }
+"
+);
 
 /// The node; its field: the parts its hits hold.
 pub struct Node(u32, u32);

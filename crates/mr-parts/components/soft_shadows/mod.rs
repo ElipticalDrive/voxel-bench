@@ -35,7 +35,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u3
         return l.sky;
     }
     let n = h.part::<Orientation>();
-    sun::shade(materials::colour(list, h.material), n, h.t, ray, l, sun.toward, sun.strength, |origin| {
+    sun::shade(materials::colour(list, h.material), n, h.t, ray, l, d, sun.strength, |origin| {
         if node.radius == 0.0 {
             return if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
         }
@@ -52,51 +52,36 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u3
     })
 }
 
-/// The same per pixel, in WGSL.
+/// The same per pixel, in WGSL: the side's light unoccluded, the sun seen by the share of free
+/// rays towards places on its disc.
 const WGSL: &str = concat!(
     crate::random::hash_wgsl!(),
     lights::sun::place_wgsl!(),
     field::map::quotient_wgsl!(),
+    lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    lights::sun::shadow_wgsl!("query"),
     "
-fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-    let l = $any.lights(0u);
-    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
-    let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let side = lights_side(l, n);
-    let s = $any.sun(0u);
-    let d = vec3<f32>(s.dx, s.dy, s.dz);
-    let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-    var direct = 0.0;
-    if (facing > 0.0) {
-        let r = $camera.ray(px, screen);
-        let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
-        let radius = clamp(f32($knob.radius), 0.0, 1.0);
-        if (radius == 0.0) {
-            let q = $query.cast(Ray(origin, d), 1000.0);
-            if (q.material == 0u) { direct = facing; }
-        } else {
-            let rays = clamp(u32($knob.rays), 1u, 16u);
-            let sg = select(-1.0, 1.0, d.z >= 0.0);
-            let a = -1.0 / (sg + d.z);
-            let b = d.x * d.y * a;
-            let u = vec3<f32>(1.0 + sg * d.x * d.x * a, sg * b, -sg * d.x);
-            let v = vec3<f32>(b, sg + d.y * d.y * a, -d.y);
-            var free = 0;
-            for (var i = 0u; i < rays; i++) {
-                let p = $self.place(px, i);
-                let x = f32(p.x) * (1.0 / 2048.0);
-                let y = f32(p.y) * (1.0 / 2048.0);
-                let dir = d + radius * (x * u + y * v);
-                let q = $query.cast(Ray(origin, dir), 1000.0);
-                if (q.material == 0u) { free += 1; }
-            }
-            direct = facing * $self.quotient(free, i32(rays));
-        }
+fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
+
+fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32 {
+    let radius = clamp(f32($knob.radius), 0.0, 1.0);
+    if (radius == 0.0) { return $self.shadow(origin, d); }
+    let rays = clamp(u32($knob.rays), 1u, 16u);
+    let sg = select(-1.0, 1.0, d.z >= 0.0);
+    let a = -1.0 / (sg + d.z);
+    let b = d.x * d.y * a;
+    let u = vec3<f32>(1.0 + sg * d.x * d.x * a, sg * b, -sg * d.x);
+    let v = vec3<f32>(b, sg + d.y * d.y * a, -d.y);
+    var free = 0;
+    for (var i = 0u; i < rays; i++) {
+        let p = $self.place(px, i);
+        let x = f32(p.x) * (1.0 / 2048.0);
+        let y = f32(p.y) * (1.0 / 2048.0);
+        let dir = d + radius * (x * u + y * v);
+        let q = $query.cast(Ray(origin, dir), 1000.0);
+        if (q.material == 0u) { free += 1; }
     }
-    return Rgb(m.r * side + m.r * s.r * direct, m.g * side + m.g * s.g * direct, m.b * side + m.b * s.b * direct);
+    return $self.quotient(free, i32(rays));
 }
 "
 );
