@@ -109,3 +109,36 @@ fn a_shaft() {
         }
     }
 }
+
+/// The march against itself in f64: random suns, roofs, hits and misses, densities from 0 to
+/// 2 (optical depths density L to 256), every channel within [`BOUND`] of its depth (steps,
+/// f32s in between by their bits) of the same sum in f64 over the parts the technique finds
+/// seen, c exp(-density L) + strength (exp(-density L i / steps) - exp(-density L (i + 1) /
+/// steps)), rounded once (found over 400000 cases: 3 steps below depth 1, 4 below 4, beyond 0.95
+/// density L).
+#[test]
+fn within_steps_of_its_sum_in_f64() {
+    let mut s = 5150u64;
+    let mut next = move || crate::seeded::next(&mut s);
+    for i in 0..20_000 {
+        let (sun, roof, h, ray) = case(&mut next, i);
+        let density = match i % 3 {
+            0 => (next() % 2001) as f32 * 1.0e-5,
+            1 => (next() % 2001) as f32 * 1.0e-4,
+            _ => (next() % 2001) as f32 * 1.0e-3,
+        };
+        let steps = 1 + next() % MOST;
+        let got = shade::<Full, Plain, _>(&h, &ray, &Node { held: 0, density, steps }, &LIST, &LIGHTS, &sun, &roof);
+        let c = one_ray(&h, &ray, &sun, &roof);
+        let length = if h.material == 0 { FAR } else { h.t };
+        let free = |o| roof.cast(&Ray { origin: o, dir: sun.toward }, sun::TMAX).is_none();
+        let (d, l, n) = (f64::from(density), f64::from(length), f64::from(steps));
+        let left = |i: u32| (-d * l * f64::from(i) / n).exp();
+        let lit: f64 = (0..steps).filter(|&i| free(sun::at(&ray, length * ((i as f32 + 0.5) / steps as f32)))).map(|i| left(i) - left(i + 1)).sum();
+        for k in 0..3 {
+            let want = (f64::from(c[k]) * left(steps) + f64::from(sun.strength[k]) * lit) as f32;
+            let off = (got[k].to_bits() as i64 - want.to_bits() as i64).unsigned_abs() as u32;
+            assert!(off <= BOUND(d * l), "case {i} density {density} steps {steps} t {length}: {off} steps");
+        }
+    }
+}

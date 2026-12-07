@@ -2,16 +2,22 @@
 //! `medium`, light shafts): the surface's colour c as one shadow ray shows it
 //! (`lights::sun::shade`, the sky on a miss), seen along the camera's ray through a medium of
 //! `density` per unit of t up to the hit's t, or up to [`FAR`] on a miss: L that length, the
-//! pixel is c times exp(-density L) (`lights::medium::through` towards black) plus the sun's
-//! strength times S, each step an f32 one. S is the in-scattered share: the ray cut in `steps`
-//! equal parts, part i (from the eye) from L i / steps to L (i + 1) / steps, its share
-//! e_i - e_(i+1) of 1 - exp(-density L), e_i = exp(-density (L (i / steps))), summed in the
-//! order of i over the parts seen: those whose middle, the ray at L ((i + 1/2) / steps)
-//! (`lights::sun::at`), sends one shadow ray towards the sun meeting nothing up to t = 1000. The
-//! shares telescope: where every part is seen S is 1 - exp(-density L) up to rounding, the
-//! medium's closed form with the sun's strength scattered in. Density 0 (no march): the
-//! shading of one shadow ray bit for bit. Scalar by its node object (its query read as one of
-//! plain hits) and built together by its element function (per holding of its hits and of its
+//! pixel is c exp(-density L) plus the sun's strength times S, the two summed by
+//! `crate::mean::sum`. S is the in-scattered share: the ray cut in `steps` equal parts, part i
+//! (from the eye) from L i / steps to L (i + 1) / steps, its share e_i q of 1 - exp(-density
+//! L), e_i = exp(-density (L (i / steps))) and q = `lights::medium::share`(density (L /
+//! steps)), 1 - exp(-density L / steps) without cancellation; S the sum (`crate::mean::Exact`)
+//! over the parts seen: those whose middle, the ray at L ((i + 1/2) / steps)
+//! (`lights::sun::at`), sends one shadow ray towards the sun meeting nothing up to t = 1000.
+//! The shares telescope: where every part is seen S is 1 - exp(-density L) up to rounding, the
+//! medium's closed form with the sun's strength scattered in. Density 0 through the same
+//! arithmetic (exp(0) = 1, q = 0): the shading of one shadow ray bit for bit. Rounding: each
+//! share within a few steps of its value whatever the density (no difference of near values),
+//! but the argument of each exponential is rounded, so the scalar pixel keeps within 3 steps of
+//! the same sum in f64 below optical depth density L 1, 4 below 4, beyond up to 3/2 density L
+//! (`BOUND`, asserted by its unit test); on a GPU its `exp` is not correctly rounded (and its
+//! division not), a few steps more. Scalar by its node object (its query read as one of plain
+//! hits) and built together by its element function (per holding of its hits and of its
 //! query); WGSL calling the query as primary rays do.
 #[cfg(test)]
 mod tests;
@@ -34,6 +40,12 @@ use crate::image::Rgb;
 pub const FAR: f32 = 128.0;
 /// The most parts of a ray.
 const MOST: u32 = 32;
+/// The steps (f32s in between) the scalar march keeps within of its own sum in f64, by the
+/// optical depth density L: 3 below 1, 4 below 4, beyond 3/2 density L (the argument of each
+/// exponential rounded up to three times, each time off by half a step of it, so its value by
+/// up to 3/2 density L steps where the farthest parts make the pixel).
+#[cfg(test)]
+const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 { 4 } else { (1.5 * depth).ceil() as u32 };
 
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read), seen through the medium of `node`.
@@ -48,20 +60,17 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, node: &
         (c, h.t)
     };
     let density = node.density;
-    let kept = lights::medium::through([density; 3], length, c, [0.0; 3]);
-    let mut scattered = 0.0f32;
-    if density > 0.0 {
-        let steps = node.steps as f32;
-        let mut e = 1.0f32;
-        for i in 0..node.steps {
-            let next = (-density * (length * ((i + 1) as f32 / steps))).exp();
-            if free(sun::at(ray, length * ((i as f32 + 0.5) / steps))) {
-                scattered += e - next;
-            }
-            e = next;
+    let fade = (-density * length).exp();
+    let steps = node.steps as f32;
+    let q = lights::medium::share(density * (length / steps));
+    let mut shares = crate::mean::Exact::default();
+    for i in 0..node.steps {
+        if free(sun::at(ray, length * ((i as f32 + 0.5) / steps))) {
+            shares.add((-density * (length * (i as f32 / steps))).exp() * q, 1);
         }
     }
-    [0, 1, 2].map(|k| kept[k] + sun.strength[k] * scattered)
+    let scattered = shares.sum();
+    [0, 1, 2].map(|k| crate::mean::sum([c[k] * fade, sun.strength[k] * scattered]))
 }
 
 /// The same per pixel, in WGSL: the surface as one shadow ray shows it, then the march.
@@ -78,23 +87,22 @@ fn $self.shafts(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
     var length = 128.0;
     if (h.material != 0u) { length = h.t; }
     let density = max(f32($knob.density), 0.0);
-    let kept = lights_through(vec3<f32>(surface.x, surface.y, surface.z), vec3<f32>(0.0), vec3<f32>(density), length);
+    let fade = exp(-density * length);
     let s = $any.sun(0u);
-    var scattered = 0.0;
-    if (density > 0.0) {
-        let r = $camera.ray(px, screen);
-        let d = vec3<f32>(s.dx, s.dy, s.dz);
-        let count = clamp(u32($knob.steps), 1u, 32u);
-        let steps = f32(count);
-        var e = 1.0;
-        for (var i = 0u; i < count; i++) {
-            let next = exp(-density * (length * (f32(i + 1u) / steps)));
-            let m = length * ((f32(i) + 0.5) / steps);
-            if ($self.shadow(r.origin + r.dir * m, d) == 1.0) { scattered += e - next; }
-            e = next;
+    let r = $camera.ray(px, screen);
+    let d = vec3<f32>(s.dx, s.dy, s.dz);
+    let count = clamp(u32($knob.steps), 1u, 32u);
+    let steps = f32(count);
+    let q = lights_share(density * (length / steps));
+    var shares: array<i32, 21>;
+    for (var i = 0u; i < count; i++) {
+        let m = length * ((f32(i) + 0.5) / steps);
+        if ($self.shadow(r.origin + r.dir * m, d) == 1.0) {
+            $self.exact_add(&shares, exp(-density * (length * (f32(i) / steps))) * q, 1);
         }
     }
-    return Rgb(kept.x + s.r * scattered, kept.y + s.g * scattered, kept.z + s.b * scattered);
+    let scattered = $self.exact_sum(&shares);
+    return Rgb($self.exact_sum2(surface.x * fade, s.r * scattered), $self.exact_sum2(surface.y * fade, s.g * scattered), $self.exact_sum2(surface.z * fade, s.b * scattered));
 }
 "
 );
@@ -191,6 +199,8 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("shafts", "hits", "query")),
         ],
         meta: &[("is", "technique"), ("light", "medium")],
+        // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density L
+        // (scalar, `BOUND`); on a GPU a few more (its exp and division not correctly rounded).
         loss: mr_core::Loss::Rounding,
         ..Component::new(
             "The surface as one shadow ray shows it, seen through a uniform medium: times exp(-density t), plus the sun's strength times the shares of 1 - exp(-density t) of the ray's parts whose middle sees the sun; sky on a miss, through the medium up to a far distance.",
