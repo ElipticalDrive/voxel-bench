@@ -182,7 +182,7 @@ mod tests {
         let list: Vec<materials::Material> =
             [[0.5, 0.25, 1.0], [0.75, 0.5, 0.125], [0.3, 0.6, 0.9]].map(|colour| materials::Material { colour }).to_vec();
         let mut s = 12345u64;
-        let mut next = move || crate::seeded::next(&mut s);
+        let mut next = move || mr_testing::seeded::next(&mut s);
         for i in 0..4000 {
             let material = (next() % 6) as u16;
             let mut n = [0.0f32; 3];

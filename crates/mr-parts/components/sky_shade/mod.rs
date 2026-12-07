@@ -185,7 +185,7 @@ mod tests {
         let list: Vec<materials::Material> =
             [[0.5, 0.25, 1.0], [0.75, 0.5, 0.125], [0.3, 0.6, 0.9]].map(|colour| materials::Material { colour }).to_vec();
         let mut s = 12345u64;
-        let mut next = move || crate::seeded::next(&mut s);
+        let mut next = move || mr_testing::seeded::next(&mut s);
         let screen = [7, 9];
         for i in 0..4000 {
             let px = [next() % screen[0], next() % screen[1]];

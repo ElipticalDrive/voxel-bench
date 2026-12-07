@@ -83,7 +83,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use crate::seeded::next;
+    use mr_testing::seeded::next;
     use super::*;
 
     /// Over random faces (repeats and ties of planes included) and eyes on and off the grid,

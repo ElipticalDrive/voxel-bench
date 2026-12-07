@@ -519,7 +519,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use crate::seeded::next;
+    use mr_testing::seeded::next;
     use super::*;
 
     /// The children of the nodes `cell`'s path meets (0 where absent).

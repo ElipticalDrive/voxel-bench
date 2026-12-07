@@ -333,7 +333,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seeded::next;
+    use mr_testing::seeded::next;
 
     /// The table made afresh with `room` slots from `cells` taken in the order given.
     fn afresh(cells: &[([i32; 3], u16)], room: usize) -> Cells {

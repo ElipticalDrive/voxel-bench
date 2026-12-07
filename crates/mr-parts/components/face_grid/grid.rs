@@ -133,7 +133,7 @@ mod tests {
         let mut s = 5u64;
         for n in [1usize, 3, 40, 500] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| crate::seeded::made_box(&mut s))
+                .map(|_| mr_testing::seeded::made_box(&mut s))
                 .collect();
             let g = build(&boxes, 2.0);
             assert!(g.res.iter().all(|&r| (1..=MOST).contains(&r)));

@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use mr_editor::layout::{self, MARGIN, RADIUS, Rect, SPACING, arcs, crossings, length, route, through};
+use mr_testing::seeded;
 
 /// A wire from a box's right edge to a box's left edge, `a` and `b` of the way down.
 fn wire(boxes: &[Rect], from: usize, a: f32, to: usize, b: f32) -> [[f32; 2]; 2] {
@@ -22,11 +23,9 @@ fn strewn(seed: u64, count: usize, wires: usize) -> (Vec<Rect>, Vec<[[f32; 2]; 2
 
 /// The same, the boxes apart or anywhere (over each other too).
 fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Vec<Rect>, Vec<[[f32; 2]; 2]>) {
-    let mut s = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-    let mut next = |n: f32| {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (s >> 33) as f32 / (1u64 << 31) as f32 * n
-    };
+    let mut s = seed;
+    seeded::next(&mut s);
+    let mut next = |n: f32| seeded::next(&mut s) as f32 / (1u64 << 31) as f32 * n;
     let mut boxes: Vec<Rect> = vec![];
     while boxes.len() < count {
         // More than 40 take more room, as much per box.
@@ -276,7 +275,7 @@ fn routed_again_only_on_a_change_and_never_long_in_a_frame() {
         };
         for m in 0..moves {
             for _ in 0..4 {
-                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                seeded::next(&mut s);
                 let k = (s >> 33) as usize % count;
                 let d = [((s >> 20) % 41) as f32 - 20.0, ((s >> 40) % 41) as f32 - 20.0];
                 moved(&mut boxes, &mut ends, k, d);

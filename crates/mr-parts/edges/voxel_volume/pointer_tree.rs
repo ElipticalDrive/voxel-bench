@@ -204,7 +204,7 @@ where
         let mut kept = T::default();
         let mut times = 0;
         for batch in 0..40 {
-            let mut r = |m: i32| (crate::seeded::next(&mut s) % (2 * m as u32 + 1)) as i32 - m;
+            let mut r = |m: i32| (mr_testing::seeded::next(&mut s) % (2 * m as u32 + 1)) as i32 - m;
             let reach = 2 + batch / 2 + round / 3;
             let mut changes = vec![];
             for _ in 0..r(10) + 10 {

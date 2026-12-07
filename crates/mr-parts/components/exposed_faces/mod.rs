@@ -161,7 +161,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use crate::seeded::next;
+    use mr_testing::seeded::next;
     use super::*;
 
     /// After random batches of changes the patched list holds the faces found afresh (as a

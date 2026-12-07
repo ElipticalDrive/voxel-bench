@@ -93,7 +93,7 @@ mod tests {
         let mut s = 3u64;
         for n in [0usize, 1, 4, 5, 17, 300, 1000] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| crate::seeded::made_box(&mut s))
+                .map(|_| mr_testing::seeded::made_box(&mut s))
                 .collect();
             let tree = build(&boxes);
             let mut seen = vec![0; n];

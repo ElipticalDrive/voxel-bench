@@ -73,7 +73,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use crate::seeded::next;
+    use mr_testing::seeded::next;
     use super::*;
 
     /// Over random worlds the boxes cover exactly the cells, each once, none mixing materials.

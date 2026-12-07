@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn binned_triangles_equal_the_nearest_of_all() {
         let mut s = 11u64;
-        let mut next = |m: u32| crate::seeded::below(&mut s, m) as f32;
+        let mut next = |m: u32| mr_testing::seeded::below(&mut s, m) as f32;
         for round in 0..200 {
             let mut corners: Vec<[f32; 3]> = vec![];
             let set: Vec<Triangle> = (0..next(30) as usize + 1)

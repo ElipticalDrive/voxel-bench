@@ -2,6 +2,7 @@
 
 pub mod exact;
 pub mod recorded;
+pub mod seeded;
 
 use mr_core::compile::Output;
 use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
