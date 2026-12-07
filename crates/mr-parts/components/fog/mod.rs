@@ -50,7 +50,7 @@ $with lighting
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let light = lights_side(l, n);
     let c = vec3<f32>(m.r * light, m.g * light, m.b * light);
-    let o = lights_through(c, l, vec3<f32>(f32($knob.density)), h.t);
+    let o = lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density)), h.t);
     return Rgb(o.x, o.y, o.z);
 $else
     return Rgb(m.r, m.g, m.b);
