@@ -40,17 +40,23 @@ fn seen(c: Rgb, length: f64, lit: f64) -> [f64; 3] {
 }
 
 pub fn answers() -> Vec<Known> {
+    vec![case("a shaft, the open", &[0, 1]), case("the sky", &[2])]
+}
+
+/// The known answer of the pixels `picked` of the look's three (each keeps its own ray).
+fn case(name: &'static str, picked: &'static [usize]) -> Known {
     let face = ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, -1], 1);
-    let hits = vec![face, face, Hit::MISS];
+    let hits: Vec<Hit<Full>> = picked.iter().map(|&i| [face, face, Hit::MISS][i]).collect();
     let w = hits.len() as u32;
-    let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
+    let cam: camera::Value = Arc::new(Rays(picked.iter().map(|&i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
     let query: ray_query::Value<Full> = Arc::new(Roof);
     let list: materials::Value = Arc::new(vec![Material { colour: [0.5, 0.25, 1.0] }]);
     let surface = [0.1875, 0.09375, 0.375];
     // Pixel 0: parts of 0.5, middles at z 0.25 to 3.75; those below z 2 (the first four) see
     // the sun: 1 - exp(-0.02 * 2) scattered in. Pixel 1: the whole ray: 1 - exp(-0.02 * 4).
     // Pixel 2: a miss, the sky through 128 of medium, all seen: 1 - exp(-0.02 * 128).
-    let want = [seen(surface, 4.0, 1.0 - (-0.04f64).exp()), seen(surface, 4.0, 1.0 - (-0.08f64).exp()), seen(LIGHTS.sky, 128.0, 1.0 - (-2.56f64).exp())];
+    let all = [seen(surface, 4.0, 1.0 - (-0.04f64).exp()), seen(surface, 4.0, 1.0 - (-0.08f64).exp()), seen(LIGHTS.sky, 128.0, 1.0 - (-2.56f64).exp())];
+    let want: Vec<[f64; 3]> = picked.iter().map(|&i| all[i]).collect();
     let expect = Expect::asked(move |got: &field::Value<Rgb>| {
         let far = |i: usize| (0..3).any(|k| (f64::from(got.values[i][k]) - want[i][k]).abs() >= 1.0e-6);
         if got.values.len() != want.len() {
@@ -60,5 +66,5 @@ pub fn answers() -> Vec<Known> {
     });
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(SUN), given(cam), given(query)];
-    vec![Known { name: "a shaft, the open, the sky", frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }]
+    Known { name, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
