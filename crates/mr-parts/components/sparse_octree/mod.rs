@@ -8,47 +8,34 @@
 //! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
 //! its spans stay below 2^30.
 //!
-//! It is kept by the changes alone: a set cell descends, making the nodes it lacks (from the
-//! nodes no octant names, else at the end), a cleared one frees the nodes it leaves empty, a
-//! cell outside the root grows it a level at a time towards the cell (the old root becomes the
-//! new one's child). All is made afresh when the root would pass 2^30 cells a side, when no
-//! cell is left, or when unused nodes reach half of all.
-use std::collections::HashMap;
+//! It is kept by the changes alone ([`PointerTree`]).
 use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Kept, Layout, Update},
+        pointer_tree::{PointerTree, octant, within},
     },
     world_changes,
 };
 use mr_core::{Component, Cursor, CursorValue};
 
+/// The nodes, kept by the changes ([`PointerTree`]).
 #[derive(Clone, Default)]
-pub struct Octree {
-    /// Every non-empty cell (what the nodes are made from).
-    cells: HashMap<[i32; 3], u16>,
-    /// The bounds of the cells: lowest cell and cells a side (none: zero).
-    min: [i32; 3],
-    size: [i32; 3],
-    /// The root's lowest cell and its level (0: no cells, no nodes).
-    org: [i32; 3],
-    levels: u32,
-    /// Eight words per node, the root first: octant (x + 2 y + 4 z, from the bit of the cell's
-    /// offset below the node's level) to 0 (empty) or 1 + the child's node (level >= 2),
-    /// or to the material (level 1).
-    nodes: Vec<u32>,
-    /// Per axis, how many cells lie at each coordinate: the bounds are its first and last.
-    counts: Extent,
-    /// Nodes no octant names (all their words zero).
-    free: Vec<u32>,
-    /// Words of nodes written by changes kept without making all afresh.
-    touched: u64,
-    /// Times all were made afresh.
-    made: u64,
-    /// A change of the batch could not be applied in place: settle makes it afresh.
-    afresh: bool,
+pub struct Octree(PointerTree);
+
+impl std::ops::Deref for Octree {
+    type Target = PointerTree;
+    fn deref(&self) -> &PointerTree {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Octree {
+    fn deref_mut(&mut self) -> &mut PointerTree {
+        &mut self.0
+    }
 }
 
 /// Where the last lookups went: the node of level 1 (`a`, 1 + its index; 0: none) with its
@@ -79,100 +66,7 @@ impl CursorValue for At {
     }
 }
 
-/// The octant of the offset `r` below the bit `bit`.
-fn octant(r: [i32; 3], bit: u32) -> usize {
-    (0..3).map(|a| (((r[a] >> bit) & 1) as usize) << a).sum()
-}
-
-/// Whether the offset `r` is in the cube of `side` cells from the offset `org`.
-fn within(r: [i32; 3], org: [i32; 3], side: i64) -> bool {
-    (0..3).all(|a| r[a] >= org[a] && ((r[a] - org[a]) as i64) < side)
-}
-
 impl Octree {
-    /// A node of zeros: one no octant names, else a new one at the end.
-    fn alloc(&mut self) -> usize {
-        self.touched += 8;
-        self.free.pop().map(|n| n as usize).unwrap_or_else(|| {
-            self.nodes.extend([0; 8]);
-            self.nodes.len() / 8 - 1
-        })
-    }
-
-    /// The cell `cell` given the material `m` (0: cleared) in the nodes, the root grown to hold
-    /// it; false (nothing done) where it would pass 2^30 cells a side.
-    fn set(&mut self, cell: [i32; 3], m: u16) -> bool {
-        loop {
-            let r = [0, 1, 2].map(|a| cell[a] as i64 - self.org[a] as i64);
-            let side = 1i64 << self.levels;
-            if (0..3).all(|a| r[a] >= 0 && r[a] < side) {
-                break;
-            }
-            if m == 0 {
-                return true;
-            }
-            if self.levels >= 30 {
-                return false;
-            }
-            // The old root goes where the cell is not: below it on an axis the cell is below.
-            let mut o = 0;
-            for a in 0..3 {
-                if r[a] < 0 {
-                    self.org[a] -= side as i32;
-                    o |= 1 << a;
-                }
-            }
-            let child = self.alloc();
-            self.nodes.copy_within(0..8, child * 8);
-            self.nodes[..8].fill(0);
-            self.nodes[o] = child as u32 + 1;
-            self.levels += 1;
-            self.touched += 8;
-        }
-        let c = [0, 1, 2].map(|a| cell[a] - self.org[a]);
-        // The slots gone through, the root's first.
-        let mut path = [0usize; 32];
-        let mut node = 0;
-        for level in (2..=self.levels).rev() {
-            let slot = node * 8 + octant(c, level - 1);
-            path[level as usize] = slot;
-            if self.nodes[slot] == 0 {
-                if m == 0 {
-                    return true;
-                }
-                let n = self.alloc();
-                self.nodes[slot] = n as u32 + 1;
-                self.touched += 1;
-            }
-            node = self.nodes[slot] as usize - 1;
-        }
-        self.nodes[node * 8 + octant(c, 0)] = m as u32;
-        self.touched += 1;
-        // A cleared cell frees the nodes it leaves empty, going up.
-        let mut level = 2;
-        while m == 0 && node != 0 && self.nodes[node * 8..node * 8 + 8].iter().all(|&w| w == 0) {
-            self.free.push(node as u32);
-            self.nodes[path[level]] = 0;
-            self.touched += 1;
-            node = path[level] / 8;
-            level += 1;
-        }
-        true
-    }
-
-    /// The nodes made afresh from the cells.
-    fn rebuild(&mut self) {
-        self.made += 1;
-        self.free.clear();
-        self.counts = Extent::of(self.cells.keys().copied());
-        let Some(built) = voxel_volume::octants::build(self.cells.iter().map(|(&c, &m)| (c, m))) else {
-            (self.min, self.size, self.org, self.levels, self.nodes) = ([0; 3], [0; 3], [0; 3], 0, vec![]);
-            return;
-        };
-        (self.min, self.size, self.org) = (built.min, built.size, built.min);
-        (self.levels, self.nodes) = (built.levels, built.nodes);
-    }
-
     /// The material at offset `cell`, going down from the node `node` of level `level` (the
     /// root: `(0, self.levels)`) and leaving in `at` the nodes of level 3 and 1 it went through.
     fn descend(&self, cell: [i32; 3], mut node: usize, mut level: u32, at: &mut At) -> u16 {
@@ -321,27 +215,13 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 impl Layout for Octree {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        let old = self.cells.get(&cell).copied().unwrap_or(0);
-        if old == material {
-            return;
-        }
-        world_changes::put(&mut self.cells, cell, material);
-        if (old == 0) != (material == 0) {
-            self.counts.count(cell, old == 0);
-        }
-        self.afresh = self.afresh || self.levels == 0 || !self.set(cell, material);
+        self.change(cell, material);
     }
     fn settle(&mut self, _: &Self::By) {
-        if std::mem::take(&mut self.afresh) || self.cells.is_empty() || 2 * 8 * self.free.len() > self.nodes.len() {
-            return self.rebuild();
-        }
-        (self.min, self.size) = self.counts.bounds();
+        self.settled();
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        let t = self;
-        let mut header: Vec<u32> = [t.min, t.size, t.org].concat().into_iter().map(|v| v as u32).collect();
-        header.extend([t.levels, 0, 0]);
-        vec![header, t.nodes.clone()]
+        vec![self.header(), self.nodes.clone()]
     }
 }
 
@@ -367,9 +247,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use crate::seeded::next;
     use super::*;
-    use crate::edges::world_changes::Change;
 
     /// At the bound of the region its input states: cells at both ends of it are held (the
     /// widest span it accepts), a cell one past either end lies outside it.
@@ -385,63 +263,16 @@ mod tests {
         ends(&component(), world_changes::of_cells, made);
     }
 
-    /// After random batches of cells set and cleared, in boxes across zero that widen as it
-    /// goes (the root growing, now and then by far cells), the nodes kept by the changes answer
-    /// every lookup, the bounds and `empty` as nodes made afresh; a change writes at most nine
-    /// words per level it goes through and sixteen per level the root grows, and all is made
-    /// afresh in few batches.
+    /// The nodes kept by the changes answer as made afresh ([`PointerTree`]'s
+    /// `kept_as_made_afresh`); a change writes at most nine words per level it goes through
+    /// and sixteen per level the root grows.
     #[test]
     fn kept_by_the_changes_as_made_afresh() {
-        let mut s = 29u64;
-        for round in 0..30 {
-            let mut kept = Octree::default();
-            let mut made = 0;
-            for batch in 0..40 {
-                let mut r = |m: i32| (next(&mut s) % (2 * m as u32 + 1)) as i32 - m;
-                let reach = 2 + batch / 2 + round / 3;
-                let mut changes = vec![];
-                for _ in 0..r(10) + 10 {
-                    let far = r(30) == 30;
-                    let cell = [0; 3].map(|_| if far { r(1 << 12) } else { r(reach) });
-                    let material = if r(2) < 0 { 0 } else { 1 + r(2).unsigned_abs() as u16 };
-                    changes.push(Change { cell, material });
-                }
-                for ch in &changes {
-                    let (before, levels) = (kept.touched, kept.levels);
-                    let made_before = kept.made;
-                    kept.apply(ch.cell, ch.material);
-                    kept.settle(&Default::default());
-                    if kept.made == made_before {
-                        let grown = (kept.levels - levels) as u64;
-                        let bound = 9 * kept.levels as u64 + 16 * grown;
-                        assert!(kept.touched - before <= bound, "round {round}: {}", kept.touched - before);
-                    }
-                }
-                made = kept.made;
-                let mut fresh = Octree { cells: kept.cells.clone(), ..Octree::default() };
-                fresh.rebuild();
-                assert_eq!(kept.bounds(), fresh.bounds(), "round {round}");
-                let mut at = Cursor::default();
-                let (lo, hi) = fresh.bounds();
-                for z in lo[2] - 1..=hi[2] {
-                    for y in lo[1] - 1..=hi[1] {
-                        for x in (lo[0] - 1..=hi[0]).take(64) {
-                            let m = fresh.material([x, y, z]);
-                            assert_eq!(kept.material([x, y, z]), m, "round {round}");
-                            assert_eq!(kept.material_at([x, y, z], &mut at), m, "round {round}");
-                        }
-                    }
-                    if hi[2] - lo[2] > 64 {
-                        break;
-                    }
-                }
-                for _ in 0..20 {
-                    let a = [0; 3].map(|_| r(reach + 2));
-                    let b = a.map(|v| v + 1 + r(3).abs());
-                    assert_eq!(kept.empty(a, b), fresh.empty(a, b), "round {round}");
-                }
-            }
-            assert!(made <= 15, "round {round}: made afresh {made} times");
-        }
+        crate::edges::voxel_volume::pointer_tree::kept_as_made_afresh(29, 0, |cells| {
+            let mut t = Octree::default();
+            t.cells.extend(cells.iter().map(|(&c, &m)| (c, m)));
+            t.rebuild();
+            t
+        });
     }
 }
