@@ -61,8 +61,7 @@ impl DynNode for Node {
                 colours.values.get(y * w + x).copied().unwrap_or_default()
             })
             .collect();
-        let levels: Vec<i64> =
-            padded.iter().map(|&c| (field::luma(c) * 255.0).floor().clamp(0.0, 255.0) as i64).collect();
+        let levels: Vec<i64> = padded.iter().map(|&c| i64::from(field::level(c))).collect();
         let l = table(&levels, pw, ph);
         let l2 = table(&levels.iter().map(|v| v * v).collect::<Vec<_>>(), pw, ph);
         let ch = [0, 1, 2].map(|k| table(&padded.iter().map(|c| f64::from(c[k])).collect::<Vec<_>>(), pw, ph));

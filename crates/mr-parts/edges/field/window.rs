@@ -4,8 +4,8 @@
 //! at any index, the mosaic, the fringes), the whole number a knob asks for ([`whole`]), its
 //! nine values in Rust ([`gather`]) and in WGSL ([`window_wgsl!`]), each a pixel beyond the
 //! frame's edge the edge's own and one past the colours' end black, and, for the references,
-//! its values gathered in another way ([`rows`]) and per channel in ascending order
-//! ([`sorted`]).
+//! its values gathered in another way ([`rows`], of any radius [`square`]) and per channel in
+//! ascending order ([`sorted`]).
 use std::sync::Arc;
 
 use super::{Field, Value};
@@ -68,9 +68,23 @@ pub(crate) use window_wgsl;
 
 /// The window around pixel `x`, `y` of `colours` in a frame `w` x `h`, row by row from the top:
 /// the references' side of [`gather`], by indices clamped in i64.
-pub fn rows(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64) -> [[Rgb; 3]; 3] {
+pub fn rows(colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> [[Rgb; 3]; 3] {
+    let v = square(colours, size, x, y, 1);
+    [0, 1, 2].map(|j| [0, 1, 2].map(|i| v[j * 3 + i]))
+}
+
+/// The `2r + 1` x `2r + 1` window around pixel `x`, `y` of `colours` in a frame `w` x `h`, row
+/// by row from the top left, by indices clamped in i64 (one past the colours' end black): the
+/// references' side of a window of any radius.
+pub fn square(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64, r: i64) -> Vec<Rgb> {
     let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
-    [-1, 0, 1].map(|dy| [-1, 0, 1].map(|dx| colours.get(index(x + dx, y + dy)).copied().unwrap_or_default()))
+    let mut v = Vec::new();
+    for dy in -r..=r {
+        for dx in -r..=r {
+            v.push(colours.get(index(x + dx, y + dy)).copied().unwrap_or_default());
+        }
+    }
+    v
 }
 
 /// Per channel, the nine values of the window around pixel `x`, `y` of `colours` in a frame

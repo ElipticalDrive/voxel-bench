@@ -11,7 +11,8 @@
 //! quotient to 24 significant bits by the bit below them and whether any bit further below or
 //! the remainder is not 0. The mean of finite values is never past the largest of them, so it
 //! is finite; an exact 0 is +0. Infinite or not-a-number values are outside its domain (they
-//! count as huge finite ones, alike in Rust and WGSL).
+//! count as huge finite ones, alike in Rust and WGSL). The references' side: [`rounded`], the
+//! same mean by exact f64 expansions ([`grow`], [`sign`], [`rounded_correctly`]).
 
 /// The digits of the sum: 2^-149 to past 2^128 times the largest weight sum, and two to spare.
 pub const LIMBS: usize = 20;
@@ -190,54 +191,82 @@ fn $self.exact_mean(a: ptr<function, array<i32, 21>>) -> f32 {
 }
 pub(crate) use exact_wgsl;
 
+
+/// Adds `x` to a non-overlapping f64 expansion exactly (Shewchuk's growing by two-sums).
+pub fn grow(e: &mut Vec<f64>, x: f64) {
+    let mut q = x;
+    let mut out = Vec::with_capacity(e.len() + 1);
+    for &v in e.iter() {
+        let s = q + v;
+        let bv = s - q;
+        let err = (q - (s - bv)) + (v - bv);
+        if err != 0.0 {
+            out.push(err);
+        }
+        q = s;
+    }
+    if q != 0.0 {
+        out.push(q);
+    }
+    *e = out;
+}
+
+/// The sign of `Σ w x - W t` for a midpoint `t`, by exact f64 expansions (each `w x` exact
+/// in f64: 24 bits times at most 15).
+pub fn sign(values: &[(f32, i32)], t: f64) -> f64 {
+    let mut e = Vec::new();
+    for &(x, w) in values {
+        grow(&mut e, f64::from(x) * f64::from(w));
+    }
+    let total: i32 = values.iter().map(|v| v.1).sum();
+    grow(&mut e, -(f64::from(total) * t));
+    e.last().map_or(0.0, |v| v.signum())
+}
+
+/// `r` is the correctly rounded mean: the exact mean lies between the midpoints to its
+/// neighbours, on a midpoint only where `r` is even.
+pub fn rounded_correctly(values: &[(f32, i32)], r: f32) -> bool {
+    let rd = f64::from(r);
+    let lo = (rd + f64::from(r.next_down())) / 2.0;
+    let hi = (rd + f64::from(r.next_up())) / 2.0;
+    let even = r.to_bits() & 1 == 0;
+    let a = if lo.is_finite() { sign(values, lo) } else { 1.0 };
+    let b = if hi.is_finite() { sign(values, hi) } else { -1.0 };
+    (a > 0.0 || (a == 0.0 && even)) && (b < 0.0 || (b == 0.0 && even))
+}
+
+/// The correctly rounded mean of `values` (each a value and its whole weight), found another
+/// way than [`Exact`], for the references: the exact sum held as an f64 expansion, its parts
+/// added in f64 over the weights' sum a first guess (within a step of the mean), then the
+/// neighbour towards the exact mean taken while the expansion says the guess is not the
+/// nearest ([`rounded_correctly`]); 0 takes the sign of the sum as [`Exact`] does (an exact 0
+/// is +0), no weight 0. Bit for bit [`Exact`]'s mean.
+pub fn rounded(values: &[(f32, i32)]) -> f32 {
+    let total: f64 = values.iter().map(|v| f64::from(v.1)).sum();
+    if total == 0.0 {
+        return 0.0;
+    }
+    let mut e = Vec::new();
+    values.iter().for_each(|&(x, w)| grow(&mut e, f64::from(x) * f64::from(w)));
+    let guess = e.iter().sum::<f64>() / total;
+    let mut r = (guess as f32).clamp(-f32::MAX, f32::MAX);
+    while !rounded_correctly(values, r) {
+        let below = (f64::from(r) + f64::from(r.next_down())) / 2.0;
+        r = if below.is_finite() && sign(values, below) < 0.0 { r.next_down() } else { r.next_up() };
+    }
+    if r != 0.0 {
+        r
+    } else if sign(values, 0.0) < 0.0 {
+        -0.0
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Exact, MOST_WEIGHT};
+    use super::{rounded, rounded_correctly, Exact, MOST_WEIGHT};
     use crate::same_bits::Made;
-
-    /// Adds `x` to a non-overlapping f64 expansion exactly (Shewchuk's growing by two-sums).
-    fn grow(e: &mut Vec<f64>, x: f64) {
-        let mut q = x;
-        let mut out = Vec::with_capacity(e.len() + 1);
-        for &v in e.iter() {
-            let s = q + v;
-            let bv = s - q;
-            let err = (q - (s - bv)) + (v - bv);
-            if err != 0.0 {
-                out.push(err);
-            }
-            q = s;
-        }
-        if q != 0.0 {
-            out.push(q);
-        }
-        *e = out;
-    }
-
-    /// The sign of `Σ w x - W t` for a midpoint `t`, by exact f64 expansions.
-    fn sign(values: &[(f32, i32)], t: f64) -> f64 {
-        let mut e = Vec::new();
-        for &(x, w) in values {
-            for _ in 0..w {
-                grow(&mut e, f64::from(x));
-            }
-        }
-        let total: i32 = values.iter().map(|v| v.1).sum();
-        grow(&mut e, -(f64::from(total) * t));
-        e.last().map_or(0.0, |v| v.signum())
-    }
-
-    /// `r` is the correctly rounded mean: the exact mean lies between the midpoints to its
-    /// neighbours, on a midpoint only where `r` is even.
-    fn rounded_correctly(values: &[(f32, i32)], r: f32) -> bool {
-        let rd = f64::from(r);
-        let lo = (rd + f64::from(r.next_down())) / 2.0;
-        let hi = (rd + f64::from(r.next_up())) / 2.0;
-        let even = r.to_bits() & 1 == 0;
-        let a = if lo.is_finite() { sign(values, lo) } else { 1.0 };
-        let b = if hi.is_finite() { sign(values, hi) } else { -1.0 };
-        (a > 0.0 || (a == 0.0 && even)) && (b < 0.0 || (b == 0.0 && even))
-    }
 
     fn mean(values: &[(f32, i32)]) -> f32 {
         let mut e = Exact::default();
@@ -246,7 +275,8 @@ mod tests {
     }
 
     /// Random values of every size and sign, cancelling ones, tiny ones beside huge ones,
-    /// subnormal ones, counts 1 to 289 and whole weights: each mean is rounded correctly.
+    /// subnormal ones, counts 1 to 289 and whole weights: each mean is rounded correctly, and
+    /// the expansions' mean (`rounded`) is the same to the bit.
     #[test]
     fn the_mean_is_the_exact_one_rounded_to_nearest() {
         let mut m = Made::new(11);
@@ -273,6 +303,7 @@ mod tests {
             }
             let r = mean(&values);
             assert!(r.is_finite() && rounded_correctly(&values, r), "round {round}: {r:e} of {values:?}");
+            assert_eq!(rounded(&values).to_bits(), r.to_bits(), "round {round}: the expansions' mean");
             let off = f32::from_bits(r.to_bits() + 1);
             assert!(!off.is_finite() || !rounded_correctly(&values, off), "round {round}: {off:e} passes too");
         }

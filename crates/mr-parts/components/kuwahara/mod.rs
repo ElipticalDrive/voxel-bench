@@ -2,7 +2,7 @@
 //! Of the four quadrant windows of side `radius + 1` meeting at a pixel (left and up, right and
 //! up, left and down, right and down; a pixel beyond the frame's edge the edge's own and one
 //! past the colours' end black), the one whose lumas vary least gives the pixel its mean colour.
-//! The luma is `field::luma` taken to a whole level, `floor(255 luma)` held to 0 ..= 255, so
+//! The luma is taken to a whole level (`field::level`: `floor(255 luma)` held to 0 ..= 255), so
 //! the variance is compared as the whole number `n Σl² - (Σl)²` (the same `n` for all four,
 //! exact in i32 up to the largest radius, 8), the first quadrant kept on a tie: no rounding
 //! decides a choice. The mean is the window's exact sum divided by `n` and rounded once to the
@@ -15,12 +15,6 @@ use mr_core::{Component, DynNode, Io, KnobDecl};
 
 /// The largest radius; the knob is clamped to 0 ..= this.
 pub const MOST: u32 = 8;
-
-/// The whole luma level of colour `c`, 0 ..= 255.
-#[inline]
-fn level(c: Rgb) -> i32 {
-    (field::luma(c) * 255.0).floor().clamp(0.0, 255.0) as i32
-}
 
 /// The colour of pixel `px` of `colours`, a frame `size` large, smoothed over windows of side
 /// `r + 1`.
@@ -35,7 +29,7 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb {
         let o = corner(q);
         let (mut s, mut s2) = (0, 0);
         for t in 0..n {
-            let l = level(at(o, t));
+            let l = field::level(at(o, t));
             s += l;
             s2 += l * l;
         }
@@ -55,13 +49,9 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb {
 
 const WGSL: &str = concat!(
     "\n",
-    field::luma_wgsl!("colour"),
+    field::level_wgsl!("colour"),
     field::mean::exact_wgsl!(),
-    "fn $self.level(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> i32 {
-    return i32(clamp(floor($self.luma(px, dx, dy, screen) * 255.0), 0.0, 255.0));
-}
-
-fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
+    "fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let r = i32(clamp(floor($knob.radius), 0.0, 8.0));
     let side = r + 1;
     let n = side * side;
@@ -172,7 +162,7 @@ mod tests {
                         .collect()
                 };
                 let spread = |v: &[[f32; 3]]| {
-                    let l: Vec<f64> = v.iter().map(|&c| f64::from(super::level(c))).collect();
+                    let l: Vec<f64> = v.iter().map(|&c| f64::from(crate::edges::field::level(c))).collect();
                     let mean = l.iter().sum::<f64>() / l.len() as f64;
                     l.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>()
                 };

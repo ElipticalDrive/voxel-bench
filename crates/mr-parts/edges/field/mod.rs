@@ -126,6 +126,27 @@ macro_rules! luma_wgsl {
 }
 pub(crate) use luma_wgsl;
 
+/// The whole luma level of colour `c`: `floor(255 luma)` held to 0 ..= 255 (Kuwahara's
+/// smoothing, the bilateral filter). The scalar side of [`level_wgsl!`].
+#[inline]
+pub fn level(c: crate::image::Rgb) -> i32 {
+    (luma(c) * 255.0).floor().clamp(0.0, 255.0) as i32
+}
+
+/// The WGSL of [`level`] at a pixel of a colour field read at any index, its input port named
+/// `$port`: `fn $self.level(px, dx, dy, screen) -> i32`, with [`luma_wgsl!`].
+macro_rules! level_wgsl {
+    ($port:literal) => {
+        concat!(
+            $crate::edges::field::luma_wgsl!($port),
+            "fn $self.level(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> i32 {\n",
+            "    return i32(clamp(floor($self.luma(px, dx, dy, screen) * 255.0), 0.0, 255.0));\n",
+            "}\n"
+        )
+    };
+}
+pub(crate) use level_wgsl;
+
 /// The value at index `i` of a whole grid's field.
 #[inline]
 pub fn at<T>(v: &Value<T>, i: usize) -> &T {
