@@ -43,7 +43,10 @@ mod tests {
     use crate::mean::rounded_sum;
 
     /// Over a few thousand pairs (equal ones, black last frames, negatives) and four weights,
-    /// the blend is `last + w c - w last` (each product exact in f64) rounded once.
+    /// the blend is `last + w c - w last` (each product exact in f64) rounded once; equal colours
+    /// stay. A pair where two roundings (the difference, then the product and sum) are a step
+    /// off: colour 0x1.5ff286p-1, last 0x1.d624aap-3 at weight 1/4 blend to 0x1.604702p-2, not
+    /// 0x1.604704p-2.
     #[test]
     fn the_exact_blend_rounded_once() {
         let mut s = 0x2545_f491_u32;
@@ -56,13 +59,24 @@ mod tests {
         for w in [0.25_f32, 0.1, 0.9, 1.0, 0.0] {
             for k in 0..4000 {
                 let c = next();
-                let l = if k % 3 == 0 { 0.0 } else { next() };
+                let l = match k % 4 {
+                    0 => c,
+                    1 => 0.0,
+                    _ => next(),
+                };
+                let a = blend(c, l, w);
                 let (wc, wl) = (f64::from(w) * f64::from(c), f64::from(w) * f64::from(l));
                 let want = rounded_sum(&[f64::from(l), wc, -wl]);
-                assert_eq!(blend(c, l, w).to_bits(), want.to_bits(), "c {c} last {l} weight {w}");
+                assert_eq!(a.to_bits(), want.to_bits(), "c {c} last {l} weight {w}");
+                if k % 4 == 0 && c != 0.0 {
+                    assert_eq!(a, c, "equal colours stay");
+                }
             }
         }
         assert_eq!(blend(1.0, 0.0, 0.25), 0.25);
         assert_eq!(blend(0.0, 1.0, 0.25), 0.75);
+        let (c, l) = (f32::from_bits(0x3f2f_f943), f32::from_bits(0x3e6b_1255));
+        assert_eq!(l + 0.25 * (c - l), f32::from_bits(0x3eb0_2382), "two roundings");
+        assert_eq!(blend(c, l, 0.25), f32::from_bits(0x3eb0_2381));
     }
 }
