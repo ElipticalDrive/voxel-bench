@@ -2,17 +2,21 @@
 //! more than 8 cells splits its box's longest axis at the median cell's coordinate (cells below
 //! it go left, the rest right; when no cell lies below the median, at the next coordinate
 //! above the lowest, so both sides hold cells), one of at most 8 is a leaf listing them. A
-//! lookup descends by the splits and scans a leaf. The tree has no room for a change: it is
-//! rebuilt from the cells after each update (sorting at every level, O(n log^2 n) for n cells,
-//! however few changed). It offers `empty`, exact, by box query (descending only into nodes
-//! whose box meets the asked box; on the GPU, a query deeper than its stack of 64 says
-//! "cannot say").
+//! lookup descends by the splits and scans a leaf. Each leaf owns [`SLOTS`] places of the list,
+//! so the tree is kept by the changes alone: a change descends to its leaf and writes there (a
+//! material 1 word; a new cell its place and the leaf's count, 5, plus 6 per box on the path it
+//! grows; a cleared one the leaf's last cell moved into its place and the count, 5); boxes grow
+//! but do not shrink (the root's follows the cells' extent, 6 words when it moves). It is made
+//! afresh (sorting at every level, O(n log^2 n) for n cells) only when a new cell's leaf is
+//! full or fewer than half the cells it was made from are left. It offers `empty`, exact, by
+//! box query (descending only into nodes whose box meets the asked box; on the GPU, a query
+//! deeper than its stack of 64 says "cannot say").
 use std::{collections::HashMap, sync::Arc};
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -20,6 +24,8 @@ use mr_core::Component;
 
 /// The most cells a leaf lists.
 const LEAF: usize = 8;
+/// The places of the list a leaf owns: room for as many cells again as it is made with.
+const SLOTS: usize = 2 * LEAF;
 
 /// A node: the box of its cells (max exclusive) and its kind.
 #[derive(Clone, Copy)]
@@ -33,7 +39,7 @@ struct KdNode {
 enum Kind {
     /// Cells with `axis` below `at` in the node after this one, the rest in node `right`.
     Split { axis: usize, at: i32, right: u32 },
-    /// Cells `first..first + count` of the tree's list.
+    /// Cells `first..first + count` of the tree's list (`first` a multiple of [`SLOTS`]).
     Leaf { first: u32, count: u32 },
 }
 
@@ -41,10 +47,18 @@ enum Kind {
 pub struct Tree {
     /// Every non-empty cell (what the tree is made from).
     cells: HashMap<[i32; 3], u16>,
-    /// The cells in leaf order.
+    /// The cells in leaf order, [`SLOTS`] places per leaf.
     list: Vec<([i32; 3], u16)>,
     /// The nodes, each before its subtrees, the root first (none without cells).
     nodes: Vec<KdNode>,
+    /// The cells' extent (the root's box).
+    extent: Extent,
+    /// The cells it was last made afresh from.
+    built: usize,
+    /// A change of this batch did not fit: made afresh when it is settled.
+    remake: bool,
+    /// Times it was made afresh.
+    made: u64,
 }
 
 /// The box of `cells`, max exclusive.
@@ -79,14 +93,63 @@ fn build(cells: &mut [([i32; 3], u16)], first: usize, nodes: &mut Vec<KdNode>) {
 }
 
 impl Tree {
-    /// The tree made afresh from the cells.
+    /// The tree made afresh from the cells, each leaf's cells at the start of its places.
     fn rebuild(&mut self) {
-        self.list = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
-        self.list.sort_unstable();
+        let mut cells: Vec<_> = self.cells.iter().map(|(&c, &m)| (c, m)).collect();
+        cells.sort_unstable();
         self.nodes.clear();
-        if !self.list.is_empty() {
-            build(&mut self.list, 0, &mut self.nodes);
+        if !cells.is_empty() {
+            build(&mut cells, 0, &mut self.nodes);
         }
+        self.list.clear();
+        for n in &mut self.nodes {
+            if let Kind::Leaf { first, count } = &mut n.kind {
+                let at = self.list.len();
+                self.list.extend_from_slice(&cells[*first as usize..(*first + *count) as usize]);
+                self.list.resize(at + SLOTS, ([0; 3], 0));
+                *first = at as u32;
+            }
+        }
+        self.extent = Extent::of(self.cells.keys().copied());
+        (self.built, self.remake, self.made) = (self.cells.len(), false, self.made + 1);
+    }
+    /// The nodes from the root to the leaf `cell` descends to by the splits (the leaf last).
+    fn path(&self, cell: [i32; 3]) -> Vec<usize> {
+        let mut path = vec![0];
+        while let Kind::Split { axis, at, right } = self.nodes[*path.last().unwrap()].kind {
+            let i = *path.last().unwrap();
+            path.push(if cell[axis] < at { i + 1 } else { right as usize });
+        }
+        path
+    }
+    /// One change kept in the tree: `false` where it cannot be (a new cell's leaf full).
+    fn keep(&mut self, cell: [i32; 3], was: u16, material: u16) -> bool {
+        let path = self.path(cell);
+        let leaf = *path.last().unwrap();
+        let Kind::Leaf { first, count } = self.nodes[leaf].kind else { unreachable!() };
+        let (first, count) = (first as usize, count as usize);
+        let slot = (first..first + count).find(|&i| self.list[i].0 == cell);
+        match (was, material, slot) {
+            (0, _, _) => {
+                if count == SLOTS {
+                    return false;
+                }
+                self.list[first + count] = (cell, material);
+                for &i in &path {
+                    let n = &mut self.nodes[i];
+                    n.lo = [0, 1, 2].map(|a| n.lo[a].min(cell[a]));
+                    n.hi = [0, 1, 2].map(|a| n.hi[a].max(cell[a] + 1));
+                }
+                self.nodes[leaf].kind = Kind::Leaf { first: first as u32, count: count as u32 + 1 };
+            }
+            (_, 0, Some(i)) => {
+                self.list[i] = self.list[first + count - 1];
+                self.nodes[leaf].kind = Kind::Leaf { first: first as u32, count: count as u32 - 1 };
+            }
+            (_, _, Some(i)) => self.list[i].1 = material,
+            (_, _, None) => unreachable!("a cell held is in its leaf"),
+        }
+        true
     }
 }
 
@@ -200,10 +263,28 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 impl Layout for Tree {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let was = self.cells.get(&cell).copied().unwrap_or(0);
+        if was == material {
+            return;
+        }
         world_changes::put(&mut self.cells, cell, material);
+        if (was == 0) != (material == 0) {
+            self.extent.count(cell, material != 0);
+        }
+        if !self.remake && !self.nodes.is_empty() {
+            self.remake = !self.keep(cell, was, material);
+        } else {
+            self.remake = true;
+        }
     }
+    /// Made afresh where a change did not fit or fewer than half its cells are left; otherwise
+    /// the root's box follows the cells' extent.
     fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+        if self.remake || self.cells.is_empty() || self.cells.len() * 2 < self.built {
+            self.rebuild();
+        } else if let Some((lo, hi)) = self.extent.ends() {
+            (self.nodes[0].lo, self.nodes[0].hi) = (lo, hi.map(|v| v + 1));
+        }
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let t = self;
@@ -237,7 +318,9 @@ pub fn volume(node: &Node) -> Arc<Tree> {
 
 pub fn component() -> Component {
     kept::component::<Tree>(
-        "A k-d tree over the non-empty cells, split at the median of the longest axis, leaves of at most 8; rebuilt per update.",
+        "A k-d tree over the non-empty cells, split at the median of the longest axis, leaves \
+         of at most 8 made with room for as many again; kept by the changes, made afresh when a \
+         leaf is full.",
         world_changes::port("changes").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
@@ -289,5 +372,73 @@ mod tests {
         let mut t = Tree::default();
         t.rebuild();
         assert!(t.empty([0; 3], [9; 3]) && t.material([0; 3]) == 0);
+    }
+
+    /// Random batches of changes (new, changed and cleared cells in small boxes): the tree kept
+    /// by the changes answers every cell of the box, the bounds and `empty` of boxes as the one
+    /// made afresh does; a batch it is not made afresh for writes at most 5 words plus 6 per box
+    /// on the path a change, and 6 for the bounds (the words compared); made afresh only now
+    /// and then.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        use crate::edges::world_changes::Change;
+        let mut s = 47u64;
+        let (mut batches, mut remade) = (0, 0);
+        for round in 0..30 {
+            let mut r = |m: i32| (crate::seeded::next(&mut s) % m as u32) as i32;
+            let n = [2 + r(14), 2 + r(14), 2 + r(14)];
+            let mut kept = Tree::default();
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(40) {
+                    let c = [r(n[0]) - 1, r(n[1]) - 1, r(n[2]) - 1];
+                    batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(3) as u16 });
+                }
+                let changes: Vec<_> =
+                    batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                let (before, was) = (kept.words(), kept.made);
+                let depth = (0..kept.nodes.len()).map(|i| kept_depth(&kept, i)).max().unwrap_or(0);
+                kept::updated(&mut kept, &Arc::new(changes.clone()));
+                if kept.made == was {
+                    let after = kept.words();
+                    let written: usize = before
+                        .iter()
+                        .zip(&after)
+                        .map(|(b, a)| {
+                            assert_eq!(b.len(), a.len(), "round {round}");
+                            b.iter().zip(a).filter(|(x, y)| x != y).count()
+                        })
+                        .sum();
+                    assert!(written <= changes.len() * (5 + 6 * depth) + 6, "round {round}");
+                }
+                (batches, remade) = (batches + 1, remade + (kept.made - was));
+                let mut fresh = Tree { cells: kept.cells.clone(), ..Tree::default() };
+                fresh.rebuild();
+                assert_eq!(kept.bounds(), fresh.bounds(), "round {round}");
+                for x in -2..n[0] {
+                    for y in -2..n[1] {
+                        for z in -2..n[2] {
+                            let c = [x, y, z];
+                            assert_eq!(kept.material(c), fresh.material(c), "round {round}");
+                            let top = [x + 1 + r(4), y + 1 + r(4), z + 1 + r(4)];
+                            assert_eq!(kept.empty(c, top), fresh.empty(c, top), "round {round}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(remade * 4 < batches, "made afresh {remade} times in {batches} batches");
+    }
+
+    /// The nodes on the path from the root to node `i`, itself included.
+    fn kept_depth(t: &Tree, i: usize) -> usize {
+        let mut at = 0;
+        let mut d = 1;
+        while at != i {
+            let Kind::Split { right, .. } = t.nodes[at].kind else { return 0 };
+            at = if (i as u32) < right { at + 1 } else { right as usize };
+            d += 1;
+        }
+        d
     }
 }
