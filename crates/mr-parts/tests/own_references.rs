@@ -10,6 +10,7 @@ const PICTURES: &str = "Arc<Pictures>";
 
 #[test]
 fn graphs_reading_pictures_give_their_references_image() {
+    let _keep = mr_core::Keep::new();
     let reads = |g: &mr_core::Graph| g.inputs.iter().any(|i| i.ty == PICTURES);
     let lib = mr_parts::library();
     let reference = |c: &str| lib.component(c).and_then(|c| mr_core::meta::meaning(&lib, &c)) == Some(mr_core::Meaning::Reference);
