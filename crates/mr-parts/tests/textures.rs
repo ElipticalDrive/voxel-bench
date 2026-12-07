@@ -409,14 +409,18 @@ fn every_shipped_graph_builds_with_textures() {
             let Some(c) = lib.component(&n.component) else { continue };
             let pictures = c.inputs.iter().find(|p| p.ty == mr_core::input::stored_type(&lib, "Arc<Pictures>").expect("pictures").ty);
             if let Some(p) = pictures.filter(|_| c.inputs.iter().any(|p| p.reads.iter().any(|r| r.0 == "place"))) {
-                more.push_str(&format!("edge pictures -> {}.{}\n", n.id, p.name));
+                // A graph feeding the port itself is built as it stands.
+                if !text.contains(&format!("-> {}.{}\n", n.id, p.name)) {
+                    more.push_str(&format!("edge fed_pictures -> {}.{}\n", n.id, p.name));
+                }
             }
         }
-        if more.is_empty() {
-            continue;
-        }
+        let text = match more.is_empty() {
+            true if text.contains(": Arc<Pictures>") => text,
+            true => continue,
+            false => format!("{text}\ninput fed_pictures : Arc<Pictures>\n{more}"),
+        };
         fed += 1;
-        let text = format!("{text}\ninput pictures : Arc<Pictures>\n{more}");
         let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let options = Options { builds: Builds::Wait, ..Options::default() };
         match Program::compile_with(&g, &lib, options) {
