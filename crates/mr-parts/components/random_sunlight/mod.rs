@@ -17,8 +17,7 @@ impl DynNode for Node {
         let r = |i: u32, lo: f32, specials: &[f32]| number(hash(s ^ i), lo, 1.0, specials);
         self.frame += 1;
         let d = [r(0, -1.0, &[]), r(1, 1.0 / 16.0, &[]), r(2, -1.0, &[])];
-        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let toward = d.map(|c| c / len);
+        let toward = sunlight::unit(d);
         io.put::<Sunlight>(0, Sunlight { toward, strength: [3, 4, 5].map(|i| r(i, 0.0, &[0.0, 1.0])) });
     }
 }

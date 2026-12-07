@@ -1,0 +1,70 @@
+//! The sun's place in the sky at an hour of a day, for generators of a day's light: knobs
+//! `hour` (0 to 24, fractions allowed, local solar time: 12 the sun's highest), `latitude`
+//! (degrees, -90 to 90, north positive) and `day` (of the year, 0 the first of January; 80
+//! the March equinox, the default). Axes: +x east, +y up, +z south.
+//!
+//! The plain solar-position rule: the declination d = 23.44 deg sin(2 pi (day - 80) / 365),
+//! the hour angle h = 15 deg (hour - 12), and with the latitude p the direction towards the sun
+//! east = -cos d sin h, up = sin p sin d + cos p cos d cos h,
+//! north = cos p sin d - sin p cos d cos h,
+//! a unit vector by construction (a rotation of the celestial pole's frame); its `up` is the
+//! sine of the sun's elevation.
+use mr_core::{KnobDecl, Knobs, Vec3};
+
+/// The knobs of a day's light: the hour, the latitude, the day of the year.
+pub fn knobs() -> Vec<KnobDecl> {
+    vec![
+        KnobDecl { name: "hour", default: 12.0, doc: "local solar time, 0 to 24 (12: noon)", ..Default::default() },
+        KnobDecl { name: "latitude", default: 45.0, doc: "degrees north (negative: south), -90 to 90", ..Default::default() },
+        KnobDecl { name: "day", default: 80.0, doc: "day of the year from 0 (80: the March equinox)", ..Default::default() },
+    ]
+}
+
+/// The hour, latitude and day a node is made with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Day {
+    pub hour: f64,
+    pub latitude: f64,
+    pub day: f64,
+}
+
+impl Day {
+    /// From the knobs of [`knobs`].
+    pub fn of(k: &Knobs) -> Day {
+        Day { hour: k.get("hour"), latitude: k.get("latitude"), day: k.get("day") }
+    }
+
+    /// The unit direction towards the sun (x east, y up, z south), in f64; below the horizon
+    /// too (y negative).
+    pub fn sun(&self) -> [f64; 3] {
+        let d = (23.44f64.to_radians()) * (std::f64::consts::TAU * (self.day - 80.0) / 365.0).sin();
+        let h = (15.0 * (self.hour - 12.0)).to_radians();
+        let p = self.latitude.to_radians();
+        let east = -d.cos() * h.sin();
+        let up = p.sin() * d.sin() + p.cos() * d.cos() * h.cos();
+        let north = p.cos() * d.sin() - p.sin() * d.cos() * h.cos();
+        [east, up, -north]
+    }
+
+    /// The sine of the sun's elevation, -1 to 1 (0 on the horizon).
+    pub fn elevation(&self) -> f64 {
+        self.sun()[1]
+    }
+}
+
+/// The smooth step: 0 at or below `lo`, 1 at or above `hi`, 3 w^2 - 2 w^3 between (w the
+/// share of the way), its slope continuous.
+pub fn smooth(lo: f64, hi: f64, x: f64) -> f64 {
+    let w = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    w * w * (3.0 - 2.0 * w)
+}
+
+/// The colour `a` turning into `b` by the share `w` (0: `a`, 1: `b`).
+pub fn blend(a: [f64; 3], b: [f64; 3], w: f64) -> [f64; 3] {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * w)
+}
+
+/// `c` as f32.
+pub fn narrow(c: [f64; 3]) -> Vec3 {
+    c.map(|x| x as f32)
+}

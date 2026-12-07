@@ -3,6 +3,8 @@
 //! per colour component of a face's colour where it falls square on (1: the colour as it is). A
 //! plain value set at an input node; read from fewer than six words, all zeros (no direction,
 //! no strength: no sunlight).
+pub mod day;
+
 use mr_core::{ApiType, Difference, Field, Number, Port, Stored, Value, Vec3, math::rounding_steps};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -27,6 +29,13 @@ impl Sunlight {
         let f = |i: usize| f32::from_bits(words[i]);
         Sunlight { toward: [f(0), f(1), f(2)], strength: [f(3), f(4), f(5)] }
     }
+}
+
+/// `d` scaled to length 1 (each step an f32 one: the root of the sum of squares, then a
+/// quotient per component).
+pub fn unit(d: Vec3) -> Vec3 {
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    d.map(|c| c / len)
 }
 
 const TYPES: &[ApiType] = &[ApiType {
