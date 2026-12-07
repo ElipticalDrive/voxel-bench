@@ -76,6 +76,7 @@ pub fn component() -> Component {
             name: "strength",
             default: 1.0,
             doc: "the share of the blur, 0 to 1 (clamped): 1 the blur alone, between a mix of it and the pixel, 0 the input given back as it is",
+            range: Some((0.0, 1.0)),
             ..Default::default()
         }],
         functions: vec![field::window::function("blurred", camera_data::pixels, vec!["scalar", "wgsl"])],

@@ -54,6 +54,7 @@ const KNOB: KnobDecl = KnobDecl {
     default: 2.0,
     doc: "how many pixels red is read to the left and blue to the right, 0 to 16 (its whole part, clamped); 0 the input given back as it is",
     modes: &[],
+    range: Some((0.0, 16.0)),
 };
 
 pub fn component() -> Component {

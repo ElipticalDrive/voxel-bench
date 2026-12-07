@@ -649,6 +649,8 @@ is checked at compile time.
 - A technique states, as a fact, the region of inputs it accepts (a column march exact only
   for level cameras); generators sample inside it and the score names the region. A knob may
   declare its distinct modes, and the check tries each (owner, 2026-11-30).
+  - **◇** A knob may declare its meaningful range, the lowest and highest value worth
+    setting; it is not a clamp: a value outside it is still accepted and nothing is clamped.
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
     knob, and the test of membership and the generator staying inside receive the knob's
     value, so the region follows the variant; the number written in the node is only the

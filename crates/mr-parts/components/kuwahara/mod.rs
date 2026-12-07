@@ -111,6 +111,7 @@ const KNOB: KnobDecl = KnobDecl {
     default: 3.0,
     doc: "how far each quadrant window reaches from the pixel, 0 to 8 (its whole part, clamped); 0 the input given back as it is",
     modes: &[],
+    range: Some((0.0, 8.0)),
 };
 
 pub fn component() -> Component {

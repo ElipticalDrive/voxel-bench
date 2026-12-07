@@ -5,13 +5,13 @@ use mr_core::KnobDecl;
 
 /// The knob `exposure` at `default`.
 const fn exposure(default: f64) -> KnobDecl {
-    KnobDecl { name: "exposure", default, doc: "each channel is multiplied by it before the curve", modes: &[] }
+    KnobDecl { name: "exposure", default, doc: "each channel is multiplied by it before the curve", modes: &[], range: None }
 }
 
 /// Hable's filmic curve: `exposure` (his exposure bias 2 by default) and `white` (11.2).
 pub const FILMIC: [KnobDecl; 2] = [
     exposure(2.0),
-    KnobDecl { name: "white", default: 11.2, doc: "the exposed brightness the curve maps to 1", modes: &[] },
+    KnobDecl { name: "white", default: 11.2, doc: "the exposed brightness the curve maps to 1", modes: &[], range: None },
 ];
 
 /// The Khronos PBR Neutral tone mapper: `exposure` alone (1).

@@ -59,7 +59,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         doc: "Gives a number.",
         inputs: vec![],
         outputs: vec![Port::of::<u32>("out")],
-        knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", modes: &[] }],
+        knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", modes: &[], range: None }],
         functions: vec![FnDecl {
             name: "give",
             domain: Domain::Once,
@@ -148,5 +148,23 @@ fn a_subtype_field_takes_any_value_and_lists_none() {
     for f in [LISTING, DEFAULTING] {
         let form: &'static [MetaField] = Box::leak(vec![MetaField::IS_COMPARED, f].into_boxed_slice());
         assert_eq!(meta::fit(&NodeType { form, ..typed() }, &[("is", "technique"), ("kind", "a")]), Err(said.into()));
+    }
+}
+
+/// A knob's declared range reaches the library's component as declared, and is no clamp: a
+/// value past either end is given as written.
+#[test]
+fn a_declared_range_reaches_the_library_and_clamps_nothing() {
+    const RANGED: KnobDecl = KnobDecl { name: "k", default: 2.0, range: Some((1.0, 4.0)), ..KnobDecl::NONE };
+    let lib = Library::new(
+        vec![("number", mr_core::component_maker(|| Component { knobs: vec![RANGED, KnobDecl { name: "j", ..KnobDecl::NONE }], ..stating(&[]) }))],
+        vec![("number", typed)],
+        vec![],
+    );
+    let c = lib.component("number").unwrap();
+    assert_eq!(c.knobs.iter().map(|k| k.range).collect::<Vec<_>>(), [Some((1.0, 4.0)), None]);
+    for v in ["-3", "0.5", "9", "1000"] {
+        let g = mr_core::graph::Graph::parse_in(&format!("node n = number k={v}\n"), &lib).unwrap();
+        assert_eq!(g.nodes[0].knobs, [("k".to_string(), v.parse().unwrap())]);
     }
 }

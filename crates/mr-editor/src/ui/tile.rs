@@ -291,6 +291,7 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
                     name: if auto { "max (99th percentile)" } else { "max" },
                     doc: "the largest value of the ramp, above which it is white",
                     modes: &[],
+                    range: None,
                     refused: &[],
                 };
                 if let Some(set) = knobs::row(ui, Id::new(("max", open.id, &output.name, field)), &row) {

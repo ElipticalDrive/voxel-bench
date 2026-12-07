@@ -307,6 +307,9 @@ pub fn row(r: &crate::ui::knobs::Row) -> Vec<String> {
     if !r.modes.is_empty() {
         out.push(format!("It takes one of: {}.", r.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
     }
+    if let Some(range) = r.range {
+        out.push(range_said(range));
+    }
     if !r.mark.is_empty() {
         out.push(format!("{} Who sets it: {}.", r.mark, r.marked));
     }
@@ -315,6 +318,12 @@ pub fn row(r: &crate::ui::knobs::Row) -> Vec<String> {
     }
     out.extend(r.refused.iter().map(|w| format!("Refused: {w}")));
     out
+}
+
+/// The sentence saying a knob's declared range.
+pub fn range_said((low, high): (f64, f64)) -> String {
+    let n = crate::scene::number;
+    format!("Its meaningful range is {} to {}; a value outside it is accepted as it is.", n(low), n(high))
 }
 
 fn end_feeding(g: &Graph, to: &End) -> Vec<String> {

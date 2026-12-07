@@ -88,18 +88,21 @@ const KNOBS: [KnobDecl; 3] = [
         default: 3.0,
         doc: "the largest offset in pixels, at the ripple's crests, 0 to 32 (its whole part, clamped); 0 the input given back as it is",
         modes: &[],
+        range: Some((0.0, 32.0)),
     },
     KnobDecl {
         name: "scale",
         default: 24.0,
         doc: "the ripple's period in pixels, 2 to 1024 (its whole part, clamped)",
         modes: &[],
+        range: Some((2.0, 1024.0)),
     },
     KnobDecl {
         name: "phase",
         default: 0.0,
         doc: "how many pixels the ripple is moved along, a whole number (its whole part, clamped to 2^20 either way); fed by a graph, it animates the ripple",
         modes: &[],
+        range: None,
     },
 ];
 

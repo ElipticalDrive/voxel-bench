@@ -22,24 +22,28 @@ pub const KNOBS: [KnobDecl; 4] = [
         default: 2.0,
         doc: "the window's half side r, 0 to 4 (its whole part, clamped): (2 r + 1)^2 pixels around each pixel",
         modes: &[],
+        range: None,
     },
     KnobDecl {
         name: "bias",
         default: 0.25,
         doc: "the distance, 0 or more, a neighbour must lie nearer than the pixel to count as an occluder",
         modes: &[],
+        range: None,
     },
     KnobDecl {
         name: "range",
         default: 4.0,
         doc: "the distance, above 0, beyond which a nearer neighbour is no occluder: a far-off foreground casts no halo",
         modes: &[],
+        range: None,
     },
     KnobDecl {
         name: "strength",
         default: 0.5,
         doc: "0 to 1 (clamped), in whole 128ths (the nearest, ties to even): the darkening when every pixel of the window occludes",
         modes: &[],
+        range: None,
     },
 ];
 

@@ -614,6 +614,7 @@ fn node_type : Any -> NodeType
 fn reference : NodeType -> Reference
 fn region : Any -> Region                  -- the inputs a technique accepts, stated as a fact
 fn modes : Knob -> {Any}
+fn range : Knob -> Any                     -- the lowest and highest value worth setting
 fn policy : Any -> Policy                  -- corner cases: a ray starting on a shared face, a graze, a tie
 fn wanted : Any -> Any                     -- the speed, timing and consistency the user asks at run time
 const ReferenceRenderer : Graph
@@ -661,6 +662,7 @@ Q13 o:11-30 must all t: Technique | declares(t, region(t)) and "generators sampl
               -- a column march exact only for level cameras
 Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
 Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
+Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
 Q14a o:12-02 must "the node type of a source declares what checks its contract"

@@ -1940,3 +1940,55 @@ fn the_graph_files_are_a_window_of_their_own() {
     assert!(h.asked().is_none());
     assert_eq!(h.app.editor.shown().unwrap().doc.graph(), &other.1, "{stem}");
 }
+
+/// A knob's row offers a slider over the range its component declares, and only then: a drag
+/// past its right end sets the highest value of the range, a value typed past the range is kept
+/// as typed. The sentences explaining a row say the range where one is declared, else none.
+#[test]
+fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
+    let mut h = Hand::new("spine.graph", "wait compiled\nshow knobs");
+    let lib = &h.app.editor.library;
+    let ranged = |n: &str| lib.component(n).and_then(|c| c.knobs.iter().find(|k| k.range.is_some()).cloned());
+    let (component, knob) = lib.components().iter().find_map(|(n, _)| ranged(n).map(|k| (n.to_string(), k))).expect("a knob declaring a range");
+    let (low, high) = knob.range.unwrap();
+    let g = h.graph();
+    let prim = g.nodes.iter().find(|n| n.id == prim_id()).unwrap();
+    assert!(lib.node(&g, prim).component.unwrap().knobs.iter().all(|k| k.range.is_none()));
+    // The explaining sentences.
+    let said = |range| {
+        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default, default: Some(knob.default), name: knob.name, doc: knob.doc, modes: knob.modes, range, refused: &[] };
+        mr_editor::explain::row(&row)
+    };
+    assert!(said(knob.range).contains(&mr_editor::explain::range_said((low, high))), "{:?}", said(knob.range));
+    assert!(!said(None).iter().any(|s| s.contains("range")), "{:?}", said(None));
+    let tip = mr_editor::ui::knobs::slider_tip(low, high);
+    let tipped = |h: &Hand| h.texts.iter().any(|t| t.0.starts_with("drag over its range"));
+    // A row without a range: the value's field and the name, nothing between.
+    h.settle();
+    let f = h.find("filter: node, component or knob");
+    let name = |h: &Hand, text: &str| h.texts.iter().find(|t| t.0 == text && t.1.min.y > f.max.y && t.1.min.x >= f.min.x - 10.0).unwrap().1;
+    let tmax = name(&h, "tmax");
+    h.at(pos2(tmax.min.x - 20.0, tmax.center().y));
+    h.frames(60);
+    assert!(!tipped(&h));
+    // A row with one: the slider between them.
+    h.run(&format!("add-node ranged {component}"));
+    h.click(f.center());
+    h.write("ranged");
+    h.settle();
+    let at = name(&h, knob.name);
+    let value = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == "ranged").unwrap().knobs.iter().find(|k| k.0 == knob.name).map(|k| k.1);
+    let slider = pos2(at.min.x - 30.0, at.center().y);
+    h.at(slider);
+    h.frames(60);
+    assert!(h.texts.iter().any(|t| t.0 == tip), "{:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    h.drag(slider, pos2(at.min.x + 40.0, at.center().y), PointerButton::Primary);
+    h.settle();
+    assert_eq!(value(&h), Some(high));
+    let past = high * 10.0 + 1.0;
+    h.click(pos2(at.min.x - 100.0, at.center().y));
+    h.write(&past.to_string());
+    h.key(Key::Enter);
+    h.settle();
+    assert_eq!(value(&h), Some(past));
+}

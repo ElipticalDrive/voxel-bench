@@ -259,6 +259,7 @@ pub fn component() -> Component {
             default: 1.0,
             doc: "1 patches the columns changed (rebuilding when their box changes), 0 rebuilds on any change",
             modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }],
+            range: None,
         }],
         functions: vec![
             FnDecl {

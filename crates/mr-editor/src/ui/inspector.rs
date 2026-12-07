@@ -37,6 +37,7 @@ pub fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], r
             name,
             doc: decl.map_or("", |d| d.doc),
             modes: decl.map_or(&[], |d| d.modes),
+            range: decl.and_then(|d| d.range),
             refused: &refused,
         };
         if let Some(to) = knobs::row(ui, id.with(name), &row) {

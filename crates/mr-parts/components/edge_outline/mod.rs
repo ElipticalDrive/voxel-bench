@@ -69,6 +69,7 @@ const KNOB: KnobDecl = KnobDecl {
     default: 1.0,
     doc: "how dark an edge is drawn, 0 to 1: a pixel kept at 1 - strength · min(|gx| + |gy|, 1) of itself (0: unchanged; 1: black where the measure reaches 1)",
     modes: &[],
+    range: None,
 };
 
 pub fn component() -> Component {

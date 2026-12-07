@@ -17,11 +17,15 @@ pub struct KnobDecl {
     /// as opposed to a magnitude): the checks of components try every one. Empty: tried at
     /// its default only.
     pub modes: &'static [Mode],
+    /// Its meaningful range, if declared: the lowest and highest value worth setting (for a
+    /// slider over it, and said where the knob is explained). Not a clamp: a value outside it
+    /// is accepted unchanged.
+    pub range: Option<(f64, f64)>,
 }
 
 impl KnobDecl {
-    /// A knob stating nothing: no name, 0, no doc, no modes.
-    pub const NONE: KnobDecl = KnobDecl { name: "", default: 0.0, doc: "", modes: &[] };
+    /// A knob stating nothing: no name, 0, no doc, no modes, no range.
+    pub const NONE: KnobDecl = KnobDecl { name: "", default: 0.0, doc: "", modes: &[], range: None };
 }
 
 impl Default for KnobDecl {

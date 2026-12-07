@@ -76,12 +76,14 @@ const KNOBS: [KnobDecl; 2] = [
         default: 0.1,
         doc: "how far the grain moves a pixel's channels, 0 to 1 (whole 4096ths, taken down): each moved by strength times a number from -1/2 to 1/2; 0 the input given back as it is",
         modes: &[],
+        range: None,
     },
     KnobDecl {
         name: "seed",
         default: 0.0,
         doc: "which grain, 0 to 16777216 (its whole part, clamped): the seed of the hash of each pixel's column and row",
         modes: &[],
+        range: None,
     },
 ];
 

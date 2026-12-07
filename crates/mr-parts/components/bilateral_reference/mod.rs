@@ -53,12 +53,14 @@ const KNOBS: [KnobDecl; 2] = [
         default: 2.0,
         doc: "how far the window reaches from the pixel, 0 to 4 (its whole part, clamped); 0 the input given back as it is",
         modes: &[],
+        range: None,
     },
     KnobDecl {
         name: "falloff",
         default: 8.0,
         doc: "the levels of luma (of 255) over which a neighbour's weight halves, 1 to 255 (its whole part, clamped); from five times it on a neighbour counts nothing",
         modes: &[],
+        range: None,
     },
 ];
 

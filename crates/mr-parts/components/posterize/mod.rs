@@ -92,6 +92,7 @@ const KNOB: KnobDecl = KnobDecl {
     default: 5.0,
     doc: "how many levels each channel keeps, evenly spaced from 0 to 1, 2 to 256 (its whole part, clamped); 256 the input given back as it is",
     modes: &[],
+    range: None,
 };
 
 pub fn component() -> Component {

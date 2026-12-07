@@ -25,6 +25,8 @@ pub struct Row<'a> {
     pub name: &'a str,
     pub doc: &'a str,
     pub modes: &'a [Mode],
+    /// Its declared range, the lowest and highest value worth setting: a slider over it.
+    pub range: Option<(f64, f64)>,
     /// Why the value is refused.
     pub refused: &'a [String],
 }
@@ -41,6 +43,8 @@ impl<'a> Row<'a> {
             name: &row.name,
             doc: &row.doc,
             modes: row.modes,
+            // The boundary's values declare no range.
+            range: None,
             refused: &row.refused,
         }
     }
@@ -91,6 +95,48 @@ fn tick(modes: &[Mode]) -> bool {
     modes.len() == 2 && ["off", "on"].iter().zip([0.0, 1.0]).all(|(n, v)| modes.iter().any(|m| m.name == *n && m.value == v))
 }
 
+/// How wide a row's slider is, where its knob declares a range.
+const SLIDER: f32 = 56.0;
+
+/// The tip of a slider over the range from `low` to `high`.
+pub fn slider_tip(low: f64, high: f64) -> String {
+    format!("drag over its range, {} to {}; a value typed may lie outside it", number(low), number(high))
+}
+
+/// A slider over `range` in `track`: the value is set where a drag ends or a click falls, in
+/// steps of a hundredth of the range or finer (a power of ten); while dragged it shows where.
+/// A value outside the range is drawn at the end it is past, never changed by being drawn.
+fn slider(ui: &mut Ui, painter: &egui::Painter, track: Rect, id: Id, value: f64, (low, high): (f64, f64), scale: f32) -> Option<Set> {
+    let r = ui.interact(track, id, Sense::click_and_drag());
+    let span = high - low;
+    let step = 10f64.powf((span / 100.0).log10().floor());
+    let snap = |v: f64| match () {
+        _ if !(step.is_finite() && step > 0.0) => v,
+        _ if step < 1.0 => (v * (1.0 / step).round()).round() / (1.0 / step).round(),
+        _ => (v / step).round() * step,
+    };
+    let at = |x: f32| snap(low + ((x - track.min.x) / track.width()).clamp(0.0, 1.0) as f64 * span).clamp(low, high);
+    let pointer = r.interact_pointer_pos().map(|p| at(p.x));
+    let held = ui.data(|d| d.get_temp::<f64>(id));
+    if let (true, Some(v)) = (r.dragged(), pointer) {
+        ui.data_mut(|d| d.insert_temp(id, v));
+    }
+    let mut set = None;
+    if r.drag_stopped() || r.clicked() {
+        ui.data_mut(|d| d.remove::<f64>(id));
+        set = pointer.or(held).filter(|v| *v != value).map(Set::To);
+    }
+    let lit = r.hovered() || r.dragged();
+    let shown = if r.dragged() { pointer.or(held).unwrap_or(value) } else { value };
+    let y = track.center().y;
+    let ends = [Pos2::new(track.min.x + 3.0 * scale, y), Pos2::new(track.max.x - 3.0 * scale, y)];
+    painter.line_segment(ends, Stroke::new(2.0 * scale, Color32::from_gray(if lit { 120 } else { 62 })));
+    let t = if span > 0.0 { ((shown - low) / span).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    painter.circle_filled(ends[0].lerp(ends[1], t), 3.5 * scale, if lit { BRIGHT } else { DIM });
+    r.tip(slider_tip(low, high));
+    set
+}
+
 /// The row in the flow of `ui`, the reasons under it.
 pub fn row(ui: &mut Ui, id: Id, row: &Row) -> Option<Set> {
     let scale = super::text_scale(ui);
@@ -136,7 +182,13 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
         super::explain::point(ui, Some(crate::explain::Pointed::Said(crate::explain::row(row))));
     }
     let field = Rect::from_min_max(Pos2::new(left, rect.min.y + 1.5 * scale), Pos2::new(left + VALUE * scale, rect.max.y - 1.5 * scale));
-    let named = Rect::from_min_max(Pos2::new(field.max.x + 6.0 * scale, rect.min.y), rect.max);
+    let mut named = Rect::from_min_max(Pos2::new(field.max.x + 6.0 * scale, rect.min.y), rect.max);
+    let mut slid = None;
+    if let Some(range) = row.range {
+        let track = Rect::from_min_max(named.min, Pos2::new(named.min.x + SLIDER * scale, named.max.y));
+        named.min.x = track.max.x + 6.0 * scale;
+        slid = slider(ui, &painter, track, id.with("slider"), row.value, range, scale);
+    }
     painter.text(named.left_center(), Align2::LEFT_CENTER, row.name, font.clone(), if changed { BRIGHT } else { DIM });
     let name = ui.interact(named, id.with("name"), Sense::click());
     let name = name.tip_ui(|ui| {
@@ -149,7 +201,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
             None => ui.weak("not declared"),
         };
     });
-    let mut set = None;
+    let mut set = slid;
     let mut bad = None;
     let typing = ui.data(|d| d.get_temp::<Typing>(id)).filter(|t| t.of == row.value);
     let mut value = None;

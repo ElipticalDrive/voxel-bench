@@ -89,6 +89,7 @@ impl Options {
                 default: 1.0,
                 doc: "apply the fusion rules; off, every function runs with its outputs stored, whatever the graph's edges ask",
                 modes: OFF_ON,
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {
@@ -116,6 +117,7 @@ impl Options {
                 default: 1.0,
                 doc: "build for this machine, with its own instruction set; off, for any of its architecture",
                 modes: OFF_ON,
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {
@@ -134,6 +136,7 @@ impl Options {
                 default: 1.0,
                 doc: "skip a pure function reading what it read when it last ran, its outputs keeping their values; off, every function runs every frame",
                 modes: OFF_ON,
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {
@@ -143,6 +146,7 @@ impl Options {
                 default: 1.0,
                 doc: "join a round's value into those before it on the device holding them; off, each round's value is read back and joined on the host",
                 modes: OFF_ON,
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {
@@ -152,6 +156,7 @@ impl Options {
                 default: 1.0,
                 doc: "write to a device only the words that changed since it was last written; off, a value sent is uploaded whole",
                 modes: OFF_ON,
+                ..crate::KnobDecl::NONE
             },
         },
         OptionDecl {

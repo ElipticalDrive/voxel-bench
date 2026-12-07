@@ -56,6 +56,7 @@ const KNOB: KnobDecl = KnobDecl {
     default: 4.0,
     doc: "the side of the square blocks in pixels, 1 to 64 (its whole part, clamped): each pixel takes its block's top left pixel; 1 the input given back as it is",
     modes: &[],
+    range: None,
 };
 
 pub fn component() -> Component {
