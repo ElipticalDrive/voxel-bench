@@ -6,21 +6,22 @@
 //! t - `range`, t the centre's own, both differences f32 (`bias` held to 0 or more): nearer
 //! than the centre by more than `bias`, by no more than `range` (a far-off foreground casts no
 //! halo). The centre never counts (its t is not below t - `bias`), and a miss at the centre
-//! counts none. With n the occluders and m = (2 r + 1)^2, the output per channel is c w,
-//! w = 1 - s q, q = n / m and s `strength` held to 0 ..= 1, in this order, each step one f32
-//! operation correctly rounded: q the quotient rounded once ([`field::map::quotient_wgsl!`] in
-//! WGSL, whose own division need not be correctly rounded), p = s q, w = 1 - p by
-//! `exact_sum2` of [`field::mean::exact_wgsl!`] in WGSL (integer arithmetic, so no device can
-//! fuse it with the product p into one multiply-add), then c w; scalar code and WGSL agree bit
-//! for bit. reach 0 (no neighbour) or strength 0 gives w = 1 and the input bit for bit through
-//! the same arithmetic. It is the count of nearer pixels in the image plane, not an integral
-//! of the open sky over the hemisphere above the surface: the window's size is in pixels
-//! whatever the distance, and only depth differences count, not the surface's orientation.
+//! counts none. With n the occluders, m = (2 r + 1)^2 and s `strength` held to 0 ..= 1 and read
+//! as a whole number of 128ths ([`field::occlusion::STEPS`], the nearest, ties to even), the
+//! output per channel is c (1 - s n / m) correctly rounded once (to the nearest f32, ties to
+//! even): the mean of |c| of whole weight 128 m - 128 s n and of 0 of weight 128 s n by
+//! [`field::mean::Exact`] ([`field::mean::exact_wgsl!`] in WGSL, integer arithmetic on the
+//! bits), given c's sign; scalar code and WGSL agree bit for bit. reach 0 (no neighbour) or
+//! strength 0 gives the mean of |c| alone, so the input bit for bit through the same
+//! arithmetic (a -0 too); colours not finite are outside its domain. It is the count of nearer
+//! pixels in the image plane, not an integral of the open sky over the hemisphere above the
+//! surface: the window's size is in pixels whatever the distance, and only depth differences
+//! count, not the surface's orientation.
 use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    field::{self, Field, occlusion::Occlusion},
+    field::{self, Field, mean::Exact, occlusion::Occlusion},
     ray_query::{self, Hit, Set},
 };
 use crate::image::Rgb;
@@ -52,26 +53,37 @@ fn occluders<S: Set>(o: &Occlusion, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2
     n
 }
 
-/// The output at pixel `px` of colour `c`, its frame's hits `hits`.
+/// The output at pixel `px` of colour `c`, its frame's hits `hits`: per channel the mean of
+/// its size and black by [`Occlusion::weights`], given its sign.
 #[inline]
 fn darken<S: Set>(o: &Occlusion, c: Rgb, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2]) -> Rgb {
-    let q = occluders(o, hits, px, size) as f32 / o.size() as f32;
-    let w = 1.0 - o.strength * q;
-    c.map(|v| v * w)
+    let (keep, dark) = o.weights(occluders(o, hits, px, size));
+    c.map(|v| {
+        let mut a = Exact::default();
+        a.add(f32::from_bits(v.to_bits() & 0x7fff_ffff), keep);
+        a.add(0.0, dark);
+        f32::from_bits(a.mean().to_bits() | (v.to_bits() & 0x8000_0000))
+    })
 }
 
 const WGSL: &str = concat!(
     "\n",
-    field::map::quotient_wgsl!(),
     field::mean::exact_wgsl!(),
     "fn $self.hit(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> $type.hits {
     let q = clamped_px(px, vec2<i32>(dx, dy), screen);
     return $any.hits(q.y * screen.x + q.x);
 }
 
+fn $self.shade(v: f32, keep: i32, dark: i32) -> f32 {
+    var a: array<i32, 21>;
+    $self.exact_add(&a, bitcast<f32>(bitcast<u32>(v) & 0x7fffffffu), keep);
+    $self.exact_add(&a, 0.0, dark);
+    return bitcast<f32>(bitcast<u32>($self.exact_mean(&a)) | (bitcast<u32>(v) & 0x80000000u));
+}
+
 fn $self.darkened(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let r = i32(clamp(floor(f32($knob.reach)), 0.0, 4.0));
-    let s = clamp(f32($knob.strength), 0.0, 1.0);
+    let s = i32(round(clamp(f32($knob.strength), 0.0, 1.0) * 128.0));
     let h = $self.hit(px, 0, 0, screen);
     var n = 0;
     if h.material != 0u {
@@ -86,9 +98,9 @@ fn $self.darkened(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
             }
         }
     }
-    let p = s * $self.quotient(n, (2 * r + 1) * (2 * r + 1));
-    let w = $self.exact_sum2(1.0, -p);
-    return Rgb(c.x * w, c.y * w, c.z * w);
+    let dark = s * n;
+    let keep = 128 * (2 * r + 1) * (2 * r + 1) - dark;
+    return Rgb($self.shade(c.x, keep, dark), $self.shade(c.y, keep, dark), $self.shade(c.z, keep, dark));
 }
 "
 );
@@ -133,9 +145,8 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("darkened", "hits"))],
         meta: &[("is", "technique"), ("effect", "occlusion")],
-        loss: mr_core::Loss::Rounding,
         ..Component::new(
-            "Screen-space ambient occlusion: each pixel's colour times 1 - strength n / (2 reach + 1)^2, n the pixels of its window nearer than it by more than bias and no more than range; a count in the image plane.",
+            "Screen-space ambient occlusion: each pixel's colour times 1 - strength n / (2 reach + 1)^2 (strength in 128ths), rounded once, n the pixels of its window nearer than it by more than bias and no more than range; a count in the image plane.",
             mr_core::node_maker(|k| Box::new(Node { knobs: Occlusion::of(k), held: ray_query::held_in(k, 1) })),
         )
     }
@@ -143,15 +154,19 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use super::{darken, occluders};
-    use crate::edges::field::{occlusion::Occlusion, window::square};
+    use super::{WGSL, darken, occluders};
+    use crate::edges::field::{
+        mean::rounded,
+        occlusion::{Occlusion, STEPS},
+        window::square,
+    };
     use crate::edges::ray_query::{Hit, Plain};
     use crate::same_bits::Made;
 
     /// Over made frames, distances (some on and beside t - bias and t - range) and knobs: the
     /// count is that of the f32 rule over the window gathered by the references' indices; the
-    /// output is within four units of 2^-24 |c| of c (1 - s n / m) in f64; reach 0 or strength 0
-    /// gives the input bit for bit; a miss is not darkened.
+    /// output is c (1 - s n / m) correctly rounded, by exact f64 expansions, with c's sign;
+    /// reach 0 or strength 0 gives the input bit for bit (a -0 too); a miss is not darkened.
     #[test]
     fn each_pixel_is_darkened_by_the_nearer_pixels_of_its_window() {
         let mut m = Made::new(41);
@@ -163,7 +178,7 @@ mod tests {
                 reach: m.below(5),
                 bias: [0.0, 0.25, 1.0][m.below(3) as usize],
                 range: [4.0, 0.5, 64.0][m.below(3) as usize],
-                strength: [0.0, 0.5, 1.0, 0.3][(round % 4) as usize],
+                strength: [0, 64, STEPS, 38][(round % 4) as usize],
             };
             let base = m.point(1.0, 40.0)[0];
             let hits: Vec<Hit<Plain>> = (0..n)
@@ -174,7 +189,12 @@ mod tests {
                     _ => Hit::new(m.point(0.0, 60.0)[0], [0; 3], 1),
                 })
                 .collect();
-            let colours: Vec<[f32; 3]> = (0..n).map(|_| m.point(-1.0, 3.0)).collect();
+            let colours: Vec<[f32; 3]> = (0..n)
+                .map(|_| match m.below(8) {
+                    0 => [-0.0, 0.0, f32::from_bits(1 + m.below(9))],
+                    _ => m.point(-1.0, 3.0),
+                })
+                .collect();
             for y in 0..size[1] {
                 for x in 0..size[0] {
                     let i = (y * size[0] + x) as usize;
@@ -190,18 +210,24 @@ mod tests {
                     assert_eq!(got_n, want_n, "{x}, {y} of {size:?}");
                     by[(got_n.min(2)) as usize] += 1;
                     let got = darken(&o, c, &hits, [x, y], size);
-                    if o.reach == 0 || o.strength == 0.0 || h.material == 0 {
+                    if o.reach == 0 || o.strength == 0 || h.material == 0 {
                         assert_eq!(got.map(f32::to_bits), c.map(f32::to_bits));
                     }
-                    let w = 1.0 - f64::from(o.strength) * f64::from(got_n) / f64::from(o.size());
-                    for k in 0..3 {
-                        let exact = f64::from(c[k]) * w;
-                        let bound = 4.0 * f64::from(c[k]).abs() * f64::from(f32::EPSILON) / 2.0;
-                        assert!((f64::from(got[k]) - exact).abs() <= bound, "{got:?} {exact} {got_n}");
+                    let k = (o.strength * got_n) as i32;
+                    let w = (STEPS * o.size()) as i32;
+                    for (g, v) in got.into_iter().zip(c) {
+                        let want = if k == 0 { v } else { rounded(&[(v, w - k), (0.0, k)]) };
+                        assert_eq!(g.to_bits(), if want == 0.0 { want.copysign(v) } else { want }.to_bits(), "{c:?} {got_n}");
                     }
                 }
             }
         }
         assert!(by.iter().all(|&n| n > 300), "{by:?} pixels by 0, 1, more occluders");
+    }
+
+    /// The WGSL reads `strength` in the same steps.
+    #[test]
+    fn the_wgsl_steps_are_the_knobs() {
+        assert!(WGSL.contains(&format!("* {STEPS}.0));")) && WGSL.contains(&format!("{STEPS} * (2 * r + 1)")));
     }
 }

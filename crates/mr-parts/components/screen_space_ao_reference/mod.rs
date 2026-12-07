@@ -6,11 +6,11 @@
 //! differences in f32 as the technique makes them (`bias` held to 0 or more): the comparisons
 //! are made on the same f32 values, so the count n is exact and equal to the technique's. A
 //! miss at the centre counts none. The output is per channel c (1 - s n / m), m = (2 r + 1)^2,
-//! s `strength` held to 0 ..= 1, in f64 (within 2^-52 of exact, relative) and rounded once to
-//! f32. Its loss against the technique: only the final product, which the technique makes of
-//! four f32 roundings (n / m, s q, 1 - s q, c w); the two differ by at most 4 2^-24 |c| (s q
-//! and 1 - s q each within 2^-24 of their exact value as both lie in 0 ..= 1, so w within
-//! 3 2^-24, and c w within a further 2^-24 |c w|).
+//! s `strength` held to 0 ..= 1 in whole 128ths as the technique reads it, rounded once to the
+//! nearest f32 (ties to even): the exact product c (128 m - 128 s n) held as an f64 expansion
+//! and the nearest f32 to its quotient by 128 m found against the midpoints
+//! ([`field::mean::rounded`], the weights with none of 0 left out), given c's sign. No loss
+//! against the technique: both round the same exact value once.
 mod known;
 
 use std::sync::Arc;
@@ -35,7 +35,6 @@ impl ray_query::Holding for Node {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(1).clone();
         let [w, h] = io.extent;
         let o = &self.knobs;
-        let m = f64::from(o.size());
         let mut values = vec![];
         for y in io.rows[0]..io.rows[1] {
             for x in 0..w {
@@ -50,8 +49,12 @@ impl ray_query::Holding for Node {
                     let window = field::window::square(&hits.values, size, x.into(), y.into(), o.reach.into());
                     window.iter().filter(|q| q.material != 0 && q.t < near && q.t >= far).count()
                 };
-                let shade = 1.0 - f64::from(o.strength) * n as f64 / m;
-                values.push(c.map(|v| (f64::from(v) * shade) as f32));
+                let (keep, dark) = o.weights(n as u32);
+                let rounded = |v: f32| {
+                    let weights = [(v.abs(), keep), (0.0, dark)];
+                    field::mean::rounded(&weights[..1 + usize::from(dark > 0)]).copysign(v)
+                };
+                values.push(c.map(rounded));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -80,7 +83,7 @@ pub fn component() -> Component {
         meta: &[("is", "reference"), ("effect", "occlusion")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: screen-space ambient occlusion, the occluders of each pixel's window counted on the same f32 differences, the colour times 1 - strength n / (2 reach + 1)^2 in f64, rounded once.",
+            "Reference: screen-space ambient occlusion, the occluders of each pixel's window counted on the same f32 differences, the colour times 1 - strength n / (2 reach + 1)^2 (strength in 128ths) by exact f64 expansions, rounded once.",
             mr_core::node_maker(|k| Box::new(Node { knobs: Occlusion::of(k), held: ray_query::held_in(k, 1) })),
         )
     }
