@@ -166,7 +166,7 @@ fn every_technique_scores_against_its_reference() {
     let failed: Vec<String> = scores.iter().filter(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable)).map(ToString::to_string).collect();
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
-    assert!(worse.is_empty(), "scores worse than recorded:\n{}", worse.join("\n"));
+    assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
     assert!(!scores.is_empty());
     let lib = mr_parts::library();
     assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
@@ -204,7 +204,7 @@ fn every_technique_scores_against_its_reference() {
 /// any); it is checked against its reference as [`every_technique_scores_against_its_reference`]
 /// checks it (the reference's known answers and the state it reads among it), its scores
 /// printed; none fails for more than what cannot be reached here, and none is worse than its
-/// record nor any recorded key of it gone. Ignored by the whole run, which does all of this.
+/// record nor any recorded key of it gone or aside. Ignored by the whole run, which does all of this.
 #[test]
 #[ignore = "run by `scripts/check.py one NAME`"]
 fn the_component_mr_check_one_names() {
@@ -236,7 +236,7 @@ fn the_component_mr_check_one_names() {
     let failed: Vec<String> = scores.iter().filter(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable)).map(ToString::to_string).collect();
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
-    assert!(worse.is_empty(), "scores worse than recorded or gone:\n{}", worse.join("\n"));
+    assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
 }
 
 /// Where `name` is a probe: the library's first technique with an output its check probes by
