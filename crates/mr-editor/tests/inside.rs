@@ -270,6 +270,32 @@ fn every_edge_of_the_spine_is_seen() {
     assert!(make(&mut e, "show-edge prim.hits prim.hits")[0].contains("no edge"));
 }
 
+/// The pictures edge of the graph with textures, looked into: its usual look is the image its
+/// type's observer makes, the sheet of the materials' sides, material 1's checker of white and
+/// dark red at its first cell.
+#[test]
+fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
+    let mut e = Editor::default();
+    assert!(make(&mut e, &format!("open {ROOT}/graphs/textured.graph")).is_empty());
+    // The one world feeding pictures, chosen for them, feeds every input it can.
+    let feeding: Vec<&str> = e.library.feeding("Arc<Pictures>").iter().map(|w| w.name).collect();
+    assert_eq!(feeding.len(), 1, "{feeding:?}");
+    assert!(make(&mut e, &format!("world pictures {}", feeding[0])).is_empty());
+    assert!(make(&mut e, "show-edge pictures shade.pictures").is_empty());
+    let name = e.shown().unwrap().doc.graph().edges.iter().find_map(|x| x.observe.clone()).expect("observed");
+    until(&mut e, "the pictures", |e| e.compiled() && named(e, &name).is_some_and(|o| !o.words.is_empty()));
+    let v = named(&e, &name).unwrap().clone();
+    let s = *e.library.value(&v.ty).unwrap();
+    let look = values::usual(&v, &s, e.library.shows(&v.ty));
+    assert_eq!(look, Look::Image);
+    let Ok(Shown::Image(image)) = values::show(&v, &s, &look, None, Some(SIZE)) else { panic!("no image of {}", v.ty) };
+    assert_eq!((image.w, image.h), (6 * 4 + 5, 3 * 4 + 2));
+    let (white, red) = ([255; 3], [128, 26, 26]);
+    for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
+        assert_eq!(image.rgb[j * image.w as usize + i], if (i + j) % 2 == 0 { white } else { red }, "at {i} {j}");
+    }
+}
+
 #[test]
 fn looks_and_maxima_are_kept() {
     let mut around = Around::default();

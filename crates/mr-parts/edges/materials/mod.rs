@@ -3,6 +3,7 @@
 //! the end of the list has the list's last colour; an empty list colours nothing (black). Each
 //! colour is red, green and blue, 0 to 1 for what a white light shows as white.
 pub mod pictures;
+pub mod sheet;
 
 use std::sync::Arc;
 
@@ -87,4 +88,9 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
 fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     let list = words.as_chunks::<3>().0.iter().map(|w| Material::read(w)).collect();
     Box::new(Arc::new(list) as Value)
+}
+
+/// Pictures are shown as a sheet of the materials' sides ([`sheet`]).
+pub fn observers() -> Vec<crate::Observer> {
+    vec![crate::Observer { ty: std::any::TypeId::of::<pictures::Value>(), image: sheet::image }]
 }
