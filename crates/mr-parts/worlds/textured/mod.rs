@@ -1,7 +1,10 @@
 //! A world of textured blocks: a row of `size` blocks along x, one cell apart, their materials 1,
 //! 2, 3 in turn. Material 1 shows one picture on every side (a 4 by 4 checker), material 2
 //! different ones (a 3 by 2 strip on its x sides, the checker on its y sides, four quarters on its
-//! z sides), material 3 none (its flat colour). The pictures are made in code.
+//! z sides), material 3 pictures from files of the world's folder `pictures/` on three sides (a
+//! palette's bands on +x, tiles on +y, grey grain on -y) and none on the others (its flat
+//! colour). The others are made in code; the files are made again by the test
+//! `tests/picture_files.rs` (`MR_MAKE_PICTURES=1`), which states them.
 //! Its world changes: first the whole world as changes from an empty one; after that, `edits`
 //! cells a value, chosen by `seed` and the value's number. How it ideally looks, the same every
 //! value: the colours and pictures of its materials, its lights and sky.
@@ -11,7 +14,7 @@ use crate::edges::{
     lights::{self, Lighting, Lights},
     materials::{
         self, Coloured,
-        pictures::{self, Picture, Pictured, Pictures},
+        pictures::{self, Picture, Pictured, Pictures, picture_file},
     },
     world_changes::{self, Change, Edited, Seeded},
 };
@@ -50,18 +53,26 @@ impl Coloured for Shape {
 impl Pictured for Shape {
     /// Picture 0: a 4 by 4 checker of white and dark red; 1: a strip 3 wide and 2 high, each
     /// texel its own colour; 2: 2 by 2 quarters, red, green, blue, yellow from the top left.
-    /// Material 1 shows picture 0 everywhere, material 2 picture 1 on +x and -x, 0 on +y and -y,
-    /// 2 on +z and -z; material 3 none.
+    /// 3, 4, 5: the files `bands.png`, `tiles.png`, `grain.png`, 16 by 16. Material 1 shows
+    /// picture 0 everywhere, material 2 picture 1 on +x and -x, 0 on +y and -y, 2 on +z and -z;
+    /// material 3 picture 3 on +x, 4 on +y, 5 on -y, none on -x, +z and -z.
     fn pictures() -> Pictures {
         let checker = (0..16).map(|i| if (i % 4 + i / 4) % 2 == 0 { [1.0, 1.0, 1.0] } else { [0.5, 0.1, 0.1] }).collect();
         let strip = (0..6).map(|i| [i as f32 / 5.0, 0.5, 1.0 - i as f32 / 5.0]).collect();
         let quarters = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]];
         Pictures {
-            sides: vec![[Some(0); 6], [Some(1), Some(1), Some(0), Some(0), Some(2), Some(2)], [None; 6]],
+            sides: vec![
+                [Some(0); 6],
+                [Some(1), Some(1), Some(0), Some(0), Some(2), Some(2)],
+                [Some(3), None, Some(4), Some(5), None, None],
+            ],
             pictures: vec![
                 Picture { size: [4, 4], texels: checker },
                 Picture { size: [3, 2], texels: strip },
                 Picture { size: [2, 2], texels: quarters },
+                picture_file!("bands.png"),
+                picture_file!("tiles.png"),
+                picture_file!("grain.png"),
             ],
         }
     }

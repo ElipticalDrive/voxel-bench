@@ -11,6 +11,8 @@ workspace = true
 mr-core.workspace = true
 libloading.workspace = true
 pollster.workspace = true
+# Decodes the PNG files a world's pictures are made of.
+png.workspace = true
 wgpu.workspace = true
 # The shader translator wgpu uses (the workspace's patched copy): the wgsl part reads the least
 # size of each binding its shaders declare.

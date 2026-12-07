@@ -11,8 +11,8 @@ fn its_pictures_survive_their_stored_form_and_give_known_texels() {
     assert_eq!(p.texel(2, 4, [1.0, 1.0]), Some([1.0, 1.0, 0.0]));
     // Material 2 on -x: the strip, column 2 of row 1.
     assert_eq!(p.texel(2, 1, [0.9, 0.6]), Some([1.0, 0.5, 0.0]));
-    // Material 3, and a material past the end: none.
-    assert_eq!(p.texel(3, 0, [0.5, 0.5]), None);
+    // Material 3 on -x, and a material past the end: none.
+    assert_eq!(p.texel(3, 1, [0.5, 0.5]), None);
     assert_eq!(p.texel(9, 0, [0.5, 0.5]), None);
     assert_eq!(world_changes::feed::<Edited<Shape>>(&[3.0, 0.0, 0.0])().len(), 12);
 }

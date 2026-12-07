@@ -1,0 +1,62 @@
+//! The decoder of PNG files on each form it reads (RGB, RGBA, grey, grey with alpha, a palette,
+//! grey of 1 bit), each texel the file's sRGB sample made linear, alpha dropped; a file of 16
+//! bits per sample and bytes that are no PNG refused, saying what.
+use super::*;
+
+/// The PNG file of `ty` at `depth`, `size`, `palette` (RGB triples, empty for none) and `data`
+/// (rows packed as PNG packs them).
+fn png(ty: png::ColorType, depth: png::BitDepth, size: [u32; 2], palette: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    let mut e = png::Encoder::new(&mut out, size[0], size[1]);
+    e.set_color(ty);
+    e.set_depth(depth);
+    if !palette.is_empty() {
+        e.set_palette(palette.to_vec());
+    }
+    let mut w = e.write_header().expect("header");
+    w.write_image_data(data).expect("data");
+    w.finish().expect("finished");
+    out
+}
+
+/// An 8-bit sRGB sample made linear, as the decoder states it.
+fn linear(c: u8) -> f32 {
+    let c = c as f32 / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// A 2 by 2 picture of `ty` (8 bits a sample) from `data`.
+fn small(ty: png::ColorType, palette: &[u8], data: &[u8]) -> Picture {
+    decoded(&png(ty, png::BitDepth::Eight, [2, 2], palette, data)).unwrap_or_else(|e| panic!("{ty:?}: {e}"))
+}
+
+#[test]
+fn every_form_read_gives_its_samples_made_linear_alpha_dropped() {
+    use png::ColorType::*;
+    let (a, b, c, d) = ([255, 0, 0], [0, 128, 0], [0, 0, 64], [10, 20, 30]);
+    let want = vec![a.map(linear), b.map(linear), c.map(linear), d.map(linear)];
+    let p = small(Rgb, &[], &[a, b, c, d].concat());
+    assert_eq!((p.size, &p.texels), ([2, 2], &want));
+    assert!((p.texels[1][1] - 0.21586).abs() < 1e-5, "128 made linear: {:?}", p.texels[1]);
+    let p = small(Rgba, &[], &[a, b, c, d].iter().flat_map(|c| [c[0], c[1], c[2], 7]).collect::<Vec<_>>());
+    assert_eq!(p.texels, want, "RGBA");
+    let p = small(Indexed, &[a, b, c, d].concat(), &[0, 1, 2, 3]);
+    assert_eq!(p.texels, want, "palette");
+    let grey = |v: u8| [linear(v); 3];
+    let p = small(Grayscale, &[], &[0, 50, 128, 255]);
+    assert_eq!(p.texels, vec![grey(0), grey(50), grey(128), grey(255)], "grey");
+    let p = small(GrayscaleAlpha, &[], &[0, 0, 50, 255, 128, 3, 255, 99]);
+    assert_eq!(p.texels, vec![grey(0), grey(50), grey(128), grey(255)], "grey with alpha");
+    // Grey of 1 bit, 3 wide (a row padded to a byte), rows from the top: 1 0 1, then 0 1 1.
+    let p = decoded(&png(Grayscale, png::BitDepth::One, [3, 2], &[], &[0b1010_0000, 0b0110_0000])).expect("1 bit");
+    let (w, k) = ([1.0; 3], [0.0; 3]);
+    assert_eq!((p.size, p.texels), ([3, 2], vec![w, k, w, k, w, w]), "grey of 1 bit");
+}
+
+#[test]
+fn sixteen_bits_and_no_png_are_refused_saying_what() {
+    let e = decoded(&png(png::ColorType::Rgb, png::BitDepth::Sixteen, [1, 1], &[], &[0; 6])).expect_err("16 bits read");
+    assert!(e.contains("16 bits") && e.contains("Rgb"), "{e}");
+    let e = decoded(b"not a picture").expect_err("no PNG read");
+    assert!(e.contains("PNG"), "{e}");
+}

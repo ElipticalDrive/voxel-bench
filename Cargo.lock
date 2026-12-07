@@ -1872,6 +1872,7 @@ dependencies = [
  "mr-parts",
  "mr-testing",
  "naga",
+ "png",
  "pollster",
  "wgpu",
 ]

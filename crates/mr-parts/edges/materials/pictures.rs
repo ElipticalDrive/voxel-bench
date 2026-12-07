@@ -20,6 +20,10 @@ use mr_core::{ApiType, ElementPart, Feature, Field, Number, Port, Stored, TypePa
 
 use super::Material;
 
+#[cfg(test)]
+#[path = "pictures_tests.rs"]
+mod tests;
+
 /// Textures: a picture on the faces of a block in place of its material's one flat colour.
 /// Without it every face shows its material's colour; a port reading pictures exists only with
 /// it.
@@ -136,6 +140,55 @@ pub fn feed<P: Pictured>(_: &[f64]) -> crate::Feed {
     let words = P::pictures().words();
     Box::new(move || words.clone())
 }
+
+/// A picture from the bytes of a PNG file: its size and texels, rows from the top. Read: 8 bits
+/// or fewer per sample, grey, grey with alpha, RGB, RGBA or a palette (of an animation, its first
+/// frame). The samples are taken as sRGB whatever the file says of its colour space, and made
+/// linear, red, green and blue 0 to 1 for what a white light shows as white, as a material's
+/// colour and a picture made in code are; grey is the same in all three. Alpha is dropped: a
+/// picture is opaque, a texel its colour however transparent the file has it. Anything else
+/// (16 bits per sample, bytes no PNG decoder reads) is an error saying what.
+pub fn decoded(bytes: &[u8]) -> Result<Picture, String> {
+    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
+    d.set_transformations(png::Transformations::EXPAND);
+    let mut r = d.read_info().map_err(|e| format!("not read as PNG: {e}"))?;
+    let (ty, depth) = (r.info().color_type, r.info().bit_depth);
+    if depth == png::BitDepth::Sixteen {
+        return Err(format!("16 bits per sample ({ty:?}): only 8 bits or fewer are read"));
+    }
+    let n = r.output_color_type().0.samples();
+    let mut buf = vec![0; r.output_buffer_size().ok_or("too large to decode")?];
+    let f = r.next_frame(&mut buf).map_err(|e| format!("not read as PNG: {e}"))?;
+    let linear = |c: u8| {
+        let c = c as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (w, h) = (f.width as usize, f.height as usize);
+    let texels = (0..h)
+        .flat_map(|y| (0..w).map(move |x| y * f.line_size + x * n))
+        .map(|i| match n {
+            1 | 2 => [linear(buf[i]); 3],
+            _ => [buf[i], buf[i + 1], buf[i + 2]].map(linear),
+        })
+        .collect();
+    Ok(Picture { size: [f.width, f.height], texels })
+}
+
+/// The picture of the PNG file `name` of a world, for [`picture_file`]: [`decoded`], an error
+/// stopping with the file's name (the file is the world's own, fixed when it is compiled).
+pub fn file(name: &str, bytes: &[u8]) -> Picture {
+    decoded(bytes).unwrap_or_else(|e| panic!("the picture file {name}: {e}"))
+}
+
+/// `picture_file!("NAME")`: the picture of the PNG file `NAME` in the folder `pictures/` beside
+/// the world's `mod.rs` naming it ([`file`]); the file's bytes are part of the compiled world,
+/// decoded when the world makes its pictures, so a world reads nothing when it runs.
+macro_rules! picture_file {
+    ($name:literal) => {
+        $crate::edges::materials::pictures::file($name, include_bytes!(concat!("pictures/", $name)))
+    };
+}
+pub(crate) use picture_file;
 
 /// The same as [`Pictures::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
 /// textures`), its pictures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
