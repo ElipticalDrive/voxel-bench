@@ -1,8 +1,8 @@
 //! The reference of the binomial blur on one finished image, adding in another order than the
 //! technique: per channel, each row of a pixel's 3x3 window (a pixel beyond the frame's edge the
 //! edge's own, one past the colours' end black) summed as a + 2 b + c, then the rows as
-//! r0 + 2 r1 + r2, divided by 16, all in f32; mixed with the pixel by `strength` as
-//! (1 - s) c + s b. `strength` 0 gives the pixel back.
+//! r0 + 2 r1 + r2, divided by 16, all in f64 (exact for colours of like sizes) and rounded once
+//! to f32; mixed with the pixel by `strength` in f32 as (1 - s) c + s b. `strength` 0 gives the pixel back.
 mod known;
 
 use crate::edges::{camera_data, field};
@@ -23,8 +23,8 @@ impl DynNode for Node {
                 return c;
             }
             [0, 1, 2].map(|k| {
-                let row = |j: usize| r[j][0][k] + 2.0 * r[j][1][k] + r[j][2][k];
-                let b = (row(0) + 2.0 * row(1) + row(2)) / 16.0;
+                let row = |j: usize| f64::from(r[j][0][k]) + 2.0 * f64::from(r[j][1][k]) + f64::from(r[j][2][k]);
+                let b = ((row(0) + 2.0 * row(1) + row(2)) / 16.0) as f32;
                 (1.0 - s) * c[k] + s * b
             })
         });
