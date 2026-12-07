@@ -1881,7 +1881,12 @@ fn a_part_read_with_a_feature_of_no_port_is_refused() {
         reading_with(|c| c.inputs.iter_mut().flat_map(|p| &mut p.reads).for_each(|(_, f)| *f = f.map(|_| SHINE)))
     }
     fn of_others() -> Component {
-        reading_with(|c| c.inputs.iter_mut().chain(&mut c.outputs).for_each(|p| p.only_with.clear()))
+        // Its optional inputs existing only with a feature go (they count to no node type, and
+        // would once they exist always); the others exist always.
+        reading_with(|c| {
+            c.inputs.retain(|p| p.only_with.is_empty() || p.need != mr_core::Need::Optional);
+            c.inputs.iter_mut().chain(&mut c.outputs).for_each(|p| p.only_with.clear())
+        })
     }
     let said = |make: fn() -> Component| {
         let mut lib = mr_parts::library();
