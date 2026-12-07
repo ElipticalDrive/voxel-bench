@@ -389,7 +389,7 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
                     0 => None,
                     _ => Some([m.u32()?, m.u32()?]),
                 };
-                Ok(Output { name, ty, words, extent })
+                Ok(Output { name, ty, words: std::sync::Arc::new(words), extent })
             })
             .collect::<io::Result<_>>()?),
     };

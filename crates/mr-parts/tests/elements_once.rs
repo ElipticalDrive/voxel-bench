@@ -179,7 +179,7 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
             let calls = open.calls();
             open.counting(false);
             let (_, words, _) = out.iter().find(|(n, _, _)| n == "ask").unwrap_or_else(|| panic!("{what}: no output"));
-            assert_eq!(words, &vec![want], "{what}, frame {frame}");
+            assert_eq!(**words, vec![want], "{what}, frame {frame}");
             if !gpu && fused {
                 assert_eq!(calls, 0, "{what}, frame {frame}: calls through the dynamic form in the built form");
             }
@@ -225,7 +225,7 @@ fn calls_made_once_a_frame_into_state_are_read_per_item_whichever_way_it_runs() 
             let calls = open.calls();
             open.counting(false);
             let (_, words, _) = out.iter().find(|(n, _, _)| n == "each").unwrap_or_else(|| panic!("{what}: no output"));
-            assert_eq!(words, &want, "{what}, frame {frame}");
+            assert_eq!(**words, want, "{what}, frame {frame}");
             if !gpu {
                 // Two calls of the table, once a frame, only while its reads change; none built.
                 let made = if fused || frame > 0 { 0 } else { 2 };

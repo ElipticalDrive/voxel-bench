@@ -437,7 +437,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
                 made => made.unwrap_or_else(|e| panic!("{name}: {e:?}")),
             };
             let sizes = [[80, 50], [80, 50], [40, 30], [40, 30], [80, 50]];
-            Some(sizes.into_iter().map(|s| frame_stored(&mut p, s).unwrap().into_iter().map(|(n, w, _)| (n, w)).collect()).collect())
+            Some(sizes.into_iter().map(|s| frame_stored(&mut p, s).unwrap().into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()).collect())
         };
         let (Some(late), Some(plain)) = (run(&late), run(&plain)) else {
             eprintln!("SKIPPED: {name}");

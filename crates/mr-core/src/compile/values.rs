@@ -109,6 +109,21 @@ impl Program {
         (stored.upload)(self.slots[slot].native.as_ref().expect("brought"))
     }
 
+    /// Replaces `words` by slot `slot`'s value in its stored form, each word copied once: from
+    /// its Rust value if that is there, else straight from the device holding it (no Rust value
+    /// made). `words`' memory is kept where the device's read fills it.
+    pub(super) fn read_words(&mut self, slot: usize, words: &mut Vec<u32>) {
+        let stored = self.plan.ports[slot].stored.expect("read through its stored form");
+        if let Some(native) = &self.slots[slot].native {
+            *words = (stored.upload)(native);
+            return;
+        }
+        let (e, buf, count) = self.slots[slot].held.first().cloned().expect("a value was not produced");
+        self.waits += 1;
+        self.downloaded += 4 * count * stored.words;
+        self.engines[e].backend.read(&[(&buf, count * stored.words)], std::slice::from_mut(words));
+    }
+
     /// Makes the Rust value of `slot` from its stored form if only that is there.
     pub(super) fn bring_native(&mut self, slot: usize) {
         if self.slots[slot].native.is_some() {

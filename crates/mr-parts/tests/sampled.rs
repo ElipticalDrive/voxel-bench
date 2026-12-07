@@ -203,7 +203,7 @@ fn classify(reason: &str) -> Option<&'static str> {
 
 /// One frame's outputs (name, words, stored form), the values arrived on asynchronous edges
 /// and those the frame replaced untaken (named `replaced NODE`).
-type Frame = (Vec<(String, Vec<u32>, Stored)>, Vec<(String, u64)>);
+type Frame = (Vec<(String, std::sync::Arc<Vec<u32>>, Stored)>, Vec<(String, u64)>);
 
 /// Per input node whose type states a size: its name, its type's port and the fields to set.
 type Size = Vec<(String, Port, Vec<(String, f64)>)>;
@@ -528,7 +528,7 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
         let given = (stored.upload)(&(stored.download)(&words(held), None));
         assert_eq!(feeds.values().unwrap(), [("i".to_string(), element, given.clone())]);
         feeds.feed(&mut p).unwrap();
-        assert_eq!(p.frame_stored().unwrap()[0].1, given, "{node}");
+        assert_eq!(p.frame_stored().unwrap()[0].1[..], given[..], "{node}");
     }
 }
 

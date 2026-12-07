@@ -1004,7 +1004,7 @@ fn refused(seen: &Arc<Seen>, text: &str) -> String {
 
 /// Each output's words of one frame, by name.
 fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words)).collect();
+    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
     out.sort();
     out
 }

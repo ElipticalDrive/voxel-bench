@@ -431,7 +431,7 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
 }
 
 fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
-    p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w)).collect()
+    p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
 }
 
 /// The reader choosing gets the code with `zero` from the provider offering it and the code

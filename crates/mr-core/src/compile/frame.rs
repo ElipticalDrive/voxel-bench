@@ -1,13 +1,14 @@
 //! Running a frame: the schedule's functions in order, what it gives.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{asynchronous, model::{Access, Domain, Read}};
 use super::{ALL, Program, bind::written, failure::Failure};
 
 /// One output of a frame: the output node's name, its type ([`crate::input::type_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
-/// height. The program outside decides how to show or save it.
+/// height. The program outside decides how to show or save it. Its words are shared with the
+/// program, which hands the same words out again while their slot is not written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     /// The output node's name.
@@ -15,10 +16,14 @@ pub struct Output {
     /// Its type's name.
     pub ty: String,
     /// Its value in its stored form.
-    pub words: Vec<u32>,
+    pub words: Arc<Vec<u32>>,
     /// The width and height of the grid it was written over, if it was.
     pub extent: Option<[u32; 2]>,
 }
+
+/// One output of a frame as [`Program::frame_stored`] gives it: its name, its words (shared as
+/// [`Output::words`] are) and its type's stored form.
+pub type StoredOutput = (String, Arc<Vec<u32>>, crate::Stored);
 
 impl Program {
     /// Makes one frame and gives every output ([`Output`]) asked for (all unless
@@ -49,11 +54,11 @@ impl Program {
 
     /// Runs one frame and gives every output in it asked for ([`Program::want_outputs`]): its
     /// words and its type's stored form (words of one element, measure); or why the frame failed.
-    pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
+    pub fn frame_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         crate::tally::time("frame", None, || self.frame_stored_untallied())
     }
 
-    fn frame_stored_untallied(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
+    fn frame_stored_untallied(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         self.parts.clear();
         self.part("feed the producers", Program::feed_producers);
         self.contained(|p| {
@@ -73,16 +78,24 @@ impl Program {
     }
 
     /// Slot `slot`'s value in its stored form for an output or a producer: the words last read
-    /// back from it again when this frame gave it last frame's value (its writer not run) and
-    /// no run of its writer wrote it since they were read; else read now and kept.
-    fn output_words(&mut self, slot: usize) -> Vec<u32> {
-        let writes = self.unwritten(slot);
-        if let Some((w, words)) = self.read.get(&slot) && Some(*w) == writes {
-            return words.clone();
+    /// back from it again, shared, not copied, when they were read this frame (after its run,
+    /// for a producer and then an output), or this frame gave it last frame's value (its writer
+    /// not run) and no run of its writer wrote it since they were read; else read now
+    /// and kept, into the memory of the words read last if nothing outside holds them.
+    fn output_words(&mut self, slot: usize) -> Arc<Vec<u32>> {
+        let (writes, frame) = (self.unwritten(slot), self.frames_run);
+        let last = self.read.remove(&slot);
+        if let Some((w, f, words)) = &last && (*f == frame || Some(*w) == writes) {
+            let words = words.clone();
+            self.read.insert(slot, last.expect("matched"));
+            return words;
         }
-        let words = self.host_words(slot);
+        let mut words = last.and_then(|(_, _, w)| Arc::try_unwrap(w).ok()).unwrap_or_default();
+        self.read_words(slot, &mut words);
         self.outputs_read += 1;
-        self.read.insert(slot, (self.writes(slot), words.clone()));
+        self.words_copied += words.len();
+        let words = Arc::new(words);
+        self.read.insert(slot, (self.writes(slot), frame, words.clone()));
         words
     }
 
@@ -140,7 +153,7 @@ impl Program {
         }
         gives.give(|g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
-            asynchronous::Gift::Open(ids, values, empties) => (self.closure_state(ids, values, empties), None),
+            asynchronous::Gift::Open(ids, values, empties) => (Arc::new(self.closure_state(ids, values, empties)), None),
         });
         self.gives = Some((gives, given));
     }
@@ -228,6 +241,7 @@ impl Program {
         self.unchanged.ran.clear();
         self.unchanged.kept.clear();
         self.outputs_read = 0;
+        self.words_copied = 0;
         self.units_run = 0;
         self.times.clear();
         self.part("carry values over", |p| {

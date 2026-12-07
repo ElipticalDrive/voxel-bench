@@ -43,7 +43,7 @@ fn stored(words: usize, fields: &'static [Field]) -> Stored {
 }
 
 fn output(words: Vec<u32>, extent: Option<[u32; 2]>) -> Output {
-    Output { name: "o".into(), ty: "planted".into(), words, extent }
+    Output { name: "o".into(), ty: "planted".into(), words: words.into(), extent }
 }
 
 /// Shows `v` every way there is; the ways that do.
@@ -72,7 +72,7 @@ fn every_value_of_the_shipped_graphs_is_shown() {
     // Each stored type that a port carries: empty, and on a grid of 0 x 0.
     for (name, port) in input::stored_types(&lib) {
         for (words, extent) in [(vec![], None), (vec![], Some([0, 0])), (input::empty(&port), Some([3, 0])), (vec![7], Some([1, 1]))] {
-            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), words, extent }).contains(&Look::Table), "{name}");
+            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), words: words.into(), extent }).contains(&Look::Table), "{name}");
         }
     }
     let (mut seen, mut fields) = (0, 0);
@@ -394,7 +394,7 @@ fn a_tile_is_shown_as_its_menu_says() {
     app.editor.push(Command::parse(&format!("save-picture prim_hits_shade {}", file.display())).unwrap());
     at(&mut app, egui::pos2(5.0, 790.0));
     let shown = named(&app.editor, "prim_hits_shade").unwrap().words.clone();
-    assert_eq!(mr_parts::sink::words_of(&fs::read(&words).unwrap()), shown);
+    assert_eq!(mr_parts::sink::words_of(&fs::read(&words).unwrap()), *shown);
     // A tile taken out of the view, and what is not shown not saved.
     app.editor.push(Command::parse("goes prim_hits_shade nowhere").unwrap());
     at(&mut app, egui::pos2(5.0, 790.0));

@@ -856,7 +856,7 @@ fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
     for node in ["named", "beside"] {
         let g = Graph::parse(&format!("kernel gpu = gpu\nnode m = {node} in gpu\noutput out = m.out\n")).unwrap();
         let Some(mut p) = compile(&g, &lib) else { return };
-        assert_eq!(frame_stored(&mut p, SCREEN).unwrap()[0].1, [5]);
+        assert_eq!(frame_stored(&mut p, SCREEN).unwrap()[0].1[..], [5]);
         waits.push(p.waits());
     }
     assert_eq!(waits, [1, 2]);

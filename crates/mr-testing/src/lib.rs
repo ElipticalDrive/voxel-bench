@@ -3,7 +3,7 @@
 pub mod exact;
 
 use mr_core::compile::Output;
-use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, Stored};
+use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
 
 /// The directory of the shipped graphs.
@@ -68,7 +68,7 @@ pub trait Framed {
     /// One frame, the worlds fed first.
     fn outputs(&mut self) -> Result<Vec<Output>, Failure>;
     /// One frame's words of every output, the worlds fed first.
-    fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure>;
+    fn stored(&mut self) -> Result<Vec<StoredOutput>, Failure>;
 }
 
 impl Framed for Fed {
@@ -78,7 +78,7 @@ impl Framed for Fed {
     fn outputs(&mut self) -> Result<Vec<Output>, Failure> {
         self.frame()
     }
-    fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+    fn stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         self.frame_stored()
     }
 }
@@ -91,7 +91,7 @@ impl Framed for Program {
         let _ = feeder(&self.inputs()).feed(self);
         self.frame()
     }
-    fn stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+    fn stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         let _ = feeder(&self.inputs()).feed(self);
         self.frame_stored()
     }
@@ -111,7 +111,7 @@ pub fn frame(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<(String, Image)>, F
 }
 
 /// One frame of `p` at the frame size `s` (its size inputs set first): every output's words.
-pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<StoredOutput>, Failure> {
     let _ = mr_parts::set_size(p.program(), s);
     p.stored()
 }

@@ -129,7 +129,7 @@ pub use builds::{BuildCost, BuildWhen};
 pub use checks::SwapCheck;
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
 pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, unreachable};
-pub use frame::Output;
+pub use frame::{Output, StoredOutput};
 pub use keep::Keep;
 pub use options::{Builds, OptionDecl, Options};
 pub(crate) use arrived::arrived_id;
@@ -256,10 +256,14 @@ pub struct Program {
     /// Per slot, the words it was last read back into on the host (memory kept).
     scratch: Vec<Vec<u32>>,
     /// Per slot read back for an output or a producer, its writer's runs when it was read and
-    /// the words read: given again while no run wrote it ([`Program::output_words`]).
-    read: HashMap<usize, (u64, Vec<u32>)>,
+    /// the frame it was read in ([`Program::frames_run`]) and the words read: given again in
+    /// that frame and while no run wrote it ([`Program::output_words`]).
+    read: HashMap<usize, (u64, u64, std::sync::Arc<Vec<u32>>)>,
     /// How many values this frame read back for its outputs and producers.
     outputs_read: usize,
+    /// How many words this frame copied into the values it read back for its outputs and
+    /// producers.
+    words_copied: usize,
     /// The outputs a frame gives, by name: all when none are named ([`Program::want_outputs`]).
     wanted: Option<HashSet<String>>,
     /// The slots of outputs not given that no given output reads: a unit writing one does not

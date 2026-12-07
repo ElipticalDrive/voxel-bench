@@ -382,7 +382,7 @@ fn stored_frames(p: &mut Fed) -> Vec<Vec<(String, Vec<u32>)>> {
     (0..FRAMES)
         .map(|_| {
             let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-            out.into_iter().map(|(n, w, _)| (n, w)).collect()
+            out.into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
         })
         .collect()
 }
@@ -413,7 +413,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
             calls.store(0, Ordering::SeqCst);
             let out = frame_stored(&mut plain, SCREEN).unwrap();
             rounds.push(calls.load(Ordering::SeqCst) as u32);
-            out.into_iter().map(|(n, w, _)| (n, w)).collect::<Vec<_>>()
+            out.into_iter().map(|(n, w, _)| (n, w.to_vec())).collect::<Vec<_>>()
         })
         .collect();
     assert!(rounds.iter().all(|&r| r >= 3), "rounds: {rounds:?}");
@@ -556,7 +556,7 @@ fn crossed(p: &mut Fed) -> Vec<(Vec<u32>, Vec<u32>, Duration)> {
             let start = Instant::now();
             let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
             let t = start.elapsed();
-            let get = |want: bool| out.iter().find(|(n, ..)| (n == "crossed") == want).unwrap().1.clone();
+            let get = |want: bool| out.iter().find(|(n, ..)| (n == "crossed") == want).unwrap().1.to_vec();
             (get(true), get(false), t)
         })
         .collect()
@@ -873,7 +873,7 @@ fn arrive(p: &mut Program, got: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) {
     let start = Instant::now();
     while !done(got) {
         assert!(start.elapsed() < Duration::from_secs(30), "arrived {got:?}");
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
 }
 
@@ -889,12 +889,12 @@ fn every_value_set_through_a_gate_arrives_once_in_order() {
     for v in 6..=20 {
         set(&mut p, v);
         if v % 3 == 0 {
-            got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+            got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
         }
     }
     arrive(&mut p, &mut got, |got| got.len() >= 20);
     for _ in 0..20 {
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     assert_eq!(got, (1..=20).collect::<Vec<u32>>());
     assert_eq!(p.replaced(), []);
@@ -912,7 +912,7 @@ fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
     assert_eq!(p.replaced(), [("k".to_string(), 8)]);
     arrive(&mut p, &mut got, |got| got.len() >= 2);
     for _ in 0..20 {
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     assert_eq!(got, [9, 10]);
     (11..=30).for_each(|v| set(&mut p, v));
@@ -920,7 +920,7 @@ fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
     let start = Instant::now();
     while got.len() + replaced(&p) < 30 {
         assert!(start.elapsed() < Duration::from_secs(30), "arrived {got:?}, replaced {}", replaced(&p));
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     let late = &got[2..];
     assert!(late.windows(2).all(|w| w[0] < w[1]) && late.last() == Some(&30), "{got:?}");
@@ -1078,7 +1078,7 @@ fn gated_source(counts: &Counts, text: &str, waiting: &str, latency: u32) -> Pro
 /// The numbers the reader `f` gave in a frame of `p`.
 fn at_f(p: &mut Program) -> Vec<u32> {
     let out = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
-    out.into_iter().find(|o| o.0 == "f").expect("an output f").1
+    out.into_iter().find(|o| o.0 == "f").expect("an output f").1.to_vec()
 }
 
 /// Whatever the edge leaves from, its source's part never waits for the gate, decided by the
@@ -1147,7 +1147,7 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
     let mut got = vec![];
     arrive(&mut p, &mut got, |got| got.len() >= 2);
     for _ in 0..5 {
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1);
+        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     assert_eq!(got, [9, 10]);
     let k = |n: u64| vec![("k".to_string(), n)];

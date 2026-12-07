@@ -377,7 +377,7 @@ fn an_open_edge_is_called_from_outside() {
                         .collect();
                     let outside = mr_core::known::call(probe, &inputs).unwrap_or_else(|e| panic!("{name}, {edge}: {e}"));
                     let words = (whole.outputs[0].stored.unwrap().upload)(outside[0].as_ref().unwrap());
-                    assert_eq!(words, named(&got, "probed").unwrap().words, "{name}, {edge}, frame {i}: called from outside, {probe_name} differs from its node");
+                    assert_eq!(words, *named(&got, "probed").unwrap().words, "{name}, {edge}, frame {i}: called from outside, {probe_name} differs from its node");
                 }
                 agreed += 1;
             }

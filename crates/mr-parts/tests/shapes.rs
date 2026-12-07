@@ -666,7 +666,7 @@ fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
         .frame_stored()
         .unwrap_or_else(|f| panic!("{f}"))
         .into_iter()
-        .map(|(n, w, _)| (n, w))
+        .map(|(n, w, _)| (n, w.to_vec()))
         .collect();
     for (n, w) in &mut got {
         if ["big", "odd", "sbig", "todd"].contains(&n.as_str()) {

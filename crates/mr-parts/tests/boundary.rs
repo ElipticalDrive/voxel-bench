@@ -76,7 +76,7 @@ fn value(port: &Port, salt: u32) -> Vec<u32> {
 fn output(p: &mut Program) -> Vec<u32> {
     let mut out = p.frame_stored().unwrap();
     assert_eq!(out.len(), 1);
-    out.remove(0).1
+    out.remove(0).1.to_vec()
 }
 
 /// An input of each stored type, read by a planted node whose output is the graph's: unset it
@@ -382,7 +382,7 @@ fn curve(words: &[u32], white: f32) -> Vec<u32> {
 
 /// The first output's words of `p`'s next frame.
 fn words(p: &mut Fed) -> Vec<u32> {
-    p.frame().unwrap().remove(0).words
+    p.frame().unwrap().remove(0).words.to_vec()
 }
 
 /// Post-processing inside the graph: spine-post.graph's output is spine.graph's output passed
@@ -479,7 +479,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
         assert_eq!(o.words, headless.words, "{given:?}");
         assert_eq!(sink::deliver(&o, &to[0].1, None).unwrap(), match &given { Sink::File(p) => Some(p.clone()), _ => None });
     }
-    assert_eq!(sink::words_of(&std::fs::read(&words_file).unwrap()), headless.words, "the words file");
+    assert_eq!(sink::words_of(&std::fs::read(&words_file).unwrap()), *headless.words, "the words file");
     let image = mr_parts::show(&headless, None).unwrap();
     let mut ppm = format!("P6\n{} {}\n255\n", image.w, image.h).into_bytes();
     ppm.extend(image.rgb.iter().flatten());
@@ -517,14 +517,14 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let to_words = format!("image=file:{}", dir.join("bin/image.words").display());
     let file = out(&to_words, true);
     assert!(file.status.success(), "{}", String::from_utf8_lossy(&file.stderr));
-    assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/image.words")).unwrap()), headless.words, "the binary's words file");
+    assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/image.words")).unwrap()), *headless.words, "the binary's words file");
     // In a worker process: the caller connects the sink, the worker never sees it.
     let to_words = format!("image=file:{}", dir.join("bin/process.words").display());
     let mut c = Command::new(&bin);
     c.args(["run", &path, "64x40", "--process"]).arg(dir.join("bin")).arg(&to_words).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
     let process_out = c.output().unwrap();
     assert!(process_out.status.success(), "{}", String::from_utf8_lossy(&process_out.stderr));
-    assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/process.words")).unwrap()), headless.words, "the words file from a worker process");
+    assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/process.words")).unwrap()), *headless.words, "the words file from a worker process");
     // Unconnected and no display: the image file, as the program here writes it.
     let headless_default = out("--unfused", false);
     assert!(headless_default.status.success(), "{}", String::from_utf8_lossy(&headless_default.stderr));

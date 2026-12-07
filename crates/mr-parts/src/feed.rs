@@ -4,7 +4,7 @@
 //! named. One world feeds every input of a type it offers, from one set of settings.
 use std::ops::{Deref, DerefMut};
 
-use mr_core::{Failure, InputElement, InputValue, Program, Stored, compile::Output};
+use mr_core::{Failure, InputElement, InputValue, Program, compile::{Output, StoredOutput}};
 
 use crate::World;
 
@@ -194,7 +194,7 @@ impl Fed {
     }
 
     /// [`Program::frame_stored`], the worlds fed first.
-    pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, Stored)>, Failure> {
+    pub fn frame_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         let fed = self.feeder.feed(&mut self.program);
         taken(fed, &self.program)?;
         self.program.frame_stored()

@@ -826,7 +826,7 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
     c.set_size(SIZE).unwrap();
     let mut words = vec![];
     for _ in 0..2 {
-        words = c.frame().unwrap().remove(0).words;
+        words = c.frame().unwrap().remove(0).words.to_vec();
     }
     let check = c.check().unwrap();
     assert!(check.compared.iter().all(|o| o.equal == o.total && o.total > 0), "{name} lighting {lighting:?}: {}", check.said());
@@ -877,7 +877,7 @@ fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
         let (lit, _, _) = rendered(name, None).unwrap();
         let (unlit, _, _) = rendered(name, Some(0.0)).unwrap();
         assert_eq!((out[0].name.as_str(), out[1].name.as_str()), ("image", "plain"));
-        assert!(out[0].words == lit && out[1].words == unlit && lit != unlit, "{name}");
+        assert!(*out[0].words == lit && *out[1].words == unlit && lit != unlit, "{name}");
         if name == "spine.graph" {
             let calls = fed.program.calls();
             assert_eq!(calls.iter().filter(|c| *c == "store.update").count(), 1, "{calls:?}");

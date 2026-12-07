@@ -151,7 +151,7 @@ fn compiled(text: &str) -> Option<(Fed, Vec<String>)> {
 /// Each output's words of one frame, by name.
 fn frame(p: &mut Fed) -> Vec<(String, Vec<u32>)> {
     mr_parts::set_size(p, SIZE).unwrap();
-    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words)).collect();
+    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
     out.sort();
     out
 }

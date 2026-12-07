@@ -415,7 +415,8 @@ fn run_with(text: &str, frames: usize, options: Options) -> Vec<HashMap<String, 
             .map(|_| {
                 let got = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
                 got.into_iter()
-                    .map(|(n, mut w, _)| {
+                    .map(|(n, w, _)| {
+                        let mut w = w.to_vec();
                         if !["mark", "near"].contains(&n.as_str()) {
                             w.sort();
                         }
@@ -680,7 +681,7 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
     assert!(calls > 3, "several rounds: {calls}");
     let mut p = Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
     for k in 1..=3u32 {
-        let got: HashMap<String, Vec<u32>> = p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w)).collect();
+        let got: HashMap<String, Vec<u32>> = p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
         assert_eq!(got["total"], [calls * k], "the stored total: as the last round left the state");
         assert_eq!(got["asked"], got["total"], "the open count equals the stored total");
     }
@@ -750,7 +751,7 @@ fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
         Err(e) if unopened(&e) => None,
         made => {
             let mut p = made.unwrap_or_else(|e| panic!("{e:?}"));
-            Some((0..2).map(|_| p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, mut w, _)| (n, { w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())
+            Some((0..2).map(|_| p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, { let mut w = w.to_vec(); w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())
         }
     };
     let Some(plain) = frames(&lib) else {

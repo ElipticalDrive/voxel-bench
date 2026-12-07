@@ -78,7 +78,7 @@ fn compiled(text: &str) -> Option<Result<Fed, String>> {
 fn image(p: &mut Fed) -> Vec<u32> {
     mr_parts::set_size(p, SIZE).unwrap();
     let out = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    out.into_iter().find(|o| o.name == "image").expect("an image").words
+    out.into_iter().find(|o| o.name == "image").expect("an image").words.to_vec()
 }
 
 /// The parts the edge `edge` (as shown) holds.

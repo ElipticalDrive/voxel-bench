@@ -542,27 +542,34 @@ fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
 }
 
 /// An output nothing wrote since it was last read is not read back again: a frame in which no
-/// function ran reads none and hands the reader the words it got before, bit for bit; a frame
-/// whose writers ran reads them, and with skipping off every frame does.
+/// function ran reads none and hands the reader the very words it got before (the same shared
+/// buffer, no word copied); a frame whose writers ran reads them, copying each word once, and
+/// with skipping off every frame does.
 #[test]
 fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
     let graph = Graph::parse("node s = seeds\noutput o = s.out\n").unwrap();
     let mut p = Program::compile(&graph, &lib()).unwrap();
     let first = p.frame().unwrap();
     assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
+    assert!(!first[0].words.is_empty());
+    assert_eq!(p.words_copied(), first[0].words.len());
     for _ in 0..3 {
-        assert_eq!(p.frame().unwrap(), first);
-        assert_eq!((p.ran().len(), p.outputs_read()), (0, 0));
+        let again = p.frame().unwrap();
+        assert_eq!(again, first);
+        assert!(std::sync::Arc::ptr_eq(&again[0].words, &first[0].words));
+        assert_eq!((p.ran().len(), p.outputs_read(), p.words_copied()), (0, 0, 0));
         let stored = p.frame_stored().unwrap();
         let words: Vec<_> = stored.iter().map(|o| (&o.0, &o.1)).collect();
         assert_eq!(words, vec![(&first[0].name, &first[0].words)]);
-        assert_eq!(p.outputs_read(), 0);
+        assert!(std::sync::Arc::ptr_eq(&stored[0].1, &first[0].words));
+        assert_eq!((p.outputs_read(), p.words_copied()), (0, 0));
     }
     let off = Options { skip_unchanged: false, ..Options::default() };
     let mut p = Program::compile_with(&graph, &lib(), off).unwrap();
     for _ in 0..3 {
         assert_eq!(p.frame().unwrap(), first);
         assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
+        assert_eq!(p.words_copied(), first[0].words.len());
     }
 }
 
@@ -576,7 +583,7 @@ fn an_output_not_asked_for_is_not_read_back() {
     let text = "node a = dial\nnode b = dial\noutput oa = a.out\noutput ob = b.out\n";
     let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib()).unwrap();
     let words =
-        |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.clone())).collect::<Vec<_>>();
+        |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect::<Vec<_>>();
     let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
     assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1), pair("ob", 1)]);
     assert_eq!(p.outputs_read(), 2);

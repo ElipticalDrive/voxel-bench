@@ -110,7 +110,7 @@ fn settled(e: &mut Editor, size: [u32; 2]) -> Vec<u32> {
     until(e, size, "compiled", |e| e.compiled() && !open(e).session.outputs().is_empty());
     let n = open(e).session.counts().1;
     until(e, size, "two more frames", |e| open(e).session.counts().1 >= n + 2);
-    open(e).session.outputs()[0].words.clone()
+    open(e).session.outputs()[0].words.to_vec()
 }
 
 fn lines(e: &Editor, item: &str) -> Vec<Line> {
@@ -369,7 +369,7 @@ fn features_are_rows_of_outputs() {
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
     assert!(open(&e).doc.text().contains(&format!("output image = {} {on}=0\n", spine_ids().3)));
-    until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
+    until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
     assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
     until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
     assert_eq!(open(&e).session.state(), State::Runs { left_out: vec![format!("{on} (image)")] });
@@ -412,7 +412,7 @@ fn an_output_is_written_once_off_the_ui_thread() {
     let bytes = fs::read(&held).unwrap();
     assert!(during.is_empty(), "{during:?}");
     assert_eq!(words, ["writing hits"]);
-    assert_eq!(mr_parts::sink::words_of(&bytes), hits);
+    assert_eq!(mr_parts::sink::words_of(&bytes), *hits);
     assert!(e.settle().is_empty());
     assert!(says(&lines(&e, "hits"), &format!("wrote {}", held.display())));
     // One that cannot be written is refused once it failed.
@@ -451,7 +451,7 @@ fn outputs_go_where_they_are_told() {
     };
     assert_eq!(fs::read(&ppm).unwrap(), saved(&shown));
     let hits = open(&e).session.outputs().iter().find(|o| o.name == "hits").unwrap().words.clone();
-    assert_eq!(mr_parts::sink::words_of(&fs::read(&words).unwrap()), hits);
+    assert_eq!(mr_parts::sink::words_of(&fs::read(&words).unwrap()), *hits);
     assert!(says(&lines(&e, "image"), &format!("wrote {}", ppm.display())));
     fs::remove_file(&ppm).unwrap();
     settled(&mut e, SIZE);
@@ -550,7 +550,7 @@ fn options_and_isolation_compile_anew() {
     assert_eq!(open(&e).session.counts().0, before + 1);
     done(&mut e);
     assert_ne!(open(&e).session.status().unwrap().edges, edges);
-    assert_eq!(open(&e).session.outputs()[0].words, by_thread);
+    assert_eq!(*open(&e).session.outputs()[0].words, by_thread);
     assert!(refused(&mut e, "option fuse 2").contains("off"));
     assert!(refused(&mut e, "option nothing 1").contains("no option"));
     make(&mut e, &["option fuse -"]);
@@ -559,13 +559,13 @@ fn options_and_isolation_compile_anew() {
     // In a process: the same frames, the same report.
     make(&mut e, &["isolate process"]);
     done(&mut e);
-    assert_eq!(open(&e).session.outputs()[0].words, by_thread);
+    assert_eq!(*open(&e).session.outputs()[0].words, by_thread);
     assert_eq!(alike(open(&e).session.status().unwrap()), thread);
     // Knobs go to it; the reasons come with their places.
     let compiled = open(&e).session.counts().0;
     let (prim, wire, ..) = spine_ids();
     make(&mut e, &[&format!("knob {prim} tmax 1")]);
-    until(&mut e, SIZE, "the knob", |e| open(e).session.outputs()[0].words != by_thread);
+    until(&mut e, SIZE, "the knob", |e| *open(e).session.outputs()[0].words != by_thread);
     assert_eq!(open(&e).session.counts().0, compiled);
     make(&mut e, &[&format!("unbind {wire}")]);
     until(&mut e, SIZE, "the reasons", |e| !open(e).session.reasons().is_empty());

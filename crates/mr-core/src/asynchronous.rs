@@ -221,7 +221,7 @@ fn carries(ports: &[Port], closures: &[Option<Closure>]) -> Carries {
 
 /// One output of a source handed on: its stored form and, when its writer wrote it over a
 /// grid, that grid's width and height.
-pub(crate) type Words = (Vec<u32>, Option<[u32; 2]>);
+pub(crate) type Words = (Arc<Vec<u32>>, Option<[u32; 2]>);
 
 /// The values of a source node waiting for one part reading it.
 #[derive(Clone)]
@@ -691,7 +691,7 @@ impl Producer {
                     queue.values.pop_front();
                     queue.replaced += 1;
                 }
-                queue.values.push_back(vec![(words.to_vec(), None)]);
+                queue.values.push_back(vec![(Arc::new(words.to_vec()), None)]);
             }
         }
         self.shared.rouse(&mut line);
@@ -865,7 +865,7 @@ pub(crate) struct Tap {
 
 impl Tap {
     /// The words that arrived this run, if any did (taken: once a run).
-    pub(crate) fn take(&self) -> Option<Vec<u32>> {
+    pub(crate) fn take(&self) -> Option<Arc<Vec<u32>>> {
         let mut line = self.shared.lock();
         let queue = line.queues.get_mut(&self.key).expect("made with the arriving node");
         queue.held.as_mut().map(|held| std::mem::take(&mut held[self.at].0))
@@ -1863,7 +1863,7 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
                                     .find(|o| o.name == *name)
                                     .map(|o| (o.words.clone(), o.extent))
                                     .expect("every asynchronous output is stored")),
-                                Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (w, None)),
+                                Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (Arc::new(w), None)),
                             })
                             .collect();
                         Ok((node.clone(), words?))

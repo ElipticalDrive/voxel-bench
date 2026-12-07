@@ -298,6 +298,7 @@ impl Program {
             scratch: vec![vec![]; slot_count],
             read: HashMap::new(),
             outputs_read: 0,
+            words_copied: 0,
             wanted: None,
             unwanted: HashSet::new(),
             host_reads: form.host_reads,

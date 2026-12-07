@@ -34,7 +34,7 @@ fn program(g: &Graph) -> Option<mr_parts::Fed> {
 
 /// The words of the outputs given, by name, in their order.
 fn words(o: &[Output]) -> Vec<(String, Vec<u32>)> {
-    o.iter().map(|o| (o.name.clone(), o.words.clone())).collect()
+    o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect()
 }
 
 /// The words of output `name` among `o`.

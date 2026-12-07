@@ -1001,7 +1001,7 @@ fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
 /// One frame's values of `f`, `h` and `g`.
 fn taken(p: &mut Program) -> [Vec<u32>; 3] {
     let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-    ["f", "h", "g"].map(|n| out.iter().find(|o| o.0 == n).expect("an output").1.clone())
+    ["f", "h", "g"].map(|n| out.iter().find(|o| o.0 == n).expect("an output").1.to_vec())
 }
 
 fn in_order(values: &[u32], what: &str) {
@@ -1392,7 +1392,7 @@ fn an_edge_within_a_producer_observed_shows_each_of_its_runs_once() {
         while shown < 5 {
             assert!(start.elapsed() < Duration::from_secs(30), "round {round}: {shown} shown");
             let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-            for &v in &out.iter().find(|o| o.0 == "seen").expect("observed").1 {
+            for &v in out.iter().find(|o| o.0 == "seen").expect("observed").1.iter() {
                 assert!(v > last, "round {round}: {v} after {last}");
                 last = v;
                 shown += 1;

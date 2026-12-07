@@ -156,6 +156,13 @@ impl Program {
         self.outputs_read
     }
 
+    /// How many words the last frame copied into the values it handed its outputs and the
+    /// producers reading it: each word of a value read once, from the slot's Rust value or
+    /// from what the device gave back; none for a value handed out again as read before.
+    pub fn words_copied(&self) -> usize {
+        self.words_copied
+    }
+
     /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
     /// (in rounds, once a round): a pure function reading the same values and state as when it
     /// last ran is not run again, its outputs keeping their values.

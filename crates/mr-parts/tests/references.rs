@@ -477,7 +477,7 @@ fn probed(
         Err(e) => panic!("{text}{e:?}"),
     };
     let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words, stored)).collect())
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
 /// A generator of open functions moves each frame whoever calls them: read only by code on the
@@ -558,7 +558,7 @@ fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) 
         Err(e) => panic!("{text}{e:?}"),
     };
     let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words, stored)).collect())
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
 /// Where each of [`stored_on_both`]'s outputs differs on a GPU API from natively, frame by
@@ -643,7 +643,7 @@ fn probed_inside(probe: (&str, &Component), feeds: &[(&str, &str, String)], kern
         Err(e) => panic!("{text}{e:?}"),
     };
     let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words, stored)).collect())
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
 /// A generator, its output port, the knobs under which it states a region, and the region.
@@ -1343,7 +1343,7 @@ fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last
             p.set_knob(id, "seed", (i + 1) as f64).unwrap_or_else(|e| panic!("{said}:\n{graph}{e}"));
         }
         let outputs = p.frame_stored().unwrap_or_else(|f| panic!("{said}:\n{graph}{f}"));
-        frames.push(outputs.into_iter().map(|(_, words, _)| words).collect());
+        frames.push(outputs.into_iter().map(|(_, words, _)| words.to_vec()).collect());
     }
     Some((p, frames))
 }

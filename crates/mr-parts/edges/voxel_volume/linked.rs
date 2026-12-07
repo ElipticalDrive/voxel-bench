@@ -250,7 +250,7 @@ fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(Vec<u32>, Stored), Str
     mr_parts::set_size(&mut p.program, SCREEN)?;
     let out = p.frame_stored().map_err(|f| f.to_string())?;
     let (_, words, stored) = out.into_iter().find(|(n, ..)| n == "hits").ok_or("no hits")?;
-    Ok((words, stored))
+    Ok((words.to_vec(), stored))
 }
 
 /// The first frame of `g` on `world`, counted.

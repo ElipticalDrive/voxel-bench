@@ -3,8 +3,8 @@
 //! Times are the Cost pane's: a shot taken as a renderer takes it
 //! ([`mr_core::renderer::shoot`], functions timed), its part "read the outputs back" and the
 //! whole shot ([`Program::parts`], [`Program::shot_time`]); counted beside them are the bytes
-//! downloaded and the outputs read per frame ([`Program::downloaded`],
-//! [`Program::outputs_read`]).
+//! downloaded, the outputs read and the words copied into what is handed out per frame
+//! ([`Program::downloaded`], [`Program::outputs_read`], [`Program::words_copied`]).
 use std::time::Duration;
 
 use mr_core::{Program, compile::unreachable, renderer::shoot};
@@ -41,7 +41,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .max(1);
     println!(
         "graph size camera asked: read back median, whole frame median, bytes downloaded, \
-         outputs read (per frame, {frames} frames after {WARM})"
+         outputs read, words copied (per frame, {frames} frames after {WARM})"
     );
     for path in &graphs {
         for &size in &sizes {
@@ -119,11 +119,12 @@ fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
                 v[v.len() / 2]
             };
             println!(
-                "{said} {camera} {asked}: read back {:.3} ms, whole {:.3} ms, {} bytes, {} outputs",
+                "{said} {camera} {asked}: read back {:.3} ms, whole {:.3} ms, {} bytes, {} outputs, {} words copied",
                 median(&|t| t.read_back.as_secs_f64() * 1e3),
                 median(&|t| t.whole.as_secs_f64() * 1e3),
                 median(&|t| t.downloaded as f64),
                 median(&|t| t.outputs_read as f64),
+                median(&|t| t.words_copied as f64),
             );
         }
     }
@@ -136,6 +137,7 @@ struct Taken {
     whole: Duration,
     downloaded: usize,
     outputs_read: usize,
+    words_copied: usize,
 }
 
 /// The last shot's measures on `program` (functions timed).
@@ -146,5 +148,6 @@ fn of(program: &Program) -> Taken {
         whole: program.shot_time().unwrap_or_default(),
         downloaded: program.downloaded(),
         outputs_read: program.outputs_read(),
+        words_copied: program.words_copied(),
     }
 }
