@@ -1,5 +1,6 @@
 //! Shading by material and face direction, as face_shade, the colour of a hit then blended
-//! towards the lights' sky colour by its distance: the sky's share 1 - exp(-density * t). Lossy
+//! towards the lights' sky colour by its distance: the sky's share 1 - exp(-density * t)
+//! (`lights::medium` with one density in every channel). Lossy
 //! against the shading type's reference, which shows a hit's colour unblended: every lit hit at
 //! t > 0 differs (none with `density` 0). The sky on a miss. Without lighting there is no sky:
 //! the material's colour as it is, black on a miss (the lights neither bound nor read), as the
@@ -17,14 +18,6 @@ use crate::edges::{
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
 use crate::image::Rgb;
 
-/// The sky's share at distance `t`: 1 - exp(-density * t), and `c` blended towards `sky` by
-/// it, per component c + (sky - c) * share, each step an f32 one.
-#[inline]
-fn fogged(density: f32, t: f32, c: Rgb, sky: Rgb) -> Rgb {
-    let share = 1.0 - (-density * t).exp();
-    [0, 1, 2].map(|i| c[i] + (sky[i] - c[i]) * share)
-}
-
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side blended towards the sky by the hit's distance; unlit,
 /// black and the colour as it is.
@@ -36,7 +29,7 @@ fn shade<O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material],
     }
     let c = lights::lit::face(materials::colour(list, h.material), || h.part::<Orientation>(), f.get::<lights::Lit>());
     match lit {
-        Some(l) => fogged(density, h.t, c, l.sky),
+        Some(l) => lights::medium::through([density; 3], h.t, c, l.sky),
         None => c,
     }
 }
@@ -57,8 +50,7 @@ $with lighting
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let light = lights_side(l, n);
     let c = vec3<f32>(m.r * light, m.g * light, m.b * light);
-    let share = 1.0 - exp(-f32($knob.density) * h.t);
-    let o = c + (vec3<f32>(l.r, l.g, l.b) - c) * share;
+    let o = lights_through(c, l, vec3<f32>(f32($knob.density)), h.t);
     return Rgb(o.x, o.y, o.z);
 $else
     return Rgb(m.r, m.g, m.b);
@@ -113,7 +105,7 @@ pub fn component() -> Component {
             field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING),
             camera_data::port("view"),
             materials::port("materials"),
-            lights::lit::port("lights").only_with(lights::LIGHTING),
+            lights::medium::port("lights").only_with(lights::LIGHTING),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
