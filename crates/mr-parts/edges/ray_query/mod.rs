@@ -1379,6 +1379,7 @@ pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Exp
 
 #[cfg(test)]
 pub mod mixed;
+pub mod trees;
 
 #[cfg(feature = "planted")]
 pub mod planted;

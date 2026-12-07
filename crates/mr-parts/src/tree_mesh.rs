@@ -1,0 +1,148 @@
+//! A tree over items a ray meets by index, written once for every tree and every rule building
+//! it: the tree is built by the component's [`Rule`] whenever the items change and walked per
+//! ray, parts the ray does not reach before the nearest hit so far passed by; each item a leaf
+//! holds is met by the items' own [`Items::meet`], the nearest kept by the computed t, of equal
+//! ones the first listed, so it answers as trying every item does. The items, the tree's nodes
+//! and the leaves' order are kept as the node's state, given to the device as words. The items
+//! (their kind's edge type) implement [`Items`], a tree's family its [`Walk`]; the query made of
+//! it, the node's calls and the component are the query's edge type's.
+use std::sync::Arc;
+
+use mr_core::Knobs;
+
+/// The corners of an item, as a rule is given them.
+pub type Corners = [[f32; 3]; 3];
+
+/// Items a ray meets, by index.
+pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
+    fn corners(&self) -> Vec<Corners>;
+    /// Where a ray from `o` along `d` meets item `i` before `tmax`, and the side met.
+    fn meet(&self, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)>;
+    fn material(&self, i: u32) -> u16;
+    /// The orientation of item `i`, met on the side `facing`.
+    fn orientation(&self, i: u32, facing: bool) -> [f32; 3];
+    /// Their stored form, and back.
+    fn words(&self) -> Vec<u32>;
+    fn read(words: &[u32]) -> Self;
+    /// Random items for the tests, `r(m)` a random number below `m`.
+    #[cfg(test)]
+    fn random(r: &mut dyn FnMut(u32) -> u32) -> Self;
+}
+
+/// A tree a ray walks over the items' indices.
+pub trait Walk: Default + Send + Sync + 'static {
+    /// Calls `visit` with each item a ray from `o` along `d` may meet before `tmax`, parts
+    /// beyond the t `visit` returns (the nearest hit so far) passed by.
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32);
+    /// The words its WGSL reads after the items', one list per binding, none empty.
+    fn words(&self) -> Vec<Vec<u32>>;
+}
+
+impl Walk for crate::box_tree::Tree {
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32) {
+        crate::box_tree::Tree::walk(self, o, d, tmax, visit);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.node_words(), never_empty(&self.order)]
+    }
+}
+
+impl Walk for crate::kd_tree::Tree {
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32) {
+        crate::kd_tree::Tree::walk(self, o, d, tmax, visit);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.node_words(), never_empty(&self.order), self.root_words()]
+    }
+}
+
+/// The leaves' order as a binding, which is never empty.
+fn never_empty(order: &[u32]) -> Vec<u32> {
+    let mut words = order.to_vec();
+    words.push(0);
+    words
+}
+
+/// How a component builds its tree: its own knobs (after the query's), and the tree over the
+/// items' corners given the knobs the node is made with.
+pub struct Rule<T> {
+    pub knobs: Vec<mr_core::KnobDecl>,
+    pub build: fn(&[Corners], &Knobs) -> T,
+}
+
+/// The box of each item, `[lo, hi]`, for rules building over boxes.
+pub fn boxes(corners: &[Corners]) -> Vec<[[f32; 3]; 2]> {
+    let lo = |[a, b, c]: &Corners| [0, 1, 2].map(|k| a[k].min(b[k]).min(c[k]));
+    let hi = |[a, b, c]: &Corners| [0, 1, 2].map(|k| a[k].max(b[k]).max(c[k]));
+    corners.iter().map(|t| [lo(t), hi(t)]).collect()
+}
+
+/// The items, the tree over them, and how far past a hit the point naming its cell is taken.
+pub struct Mesh<I, T> {
+    pub items: I,
+    pub tree: Arc<T>,
+    pub behind: f32,
+}
+
+impl<I: Items, T: Walk> Mesh<I, T> {
+    /// The nearest item a ray from `o` along `d` meets before `tmax`: t, its index, the side.
+    pub fn nearest(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, u32, bool)> {
+        let mut best: Option<(f32, u32, bool)> = None;
+        self.tree.walk(o, d, tmax, |i| {
+            if let Some((t, facing)) = self.items.meet(i, o, d, tmax)
+                && best.is_none_or(|(bt, bi, _)| t < bt || (t == bt && i < bi))
+            {
+                best = Some((t, i, facing));
+            }
+            best.map_or(f32::INFINITY, |b| b.0)
+        });
+        best
+    }
+}
+
+/// The node's state: the items it was given last and the tree over them.
+pub struct Node<I, T> {
+    items: I,
+    tree: Arc<T>,
+    /// How many times the items changed.
+    pub version: u64,
+    /// The parts its query's hits hold.
+    pub held: u32,
+    behind: f32,
+    build: fn(&[Corners], &Knobs) -> T,
+    /// The knobs it was made with, which its rule reads.
+    knobs: Knobs,
+}
+
+impl<I: Items, T: Walk> Node<I, T> {
+    pub fn new(build: fn(&[Corners], &Knobs) -> T, knobs: &Knobs, held: u32, behind: f32) -> Self {
+        let (items, tree, version) = (I::default(), Arc::default(), 0);
+        Node { items, tree, version, held, behind, build, knobs: knobs.clone() }
+    }
+
+    /// Takes `items`, the tree built anew if they changed (or none was built yet).
+    pub fn update(&mut self, items: &I) {
+        if *items != self.items || self.version == 0 {
+            self.take(items.clone());
+        }
+    }
+
+    /// Takes `items`, the tree built anew.
+    pub fn take(&mut self, items: I) {
+        self.items = items;
+        self.tree = Arc::new((self.build)(&self.items.corners(), &self.knobs));
+        self.version += 1;
+    }
+
+    #[inline]
+    pub fn query(&self) -> Mesh<I, T> {
+        Mesh { items: self.items.clone(), tree: self.tree.clone(), behind: self.behind }
+    }
+
+    /// The items' words, then the tree's.
+    pub fn words(&self) -> Vec<Vec<u32>> {
+        let mut words = vec![self.items.words()];
+        words.extend(self.tree.words());
+        words
+    }
+}

@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod exact;
 pub mod meet;
+pub mod trees;
 
 use std::sync::Arc;
 

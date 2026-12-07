@@ -137,6 +137,7 @@ pub mod blend;
 pub mod paced;
 pub mod pipeline;
 pub mod probe;
+pub mod tree_mesh;
 pub mod random;
 #[cfg(test)]
 pub(crate) mod same_bits;

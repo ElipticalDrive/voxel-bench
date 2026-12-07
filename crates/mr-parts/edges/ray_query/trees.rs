@@ -1,0 +1,142 @@
+//! The query through a tree over items ([`crate::tree_mesh`]), the one body of every component
+//! whose tree a rule builds: its hits, its node's calls and the component, given the items'
+//! port, the family's code and the rule. A hit names the cell just behind its point along the
+//! ray (how far, the knob `behind`), and where asked the item's orientation.
+use super::{BEHIND, Hit, ORIENTATION, RayQuery, Set, cell_behind, held_out, port, put};
+use crate::tree_mesh::{Items, Mesh, Node, Rule, Walk};
+use mr_core::{
+    Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Port, Ray, Read, Write,
+};
+
+impl<I: Items, T: Walk, O: Set> RayQuery<O> for Mesh<I, T> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+        let (t, i, facing) = self.nearest(ray.origin, ray.dir, tmax)?;
+        let hit = Hit::new(t, cell_behind(ray, t, self.behind), self.items.material(i));
+        Some(hit.orientation(|| self.items.orientation(i, facing)))
+    }
+}
+
+impl<I: Items, T: Walk> DynNode for Node<I, T> {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            self.update(io.input::<I>(0));
+        } else {
+            put(io, 0, self.held, self.query());
+        }
+    }
+    fn words_version(&self) -> u64 {
+        self.version
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        Node::words(self)
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.take(I::read(&words[0]));
+    }
+}
+
+/// The component `doc` reading items `I` on the port `items`, with the code of its family
+/// (its walk in WGSL, the path of its scalar query), its tree built by `rule`.
+pub fn component<I: Items, T: Walk>(
+    doc: &'static str,
+    items: Port,
+    (wgsl, scalar): (&'static str, &'static str),
+    rule: Rule<T>,
+) -> Component {
+    let behind = KnobDecl {
+        name: "behind",
+        default: BEHIND as f64,
+        doc: "how far past a hit along the ray, in units of length, the point naming its cell \
+              is taken",
+        ..Default::default()
+    };
+    let build = rule.build;
+    let make = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
+        Box::new(Node::<I, T>::new(build, k, held_out(k, 0), k.get("behind") as f32))
+    };
+    Component {
+        inputs: vec![items],
+        outputs: vec![port("query").gives(ORIENTATION)],
+        knobs: std::iter::once(behind).chain(rule.knobs).collect(),
+        functions: vec![
+            FnDecl {
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                writes: vec![Write::State],
+                pure: true,
+                apis: vec!["scalar"],
+                ..FnDecl::new("update", Domain::Once)
+            },
+            FnDecl {
+                reads: vec![Read::State],
+                writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                pure: true,
+                apis: vec!["scalar", "wgsl"],
+                ..FnDecl::new("query", Domain::Open)
+            },
+        ],
+        code: vec![("wgsl", wgsl), ("scalar", scalar)],
+        meta: &[("is", "technique")],
+        cases: mr_core::Cases {
+            // Of items met at one distance the one whose computed t rounds lower is hit (of
+            // equal ones the first listed).
+            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")]
+                .map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() })
+                .to_vec(),
+            ..Default::default()
+        },
+        ..Component::new(doc, mr_core::node_maker(make))
+    }
+}
+
+/// Through the tree `rule` builds (its knobs at their defaults) the query answers as trying
+/// every item in turn does, over random items ([`Items::random`]) and random rays (through
+/// corners and in planes).
+#[cfg(test)]
+pub fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
+    use super::Full;
+    use mr_seeded::next;
+    let build = rule.build;
+    let c = component::<I, T>("", Port::of::<I>("items"), ("", ""), rule);
+    let values = c.knobs.iter().map(|k| (k.name, k.default)).collect();
+    let knobs = mr_core::Knobs { values, ..Default::default() };
+    let mut s = 11u64;
+    let mut met = 0;
+    for round in 0..400 {
+        let mut r = |m: u32| next(&mut s) % m;
+        let items = I::random(&mut r);
+        let mut node = Node::<I, T>::new(build, &knobs, 0, BEHIND);
+        node.take(items.clone());
+        let mesh = node.query();
+        let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
+        for _ in 0..200 {
+            let origin = point(&mut r).map(|x| x * 1.5);
+            let mut dir = point(&mut r).map(|x| x - 0.25 * r(2) as f32);
+            if r(4) == 0 {
+                dir[r(3) as usize] = 0.0;
+            }
+            if dir == [0.0; 3] {
+                continue;
+            }
+            let ray = Ray { origin, dir };
+            let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
+            let mut want: Option<(f32, u32, bool)> = None;
+            for i in 0..items.corners().len() as u32 {
+                if let Some((t, facing)) = items.meet(i, origin, dir, 1000.0)
+                    && want.is_none_or(|(bt, ..)| t < bt)
+                {
+                    want = Some((t, i, facing));
+                }
+            }
+            let want: Option<Hit<Full>> = want.map(|(t, i, facing)| {
+                Hit::new(t, cell_behind(&ray, t, BEHIND), items.material(i))
+                    .orientation(|| items.orientation(i, facing))
+            });
+            met += want.is_some() as u32;
+            assert_eq!(got, want, "round {round}, ray {ray:?}");
+        }
+    }
+    assert!(met > 5000, "only {met} rays met");
+}
