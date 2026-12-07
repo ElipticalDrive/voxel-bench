@@ -774,17 +774,21 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
         ..mr_core::check::Sampling::default()
     };
     let lib = mr_parts::library();
+    if let Some(n) = names.iter().find(|n| lib.component(n).is_none()) {
+        return Err(format!("`{n}` is no component"));
+    }
+    // Recording, a named component the whole run does not check (by its stated meaning) is
+    // not scored nor judged: said why, as no record would hold its scores.
+    let asked: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (only, said) = if record { mr_core::guard::recordable(&lib, &asked) } else { (asked, vec![]) };
+    for s in &said {
+        println!("{s}");
+    }
     let scores = match names {
         [] => mr_core::check::check_all(&lib, &sampling).0,
-        _ => {
-            if let Some(n) = names.iter().find(|n| lib.component(n).is_none()) {
-                return Err(format!("`{n}` is no component"));
-            }
-            names.iter().flat_map(|n| mr_core::check::check(&lib, n, &sampling)).collect()
-        }
+        _ => only.iter().flat_map(|n| mr_core::check::check(&lib, n, &sampling)).collect(),
     };
     // A component asked (every one, none named) that gives no score at all fails.
-    let only: Vec<&str> = names.iter().map(String::as_str).collect();
     let judged = match names {
         [] => records.judge_whole(&lib, &scores),
         _ => records.judge_of(&lib, &scores, &only),
@@ -822,11 +826,7 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
         for j in judged.iter().filter(|j| dropped(&j.verdict)) {
             println!("dropped (recorded anew): {}", j.key);
         }
-        let (kept, said) = mr_core::guard::recordable(&lib, &only);
-        for s in &said {
-            println!("{s}");
-        }
-        records.write(&path, (!only.is_empty()).then_some(&kept[..]))?;
+        records.write(&path, (!names.is_empty()).then_some(&only[..]))?;
         println!("recorded in {}", path.display());
     }
     let failed = |j: &&mr_core::guard::Judged| !(record && dropped(&j.verdict));
