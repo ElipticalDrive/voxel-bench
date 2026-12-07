@@ -50,9 +50,10 @@ fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
     let children: tiles::Value = Arc::new(children);
     // A hit holds the place where its ray met the face, the point within its cell (clamped):
     // NEAR (0.5, 0.5, 0) of the -z side, u = 1 - x, v = 1 - y; UP (0.5, 0.5, 0) of the -y side,
-    // u = x, v = 1 - z.
-    let place = |h: Hit<Full>| [(NEAR, [0.5, 0.5]), (UP, [0.5, 1.0])].into_iter().find(|(k, _)| *k == h).map(|(_, p)| p);
-    let placed = |h: Hit<Full>| place(h).map_or(h, |p| h.with::<ray_query::Place>(|| p));
+    // u = x, v = 1 - z; and its ray's direction, NEAR's +z, UP's +y.
+    let cast = [(NEAR, [0.5, 0.5], [0.0, 0.0, 1.0]), (UP, [0.5, 1.0], [0.0, 1.0, 0.0])];
+    let of = |h: Hit<Full>| cast.into_iter().find(|(k, ..)| *k == h).map(|(_, p, d)| (p, d));
+    let placed = |h: Hit<Full>| of(h).map_or(h, |(p, d)| h.with::<ray_query::Place>(|| p).with::<ray_query::Direction>(|| d));
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits.map(placed).to_vec() });
     Frame { inputs: vec![given(camera()), None, given(query), given(tiles), given(SIZE)], expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))] }
 }

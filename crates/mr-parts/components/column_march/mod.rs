@@ -481,7 +481,7 @@ impl Ports {
         let camera = d.input(camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]));
         let heightfield = d.input(heightfield::port("heightfield"));
         let view = d.input(camera_data::port("view"));
-        let hits = d.output(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE));
+        let hits = d.output(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION));
         d.function(FnDecl {
             reads: vec![camera.read(Access::Calls), heightfield.read(Access::Calls), view.read(Access::AtAny)],
             writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(camera_data::pixels)))],

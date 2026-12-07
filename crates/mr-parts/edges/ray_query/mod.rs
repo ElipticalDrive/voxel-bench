@@ -9,8 +9,9 @@
 //! holds is its type ([`Hit`]`<S>`, `S` a [`Set`] of the declared parts, [`Full`] all, [`Plain`]
 //! none); a provider gives each part it states it gives by its own builder call
 //! ([`Hit::with`], [`Hit::orientation`]), which computes nothing where the part is not held.
-//! The place on the face ([`Place`]) is given by whoever casts the rays, from the hit's
-//! orientation ([`cast_placed`], [`placed_wgsl`]), and never asked of a query.
+//! The place on the face ([`Place`]) and the ray's direction ([`Direction`]) are given by whoever
+//! casts the rays ([`CAST`]), the place from the hit's orientation ([`cast_placed`],
+//! [`placed_wgsl`]), and never asked of a query.
 //!
 //! Code per set held: scalar element functions by [`holdings`] (one module per set of the
 //! declared parts, [`holdings_code`] naming the one the ports' holdings choose), node objects
@@ -31,6 +32,11 @@ pub use mr_core::Set;
 pub const ORIENTATION: &str = "orientation";
 /// The part of a hit given on demand: the place on the face where the ray met it ([`Place`]).
 pub const PLACE: &str = "place";
+/// The part of a hit given on demand: the direction of the ray it was met along ([`Direction`]).
+pub const DIRECTION: &str = "direction";
+/// The parts whoever casts the rays gives itself ([`Hit::placed`], [`placed_wgsl`]), never asked
+/// of the query it casts them into.
+pub const CAST: [&str; 2] = [PLACE, DIRECTION];
 /// The kind of difference of a hit of another cell or material, or a hit for a miss.
 pub const WRONG_CELL: &str = "wrong cell";
 
@@ -89,6 +95,38 @@ impl ElementPart for Place {
     }
 }
 
+/// The ray's direction, as a part of hits: the direction of the ray the hit was met along, as
+/// cast (in its own length: `t` counts in it). Given by whoever casts the ray, so a reader needs
+/// no camera to know where the ray went (as a medium varying in space does).
+pub struct Direction;
+
+impl ElementPart for Direction {
+    const PART: TypePart = TypePart {
+        name: DIRECTION,
+        doc: "the direction of the ray the hit was met along, as cast (t counts in its length); all zero on a miss",
+    };
+    type Value = [f32; 3];
+    const NONE: [f32; 3] = [0.0; 3];
+    const FIELDS: &'static [(&'static str, Number)] = &[("dx", Number::F32), ("dy", Number::F32), ("dz", Number::F32)];
+    #[inline]
+    fn write(v: &[f32; 3], out: &mut Vec<u32>) {
+        out.extend(v.map(f32::to_bits));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> [f32; 3] {
+        [f32::from_bits(w[0]), f32::from_bits(w[1]), f32::from_bits(w[2])]
+    }
+    /// In steps of [`math::UNIT_STEP`] of its length (the most of its three components'
+    /// differences over the longer one's largest component, rounded up to whole steps), so a
+    /// component near zero counts by the whole direction, not by its own size.
+    fn differ(a: &[f32; 3], b: &[f32; 3]) -> Option<Difference> {
+        let size = (0..3).map(|k| f64::from(a[k].abs().max(b[k].abs()))).fold(0.0, f64::max);
+        let most = (0..3).map(|k| (f64::from(a[k]) - f64::from(b[k])).abs()).fold(0.0, f64::max);
+        let steps = if size > 0.0 && size.is_finite() { (most / size / math::UNIT_STEP).ceil() as u64 } else { 1 };
+        (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| Difference { kind: DIRECTION, steps: Some(steps.max(1)) })
+    }
+}
+
 pub use crate::side::side;
 
 /// The place on the face of a hit at `t` along `ray` in `cell`, on the side of orientation `n`
@@ -115,7 +153,11 @@ pub fn place(ray: &Ray, t: f32, cell: [i32; 3], n: [f32; 3]) -> [f32; 2] {
 macro_rules! declared {
     ($m:ident $(, $a:tt)*) => {
         $crate::edges::ray_query::$m! {
-            [($crate::edges::ray_query::Orientation, "orientation"), ($crate::edges::ray_query::Place, "place")] $(, $a)*
+            [
+                ($crate::edges::ray_query::Orientation, "orientation"),
+                ($crate::edges::ray_query::Direction, "direction"),
+                ($crate::edges::ray_query::Place, "place")
+            ] $(, $a)*
         }
     };
 }
@@ -127,6 +169,7 @@ macro_rules! declared {
             [
                 ($crate::edges::ray_query::Orientation, "orientation"),
                 ($crate::edges::ray_query::planted::Mark, "mark"),
+                ($crate::edges::ray_query::Direction, "direction"),
                 ($crate::edges::ray_query::Place, "place")
             ] $(, $a)*
         }
@@ -204,12 +247,12 @@ impl<S: Set> Hit<S> {
     pub fn orientation(self, f: impl FnOnce() -> [f32; 3]) -> Hit<S> {
         self.with::<Orientation>(f)
     }
-    /// It giving the place on the face of `ray`'s hit ([`place`]), from its orientation, only
-    /// where held.
+    /// It giving what the caster of `ray` gives ([`CAST`]), each only where held: the place on
+    /// the face of `ray`'s hit ([`place`], from its orientation) and `ray`'s direction.
     #[inline]
     pub fn placed(self, ray: &Ray) -> Hit<S> {
         let n = self.part::<Orientation>();
-        self.with::<Place>(|| place(ray, self.t, self.cell, n))
+        self.with::<Place>(|| place(ray, self.t, self.cell, n)).with::<Direction>(|| ray.dir)
     }
     /// Part `X`; its value of none where not held.
     #[inline]
@@ -230,8 +273,8 @@ pub fn placed_along<S: Set>(hits: Vec<Hit<S>>, rays: &[Ray]) -> Vec<Hit<S>> {
     hits.into_iter().zip(rays).map(|(h, r)| if h.material == 0 { h } else { h.placed(r) }).collect()
 }
 
-/// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving the place
-/// on the face where held ([`Hit::placed`]): every caster of rays the same way.
+/// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving what the
+/// caster gives where held ([`Hit::placed`]): every caster of rays the same way.
 #[inline]
 pub fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray, tmax: f32) -> Hit<O> {
     query.cast(ray, tmax).map_or(Hit::MISS, |h| h.to::<O>().placed(ray))
@@ -239,7 +282,8 @@ pub fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray
 
 /// The same as [`cast_placed`] in WGSL, after the cast, for `concat!` into a caster's WGSL: the
 /// variable `out` (the element of the port `hits`, as `$as.hits.query` made it from the
-/// query's hit along the variable `ray`) given the place on the face where `hits` holds it.
+/// query's hit along the variable `ray`) given the place on the face and the ray's direction
+/// where `hits` holds them ([`CAST`]).
 /// `placed_wgsl!("h")`: the same of the variable `h`, a hit made along `ray` by its producer.
 macro_rules! placed_wgsl {
     () => {
@@ -258,6 +302,13 @@ $end
             ", $hit, ".u = p.x;
             ", $hit, ".v = p.y;
         }
+    }
+$end
+$holds hits.direction
+    if (", $hit, ".material != 0u) {
+        ", $hit, ".dx = ray.dir.x;
+        ", $hit, ".dy = ray.dir.y;
+        ", $hit, ".dz = ray.dir.z;
     }
 $end
 "
@@ -922,15 +973,15 @@ impl<O: Set> PickParts for Narrow<'_, O> {
 
 /// The query on input `i` as one whose hits hold `O`: as given where it holds that, narrowed
 /// where it holds more (a reader whose own output holds less than another reader of the same
-/// value asks; or less by the place on the face, which a caster's hits give themselves).
+/// value asks; or less by what a caster's hits give themselves, [`CAST`]).
 pub fn input<O: Set>(io: &Io, i: usize) -> Value<O> {
     let v = io.value(i).expect("a query bound");
     if let Some(q) = v.downcast_ref::<Value<O>>() {
         return q.clone();
     }
-    // The place on the face is given by the caster asking it, never asked of its query.
-    let place = PARTS.iter().position(|p| p.name == PLACE).map_or(0, |b| 1 << b);
-    let need = O::BITS & !place;
+    // What the caster gives itself is never asked of its query.
+    let cast = PARTS.iter().enumerate().filter(|(_, p)| CAST.contains(&p.name)).fold(0, |a, (b, _)| a | 1 << b);
+    let need = O::BITS & !cast;
     let wider = (0..1u32 << PARTS.len()).filter(|w| w & need == need);
     wider.into_iter().find_map(|w| pick(w, Narrow::<O>(&**v, PhantomData))).expect("a query holds what any reader asks")
 }

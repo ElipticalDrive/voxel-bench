@@ -152,6 +152,10 @@ $holds hits.orientation
 $end
 $holds hits.place
     let ray = $camera.ray(px, screen);
+$else
+$holds hits.direction
+    let ray = $camera.ray(px, screen);
+$end
 $end
 ", ray_query::placed_wgsl!(), "
     $scatter.hits(px.y * screen.x + px.x, 0.0, out);
@@ -370,7 +374,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE)],
+        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION)],
         knobs: vec![
             KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "sky", default: 4.0, doc: "the largest side (pixels) of a tile whose corners all miss accepted as empty", ..Default::default() },

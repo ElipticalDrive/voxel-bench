@@ -2,8 +2,10 @@
 //! one: per channel c, of the surface's colour what the medium leaves, exp(-density_c * t) along
 //! the distance t (Beer-Lambert), and of the light scattered into the ray (the sky's, the
 //! sun's, as the shader says) the rest; in Rust ([`through`]) and in WGSL ([`WGSL`], declared by a shader's lights port through
-//! [`port`]). And the share of a stretch, 1 - exp(-x), without cancellation ([`share`]).
-use mr_core::Port;
+//! [`port`]). And the share of a stretch, 1 - exp(-x), without cancellation ([`share`]). And a
+//! medium thinning with height: its knobs ([`HEIGHT_KNOBS`]) and its optical depth along a ray
+//! exactly ([`height_depth`]).
+use mr_core::{KnobDecl, Port};
 
 use mr_core::Vec3;
 
@@ -36,6 +38,47 @@ pub fn share(x: f32) -> f32 {
     } else {
         1.0 - (-x).exp()
     }
+}
+
+/// The knobs of a medium thinning with height, density `density` exp(-`falloff` (y - `base`)) at
+/// height y counted up from where the ray starts.
+pub const HEIGHT_KNOBS: [KnobDecl; 3] = [
+    KnobDecl {
+        name: "density",
+        default: 0.05,
+        doc: "how thick the medium is at the height base, per unit of distance (0: none)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+    KnobDecl {
+        name: "base",
+        default: -2.0,
+        doc: "the height, counted up from where the ray starts, at which the medium is as thick as density",
+        modes: &[],
+        range: Some((-64.0, 64.0)),
+    },
+    KnobDecl {
+        name: "falloff",
+        default: 0.25,
+        doc: "how fast the medium thins with height: by e per 1 / falloff of height (0: as thick everywhere)",
+        modes: &[],
+        range: Some((0.0, 2.0)),
+    },
+];
+
+/// The optical depth of the medium of [`HEIGHT_KNOBS`] `[density, base, falloff]` along a ray of
+/// direction `d` from its start to `t`, in f64: the integral of the density over the ray's
+/// length L = t |d|, `density` L exp(`falloff` `base`) (1 - exp(-x)) / x with x = `falloff` t
+/// d_y (by `exp_m1`; x 0: 1); 0 for density 0 or less or L 0.
+pub fn height_depth(knobs: [f64; 3], t: f64, d: [f64; 3]) -> f64 {
+    let [density, base, falloff] = knobs;
+    let length = t * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if density <= 0.0 || length == 0.0 {
+        return 0.0;
+    }
+    let x = falloff * t * d[1];
+    let g = if x == 0.0 { 1.0 } else { -(-x).exp_m1() / x };
+    density * length * (falloff * base).exp() * g
 }
 
 /// A lights port of a shader seen through a medium: [`super::lit::port`] declaring [`WGSL`].

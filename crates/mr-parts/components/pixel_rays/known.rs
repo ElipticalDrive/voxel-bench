@@ -31,8 +31,11 @@ impl RayQuery<Full> for Two {
 fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit<Full>>) -> Known {
     let cam: camera::Value = Arc::new(Rays(dirs.into_iter().map(|dir| Ray { origin: [0.5, 0.5, 0.0], dir }).collect()));
     let query: ray_query::Value<Full> = Arc::new(Two);
-    // The near cell's place on its -z side, met at (0.5, 0.5, 4): u = 1 - x, v = 1 - y.
-    let placed = |h: Hit<Full>| if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]) } else { h };
+    // The near cell's place on its -z side, met at (0.5, 0.5, 4): u = 1 - x, v = 1 - y; its ray
+    // along +z.
+    let placed = |h: Hit<Full>| {
+        if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]).with::<ray_query::Direction>(|| [0.0, 0.0, 1.0]) } else { h }
+    };
     let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits.into_iter().map(placed).collect() });
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(query), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }

@@ -91,7 +91,7 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE).gives(ray_query::DIRECTION)],
         knobs: vec![
             knob("seed", 1.0, "which jitters"),
             knob("grid", 4.0, "sub-pixels along each axis a jitter chooses among (below 1 taken as 1: the centres, no jitter)"),

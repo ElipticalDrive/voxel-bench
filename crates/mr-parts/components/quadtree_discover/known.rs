@@ -65,8 +65,10 @@ fn frame(cam: camera::Value, volume: voxel_volume::Value, tiles: Vec<Tile>, chil
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
     // A hit holds the place where its ray met the face: NEAR at (0.5, 0.5, 4) on its -z side,
-    // u = 1 - x, v = 1 - y.
-    let placed = |h: Hit<Full>| if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]) } else { h };
+    // u = 1 - x, v = 1 - y; its ray along +z.
+    let placed = |h: Hit<Full>| {
+        if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]).with::<ray_query::Direction>(|| [0.0, 0.0, 1.0]) } else { h }
+    };
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits.map(placed).to_vec() });
     Frame {
         inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],

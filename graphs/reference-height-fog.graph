@@ -1,0 +1,26 @@
+# The reference renderer with height fog: the reference renderer's nodes, and the
+# reference of height fog ahead of the output, led by the rays' hits. What a pipeline with
+# it is checked against, when the user names it for that pipeline.
+input view : View w=320 h=200
+node cam = pinhole_reference
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node cells = cell_walk
+node rays = pixel_rays
+node shade = material_shade
+edge world -> cells.changes
+edge cam.camera -> rays.camera
+edge cells.query -> rays.query
+edge view -> rays.view
+edge rays.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> shade.view
+node post = height_fog_reference
+edge shade.colour -> post.colour
+edge rays.hits -> post.hits
+edge lighting -> post.lights
+edge view -> post.view
+output image = post.fogged
