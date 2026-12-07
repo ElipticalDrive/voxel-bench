@@ -52,32 +52,6 @@ type Held = &'static str;
 /// Graphs whose seeds are left out of the default set, each with what it found (never
 /// silently); an entry whose seed no longer draws its graph is a finding.
 const LEFT_OUT: &[Held] = &[
-    r#"found: runs unfused, a fused frame failed: n3.discover failed: panicked: binding 3 is not the host form of the query it reads (the query's writer runs on the GPU)
-seed: 37
-sizes: i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x16, i2 12x16
-input i0 : View
-input i1 : View
-input i2 : View
-kernel k_gpu = gpu
-node n0 = volume_probe seed=1393
-node n1 = rope_octree api scalar
-node n2 = stated_cells
-node n3 = corner_discover api scalar
-node n4 = panoramic_camera in k_gpu api wgsl
-node n5 = octree_restart_walk in k_gpu api wgsl
-edge n1.volume -> n0.volume
-edge i0.value -> n0.view late
-edge n2.changes -> n1.changes
-edge n1.volume -> n3.volume
-edge n4.camera -> n3.camera
-edge n5.query -> n3.query
-edge n3.children -> n3.tiles late
-edge i1.value -> n3.view
-edge i2.value -> n4.view
-edge n1.volume -> n5.volume late
-output n3_hits = n3.hits
-output n0_cursor = n0.cursor
-"#,
 ];
 
 /// Graphs that once found something: they stay tests.
@@ -154,6 +128,31 @@ edge n3.volume -> n4.volume
 edge i3.value -> n4.view
 output n0_hits = n0.hits
 output n4_samples = n4.samples"#,
+    r#"found: runs unfused, a fused frame failed: corner_discover's built code took its query as holding the parts its hits hold, the query holding none (its writer on the GPU, the query called, not compiled in)
+seed: 37
+sizes: i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x16, i2 12x16
+input i0 : View
+input i1 : View
+input i2 : View
+kernel k_gpu = gpu
+node n0 = volume_probe seed=1393
+node n1 = rope_octree api scalar
+node n2 = stated_cells
+node n3 = corner_discover api scalar
+node n4 = panoramic_camera in k_gpu api wgsl
+node n5 = octree_restart_walk in k_gpu api wgsl
+edge n1.volume -> n0.volume
+edge i0.value -> n0.view late
+edge n2.changes -> n1.changes
+edge n1.volume -> n3.volume
+edge n4.camera -> n3.camera
+edge n5.query -> n3.query
+edge n3.children -> n3.tiles late
+edge i1.value -> n3.view
+edge i2.value -> n4.view
+edge n1.volume -> n5.volume late
+output n3_hits = n3.hits
+output n0_cursor = n0.cursor"#,
 ];
 
 /// A graph [`REPLAY`] holds, on the host alone: the planted finding's.
