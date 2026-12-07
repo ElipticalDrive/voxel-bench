@@ -23,14 +23,9 @@ fn named(t: &str) -> (&str, &str) {
 }
 
 /// The world of textured blocks (blocks at x = 0, 2, 4 of materials 1, 2, 3): the one world
-/// feeding pictures.
+/// whose pictures differ by side.
 fn world() -> &'static str {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
-    let feeds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == ty)).map(|w| w.0).collect();
-    match feeds[..] {
-        [one] => one,
-        _ => panic!("one world feeds pictures; these do: {feeds:?}"),
-    }
+    mr_testing::pictured_by_side()
 }
 
 /// The world's inputs and the shading by `shade` (or the reference's), pictures fed when

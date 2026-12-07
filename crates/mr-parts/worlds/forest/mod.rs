@@ -195,6 +195,7 @@ pub fn world() -> crate::World {
         feeds: vec![
             (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }

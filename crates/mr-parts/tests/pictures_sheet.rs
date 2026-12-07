@@ -3,13 +3,12 @@
 //! texel to the largest one's size, the cells a pixel apart), and a side of none is marked.
 use mr_parts::image::Image;
 
-/// The pictures the one world feeding them gives, as the observer of their type shows them.
+/// The pictures the world of known pictures gives, as the observer of their type shows them.
 fn sheet() -> Image {
     let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
-    // The one world feeding pictures (named by no test).
-    let mut feeding = mr_parts::worlds().into_iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == ty));
-    let world = feeding.next().expect("a world feeding pictures").1;
-    assert!(feeding.next().is_none(), "one world feeds pictures");
+    // The world of known pictures (named by no test).
+    let name = mr_testing::pictured_by_side();
+    let world = mr_parts::worlds().into_iter().find(|w| w.0 == name).expect("the world").1;
     let defaults: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
     let feed = world.feeds.iter().find(|f| f.0 == ty).expect("pictures fed").1;
     let words = feed(&defaults)();

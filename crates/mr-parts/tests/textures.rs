@@ -125,14 +125,9 @@ fn the_place_on_the_plus_x_side_as_seen_from_outside() {
 // ---- The feature `textures`.
 
 /// The world of textured blocks (blocks at x = 0, 2, 4 of materials 1, 2, 3), named by no
-/// test: the one world feeding pictures.
+/// test: the one world whose pictures differ by side.
 fn world() -> &'static str {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
-    let feeds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == ty)).map(|w| w.0).collect();
-    match feeds[..] {
-        [one] => one,
-        _ => panic!("one world feeds pictures; these do: {feeds:?}"),
-    }
+    mr_testing::pictured_by_side()
 }
 
 /// The world's inputs, its pictures fed when `pictures`, the eye at `eye` looking at `at`.

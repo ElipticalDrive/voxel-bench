@@ -665,17 +665,15 @@ fn a_check_names_the_corner_cases_the_reference_is_set_to() {
     assert_eq!(e.log.iter().filter(|l| l.text.contains("contact = step")).count(), 1);
 }
 
-/// The one world feeding pictures.
+/// The world of known pictures, among those the editor offers for pictures.
 fn textured(e: &Editor) -> &'static str {
-    let feeds: Vec<&str> = e.library.feeding("Arc<Pictures>").iter().map(|w| w.name).collect();
-    match feeds[..] {
-        [one] => one,
-        _ => panic!("one world feeds pictures; these do: {feeds:?}"),
-    }
+    let one = mr_testing::pictured_by_side();
+    assert!(e.library.feeding("Arc<Pictures>").iter().any(|w| w.name == one), "{one}");
+    one
 }
 
 /// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
-/// the world feeding pictures.
+/// the world of known pictures.
 fn pictured() -> Editor {
     let text = "input view : View w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5\n\
          input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\

@@ -107,14 +107,9 @@ fn the_world_s_picture_files_are_as_stated_here() {
 const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;
 
-/// The world of textured blocks: the one world feeding pictures.
+/// The world of textured blocks: the one world whose pictures differ by side.
 fn world() -> &'static str {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
-    let feeds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == ty)).map(|w| w.0).collect();
-    match feeds[..] {
-        [one] => one,
-        _ => panic!("one world feeds pictures; these do: {feeds:?}"),
-    }
+    mr_testing::pictured_by_side()
 }
 
 /// The world seen from `eye` looking at `at`, shaded with its pictures: primary rays over the

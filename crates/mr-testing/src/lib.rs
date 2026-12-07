@@ -50,6 +50,27 @@ pub fn tests_world() -> &'static str {
     tests_world_among(&mr_parts::worlds())
 }
 
+/// The one world whose pictures differ from side to side of a material (every other world gives
+/// a material one picture on all its sides, made by a rule from its colour), by the library's
+/// list of worlds, at its default settings: the world of known pictures the tests of textures
+/// look at.
+pub fn pictured_by_side() -> &'static str {
+    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
+    let by_side = |w: &mr_parts::World| {
+        let Some(feed) = w.feeds.iter().find(|f| f.0 == ty) else { return false };
+        let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+        // The stored form: the number of materials, then six sides' words per material.
+        let words = feed.1(&defaults)();
+        let m = words.first().map_or(0, |&m| m as usize);
+        words.get(1..1 + 6 * m).is_some_and(|s| s.chunks(6).any(|s| s.iter().any(|&p| p != s[0])))
+    };
+    let found: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| by_side(&w.1)).map(|w| w.0).collect();
+    match found[..] {
+        [one] => one,
+        _ => panic!("one world's pictures differ from side to side; these do: {found:?}"),
+    }
+}
+
 /// The feeder of the tests' world (at its default settings) for `inputs` (name, type).
 pub fn feeder(inputs: &[(String, String)]) -> Feeder {
     Feeder::of_world(inputs, tests_world()).unwrap_or_else(|e| panic!("{e}"))

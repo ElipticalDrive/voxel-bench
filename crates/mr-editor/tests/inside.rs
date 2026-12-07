@@ -277,10 +277,10 @@ fn every_edge_of_the_spine_is_seen() {
 fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let mut e = Editor::default();
     assert!(make(&mut e, &format!("open {ROOT}/graphs/textured.graph")).is_empty());
-    // The one world feeding pictures, chosen for them, feeds every input it can.
-    let feeding: Vec<&str> = e.library.feeding("Arc<Pictures>").iter().map(|w| w.name).collect();
-    assert_eq!(feeding.len(), 1, "{feeding:?}");
-    assert!(make(&mut e, &format!("world pictures {}", feeding[0])).is_empty());
+    // The world of known pictures, chosen for them, feeds every input it can.
+    let feeding = mr_testing::pictured_by_side();
+    assert!(e.library.feeding("Arc<Pictures>").iter().any(|w| w.name == feeding), "{feeding}");
+    assert!(make(&mut e, &format!("world pictures {feeding}")).is_empty());
     assert!(make(&mut e, "show-edge pictures shade.pictures").is_empty());
     let name = e.shown().unwrap().doc.graph().edges.iter().find_map(|x| x.observe.clone()).expect("observed");
     until(&mut e, "the pictures", |e| e.compiled() && named(e, &name).is_some_and(|o| !o.words.is_empty()));
