@@ -240,6 +240,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use crate::edges::world_changes::Change;
 
@@ -266,11 +267,6 @@ mod tests {
         }
         assert_eq!(t.material([lo + 1, lo, lo]), 0);
         assert_eq!(t.bounds(), ([lo; 3], [hi + 1; 3]));
-    }
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
     }
 
     /// After random batches of cells set and cleared in boxes across zero that widen, the

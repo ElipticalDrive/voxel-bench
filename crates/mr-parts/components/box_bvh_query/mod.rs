@@ -224,13 +224,9 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use crate::edges::blocks::Block;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// Over random blocks of several cells (touching ones included) and random rays (half from
     /// and towards points on a grid of quarter cells, some along an axis), the query answers as

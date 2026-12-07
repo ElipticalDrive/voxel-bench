@@ -223,7 +223,7 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 13u64;
         for round in 0..40 {
-            let mut r = |m: i32| (kept::next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (crate::seeded::next(&mut s) % m as u32) as i32;
             let n = [2 + r(8), 2 + r(8), 2 + r(8)];
             let mut kept = Runs::default();
             let first = Arc::new(vec![Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);

@@ -161,12 +161,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// After random batches of changes the patched list holds the faces found afresh (as a
     /// set), each once, and a change writes at most two faces of the list for each of the

@@ -86,12 +86,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// Over random worlds crossing chunk borders and zero, the faces are those of every side of
     /// every solid cell whose neighbour is empty.

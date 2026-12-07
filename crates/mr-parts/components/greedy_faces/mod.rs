@@ -82,12 +82,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// Over random worlds the quads cover exactly the exposed faces, each once, none mixing
     /// materials (the quads' faces are those of the one-face cut).

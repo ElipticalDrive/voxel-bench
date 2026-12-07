@@ -180,13 +180,9 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use std::collections::BTreeMap;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// After random changes the kept words hold every solid cell once, its box and material
     /// at one place (as words made afresh from the cells, up to the order of places), and each

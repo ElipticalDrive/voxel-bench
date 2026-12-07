@@ -280,6 +280,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use crate::edges::world_changes::Change;
 
@@ -311,11 +312,6 @@ mod tests {
             frontier = next;
         }
         g.words()
-    }
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
     }
 
     fn update(kept: &mut Node, changes: Vec<Change>) {

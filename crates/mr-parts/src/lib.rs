@@ -138,6 +138,8 @@ pub mod probe;
 pub mod random;
 #[cfg(test)]
 pub(crate) mod same_bits;
+#[cfg(test)]
+pub(crate) mod seeded;
 pub mod sink;
 pub mod sphere;
 

@@ -146,15 +146,11 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use camera::Pinhole;
     use camera_data::View;
     use mr_core::math;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// Through the tree each pixel holds what trying every point gives, over random points
     /// (sizes 1 and 2, cells shared) and cameras.

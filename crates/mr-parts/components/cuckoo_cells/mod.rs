@@ -269,6 +269,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
 
     fn made(cells: &[([i32; 3], u16)]) -> Cells {
@@ -305,11 +306,6 @@ mod tests {
     #[test]
     fn it_finds_five_thousand_cells() {
         voxel_volume::agree::finds_five_thousand_cells(made);
-    }
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
     }
 
     /// After random batches of cells set and cleared, in boxes across zero that widen as it

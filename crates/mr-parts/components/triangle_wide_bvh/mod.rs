@@ -241,13 +241,9 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use ray_query::Full;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// Through the tree the query answers as trying every triangle in turn does, over random
     /// meshes on a coarse grid (shared edges, triangles listed twice, rays through corners and

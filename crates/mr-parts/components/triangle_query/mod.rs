@@ -195,13 +195,9 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use std::sync::Arc;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// After random sequences of meshes (triangles moved, recoloured, added, removed from the
     /// end or the middle) the words kept are bit for bit those written afresh, and only the

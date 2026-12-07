@@ -89,12 +89,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// Over random single cells (the boxes one cell each) and random rays, the slab entry is the
     /// hit of the faces' reference: the nearest face `faces::meet` finds of the cell's six.

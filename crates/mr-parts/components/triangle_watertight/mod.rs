@@ -338,6 +338,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use std::sync::Arc;
 
@@ -416,11 +417,6 @@ mod tests {
     fn a_ray_on_an_edge_hits() {
         let tri = Triangle { corners: [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], material: 1 };
         assert_eq!(meet(&tri, [1.0, 1.0, 1.0], [0.0, 0.0, -1.0], 100.0), Some((1.0, true)));
-    }
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
     }
 
     /// After random sequences of meshes (triangles moved, recoloured, added, removed from the

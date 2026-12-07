@@ -222,10 +222,3 @@ pub fn updated<T: Layout>(layout: &mut T, changes: &T::By) {
     drop(node);
     *layout = Arc::unwrap_or_clone(volume);
 }
-
-/// The next number of a seeded sequence (a linear congruential step; for the storages' tests).
-#[cfg(test)]
-pub fn next(s: &mut u64) -> u32 {
-    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-    (*s >> 33) as u32
-}

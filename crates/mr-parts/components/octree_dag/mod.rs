@@ -379,6 +379,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
 
     /// At the bound of the region its input states: cells at both ends of it are held (the
@@ -393,11 +394,6 @@ mod tests {
         };
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
         ends(&component(), world_changes::of_cells, made);
-    }
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
     }
 
     /// After random batches of cells set and cleared, in boxes across zero that widen as it

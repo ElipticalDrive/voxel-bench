@@ -519,12 +519,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// The children of the nodes `cell`'s path meets (0 where absent).
     fn path(v: &Vdb, cell: [i32; 3]) -> [usize; 3] {

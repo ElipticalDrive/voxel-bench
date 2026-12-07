@@ -252,13 +252,9 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::seeded::next;
     use super::*;
     use crate::edges::blocks::Block;
-
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// One block [0,0,0] by [2,1,1], a ray along +x from (-1, 0.5, 0.5): t 1, its cell, face -x.
     #[test]
