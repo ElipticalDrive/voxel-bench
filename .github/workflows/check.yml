@@ -6,9 +6,16 @@ name: check
 on:
   push:
   pull_request:
+# A newer push to the same branch cancels the run of the older one: only the newest tree's
+# verdict is wanted, and runs queued behind each other die of their length.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Far above a good run; a run that hangs ends with its logs uploaded, not at six hours.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers

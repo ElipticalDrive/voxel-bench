@@ -21,7 +21,7 @@ const USAGE: &str = "usage:
   multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
                                                script of its commands, MR_EDITOR_SECONDS=N closes it)
-  multirenderer parts                          list the library's components and edge types;
+  multirenderer parts                          list the library's parts, a component with its metadata;
                                                fails on a refused part or a component reading its
                                                state unsaid, names what that check cannot cover
   multirenderer run GRAPH... [WxH] [OUT_DIR] [OUTPUT=SINK...]
@@ -923,8 +923,11 @@ fn run(args: &[String]) -> Result<(), String> {
         None => mr_editor::run(&[])?,
         Some("edit") => mr_editor::run(&args[1..])?,
         Some("parts") => {
+            // A component's line ends with its metadata as stated (`is=technique ...`).
+            let lib = mr_parts::library();
             for p in mr_parts::PARTS {
-                println!("{:?} {}", p.kind, p.name);
+                let meta: String = lib.component(p.name).map_or(String::new(), |c| c.meta.iter().map(|(k, v)| format!(" {k}={v}")).collect());
+                println!("{:?} {}{meta}", p.kind, p.name);
             }
             refused()?;
             state_reads()?;
