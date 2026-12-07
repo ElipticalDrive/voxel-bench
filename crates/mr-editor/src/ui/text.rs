@@ -1,6 +1,7 @@
 //! The graph's text, editable; applied as one edit. Beside a node's or an edge's line, greyed,
-//! notes of what the canvas shows of it ([`Scene::facts`]): painted over the text's room, no part
-//! of the text, so never saved or copied with it and never moving the caret or a line.
+//! notes of what the canvas shows of it ([`Scene::facts`]): painted in the scrolled room, which
+//! is as wide as the widest note's end, no part of the text, so never saved or copied with it and
+//! never moving the caret or a line.
 use egui::{Align2, FontId, RichText, ScrollArea, TextEdit};
 use mr_core::Graph;
 
@@ -65,18 +66,22 @@ impl Text {
             let rows = (ui.available_height() / ui.text_style_height(&egui::TextStyle::Monospace)) as usize;
             let edit = TextEdit::multiline(&mut self.edited).id(field).code_editor().desired_width(f32::INFINITY).desired_rows(rows.max(8));
             let out = edit.show(ui);
-            // Each line's note after its last row.
-            let painter = ui.painter().with_clip_rect(out.text_clip_rect);
+            // Each line's note after its last row, in the scrolled room: the content is widened
+            // to the widest note's right end, so a note is reached by scrolling sideways; the
+            // text is laid out to the pane's width as before, whatever the notes' width.
+            let painter = ui.painter().clone();
+            let mut right = out.response.rect.right();
             let (font, grey) = (FontId::monospace(ui.text_style_height(&egui::TextStyle::Monospace) * 0.85), ui.visuals().weak_text_color());
             let mut line = 0;
             for row in &out.galley.rows {
                 let last = row.ends_with_newline || std::ptr::eq(row, out.galley.rows.last().expect("a row"));
                 if let Some(note) = notes.get(line).filter(|n| last && !n.is_empty()) {
                     let at = out.galley_pos + row.rect().right_top().to_vec2() + egui::vec2(24.0, 0.0);
-                    painter.text(at, Align2::LEFT_TOP, note, font.clone(), grey);
+                    right = right.max(painter.text(at, Align2::LEFT_TOP, note, font.clone(), grey).right() + 8.0);
                 }
                 line += usize::from(row.ends_with_newline);
             }
+            ui.expand_to_include_x(right);
         });
         if apply {
             editor.push(Command::Edit(Which::Id(id), Edit::Replace(self.edited.clone())));

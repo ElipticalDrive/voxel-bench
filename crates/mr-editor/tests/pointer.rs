@@ -102,6 +102,8 @@ struct Hand {
     start: Instant,
     mods: Modifiers,
     texts: Vec<(String, Rect)>,
+    /// The texts seen with the rectangle each is clipped to.
+    clipped: Vec<(String, Rect, Rect)>,
     /// Every shape of the last frame's draw list.
     shapes: Vec<Painted>,
     size: Vec2,
@@ -122,7 +124,7 @@ impl Hand {
         let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().map(|(i, w)| format!("world {i} {w}\n")).collect();
         let steps = script::parse(&format!("check off\n{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)));
-        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], shapes: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
+        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
         h.frames(4);
         h
     }
@@ -150,6 +152,12 @@ impl Hand {
         self.cursor = out.platform_output.cursor_icon;
         self.shapes.clear();
         out.shapes.iter().for_each(|s| Painted::gather(&s.shape, &mut self.shapes));
+        self.clipped.clear();
+        for s in &out.shapes {
+            let mut one = vec![];
+            Painted::gather(&s.shape, &mut one);
+            self.clipped.extend(one.into_iter().filter_map(|p| p.text.map(|t| (t.0, p.bounds, s.clip_rect))));
+        }
         self.texts = self.shapes.iter().filter_map(|p| p.text.as_ref().map(|t| (t.0.clone(), p.bounds))).collect();
         out.drop_without_applying_deltas();
     }
@@ -1746,4 +1754,63 @@ fn every_mark_is_painted_as_its_row_says() {
     let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::Building, Mark::Rounds, Mark::Unchanged];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
+}
+
+/// In the text form the switch above the graph pane, clicked, shows the canvas and the text in
+/// turn, and the toggle `all notes` turns on and off, the document unchanged by either.
+#[test]
+fn the_switch_and_the_notes_toggle_clicked_leave_the_document_unchanged() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.settle();
+    let doc = |h: &Hand| {
+        let o = h.app.editor.shown().unwrap();
+        (o.doc.text(), o.doc.version(), o.doc.dirty())
+    };
+    let before = doc(&h);
+    assert!(!h.app.editor.shown().unwrap().as_text);
+    for (label, as_text) in [("📄 text", true), ("✏ graph", false), ("📄 text", true)] {
+        h.press(label);
+        assert_eq!(h.app.editor.shown().unwrap().as_text, as_text, "{label}");
+        assert_eq!(h.texts.iter().any(|t| t.0 == before.0), as_text, "{label}");
+        assert_eq!(doc(&h), before, "{label}");
+    }
+    let all = h.app.editor.notes_all;
+    for on in [!all, all] {
+        h.press("all notes");
+        assert_eq!(h.app.editor.notes_all, on);
+        assert_eq!(doc(&h), before);
+    }
+}
+
+/// A line of the text form whose note reaches past the pane's right edge: the pane, scrolled
+/// sideways as far as it goes, shows the note's right end; the text is where it was before.
+#[test]
+fn a_note_wider_than_the_pane_is_reached_by_scrolling_sideways() {
+    let mut h = Hand::new("spine.graph", CANVAS);
+    h.size = vec2(900.0, 800.0);
+    h.settle();
+    for c in ["notes all", "form text"] {
+        h.app.editor.push(Command::parse(c).unwrap());
+    }
+    h.settle();
+    let text = h.app.editor.shown().unwrap().doc.text();
+    while !h.clipped.iter().any(|t| t.0 == text) {
+        h.frame(vec![]);
+    }
+    let (galley, room) = h.clipped.iter().find(|t| t.0 == text).map(|t| (t.1, t.2)).unwrap();
+    // The notes: the texts painted in the text's room beside its lines.
+    let beside = |t: &&(String, Rect, Rect)| t.0 != text && t.2.intersects(room) && t.1.min.x > galley.min.x && galley.y_range().contains(t.1.center().y);
+    let wide = h.clipped.iter().filter(beside).max_by(|a, b| a.1.max.x.total_cmp(&b.1.max.x)).cloned();
+    let wide = wide.unwrap_or_else(|| panic!("no note beside {galley:?}"));
+    assert!(wide.1.max.x > wide.2.max.x, "no note reaches past the pane: {wide:?}");
+    h.at(room.center());
+    for _ in 0..10 {
+        let modifiers = h.mods;
+        h.frame(vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(-400.0, 0.0), phase: egui::TouchPhase::Move, modifiers }]);
+    }
+    h.frames(10);
+    // The same note, moved sideways only, its right end in the room.
+    let seen = h.clipped.iter().find(|t| t.0 == wide.0 && t.1.min.y == wide.1.min.y).expect("the note still painted");
+    assert!(seen.1.max.x <= seen.2.max.x + 0.5 && seen.1.min.x < wide.1.min.x, "{seen:?}, before {wide:?}");
+    assert_eq!(seen.1.width(), wide.1.width());
 }
