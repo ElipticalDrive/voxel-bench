@@ -205,7 +205,7 @@ mod tests {
     /// stepping, bit by bit; the count of those that differ.
     fn differing() -> (usize, Option<String>) {
         let mut seed = 12345u64;
-        let mut random = move || mr_testing::seeded::below(&mut seed, 1000) as f32 / 1000.0;
+        let mut random = move || mr_seeded::below(&mut seed, 1000) as f32 / 1000.0;
         let (mut bad, mut first) = (0, None);
         for k in 0..3000 {
             let mut cells: Vec<([i32; 3], u16)> = (0..40).map(|_| ([0; 3].map(|_| (random() * 6.0) as i32 - 1), 1)).collect();

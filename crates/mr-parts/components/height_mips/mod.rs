@@ -469,7 +469,7 @@ mod tests {
                 corners.iter().map(|c| world_changes::Change { cell: [c[0], 0, c[1]], material: 1 }).collect();
             update(&mut cells, &mut extent, &mut mips, &frame);
             for batch in 0..40 {
-                let mut r = |n: i32| mr_testing::seeded::below(&mut s, n as u32) as i32;
+                let mut r = |n: i32| mr_seeded::below(&mut s, n as u32) as i32;
                 let mut changes = BTreeMap::new();
                 for _ in 0..1 + r(12) {
                     let beyond = r(40) == 0;

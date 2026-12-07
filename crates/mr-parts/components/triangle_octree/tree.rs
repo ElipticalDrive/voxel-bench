@@ -50,7 +50,7 @@ mod tests {
         let mut s = 3u64;
         for n in [0usize, 1, 4, 5, 17, 300, 1000] {
             let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| mr_testing::seeded::made_box(&mut s))
+                .map(|_| mr_seeded::made_box(&mut s))
                 .collect();
             let tree = build(&boxes);
             let wide: Vec<_> = boxes.iter().map(|b| widen(b[0], b[1])).collect();
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn few_references_per_item() {
         let mut s = 5u64;
-        let mut r = || mr_testing::seeded::below(&mut s, 64) as f32 * 0.5;
+        let mut r = || mr_seeded::below(&mut s, 64) as f32 * 0.5;
         let boxes: Vec<[[f32; 3]; 2]> = (0..2000)
             .map(|_| {
                 let lo = [r(), r(), r()];

@@ -56,7 +56,7 @@ fn open_roofed_and_at_the_edge() {
 #[test]
 fn radius_0_is_one_shadow_ray() {
     let mut s = 4242u64;
-    let mut next = move || mr_testing::seeded::next(&mut s);
+    let mut next = move || mr_seeded::next(&mut s);
     let f = |w: u32| (w >> 8) as f32 / 16_777_216.0;
     let list = [materials::Material { colour: COLOUR }, materials::Material { colour: [0.3, 0.6, 0.9] }];
     for i in 0..4000 {

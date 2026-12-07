@@ -28,6 +28,7 @@ planted = []
 
 [dev-dependencies]
 mr-parts = { path = ".", features = ["planted"] }
+mr-seeded.workspace = true
 mr-testing.workspace = true
 # The shader translator wgpu uses (the workspace's patched copy), to validate shaders without a GPU.
 naga = { version = "30", features = ["wgsl-in", "spv-out"] }

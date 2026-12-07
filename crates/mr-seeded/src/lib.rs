@@ -1,6 +1,6 @@
 //! The seeded sequence the tests of every crate draw their made inputs from: one linear
-//! congruential step, the same numbers per seed on every machine. Only std types in and out,
-//! so the unit tests of a crate this one depends on (which see a second copy of it) take it too.
+//! congruential step, the same numbers per seed on every machine. A crate of its own depending on
+//! nothing, so the unit tests of the library take it without linking a second copy of the library.
 
 /// The next number of the sequence `s` holds (its high bits), `s` stepped on.
 pub fn next(s: &mut u64) -> u32 {

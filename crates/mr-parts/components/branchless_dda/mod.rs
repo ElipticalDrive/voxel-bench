@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn it_hits_what_the_reference_steps_to() {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = move || mr_testing::seeded::next(&mut state);
+        let mut next = move || mr_seeded::next(&mut state);
         let cells: Vec<([i32; 3], u16)> = (0..64).filter(|_| next() % 5 == 0).map(|i| ([i % 4, i / 4 % 4, i / 16], 1 + i as u16 % 3)).collect();
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [4; 3]), cells: cells.clone() });
         let plain = Walk::<_, Off<No>>::over(volume.clone());

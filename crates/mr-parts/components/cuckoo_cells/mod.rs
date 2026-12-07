@@ -269,7 +269,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use mr_testing::seeded::next;
+    use mr_seeded::next;
     use super::*;
 
     fn made(cells: &[([i32; 3], u16)]) -> Cells {

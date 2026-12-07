@@ -254,7 +254,7 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 19u64;
         for round in 0..40 {
-            let mut r = |m: i32| (mr_testing::seeded::next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (mr_seeded::next(&mut s) % m as u32) as i32;
             let n = [2 + r(10), 2 + r(10), 2 + r(10)];
             let mut kept = Bricks::default();
             let first = Arc::new(vec![Change { cell: [-1; 3], material: 1 }, Change { cell: n.map(|v| v - 2), material: 2 }]);

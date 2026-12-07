@@ -86,7 +86,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use mr_testing::seeded::next;
+    use mr_seeded::next;
     use super::*;
 
     /// Over random worlds (wide ones too, across the 64 blocks, negative cells) the quads cover

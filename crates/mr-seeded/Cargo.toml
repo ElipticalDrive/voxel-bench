@@ -1,0 +1,12 @@
+[package]
+name = "mr-seeded"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The seeded sequence of every crate's tests. Depends on nothing: a dev-dependency the unit
+# tests of the library may take (mr-testing links the library, so they may not take that).
+
+[lints]
+workspace = true

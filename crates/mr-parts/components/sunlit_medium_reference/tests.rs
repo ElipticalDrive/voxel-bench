@@ -20,7 +20,7 @@ const LIST: [materials::Material; 1] = [materials::Material { colour: [0.5, 0.25
 #[test]
 fn in_the_open_the_closed_form() {
     let mut s = 5u64;
-    let mut next = move || mr_testing::seeded::next(&mut s);
+    let mut next = move || mr_seeded::next(&mut s);
     let sun = Sunlight { toward: [0.6, 0.8, 0.0], strength: [0.75, 0.5, 0.25] };
     for i in 0..2000 {
         let f = (next() >> 8) as f64 / 16_777_216.0;

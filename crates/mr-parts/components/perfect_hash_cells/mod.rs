@@ -358,7 +358,7 @@ mod tests {
         let mut s = 31u64;
         let (mut batches, mut remade) = (0, 0);
         for round in 0..30 {
-            let mut r = |m: i32| (mr_testing::seeded::next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (mr_seeded::next(&mut s) % m as u32) as i32;
             let n = [2 + r(12), 2 + r(12), 2 + r(12)];
             let mut kept = Cells::default();
             for _ in 0..30 {

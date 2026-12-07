@@ -86,7 +86,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use mr_testing::seeded::next;
+    use mr_seeded::next;
     use super::*;
 
     /// Over random worlds crossing chunk borders and zero, the faces are those of every side of

@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use mr_editor::layout::{self, MARGIN, RADIUS, Rect, SPACING, arcs, crossings, length, route, through};
-use mr_testing::seeded;
+use mr_seeded as seeded;
 
 /// A wire from a box's right edge to a box's left edge, `a` and `b` of the way down.
 fn wire(boxes: &[Rect], from: usize, a: f32, to: usize, b: f32) -> [[f32; 2]; 2] {

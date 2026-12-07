@@ -82,7 +82,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use mr_testing::seeded::next;
+    use mr_seeded::next;
     use super::*;
 
     /// Over random worlds the quads cover exactly the exposed faces, each once, none mixing

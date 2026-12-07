@@ -8,7 +8,7 @@ license.workspace = true
 workspace = true
 
 [workspace]
-members = ["crates/mr-core", "crates/mr-editor", "crates/mr-parts", "crates/mr-testing", "crates/mr-yardsticks"]
+members = ["crates/mr-core", "crates/mr-editor", "crates/mr-parts", "crates/mr-seeded", "crates/mr-testing", "crates/mr-yardsticks"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,6 +22,7 @@ unsafe_op_in_unsafe_fn = "deny"
 mr-core = { path = "crates/mr-core" }
 mr-editor = { path = "crates/mr-editor" }
 mr-parts = { path = "crates/mr-parts" }
+mr-seeded = { path = "crates/mr-seeded" }
 mr-testing = { path = "crates/mr-testing" }
 mr-yardsticks = { path = "crates/mr-yardsticks" }
 eframe = { version = "0.36", features = ["persistence"] }

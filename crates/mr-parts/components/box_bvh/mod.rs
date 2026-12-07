@@ -133,7 +133,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use mr_testing::seeded::next;
+    use mr_seeded::next;
     use super::*;
     use camera::Pinhole;
     use camera_data::View;

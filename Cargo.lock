@@ -1859,6 +1859,7 @@ dependencies = [
  "egui_plot",
  "mr-core",
  "mr-parts",
+ "mr-seeded",
  "mr-testing",
  "png",
 ]
@@ -1870,12 +1871,17 @@ dependencies = [
  "libloading",
  "mr-core",
  "mr-parts",
+ "mr-seeded",
  "mr-testing",
  "naga",
  "png",
  "pollster",
  "wgpu",
 ]
+
+[[package]]
+name = "mr-seeded"
+version = "0.1.0"
 
 [[package]]
 name = "mr-testing"

@@ -16,4 +16,5 @@ egui_plot.workspace = true
 png.workspace = true
 
 [dev-dependencies]
+mr-seeded.workspace = true
 mr-testing.workspace = true

@@ -52,7 +52,7 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Sunlight, query: 
 #[test]
 fn density_0_is_one_shadow_ray() {
     let mut s = 4243u64;
-    let mut next = move || mr_testing::seeded::next(&mut s);
+    let mut next = move || mr_seeded::next(&mut s);
     for i in 0..4000 {
         let (sun, roof, h, ray) = case(&mut next, i);
         let node = Node { held: 0, density: 0.0, steps: 1 + next() % MOST, features: PhantomData };
@@ -69,7 +69,7 @@ fn density_0_is_one_shadow_ray() {
 #[test]
 fn in_the_open_the_closed_form() {
     let mut s = 99u64;
-    let mut next = move || mr_testing::seeded::next(&mut s);
+    let mut next = move || mr_seeded::next(&mut s);
     let open = Roof { from: 1.0e9, to: 2.0e9 };
     let mut worst = 0.0f32;
     for i in 0..4000 {
@@ -119,7 +119,7 @@ fn a_shaft() {
 #[test]
 fn within_steps_of_its_sum_in_f64() {
     let mut s = 5150u64;
-    let mut next = move || mr_testing::seeded::next(&mut s);
+    let mut next = move || mr_seeded::next(&mut s);
     for i in 0..20_000 {
         let (sun, roof, h, ray) = case(&mut next, i);
         let density = match i % 3 {

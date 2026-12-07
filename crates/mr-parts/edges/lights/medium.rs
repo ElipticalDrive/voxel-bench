@@ -81,7 +81,7 @@ mod tests {
         let mut s = 7u64;
         let mut worst = (0, 0.0f32);
         for i in 0..200_000 {
-            let r = mr_testing::seeded::next(&mut s);
+            let r = mr_seeded::next(&mut s);
             let x = if i % 2 == 0 {
                 (r >> 8) as f32 / 16_777_216.0 * 0.75
             } else {

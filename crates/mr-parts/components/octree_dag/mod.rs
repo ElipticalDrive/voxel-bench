@@ -379,7 +379,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use mr_testing::seeded::next;
+    use mr_seeded::next;
     use super::*;
 
     /// At the bound of the region its input states: cells at both ends of it are held (the

@@ -231,7 +231,7 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 29u64;
         for round in 0..40 {
-            let mut r = |m: i32| (mr_testing::seeded::next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (mr_seeded::next(&mut s) % m as u32) as i32;
             let n = [3 + r(14), 3 + r(14), 3 + r(14)];
             let corners = [[-1; 3], n.map(|v| v - 2)];
             let mut kept = Grid::default();
