@@ -2,8 +2,10 @@
 //! With the pixel's centre at u, v in (-1, 1) across the frame's width and height (u =
 //! (2x + 1 - w) / w), its squared distance d² = (u² + v²) / 2 is 1 at the corners, and its colour is
 //! scaled by max(0, 1 - s d²), `s` the knob `strength` (0: unchanged; 1: corners black).
-//! Colours are scaled as they are, negative ones too. Worked in f32 in this order; it differs
-//! from its reference's once-rounded f64 by rounding steps.
+//! Colours are scaled as they are, negative ones too. Worked in f32 in this order, each
+//! quotient, product and sum one correctly rounded operation (in WGSL the quotients by `divide`
+//! and the sums by `exact_sum2`, which no compiler fuses into a product): the words of its
+//! reference.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -21,14 +23,21 @@ fn scale(px: [u32; 2], size: [u32; 2], s: f32) -> f32 {
     (1.0 - s * ((u * u + v * v) * 0.5)).max(0.0)
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    field::mean::exact_wgsl!(),
+    field::divide::divide_wgsl!(),
+    "
 fn $self.vignetted(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let size = vec2<f32>(screen);
-    let uv = (2.0 * vec2<f32>(px) + 1.0 - size) / size;
-    let k = max(1.0 - f32($knob.strength) * ((uv.x * uv.x + uv.y * uv.y) * 0.5), 0.0);
+    let uv = 2.0 * vec2<f32>(px) + 1.0 - size;
+    let u = $self.divide(uv.x, size.x);
+    let v = $self.divide(uv.y, size.y);
+    let d = $self.exact_sum2(u * u, v * v) * 0.5;
+    let k = max($self.exact_sum2(1.0, -(f32($knob.strength) * d)), 0.0);
     return Rgb(c.x * k, c.y * k, c.z * k);
 }
-";
+"
+);
 
 pub struct Node {
     /// The knob `strength`.
@@ -65,7 +74,6 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{vignetted}"))],
         meta: &[("is", "technique"), ("effect", "vignetting")],
-        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "A vignette: each pixel's colour scaled by max(0, 1 - strength · d²), d² 1 at the corners.",
             mr_core::node_maker(|k| Box::new(Node { s: k.get("strength") as f32 })),
