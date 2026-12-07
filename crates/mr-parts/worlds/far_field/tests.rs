@@ -18,7 +18,7 @@ fn set(whole: &[Change]) -> std::collections::HashMap<[i32; 3], u16> {
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let values = defaults();
-    let mut a = changes(&values);
+    let mut a = world_changes::feed::<Edited<Shape>>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole(values[values.len() - 1] as u32));
     assert!(!first.is_empty() && first.iter().all(|c| c.material != 0));
@@ -26,12 +26,12 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = changes(&values);
+    let mut b = world_changes::feed::<Edited<Shape>>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
     let mut seeded = values.clone();
     *seeded.last_mut().unwrap() = 1.0;
-    let mut other = changes(&seeded);
+    let mut other = world_changes::feed::<Edited<Shape>>(&seeded);
     other();
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
@@ -79,7 +79,7 @@ fn it_is_neither_empty_nor_full_at_any_end_of_its_knobs() {
     for (extent, count, size) in ends {
         let values = [extent, count, size, 4.0, 0.0];
         let s = Shape::of(&values);
-        let whole = set(&cells(&changes(&values)()));
+        let whole = set(&cells(&world_changes::feed::<Edited<Shape>>(&values)()));
         assert!(!whole.is_empty(), "{s:?}: empty");
         assert!((whole.len() as i32) < s.extent.pow(3), "{s:?}: full");
         assert!(whole.keys().all(|c| c.iter().all(|&a| (0..s.extent).contains(&a))), "{s:?}: outside");

@@ -12,12 +12,11 @@
 //! materials and its lights and sky.
 use std::{any::TypeId, collections::HashSet};
 
-use crate::edits::edits;
 use crate::random::{hash, hash3};
 use crate::edges::{
-    lights::Lights,
-    materials::{self, Material},
-    world_changes::{self, Change},
+    lights::{self, Lighting, Lights},
+    materials::{self, Coloured},
+    world_changes::{self, Edited, Seeded, Change},
 };
 
 #[cfg(test)]
@@ -58,22 +57,6 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(values: &[f64]) -> Shape {
-        let extent = (values[0] as i32).max(8);
-        let trees = if values[1].is_nan() { 0.0 } else { values[1] };
-        let spacing = if trees > 0.0 { (10.0 / trees.sqrt()).round().clamp(3.0, extent as f64) as i32 } else { extent };
-        let high = (values[3] as i32).clamp(1, extent - 1);
-        let low = (values[2] as i32).clamp(1, high);
-        let canopy = (values[4] as i32).clamp(1, extent / 4);
-        let leaves = if values[5].is_nan() { 0.0 } else { values[5].clamp(0.0, 1.0) };
-        Shape { extent, spacing, low, high, canopy, leaves }
-    }
-
-    /// The cube it fills: its least coordinate on each axis, and its edge.
-    fn cube(&self) -> (i32, i32) {
-        (0, self.extent)
-    }
-
     /// The ground's height at column (`x`, `z`) under `seed`: its cells are y 0 to below it, 1
     /// to 1 + `extent` / 8.
     fn ground(&self, x: i32, z: i32, seed: u32) -> i32 {
@@ -123,6 +106,19 @@ impl Shape {
     fn leaf(&self, c: [i32; 3], seed: u32) -> bool {
         share(hash3(seed ^ 0x1eaf, c[0], c[1], c[2])) < self.leaves
     }
+}
+
+impl Seeded for Shape {
+    fn of(values: &[f64]) -> Shape {
+        let extent = (values[0] as i32).max(8);
+        let trees = if values[1].is_nan() { 0.0 } else { values[1] };
+        let spacing = if trees > 0.0 { (10.0 / trees.sqrt()).round().clamp(3.0, extent as f64) as i32 } else { extent };
+        let high = (values[3] as i32).clamp(1, extent - 1);
+        let low = (values[2] as i32).clamp(1, high);
+        let canopy = (values[4] as i32).clamp(1, extent / 4);
+        let leaves = if values[5].is_nan() { 0.0 } else { values[5].clamp(0.0, 1.0) };
+        Shape { extent, spacing, low, high, canopy, leaves }
+    }
 
     /// The ground (grass on top, soil under), then every trunk, then every canopy's leaves in
     /// cells nothing else fills; each cell once.
@@ -152,21 +148,31 @@ impl Shape {
         }
         out
     }
+
+    /// The cube it fills: its least coordinate on each axis, and its edge.
+    fn cube(&self) -> (i32, i32) {
+        (0, self.extent)
+    }
 }
 
-/// The colours of materials 1 to 5 (grass, soil, bark, dark and light leaves), then grey for
-/// every material after them.
-const COLOURS: [[f32; 3]; 6] = [
-    [0.35, 0.55, 0.22],
-    [0.42, 0.3, 0.18],
-    [0.33, 0.23, 0.14],
-    [0.13, 0.38, 0.14],
-    [0.42, 0.62, 0.2],
-    [0.7, 0.7, 0.7],
-];
+impl Coloured for Shape {
+    /// The colours of materials 1 to 5 (grass, soil, bark, dark and light leaves), then grey for
+    /// every material after them.
+    const COLOURS: &'static [[f32; 3]] = &[
+        [0.35, 0.55, 0.22],
+        [0.42, 0.3, 0.18],
+        [0.33, 0.23, 0.14],
+        [0.13, 0.38, 0.14],
+        [0.42, 0.62, 0.2],
+        [0.7, 0.7, 0.7],
+    ];
+}
 
-/// A soft blue sky; warm light from above, little from below, the sides between.
-const LIGHTS: Lights = Lights { sky: [0.6, 0.75, 0.9], sides: [0.75, 0.7, 1.0, 0.35, 0.6, 0.7] };
+impl Lighting for Shape {
+    /// A soft blue sky; warm light from above, little from below, the sides between.
+    const LIGHTS: Lights =
+        Lights { sky: [0.6, 0.75, 0.9], sides: [0.75, 0.7, 1.0, 0.35, 0.6, 0.7] };
+}
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
@@ -181,42 +187,15 @@ const SETTINGS: &[(&str, f64, &str)] = &[
     ("seed", 0.0, "the ground's waves, where the trees stand, their heights, their leaves and which edits"),
 ];
 
-/// Its world changes, value by value.
-fn changes(values: &[f64]) -> crate::Feed {
-    let n = SETTINGS.len();
-    let (shape, edited, seed) = (Shape::of(values), values[n - 2].max(0.0) as u32, values[n - 1] as u32);
-    let mut f = 0u32;
-    Box::new(move || {
-        let (lo, s) = shape.cube();
-        let changes = if f == 0 { shape.whole(seed) } else { edits(lo, s, edited, seed, f) };
-        f += 1;
-        changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
-    })
-}
-
-/// The colours of its materials, each value.
-fn colours(_: &[f64]) -> crate::Feed {
-    Box::new(|| {
-        let mut out = vec![];
-        COLOURS.iter().for_each(|&colour| mr_core::Element::write(&Material { colour }, &mut out));
-        out
-    })
-}
-
-/// Its lights and sky, each value.
-fn lights(_: &[f64]) -> crate::Feed {
-    Box::new(|| LIGHTS.words())
-}
-
 /// The forest as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::World {
         doc: "A forest: rolling ground (grass, soil), about `trees` trees per 100 columns, each a trunk one cell thin low to high tall and a ball of leaves canopy in radius with a `leaves` share filled, the rest holes (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), changes),
-            (TypeId::of::<materials::Value>(), colours),
-            (TypeId::of::<Lights>(), lights),
+            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
+            (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
     }
 }
