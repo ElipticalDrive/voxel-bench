@@ -8,29 +8,14 @@
 //! c (1 - g) + new peak g. In f32 in this order, each product, sum and quotient one correctly
 //! rounded operation (the sums by `exact_sum2` and the quotients by `divide` in WGSL, which no
 //! compiler fuses or reorders) and the branches comparisons of those same values, so scalar
-//! code and WGSL give the same words; they differ from the reference's f64, rounded once, by
-//! rounding steps.
+//! code and WGSL give the same words, those of the reference (`field::exposure::neutral`, the
+//! arithmetic the mapper promises). No product has three factors: a GPU compiler took
+//! (6.25 x) x as 6.25 (x x) (an offset one step off on NVIDIA), so the order is written as the
+//! compilers keep it, 6.25 (x x), and the scale new peak / peak times 1 - g taken once.
+use crate::edges::field::exposure::neutral;
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
-
-/// The colour `c` times `exposure`, tone mapped.
-#[inline]
-fn neutral(c: Rgb, exposure: f32) -> Rgb {
-    let c = c.map(|v| if v > 0.0 { v } else { 0.0 } * exposure);
-    let x = c[0].min(c[1].min(c[2]));
-    let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
-    let c = c.map(|v| v - offset);
-    let peak = c[0].max(c[1].max(c[2]));
-    if peak < 0.76 {
-        return c;
-    }
-    let top = 1.0 - 0.0576 / (peak + 0.24 - 0.76);
-    let s = top / peak;
-    let g = 1.0 - 1.0 / (0.15 * (peak - top) + 1.0);
-    let (keep, grey) = (1.0 - g, top * g);
-    c.map(|v| v * s * keep + grey)
-}
 
 const WGSL: &str = concat!(
     field::mean::exact_wgsl!(),
@@ -43,7 +28,7 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c0: Rgb) -> Rgb {
     let x = min(c.x, min(c.y, c.z));
     var offset = 0.04;
     if x < 0.08 {
-        offset = $self.exact_sum2(x, -(6.25 * x * x));
+        offset = $self.exact_sum2(x, -(6.25 * (x * x)));
     }
     c = vec3<f32>($self.exact_sum2(c.x, -offset), $self.exact_sum2(c.y, -offset),
         $self.exact_sum2(c.z, -offset));
@@ -58,8 +43,9 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c0: Rgb) -> Rgb {
         $self.exact_sum2(0.15 * $self.exact_sum2(peak, -top), 1.0)));
     let keep = $self.exact_sum2(1.0, -g);
     let grey = top * g;
-    return Rgb($self.exact_sum2(c.x * s * keep, grey), $self.exact_sum2(c.y * s * keep, grey),
-        $self.exact_sum2(c.z * s * keep, grey));
+    let scale = s * keep;
+    return Rgb($self.exact_sum2(c.x * scale, grey), $self.exact_sum2(c.y * scale, grey),
+        $self.exact_sum2(c.z * scale, grey));
 }
 "
 );
@@ -88,7 +74,6 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "neutral")],
-        loss: mr_core::Loss::Rounding,
         ..Component::new(
             "Khronos PBR Neutral: the smallest channel's offset taken off; a peak past 0.76 compressed towards 1 and the colour desaturated towards it.",
             mr_core::node_maker(|k| Box::new(Node { exposure: k.get("exposure") as f32 })),
