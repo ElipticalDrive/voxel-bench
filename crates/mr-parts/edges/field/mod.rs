@@ -7,6 +7,7 @@ pub mod focus;
 pub mod history;
 pub mod map;
 pub mod matrix;
+pub mod occlusion;
 pub use crate::mean;
 pub mod window;
 

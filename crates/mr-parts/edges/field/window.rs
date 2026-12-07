@@ -75,8 +75,9 @@ pub fn rows(colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> [[Rgb; 3]; 3] {
 
 /// The `2r + 1` x `2r + 1` window around pixel `x`, `y` of `colours` in a frame `w` x `h`, row
 /// by row from the top left, by indices clamped in i64 (one past the colours' end black): the
-/// references' side of a window of any radius.
-pub fn square(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64, r: i64) -> Vec<Rgb> {
+/// references' side of a window of any radius, of colours or of any other values (the
+/// default one past their end).
+pub fn square<T: Copy + Default>(colours: &[T], [w, h]: [i64; 2], x: i64, y: i64, r: i64) -> Vec<T> {
     let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
     let mut v = Vec::new();
     for dy in -r..=r {

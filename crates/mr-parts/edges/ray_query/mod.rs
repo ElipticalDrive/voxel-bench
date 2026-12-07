@@ -121,6 +121,13 @@ pub struct Hit<S = Plain> {
     pub parts: S,
 }
 
+/// A miss: what a field of hits gives one past its end.
+impl<S: Set> Default for Hit<S> {
+    fn default() -> Hit<S> {
+        Hit::MISS
+    }
+}
+
 impl<S: Set> Hit<S> {
     pub const MISS: Hit<S> = Hit { t: 0.0, cell: [0; 3], material: 0, parts: S::NONE };
 
