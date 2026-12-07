@@ -15,7 +15,7 @@
 //! compares the outputs the renderer hands back ([`Check::beside`], [`side_by_side`]).
 use std::path::{Path, PathBuf};
 
-use mr_core::{Failure, Graph, InputElement, InputValue, Isolated, Options, Program, check::{Adopted, Compared, Stated}, compile::Output};
+use mr_core::{Failure, Graph, InputElement, InputValue, Isolated, Options, Program, check::{Adopted, Compared, Stated}, compile::{Output, StoredOutput}};
 
 use crate::Fed;
 
@@ -49,6 +49,9 @@ pub struct Check {
     pub frames: usize,
     /// Why the reference's last frame failed, if it did (that frame not compared).
     pub failed: Option<String>,
+    /// The reference's outputs of the last frame compared, with their stored forms (empty
+    /// before one).
+    pub theirs: Vec<StoredOutput>,
     /// Whether the pipeline's outputs are known to be the reference's (else they are looked
     /// at in the first frame compared).
     outputs_known: bool,
@@ -179,7 +182,7 @@ impl Check {
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));
         }
-        Ok(Check { reference, cases, compared: vec![], frames: 0, failed: None, outputs_known: true })
+        Ok(Check { reference, cases, compared: vec![], frames: 0, failed: None, theirs: vec![], outputs_known: true })
     }
 
     /// The check of a pipeline compiled from `graph` where its program is out of reach (a
@@ -202,7 +205,7 @@ impl Check {
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));
         }
-        Ok(Check { reference, cases, compared: vec![], frames: 0, failed: None, outputs_known: false })
+        Ok(Check { reference, cases, compared: vec![], frames: 0, failed: None, theirs: vec![], outputs_known: false })
     }
 
     /// Compares the outputs `ours` of one frame of the pipeline with the reference's frame,
@@ -243,7 +246,9 @@ impl Check {
     }
 
     fn compare_frame(&mut self, ours: &[Output]) {
-        let theirs = match self.reference.frame() {
+        // The stored form by the reference's own ports (the same types as the pipeline's, by
+        // name), the parts each holds counted: a type holding fewer than all has no name of its own.
+        let theirs = match self.reference.frame_stored() {
             Ok(t) => t,
             Err(f) => {
                 self.failed = Some(f.to_string());
@@ -251,17 +256,16 @@ impl Check {
             }
         };
         self.failed = None;
-        let lib = crate::library();
         for o in ours {
-            let t = theirs.iter().find(|t| t.name == o.name).expect("checked: the same outputs");
+            let (_, words, stored) = theirs.iter().find(|t| t.0 == o.name).expect("checked: the same outputs");
             if !self.compared.iter().any(|c| c.output == o.name) {
-                let port = mr_core::input::stored_type(&lib, &o.ty).expect("an output's type is stored");
-                self.compared.push(Compared::new(&o.name, &port.stored.expect("an output's type is stored")));
+                self.compared.push(Compared::new(&o.name, stored));
             }
             let c = self.compared.iter_mut().find(|c| c.output == o.name).expect("added");
-            c.add(&o.words, &t.words);
+            c.add(&o.words, words);
         }
         self.frames += 1;
+        self.theirs = theirs;
     }
 
     /// The frames compared, what was done for each corner case stated, and every output's
