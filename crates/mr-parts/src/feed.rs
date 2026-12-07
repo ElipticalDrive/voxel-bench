@@ -116,11 +116,6 @@ impl Feeder {
         Ok(())
     }
 
-    /// Starts every world anew: its next value is the whole world (for a program compiled anew).
-    pub fn restart(&mut self) {
-        self.fed.iter_mut().for_each(|f| f.feed = None);
-    }
-
     /// Starts anew each fed input of `inputs`: its next value is its world's first, the whole
     /// world (for an input whose readers' state started over: [`Program::restarted`]).
     pub fn restart_inputs(&mut self, inputs: &[String]) {
