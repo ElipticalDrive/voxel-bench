@@ -260,6 +260,11 @@ pub struct Program {
     read: HashMap<usize, (u64, Vec<u32>)>,
     /// How many values this frame read back for its outputs and producers.
     outputs_read: usize,
+    /// The outputs a frame gives, by name: all when none are named ([`Program::want_outputs`]).
+    wanted: Option<HashSet<String>>,
+    /// The slots of outputs not given that no given output reads: a unit writing one does not
+    /// read it back at its end; asked for later, it is read then.
+    unwanted: HashSet<usize>,
     /// Slots whose value the host reads (outputs, inputs of native calls): a unit writing one
     /// reads it back in the wait that checks the unit's end.
     host_reads: HashSet<usize>,

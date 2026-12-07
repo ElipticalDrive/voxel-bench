@@ -21,7 +21,8 @@ pub struct Output {
 }
 
 impl Program {
-    /// Makes one frame and gives every output ([`Output`]), or why the frame failed.
+    /// Makes one frame and gives every output ([`Output`]) asked for (all unless
+    /// [`Program::want_outputs`] names fewer), or why the frame failed.
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
         crate::tally::time("frame", None, || self.frame_untallied())
     }
@@ -32,7 +33,7 @@ impl Program {
         self.contained(|p| {
             p.run();
             p.part("give to the producers", Program::give);
-            let outputs = p.outputs.clone();
+            let outputs: Vec<_> = p.outputs.iter().filter(|o| p.wants(&o.0)).cloned().collect();
             p.part("read the outputs back", |p| {
                 outputs
                     .into_iter()
@@ -46,8 +47,8 @@ impl Program {
         })
     }
 
-    /// Runs one frame and gives every output in it: its words and its type's stored form
-    /// (words of one element, measure); or why the frame failed.
+    /// Runs one frame and gives every output in it asked for ([`Program::want_outputs`]): its
+    /// words and its type's stored form (words of one element, measure); or why the frame failed.
     pub fn frame_stored(&mut self) -> Result<Vec<(String, Vec<u32>, crate::Stored)>, Failure> {
         crate::tally::time("frame", None, || self.frame_stored_untallied())
     }
@@ -58,7 +59,7 @@ impl Program {
         self.contained(|p| {
             p.run();
             p.part("give to the producers", Program::give);
-            let outputs = p.outputs.clone();
+            let outputs: Vec<_> = p.outputs.iter().filter(|o| p.wants(&o.0)).cloned().collect();
             p.part("read the outputs back", |p| {
                 outputs
                     .into_iter()

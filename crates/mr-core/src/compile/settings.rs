@@ -39,6 +39,31 @@ impl Program {
         Ok(())
     }
 
+    /// Names the outputs the frames from now on give and read back (`Program::frame`): `None`
+    /// all, as a program starts. An output not named is not read back to the host; named again
+    /// later, the next frame gives its value as the last frame writing it wrote it. A name of
+    /// no output is refused, the outputs given as before.
+    pub fn want_outputs(&mut self, names: Option<&[&str]>) -> Result<(), String> {
+        let Some(names) = names else {
+            (self.wanted, self.unwanted) = (None, HashSet::new());
+            return Ok(());
+        };
+        if let Some(n) = names.iter().find(|n| !self.outputs.iter().any(|o| o.0 == **n)) {
+            return Err(format!("no output `{n}`"));
+        }
+        let given = |name: &str| names.contains(&name);
+        let kept: HashSet<usize> =
+            self.outputs.iter().filter(|o| given(&o.0)).map(|o| o.1).collect();
+        self.unwanted = self.outputs.iter().map(|o| o.1).filter(|s| !kept.contains(s)).collect();
+        self.wanted = Some(names.iter().map(|n| n.to_string()).collect());
+        Ok(())
+    }
+
+    /// Whether the frames give output `name` ([`Program::want_outputs`]).
+    pub(super) fn wants(&self, name: &str) -> bool {
+        self.wanted.as_ref().is_none_or(|w| w.contains(name))
+    }
+
     /// What input node `name` holds: its type and the parts of it its readers read. A value
     /// set at it is of exactly that.
     pub fn input_element(&self, name: &str) -> Result<&InputElement, String> {

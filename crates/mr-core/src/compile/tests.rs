@@ -206,6 +206,14 @@ impl DynNode for Seeds {
     }
 }
 
+/// A set of one value, its knob `k` plus one.
+struct Dial(u32);
+impl DynNode for Dial {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put::<Set>(0, vec![self.0 + 1]);
+    }
+}
+
 struct Count;
 impl DynNode for Count {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -262,6 +270,16 @@ fn lib() -> Library {
                 ..component(true, Port::of::<u32>("out"))
             })),
             ("other", crate::component_maker(|| component(false, Port::of::<f32>("out")))),
+            ("dial", crate::component_maker(|| Component {
+                knobs: vec![crate::KnobDecl {
+                    name: "k",
+                    default: 0.0,
+                    doc: "its value",
+                    modes: &[],
+                }],
+                new: crate::node_maker(|k| Box::new(Dial(k.get("k") as u32))),
+                ..set_node(false, |_| Box::new(Seeds))
+            })),
         ],
         vec![],
         apis(),
@@ -546,4 +564,39 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
         assert_eq!(p.frame().unwrap(), first);
         assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
     }
+}
+
+/// An output not asked for is not read back: with two outputs and one asked for, a frame
+/// changing both reads one; a frame changing none reads none; the other asked for later is
+/// read once, with the value the last frame writing it wrote (not the one read before it was
+/// left out), and then not again while nothing writes it. Asking for no output by name is
+/// refused.
+#[test]
+fn an_output_not_asked_for_is_not_read_back() {
+    let text = "node a = dial\nnode b = dial\noutput oa = a.out\noutput ob = b.out\n";
+    let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib()).unwrap();
+    let words =
+        |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.clone())).collect::<Vec<_>>();
+    let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
+    assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1), pair("ob", 1)]);
+    assert_eq!(p.outputs_read(), 2);
+    assert!(p.want_outputs(Some(&["oa", "oc"])).unwrap_err().contains("oc"));
+    p.want_outputs(Some(&["oa"])).unwrap();
+    for v in 2..5 {
+        p.set_knob("a", "k", f64::from(v)).unwrap();
+        p.set_knob("b", "k", f64::from(10 * v)).unwrap();
+        assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1 + v)]);
+        assert_eq!((p.ran().len(), p.outputs_read()), (2, 1));
+        assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1 + v)]);
+        assert_eq!((p.ran().len(), p.outputs_read()), (0, 0));
+    }
+    p.want_outputs(None).unwrap();
+    assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
+    assert_eq!((p.ran().len(), p.outputs_read()), (0, 1));
+    assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
+    assert_eq!(p.outputs_read(), 0);
+    p.want_outputs(Some(&["ob"])).unwrap();
+    p.set_knob("b", "k", 7.0).unwrap();
+    assert_eq!(words(&p.frame().unwrap()), vec![pair("ob", 8)]);
+    assert_eq!(p.outputs_read(), 1);
 }

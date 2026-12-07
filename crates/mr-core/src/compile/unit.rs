@@ -193,6 +193,7 @@ impl Program {
         for &(n, f) in calls {
             for slot in written(&self.plan.nodes[n], f) {
                 if self.host_reads.contains(&slot)
+                    && !self.unwanted.contains(&slot)
                     && !done.counted.contains_key(&slot)
                     && let Some(stored) = self.plan.ports[slot].stored
                     && let Some(h) = self.slots[slot].held.iter().find(|h| h.0 == e)
