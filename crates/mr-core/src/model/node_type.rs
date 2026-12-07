@@ -111,6 +111,17 @@ impl MetaField {
         default: None,
         subtype: false,
     };
+    /// The field `samples` of a source's type: whether a generator feeds only the checks whose
+    /// first way it is (`first`, the default), or every input of its outputs' type is scored on
+    /// it too (`every`: the check keeps one more way per such input, fed by it, a key of its
+    /// own), so that values unlike the first generator's are met by every taker of the type.
+    pub const SAMPLES: MetaField = MetaField {
+        name: "samples",
+        doc: "Whether a generator feeds only the checks whose first way it is (first), or every input of its type is scored on it too (every).",
+        values: &[MetaValue { name: "first", meaning: None }, MetaValue { name: "every", meaning: None }],
+        default: Some("first"),
+        subtype: false,
+    };
     /// The field `is` of a probe's type.
     pub const IS_PROBE: MetaField = MetaField {
         name: "is",

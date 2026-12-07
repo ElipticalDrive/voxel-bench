@@ -1709,13 +1709,24 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     let mut variants: Vec<Vec<(Choices, usize)>> =
         feeds.iter().zip(&picks).map(|(f, &w)| vec![(of_input(&p0.choices_of("c"), f.input), w)]).collect();
     keep(&mut kept, k0, vec![], p0);
+    // Per feed, the generators stating `samples` `every` its ways kept so far start with.
+    let mut every: Vec<Vec<&'static str>> = feeds.iter().zip(&picks).map(|(f, &w)| sampled_by_every(lib, &f.ways[w]).into_iter().collect()).collect();
     for (f, w, j) in candidates.each_way(k0) {
+        let by = sampled_by_every(lib, &feeds[f].ways[w]).filter(|g| !every[f].contains(g));
         if let Some(p) = compile(j, &[]) {
             let own = of_input(&p.choices_of("c"), feeds[f].input);
             if !variants[f].iter().any(|(v, _)| *v == own) {
                 variants[f].push((own, w));
             }
-            keep(&mut kept, j, vec![], p);
+            match by {
+                // A way of its own, its variant new or not: a key fed by the generator.
+                Some(g) => {
+                    every[f].push(g);
+                    let choices = p.choices_of("c");
+                    kept.push(Run { k: j, leave: vec![], choices, program: Some(p) });
+                }
+                None => keep(&mut kept, j, vec![], p),
+            }
         }
     }
     // Combinations of variants of several inputs, each other's first.
@@ -1775,6 +1786,17 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         return Err(refused(&refusals));
     }
     Ok(kept)
+}
+
+/// The generator `way` starts with, where it states `samples` `every` ([`MetaField::SAMPLES`]):
+/// every input of its outputs' type is scored on it too.
+///
+/// [`MetaField::SAMPLES`]: crate::MetaField::SAMPLES
+fn sampled_by_every(lib: &Library, (way, id, _): &Way) -> Option<&'static str> {
+    let n = way.nodes.iter().find(|n| n.id == *id)?;
+    let made = lib.made();
+    let part = made.part(&n.component)?;
+    (part.meaning == Some(Meaning::Generator) && part.component.meta.contains(&("samples", "every"))).then_some(part.name)
 }
 
 /// The variant of `c`'s code `choices` say, in words, for its scores' keys: what it lacks that
