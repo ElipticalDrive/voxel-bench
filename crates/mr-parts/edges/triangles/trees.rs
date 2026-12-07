@@ -52,23 +52,33 @@ impl Items for Value {
     }
 }
 
-/// The query of a node over a bounding volume hierarchy, for scalar code.
-#[inline]
-pub fn through_box_tree(node: &Node<Value, box_tree::Tree>) -> Mesh<Value, box_tree::Tree> {
-    node.query()
+/// The scalar query of the family of bounding volume hierarchies.
+pub mod box_family {
+    use super::{Mesh, Node, Value, box_tree::Tree};
+
+    /// The query of a node over a bounding volume hierarchy, its element function.
+    #[inline]
+    pub fn query(node: &Node<Value, Tree>) -> Mesh<Value, Tree> {
+        node.query()
+    }
 }
 
-/// The query of a node over a kd-tree, for scalar code.
-#[inline]
-pub fn through_kd_tree(node: &Node<Value, kd_tree::Tree>) -> Mesh<Value, kd_tree::Tree> {
-    node.query()
+/// The scalar query of the family of kd-trees.
+pub mod kd_family {
+    use super::{Mesh, Node, Value, kd_tree::Tree};
+
+    /// The query of a node over a kd-tree, its element function.
+    #[inline]
+    pub fn query(node: &Node<Value, Tree>) -> Mesh<Value, Tree> {
+        node.query()
+    }
 }
 
 /// The family of bounding volume hierarchies ([`box_tree`]).
-pub const BOX_TREE: Family = (BOX_WGSL, concat!(module_path!(), "::{through_box_tree}"));
+pub const BOX_TREE: Family = (BOX_WGSL, concat!(module_path!(), "::box_family::{query}"));
 
 /// The family of kd-trees ([`kd_tree`]).
-pub const KD_TREE: Family = (KD_WGSL, concat!(module_path!(), "::{through_kd_tree}"));
+pub const KD_TREE: Family = (KD_WGSL, concat!(module_path!(), "::kd_family::{query}"));
 
 /// The same in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
 /// tree's nodes, eight words each (`lo`, `hi`, `first`, `count`, as
