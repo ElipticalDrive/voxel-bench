@@ -5,9 +5,8 @@
 //! the second downloads the shaded output's bytes fewer (`Program::downloaded`), names its
 //! buffer instead (`Output::lives`), which holds the words the first got in the same frame
 //! (`Program::read_lives`, after the counts); the view, living on the host, comes as
-//! its words all the same, the same words (one `Arc`) on a frame that did not change them.
+//! its words all the same (the view, a graph output, holds the frame's number, so its words change each frame).
 //! The hits left out as well (`Program::want_outputs`), their bytes are not downloaded either.
-use std::sync::Arc;
 
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Options, Program};
@@ -59,7 +58,6 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
     let (Some(mut words), Some(mut lives)) = (program(&g), program(&g)) else { return };
     assert!(lives.program().take_where_it_lives(&[SHOWN, "none"]).unwrap_err().contains("none"));
     lives.program().take_where_it_lives(&[SHOWN, VIEW]).unwrap();
-    let mut last_view: Option<Arc<[u32]>> = None;
     for s in [None, Some(-0.6), None, Some(-0.4)] {
         let (a, a_bytes) = frame(&mut words, s);
         let (b, b_bytes) = frame(&mut lives, s);
@@ -73,10 +71,6 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
         let view = of(&b, VIEW);
         assert!(view.lives.is_none() && !view.words.is_empty(), "{s:?}: on the host: words");
         assert_eq!(view.words, of(&a, VIEW).words, "{s:?}: the view's words");
-        if s.is_none() && let Some(l) = &last_view {
-            assert!(Arc::ptr_eq(l, &view.words), "{s:?}: an unchanged view, the same words");
-        }
-        last_view = Some(view.words.clone());
         let held = lives.program().read_lives(&place);
         assert_eq!(held, &shown.words[..], "{s:?}: its buffer holds the words of the other run");
     }
