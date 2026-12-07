@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 aces_tone vs aces_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	660/12276	x=7868 largest 4 by 0,6764,1100,4	y=7848 largest 4 by 0,6624,1220,4	z=7568 largest 4 by 0,6412,1152,4	changed=12276/12276 of colour
+aces_tone vs aces_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	2028/12276	z=5552 largest 4 by 0,4776,772,4	x=5564 largest 4 by 0,4808,752,4	y=5680 largest 4 by 0,4888,788,4	changed=12248/12276 of colour
 aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	1228/12276	x=6452 largest 3 by 0,5416,1036	y=6668 largest 3 by 0,5556,1112	z=6604 largest 3 by 0,5508,1096	changed=12276/12276 of colour
+aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	2100/12276	z=5472 largest 3 by 0,4804,668	x=5364 largest 3 by 0,4708,656	y=5648 largest 3 by 0,4992,656	changed=12248/12276 of colour

@@ -6,7 +6,7 @@ pub fn node_type() -> NodeType {
     NodeType {
         doc: "Makes cameras.",
         outputs: vec![EdgeOf::of::<camera::Value>()],
-        form: &[MetaField::IS_SOURCE],
+        form: &[MetaField::IS_SOURCE, MetaField::SAMPLES],
         ..Default::default()
     }
 }

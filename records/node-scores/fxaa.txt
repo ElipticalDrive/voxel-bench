@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 fxaa vs fxaa_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	smoothed	11032/12276	x=488 largest 3 by 0,484,4	z=412 largest 1 by 0,412	y=620 largest 1 by 0,620	changed=3184/12276 of colour
+fxaa vs fxaa_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	smoothed	10740/12276	y=656 largest 2 by 0,648,8	x=632 largest 1 by 0,632	z=652 largest 2 by 0,640,12	changed=2928/12276 of colour
 fxaa vs fxaa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	smoothed	11136/12276	y=568 largest 8 by 0,548,12,4,4	x=436 largest 6 by 0,428,4,4	z=412 largest 1 by 0,412	changed=3184/12276 of colour
+fxaa vs fxaa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	smoothed	10844/12276	y=648 largest 7 by 0,620,8,20	x=584 largest 7 by 0,560,8,16	z=660 largest 7 by 0,640,4,16	changed=2928/12276 of colour

@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 edge_blend_aa vs edge_blend_aa_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	smoothed	12276/12276	changed=12268/12276 of colour
+edge_blend_aa vs edge_blend_aa_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	smoothed	12276/12276	changed=12188/12276 of colour
 edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	smoothed	12276/12276	changed=12268/12276 of colour
+edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	smoothed	12276/12276	changed=12188/12276 of colour

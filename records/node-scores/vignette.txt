@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 vignette vs vignette_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	vignetted	7264/12276	x=2444 largest 1 by 0,2444	z=2324 largest 1 by 0,2324	y=2388 largest 1 by 0,2388	changed=12264/12276 of colour
+vignette vs vignette_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	vignetted	6916/12276	x=2460 largest 1 by 0,2460	z=2396 largest 1 by 0,2396	y=2492 largest 1 by 0,2492	changed=12236/12276 of colour
 vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	vignetted	6208/12276	x=3432 largest 2 by 0,3356,76	y=3316 largest 2 by 0,3232,84	z=3308 largest 2 by 0,3224,84	changed=12264/12276 of colour
+vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	vignetted	6060/12276	z=3304 largest 2 by 0,3240,64	x=3160 largest 2 by 0,3072,88	y=3148 largest 2 by 0,3012,136	changed=12236/12276 of colour
