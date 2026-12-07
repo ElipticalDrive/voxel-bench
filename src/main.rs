@@ -1,5 +1,6 @@
 //! The bench's command line.
 mod paced;
+mod readback;
 mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
@@ -64,6 +65,16 @@ const USAGE: &str = "usage:
                                                range of the runs' medians; judged only once
                                                MR_SPEED_LEAST_RUNS alike runs are recorded
                                                (default 3), before that unsettled and recorded
+  multirenderer readback [GRAPH...] [WxH...]   what reading the outputs back costs (the Cost
+                                               pane's row, functions timed): per graph (default
+                                               graphs/spine.graph graphs/spine-gpu.graph) and
+                                               size (default 1920x1080 640x400), camera still
+                                               and turning every frame, every output asked for
+                                               and only the first: medians of that part and of
+                                               the whole frame, bytes downloaded and outputs
+                                               read per frame; --frames=N measured (default
+                                               30, after 10); a graph whose devices do not open
+                                               here is said SKIPPED
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
                                                (gpu-compute: nothing read back, one wait for all)
@@ -187,16 +198,16 @@ const USAGE: &str = "usage:
 /// The options each command has: the option as written (`=VALUE` where it takes one), and the
 /// commands it is given to (`worker` is what `run` and `fly` start with every option given).
 const OPTIONS: &[(&str, &[&str])] = &[
-    ("--unfused", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--wait-builds", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--swap-checks=N", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--baseline-builds", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--gates-async", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--run-unchanged", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--join-on-host", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--write-whole", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--unfused", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--wait-builds", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--swap-checks=N", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--baseline-builds", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--gates-async", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--run-unchanged", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--join-on-host", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--write-whole", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--time-functions", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--world=NAME", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--world=NAME", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
     ("--stretch=SECONDS", &["fly", "worker"]),
@@ -211,6 +222,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--process", &["run", "fly"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
+    ("--frames=N", &["readback"]),
     ("--ways=N", &["scores"]),
     ("--seconds=N", &["fuzz"]),
     ("--rounds=N", &["fuzz"]),
@@ -445,6 +457,11 @@ fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), Unmade> {
 
 /// `graph` (read from `path`) compiled with the options and knobs given.
 fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
+    compile_graph_timed(path, graph, given("--time-functions"))
+}
+
+/// [`compile_graph`], with each function and part of a frame timed when `timed`.
+fn compile_graph_timed(path: &str, graph: &Graph, timed: bool) -> Result<Program, Unmade> {
     let program = Program::compile_with(
         graph,
         &mr_parts::library(),
@@ -461,7 +478,7 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
             skip_unchanged: !given("--run-unchanged"),
             join_on_device: !given("--join-on-host"),
             write_changed: !given("--write-whole"),
-            time_functions: given("--time-functions"),
+            time_functions: timed,
         },
     )
     .map_err(|errs| {
@@ -1168,6 +1185,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 paced::judge(paced::entries(&measured), record)?;
             }
         }
+        Some("readback") => readback::run(&args[1..])?,
         Some("yardstick") if args.len() >= 2 => {
             use mr_yardsticks::{GpuSpine, Grid, Pose, cpu_frame, image};
             let (s, n) = (size(args.get(2))?.unwrap_or([320, 200]), frames(args.get(3))?);
