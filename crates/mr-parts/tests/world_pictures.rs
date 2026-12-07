@@ -1,6 +1,7 @@
 //! Every shipped world feeds pictures (by the library's list of worlds): each material in use
-//! has a picture on each side, or the world says it leaves some none. (That graphs reading
-//! pictures show every such world as their reference does: own_references.rs.)
+//! has a picture on at least one side. (A side of none shows the material's flat colour:
+//! textures.rs and textured_shading.rs; that graphs reading pictures show every such world as
+//! their reference does: own_references.rs.)
 
 /// The type of `name` in the library.
 fn ty(name: &str) -> std::any::TypeId {
@@ -20,7 +21,7 @@ fn cells(world: &mr_parts::World) -> Vec<([i32; 3], u32)> {
 }
 
 #[test]
-fn every_world_gives_each_material_in_use_a_picture_on_each_side() {
+fn every_world_gives_each_material_in_use_a_picture_on_a_side() {
     for (name, world) in mr_parts::worlds() {
         let words = fed(&world, ty("Arc<Pictures>")).unwrap_or_else(|| panic!("{name}: no pictures fed"));
         // The stored form: the number of materials, six sides' words per material (0: none),
@@ -36,9 +37,7 @@ fn every_world_gives_each_material_in_use_a_picture_on_each_side() {
             assert!(k <= m, "{name}: material {k} in use, pictures for {m}");
             let sides = &words[1 + 6 * (k - 1)..1 + 6 * k];
             assert!(sides.iter().all(|&p| p <= count), "{name}: material {k}: {sides:?} of {count}");
-            if sides.contains(&0) {
-                assert!(world.doc.contains("none"), "{name}: material {k} has a side of none ({sides:?}) and its doc says nothing of it");
-            }
+            assert!(sides.iter().any(|&p| p != 0), "{name}: material {k} has no picture on any side");
         }
     }
 }
