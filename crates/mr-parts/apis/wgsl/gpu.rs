@@ -122,6 +122,13 @@ impl Gpu {
         if std::env::var_os("WGPU_BACKEND").is_none() {
             desc.backends = wgpu::Backends::VULKAN;
         }
+        // No names on the device's objects unless asked for (`WGPU_DEBUG=1`): to name one the
+        // Vulkan loader walks every instance's devices unlocked, and a process holding a second
+        // instance (a test binary with this library linked twice) crashes when one opens or
+        // closes meanwhile.
+        if std::env::var_os("WGPU_DEBUG").is_none() {
+            desc.flags.remove(wgpu::InstanceFlags::DEBUG);
+        }
         let instance = wgpu::Instance::new(desc);
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let filter = std::env::var("MR_GPU").ok().map(|f| f.to_lowercase());
