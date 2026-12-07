@@ -239,20 +239,7 @@ mod tests {
     use super::*;
     use world_changes::Change;
 
-    /// `kept` kept by a batch of changes, as its node keeps it.
-    fn update(kept: &mut Spans, changes: &[Change]) {
-        let mut node = Node::default();
-        *node.layout() = std::mem::take(kept);
-        node.update(&Arc::new(changes.to_vec()));
-        let volume = node.volume();
-        drop(node);
-        *kept = Arc::unwrap_or_clone(volume);
-    }
 
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// After random batches of changes inside a box set by the first, the spans kept by the
     /// changes answer every lookup as spans made afresh; a batch writes one word per cell
@@ -262,10 +249,11 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 17u64;
         for round in 0..40 {
-            let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (kept::next(&mut s) % m as u32) as i32;
             let n = [2 + r(8), 2 + r(8), 2 + r(8)];
             let mut kept = Spans::default();
-            update(&mut kept, &[Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
+            let first = Arc::new(vec![Change { cell: [0; 3], material: 1 }, Change { cell: n.map(|v| v - 1), material: 2 }]);
+            kept::updated(&mut kept, &first);
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -275,7 +263,7 @@ mod tests {
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let columns: std::collections::HashSet<_> = batch.keys().map(|c| (c[0], c[2])).collect();
                 let before = kept.touched;
-                update(&mut kept, &changes);
+                kept::updated(&mut kept, &Arc::new(changes.clone()));
                 let most = batch.len() as u64 + columns.len() as u64 * (4 * n[1] as u64 + 2);
                 assert!(kept.touched - before <= most, "round {round}");
                 let mut fresh = Spans { cells: kept.cells.clone(), ..Spans::default() };

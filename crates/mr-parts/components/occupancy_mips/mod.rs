@@ -245,20 +245,7 @@ mod tests {
     use super::*;
     use world_changes::Change;
 
-    /// `kept` kept by a batch of changes, as its node keeps it.
-    fn update(kept: &mut Mips, changes: &[Change]) {
-        let mut node = Node::default();
-        *node.layout() = std::mem::take(kept);
-        node.update(&Arc::new(changes.to_vec()));
-        let volume = node.volume();
-        drop(node);
-        *kept = Arc::unwrap_or_clone(volume);
-    }
 
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// After random batches of changes inside a box set by the first, the grid and pyramid
     /// kept by the changes are word for word those made afresh over the same box (the box's
@@ -267,11 +254,12 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 23u64;
         for round in 0..40 {
-            let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (kept::next(&mut s) % m as u32) as i32;
             let n = [3 + r(14), 3 + r(14), 3 + r(14)];
             let corners = [[-1; 3], n.map(|v| v - 2)];
             let mut kept = Mips::default();
-            update(&mut kept, &corners.map(|cell| Change { cell, material: 1 }));
+            let corners_set = Arc::new(corners.map(|cell| Change { cell, material: 1 }).to_vec());
+            kept::updated(&mut kept, &corners_set);
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -283,7 +271,7 @@ mod tests {
                 }
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let before = kept.touched;
-                update(&mut kept, &changes);
+                kept::updated(&mut kept, &Arc::new(changes.clone()));
                 assert!(kept.touched - before <= changes.len() as u64 * (1 + kept.levels.len() as u64), "round {round}");
                 let mut fresh = Mips { cells: kept.cells.clone(), ..Mips::default() };
                 fresh.rebuild();

@@ -212,3 +212,20 @@ pub fn component<T: Layout>(
         ..Component::new(doc, mr_core::node_maker(|_| Box::new(Kept::<T>::default())))
     }
 }
+
+/// `layout` kept by a batch of changes, as its node keeps it (for the storages' tests).
+#[cfg(test)]
+pub fn updated<T: Layout>(layout: &mut T, changes: &T::By) {
+    let mut node = Kept::new(std::mem::take(layout));
+    node.update(changes);
+    let volume = node.volume();
+    drop(node);
+    *layout = Arc::unwrap_or_clone(volume);
+}
+
+/// The next number of a seeded sequence (a linear congruential step; for the storages' tests).
+#[cfg(test)]
+pub fn next(s: &mut u64) -> u32 {
+    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    (*s >> 33) as u32
+}

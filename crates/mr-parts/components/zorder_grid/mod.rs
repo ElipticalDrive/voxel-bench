@@ -221,20 +221,7 @@ mod tests {
         assert_eq!((t.material([0; 3]), t.material([1, 0, 0])), (1, 0));
     }
 
-    /// `kept` kept by a batch of changes, as its node keeps it.
-    fn update(kept: &mut Grid, changes: &[Change]) {
-        let mut node = Node::default();
-        *node.layout() = std::mem::take(kept);
-        node.update(&Arc::new(changes.to_vec()));
-        let volume = node.volume();
-        drop(node);
-        *kept = Arc::unwrap_or_clone(volume);
-    }
 
-    fn next(s: &mut u64) -> u32 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (*s >> 33) as u32
-    }
 
     /// After random batches of changes inside a box set by the first, the array kept by the
     /// changes is word for word the one made afresh (the box's corners kept solid), each change
@@ -244,11 +231,12 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 29u64;
         for round in 0..40 {
-            let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
+            let mut r = |m: i32| (kept::next(&mut s) % m as u32) as i32;
             let n = [3 + r(14), 3 + r(14), 3 + r(14)];
             let corners = [[-1; 3], n.map(|v| v - 2)];
             let mut kept = Grid::default();
-            update(&mut kept, &corners.map(|cell| Change { cell, material: 1 }));
+            let corners_set = Arc::new(corners.map(|cell| Change { cell, material: 1 }).to_vec());
+            kept::updated(&mut kept, &corners_set);
             let made = kept.made;
             for _ in 0..30 {
                 let mut batch = HashMap::new();
@@ -260,13 +248,14 @@ mod tests {
                 }
                 let changes: Vec<_> = batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
                 let before = kept.touched;
-                update(&mut kept, &changes);
+                kept::updated(&mut kept, &Arc::new(changes.clone()));
                 assert!(kept.touched - before <= changes.len() as u64, "round {round}");
                 let fresh = made_of(&kept);
                 assert_eq!(kept.words(), fresh.words(), "round {round}");
             }
             assert_eq!(kept.made, made, "round {round}");
-            update(&mut kept, &corners.map(|cell| Change { cell, material: 0 }));
+            let corners_set = Arc::new(corners.map(|cell| Change { cell, material: 0 }).to_vec());
+            kept::updated(&mut kept, &corners_set);
             let fresh = made_of(&kept);
             for x in -1..n[0] - 1 {
                 for y in -1..n[1] - 1 {
@@ -276,7 +265,7 @@ mod tests {
                 }
             }
             let all: Vec<_> = kept.cells.keys().map(|&cell| Change { cell, material: 0 }).collect();
-            update(&mut kept, &all);
+            kept::updated(&mut kept, &Arc::new(all));
             assert_eq!(kept.words(), made_of(&kept).words(), "round {round}");
         }
     }
