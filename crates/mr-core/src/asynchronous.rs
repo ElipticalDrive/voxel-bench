@@ -115,7 +115,7 @@ enum Change {
     /// A knob of another program's node, its code tried with the value ([`Program::try_knob`]).
     TryKnob(String, String, f64),
     /// An input node's value, in its stored form.
-    Input(String, InputElement, Arc<Vec<u32>>),
+    Input(String, InputElement, Arc<[u32]>),
     /// An input node, a field of its value, the field's value.
     Field(String, String, f64),
     /// The program compiled anew from its part as given (the same nodes, other observations),
@@ -221,7 +221,7 @@ fn carries(ports: &[Port], closures: &[Option<Closure>]) -> Carries {
 
 /// One output of a source handed on: its stored form and, when its writer wrote it over a
 /// grid, that grid's width and height.
-pub(crate) type Words = (Arc<Vec<u32>>, Option<[u32; 2]>);
+pub(crate) type Words = (Arc<[u32]>, Option<[u32; 2]>);
 
 /// The values of a source node waiting for one part reading it.
 #[derive(Clone)]
@@ -657,7 +657,7 @@ impl Producer {
     }
 
     /// Sets one of its input nodes ([`Program::set_input`]) from its next run on.
-    pub(crate) fn set_input(&mut self, node: &str, element: &InputElement, words: Arc<Vec<u32>>) -> Result<(), String> {
+    pub(crate) fn set_input(&mut self, node: &str, element: &InputElement, words: Arc<[u32]>) -> Result<(), String> {
         if self.fed.contains_key(node) {
             return self.give(node, &words);
         }
@@ -691,7 +691,7 @@ impl Producer {
                     queue.values.pop_front();
                     queue.replaced += 1;
                 }
-                queue.values.push_back(vec![(Arc::new(words.to_vec()), None)]);
+                queue.values.push_back(vec![(Arc::from(words), None)]);
             }
         }
         self.shared.rouse(&mut line);
@@ -865,7 +865,7 @@ pub(crate) struct Tap {
 
 impl Tap {
     /// The words that arrived this run, if any did (taken: once a run).
-    pub(crate) fn take(&self) -> Option<Arc<Vec<u32>>> {
+    pub(crate) fn take(&self) -> Option<Arc<[u32]>> {
         let mut line = self.shared.lock();
         let queue = line.queues.get_mut(&self.key).expect("made with the arriving node");
         queue.held.as_mut().map(|held| std::mem::take(&mut held[self.at].0))
@@ -1863,7 +1863,7 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
                                     .find(|o| o.name == *name)
                                     .map(|o| (o.words.clone(), o.extent))
                                     .expect("every asynchronous output is stored")),
-                                Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (Arc::new(w), None)),
+                                Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (w.into(), None)),
                             })
                             .collect();
                         Ok((node.clone(), words?))

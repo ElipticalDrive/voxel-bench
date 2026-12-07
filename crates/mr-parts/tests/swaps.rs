@@ -82,7 +82,7 @@ fn unplaced(g: &Graph, at: usize) -> Graph {
 }
 
 /// One frame's outputs: name, words, stored form.
-type Frame = Vec<(String, std::sync::Arc<Vec<u32>>, mr_core::Stored)>;
+type Frame = Vec<(String, std::sync::Arc<[u32]>, mr_core::Stored)>;
 
 /// Where node `node` of `g` ran (`API on DEVICE`, as a score's key shows it) and [`FRAMES`]
 /// frames of every output of `g`, or why it did not compile or run.

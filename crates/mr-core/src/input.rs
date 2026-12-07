@@ -201,7 +201,7 @@ pub struct InputSet {
     /// The input node's name.
     pub name: String,
     /// The value set whole, what it is made of and its stored words, last time it was.
-    pub words: Option<(InputElement, Arc<Vec<u32>>)>,
+    pub words: Option<(InputElement, Arc<[u32]>)>,
     /// The fields set since, by name.
     pub fields: Vec<(String, f64)>,
 }
@@ -303,7 +303,7 @@ impl Input {
     }
 
     pub(crate) fn giver(&self) -> Box<dyn DynNode> {
-        Box::new(Giver { element: self.element.clone(), port: self.port.clone(), value: self.given.clone().map(Arc::new) })
+        Box::new(Giver { element: self.element.clone(), port: self.port.clone(), value: self.given.as_deref().map(Arc::from) })
     }
 }
 
@@ -313,13 +313,13 @@ pub(crate) struct Giver {
     pub(crate) element: InputElement,
     pub(crate) port: Port,
     /// `None`: the type's empty value.
-    pub(crate) value: Option<Arc<Vec<u32>>>,
+    pub(crate) value: Option<Arc<[u32]>>,
 }
 
 impl Giver {
     /// Takes `words` as its value from the next frame, or says why they are not one; whether
     /// they differ from the value it held.
-    pub(crate) fn set(&mut self, words: Arc<Vec<u32>>) -> Result<bool, String> {
+    pub(crate) fn set(&mut self, words: Arc<[u32]>) -> Result<bool, String> {
         let stored = self.port.stored.expect("an input's type is stored");
         if !words.len().is_multiple_of(stored.words) {
             return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
@@ -333,6 +333,6 @@ impl Giver {
 impl DynNode for Giver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.port.stored.expect("an input's type is stored");
-        io.outputs[0] = Some((stored.download)(self.value.as_ref().map_or(&[], |v| v.as_slice()), None));
+        io.outputs[0] = Some((stored.download)(self.value.as_ref().map_or(&[], |v| v), None));
     }
 }

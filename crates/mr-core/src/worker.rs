@@ -150,7 +150,7 @@ fn ask(link: &mut Link, asked: Out, from: &mut Origin, inputs: Vec<InputValue>) 
     if let Some((knobs, taken)) = set {
         keep(&mut from.knobs, &knobs);
         let taken = inputs.into_iter().zip(taken).filter(|(_, t)| *t != 0);
-        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, Arc::new(words))), fields: vec![] }).collect();
+        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, words.into())), fields: vec![] }).collect();
         keep_inputs(&mut from.inputs, &set);
     }
     let mut m = exchange(link, In::receive)?;
@@ -394,7 +394,7 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
                     0 => None,
                     _ => Some([m.u32()?, m.u32()?]),
                 };
-                Ok(Output { name, ty, words: std::sync::Arc::new(words), extent })
+                Ok(Output { name, ty, words: words.into(), extent })
             })
             .collect::<io::Result<_>>()?),
     };

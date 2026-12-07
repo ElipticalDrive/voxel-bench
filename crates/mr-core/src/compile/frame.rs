@@ -16,14 +16,14 @@ pub struct Output {
     /// Its type's name.
     pub ty: String,
     /// Its value in its stored form.
-    pub words: Arc<Vec<u32>>,
+    pub words: Arc<[u32]>,
     /// The width and height of the grid it was written over, if it was.
     pub extent: Option<[u32; 2]>,
 }
 
 /// One output of a frame as [`Program::frame_stored`] gives it: its name, its words (shared as
 /// [`Output::words`] are) and its type's stored form.
-pub type StoredOutput = (String, Arc<Vec<u32>>, crate::Stored);
+pub type StoredOutput = (String, Arc<[u32]>, crate::Stored);
 
 impl Program {
     /// Makes one frame and gives every output ([`Output`]) asked for (all unless
@@ -80,9 +80,10 @@ impl Program {
     /// Slot `slot`'s value in its stored form for an output or a producer: the words last read
     /// back from it again, shared, not copied, when they were read this frame (after its run,
     /// for a producer and then an output), or this frame gave it last frame's value (its writer
-    /// not run) and no run of its writer wrote it since they were read; else read now
-    /// and kept, into the memory of the words read last if nothing outside holds them.
-    fn output_words(&mut self, slot: usize) -> Arc<Vec<u32>> {
+    /// not run) and no run of its writer wrote it since they were read; else read now into the
+    /// slot's scratch memory and copied once into the shared words: into the memory of the words
+    /// read last if nothing outside holds them and they are as long, else into new memory.
+    fn output_words(&mut self, slot: usize) -> Arc<[u32]> {
         let (writes, frame) = (self.unwritten(slot), self.frames_run);
         let last = self.read.remove(&slot);
         if let Some((w, f, words)) = &last && (*f == frame || Some(*w) == writes) {
@@ -90,11 +91,19 @@ impl Program {
             self.read.insert(slot, last.expect("matched"));
             return words;
         }
-        let mut words = last.and_then(|(_, _, w)| Arc::try_unwrap(w).ok()).unwrap_or_default();
-        self.read_words(slot, &mut words);
+        let mut read = std::mem::take(&mut self.scratch[slot]);
+        self.read_words(slot, &mut read);
         self.outputs_read += 1;
-        self.words_copied += words.len();
-        let words = Arc::new(words);
+        self.words_copied += read.len();
+        let mut kept = last.map(|(_, _, k)| k).filter(|k| k.len() == read.len());
+        let words = match kept.as_mut().and_then(Arc::get_mut) {
+            Some(k) => {
+                k.copy_from_slice(&read);
+                kept.expect("matched")
+            }
+            None => Arc::from(&read[..]),
+        };
+        self.scratch[slot] = read;
         self.read.insert(slot, (self.writes(slot), frame, words.clone()));
         words
     }
@@ -153,7 +162,7 @@ impl Program {
         }
         gives.give(|g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
-            asynchronous::Gift::Open(ids, values, empties) => (Arc::new(self.closure_state(ids, values, empties)), None),
+            asynchronous::Gift::Open(ids, values, empties) => (self.closure_state(ids, values, empties).into(), None),
         });
         self.gives = Some((gives, given));
     }

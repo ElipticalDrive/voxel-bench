@@ -203,7 +203,7 @@ fn classify(reason: &str) -> Option<&'static str> {
 
 /// One frame's outputs (name, words, stored form), the values arrived on asynchronous edges
 /// and those the frame replaced untaken (named `replaced NODE`).
-type Frame = (Vec<(String, std::sync::Arc<Vec<u32>>, Stored)>, Vec<(String, u64)>);
+type Frame = (Vec<(String, std::sync::Arc<[u32]>, Stored)>, Vec<(String, u64)>);
 
 /// Per input node whose type states a size: its name, its type's port and the fields to set.
 type Size = Vec<(String, Port, Vec<(String, f64)>)>;

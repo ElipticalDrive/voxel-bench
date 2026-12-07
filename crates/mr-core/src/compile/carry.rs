@@ -165,7 +165,7 @@ impl Program {
         for k in 0..self.arriving.len() {
             let (root, shadows) = (self.arriving[k].root, self.arriving[k].shadows.clone());
             let arrived = self.arriving[k].tap.take();
-            let states = arrived.as_deref().map(|w| decode_states(w));
+            let states = arrived.as_deref().map(decode_states);
             if states.is_none() {
                 self.empty_now.insert(root);
                 // An observation of a type with no empty value holds no value then.

@@ -573,6 +573,26 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
     }
 }
 
+/// An output kept from frame to frame is handed out shared: two frames in which nothing changed
+/// give the very words of the frame before (the same allocation, also by
+/// [`Program::frame_stored`]); a frame after a change gives other words, then shared again.
+#[test]
+fn an_unchanged_output_is_handed_out_as_the_same_words() {
+    let graph = Graph::parse("node a = dial\noutput o = a.out\n").unwrap();
+    let mut p = Program::compile(&graph, &lib()).unwrap();
+    let mut before = p.frame().unwrap().remove(0).words;
+    for v in 2..4 {
+        let same = p.frame().unwrap().remove(0).words;
+        assert!(std::sync::Arc::ptr_eq(&same, &before));
+        assert!(std::sync::Arc::ptr_eq(&p.frame_stored().unwrap().remove(0).1, &before));
+        p.set_knob("a", "k", f64::from(v)).unwrap();
+        let changed = p.frame().unwrap().remove(0).words;
+        assert!(!std::sync::Arc::ptr_eq(&changed, &before));
+        assert_eq!((&*changed, before.as_ref() != changed.as_ref()), (&[1 + v][..], true));
+        before = changed;
+    }
+}
+
 /// An output not asked for is not read back: with two outputs and one asked for, a frame
 /// changing both reads one; a frame changing none reads none; the other asked for later is
 /// read once, with the value the last frame writing it wrote (not the one read before it was

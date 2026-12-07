@@ -258,7 +258,7 @@ pub struct Program {
     /// Per slot read back for an output or a producer, its writer's runs when it was read and
     /// the frame it was read in ([`Program::frames_run`]) and the words read: given again in
     /// that frame and while no run wrote it ([`Program::output_words`]).
-    read: HashMap<usize, (u64, u64, std::sync::Arc<Vec<u32>>)>,
+    read: HashMap<usize, (u64, u64, std::sync::Arc<[u32]>)>,
     /// How many values this frame read back for its outputs and producers.
     outputs_read: usize,
     /// How many words this frame copied into the values it read back for its outputs and

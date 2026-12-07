@@ -417,7 +417,7 @@ impl Feeds {
         let mut all = vec![];
         for (name, element, p) in &mut self.runs {
             let out = p.frame_stored()?;
-            all.push((name.clone(), element.clone(), out.into_iter().next().map(|(_, w, _)| std::sync::Arc::unwrap_or_clone(w)).unwrap_or_default()));
+            all.push((name.clone(), element.clone(), out.into_iter().next().map(|(_, w, _)| w.to_vec()).unwrap_or_default()));
         }
         Ok(all)
     }

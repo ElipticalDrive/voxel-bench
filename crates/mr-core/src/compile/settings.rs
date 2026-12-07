@@ -81,7 +81,7 @@ impl Program {
     /// dropped), when it holds another element than `element` ([`Program::input_element`]),
     /// when the words are not whole elements, or when the program has failed.
     pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
-        let words = Arc::new(words);
+        let words: Arc<[u32]> = words.into();
         self.give_input(name, element, words.clone())?;
         self.inputs_set.retain(|i| i.name != name);
         self.inputs_set.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![] });
@@ -89,7 +89,7 @@ impl Program {
     }
 
     /// [`Program::set_input`], without keeping what was set.
-    pub(crate) fn give_input(&mut self, name: &str, element: &InputElement, words: Arc<Vec<u32>>) -> Result<(), String> {
+    pub(crate) fn give_input(&mut self, name: &str, element: &InputElement, words: Arc<[u32]>) -> Result<(), String> {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
@@ -141,7 +141,7 @@ impl Program {
         }
         let giver = self.giver(name)?;
         let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.to_vec()), &[(field.to_string(), value)])?;
-        let changed = giver.set(Arc::new(words.expect("fields given")))?;
+        let changed = giver.set(words.expect("fields given").into())?;
         self.input_changed(name, changed);
         Ok(())
     }
