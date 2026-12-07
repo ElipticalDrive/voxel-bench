@@ -69,8 +69,10 @@ impl Painted {
     /// What of `look` the draw list `shapes` does not show, each part named: a line's colour (a
     /// stroke of it), the width of the line (a stroke of that width, at `zoom`, in the line's
     /// colour where it states one), the words' colour (a text), the fill and the header's colour
-    /// (a shape filled with them). Whatever the look leaves unstated is not asked for.
-    fn lacks(shapes: &[Painted], look: &mr_editor::explain::Look, zoom: f32) -> Vec<String> {
+    /// (a shape filled with them). Whatever the look leaves unstated is not asked for. Only the
+    /// shapes meeting `on`, the rectangle of the marked thing, count.
+    fn lacks(shapes: &[Painted], look: &mr_editor::explain::Look, zoom: f32, on: Rect) -> Vec<String> {
+        let shapes: Vec<&Painted> = shapes.iter().filter(|p| p.bounds.intersects(on)).collect();
         let clear = Color32::TRANSPARENT;
         let mut lacking = vec![];
         let wide = |s: &(Color32, f32)| (s.1 - look.width * zoom).abs() < 0.02 * zoom.max(1.0);
@@ -210,6 +212,29 @@ impl Hand {
         let n = self.find(node);
         let below = self.texts.iter().filter(|t| t.0 == name && t.1.min.y > n.max.y && (t.1.min.x - n.min.x).abs() < 160.0);
         below.map(|t| t.1).min_by(|a, b| a.center().distance(n.center()).total_cmp(&b.center().distance(n.center()))).unwrap_or_else(|| panic!("no {name} under {node}"))
+    }
+
+    /// The box of the node titled `node` (the smallest stroked shape around its title), with
+    /// what is drawn on its edges: chips over its top, rings on its ports, a halo.
+    fn node_box(&self, node: &str) -> Rect {
+        let title = self.find(node);
+        let around = self.shapes.iter().filter(|p| p.stroke.is_some() && p.text.is_none() && p.bounds.contains_rect(title));
+        around.map(|p| p.bounds).min_by(|a, b| a.area().total_cmp(&b.area())).unwrap_or_else(|| panic!("no box around {node}")).expand(14.0)
+    }
+
+    /// The input port `name` of `node`: its dot and its name.
+    fn port_box(&self, node: &str, name: &str) -> Rect {
+        Rect::from_two_pos(self.input(node, name), self.near(node, name).max).expand(10.0)
+    }
+
+    /// The wire from the output `from` (node, port) to the input `to`, dot to dot.
+    fn wire_box(&self, from: (&str, &str), to: (&str, &str)) -> Rect {
+        Rect::from_two_pos(self.output(from.0, from.1), self.input(to.0, to.1)).expand(8.0)
+    }
+
+    /// The whole frame: a mark of the window, not of one thing drawn.
+    fn window(&self) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, self.size)
     }
 
     fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
@@ -1504,6 +1529,20 @@ fn the_hint_line_over_a_name_in_the_status_log_and_cost_lists() {
     assert_eq!(found, ["status", "log", "cost"], "a name with its hint line in every list");
 }
 
+/// A mark's look is looked for only on the thing it marks: a stroke of its colour and width
+/// elsewhere in the frame does not count.
+#[test]
+fn a_mark_is_looked_for_on_its_thing_alone() {
+    let look = mr_editor::explain::look(mr_editor::explain::Key::Building);
+    let thing = Rect::from_min_size(pos2(100.0, 100.0), vec2(80.0, 40.0));
+    let stroke = |at: Rect| Painted { bounds: at, fill: None, stroke: Some((look.line, look.width)), text: None };
+    let words = Painted { bounds: thing.shrink(10.0), fill: None, stroke: None, text: Some(("w".into(), vec![look.words])) };
+    let elsewhere = [words.clone(), stroke(thing.translate(vec2(400.0, 0.0)))];
+    assert_eq!(Painted::lacks(&elsewhere, &look, 1.0, thing).len(), 1, "a stroke outside the thing was counted");
+    assert!(Painted::lacks(&elsewhere, &look, 1.0, thing.translate(vec2(400.0, 0.0))).len() == 1, "words outside the thing were counted");
+    assert!(Painted::lacks(&[words, stroke(thing)], &look, 1.0, thing).is_empty(), "the thing's own stroke and words not counted");
+}
+
 /// Every mark of the table is painted as its row says, by a scripted state of the editor: the
 /// draw list of a frame holds a stroke, words or a fill of each colour the row's look states
 /// (and a stroke of its width); the test fails for a mark no state here reaches.
@@ -1512,9 +1551,9 @@ fn every_mark_is_painted_as_its_row_says() {
     use mr_editor::explain::{Key as Mark, MARKS};
     let mut shown: Vec<Mark> = vec![];
     let mut problems: Vec<(Mark, String)> = vec![];
-    let mut check = |h: &Hand, scene: &str, keys: &[Mark]| {
+    let mut check = |h: &Hand, scene: &str, keys: &[Mark], on: Rect| {
         for k in keys {
-            let lacks = Painted::lacks(&h.shapes, &mr_editor::explain::look(*k), 1.0);
+            let lacks = Painted::lacks(&h.shapes, &mr_editor::explain::look(*k), 1.0, on);
             if !lacks.is_empty() {
                 problems.push((*k, format!("{k:?} in {scene}: lacks {lacks:?}")));
             }
@@ -1524,38 +1563,44 @@ fn every_mark_is_painted_as_its_row_says() {
     let prim = prim_id();
     let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
     h.settle();
-    check(&h, "a graph at rest", &[Mark::InFrame, Mark::Arrow, Mark::Fold, Mark::KnobDefault]);
+    let cam = cam_id();
+    let carried = h.edge_from(&cam);
+    check(&h, "a graph at rest", &[Mark::InFrame, Mark::Arrow], h.wire_box((&carried.from.node, &carried.from.port), (&carried.to.node, &carried.to.port)));
+    check(&h, "a graph at rest", &[Mark::Fold, Mark::KnobDefault], h.node_box(&prim));
     h.run(&format!("pick node {prim}"));
     h.settle();
-    check(&h, "a node picked", &[Mark::Picked]);
-    let cam = cam_id();
+    check(&h, "a node picked", &[Mark::Picked], h.node_box(&prim));
     h.at(h.find(&cam).center());
     h.frames(2);
-    check(&h, "a node pointed at", &[Mark::Hovered]);
+    check(&h, "a node pointed at", &[Mark::Hovered], h.node_box(&cam));
     // A wire dragged from an output over an input that takes it, then one that does not.
-    let carried = h.edge_from(&cam);
+    let taken = h.edge_from("lighting");
     let (a, fit) = (h.output(&cam, &carried.from.port), h.input(&carried.to.node, &carried.to.port));
     h.time += 1.0;
     h.at(a);
     h.button(a, LEFT, true);
     h.at(a + vec2(40.0, 40.0));
     h.frames(2);
-    check(&h, "a wire dragged", &[Mark::Dragged, Mark::Target, Mark::Unfitting]);
-    let taken = h.edge_from("lighting");
-    h.at(h.input(&taken.to.node, &taken.to.port));
+    check(&h, "a wire dragged", &[Mark::Dragged], Rect::from_two_pos(a, a + vec2(40.0, 40.0)).expand(8.0));
+    check(&h, "a wire dragged", &[Mark::Target], h.port_box(&carried.to.node, &carried.to.port));
+    check(&h, "a wire dragged", &[Mark::Unfitting], h.port_box(&taken.to.node, &taken.to.port));
+    // Words beside the dragged wire's end: what is around the pointer.
+    let beside = |p: Pos2| Rect::from_center_size(p, vec2(240.0, 80.0));
+    let refusing = h.input(&taken.to.node, &taken.to.port);
+    h.at(refusing);
     h.frames(2);
-    check(&h, "a wire dragged over a port that refuses it", &[Mark::DropRefused]);
+    check(&h, "a wire dragged over a port that refuses it", &[Mark::DropRefused], beside(refusing));
     h.at(fit);
     h.frames(2);
     h.at(EMPTY);
     h.frames(2);
-    check(&h, "a wire dragged over the background", &[Mark::DropSaid]);
+    check(&h, "a wire dragged over the background", &[Mark::DropSaid], beside(EMPTY));
     h.key(Key::Escape);
     h.button(EMPTY, LEFT, false);
     h.frames(3);
     h.at(fit);
     h.frames(2);
-    check(&h, "the pointer over a port, no wire dragged", &[Mark::PortHovered]);
+    check(&h, "the pointer over a port, no wire dragged", &[Mark::PortHovered], h.port_box(&carried.to.node, &carried.to.port));
     // A box dragged on the background.
     h.time += 1.0;
     h.at(EMPTY);
@@ -1563,40 +1608,48 @@ fn every_mark_is_painted_as_its_row_says() {
     h.button(EMPTY, LEFT, true);
     (1..=4).for_each(|k| h.at(EMPTY + vec2(30.0, -20.0) * k as f32));
     h.frames(1);
-    check(&h, "a box dragged", &[Mark::Lasso]);
+    check(&h, "a box dragged", &[Mark::Lasso], Rect::from_two_pos(EMPTY, EMPTY + vec2(120.0, -80.0)));
     h.button(EMPTY, LEFT, false);
     h.mods = Modifiers::NONE;
     h.frames(3);
     // A port with nothing bound.
     h.run(&format!("unbind view {cam}.view"));
     h.settle();
-    check(&h, "an input unbound", &[Mark::Needed]);
+    check(&h, "an input unbound", &[Mark::Needed], h.port_box(&cam, "view"));
     h.run(&format!("on {prim} 0"));
     h.settle();
-    check(&h, "a node with devices stated", &[Mark::Chip]);
+    check(&h, "a node with devices stated", &[Mark::Chip], h.node_box(&prim));
     // Marks reached by a state a script makes of a fresh copy of the spine, by the commands of the
     // row, one line each: the draw list of the settled frame must hold each mark of the row as
-    // its look says.
-    let by_script: &[(&[Mark], &[&str])] = &[
-        (&[Mark::Typed, Mark::Undeclared, Mark::NodeWrong, Mark::Wrong], &["bind cam.nowhere prim.nothing"]),
-        (&[Mark::Late], &["timing cam.camera prim.camera late"]),
-        (&[Mark::Async], &["timing cam.camera prim.camera async"]),
-        (&[Mark::Selected], &["pick edge cam.camera prim.camera"]),
-        (&[Mark::KnobChanged], &["knob prim tmax 500"]),
-        (&[Mark::RowRefused], &["knob prim tmax nonsense"]),
-        (&[Mark::Gates], &["add-gate cam.camera prim.camera"]),
-        (&[Mark::Observed], &["observe cam.camera prim.camera seen"]),
-        (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"]),
-        (&[Mark::Dropped], &["unbind colours shade.materials"]),
-        (&[Mark::Kernel], &["add-kernel k0 0", "kernel prim k0"]),
-        (&[Mark::Nowhere], &["add-kernel k0 nodevice"]),
+    // its look says, on the thing the row names.
+    type On = fn(&Hand) -> Rect;
+    let both: On = |h| h.node_box("cam").union(h.node_box("prim"));
+    let wire: On = |h| {
+        let edges = h.graph().edges;
+        let e = edges.iter().find(|e| e.from.node == cam_id() && e.to.node == prim_id()).unwrap();
+        h.wire_box((&e.from.node, &e.from.port), (&e.to.node, &e.to.port))
+    };
+    let node: On = |h| h.node_box("prim");
+    let by_script: &[(&[Mark], &[&str], On)] = &[
+        (&[Mark::Typed, Mark::Undeclared, Mark::NodeWrong, Mark::Wrong], &["bind cam.nowhere prim.nothing"], both),
+        (&[Mark::Late], &["timing cam.camera prim.camera late"], wire),
+        (&[Mark::Async], &["timing cam.camera prim.camera async"], wire),
+        (&[Mark::Selected], &["pick edge cam.camera prim.camera"], wire),
+        (&[Mark::KnobChanged], &["knob prim tmax 500"], node),
+        (&[Mark::RowRefused], &["knob prim tmax nonsense"], node),
+        (&[Mark::Gates], &["add-gate cam.camera prim.camera"], wire),
+        (&[Mark::Observed], &["observe cam.camera prim.camera seen"], wire),
+        (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"], wire),
+        (&[Mark::Dropped], &["unbind colours shade.materials"], |h| h.node_box("colours")),
+        (&[Mark::Kernel], &["add-kernel k0 0", "kernel prim k0"], node),
+        (&[Mark::Nowhere], &["add-kernel k0 nodevice"], |h| h.window()),
     ];
-    for (keys, lines) in by_script {
+    for (keys, lines, on) in by_script {
         let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
         h.settle();
         lines.iter().for_each(|l| h.run(l));
         h.settle();
-        check(&h, &lines.join("; "), keys);
+        check(&h, &lines.join("; "), keys, on(&h));
     }
     // A program that fails: columns' march refuses a camera that is not level (the spine's does
     // not), as tests/inside.rs sets the pose.
@@ -1613,7 +1666,10 @@ fn every_mark_is_painted_as_its_row_says() {
     }
     assert!(failed(&h), "columns' program did not fail");
     h.frames(3);
-    check(&h, "a program that failed", &[Mark::FailedNode, Mark::Failed]);
+    let State::Failed(why) = h.app.editor.shown().unwrap().session.state() else { unreachable!() };
+    let at = why.at.split('.').next().unwrap().to_string();
+    check(&h, "a program that failed", &[Mark::FailedNode], h.node_box(&at));
+    check(&h, "a program that failed", &[Mark::Failed], h.window());
     // Inputs no shipped component declares: a node of the test's own component, `prim`'s with
     // an optional input and one of a group more, nothing bound to it.
     let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
@@ -1634,17 +1690,19 @@ fn every_mark_is_painted_as_its_row_says() {
     h.app.editor.library = mr_editor::describe::Described::new(&library);
     h.run("add-node ways two_ways");
     h.settle();
-    check(&h, "a node with an optional input and one of a group unbound", &[Mark::Optional, Mark::OneOf]);
+    check(&h, "a node with an optional input unbound", &[Mark::Optional], h.port_box("ways", "maybe"));
+    check(&h, "a node with one of a group unbound", &[Mark::OneOf], h.port_box("ways", "either"));
     // Marks of what a program does as it runs, by a graph and the commands of the row: frame by
-    // frame until the state is there, the draw list of that frame holding each mark of the row.
-    type Holds = fn(&Hand) -> bool;
+    // frame until the state is there, the draw list of that frame holding each mark of the row on
+    // the node in that state.
+    type Holds = fn(&Hand) -> Option<String>;
     fn ran(h: &Hand) -> Vec<(String, usize)> {
         let shown = h.app.editor.shown().unwrap();
         shown.session.status().map_or(vec![], |s| mr_editor::scene::ran(shown.doc.graph(), s))
     }
-    let building: Holds = |h| !h.app.editor.shown().unwrap().session.building().is_empty();
-    let rounds: Holds = |h| ran(h).iter().any(|n| n.1 > 1);
-    let unchanged: Holds = |h| ran(h).iter().any(|n| n.1 == 0);
+    let building: Holds = |h| h.app.editor.shown().unwrap().session.building().first().map(|b| b.split('.').next().unwrap().to_string());
+    let rounds: Holds = |h| ran(h).into_iter().find(|n| n.1 > 1).map(|n| n.0);
+    let unchanged: Holds = |h| ran(h).into_iter().find(|n| n.1 == 0).map(|n| n.0);
     let by_run: &[(&[Mark], &str, &[&str], Holds)] = &[
         (&[Mark::Building], "spine.graph", &["option swap_checks 2"], building),
         (&[Mark::Rounds], "discover.graph", &[], rounds),
@@ -1656,22 +1714,24 @@ fn every_mark_is_painted_as_its_row_says() {
         lines.iter().for_each(|l| h.app.editor.push(Command::parse(l).unwrap()));
         for _ in 0..2000 {
             h.frame(vec![]);
-            if holds(&h) {
+            if holds(&h).is_some() {
                 break;
             }
         }
-        assert!(holds(&h), "{keys:?}: {graph} with {lines:?} never in its state");
-        check(&h, &format!("{graph}; {}", lines.join("; ")), keys);
+        let held = holds(&h).unwrap_or_else(|| panic!("{keys:?}: {graph} with {lines:?} never in its state"));
+        check(&h, &format!("{graph}; {}", lines.join("; ")), keys, h.node_box(&held));
     }
     for m in MARKS.iter() {
         assert!(shown.contains(&m.key), "{:?} is painted by no scene", m.key);
     }
     // Rows whose look the draw list of the scene does not show: the edge of the words beside a
-    // dragged wire and of the chips saying rounds or unchanged over a node is drawn at 0.6 of the
-    // row's colour, a selected wire's white is a halo of 0.45 alpha around a wire in its type's
-    // colour, and the black under a typed value is not drawn (docs/editor.md states none of these
-    // in numbers): the test fails when one is mended, so that the entry goes.
-    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::RowRefused, Mark::Rounds, Mark::Unchanged];
+    // dragged wire and of the chips saying building, rounds or unchanged over a node is drawn at
+    // 0.6 of the row's colour, a selected wire's white is a halo of 0.45 alpha around a wire in
+    // its type's colour, and the black under a typed value is not drawn (docs/editor.md states
+    // none of these in numbers); the refused knob's red words are not on its node (the script
+    // refuses the value, the node keeps the old one): the test fails when one is mended, so that
+    // the entry goes.
+    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::RowRefused, Mark::Building, Mark::Rounds, Mark::Unchanged];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
 }
