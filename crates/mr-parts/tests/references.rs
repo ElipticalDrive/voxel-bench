@@ -215,6 +215,13 @@ fn the_component_mr_check_one_names() {
         let n = trust(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
         println!("{name}: {n} known answers passed");
     }
+    // A generator the whole run does not check (its type declares no reference checking it)
+    // is held to what a generator promises, decided by its declared meaning alone.
+    if meaning(&lib, &c) == Some(Meaning::Generator) && !mr_core::check::checked(&lib).contains(&name.as_str()) {
+        println!("{name}: a generator no reference of its type checks: scoring skipped; held to what a generator promises");
+        a_generator_keeps_its_promises(&lib, &name);
+        return;
+    }
     // A probe has no reference of its type: checked through the first technique whose output
     // its check turns into stored values by this probe.
     let name = match through_a_technique(&lib, &name) {
@@ -237,6 +244,34 @@ fn the_component_mr_check_one_names() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
+}
+
+/// What a generator no reference checks promises, for [`the_component_mr_check_one_names`]:
+/// each stored output runs natively and gives the same three frames when made again (the same
+/// seed: its knobs at their defaults), and on every GPU API its code offers what it gives
+/// natively ([`stored_differing`]). An output of open functions is skipped, saying so.
+fn a_generator_keeps_its_promises(lib: &Library, name: &str) {
+    let c = lib.component(name).expect("a component");
+    for o in c.outputs.iter() {
+        if o.stored.is_none() {
+            println!("{name}.{}: no stored values: skipped (read only through its readers' checks)", o.name);
+            continue;
+        }
+        let frames = || stored_frames(lib, name, o.name, None).expect("natively");
+        let (first, again) = (frames(), frames());
+        let alike = first.iter().zip(&again).all(|((x, _), (y, _))| x == y);
+        assert!(alike, "{name}.{}: made again with the same knobs, it gives otherwise", o.name);
+        println!("{name}.{}: runs natively; three frames alike when made again", o.name);
+    }
+    let on_both: Vec<_> = stored_on_both(lib).into_iter().filter(|(g, ..)| *g == name).collect();
+    if on_both.is_empty() {
+        println!("{name}: no stored output with code natively and on the GPU: that comparison skipped");
+    }
+    for (_, port, apis) in &on_both {
+        println!("{name}.{port}: compared natively and in {}", apis.join(", "));
+    }
+    let differing = stored_differing(lib, on_both);
+    assert!(differing.is_empty(), "{differing:#?}");
 }
 
 /// Where `name` is a probe: the library's first technique with an output its check probes by
@@ -448,6 +483,21 @@ fn references_match_themselves() {
 /// One frame of an output: its words and their stored form.
 type Shown = (Vec<u32>, mr_core::Stored);
 
+/// The lines feeding each input of node `id` (component `c`) but `but` from the first generator
+/// of the library giving its type, node `i{K}` for input K.
+fn fed(lib: &Library, id: &str, c: &Component, but: Option<usize>) -> String {
+    let mut text = String::new();
+    for (i, input) in c.inputs.iter().enumerate().filter(|&(i, _)| Some(i) != but) {
+        let (from, port) = mr_core::meta::meanings(lib)
+            .into_iter()
+            .filter(|(_, _, m)| *m == Some(Meaning::Generator))
+            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.ty == input.ty).map(|o| (n, o.name)))
+            .unwrap_or_else(|| panic!("no generator gives input `{}` of `{id}`", input.name));
+        text += &format!("node i{i} = {from}\nedge i{i}.{port} -> {id}.{}\n", input.name);
+    }
+    text
+}
+
 /// Three frames of the output of `probe` on `kernel`, its input `at` fed by output `port` of
 /// `generator` (read by nothing else), its other inputs by generators too; `None` where the
 /// kernel cannot be opened.
@@ -462,14 +512,7 @@ fn probed(
         "kernel k = {kernel}\nnode g = {generator}\nnode p = {name} in k\nedge g.{port} -> p.{}\n",
         probe.inputs[at].name
     );
-    for (i, input) in probe.inputs.iter().enumerate().filter(|&(i, _)| i != at) {
-        let (from, port) = mr_core::meta::meanings(lib)
-            .into_iter()
-            .filter(|(_, _, m)| *m == Some(Meaning::Generator))
-            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.ty == input.ty).map(|o| (n, o.name)))
-            .expect("a generator of the probe's other inputs");
-        text += &format!("node i{i} = {from}\nedge i{i}.{port} -> p.{}\n", input.name);
-    }
+    text += &fed(lib, "p", probe, Some(at));
     text += &format!("output out = p.{}\n", probe.outputs[0].name);
     let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), lib) {
         Ok(p) => p,
@@ -546,11 +589,12 @@ fn stored_on_both(lib: &Library) -> Vec<(&'static str, &'static str, Vec<&'stati
 }
 
 /// Three frames of `generator`'s output `port`, natively (`api` none) or on the `gpu` device
-/// in `api`; `None` where that cannot be opened.
+/// in `api`, its inputs [`fed`]; `None` where that cannot be opened.
 fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) -> Option<Vec<Shown>> {
+    let fed = fed(lib, "g", &lib.component(generator).expect("a component"), None);
     let text = match api {
-        None => format!("node g = {generator}\noutput out = g.{port}\n"),
-        Some(api) => format!("kernel k = gpu\nnode g = {generator} in k api {api}\noutput out = g.{port}\n"),
+        None => format!("node g = {generator}\n{fed}output out = g.{port}\n"),
+        Some(api) => format!("kernel k = gpu\nnode g = {generator} in k api {api}\n{fed}output out = g.{port}\n"),
     };
     let mut p = match mr_core::Program::compile(&Graph::parse(&text).unwrap(), lib) {
         Ok(p) => p,
@@ -561,11 +605,12 @@ fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) 
     Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
-/// Where each of [`stored_on_both`]'s outputs differs on a GPU API from natively, frame by
-/// frame, in its type's measure (skipped, saying so, where the GPU cannot be opened).
-fn stored_differing(lib: &Library) -> Vec<String> {
+/// Where each of `on_both` (as [`stored_on_both`] gives them) differs on a GPU API from
+/// natively, frame by frame, in its type's measure (skipped, saying so, where the GPU cannot
+/// be opened).
+fn stored_differing(lib: &Library, on_both: Vec<(&'static str, &'static str, Vec<&'static str>)>) -> Vec<String> {
     let mut out = vec![];
-    for (generator, port, apis) in stored_on_both(lib) {
+    for (generator, port, apis) in on_both {
         let native = stored_frames(lib, generator, port, None).expect("natively");
         for api in apis {
             let Some(gpu) = stored_frames(lib, generator, port, Some(api)) else {
@@ -590,7 +635,7 @@ fn stored_differing(lib: &Library) -> Vec<String> {
 fn a_generators_stored_output_is_the_same_on_the_gpu() {
     let lib = mr_parts::library();
     println!("stored generator outputs with code natively and on the GPU: {:?}", stored_on_both(&lib));
-    let differing = stored_differing(&lib);
+    let differing = stored_differing(&lib, stored_on_both(&lib));
     assert!(differing.is_empty(), "{differing:#?}");
 }
 
@@ -623,7 +668,7 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
         eprintln!("SKIPPED: the GPU cannot be opened");
         return;
     }
-    let differing = stored_differing(&planted);
+    let differing = stored_differing(&planted, stored_on_both(&planted));
     println!("{differing:#?}");
     assert!(differing.iter().any(|d| d.starts_with(&format!("{name}."))), "{name} planted otherwise on the GPU was not found");
 }
