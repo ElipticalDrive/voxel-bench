@@ -24,21 +24,25 @@ fn pixel(c: &Rgb, w2: f32) -> Rgb {
     [r * s, g * s, b * s]
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    field::mean::exact_wgsl!(),
+    field::divide::divide_wgsl!(),
+    "
 fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let w = f32($knob.white);
     let w2 = w * w;
     let r = max(c.x, 0.0);
     let g = max(c.y, 0.0);
     let b = max(c.z, 0.0);
-    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let l = $self.exact_sum2($self.exact_sum2(0.2126 * r, 0.7152 * g), 0.0722 * b);
     if (l <= 0.0) {
         return Rgb(0.0, 0.0, 0.0);
     }
-    let s = l * (1.0 + l / w2) / (1.0 + l) / l;
+    let s = $self.divide($self.divide(l * (1.0 + $self.divide(l, w2)), 1.0 + l), l);
     return Rgb(r * s, g * s, b * s);
 }
-";
+"
+);
 
 pub struct Node {
     /// The knob `white`, squared.
