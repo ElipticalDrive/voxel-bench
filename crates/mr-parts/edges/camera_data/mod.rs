@@ -18,6 +18,7 @@ pub const FRAME: &str = "frame";
 const PARTS: &[TypePart] = &[TypePart {
     name: FRAME,
     doc: "which frame this one is, counted from the first (1); 0 where no number was set",
+    needs: &[],
 }];
 
 /// What a camera data edge carries.

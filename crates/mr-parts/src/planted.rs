@@ -938,7 +938,7 @@ pub mod glint {
     pub struct Shine;
 
     impl ElementPart for Shine {
-        const PART: TypePart = TypePart { name: "shine", doc: "planted" };
+        const PART: TypePart = TypePart { name: "shine", doc: "planted", needs: &[] };
         type Value = u32;
         const NONE: u32 = 0;
     }
@@ -947,7 +947,7 @@ pub mod glint {
     pub struct Gleam;
 
     impl ElementPart for Gleam {
-        const PART: TypePart = TypePart { name: "gleam", doc: "planted" };
+        const PART: TypePart = TypePart { name: "gleam", doc: "planted", needs: &[] };
         type Value = u32;
         const NONE: u32 = 0;
     }

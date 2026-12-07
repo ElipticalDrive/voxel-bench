@@ -336,7 +336,7 @@ mod tests {
     struct B;
 
     impl ElementPart for A {
-        const PART: TypePart = TypePart { name: "a", doc: "" };
+        const PART: TypePart = TypePart { name: "a", doc: "", needs: &[] };
         type Value = u32;
         const NONE: u32 = 0;
         const FIELDS: &'static [(&'static str, Number)] = &[("a", Number::U32)];
@@ -349,7 +349,7 @@ mod tests {
     }
 
     impl ElementPart for B {
-        const PART: TypePart = TypePart { name: "b", doc: "" };
+        const PART: TypePart = TypePart { name: "b", doc: "", needs: &[] };
         type Value = [f32; 2];
         const NONE: [f32; 2] = [0.0; 2];
         const FIELDS: &'static [(&'static str, Number)] = &[("bx", Number::F32), ("by", Number::F32)];

@@ -10,6 +10,9 @@ pub struct TypePart {
     pub name: &'static str,
     /// What the part is and what it costs a provider to give.
     pub doc: &'static str,
+    /// The parts of the same value it is computed from, by name: asking it asks them too, on
+    /// every edge that holds it ([`Parts::closed`]).
+    pub needs: &'static [&'static str],
 }
 
 /// The parts a type states its providers give on demand, and the type holding each set of
@@ -45,6 +48,17 @@ impl Parts {
     /// The bits of the parts named in `names` (other names ignored).
     pub fn bits<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> u32 {
         names.into_iter().filter_map(|n| self.parts.iter().position(|p| p.name == n)).fold(0, |m, k| m | 1 << k)
+    }
+    /// `bits` with the bits of the parts each part set needs ([`TypePart::needs`]), and those
+    /// they need, to the end: what asking the parts of `bits` asks.
+    pub fn closed(&self, mut bits: u32) -> u32 {
+        loop {
+            let needed = self.names(bits).into_iter().filter_map(|n| self.parts.iter().find(|p| p.name == n)).fold(bits, |m, p| m | self.bits(p.needs.iter().copied()));
+            if needed == bits {
+                return bits;
+            }
+            bits = needed;
+        }
     }
     /// The names of the parts whose bits are set in `held`.
     pub fn names(&self, held: u32) -> Vec<&'static str> {

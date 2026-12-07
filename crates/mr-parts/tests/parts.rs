@@ -117,8 +117,8 @@ fn grid<E: Elem>(types: &'static OnceLock<[ApiType; 1]>, wgsl: &'static str, dec
         .code(apis().0, scalar)
 }
 
-const ONE_PARTS: &[TypePart] = &[TypePart { name: "twice", doc: "2 v + 1, counted" }];
-const TWO_PARTS: &[TypePart] = &[TypePart { name: "a", doc: "3 v, counted" }, TypePart { name: "b", doc: "v + 100, counted" }];
+const ONE_PARTS: &[TypePart] = &[TypePart { name: "twice", doc: "2 v + 1, counted", needs: &[] }];
+const TWO_PARTS: &[TypePart] = &[TypePart { name: "a", doc: "3 v, counted", needs: &[] }, TypePart { name: "b", doc: "v + 100, counted", needs: &[] }];
 
 const ONE0: &str = "struct One0 { v: u32 }";
 const ONE1: &str = "struct One1 { v: u32, twice: u32 }";

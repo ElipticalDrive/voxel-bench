@@ -37,7 +37,7 @@ pub const TEXTURES: Feature = Feature {
 pub struct Textured;
 
 impl ElementPart for Textured {
-    const PART: TypePart = TypePart { name: TEXTURES.name, doc: TEXTURES.doc };
+    const PART: TypePart = TypePart { name: TEXTURES.name, doc: TEXTURES.doc, needs: &[] };
     type Value = ();
     const NONE: () = ();
 }

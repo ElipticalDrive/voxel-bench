@@ -24,7 +24,7 @@ pub static MARKS: AtomicU64 = AtomicU64::new(0);
 pub struct Mark;
 
 impl ElementPart for Mark {
-    const PART: TypePart = TypePart { name: MARK, doc: "a word planted by the tests" };
+    const PART: TypePart = TypePart { name: MARK, doc: "a word planted by the tests", needs: &[] };
     type Value = u32;
     const NONE: u32 = 0;
     const FIELDS: &'static [(&'static str, Number)] = &[(MARK, Number::U32)];

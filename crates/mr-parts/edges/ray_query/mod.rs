@@ -48,6 +48,7 @@ impl ElementPart for Orientation {
     const PART: TypePart = TypePart {
         name: ORIENTATION,
         doc: "the outward unit normal of the surface where the ray met it, on the side the ray came from (a voxel's face axis, a triangle's plane); all zero where the ray starts inside a cell",
+        needs: &[],
     };
     type Value = [f32; 3];
     const NONE: [f32; 3] = [0.0; 3];
@@ -76,6 +77,7 @@ impl ElementPart for Place {
     const PART: TypePart = TypePart {
         name: PLACE,
         doc: "where on the face of its cell the ray met it, u across and v down the side as seen from outside, each 0 to 1 (by the orientation; none: as facing up)",
+        needs: &[ORIENTATION],
     };
     type Value = [f32; 2];
     const NONE: [f32; 2] = [0.0; 2];
@@ -104,6 +106,7 @@ impl ElementPart for Direction {
     const PART: TypePart = TypePart {
         name: DIRECTION,
         doc: "the direction of the ray the hit was met along, as cast (t counts in its length); all zero on a miss",
+        needs: &[],
     };
     type Value = [f32; 3];
     const NONE: [f32; 3] = [0.0; 3];

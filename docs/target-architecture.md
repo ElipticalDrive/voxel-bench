@@ -307,6 +307,9 @@ needed so far.
   - A port read with a part by one reader and without it by another gives one value, with
     the part; the reader that does not read it ignores it. Nothing is computed twice and
     no node is made twice for it (proposal accepted by the owner, 2026-12-01).
+  - A part may name the parts of the same value it is computed from (a hit's place on the
+    face, from its orientation); asking it asks them too, on every edge that holds it, so
+    whoever asks it gets a right one (accepted by the owner, 2026-12-07).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 

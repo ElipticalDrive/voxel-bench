@@ -6,7 +6,8 @@
 //! ([`Port::carries`]: its own type, or another stating parts of the same names, as a field of
 //! hits carries the query it asks) passes the demand on it to that input, part by name, but for
 //! the parts it gives itself; a graph output or an observed edge asks every part of what it
-//! shows. An output gives the parts it states it gives ([`Port::gives`](field@Port::gives))
+//! shows. A part asked asks the parts of the same value it needs ([`crate::TypePart::needs`]),
+//! on every edge that holds it. An output gives the parts it states it gives ([`Port::gives`](field@Port::gives))
 //! and those it carries: a part held and not given is its
 //! type's value of none, and a reader reading it (itself or through carrying nodes) bound to an
 //! output not giving it is refused. An input node gives on demand as any component: its
@@ -80,6 +81,11 @@ pub fn names(port: &Port, bits: u32) -> Vec<&'static str> {
     port.parts.as_ref().map_or(vec![], |p| p.names(bits))
 }
 
+/// `bits` of `port`'s parts with the parts they need ([`crate::Parts::closed`]).
+fn closed(port: &Port, bits: u32) -> u32 {
+    port.parts.as_ref().map_or(bits, |p| p.closed(bits))
+}
+
 /// The bits `bits` of `from`'s parts as those of `to`'s of the same names.
 fn by_name(from: &Port, to: &Port, bits: u32) -> u32 {
     match (&from.parts, &to.parts) {
@@ -130,7 +136,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         for (i, p) in inputs.iter().enumerate() {
             let Some(parts) = &p.parts else { continue };
             let on = p.reads.iter().filter(|(_, f)| f.is_none_or(|f| !without.contains(&f.name))).map(|(part, _)| *part);
-            reads.insert((n, i), parts.bits(on));
+            reads.insert((n, i), parts.closed(parts.bits(on)));
         }
     }
     let mut asked_in = reads.clone();
@@ -141,7 +147,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             let port = out_port(o);
             let some = graph.asked.iter().find(|(n, _)| n == name);
             let bits = some.map(|(_, parts)| port.parts.as_ref().map_or(0, |p| p.bits(parts.iter().map(String::as_str))));
-            *asked_out.entry(o).or_default() |= bits.unwrap_or_else(|| all(port));
+            *asked_out.entry(o).or_default() |= closed(port, bits.unwrap_or_else(|| all(port)));
         }
     }
     for e in graph.edges.iter().filter(|e| e.observe.is_some()) {
@@ -190,6 +196,13 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         }
         for &(o, i) in &edges {
             *asked_out.entry(o).or_default() |= bound[&i];
+        }
+        // A part asked asks the parts it needs, on every edge.
+        for m in [&mut asked_in, &mut need_in] {
+            m.iter_mut().for_each(|(&k, b)| *b = closed(in_port(k), *b));
+        }
+        for m in [&mut asked_out, &mut need_out] {
+            m.iter_mut().for_each(|(&k, b)| *b = closed(out_port(k), *b));
         }
         if (asked_in.clone(), asked_out.clone(), need_in.clone(), need_out.clone()) == before {
             break;

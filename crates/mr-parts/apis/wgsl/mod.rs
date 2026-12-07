@@ -1172,7 +1172,7 @@ mod tests {
         let none = mr_core::Stored::new(f.len(), |_| vec![], |_, _| Box::new(()));
         let stored = mr_core::Stored { fields: f, ..none };
         let (a, b) = ("two words", "one word");
-        let parts = [mr_core::TypePart { name: "a", doc: a }, mr_core::TypePart { name: "b", doc: b }];
+        let parts = [mr_core::TypePart { name: "a", doc: a, needs: &[] }, mr_core::TypePart { name: "b", doc: b, needs: &[] }];
         static PARTS: OnceLock<[mr_core::TypePart; 2]> = OnceLock::new();
         let parts = mr_core::Parts { parts: PARTS.get_or_init(|| parts), variant: mr_core::variant(variant) };
         Port::of::<()>("x").stored(stored).parts(parts)

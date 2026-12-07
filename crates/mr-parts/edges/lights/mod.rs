@@ -21,7 +21,7 @@ pub const LIGHTING: Feature = Feature {
 pub struct Lit;
 
 impl ElementPart for Lit {
-    const PART: TypePart = TypePart { name: LIGHTING.name, doc: LIGHTING.doc };
+    const PART: TypePart = TypePart { name: LIGHTING.name, doc: LIGHTING.doc, needs: &[] };
     type Value = Lights;
     const NONE: Lights = Lights { sky: [0.0; 3], sides: [0.0; 6] };
 }
