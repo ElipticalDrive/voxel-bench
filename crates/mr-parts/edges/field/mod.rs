@@ -8,6 +8,7 @@ pub mod history;
 pub mod map;
 pub mod matrix;
 pub mod occlusion;
+pub mod radial;
 pub use crate::mean;
 pub mod window;
 
