@@ -116,6 +116,14 @@ pub fn luma(c: crate::image::Rgb) -> f32 {
     LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2]
 }
 
+/// Whether colours `a` and `b` of neighbouring pixels lie across an edge: their lumas
+/// ([`luma`], in f32) differ by more than `threshold` (morphological antialiasing and its
+/// reference: the same f32 values, so they agree on every edge). Symmetric in `a` and `b`.
+#[inline]
+pub fn across(a: crate::image::Rgb, b: crate::image::Rgb, threshold: f32) -> bool {
+    (luma(a) - luma(b)).abs() > threshold
+}
+
 /// The WGSL of [`luma`] at a pixel of a colour field read at any index, its input port named
 /// `$port`: `fn $self.luma(px, dx, dy, screen) -> f32`, the luma of `$self.at` (with
 /// [`clamped_wgsl!`]).
