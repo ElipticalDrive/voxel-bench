@@ -5,19 +5,14 @@
 //! box `mu +- gamma sigma` is clipped along the line towards `mu` (not per channel, which keeps
 //! its hue): `v = last - mu`, `k` the largest of `|v| / (gamma sigma)` over the channels
 //! ([`crate::FAR`] where sigma is 0 and v not), and `h = mu + v / k` where `k > 1`, else `h = last`.
-//! Then each channel goes to `h + w (c - h)` in f32 as the plain blend. Lossy by design: equal
-//! to the reference's plain blend where the history lies inside the box. Reads the colours at
+//! Then each channel goes to `h + w (c - h)`, rounded once ([`crate::blend::blend`]). Lossy by
+//! design: equal to the reference's blend where the history lies inside the box. Reads the colours at
 //! any index (`Access::AtAny`).
 
+use crate::blend::blend;
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
-
-/// One channel `c` blended with the (clipped) history `h` by the new frame's share `w`.
-#[inline]
-fn channel(c: f32, h: f32, w: f32) -> f32 {
-    h + w * (c - h)
-}
 
 /// The history `last` clipped into the box `mu +- gamma sigma` of the 9 colours, towards `mu`.
 #[inline]
@@ -50,10 +45,12 @@ fn clipped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32, ga
     let sigma = [0, 1, 2].map(|k| (sq[k] / 9.0 - mean[k] * mean[k]).max(0.0).sqrt());
     let h = clip(mean, sigma, last, gamma);
     let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
-    [0, 1, 2].map(|k| channel(own[k], h[k], w))
+    [0, 1, 2].map(|k| blend(own[k], h[k], w))
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    crate::blend::blend_wgsl!(),
+    "
 fn $self.colour_at(x: u32, y: u32, screen: vec2<u32>) -> vec3<f32> {
     let i = y * screen.x + x;
     if i >= $count.colour { return vec3<f32>(0.0); }
@@ -90,9 +87,10 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     var h = l;
     if k > 1.0 { h = mean + v / k; }
     let own = $self.colour_at(px.x, px.y, screen);
-    return Rgb(h.x + w * (own.x - h.x), h.y + w * (own.y - h.y), h.z + w * (own.z - h.z));
+    return Rgb($self.blend(own.x, h.x, w), $self.blend(own.y, h.y, w), $self.blend(own.z, h.z, w));
 }
-";
+"
+);
 
 pub struct Node {
     /// The knob `weight`.
@@ -141,23 +139,19 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::clipped;
+    use crate::blend::blend;
     use crate::same_bits::{Made, same_bits};
 
-    /// The pattern's blend: one difference, one product, one sum of f32.
-    fn plain(c: f32, l: f32, w: f32) -> f32 {
-        l + w * (c - l)
-    }
-
-    /// Where `last` is the mean of the 3x3 colours, the box changes nothing: the plain blend.
+    /// Where `last` is the mean of the 3x3 colours, the box changes nothing: the shared exact blend.
     #[test]
-    fn inside_the_box_is_the_plain_blend() {
+    fn inside_the_box_is_the_blend() {
         let make = |m: &mut Made, _: usize| {
             let cs: Vec<[f32; 3]> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).collect();
             let mean = [0, 1, 2].map(|k| cs.iter().map(|c| c[k]).sum::<f32>() / 9.0);
             (cs, mean, [0.25_f32, 0.1, 1.0, 0.0][m.below(4) as usize])
         };
         let ours = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| clipped(cs, [1, 1], [3, 3], last, *w, 1.0).map(f32::to_bits);
-        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| plain(cs[4][k], last[k], *w).to_bits());
+        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
         same_bits(3000, 7, make, ours, reference);
     }
 

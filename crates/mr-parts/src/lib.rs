@@ -133,6 +133,7 @@ pub(crate) mod featured;
 pub mod flown;
 pub mod image;
 pub mod indirect;
+pub mod blend;
 pub mod paced;
 pub mod pipeline;
 pub mod probe;
