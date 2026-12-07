@@ -341,7 +341,9 @@ impl Editor {
         }
         let tiled = |name: &str| self.view.narrowed.as_ref().is_none_or(|n| n.iter().any(|t| t.0 == open.id && t.1 == name));
         let viewed = |name: &&String| open.around.goes(name) == Sink::Window && tiled(name);
-        let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).filter(viewed).cloned().collect();
+        // An observed edge is given under the names its program says, beside the graph's outputs.
+        let observed = open.session.observed().iter().map(|o| &o.0);
+        let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).chain(observed).filter(viewed).cloned().collect();
         names.extend(self.view.to_save.iter().filter(|s| s.0 == open.id).map(|s| s.1.clone()));
         Some(names)
     }
