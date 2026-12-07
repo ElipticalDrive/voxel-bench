@@ -4,6 +4,8 @@
 //! the sky colour itself: every lit miss below the top differs (none with `fall` 0). Without
 //! lighting: the material's colour as it is, black on a miss (the lights neither bound nor
 //! read), as the reference.
+//! With the feature `textures` (pictures fed on the port `pictures`): the surface's colour is
+//! the texel at the place on the side hit where its material has a picture there.
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -11,8 +13,8 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, Lights},
-    materials,
-    ray_query::{self, Hit, Orientation, Set},
+    materials::{self, pictures::{self, Pictures, Textured}},
+    ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
 use crate::image::Rgb;
@@ -27,17 +29,20 @@ fn gradient(fall: f32, y: u32, rows: u32) -> f32 {
 /// a miss and the colour times the light on the face's side; unlit, black and the colour as it
 /// is.
 #[inline]
-fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F) -> Rgb {
+fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Pictures>) -> Rgb {
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
         let g = gradient(fall, px[1], screen[1]);
         return lit.map_or([0.0; 3], |l| l.sky.map(|c| c * g));
     }
-    lights::lit::face(materials::colour(list, h.material), || h.part::<Orientation>(), f.get::<lights::Lit>())
+    let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
+    lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>())
 }
 
 /// The same per pixel, in WGSL.
-const WGSL: &str = "
+const WGSL: &str = concat!("
+$with textures
+", pictures::texel_wgsl!(), "$end
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 $with lighting
     let l = $any.lights(0u);
@@ -51,6 +56,16 @@ $end
     let count = $count.materials;
     if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
     let m = $any.materials(min(h.material - 1u, count - 1u));
+$with textures
+    let n = vec3<f32>(h.nx, h.ny, h.nz);
+    let s = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
+$with lighting
+    let light = lights_side(l, n);
+    return Rgb(s.x * light, s.y * light, s.z * light);
+$else
+    return Rgb(s.x, s.y, s.z);
+$end
+$else
 $with lighting
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let light = lights_side(l, n);
@@ -58,8 +73,9 @@ $with lighting
 $else
     return Rgb(m.r, m.g, m.b);
 $end
+$end
 }
-";
+");
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then `fall`.
 pub struct Node<F>(u32, f32, PhantomData<F>);
@@ -67,11 +83,14 @@ pub struct Node<F>(u32, f32, PhantomData<F>);
 /// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
 /// features `F` (given last).
 #[inline]
-pub fn colour<O: Set, F: Set>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F) -> Rgb {
-    shade(node.1, px, extent, h, list, &f)
+#[allow(clippy::too_many_arguments)]
+pub fn colour<O: Set, F: Set>(
+    node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
+) -> Rgb {
+    shade(node.1, px, extent, h, list, &f, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: lights::Lit => l: &Lights]);
+    -> Rgb; [lighting: lights::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
 
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -85,11 +104,12 @@ impl<F: Set> ray_query::Holding for Node<F> {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
         let f = F::NONE.with::<lights::Lit>(|| *io.input::<Lights>(3));
+        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
         let (extent, rows, fall) = (io.extent, io.rows, self.1);
         let row = hits.rows(extent[0], rows);
         let w = extent[0] as usize;
         let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * w + px[0] as usize];
-        let out = Field::from_fn(extent, rows, |px| shade(fall, px, extent, at(px), list, &f));
+        let out = Field::from_fn(extent, rows, |px| shade(fall, px, extent, at(px), list, &f, pics));
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
@@ -107,10 +127,14 @@ impl PickParts for Make {
 pub fn component() -> Component {
     Component {
         inputs: vec![
-            field::parted::<ray_query::Hits>("hits").reads_with(ray_query::ORIENTATION, lights::LIGHTING),
+            field::parted::<ray_query::Hits>("hits")
+                .reads_with(ray_query::ORIENTATION, lights::LIGHTING)
+                .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
+                .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
             materials::port("materials"),
             lights::lit::port("lights").only_with(lights::LIGHTING),
+            pictures::port("pictures"),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
@@ -124,6 +148,7 @@ pub fn component() -> Component {
                 Read::Input { input: 0, how: Access::AtOwn },
                 Read::Input { input: 2, how: Access::AtAny },
                 Read::Input { input: 3, how: Access::AtAny },
+                Read::Input { input: 4, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
@@ -132,7 +157,7 @@ pub fn component() -> Component {
         }],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting])),
+            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),
         ],
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
@@ -170,7 +195,7 @@ mod tests {
                 n = [0, 1, 2].map(|_| (next() % 5) as f32 - 2.0);
             }
             let h = Hit::<Full>::new(1.0, [0; 3], material).orientation(|| n);
-            let got = shade(0.5, px, screen, &h, &list, &f);
+            let got = shade(0.5, px, screen, &h, &list, &f, None);
             let want = if material == 0 {
                 let g = 1.0 - 0.5 * ((px[1] as f32 + 0.5) / 9.0);
                 lights.sky.map(|c| c * g)
@@ -179,7 +204,7 @@ mod tests {
             };
             assert_eq!(got, want, "{px:?} {material} {n:?}");
             if material == 0 {
-                assert_eq!(shade(0.0, px, screen, &h, &list, &f), lights.sky);
+                assert_eq!(shade(0.0, px, screen, &h, &list, &f, None), lights.sky);
             }
         }
     }

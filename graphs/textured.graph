@@ -1,0 +1,25 @@
+# The spine with textures: a picture on the sides of blocks' materials, the texel at the place
+# hit in place of the flat colour (pictures fed by the world of textured blocks). The reference
+# renderer reads no pictures: beside it this graph is said unchecked.
+input view : View w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : Arc<Vec<Change>>
+node store = dense_grid
+node walk = dda
+node prim = primary
+node shade = face_shade
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+input colours : Arc<Vec<Material>>
+input lighting : Lights
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge view -> prim.view
+edge view -> shade.view
+input pictures : Arc<Pictures>
+edge pictures -> shade.pictures
+output image = shade.colour
