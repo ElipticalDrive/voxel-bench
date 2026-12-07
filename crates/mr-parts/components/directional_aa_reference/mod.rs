@@ -1,8 +1,10 @@
 //! The reference of directionally localised antialiasing on one finished image, its lumas
 //! (0.299 r + 0.587 g + 0.114 b) worked in f64 over each pixel's 3 x 3 window
 //! ([`field::window::square`]: a pixel beyond the frame's edge the edge's own, one past the
-//! colours' end black). The second differences of the lumas along the row (west - 2 centre +
-//! east) and along the column (north - 2 centre + south), in size: where the column's exceeds
+//! colours' end black). The second differences of the lumas along the row ((west + east) - 2
+//! centre) and along the column ((north + south) - 2 centre), in size, in this order (in another
+//! order f64 can turn a tie of the two that f32 keeps, as where a pixel's row and column hold
+//! the same lumas in another arrangement): where the column's exceeds
 //! `threshold` and is at least the row's, the pixel's row is its edge; where the row's exceeds
 //! it and the column's, its column; else the pixel stays. Along the edge the window of reach r
 //! (the knob's whole part held to 1 ..= 4) gives the 2 r + 1 pixels centred on it, their mean
@@ -38,8 +40,8 @@ impl Node {
             0.299 * r + 0.587 * g + 0.114 * b
         };
         let l: Vec<f64> = field::window::square(colours, size, x, y, 1).iter().map(luma).collect();
-        let along_row = (l[3] - 2.0 * l[4] + l[5]).abs();
-        let along_column = (l[1] - 2.0 * l[4] + l[7]).abs();
+        let along_row = (l[3] + l[5] - 2.0 * l[4]).abs();
+        let along_column = (l[1] + l[7] - 2.0 * l[4]).abs();
         let (r, n) = (self.reach as usize, 2 * self.reach as usize + 1);
         let window = field::window::square(colours, size, x, y, self.reach);
         let c = window[r * n + r];
