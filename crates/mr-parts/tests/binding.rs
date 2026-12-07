@@ -81,7 +81,8 @@ fn adding_parts_touches_only_their_files() {
             _ => format!("Component {name}"),
         };
         assert!(
-            listed.lines().any(|l| l == line),
+            // A component's line goes on with its metadata.
+            listed.lines().any(|l| l == line || l.strip_prefix(&line).is_some_and(|rest| rest.starts_with(' '))),
             "`{line}` not listed:\n{listed}"
         );
     }
