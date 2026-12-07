@@ -8,7 +8,7 @@ use mr_core::{Graph, Need, graph::End};
 
 use crate::{
     boundary::{self, Line},
-    doc::{EdgeId, Item, OUTCOME, Timing, fusion_word},
+    doc::{EdgeId, Item, OUTCOME, OUTCOME_SAID, Timing, fusion_word},
     editor::{Editor, Open},
     ui::{
         GREEN, ORANGE, RED,
@@ -134,9 +134,6 @@ pub struct Mark {
     pub look: Look,
 }
 
-/// The meaning of a mark nobody has stated yet.
-pub const NOT_STATED: &str = "meaning not stated";
-
 /// How the mark `key` is drawn.
 pub fn look(key: Key) -> Look {
     MARKS[key as usize].look
@@ -165,7 +162,7 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Needed, mark: "a red hollow ring on an input port", means: "it needs a connection and has none", sample: Sample::Ring, look: RING },
     Mark { key: Key::Optional, mark: "a grey hollow ring", means: "it may go without one", sample: Sample::Ring, look: Look { line: Color32::from_gray(130), words: DIM, ..RING } },
     Mark { key: Key::OneOf, mark: "an orange hollow ring", means: "one of its group (`one_of`) is needed, none bound", sample: Sample::Ring, look: Look { line: ORANGE, words: ORANGE, ..RING } },
-    Mark { key: Key::Undeclared, mark: "a red hollow ring on a port its component does not declare", means: NOT_STATED, sample: Sample::Ring, look: RING },
+    Mark { key: Key::Undeclared, mark: "a red hollow ring on a port its component does not declare", means: "a wire names a port its component has not: its type and its need are not known from the component", sample: Sample::Ring, look: RING },
     Mark { key: Key::NodeWrong, mark: concat!("a red outline, `", glyph!(warning), "`, red text under the header"), means: "a reason names the node (its whole text), or the library refuses its component's description (why)", sample: Sample::NodeWrong, look: Look { line: RED, width: 2.0, words: RED, fill: Color32::from_gray(36), ..Look::NONE } },
     Mark { key: Key::Failed, mark: "`failed at NODE: REASON` in white", means: "the running program failed in the node", sample: Sample::Failed, look: Look { words: WHITE, ..Look::NONE } },
     Mark { key: Key::KnobDefault, mark: "a dim knob", means: "it is at its default", sample: Sample::Knob, look: Look { words: DIM, ..Look::NONE } },
@@ -176,13 +173,13 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Async, mark: "a dotted wire", means: said(format!("`{}`", Timing::Async.word())), sample: Sample::Wire(Timing::Async), look: WIRE },
     Mark { key: Key::Wrong, mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong, look: Look { line: RED, words: RED, ..WIRE } },
     Mark { key: Key::Selected, mark: "a thick white-haloed wire", means: "selected", sample: Sample::Selected, look: Look { line: WHITE, width: 3.0, ..Look::NONE } },
-    Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: "how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way)", sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
+    Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: said(format!("how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way). {}", OUTCOME.all().map(|w| format!("`{w}`: {}.", OUTCOME_SAID.of(w).unwrap_or_default())).join(" "))), sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
     Mark { key: Key::Fusion, mark: said(format!("`{}`, `{}`", fusion_word(true), fusion_word(false))), means: "the user's own fusion mark", sample: Sample::Badge(said(format!("{} · {}", fusion_word(true), fusion_word(false)))), look: BADGE },
     Mark { key: Key::Gates, mark: concat!("`", glyph!(gates), " N`"), means: "N gates on the edge", sample: Sample::Badge(concat!(glyph!(gates), " 2")), look: BADGE },
     Mark { key: Key::Observed, mark: concat!("`", glyph!(observed), " NAME`"), means: "the edge is observed under NAME", sample: Sample::Badge(concat!(glyph!(observed), " NAME")), look: BADGE },
-    Mark { key: Key::Target, mark: "a white ring around an input port while a wire is dragged", means: NOT_STATED, sample: Sample::Target, look: Look { line: WHITE, width: 1.8, ..Look::NONE } },
-    Mark { key: Key::Arrow, mark: "an arrowhead at a wire's end", means: NOT_STATED, sample: Sample::Arrow, look: Look::NONE },
-    Mark { key: Key::Fold, mark: concat!("`", glyph!(open), "`/`", glyph!(closed), "` and a line over a node's knobs"), means: NOT_STATED, sample: Sample::Fold, look: Look { line: Color32::from_gray(58), width: 1.0, words: DIM, ..Look::NONE } },
+    Mark { key: Key::Target, mark: "a white ring around a port while a wire is dragged", means: "the dragged wire fits that port: letting go on it binds it there", sample: Sample::Target, look: Look { line: WHITE, width: 1.8, ..Look::NONE } },
+    Mark { key: Key::Arrow, mark: "an arrowhead at a wire's end", means: "the direction the value flows: from the output that gives it to the input that reads it", sample: Sample::Arrow, look: Look::NONE },
+    Mark { key: Key::Fold, mark: concat!("`", glyph!(open), "`/`", glyph!(closed), "` and a line over a node's knobs"), means: said(format!("its knobs (an input or output node's rows) shown (`{}`) or folded away (`{}`) behind their count; a click shows or hides them", glyph!(open), glyph!(closed))), sample: Sample::Fold, look: Look { line: Color32::from_gray(58), width: 1.0, words: DIM, ..Look::NONE } },
     Mark { key: Key::Picked, mark: "a white outline and a soft white halo around a node", means: "selected", sample: Sample::Node, look: Look { line: WHITE, width: 2.0, ..Look::NONE } },
     Mark { key: Key::Hovered, mark: "a light grey outline around a node", means: "the pointer is over it", sample: Sample::Node, look: Look { line: Color32::from_gray(170), width: 1.0, ..Look::NONE } },
     Mark { key: Key::PortHovered, mark: "a white ring around a port's dot", means: "the pointer is over it: a wire is dragged from it", sample: Sample::Target, look: Look { line: WHITE, width: 1.5, ..Look::NONE } },
@@ -364,7 +361,14 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
             out.push(format!("It is {}.", timing(Timing::of(spec))));
             let name = e.to_string();
             if let Some(s) = open.session.status() {
-                out.extend(s.edges_of(&name).map(|how| format!("Compiled: {how}.")));
+                for how in s.edges_of(&name) {
+                    out.push(format!("Compiled: {how}."));
+                    if let Some(w) = crate::scene::outcome(&how.how)
+                        && let Some(means) = OUTCOME_SAID.of(w)
+                    {
+                        out.push(format!("  `{w}`: {means}."));
+                    }
+                }
             }
         }
         Item::Input(name) => {

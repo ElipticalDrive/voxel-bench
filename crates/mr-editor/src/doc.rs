@@ -165,6 +165,26 @@ impl Outcome {
 
 pub const OUTCOME: Outcome = Outcome { fused: "fused", stored: "stored", compiled_in: "compiled in", called: "called" };
 
+/// What each word of [`OUTCOME`] means, a sentence each, for a reader of the editor.
+pub const OUTCOME_SAID: Outcome = Outcome {
+    fused: "the reader computes the value in place, its writer's code compiled into its own; the \
+        value is still stored for any other reader, and a writer whose every read is fused \
+        is not run",
+    stored: "the writer's value is written to a buffer and the reader reads it from there; the \
+        program's reason says why it is not fused",
+    compiled_in: "the value is an open function (only called, never stored, such as one asked \
+        along a ray), and its code is compiled into its caller's, running where the caller runs",
+    called: "the value is an open function, and its caller calls it through the value while the \
+        program runs, its code not compiled into the caller's",
+};
+
+impl Outcome {
+    /// The field of `self` standing where `word` stands in [`OUTCOME`].
+    pub fn of(&self, word: &str) -> Option<&'static str> {
+        OUTCOME.all().iter().position(|w| *w == word).map(|i| self.all()[i])
+    }
+}
+
 /// Whether an edge is fused (`Some(true)`), kept apart, or as the rules decide (`None`): each with
 /// its word in a script and what it is.
 pub const FUSIONS: [(Option<bool>, &str, &str); 3] = [

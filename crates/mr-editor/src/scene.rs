@@ -207,7 +207,7 @@ pub struct Line {
 }
 
 /// How an edge came out, in a word; none where its style says it.
-fn outcome(how: &EdgeHow) -> Option<&'static str> {
+pub(crate) fn outcome(how: &EdgeHow) -> Option<&'static str> {
     match how {
         EdgeHow::Fused => Some(OUTCOME.fused),
         EdgeHow::Stored(_) => Some(OUTCOME.stored),

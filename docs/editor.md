@@ -247,7 +247,7 @@ the canvas, the legend and this document read one table of marks.
 | a red hollow ring on an input port | it needs a connection and has none |
 | a grey hollow ring | it may go without one |
 | an orange hollow ring | one of its group (`one_of`) is needed, none bound |
-| a red hollow ring on a port its component does not declare | meaning not stated |
+| a red hollow ring on a port its component does not declare | a wire names a port its component has not: its type and its need are not known from the component |
 | a red outline, `⚠`, red text under the header | a reason names the node (its whole text), or the library refuses its component's description (why) |
 | `failed at NODE: REASON` in white | the running program failed in the node |
 | a dim knob | it is at its default |
@@ -258,13 +258,13 @@ the canvas, the legend and this document read one table of marks.
 | a dotted wire | `async` |
 | a red wire with the reason beside it | a reason names the edge |
 | a thick white-haloed wire | selected |
-| `fused`, `stored`, `compiled in`, `called` | how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way) |
+| `fused`, `stored`, `compiled in`, `called` | how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way). `fused`: the reader computes the value in place, its writer's code compiled into its own; the value is still stored for any other reader, and a writer whose every read is fused is not run. `stored`: the writer's value is written to a buffer and the reader reads it from there; the program's reason says why it is not fused. `compiled in`: the value is an open function (only called, never stored, such as one asked along a ray), and its code is compiled into its caller's, running where the caller runs. `called`: the value is an open function, and its caller calls it through the value while the program runs, its code not compiled into the caller's. |
 | `fuse`, `apart` | the user's own fusion mark |
 | `⛩ N` | N gates on the edge |
 | `👁 NAME` | the edge is observed under NAME |
-| a white ring around an input port while a wire is dragged | meaning not stated |
-| an arrowhead at a wire's end | meaning not stated |
-| `⏷`/`⏵` and a line over a node's knobs | meaning not stated |
+| a white ring around a port while a wire is dragged | the dragged wire fits that port: letting go on it binds it there |
+| an arrowhead at a wire's end | the direction the value flows: from the output that gives it to the input that reads it |
+| `⏷`/`⏵` and a line over a node's knobs | its knobs (an input or output node's rows) shown (`⏷`) or folded away (`⏵`) behind their count; a click shows or hides them |
 | a white outline and a soft white halo around a node | selected |
 | a light grey outline around a node | the pointer is over it |
 | a white ring around a port's dot | the pointer is over it: a wire is dragged from it |
