@@ -72,6 +72,7 @@ pub fn declared(mut decl: Component, held: &Held) -> Component {
     for p in &mut decl.outputs {
         *p = p.holding(held.output(p.name));
     }
+    crate::members::expand(&mut decl, held);
     decl
 }
 
@@ -84,6 +85,8 @@ pub fn component(lib: &Library, graph: &Graph, spec: &NodeSpec) -> Option<Compon
 pub fn knobs(mut knobs: Knobs, decl: &Component, held: &Held) -> Knobs {
     knobs.held_in = decl.inputs.iter().enumerate().flat_map(|(i, p)| names(p, held.input(p.name)).into_iter().map(move |n| (i, n))).collect();
     knobs.held_out = decl.outputs.iter().enumerate().flat_map(|(o, p)| names(p, held.output(p.name)).into_iter().map(move |n| (o, n))).collect();
+    knobs.members_in = crate::members::indices(&decl.inputs, |p| held.input(p));
+    knobs.members_out = crate::members::indices(&decl.outputs, |p| held.output(p));
     knobs
 }
 

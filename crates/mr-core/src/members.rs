@@ -1,0 +1,174 @@
+//! Types whose parts are members ([`crate::Parts::members`]): a value of several parts, each
+//! held as a value of its own with its own stored form (its elements, its size, its fields, its
+//! measure, its words and its binding), the variant of the type holding that part alone.
+//!
+//! The parts each port holds are traced as for any type ([`crate::parts`]). Then each port of
+//! such a type stands as its members held ([`expand`]): the port stays in its place, unbound
+//! and without a stored form, and one port per member held, named `PORT.PART`, follows the
+//! declared ones; a function reading the port reads its members instead, and one writing it writes its
+//! members too (the port itself, which nothing reads, is left without a value).
+//! The graph alike ([`split`]): an edge of such a type is one edge per member its reader
+//! holds, a graph output one output per member held (`NAME.PART`), an input node one input node
+//! per member held (`NAME.PART`, of the member's type). So a node reading a part is given only
+//! that member, and a member no node reads is neither fed, stored nor bound. A node's code
+//! finds its members by [`crate::Knobs::member_in`] and [`crate::Knobs::member_out`].
+use std::collections::HashSet;
+use std::sync::Mutex;
+
+use crate::graph::{End, Graph, INPUT_PORT, InputSpec};
+use crate::parts::Held;
+use crate::{Component, Library, Need, Port, Read, Write};
+
+/// The name of the member `part` of `port`: `PORT.PART`, one string for each name.
+pub fn name(port: &str, part: &str) -> &'static str {
+    static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+    let whole = format!("{port}.{part}");
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let names = names.get_or_insert_with(HashSet::new);
+    if let Some(n) = names.get(whole.as_str()) {
+        return n;
+    }
+    let n: &'static str = Box::leak(whole.into_boxed_str());
+    names.insert(n);
+    n
+}
+
+/// The members `port` holds by `bits`, in the order of its parts: (part's index, its name).
+fn held(port: &Port, bits: u32) -> Vec<(usize, &'static str)> {
+    match &port.parts {
+        Some(p) if p.members => p.parts.iter().enumerate().filter(|(k, _)| bits >> k & 1 == 1).map(|(k, t)| (k, t.name)).collect(),
+        _ => vec![],
+    }
+}
+
+/// `decl` (its ports holding the parts `held` says) with each port of a type of members
+/// standing as its members held (see the module's doc).
+pub(crate) fn expand(decl: &mut Component, held: &Held) {
+    for i in 0..decl.inputs.len() {
+        let members = self::held(&decl.inputs[i], held.input(decl.inputs[i].name));
+        if !decl.inputs[i].has_members() {
+            continue;
+        }
+        let mut at = vec![];
+        for (k, _) in members {
+            at.push(decl.inputs.len());
+            let m = decl.inputs[i].member(k);
+            decl.inputs.push(m);
+        }
+        let p = &mut decl.inputs[i];
+        (p.need, p.stored) = (Need::Optional, None);
+        for f in &mut decl.functions {
+            let reads = std::mem::take(&mut f.reads);
+            for r in reads {
+                match r {
+                    Read::Input { input, how } if input == i => f.reads.extend(at.iter().map(|&input| Read::Input { input, how })),
+                    r => f.reads.push(r),
+                }
+            }
+        }
+    }
+    for o in 0..decl.outputs.len() {
+        let members = self::held(&decl.outputs[o], held.output(decl.outputs[o].name));
+        if !decl.outputs[o].has_members() {
+            continue;
+        }
+        let mut at = vec![];
+        for (k, _) in members {
+            at.push(decl.outputs.len());
+            let m = decl.outputs[o].member(k);
+            decl.outputs.push(m);
+        }
+        decl.outputs[o].stored = None;
+        for f in &mut decl.functions {
+            let writes = std::mem::take(&mut f.writes);
+            for w in writes {
+                match w {
+                    Write::Output { port, how } if port == o => {
+                        f.writes.push(w);
+                        f.writes.extend(at.iter().map(|&port| Write::Output { port, how }));
+                    }
+                    w => f.writes.push(w),
+                }
+            }
+        }
+    }
+}
+
+/// Per port of a type of members among `ports` (declared, or as [`expand`] left them), each
+/// member held (`held` by the port's name): the port's index, the part's name, and the index of
+/// the port its member is (none where not expanded).
+pub(crate) fn indices(ports: &[Port], held: impl Fn(&str) -> u32) -> Vec<(usize, &'static str, usize)> {
+    let mut out = vec![];
+    for (i, p) in ports.iter().enumerate() {
+        for (_, part) in self::held(p, held(p.name)) {
+            if let Some(m) = ports.iter().position(|q| q.name == name(p.name, part)) {
+                out.push((i, part, m));
+            }
+        }
+    }
+    out
+}
+
+/// `graph` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
+/// type of members standing as its members held (see the module's doc).
+pub(crate) fn split(graph: &Graph, lib: &Library) -> Graph {
+    let input_port = |node: &str| {
+        let spec = graph.inputs.iter().find(|i| i.name == node)?;
+        crate::input::stored_type(lib, &spec.ty).ok().filter(Port::has_members)
+    };
+    let port = |e: &End, out: bool| -> Option<Port> {
+        if out && e.port == INPUT_PORT && let Some(p) = input_port(&e.node) {
+            return Some(p);
+        }
+        let spec = graph.nodes.iter().find(|n| n.id == e.node)?;
+        let c = lib.component(&spec.component)?;
+        let ports = if out { c.outputs } else { c.inputs };
+        ports.into_iter().find(|p| p.name == e.port).filter(Port::has_members)
+    };
+    // The end of the member `part` of the output `e`.
+    let from = |e: &End, part: &str| match input_port(&e.node) {
+        Some(_) => End { node: name(&e.node, part).into(), port: INPUT_PORT.into() },
+        None => End { node: e.node.clone(), port: name(&e.port, part).into() },
+    };
+    if !graph.inputs.iter().any(|i| input_port(&i.name).is_some())
+        && !graph.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.inputs.iter().chain(&c.outputs).any(Port::has_members)))
+    {
+        return graph.clone();
+    }
+    let mut g = Graph { edges: vec![], outputs: vec![], inputs: vec![], ..graph.clone() };
+    for e in &graph.edges {
+        match port(&e.to, false) {
+            Some(p) => {
+                for (_, part) in held(&p, graph.held(&e.to.node).input(&e.to.port)) {
+                    let to = End { node: e.to.node.clone(), port: name(&e.to.port, part).into() };
+                    g.edges.push(crate::graph::EdgeSpec { from: from(&e.from, part), to, ..e.clone() });
+                }
+            }
+            None => g.edges.push(e.clone()),
+        }
+    }
+    for (n, e) in &graph.outputs {
+        match port(e, true) {
+            Some(p) => {
+                for (_, part) in held(&p, graph.held(&e.node).output(&e.port)) {
+                    g.outputs.push((name(n, part).into(), from(e, part)));
+                }
+            }
+            None => g.outputs.push((n.clone(), e.clone())),
+        }
+    }
+    for spec in &graph.inputs {
+        match input_port(&spec.name) {
+            Some(p) => {
+                for (k, part) in held(&p, graph.held(&spec.name).output(INPUT_PORT)) {
+                    let m = p.member(k);
+                    let fields = m.stored.map_or(&[][..], |s| s.fields);
+                    let fields = spec.fields.iter().filter(|(f, _)| fields.iter().any(|x| x.name == f)).cloned().collect();
+                    g.inputs.push(InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields });
+                }
+            }
+            None => g.inputs.push(spec.clone()),
+        }
+    }
+    g
+}

@@ -78,6 +78,11 @@ pub struct Knobs {
     pub held_in: Vec<(usize, &'static str)>,
     /// The parts held by the value on each output (output index, part's name).
     pub held_out: Vec<(usize, &'static str)>,
+    /// Per input of a type of members ([`crate::Parts::members`]), each member held: the
+    /// input's index, the part's name, and the index of the input its member is.
+    pub members_in: Vec<(usize, &'static str, usize)>,
+    /// As [`Knobs::members_in`], per output.
+    pub members_out: Vec<(usize, &'static str, usize)>,
     /// What its code asked of it by [`Knobs::offered`], [`Knobs::input_holds`] and
     /// [`Knobs::output_holds`] (shared by its clones): the choices its code makes, each a
     /// variant a check compares ([`Knobs::choices`]).
@@ -114,6 +119,15 @@ impl Knobs {
     pub fn input_holds(&self, input: usize, part: &str) -> bool {
         self.tested.add(Choice::InputHolds(input, part.into()));
         self.held_in.contains(&(input, part))
+    }
+    /// The input that is the member `part` of input `input`, a type of members
+    /// ([`crate::Parts::members`]); none where its value does not hold that part.
+    pub fn member_in(&self, input: usize, part: &str) -> Option<usize> {
+        self.input_holds(input, part).then(|| self.members_in.iter().find(|m| m.0 == input && m.1 == part).map(|m| m.2))?
+    }
+    /// The output that is the member `part` of output `output` (as [`Knobs::member_in`]).
+    pub fn member_out(&self, output: usize, part: &str) -> Option<usize> {
+        self.output_holds(output, part).then(|| self.members_out.iter().find(|m| m.0 == output && m.1 == part).map(|m| m.2))?
     }
     /// Whether the value written on output `output` holds the part `part` of its type.
     pub fn output_holds(&self, output: usize, part: &str) -> bool {

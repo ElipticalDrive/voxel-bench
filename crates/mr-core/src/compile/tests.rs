@@ -686,3 +686,6 @@ fn a_node_has_code_where_it_runs_its_functions_and_its_open_ones_run_where_calle
     assert!(lib.has_code(&half, "text") && !lib.open_in(&half, "text"));
     assert_eq!(apis(&half), ["native"]);
 }
+
+#[path = "members_tests.rs"]
+mod members;

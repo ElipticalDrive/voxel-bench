@@ -33,6 +33,10 @@ pub struct Parts {
     /// those its input node states, carried forward through the nodes that pass the value on;
     /// a reader reading one only reads it where it is held ([`crate::parts`]).
     pub stated: &'static [&'static str],
+    /// Each part is a member: a value of its own, its stored form the variant holding that part
+    /// alone ([`crate::members`]). A node reading a part is given only that member, and a member
+    /// no node reads is neither fed, stored nor bound.
+    pub members: bool,
 }
 
 /// Gives a type's port holding the parts whose bits are set ([`Parts::variant`]).

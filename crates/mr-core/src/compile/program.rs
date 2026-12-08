@@ -98,6 +98,7 @@ impl Program {
                 }
             }
             let featured = crate::parts::apply(&featured, lib)?;
+            let featured = crate::members::split(&featured, lib);
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let mut gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
             // Its gates count in what the running one's counted in.

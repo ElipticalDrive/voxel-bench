@@ -1041,7 +1041,7 @@ pub mod sight {
             _ => sight_of::<3>(words),
         };
         let variant = mr_core::variant(move |held| sight_variant(words, held));
-        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"] })
+        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"], members: false })
     }
 
     /// A port named `name` of the view as declared (holding none), stored for the API `words`.

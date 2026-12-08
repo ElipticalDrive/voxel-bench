@@ -351,6 +351,9 @@ needed so far.
   - A part may name the parts of the same value it is computed from (a hit's place on the
     face, from its orientation); asking it asks them too, on every edge that holds it, so
     whoever asks it gets a right one (accepted by the owner, 2026-12-07).
+  - **◇** A type may hold its parts as members, each a value of its own with its own stored
+    form: a node reading a part is given that member alone, and a member no node reads is
+    neither fed, stored nor bound (derived from the world as one edge, 2026-12-08).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 

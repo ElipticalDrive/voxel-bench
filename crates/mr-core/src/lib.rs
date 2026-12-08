@@ -17,6 +17,7 @@ pub mod guard;
 pub mod input;
 pub mod known;
 pub mod math;
+pub mod members;
 pub mod meta;
 pub mod model;
 mod open_calls;

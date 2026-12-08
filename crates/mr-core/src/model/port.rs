@@ -238,6 +238,34 @@ impl Port {
             ..self.clone()
         }
     }
+    /// The member of this port's type holding its part `part` alone ([`Parts::members`]):
+    /// named `PORT.PART`, of the type's variant holding that part, the node's facts kept.
+    pub fn member(&self, part: usize) -> Port {
+        let parts = self.parts.as_ref().expect("a type of members");
+        let v = (parts.variant)(1 << part);
+        Port {
+            name: crate::members::name(self.name, parts.parts[part].name),
+            ty: v.ty,
+            ty_name: v.ty_name,
+            code: v.code,
+            stored: v.stored,
+            element: v.element,
+            type_fns: v.type_fns,
+            empty: v.empty,
+            category: v.category,
+            parts: None,
+            reads: vec![],
+            gives: vec![],
+            carries: vec![],
+            offers: vec![],
+            uses: vec![],
+            ..self.clone()
+        }
+    }
+    /// Whether its type's parts are members ([`Parts::members`]).
+    pub fn has_members(&self) -> bool {
+        self.parts.as_ref().is_some_and(|p| p.members)
+    }
     /// The parts this port's type holds, as bits ([`Port::holding`]): which variant of its type
     /// its Rust type is (none stated: 0).
     pub fn held(&self) -> u32 {

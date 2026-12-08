@@ -46,7 +46,15 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     let mut out: Vec<(String, Port)> = vec![];
     for c in lib.made().parts.iter().map(|p| &p.component) {
         for p in c.inputs.iter().chain(&c.outputs) {
-            if p.stored.is_some() && !seen.contains(&p.ty) {
+            let members = p.parts.as_ref().filter(|m| m.members).map_or(0, |m| m.parts.len());
+            for m in (0..members).map(|k| p.member(k)) {
+                if !seen.contains(&m.ty) {
+                    seen.push(m.ty);
+                    let m = Port { name: INPUT_PORT, need: Need::Always, asynchronous: false, ..m };
+                    out.push((m.category_name(), m));
+                }
+            }
+            if (p.stored.is_some() || members > 0) && !seen.contains(&p.ty) {
                 seen.push(p.ty);
                 // The type's own facts and the features it exists only with: what one port of it
                 // states of its node (its regions, functions, parts read, given or carried) is no

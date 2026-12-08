@@ -983,7 +983,7 @@ fn query_variant(held: u32) -> Port {
             "ray queries",
             "Asked along a ray, answers with the first hit.",
         ))
-        .parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant), stated: &[] })
+        .parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant), stated: &[], members: false })
 }
 
 /// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every

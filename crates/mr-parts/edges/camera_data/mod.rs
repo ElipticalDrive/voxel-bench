@@ -167,7 +167,7 @@ fn variant(held: u32) -> Port {
     Port::of::<View>("view").category(Category::new(
         "camera data",
         "Where a viewer stands, the point it looks at, the size of the output and the lens.",
-    )).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES })
+    )).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES, members: false })
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.
