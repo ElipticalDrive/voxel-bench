@@ -666,6 +666,9 @@ is checked at compile time.
   element, open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
   its type's reference instead of failing someone else's.
+- A component whose loss is rounding states, per device, the largest difference it was seen
+  at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
+  (proposal accepted by the owner, 2026-12-07).
 - **◇** A function run once a frame may state that the state it writes only chooses among
   samplings the checks hold equally good (a frame counter choosing a jitter, or the phase of a
   checkerboard): losing an update of it samples a frame otherwise, not worse, so no check
@@ -886,27 +889,29 @@ is checked at compile time.
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
   nodes it feeds.
-- What the words mean (owner, 2026-12-07; the words themselves are open, see Open
-  questions). A *feature* is one of the things a renderer can take as input and make use of:
+- What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is
+  something a renderer takes as input and makes use of, or an effect it can be asked for:
   texturing; lighting (the interaction of light with surfaces, the positions of lights, or
-  both); rendering voxels at all, a feature whose support is definitional. There is a list
-  of them. The *type* of an edge names the category of information flowing through it, and
-  is the abstraction the user sees. A *part* is one of the sub-types of information within
-  an edge type. A *data path* is the low-level interface or data type by which a category
-  of information is sent between two nodes; one category can have several.
+  both); rendering voxels at all, a feature whose support is definitional; shadows and
+  ambient occlusion, effects with no input of their own. There is a list of them. The *type*
+  of an edge names the category of information flowing through it, and is the abstraction
+  the user sees. A *part* is one of the sub-types of information within a type. A *form* is
+  the low-level interface or data type by which a type's information is sent between two
+  nodes; one type can have several (a stored form is one). A feature is *requested* (the
+  request starts at the view), *supported* (stated per port) and *used* (what a value holds).
 - Every port, input and output alike, states two things: the set of features it supports,
-  and, for each feature it needs, the data paths it has code for, in descending order of
+  and, for each feature it needs, the forms it has code for, in descending order of
   preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
   the features. A node asks for the features it needs and cannot make one up; its order says
   how it is fed, or gives, most efficiently.
-- A node knows nothing of conversion (owner, 2026-12-07): the reader says which data paths
-  it supports, the writer which it gives, and matching them is the compiler's work. The code
-  that adapts one data path to another is a converter, inserted by the compiler; converters
+- A node knows nothing of conversion (owner, 2026-12-07): the reader says which forms it
+  supports, the writer which it gives, and matching them is the compiler's work. The code
+  that adapts one form to another is a converter, inserted by the compiler; converters
   are a library of their own and never part of a node, and what a port supports as seen
   from outside is what it states together with what the library can convert to it.
 - The compiler chooses each edge's connection at compile time from these statements (owner,
   2026-12-07). The choice is plain except where reader and writer rank differently; there
-  the costs given with the statements (what a conversion between two data paths costs)
+  the costs given with the statements (what a conversion between two forms costs)
   decide for the fastest, and where a cost is missing for want of measurement the choice is
   a guess.
 - The choice is a property of the edge, and the user may override it on the edge; doing so
@@ -920,6 +925,12 @@ is checked at compile time.
   its own for it.
 - A world able to give more than the view requests is no misfit: validity is judged against
   what is requested (owner, 2026-12-07).
+- One rule for every world (owner, 2026-12-07): the world states the features it uses, the
+  request defaults to all of them, and validity is judged against the request. A world
+  using transparency fed to a graph without it is invalid until the user turns transparency
+  off, and the report names what was left out.
+- Stored forms that are types of their own today (an octree, a grid) stay separate types;
+  they are not merged into forms of one type now (owner, 2026-12-07).
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
   2026-11-30).
@@ -958,14 +969,4 @@ is checked at compile time.
 
 ## Open questions
 
-- The names of [Features](#features): *data path* and *part* (the owner also offered
-  "typelet") are working words, to be settled in one pass with *feature*, *type* or
-  category, and requested, supported and used (owner, 2026-12-07: "all names open").
-- Whether an effect with no input of its own (shadows, ambient occlusion) is a feature: the
-  line of 2026-11-30 counts every particular lighting effect, the definition of 2026-12-07
-  speaks of what a renderer takes as input.
-- Transparent voxels and geometry that is not voxels differ fundamentally from opaque voxel
-  worlds (owner, 2026-12-07): how a world using them stands with a graph that does not
-  support them, beyond the rule that validity is judged against the request.
-- Whether the stored forms that are types of their own today (an octree, a grid) become data
-  paths of one category.
+None at present.
