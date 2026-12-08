@@ -234,6 +234,9 @@ impl Program {
         let handles = handles(&plan, &engines, &exec, &states, &dynamic, &mut native_open, observed);
         let (full, blocks) = order(&plan, &iterated, &given_after(&plan, &crossings))?;
         let rounds = rounds_of(lib, &plan, &iterated, blocks, &outputs)?;
+        // The slots read beside the functions' reads: what is watched, what rounds feed back.
+        let kept: Vec<usize> =
+            watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -246,14 +249,14 @@ impl Program {
         // made by other than its component's code: wrapped, substituted).
         let mut apart = HashSet::new();
         let (edges, form, pending, built, build_costs, fused_keys) = loop {
-            let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &watched), &apart);
+            let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), &apart);
             let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
             check_marks(graph, &edges, options.fuse)?;
-            // The dynamic form runs every function, every output stored.
-            let fused = |full: &[Call]| fused_schedule(&plan, &inline, full, &watched);
-            let schedule = if on { fused(&full) } else { full.clone() };
+            // The dynamic form runs every function something reads, every output stored.
+            let read = fused_schedule(&plan, &HashSet::new(), &full, &kept);
+            let schedule = if on { fused_schedule(&plan, &inline, &full, &kept) } else { read.clone() };
             let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds, options.join_on_device);
-            let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&full), schedule: full.clone() };
+            let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&read), schedule: read };
             let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
             let fused_keys: Vec<(usize, usize, usize)> = to_build(&plan, &exec, &engines, &fused_form)
                 .into_iter()

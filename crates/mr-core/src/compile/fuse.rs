@@ -24,14 +24,15 @@ pub(super) type Refusals = HashMap<(usize, usize), String>;
 /// The general fusion rule (module doc): every read (node, function, input) computed in place,
 /// and why each other read at its own index of a bound input is not. `marks` are the graph's
 /// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused. `full`:
-/// every function a frame runs, in order; `outputs`: the system's outputs.
+/// every function a frame runs, in order; `kept`: the slots read beside the functions' reads (the
+/// system's outputs, what is observed, what rounds feed back).
 pub(super) fn fusions(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
     marks: &HashMap<(usize, usize), bool>,
     on: bool,
-    (full, outputs): (&[Call], &[(String, usize)]),
+    (full, kept): (&[Call], &[usize]),
     apart: &HashSet<usize>,
 ) -> (HashSet<(usize, usize, usize)>, Refusals) {
     let mut out = HashSet::new();
@@ -73,7 +74,7 @@ pub(super) fn fusions(
             }
         }
     }
-    open_kept(plan, &mut out, full, outputs);
+    open_kept(plan, &mut out, full, kept);
     (out, why)
 }
 
@@ -124,10 +125,10 @@ fn open_kept(
     plan: &Plan,
     inline: &mut HashSet<(usize, usize, usize)>,
     full: &[Call],
-    outputs: &[(String, usize)],
+    kept: &[usize],
 ) {
     loop {
-        let runs = fused_schedule(plan, inline, full, outputs);
+        let runs = fused_schedule(plan, inline, full, kept);
         let open = |n: usize, f: usize| plan.nodes[n].decl.functions[f].domain == Domain::Open;
         let before = inline.len();
         inline.retain(|&(n, f, _)| !(open(n, f) && runs.contains(&(n, f))));
@@ -180,11 +181,13 @@ fn refused(
 }
 
 /// The slots some reader reads stored (not fused: not in `inline`) or that are the system's
-/// outputs, with the sources of late ones: a late slot's, a shadow's original's.
+/// outputs, with the sources of late ones: a late slot's, a shadow's original's. A reader
+/// `dropped` reads nothing, unless compiled into one that reads (a fused writer).
 fn needed(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
     outputs: impl Iterator<Item = usize>,
+    dropped: &HashSet<Call>,
 ) -> HashSet<usize> {
     let mut needed: HashSet<usize> = outputs.collect();
     // The slot of a shadow's original its own slot stands for (a late edge carrying open
@@ -195,8 +198,25 @@ fn needed(
         let port = plan.nodes[s].slots.iter().position(|&x| x == slot)?;
         Some(plan.nodes[o].slots[port])
     };
+    let mut reads: HashSet<Call> = (0..plan.nodes.len())
+        .flat_map(|n| (0..plan.nodes[n].decl.functions.len()).map(move |f| (n, f)))
+        .filter(|c| !dropped.contains(c))
+        .collect();
+    loop {
+        let compiled_in: Vec<Call> = inline
+            .iter()
+            .filter(|&&(n, f, _)| reads.contains(&(n, f)))
+            .map(|&(n, _, i)| plan.writer[&plan.nodes[n].bound[i].expect("a fused read is bound")])
+            .filter(|c| !reads.contains(c))
+            .collect();
+        if compiled_in.is_empty() {
+            break;
+        }
+        reads.extend(compiled_in);
+    }
     for (n, node) in plan.nodes.iter().enumerate() {
-        for (f, decl) in node.decl.functions.iter().enumerate() {
+        let counted = |&(f, _): &(usize, _)| reads.contains(&(n, f));
+        for (f, decl) in node.decl.functions.iter().enumerate().filter(counted) {
             for (i, slot) in node.bound.iter().enumerate() {
                 if let Some(slot) = slot
                     && decl.reads_input(i)
@@ -218,21 +238,37 @@ fn needed(
 }
 
 /// The functions of `full` that run with the reads `inline` fused: a writer whose every read was
-/// fused is not run (the rule made it pure, writing that one output).
+/// fused is not run (the rule made it pure, writing that one output), nor a pure function writing
+/// only values (no state, no open function) of which nothing that runs reads one and none is
+/// `kept`; until no more are left out, as one left out reads nothing.
 pub(super) fn fused_schedule(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
     full: &[Call],
-    outputs: &[(String, usize)],
+    kept: &[usize],
 ) -> Vec<Call> {
-    let needed = needed(plan, inline, outputs.iter().map(|o| o.1));
     let fused: HashSet<usize> = inline
         .iter()
         .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))
         .collect();
-    let runs = |&(n, f): &Call| {
-        let slots = written(&plan.nodes[n], f);
-        !(slots.iter().any(|s| fused.contains(s)) && slots.iter().all(|s| !needed.contains(s)))
+    let values_only = |&(n, f): &Call| {
+        let decl = &plan.nodes[n].decl.functions[f];
+        decl.pure
+            && !decl.writes.is_empty()
+            && decl.writes.iter().all(|w| matches!(w, Write::Output { how, .. } if *how != Out::Callable))
     };
-    full.iter().copied().filter(runs).collect()
+    let mut dropped = HashSet::new();
+    loop {
+        let needed = needed(plan, inline, kept.iter().copied(), &dropped);
+        let unread = |c: &Call| {
+            let slots = written(&plan.nodes[c.0], c.1);
+            let fused_away = slots.iter().any(|s| fused.contains(s));
+            slots.iter().all(|s| !needed.contains(s)) && (fused_away || values_only(c))
+        };
+        let more: Vec<Call> = full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
+        if more.is_empty() {
+            return full.iter().copied().filter(|c| !dropped.contains(c)).collect();
+        }
+        dropped.extend(more);
+    }
 }

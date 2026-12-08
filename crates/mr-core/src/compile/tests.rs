@@ -67,6 +67,12 @@ impl DynNode for Num {
     }
 }
 
+/// A number, with its stored form (one word), so that it can be an output.
+fn num(name: &'static str) -> Port {
+    let upload = |v: &Value| vec![*v.downcast_ref::<u32>().expect("a number")];
+    Port::of::<u32>(name).stored(crate::Stored::new(1, upload, |w, _| Box::new(w[0])))
+}
+
 fn component(input: bool, out: Port) -> Component {
     Component {
         inputs: if input {
@@ -116,7 +122,7 @@ fn sum() -> Component {
             Port::of::<u32>("b").one_of("operand"),
             Port::of::<u32>("bias").optional(),
         ],
-        outputs: vec![Port::of::<u32>("out")],
+        outputs: vec![num("out")],
         functions: vec![FnDecl {
             reads: vec![read(0), read(1), read(2)],
             writes: vec![Write::Output {
@@ -225,7 +231,7 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
     Component {
         inputs: if input { vec![set_port("in")] } else { vec![] },
         outputs: vec![if input {
-            Port::of::<u32>("out")
+            num("out")
         } else {
             set_port("out")
         }],
@@ -257,17 +263,18 @@ fn lib() -> Library {
             ("seeds", crate::component_maker(|| set_node(false, |_| Box::new(Seeds)))),
             ("count", crate::component_maker(|| set_node(true, |_| Box::new(Count)))),
             ("sum", crate::component_maker(sum)),
-            ("source", crate::component_maker(|| component(false, Port::of::<u32>("out")))),
+            ("source", crate::component_maker(|| component(false, num("out")))),
+            ("bare", crate::component_maker(|| component(false, Port::of::<u32>("out")))),
             ("text_source", crate::component_maker(|| {
                 let mut c = component(false, Port::of::<u32>("out"));
                 c.functions[0].apis = vec!["text"];
                 c.code = vec![("text", "")];
                 c
             })),
-            ("double", crate::component_maker(|| component(true, Port::of::<u32>("out")))),
+            ("double", crate::component_maker(|| component(true, num("out")))),
             ("slow", crate::component_maker(|| Component {
                 new: crate::node_maker(|_| Box::new(Slow)),
-                ..component(true, Port::of::<u32>("out"))
+                ..component(true, num("out"))
             })),
             ("other", crate::component_maker(|| component(false, Port::of::<f32>("out")))),
             ("dial", crate::component_maker(|| Component {
@@ -300,9 +307,13 @@ fn reasons(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The value of node `id`'s first output after one frame.
+/// The value of node `id`'s first output, shown, after one frame (what nothing reads does not
+/// run).
 fn run(text: &str, id: &str) -> u32 {
-    let mut p = compile(text).unwrap_or_else(|e| panic!("{e:?}"));
+    let graph = Graph::parse(text).unwrap();
+    let node = graph.nodes.iter().find(|n| n.id == id).expect("the node");
+    let first = lib().component(&node.component).expect("known").outputs[0].name;
+    let mut p = compile(&format!("{text}output shown = {id}.{first}\n")).unwrap_or_else(|e| panic!("{e:?}"));
     p.frame().unwrap();
     let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
     let slot = p.plan.nodes[n].slots[0];
@@ -331,7 +342,7 @@ fn a_node_needs_only_the_inputs_it_says_it_needs() {
 
 #[test]
 fn a_chain_runs_in_dependency_order_whatever_the_file_order() {
-    let p = compile("node b = double\nnode a = source\nedge a.out -> b.in\n").unwrap();
+    let p = compile("node b = double\nnode a = source\nedge a.out -> b.in\noutput o = b.out\n").unwrap();
     assert_eq!(p.schedule, vec![(1, 0), (0, 0)]);
 }
 
@@ -442,12 +453,12 @@ fn invalid_graphs_say_why_where() {
     let r =
         reasons("node a = double\nnode b = double\nedge a.out -> b.in\nedge b.out -> a.in\n");
     assert_eq!(r, ["a.f, b.f: a cycle with no timing to break it"]);
-    let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in gate latency=0\n");
+    let r = reasons("node a = bare\nnode b = double\nedge a.out -> b.in gate latency=0\n");
     assert_eq!(
         r,
         ["a.out -> b.in: mismatched types: a gate on an edge carrying u32, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form"]
     );
-    let r = reasons("node a = source\noutput shown = a.out\n");
+    let r = reasons("node a = bare\noutput shown = a.out\n");
     assert!(
         r[0].starts_with("a.out: mismatched types: output `shown` carries u32, which has no stored form"),
         "{r:?}"
@@ -499,7 +510,7 @@ fn devices_apis_and_kernels_are_chosen_or_refused_generically() {
 #[test]
 fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
     let text = "node x = source\nnode h = slow\nnode l = double\n";
-    let graph = Graph::parse(&format!("{text}edge x.out -> h.in\nedge x.out -> l.in\n")).unwrap();
+    let graph = Graph::parse(&format!("{text}edge x.out -> h.in\nedge x.out -> l.in\noutput h = h.out\noutput l = l.out\n")).unwrap();
     let mut off = Program::compile(&graph, &lib()).unwrap();
     off.frame().unwrap();
     assert!(off.times().is_empty() && crate::Status::of(&off).node_times().is_empty());

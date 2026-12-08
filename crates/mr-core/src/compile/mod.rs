@@ -19,6 +19,10 @@
 //! state it started with when one fails. The host waits only at a unit's end and where a value
 //! crosses to it.
 //!
+//! What nothing reads is left out: a pure function writing only values (no state, no open
+//! function) of which no function that runs reads one, and none is an output, observed or fed
+//! back by rounds, is neither built nor run, in every form and on every back end.
+//!
 //! Fusion (on unless [`Options::fuse`] is off; every valid graph runs either way): a function
 //! over a grid reading an input at its own index computes it in place, calling the writer
 //! compiled in, when the writer is a pure function over the same grid (its extent stated by the

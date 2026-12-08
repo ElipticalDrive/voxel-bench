@@ -8,7 +8,8 @@
 //! a carrying node; left out, an input existing only with a feature is not bound (its input node
 //! dropped); a function writing only an output existing with a feature is called only with it on,
 //! and a reader needing that output of a node made without it is refused
-//! naming the edge; an input and an output existing with two features together, natively and on
+//! naming the edge; a function writing only an output nothing reads is neither built nor called,
+//! the feature on or off; an input and an output existing with two features together, natively and on
 //! the GPU, are bound and built only with both; open functions of a node made with a feature or
 //! without it cross every timing of an edge as themselves, and a node made again for its open
 //! functions is made with the features its view requests.
@@ -538,6 +539,50 @@ fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
     let text = format!("{}node e = glimmers\nnode p = pass\n{edges}edge e.sparkle -> p.x\noutput o = p.out\n", nodes(1, 0));
     let e = refused(&parse(&text), &lib);
     assert!(e.contains("exists only with `shine` and `gleam`, and `e` is made without `gleam`"), "{e}");
+}
+
+/// An output no edge reads, not shown and not observed: the function writing only it is neither
+/// built (no kernel of its own) nor called, its feature requested by the view or not, natively and on the GPU.
+#[test]
+fn a_function_writing_only_an_output_nothing_reads_is_neither_built_nor_called() {
+    let seen = Arc::<Seen>::default();
+    let mut lib = planted_library(&seen);
+    lib.components_mut().push(("glimmers", mr_core::component_maker(glimmers)));
+    for shine in [0, 1] {
+        let at = format!("extra, shine {shine}");
+        seen.sparks.store(0, Ordering::Relaxed);
+        let text = format!(
+            "input v : Vec<Sight<0>> shine={shine}\nnode base = base\nnode e = extra\nedge base.out -> e.x\n\
+             edge v -> e.view\noutput o = e.out\n"
+        );
+        let mut p = compiled(&parse(&text), &lib).unwrap();
+        for _ in 0..2 {
+            assert_eq!(first_words(&mut p), [("o".to_string(), 1)], "{at}");
+        }
+        assert!(!p.calls().contains(&"e.spark".to_string()), "{at}: {:?}", p.calls());
+        assert_eq!(seen.sparks.load(Ordering::Relaxed), 0, "{at}");
+    }
+    let nodes = "input v : Vec<Sight<0>> shine=1 gleam=1\ninput g : Words\ninput h : Words\ninput k : Words\n\
+                 node base = base\n";
+    let edges = "edge v -> e.view\nedge base.out -> e.x\nedge g -> e.glow\nedge h -> e.gleam\nedge k -> e.glimmer\n";
+    for (made, device) in [("node e = glimmers\n", "native"), ("kernel words = gpu\nnode e = glimmers in words\n", "gpu")] {
+        let at = format!("glimmers, {device}");
+        let text = format!("{nodes}{made}{edges}output o = e.out\n");
+        let mut p = match reached(&parse(&text), &lib, &at) {
+            Ok(p) => p,
+            Err(None) => continue,
+            Err(Some(e)) => panic!("{at}: {e}"),
+        };
+        let sources = seen.recorded();
+        assert!(!p.calls().contains(&"e.spark".to_string()), "{at}: {:?}", p.calls());
+        // One kernel on the GPU, `paint`'s: none is built for `spark`.
+        let shaders = sources.iter().filter(|s| s.contains("@compute")).count();
+        assert_eq!(shaders, usize::from(device == "gpu"), "{at}: {sources:?}");
+        for (name, v) in [("g", 10), ("h", 300), ("k", 1000)] {
+            p.set_input(name, &InputElement::of("Words", &[]), vec![v]).unwrap();
+        }
+        assert_eq!(first_words(&mut p), [("o".to_string(), 1311)], "{at}");
+    }
 }
 
 /// Open functions of a number.
