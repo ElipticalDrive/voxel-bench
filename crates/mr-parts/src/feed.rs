@@ -2,7 +2,7 @@
 //! does: a [`World`]'s one value is split per member the program holds (an input of a type of
 //! members stands as its members, `INPUT.PART.PART`), each member given that world's values of
 //! it (its changes: the whole world first, then its edits; how it looks). Members are found by
-//! their path and type; no part is named. A member nobody reads is not made.
+//! their type, among several of one type by their path; no part is named. A member nobody reads is not made.
 use std::ops::{Deref, DerefMut};
 
 use mr_core::{Failure, InputElement, InputValue, Program, compile::{Output, StoredOutput}};
@@ -38,10 +38,12 @@ fn path(name: &str) -> &str {
     name.split_once('.').map_or("", |s| s.1)
 }
 
-/// The feed of `world`'s member at the path of input node `name`, where that member's type is
-/// `ty`.
+/// The feed of `world`'s member of type `ty` (the type input node `name` is given as): the one
+/// at the input's path where the world has one there, else the first of that type. The value is
+/// of the type given; an input holding another element refuses it, naming the input.
 fn fed_by(world: &World, name: &str, ty: std::any::TypeId) -> Option<crate::NewFeed> {
-    world.members().into_iter().find(|m| m.0 == path(name) && m.1.ty == ty).map(|m| m.2)
+    let of_type = world.members().into_iter().filter(|m| m.1.ty == ty);
+    of_type.min_by_key(|m| m.0 != path(name)).map(|m| m.2)
 }
 
 /// One input node fed by a world.
@@ -65,9 +67,9 @@ pub struct Feeder {
 
 impl Feeder {
     /// For each of `inputs` (name, type as [`mr_core::Port::category_name`] names it) that is a
-    /// member a world feeds (at the input's path, of the input's type), that world at its default
-    /// settings; refused, naming the input and the worlds, where several feed it: there is no default world (choose one:
-    /// [`Feeder::choosing`]).
+    /// member a world feeds (of the input's type, at the input's path where it has several), that
+    /// world at its default settings; refused, naming the input and the worlds, where several feed
+    /// it: there is no default world (choose one: [`Feeder::choosing`]).
     pub fn new(inputs: &[(String, String)]) -> Result<Feeder, String> {
         Feeder::choosing(inputs, &[])
     }
