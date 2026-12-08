@@ -848,16 +848,8 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         Item::Output(_) => (shown.ports(&name, &inputs, false, ports_y), vec![]),
         _ => (shown.ports(&name, &inputs, true, ports_y), shown.ports(&name, &outputs, false, ports_y)),
     };
-    match shown.form {
-        // The ports share the sides of the header.
-        Form::Header => {
-            for ports in [&mut inputs, &mut outputs] {
-                let n = ports.len() as f32;
-                ports.iter_mut().enumerate().for_each(|(i, p)| p.y = HEAD * k * (i as f32 + 0.5) / n);
-            }
-        }
-        _ if !margin => y += ROW * inputs.len().max(outputs.len()) as f32,
-        _ => {}
+    if shown.form != Form::Header && !margin {
+        y += ROW * inputs.len().max(outputs.len()) as f32;
     }
     let fold = fold.map(|(text, whole)| {
         let at = y;
@@ -887,6 +879,14 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
     }
     let ends = y > HEAD * k;
     let size = [width, (y + if ends { 5.0 } else { -3.0 * k }).ceil()];
+    // The ports share the sides of the header, as much of it as the box shows.
+    if shown.form == Form::Header {
+        let high = size[1].min(HEAD * k);
+        for ports in [&mut inputs, &mut outputs] {
+            let n = ports.len() as f32;
+            ports.iter_mut().enumerate().for_each(|(i, p)| p.y = high * (i as f32 + 0.5) / n);
+        }
+    }
     Node {
         item,
         title: title.into(),

@@ -635,6 +635,34 @@ fn any_graph_is_laid_out() {
     assert!(scene(&Graph::default(), &Layout::default(), &library, &[]).nodes.is_empty());
 }
 
+/// A node of four and one of six inputs (the first component of the library with as many, at
+/// least), each input fed by a node of its own in mixed order: laid out in every form with its
+/// ports inside its box and routed with no crossing, none being needed.
+#[test]
+fn a_node_of_many_inputs_fed_in_mixed_order_is_laid_out_without_crossings() {
+    let lib = mr_parts::library();
+    let library = Described::new(&lib);
+    for mixed in [&[2, 0, 3, 1][..], &[4, 1, 5, 0, 3, 2]] {
+        let made = lib.made();
+        let wide = made.parts.iter().find(|p| p.component.inputs.len() >= mixed.len()).expect("a component of as many inputs");
+        let mut text = format!("node wide = {}\n", wide.name);
+        for (port, feeder) in wide.component.inputs.iter().zip(mixed) {
+            text += &format!("node f{feeder} = c\nedge f{feeder}.o -> wide.{}\n", port.name);
+        }
+        let g = Graph::parse(&text).unwrap();
+        let around = chosen(&g);
+        for form in [Form::Full, Form::Ports, Form::Header] {
+            let shown = Shown { graph: &g, layout: &Layout::default(), library: &library, reasons: &[], failure: None, status: None, building: &[], form, outside: Outside::of(&around) };
+            let s = Scene::of(&shown, &mut measure);
+            let n = s.nodes.iter().find(|n| n.title == "wide").unwrap();
+            assert!(n.inputs.iter().chain(&n.outputs).all(|p| p.y < n.size[1]), "{} {form:?}: {:?} {:?}", wide.name, n.size, n.inputs.iter().map(|p| p.y).collect::<Vec<_>>());
+            let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
+            assert_eq!(ways.len(), mixed.len());
+            assert_eq!(layout::crossings(&ways), 0, "{} {form:?}: {mixed:?}\n{ways:?}", wide.name);
+        }
+    }
+}
+
 #[test]
 fn reasons_land_on_the_nodes_and_edges_at_fault() {
     // Its many programs find the devices open.
