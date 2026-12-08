@@ -1042,8 +1042,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("show") if args.len() >= 2 => {
             let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
             let (_, mut program) = compile(&args[1])?;
-            // Edges are paired with their lines by the edge of the graph each is made from: a node
-            // made once per way makes one per copy of its reader.
+            // Edges are paired with their lines by the edge of the graph each is made from (an
+            // edge the view's features leave out is made from none).
             let mut at = 0;
             for line in text.lines() {
                 let code = line.split('#').next().unwrap().trim_end();
@@ -1078,7 +1078,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     })
                     .collect();
                 if noted.is_empty() {
-                    println!("{code}  # made in no copy: a feature left out leaves it out");
+                    println!("{code}  # left out: made only with a feature its view does not request");
                 } else {
                     println!("{code}  # {}", noted.join(" | "));
                 }

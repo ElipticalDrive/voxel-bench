@@ -137,33 +137,31 @@ fn a_knob_takes_the_name_of_a_mode() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `show` writes each edge's notes on its own line though a node made once per way makes an
-/// edge per copy of its reader, or a feature left out leaves one out.
+/// `show` writes each edge's notes on its own line, though a feature the view does not request
+/// leaves one out.
 #[test]
 fn show_pairs_edges_with_their_lines_by_identity() {
     let dir = std::env::temp_dir().join(format!("mr-cli-show-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/spine.graph")).unwrap();
-    let both = dir.join("both.graph");
-    std::fs::write(&both, format!("{text}output plain = shade.colour lighting=0\n")).unwrap();
-    let (ok, said, err) = multirenderer(&["show", both.to_str().unwrap()]);
+    let lit = dir.join("lit.graph");
+    std::fs::write(&lit, &text).unwrap();
+    let (ok, said, err) = multirenderer(&["show", lit.to_str().unwrap()]);
     assert!(ok, "{err}");
     let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
-    // Made once per way: both copies' notes on the one line, each named.
-    let hits = line("edge prim.hits -> shade.hits");
-    assert!(hits.contains("shade with lighting.hits: fused") && hits.contains("shade without lighting.hits: fused"), "{hits}");
-    // What follows is not shifted onto a copy's note.
-    assert!(line("edge lighting -> shade.lights").contains("`shade with lighting` reads it"), "{said}");
-    assert!(line("edge view -> prim.view").contains("`prim` reads it"), "{said}");
-    // A feature left out leaves an edge out: the line says so, the others keep their notes.
+    // Each line its own edge's notes: what it holds of the view's features among them.
+    assert!(line("edge lighting -> shade.lights").contains("`shade` reads it"), "{said}");
+    assert!(line("edge view -> prim.view").contains("`prim` reads it") && line("edge view -> prim.view").contains("holds lighting"), "{said}");
+    // A feature the view does not request leaves an edge out: the line says so, the others keep
+    // their notes.
     let off = dir.join("off.graph");
-    std::fs::write(&off, text.replace("output image = shade.colour", "output image = shade.colour lighting=0")).unwrap();
+    std::fs::write(&off, text.replacen(" lighting=1", " lighting=0", 1)).unwrap();
     let (ok, said, err) = multirenderer(&["show", off.to_str().unwrap()]);
     assert!(ok, "{err}");
     let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
-    assert!(line("edge lighting -> shade.lights").contains("made in no copy"), "{said}");
+    assert!(line("edge lighting -> shade.lights").contains("left out"), "{said}");
     assert!(line("edge view -> shade.view").contains("`shade` reads it"), "{said}");
-    assert!(line("edge view -> prim.view").contains("`prim` reads it"), "{said}");
+    assert!(line("edge view -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

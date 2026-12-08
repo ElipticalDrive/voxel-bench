@@ -149,6 +149,13 @@ fn spine() -> Spine {
     let into = full.edges.iter().filter(|e| kept.contains(&e.to.node));
     g.edges = into.filter(fed).cloned().collect();
     g.inputs.retain(|i| g.edges.iter().any(|e| e.from.node == i.name));
+    // Cut before what reads the features its inputs request (the shading): it requests none.
+    let lib = mr_parts::library();
+    for i in &mut g.inputs {
+        let port = mr_core::input::stored_type(&lib, &i.ty).ok();
+        let stated = port.and_then(|p| p.parts).map_or(&[][..], |p| p.stated);
+        i.fields.retain(|(f, _)| !stated.contains(&f.as_str()));
+    }
     g.outputs = vec![("hits".into(), read.from.clone())];
     Spine { g, store: kept[1].clone(), walk: kept[2].clone() }
 }
