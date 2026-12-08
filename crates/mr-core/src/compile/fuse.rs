@@ -255,7 +255,10 @@ pub(super) fn fused_schedule(
         let decl = &plan.nodes[n].decl.functions[f];
         decl.pure
             && !decl.writes.is_empty()
-            && decl.writes.iter().all(|w| matches!(w, Write::Output { how, .. } if *how != Out::Callable))
+            && decl
+                .writes
+                .iter()
+                .all(|w| matches!(w, Write::Output { how, .. } if *how != Out::Callable))
     };
     let mut dropped = HashSet::new();
     loop {
@@ -265,7 +268,8 @@ pub(super) fn fused_schedule(
             let fused_away = slots.iter().any(|s| fused.contains(s));
             slots.iter().all(|s| !needed.contains(s)) && (fused_away || values_only(c))
         };
-        let more: Vec<Call> = full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
+        let more: Vec<Call> =
+            full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
         if more.is_empty() {
             return full.iter().copied().filter(|c| !dropped.contains(c)).collect();
         }
