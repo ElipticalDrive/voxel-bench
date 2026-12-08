@@ -314,6 +314,57 @@ impl Pinhole {
     }
 }
 
+/// The axes of a camera looking from `eye` at `target` (y up): forward, right and up, found in
+/// `f64` and rounded once (once a frame; the rays stay `f32`).
+pub fn axes(eye: Vec3, target: Vec3) -> [Vec3; 3] {
+    type V = [f64; 3];
+    let unit = |a: V| a.map(|x| x / (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt());
+    let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let forward = unit([0, 1, 2].map(|i| f64::from(target[i]) - f64::from(eye[i])));
+    let right = unit(cross(forward, [0.0, 1.0, 0.0]));
+    let f32s = |v: V| v.map(|x| x as f32);
+    [f32s(forward), f32s(right), f32s(cross(right, forward))]
+}
+
+/// The WGSL of a component's `aim` of the camera data (its input `view`) into its binding
+/// `$self.p`: eye, forward, right and up in `p[0..12]`, the axes as the pinhole's
+/// [`Pinhole::looking`] finds them, step by step the same; then `$rest`, WGSL of `pose` (the
+/// camera data) storing the camera's own words. Holds `fn $self.unit(v)` (`v` made length 1).
+macro_rules! aim_wgsl {
+    ($rest:literal) => {
+        concat!(
+            "
+fn $self.unit(v: vec3<f32>) -> vec3<f32> {
+    return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+}
+fn $self.aim() {
+    let pose = $any.view(0u);
+    let eye = vec3<f32>(pose.x, pose.y, pose.z);
+    let forward = $self.unit(vec3<f32>(pose.tx, pose.ty, pose.tz) - eye);
+    let right = $self.unit(vec3<f32>(forward.y * 0.0 - forward.z * 1.0, forward.z * 0.0 - forward.x * 0.0, forward.x * 1.0 - forward.y * 0.0));
+    let up = vec3<f32>(right.y * forward.z - right.z * forward.y, right.z * forward.x - right.x * forward.z, right.x * forward.y - right.y * forward.x);
+    $self.p[0] = eye.x; $self.p[1] = eye.y; $self.p[2] = eye.z;
+    $self.p[3] = forward.x; $self.p[4] = forward.y; $self.p[5] = forward.z;
+    $self.p[6] = right.x; $self.p[7] = right.y; $self.p[8] = right.z;
+    $self.p[9] = up.x; $self.p[10] = up.y; $self.p[11] = up.z;
+", $rest, "}
+"
+        )
+    };
+}
+pub(crate) use aim_wgsl;
+
+/// The WGSL bounds of a camera that does not bound what it sees: the whole frame (always right).
+macro_rules! whole_frame_wgsl {
+    () => {
+        "fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
+    return vec4<u32>(0u, 0u, screen);
+}
+"
+    };
+}
+pub(crate) use whole_frame_wgsl;
+
 /// For known answers: a camera of given rays, one per pixel, row by row.
 pub struct Rays(pub Vec<Ray>);
 

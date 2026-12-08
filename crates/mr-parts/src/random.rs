@@ -62,6 +62,15 @@ pub fn direction(u: f32, v: f32) -> [f32; 3] {
     [ring * phi.cos(), z, ring * phi.sin()]
 }
 
+/// A random eye and target of the frame's word `s` (its draws `s ^ 0` to `s ^ 5`): the eye
+/// between a fifth of `distance` and `distance` cells from the origin, the target within 4 cells
+/// of the origin along each axis.
+pub fn eye_and_target(s: u32, distance: f32) -> [[f32; 3]; 2] {
+    let r = |i: u32| unit(hash(s ^ i));
+    let far = distance * (0.2 + 0.8 * r(2));
+    [direction(r(0), r(1)).map(|c| c * far), [3, 4, 5].map(|i| 8.0 * r(i) - 4.0)]
+}
+
 /// The slot of a table of `room` slots (a power of two) at which to start looking for cell `c`.
 pub fn first_slot(c: [i32; 3], room: usize) -> usize {
     let h = (c[0] as u32).wrapping_mul(73856093) ^ (c[1] as u32).wrapping_mul(19349663) ^ (c[2] as u32).wrapping_mul(83492791);

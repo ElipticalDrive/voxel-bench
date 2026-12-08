@@ -19,9 +19,7 @@ impl Node {
     fn view(&self) -> View {
         let s = random::of_frame(self.seed, self.frame);
         let r = |i: u32| random::unit(hash(s ^ i));
-        let far = self.distance * (0.2 + 0.8 * r(2));
-        let eye = random::direction(r(0), r(1)).map(|c| c * far);
-        let mut target = [3, 4, 5].map(|i| 8.0 * r(i) - 4.0);
+        let [eye, mut target] = random::eye_and_target(s, self.distance);
         // Never straight up or down: the target at least a cell away across the ground.
         if (target[0] - eye[0]).hypot(target[2] - eye[2]) < 1.0 {
             target[0] = eye[0] + 1.0;

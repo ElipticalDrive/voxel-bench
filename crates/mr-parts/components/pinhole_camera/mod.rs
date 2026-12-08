@@ -54,23 +54,7 @@ fn new(_: &mr_core::Knobs) -> Box<dyn DynNode> {
 }
 
 /// `aim` in WGSL: the camera data made a camera as [`Pinhole::looking`] does, step by step the same.
-const AIM_WGSL: &str = "
-fn $self.unit(v: vec3<f32>) -> vec3<f32> {
-    return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
-}
-fn $self.aim() {
-    let pose = $any.view(0u);
-    let eye = vec3<f32>(pose.x, pose.y, pose.z);
-    let forward = $self.unit(vec3<f32>(pose.tx, pose.ty, pose.tz) - eye);
-    let right = $self.unit(vec3<f32>(forward.y * 0.0 - forward.z * 1.0, forward.z * 0.0 - forward.x * 0.0, forward.x * 1.0 - forward.y * 0.0));
-    let up = vec3<f32>(right.y * forward.z - right.z * forward.y, right.z * forward.x - right.x * forward.z, right.x * forward.y - right.y * forward.x);
-    $self.p[0] = eye.x; $self.p[1] = eye.y; $self.p[2] = eye.z;
-    $self.p[3] = forward.x; $self.p[4] = forward.y; $self.p[5] = forward.z;
-    $self.p[6] = right.x; $self.p[7] = right.y; $self.p[8] = right.z;
-    $self.p[9] = up.x; $self.p[10] = up.y; $self.p[11] = up.z;
-    $self.p[12] = tan(radians(pose.fov) / 2.0); $self.p[13] = pose.shift;
-}
-";
+const AIM_WGSL: &str = camera::aim_wgsl!("    $self.p[12] = tan(radians(pose.fov) / 2.0); $self.p[13] = pose.shift;\n");
 
 static CODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{PINHOLE_WGSL}{AIM_WGSL}"));
 

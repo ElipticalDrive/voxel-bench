@@ -30,15 +30,10 @@ impl Camera for Panoramic {
     }
 }
 
-/// The axes are found in `f64` and rounded once (once a frame; the rays stay `f32`).
+/// The camera of the camera data `p`.
 fn aimed(p: &View) -> Panoramic {
-    type V = [f64; 3];
-    let unit = |a: V| a.map(|x| x / (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt());
-    let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    let forward = unit([0, 1, 2].map(|i| f64::from(p.target[i]) - f64::from(p.eye[i])));
-    let right = unit(cross(forward, [0.0, 1.0, 0.0]));
-    let f32s = |v: V| v.map(|x| x as f32);
-    Panoramic { eye: p.eye, forward: f32s(forward), right: f32s(right), up: f32s(cross(right, forward)) }
+    let [forward, right, up] = camera::axes(p.eye, p.target);
+    Panoramic { eye: p.eye, forward, right, up }
 }
 
 impl Panoramic {
@@ -91,7 +86,8 @@ impl DynNode for Node {
     }
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 12>;
 fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
@@ -105,24 +101,10 @@ fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let dir = forward * (c * cos(lon)) + right * (c * sin(lon)) + up * sin(lat);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }
-fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
-    return vec4<u32>(0u, 0u, screen);
-}
-fn $self.unit(v: vec3<f32>) -> vec3<f32> {
-    return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
-}
-fn $self.aim() {
-    let pose = $any.view(0u);
-    let eye = vec3<f32>(pose.x, pose.y, pose.z);
-    let forward = $self.unit(vec3<f32>(pose.tx, pose.ty, pose.tz) - eye);
-    let right = $self.unit(vec3<f32>(forward.y * 0.0 - forward.z * 1.0, forward.z * 0.0 - forward.x * 0.0, forward.x * 1.0 - forward.y * 0.0));
-    let up = vec3<f32>(right.y * forward.z - right.z * forward.y, right.z * forward.x - right.x * forward.z, right.x * forward.y - right.y * forward.x);
-    $self.p[0] = eye.x; $self.p[1] = eye.y; $self.p[2] = eye.z;
-    $self.p[3] = forward.x; $self.p[4] = forward.y; $self.p[5] = forward.z;
-    $self.p[6] = right.x; $self.p[7] = right.y; $self.p[8] = right.z;
-    $self.p[9] = up.x; $self.p[10] = up.y; $self.p[11] = up.z;
-}
-";
+",
+    camera::whole_frame_wgsl!(),
+    camera::aim_wgsl!(""),
+);
 
 pub fn component() -> Component {
     Component {
