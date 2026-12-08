@@ -3,15 +3,14 @@
 //! design: a cell 2^20 or more from the origin along an axis is not held, so it states that it
 //! accepts only changes within 2^20 of the origin (`world_changes::NEAR_2_20`). The array has
 //! gaps, each a copy of the next entry (or past the last, a code no cell has), so a search finds
-//! an entry's code and material at its first copy; it is kept by the changes alone: a new
-//! entry takes the gap it lands on or moves the entries up to the nearest gap within
-//! [`REACH`] slots, a removed one turns its run into copies of the next; all is spread afresh
-//! (every other slot a gap) where no gap is that near or a run grows longer.
+//! an entry's code and material at its first copy; it is kept by the changes alone, a
+//! [`Gapped`] array.
 use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
+        gapped::{Gapped, Slot},
         kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
@@ -21,12 +20,6 @@ use mr_core::Component;
 /// The offset of every cell's code (2^20 on each axis: the cells held are those below it from
 /// the origin).
 const HALF: i32 = 1 << 20;
-
-/// The slots a change may move entries over before all is spread afresh.
-const REACH: usize = 64;
-
-/// The code past every cell's, of the gaps after the last entry.
-const END: (u64, u16) = (u64::MAX, 0);
 
 /// The Morton code of an offset: bit b of axis a at bit 3 b + a.
 fn code(r: [i32; 3]) -> u64 {
@@ -40,86 +33,15 @@ pub struct Cells {
     extent: Extent,
     min: [i32; 3],
     size: [i32; 3],
-    /// Per slot a code and material, in order of code: an entry, or a gap holding a copy of
-    /// the next slot.
-    sorted: Vec<(u64, u16)>,
-    /// The entries (not gaps), slot entries written (for the tests) and times spread afresh.
-    entries: usize,
-    touched: u64,
-    made: u64,
+    /// Per slot a code and material, in order of code: an entry, or a gap.
+    sorted: Gapped<(u64, u16)>,
 }
 
-impl Cells {
-    /// The slots spread afresh from the entries: every other one a gap.
-    fn rebuild(&mut self) {
-        self.made += 1;
-        let entries = self.entries_held();
-        self.sorted = entries.iter().flat_map(|&e| [e, e]).collect();
-        self.sorted.push(END);
-    }
-
-    /// The entries, without the gaps.
-    fn entries_held(&self) -> Vec<(u64, u16)> {
-        let s = &self.sorted;
-        let entry = |i: usize| s[i] != END && (i + 1 == s.len() || s[i + 1].0 != s[i].0);
-        (0..s.len()).filter(|&i| entry(i)).map(|i| s[i]).collect()
-    }
-
-    /// The first slot whose code is not below `c`.
-    fn find(&self, c: u64) -> usize {
-        self.sorted.partition_point(|e| e.0 < c)
-    }
-
-    /// Whether slot `i` is a gap.
-    fn gap(&self, i: usize) -> bool {
-        let s = &self.sorted;
-        s[i] == END || (i + 1 < s.len() && s[i + 1].0 == s[i].0)
-    }
-
-    /// The slots given `c` holding `m` (0: no entry); false (nothing done) where no gap is
-    /// near enough.
-    fn set(&mut self, c: u64, m: u16) -> bool {
-        let p = self.find(c);
-        let mut q = p;
-        while q < self.sorted.len() && self.sorted[q].0 == c {
-            q += 1;
-        }
-        if q > p {
-            // Held: its run p..q (gaps, then the entry).
-            if q - p > REACH {
-                return false;
-            }
-            let to = if m != 0 { (c, m) } else { self.sorted.get(q).copied().unwrap_or(END) };
-            self.sorted[p..q].fill(to);
-            self.entries -= (m == 0) as usize;
-            self.touched += (q - p) as u64;
-            return true;
-        }
-        if m == 0 {
-            return true;
-        }
-        if p < self.sorted.len() && self.gap(p) {
-            self.sorted[p] = (c, m);
-        } else {
-            let right = (p..self.sorted.len().min(p + REACH)).find(|&k| self.gap(k));
-            let left = (p.saturating_sub(REACH)..p).rev().find(|&k| self.gap(k));
-            match (left, right) {
-                (Some(j), r) if r.is_none_or(|k| p - j < k - p) => {
-                    self.sorted.copy_within(j + 1..p, j);
-                    self.sorted[p - 1] = (c, m);
-                    self.touched += (p - j) as u64;
-                }
-                (_, Some(k)) => {
-                    self.sorted.copy_within(p..k, p + 1);
-                    self.sorted[p] = (c, m);
-                    self.touched += (k - p + 1) as u64;
-                }
-                _ => return false,
-            }
-        }
-        self.entries += 1;
-        self.touched += 1;
-        true
+impl Slot for (u64, u16) {
+    /// The code past every cell's, of the gaps after the last entry.
+    const END: Self = (u64::MAX, 0);
+    fn key(&self) -> u64 {
+        self.0
     }
 }
 
@@ -132,7 +54,7 @@ impl VoxelVolume for Cells {
             return 0;
         }
         let c = code(cell.map(|v| v + HALF));
-        self.sorted.get(self.find(c)).filter(|e| e.0 == c).map_or(0, |e| e.1)
+        self.sorted.get(c).map_or(0, |e| e.1)
     }
 }
 
@@ -186,8 +108,7 @@ impl Layout for Cells {
             return;
         }
         let c = code(cell.map(|v| v + HALF));
-        let p = self.find(c);
-        let old = self.sorted.get(p).filter(|e| e.0 == c).map_or(0, |e| e.1);
+        let old = self.sorted.get(c).map_or(0, |e| e.1);
         if old == material {
             return;
         }
@@ -195,25 +116,13 @@ impl Layout for Cells {
             self.extent.count(cell, old == 0);
             (self.min, self.size) = self.extent.bounds();
         }
-        if !self.set(c, material) {
-            let held = self.entries_held();
-            let i = held.partition_point(|e| e.0 < c);
-            let mut held = held;
-            match (material, held.get(i).is_some_and(|e| e.0 == c)) {
-                (0, _) => drop(held.remove(i)),
-                (_, true) => held[i].1 = material,
-                (_, false) => held.insert(i, (c, material)),
-            }
-            self.entries = held.len();
-            self.sorted = held;
-            self.rebuild();
-        }
+        self.sorted.put(c, (material != 0).then_some((c, material)));
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let c = self;
         let mut head: Vec<u32> = [c.min, c.size].concat().into_iter().map(|v| v as u32).collect();
-        head.extend([c.sorted.len() as u32, 0]);
-        let sorted = c.sorted.iter().flat_map(|&(k, m)| [(k >> 32) as u32, k as u32, m as u32]).collect();
+        head.extend([c.sorted.slots().len() as u32, 0]);
+        let sorted = c.sorted.slots().iter().flat_map(|&(k, m)| [(k >> 32) as u32, k as u32, m as u32]).collect();
         vec![head, sorted]
     }
 }
@@ -242,7 +151,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
-    use crate::edges::world_changes::Change;
+    use crate::edges::{voxel_volume::gapped::REACH, world_changes::Change};
 
     /// At the bound of the region its input states: cells at both ends of it are held (the
     /// widest span it accepts), a cell one past either end lies outside it.
@@ -285,7 +194,7 @@ mod tests {
                 for _ in 0..r(10) + 10 {
                     let cell = [0; 3].map(|_| r(reach));
                     let material = if r(2) < 0 { 0 } else { 1 + r(2).unsigned_abs() as u16 };
-                    let (before, made) = (kept.touched, kept.made);
+                    let (before, made) = (kept.sorted.touched(), kept.sorted.made());
                     kept.apply(cell, material);
                     changed += 1;
                     if material == 0 {
@@ -293,15 +202,15 @@ mod tests {
                     } else {
                         cells.insert(cell, material);
                     }
-                    if kept.made == made {
-                        assert!(kept.touched - before <= REACH as u64 + 1, "round {round}");
+                    if kept.sorted.made() == made {
+                        assert!(kept.sorted.touched() - before <= REACH as u64 + 1, "round {round}");
                     }
                 }
                 let lo = cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
                 let hi = cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
                 let ends = lo.zip(hi).map_or(([0; 3], [0; 3]), |(lo, hi)| (lo, hi.map(|v| v + 1)));
                 assert_eq!(kept.bounds(), ends, "round {round}");
-                assert_eq!(kept.entries, cells.len(), "round {round}");
+                assert_eq!(kept.sorted.count(), cells.len(), "round {round}");
                 for z in -reach - 1..=reach + 1 {
                     for y in -reach - 1..=reach + 1 {
                         for x in -reach - 1..=reach + 1 {
@@ -311,7 +220,8 @@ mod tests {
                     }
                 }
             }
-            assert!(kept.made * 20 <= changed, "round {round}: spread afresh {} times", kept.made);
+            let made = kept.sorted.made();
+            assert!(made * 20 <= changed, "round {round}: spread afresh {made} times");
         }
     }
 }

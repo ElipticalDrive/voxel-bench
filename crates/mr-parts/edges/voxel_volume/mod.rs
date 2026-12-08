@@ -6,6 +6,7 @@ use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Category, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
+pub mod gapped;
 pub mod kept;
 pub mod octants;
 pub mod pointer_tree;

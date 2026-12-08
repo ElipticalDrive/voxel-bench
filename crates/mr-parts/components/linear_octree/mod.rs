@@ -4,17 +4,20 @@
 //! axis), each with its level (2^level cells a side) and its one material. Eight sibling leaves
 //! of one material merge into their parent; empty space has no leaf. A leaf's cells are the
 //! codes from its own to its own + 8^level, so a lookup is a binary search for the last leaf at
-//! or below the cell's code. The array is made afresh after each update (sorting the cells,
-//! O(n log n) for n cells, however few changed). Lossy by design: a cell outside the cube is
+//! or below the cell's code. The array is a [`Gapped`] one kept by the changes: a change
+//! splits the leaf holding its cell down to the cell (at most 7 L + 1 leaves for a leaf of
+//! level L) and merges eight siblings of one material up as far as they go, each leaf put
+//! into a gap; spread afresh only where gaps run out. Lossy by design: a cell outside the cube is
 //! not held, so it states that it accepts only changes within 2^20 of the origin
 //! (`world_changes::NEAR_2_20`). It offers `empty` for aligned cubes up to 2^20 a side (one
 //! range of codes: no leaf meets it); of any other box it cannot say.
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        gapped::{Gapped, Slot},
+        kept::{self, Extent, Kept, Layout, Update},
     },
     world_changes,
 };
@@ -42,14 +45,25 @@ impl Leaf {
     }
 }
 
+impl Slot for Leaf {
+    /// A code past every cell's, of the gaps after the last leaf.
+    const END: Self = Leaf { key: u64::MAX, level: 0, material: 0 };
+    fn key(&self) -> u64 {
+        self.key
+    }
+}
+
+/// The levels of the cube: a leaf of level [`LEVELS`] is the whole cube.
+const LEVELS: u32 = 21;
+
 #[derive(Clone, Default)]
 pub struct Octree {
-    /// Every non-empty cell (what the leaves are made from).
-    cells: HashMap<[i32; 3], u16>,
-    /// The bounds of the cells held (none: zero).
+    /// The bounds of the cells held, kept by the changes and as the code reads them (none:
+    /// zero).
+    extent: Extent,
     min: [i32; 3],
     max: [i32; 3],
-    leaves: Vec<Leaf>,
+    leaves: Gapped<Leaf>,
 }
 
 /// The cell's offset from the cube's corner, if it lies in the cube.
@@ -58,39 +72,45 @@ fn offset(cell: [i32; 3]) -> Option<[i32; 3]> {
     r.iter().all(|&v| (0..2 * HALF).contains(&v)).then_some(r)
 }
 
+/// The code of the lowest cell of the leaf of `level` holding code `c`.
+fn base(c: u64, level: u32) -> u64 {
+    c & !((1u64 << (3 * level)) - 1)
+}
+
 impl Octree {
-    /// The leaves made afresh from the cells.
-    fn rebuild(&mut self) {
-        let mut held: Vec<_> = self.cells.iter().filter(|(c, _)| offset(**c).is_some()).map(|(&c, &m)| (c, m)).collect();
-        let lo = held.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-        let hi = held.iter().map(|c| c.0).reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-        (self.min, self.max) = match (lo, hi) {
-            (Some(lo), Some(hi)) => (lo, hi.map(|v| v + 1)),
-            _ => ([0; 3], [0; 3]),
-        };
-        held.sort_unstable_by_key(|&(c, _)| code(offset(c).unwrap()));
-        self.leaves.clear();
-        for (c, m) in held {
-            self.leaves.push(Leaf { key: code(offset(c).unwrap()), level: 0, material: m });
-            // Eight siblings of one material at the top, in order: their parent instead.
-            while let [.., first, _, _, _, _, _, _, _] = self.leaves[..] {
-                let n = self.leaves.len();
-                let (l, size) = (first.level, 1u64 << (3 * first.level));
-                let siblings = l < 21 && first.key % (size << 3) == 0
-                    && (0..8).all(|i| self.leaves[n - 8 + i] == Leaf { key: first.key + i as u64 * size, ..first });
-                if !siblings {
-                    break;
-                }
-                self.leaves.truncate(n - 8);
-                self.leaves.push(Leaf { level: l + 1, ..first });
-            }
-        }
+    /// The last leaf whose code is at or below `c`.
+    fn last_at(&self, c: u64) -> Option<Leaf> {
+        self.leaves.last_at(c)
     }
 
-    /// The last leaf whose code is at or below `c`.
-    fn last_at(&self, c: u64) -> Option<&Leaf> {
-        let i = self.leaves.partition_point(|l| l.key <= c);
-        i.checked_sub(1).map(|i| &self.leaves[i])
+    /// Code `c` holding `material` (0: empty): the leaf holding it split down to it, its own
+    /// leaf put, eight siblings of one material merged up as far as they go.
+    fn put(&mut self, c: u64, material: u16) {
+        if let Some(leaf) = self.last_at(c).filter(|l| l.holds(c) && l.level > 0) {
+            self.leaves.put(leaf.key, None);
+            for level in 0..leaf.level {
+                let (at, size) = (base(c, level + 1), 1u64 << (3 * level));
+                for key in (0..8).map(|i| at + i * size).filter(|&k| base(c, level) != k) {
+                    self.leaves.put(key, Some(Leaf { key, level, ..leaf }));
+                }
+            }
+        }
+        if material == 0 {
+            self.leaves.put(c, None);
+            return;
+        }
+        self.leaves.put(c, Some(Leaf { key: c, level: 0, material }));
+        for level in 0..LEVELS {
+            let (at, size) = (base(c, level + 1), 1u64 << (3 * level));
+            let leaf = |key| Some(Leaf { key, level, material });
+            if !(0..8).map(|i| at + i * size).all(|k| self.leaves.get(k) == leaf(k)) {
+                break;
+            }
+            for k in (1..8).map(|i| at + i * size) {
+                self.leaves.put(k, None);
+            }
+            self.leaves.put(at, Some(Leaf { key: at, level: level + 1, material }));
+        }
     }
 }
 
@@ -206,17 +226,23 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 impl Layout for Octree {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
-    }
-    fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
+        let Some(r) = offset(cell) else { return };
+        let old = self.material(cell);
+        if old == material {
+            return;
+        }
+        if (old == 0) != (material == 0) {
+            self.extent.count(cell, old == 0);
+            (self.min, self.max) = self.extent.ends().map_or(([0; 3], [0; 3]), |(lo, hi)| (lo, hi.map(|v| v + 1)));
+        }
+        self.put(code(r), material);
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let t = self;
         let mut head: Vec<u32> = [t.min, t.max].concat().into_iter().map(|v| v as u32).collect();
-        head.extend([t.leaves.len() as u32, 0]);
+        head.extend([t.leaves.slots().len() as u32, 0]);
         let mut leaves: Vec<u32> =
-            t.leaves.iter().flat_map(|l| [(l.key >> 32) as u32, l.key as u32, l.level << 16 | l.material as u32]).collect();
+            t.leaves.slots().iter().flat_map(|l| [(l.key >> 32) as u32, l.key as u32, l.level << 16 | l.material as u32]).collect();
         if leaves.is_empty() {
             leaves = vec![0; 3];
         }
@@ -246,8 +272,41 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::edges::world_changes::Change;
+
+    /// The leaves made afresh from `cells`: sorted by code, eight siblings of one material at
+    /// the top merged into their parent as they come.
+    fn afresh(cells: &HashMap<[i32; 3], u16>) -> Vec<Leaf> {
+        let mut held: Vec<_> = cells.iter().filter_map(|(&c, &m)| Some((code(offset(c)?), m))).collect();
+        held.sort_unstable();
+        let mut leaves: Vec<Leaf> = vec![];
+        for (key, material) in held {
+            leaves.push(Leaf { key, level: 0, material });
+            while let [.., first, _, _, _, _, _, _, _] = leaves[..] {
+                let n = leaves.len();
+                let (l, size) = (first.level, 1u64 << (3 * first.level));
+                let siblings = l < LEVELS && first.key % (size << 3) == 0
+                    && (0..8).all(|i| leaves[n - 8 + i] == Leaf { key: first.key + i as u64 * size, ..first });
+                if !siblings {
+                    break;
+                }
+                leaves.truncate(n - 8);
+                leaves.push(Leaf { level: l + 1, ..first });
+            }
+        }
+        leaves
+    }
+
+    /// The octree kept by `cells` set in one batch.
+    fn of(cells: &HashMap<[i32; 3], u16>) -> Octree {
+        let changes: Vec<_> = cells.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+        let mut t = Octree::default();
+        kept::updated(&mut t, &Arc::new(changes));
+        t
+    }
 
     /// Random worlds (solid blocks of one material that merge, scattered cells, ties) agree
     /// with a map of the cells: every material, the bounds holding every cell, and `empty`
@@ -262,25 +321,26 @@ mod tests {
             seed % n
         };
         for round in 0..8 {
-            let mut t = Octree::default();
+            let mut cells = HashMap::new();
             for _ in 0..1 + next(1200) {
                 let cell = [0; 3].map(|_: i32| next(32) as i32 - 16);
                 let m = if round % 2 == 0 { 1 } else { next(3) as u16 + 1 };
-                t.cells.insert(cell, m);
+                cells.insert(cell, m);
             }
             for _ in 0..next(4) {
                 let org = [0; 3].map(|_: i32| (next(4) as i32 - 2) * 8);
                 for z in 0..8 {
                     for y in 0..8 {
                         for x in 0..8 {
-                            t.cells.insert([org[0] + x, org[1] + y, org[2] + z], 2);
+                            cells.insert([org[0] + x, org[1] + y, org[2] + z], 2);
                         }
                     }
                 }
             }
-            t.rebuild();
-            assert!(t.leaves.windows(2).all(|w| w[0].key < w[1].key));
-            let want = t.cells.clone();
+            let t = of(&cells);
+            assert_eq!(t.leaves.entries(), afresh(&cells));
+            assert!(t.leaves.entries().windows(2).all(|w| w[0].key < w[1].key));
+            let want = cells;
             let (lo, hi) = t.bounds();
             for _ in 0..3000 {
                 let cell = [0; 3].map(|_: i32| next(40) as i32 - 20);
@@ -315,9 +375,7 @@ mod tests {
         assert!(region.contains(&changes(&ends)));
         assert!(!region.contains(&changes(&[[hi + 1, 0, 0]])));
         assert!(!region.contains(&changes(&[[0, lo - 1, 0]])));
-        let mut t = Octree::default();
-        t.cells.extend(ends.iter().enumerate().map(|(i, &c)| (c, i as u16 + 1)));
-        t.rebuild();
+        let t = of(&ends.iter().enumerate().map(|(i, &c)| (c, i as u16 + 1)).collect());
         for (i, &c) in ends.iter().enumerate() {
             assert_eq!(t.material(c), i as u16 + 1, "end {i}");
             assert!(!t.empty(c, c.map(|v| v + 1)), "end {i} said empty");
@@ -325,5 +383,63 @@ mod tests {
         assert_eq!(t.material([lo + 1, lo, lo]), 0);
         assert_eq!(t.bounds(), ([lo; 3], [hi + 1; 3]));
         assert!(t.empty([0; 3], [1 << 19; 3]));
+    }
+
+    /// Random batches of changes (cells set and cleared in a small box, and aligned cubes of
+    /// one material filled or cleared, so leaves merge and split): the leaves kept by the
+    /// changes are the leaves made afresh from the cells, the bounds and every material the
+    /// same; one change adds or removes at most 7 L + 1 leaves (L the levels); spread afresh
+    /// in few batches.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let mut s = 53u64;
+        let (mut batches, mut remade) = (0, 0);
+        for round in 0..12 {
+            let mut r = |m: u32| mr_seeded::next(&mut s) % m;
+            let mut kept = Octree::default();
+            let mut cells = HashMap::new();
+            for _ in 0..30 {
+                let mut batch = HashMap::new();
+                for _ in 0..r(40) {
+                    let c = [0; 3].map(|_| r(16) as i32 - 8);
+                    batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(2) as u16 });
+                }
+                for _ in 0..r(3) {
+                    let side = 1 << r(3);
+                    let org = [0; 3].map(|_| (r(16) as i32 - 8) & -side);
+                    let m = r(3) as u16;
+                    for i in 0..side * side * side {
+                        let d = [i % side, i / side % side, i / side / side];
+                        batch.insert([0, 1, 2].map(|a| org[a] + d[a]), m);
+                    }
+                }
+                let changes: Vec<_> =
+                    batch.iter().map(|(&cell, &material)| Change { cell, material }).collect();
+                let was = kept.leaves.made();
+                let mut each = kept.clone();
+                for c in &changes {
+                    let before = each.leaves.count();
+                    each.apply(c.cell, c.material);
+                    let moved = each.leaves.count().abs_diff(before);
+                    assert!(moved <= 7 * LEVELS as usize + 1, "round {round}");
+                }
+                kept::updated(&mut kept, &Arc::new(changes));
+                remade += (kept.leaves.made() > was) as u32;
+                batches += 1;
+                batch.iter().for_each(|(&c, &m)| world_changes::put(&mut cells, c, m));
+                assert_eq!(kept.leaves.entries(), afresh(&cells), "round {round}");
+                assert_eq!(kept.leaves.count(), afresh(&cells).len(), "round {round}");
+                let lo = cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
+                let hi = cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
+                let ends = lo.zip(hi).map_or(([0; 3], [0; 3]), |(lo, hi)| (lo, hi.map(|v| v + 1)));
+                assert_eq!(kept.bounds(), ends, "round {round}");
+                for i in 0..20 * 20 * 20 {
+                    let c = [i % 20 - 10, i / 20 % 20 - 10, i / 400 - 10];
+                    assert_eq!(kept.material(c), cells.get(&c).copied().unwrap_or(0), "round {round}");
+                }
+            }
+        }
+        println!("linear_octree spread afresh in {remade} of {batches} batches");
+        assert!(remade * 4 < batches, "spread afresh in {remade} of {batches} batches");
     }
 }
