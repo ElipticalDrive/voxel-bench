@@ -781,7 +781,7 @@ fn a_source_is_checked_by_what_its_type_declares() {
     let s = check(&lib, "source", &SAMPLING);
     assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.why == "no reference of its type"), "{s:?}");
     // Declared, and no reference of the library; declared, and not taking the source's outputs.
-    let (list, text, near) = (std::any::type_name::<Vec<u32>>(), std::any::type_name::<String>(), std::any::type_name::<Near>());
+    let (list, text, near) = ("Vec<u32>", "String", "Near");
     refusal(
         &with("planted_values", values_checked_by::<Vec<u32>, String>),
         &format!("node type `planted_values` declares it is checked by nodes taking {list} and giving {text}: the library has no reference taking and giving that"),
