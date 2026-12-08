@@ -372,19 +372,15 @@ fn features_are_rows_of_outputs() {
     assert!(open(&e).doc.text().contains(&format!(" {on}=0\n")), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), on).value, 0.0);
+    assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
+    until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
+    assert_eq!(open(&e).session.state(), State::Runs { left_out: vec![format!("{on} (image)")] });
     e.push(row(&lines(&e, "image"), on).set(Some(1.0)));
     e.frame();
     assert_eq!(settled(&mut e, SIZE), lit);
-    // Those nothing on the path gives are listed; asked for all the same, the reason is on the
-    // row.
+    // Those nothing on the path gives are listed.
     let g = open(&e).doc.graph().clone();
-    make(&mut e, &[&format!("add-output seen {}", spine_ids().2), "output-knob seen some_feature 1"]);
-    until(&mut e, SIZE, "the reason", |e| !open(e).session.reasons().is_empty());
-    let mut l = lines(&e, "seen");
-    let reasons = open(&e).session.reasons().iter().map(|r| r.reason.clone()).collect();
-    assert!(boundary::place(&mut l, reasons).is_empty());
-    assert_eq!((row(&l, "some_feature").refused.len(), row(&l, "some_feature").default), (1, None));
-    make(&mut e, &["output-knob seen some_feature -"]);
+    make(&mut e, &[&format!("add-output seen {}", spine_ids().2)]);
     until(&mut e, SIZE, "the second output", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.len() == 2));
     assert_ne!(*open(&e).doc.graph(), g);
     assert!(says(&lines(&e, "seen"), &format!("{on}: not supported here")), "{:?}", lines(&e, "seen"));
@@ -714,6 +710,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     assert!(open(&e).doc.text().contains("lighting=1 textures=0\n"), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
+    assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
     e.push(row(&lines(&e, "image"), "textures").set(Some(1.0)));
     e.frame();
     assert_eq!(settled(&mut e, SIZE), lit);

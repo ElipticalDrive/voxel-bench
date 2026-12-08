@@ -166,8 +166,6 @@ impl Check {
                 i.fields = p.fields.clone();
             }
         }
-        // Each output's knobs (the features it is built with) as the pipeline's of that name.
-        reference.output_knobs = graph.output_knobs.iter().filter(|(o, _)| reference.outputs.iter().any(|(r, _)| r == o)).cloned().collect();
         let options = Options { fuse: false, ..Options::default() };
         let program = Program::compile_with(&reference, &lib, options).map_err(|errs| {
             let errs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();

@@ -76,12 +76,12 @@ show-as prim_hits_shade by t
 wait compiled
 wait 2 s
 shot target/editor/q-9-field.png
-output-knob image lighting 0
+input-field view lighting 0
 pick output image
 wait compiled
 wait 2 s
 shot target/editor/q-10-unlit.png
-output-knob image lighting -
+input-field view lighting 1
 wait compiled
 wait 1 s
 check now

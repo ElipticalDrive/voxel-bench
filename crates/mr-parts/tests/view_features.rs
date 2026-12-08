@@ -2,9 +2,9 @@
 //! type of the edge carrying the value (`mr_core::Parts::stated`): the planted type `Sight`
 //! states the parts `shine` and `gleam`, each set held its own Rust type (`Sight<B>`, B the
 //! bits held). A reader of it (`vglint`, the planted `planted::glint` with an input `view`
-//! reading both) is made with the features its view holds: frames equal those of the present
-//! mechanism (`glint`, its output knobs) on the CPU apart and fused and on the GPU; the built
-//! source without a feature holds none of its work. A passer carries the set forward; two
+//! reading both) is made with the features its view holds, on the CPU apart and fused and on
+//! the GPU, the output saying what the view leaves out; the built source without a feature
+//! holds none of its work. A passer carries the set forward; two
 //! views of different sets give two nodes built differently; a node whose inputs of one type
 //! hold different sets is refused, and so is a view requesting what none of its readers reads.
 use mr_testing::{recorded, unopened};
@@ -175,13 +175,7 @@ fn glint_inputs() -> Vec<Port> {
     vec![list("size"), list("x"), list("glow").only_with(SHINE), list("gleam").only_with(GLEAM)]
 }
 
-/// The present mechanism: `planted::glint`, its features asked by its output's knobs.
-fn glint() -> Component {
-    let f = over_frame("glint", &[1, 2, 3]);
-    component(glint_inputs(), vec![list("out")], f, planted::glint::new, planted::glint::CODE, GLINT)
-}
-
-/// The same node with an input `view` reading both features: made with those its view holds.
+/// `planted::glint` with an input `view` reading both features: made with those its view holds.
 fn vglint() -> Component {
     let mut inputs = glint_inputs();
     inputs.push(sight("view").reads("shine").reads("gleam"));
@@ -225,7 +219,6 @@ fn library(sources: &recorded::Sources) -> Library {
     lib.components_mut().extend([
         ("size", mr_core::component_maker(size)),
         ("ramp", mr_core::component_maker(ramp)),
-        ("glint", mr_core::component_maker(glint)),
         ("vglint", mr_core::component_maker(vglint)),
         ("pass_sight", mr_core::component_maker(pass_sight)),
         ("two_views", mr_core::component_maker(two_views)),
@@ -306,23 +299,25 @@ const WAYS: [(u32, u32); 4] = [(1, 1), (1, 0), (0, 1), (0, 0)];
 
 // ---- The tests.
 
-/// A view requesting both features, either or none gives the frames the present mechanism's
-/// output knobs give, on the CPU apart and fused and on the GPU; its edge's type holds the
-/// features requested; the built source of a feature not requested holds none of its work.
+/// A view requesting both features, either or none gives the frames of what it requests, on the
+/// CPU apart and fused and on the GPU, and the output says what the view leaves out; its edge's
+/// type holds the features requested; the built source of a feature not requested holds none of
+/// its work.
 #[test]
 fn a_view_requests_the_features_its_reader_is_made_with() {
     for how in HOWS {
         for (shine, gleam) in WAYS {
-            let present = format!("{FED}node n = glint\noutput n = n.out shine={shine} gleam={gleam}\n");
             let viewed = format!("{FED}input view : Vec<Sight<0>> shine={shine} gleam={gleam}\nnode n = vglint\nedge view -> n.view\noutput n = n.out\n");
-            let Some((mut a, _)) = compiled(&text(&present, how)) else {
+            let Some((mut b, sources)) = compiled(&text(&viewed, how)) else {
                 eprintln!("{how:?}: no device, skipped");
                 continue;
             };
-            let (mut b, sources) = compiled(&text(&viewed, how)).expect("opened once");
             let said = format!("{how:?} shine={shine} gleam={gleam}");
-            assert_eq!(frame(&mut b), frame(&mut a), "{said}");
             assert_eq!(frame(&mut b), [("n".into(), expect(shine, gleam))], "{said}");
+            let mut left_out = vec![];
+            left_out.extend((gleam == 0).then_some("gleam"));
+            left_out.extend((shine == 0).then_some("shine"));
+            assert_eq!(b.features()[0].left_out, left_out, "{said}");
             let mut held = vec![];
             held.extend((shine == 1).then_some("shine"));
             held.extend((gleam == 1).then_some("gleam"));

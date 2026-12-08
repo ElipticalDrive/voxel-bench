@@ -25,7 +25,7 @@ zoom 1.6 input spare
 pick input spare
 wait 0.5 s
 shot target/editor/i-spare.png
-output-knob image lighting 0
+input-field view lighting 0
 wait compiled
 wait 1 s
 fold output image off
@@ -47,7 +47,7 @@ check now
 wait 6 s
 shot target/editor/i-page.png
 undo
-output-knob image lighting -
+input-field view lighting 1
 isolate process
 wait compiled
 wait 6 s

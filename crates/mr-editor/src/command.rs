@@ -406,7 +406,6 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["remove-output", n] => Edit::RemoveOutput { name: s(n) },
         ["rename-output", n, to] => Edit::RenameOutput { name: s(n), to: s(to) },
         ["output-from", n, from] => Edit::SetOutputFrom { name: s(n), from: end(from)? },
-        ["output-knob", n, knob, v] => Edit::SetOutputKnob { name: s(n), knob: s(knob), value: number(v)? },
         ["insert", ..] => Edit::Insert(Box::new(mr_core::Graph::parse_in(&lines(rest), &mr_parts::library())?)),
         ["describe", ..] => Edit::Describe(lines(rest)),
         ["replace", ..] => Edit::Replace(lines(rest)),

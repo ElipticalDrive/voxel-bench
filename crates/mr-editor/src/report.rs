@@ -264,11 +264,10 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
     });
     out.push(Group::new("swaps", "swap checks", &[("function", false), ("how it compared", false)], rows.collect()));
 
-    let rows = features.iter().map(|f| {
-        let copies: Vec<&str> = f.copies.iter().map(String::as_str).collect();
-        vec![Cell::at(graph, &f.output), names(&f.supported), names(&f.left_out), names(&f.unsupported), names(&copies)]
-    });
-    const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("unsupported", false), ("copies", false)];
+    let rows = features
+        .iter()
+        .map(|f| vec![Cell::at(graph, &f.output), names(&f.supported), names(&f.left_out), names(&f.unsupported)]);
+    const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("unsupported", false)];
     out.push(Group::new("features", "features", FEATURES, rows.collect()));
 
     let rows = edges.iter().zip(made_from).map(|(e, of)| {

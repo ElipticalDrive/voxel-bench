@@ -1344,9 +1344,14 @@ fn settings(
         if knobs.is_empty() {
             let (_, supported) = mr_core::features::apply(&graph, lib).unwrap_or_else(|e| panic!("{said}:\n{text}{e:?}"));
             for feature in supported.iter().flat_map(|s| &s.supported).collect::<BTreeSet<_>>() {
+                // Not requested by the input nodes whose type states it.
                 let mut off = graph.clone();
-                for s in supported.iter().filter(|s| s.supported.contains(feature)) {
-                    off.set_output_knob(&s.output, feature, 0.0);
+                for i in &mut off.inputs {
+                    let port = mr_core::input::stored_type(lib, &i.ty).ok();
+                    if port.and_then(|p| p.parts).is_some_and(|p| p.stated.contains(feature)) {
+                        i.fields.retain(|f| f.0 != **feature);
+                        i.fields.push((feature.to_string(), 0.0));
+                    }
                 }
                 graphs.push((format!("{said} {feature} off"), off));
             }

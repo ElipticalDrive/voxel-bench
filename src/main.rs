@@ -1092,16 +1092,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let list = |l: &[&str]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
             for f in program.features() {
-                let copies = match f.copies.as_slice() {
-                    [] => String::new(),
-                    [one] => format!("; reads the copy `{one}` of a node made once per way it is asked"),
-                    many => format!(
-                        "; reads the copies {} of nodes made once per way they are asked",
-                        many.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
-                    ),
-                };
                 println!(
-                    "# output node {} features: supported {}; left out {}; not supported {}{copies}",
+                    "# output node {} features: supported {}; left out {}; not supported {}",
                     f.output,
                     list(&f.supported),
                     list(&f.left_out),

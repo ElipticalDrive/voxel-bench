@@ -197,11 +197,8 @@ pub struct Graph {
     pub edges: Vec<EdgeSpec>,
     /// Named outputs of the system and the output ports they show.
     pub outputs: Vec<(String, End)>,
-    /// Knobs set on output nodes (`output NAME = A.out knob=value`): per output, its knobs by
-    /// name. An output's knobs are the features it supports ([`crate::features`]).
-    pub output_knobs: Vec<(String, Vec<(String, f64)>)>,
     /// Per node, the features (by name) it is made without, as [`crate::features::apply`]
-    /// traced them from the outputs; set by the compiler, never written in the text.
+    /// traced them from the view; set by the compiler, never written in the text.
     pub without: Vec<(String, Vec<&'static str>)>,
     /// Per node, the parts of their types its ports hold, as [`crate::parts::apply`] traced
     /// them from the readers; set by the compiler, never written in the text.
@@ -273,25 +270,6 @@ impl Graph {
         }
     }
 
-    /// The knobs set on output node `output`, by name.
-    pub fn output_knob_list(&self, output: &str) -> &[(String, f64)] {
-        self.output_knobs.iter().find(|(o, _)| o == output).map_or(&[], |(_, k)| k)
-    }
-    /// Sets knob `knob` of output node `output` (a feature on, 1, or off, 0).
-    pub fn set_output_knob(&mut self, output: &str, knob: &str, value: f64) {
-        let at = match self.output_knobs.iter().position(|(o, _)| o == output) {
-            Some(at) => at,
-            None => {
-                self.output_knobs.push((output.into(), vec![]));
-                self.output_knobs.len() - 1
-            }
-        };
-        let list = &mut self.output_knobs[at].1;
-        match list.iter_mut().find(|(k, _)| k == knob) {
-            Some(k) => k.1 = value,
-            None => list.push((knob.into(), value)),
-        }
-    }
     /// The features node `node` is made without ([`Graph::without`](field@Graph::without)).
     pub fn without(&self, node: &str) -> Vec<&'static str> {
         self.without.iter().find(|(n, _)| n == node).map_or(vec![], |(_, w)| w.clone())
@@ -400,15 +378,12 @@ impl Graph {
                         observe,
                     })
                 }
-                ["output", name, "=", from, rest @ ..] => {
+                ["output", name, "=", from] => {
                     g.outputs.push((name.to_string(), end(from, line)?));
-                    if !rest.is_empty() {
-                        g.output_knobs.push((name.to_string(), knobs(rest, line, &[])?));
-                    }
                 }
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out [knob=value]...`"
+                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out`"
                     ));
                 }
             }
@@ -477,7 +452,6 @@ impl std::fmt::Display for Graph {
         }
         for (name, end) in &self.outputs {
             write!(f, "output {name} = {end}")?;
-            knobs(f, self.output_knob_list(name))?;
             writeln!(f)?;
         }
         Ok(())

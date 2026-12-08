@@ -669,7 +669,6 @@ fn folds(knobs: &[Knob], lines: &[boundary::Line]) -> Option<(usize, &'static st
         (knobs.len(), "knobs"),
         (count(|s| matches!(s, Sets::Field { .. })), "fields"),
         (count(|s| matches!(s, Sets::Setting { .. })), "settings"),
-        (count(|s| matches!(s, Sets::Feature { .. })), "features"),
         (lines.iter().filter(|l| !matches!(l, Line::Said(_))).count(), "rows"),
     ];
     of.into_iter().find(|o| o.0 > 0)

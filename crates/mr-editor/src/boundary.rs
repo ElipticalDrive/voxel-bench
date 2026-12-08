@@ -437,7 +437,6 @@ pub enum Sets {
     Setting { world: &'static str, setting: &'static str },
     Hold,
     Write(String),
-    Feature { output: String, feature: String },
     Process,
     Option(&'static str),
     Check,
@@ -502,7 +501,6 @@ impl Row {
             Sets::Setting { world, setting } => change(Change::Setting { world: world.into(), setting: setting.into(), value }),
             Sets::Hold => Command::Hold(on),
             Sets::Write(output) => change(Change::Write { output, on }),
-            Sets::Feature { output, feature } => Command::Edit(Which::Shown, Edit::SetOutputKnob { name: output, knob: feature, value }),
             Sets::Process => change(Change::Process(on)),
             Sets::Option(name) => change(Change::Option { name: name.into(), value }),
             Sets::Check => change(Change::Check(on)),
@@ -585,33 +583,22 @@ pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Ve
         let wrote = o.written.iter().find(|w| w.0 == name);
         out.push(Line::Said(wrote.map_or("nothing written yet".into(), |w| w.1.clone())));
     }
-    let set = graph.output_knob_list(name);
     let supported = o.features.iter().find(|s| s.output == name);
-    let knows = |feature: &str| supported.is_some_and(|s| s.supported.contains(&feature));
+    // A feature its path gives is requested by an input node (the view's knob, 0 where
+    // unsaid): set there.
     let row = |feature: &str| {
         let doc = library.features.get(feature).map_or("", |f| f.doc);
-        // A feature an input node requests (the view's knob, 0 where unsaid) is set there.
-        if let Some(i) = graph.inputs.iter().find(|i| library.stated(&i.ty).contains(&feature)) {
-            let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(0.0, |f| f.1);
-            let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
-            return Row { modes: OFF_ON, ..Row::of(sets, feature, value, 0.0, doc) };
-        }
-        let value = set.iter().rev().find(|k| k.0 == feature).map(|k| k.1);
-        let sets = Sets::Feature { output: name.into(), feature: feature.into() };
-        Row { modes: if value.is_none_or(|v| v == 0.0 || v == 1.0) { OFF_ON } else { &[] }, ..Row::of(sets, feature, value.unwrap_or(1.0), 1.0, doc) }
+        let i = graph.inputs.iter().find(|i| library.stated(&i.ty).contains(&feature))?;
+        let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(0.0, |f| f.1);
+        let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
+        Some(Row { modes: OFF_ON, ..Row::of(sets, feature, value, 0.0, doc) })
     };
-    for feature in supported.map_or(&[][..], |s| &s.supported) {
-        out.push(Line::Row(row(feature)));
-    }
-    for (knob, _) in set.iter().filter(|k| !knows(&k.0)) {
-        out.push(Line::Row(Row { default: None, ..row(knob) }));
-    }
     if let Some(s) = supported {
+        out.extend(s.supported.iter().copied().filter_map(row).map(Line::Row));
         if !s.left_out.is_empty() {
             out.push(Line::Said(format!("left out: {}", s.left_out.join(", "))));
         }
-        let unset = s.unsupported.iter().filter(|f| !set.iter().any(|k| k.0 == **f));
-        out.extend(unset.map(|f| Line::Said(format!("{f}: not supported here"))));
+        out.extend(s.unsupported.iter().map(|f| Line::Said(format!("{f}: not supported here"))));
     }
     out
 }

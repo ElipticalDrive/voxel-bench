@@ -1566,10 +1566,9 @@ fn knob_modes(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64
     modes.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)).map(|(k, m)| (k.to_string(), m.value)).collect()
 }
 
-/// `g` with every feature among `modes` that is no knob of `c` left out at each output
-/// supporting it, and every other feature `c` takes from an input stating it
+/// `g` with every feature `c` takes from an input stating it
 /// ([`crate::Parts::stated`](field@crate::Parts::stated)) requested at each input node of that
-/// input's type.
+/// input's type, but those among `modes` that are no knob of `c` (left out: not requested).
 fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g: Graph) -> Graph {
     let off: Vec<&str> = modes.iter().filter(|(k, _)| !c.knobs.iter().any(|d| d.name == *k)).map(|(k, _)| *k).collect();
     for spec in &mut g.inputs {
@@ -1579,16 +1578,6 @@ fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g:
             let read = c.inputs.iter().any(|p| p.ty == port.ty && p.reads.iter().any(|(r, _)| *r == f));
             if read && !spec.fields.iter().any(|(n, _)| n == f) {
                 spec.fields.push((f.to_string(), 1.0));
-            }
-        }
-    }
-    if off.is_empty() {
-        return g;
-    }
-    if let Ok((_, report)) = crate::features::apply(&g, lib) {
-        for s in report {
-            for f in s.supported.iter().filter(|f| off.contains(f)) {
-                g.set_output_knob(&s.output, f, 0.0);
             }
         }
     }

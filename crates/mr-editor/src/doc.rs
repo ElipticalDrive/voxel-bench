@@ -283,7 +283,6 @@ pub enum Edit {
     RemoveOutput { name: String },
     RenameOutput { name: String, to: String },
     SetOutputFrom { name: String, from: End },
-    SetOutputKnob { name: String, knob: String, value: Option<f64> },
 
     /// The leading comment.
     Describe(String),
@@ -386,12 +385,6 @@ fn said(g: &Graph) -> bool {
 pub fn apply(content: &Content, edit: &Edit) -> Result<Content, String> {
     let mut to = content.clone();
     make(&mut to, edit)?;
-    // As the text form orders them.
-    let knobs = std::mem::take(&mut to.graph.output_knobs);
-    let at = |o: &String| to.graph.outputs.iter().position(|(n, _)| n == o);
-    let mut knobs: Vec<_> = knobs.into_iter().filter(|(_, k)| !k.is_empty()).collect();
-    knobs.sort_by_key(|(o, _)| at(o));
-    to.graph.output_knobs = knobs;
     if said(&content.graph) && !said(&to.graph) {
         return Err("the text form of a graph cannot say that (a name with a space, `#`, `.` or `=` in it, or a word it gives a meaning)".into());
     }
@@ -537,26 +530,15 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
         Edit::RemoveOutput { name } => {
             output(g, name)?;
             g.outputs.retain(|o| o.0 != *name);
-            g.output_knobs.retain(|o| o.0 != *name);
         }
         Edit::RenameOutput { name, to } => {
             output(g, name)?;
             if name != to {
                 unused("an output node", to, g.outputs.iter().map(|o| &o.0))?;
                 output(g, name)?.0 = to.clone();
-                for o in g.output_knobs.iter_mut().filter(|o| o.0 == *name) {
-                    o.0 = to.clone();
-                }
             }
         }
         Edit::SetOutputFrom { name, from } => output(g, name)?.1 = from.clone(),
-        Edit::SetOutputKnob { name, knob, value } => {
-            output(g, name)?;
-            match g.output_knobs.iter_mut().find(|o| o.0 == *name) {
-                Some((_, knobs)) => set(knobs, knob, *value),
-                None => g.output_knobs.extend(value.map(|v| (name.clone(), vec![(knob.clone(), v)]))),
-            }
-        }
 
         Edit::Describe(text) => {
             let line = |l: &str| format!("# {l}").trim_end().to_string() + "\n";
@@ -585,7 +567,6 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
                 unused("an output node", &o.0, g.outputs.iter().map(|o| &o.0))?;
                 g.outputs.push(o.clone());
             }
-            g.output_knobs.extend(more.output_knobs.iter().cloned());
         }
         Edit::Replace(text) => *c = Content::parse(text)?,
         Edit::Several(edits) => {

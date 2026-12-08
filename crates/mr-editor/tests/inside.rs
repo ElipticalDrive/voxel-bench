@@ -11,13 +11,12 @@ use std::{
 use mr_core::{Field, Graph, Number, Program, Stored, Value, compile::Output, input};
 use mr_editor::{
     App,
-    boundary::{Around, Change, Checked},
-    command::{Command, Which},
+    boundary::{Around, Checked},
+    command::Command,
     describe::Described,
-    doc::{EdgeId, Item},
+    doc::EdgeId,
     editor::Editor,
-    gesture, report,
-    scene::{self, Form, Scene},
+    gesture,
     values::{self, BELOW, Column, Legend, Look, NOT_FINITE, OVER, Shown},
 };
 
@@ -429,141 +428,6 @@ fn a_tile_is_shown_as_its_menu_says() {
     let texts = at(&mut app, egui::pos2(5.0, 790.0));
     assert!(!texts.iter().any(|x| x.0.contains(" elements, ")));
     assert!(app.editor.log.iter().any(|l| l.text.contains("the view shows no tile of it")));
-}
-
-/// The spine with an output of its colour without lighting, and the edge into the shading, which
-/// is made once per way, observed.
-fn both_ways() -> String {
-    let text = graph_text("spine.graph");
-    text.replace("edge prim.hits -> shade.hits", "edge prim.hits -> shade.hits observe seen") + "output plain = shade.colour lighting=0\n"
-}
-
-/// The values of `e` that no output node of its graph gives: what it observes.
-fn observed(e: &Editor) -> Vec<String> {
-    let o = e.shown().unwrap();
-    let own = |name: &str| o.doc.graph().outputs.iter().any(|o| o.0 == name);
-    o.session.outputs().iter().filter(|v| !own(&v.name)).map(|v| v.name.clone()).collect()
-}
-
-#[test]
-fn an_edge_observed_once_per_way_is_a_tile_per_way() {
-    let mut e = Editor::default();
-    make(&mut e, "new");
-    make(&mut e, "check off");
-    assert!(make(&mut e, &format!("replace {}", both_ways().replace('\n', "\\n"))).is_empty());
-    until(&mut e, "observed", |e| e.compiled() && observed(e).len() == 2);
-    let names = observed(&e);
-    let goes = |e: &Editor| names.iter().map(|n| e.shown().unwrap().around.goes(n)).collect::<Vec<_>>();
-    use mr_parts::sink::Sink::{Nowhere, Window};
-    for n in &names {
-        let name = || n.clone();
-        for c in [Change::Look { output: name(), look: Some(Look::Table) }, Change::Max { output: name(), field: "t".into(), max: Some(4.0) }, Change::Goes { output: name(), to: Nowhere }] {
-            e.push(Command::Around(Which::Shown, c));
-            assert_eq!(e.frame(), Vec::<String>::new(), "{n}");
-        }
-    }
-    assert_eq!(goes(&e), [Nowhere, Nowhere]);
-    // What is said of it reads back, as it is kept and as a script says it.
-    let around = e.shown().unwrap().around.clone();
-    let mut again = Around { check: around.check, ..Around::default() };
-    for l in around.lines() {
-        match Command::parse(&l) {
-            Ok(Command::Around(_, c)) => again.take(&c),
-            other => panic!("{l}: {other:?}"),
-        }
-    }
-    assert_eq!(again, around);
-    // Its edge shown again: every tile of it, and no edit.
-    let version = e.shown().unwrap().doc.version();
-    assert!(make(&mut e, "show-edge prim.hits shade.hits").is_empty());
-    assert_eq!((goes(&e), e.shown().unwrap().doc.version()), (vec![Window, Window], version));
-    assert_eq!(make(&mut e, "goes other nowhere").len(), 1);
-}
-
-#[test]
-fn a_tile_of_an_edge_observed_once_per_way_stops_observing() {
-    let path = scratch().join("both-ways.graph");
-    fs::write(&path, both_ways()).unwrap();
-    let ctx = egui::Context::default();
-    let mut app = App::new(&[path.display().to_string()], None);
-    app.editor.push(Command::parse("dock view centre").unwrap());
-    let t = Instant::now();
-    let mut time = 0.0;
-    let mut frame = |app: &mut App, events| {
-        assert!(t.elapsed() < Duration::from_secs(120));
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        painted(app, &ctx, time, events)
-    };
-    let mut pressed = |app: &mut App, text: &str| {
-        let pos = loop {
-            if let Some(x) = frame(app, vec![]).iter().find(|x| x.0 == text) {
-                break x.1.center();
-            }
-        };
-        frame(app, vec![]);
-        frame(app, vec![egui::Event::PointerMoved(pos)]);
-        for pressed in [true, false] {
-            frame(app, vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
-        }
-        frame(app, vec![]);
-        frame(app, vec![])
-    };
-    // The menu of the first of its tiles.
-    let texts = pressed(&mut app, "t ⏷");
-    let stop = "remove the tile and stop observing";
-    assert!(texts.iter().any(|x| x.0 == stop) && texts.iter().any(|x| x.0 == "remove the tile, the edge still observed"), "{texts:?}");
-    pressed(&mut app, stop);
-    assert!(app.editor.shown().unwrap().doc.graph().edges.iter().all(|e| e.observe.is_none()));
-}
-
-#[test]
-fn how_an_edge_made_once_per_way_came_out_is_shown() {
-    let path = scratch().join("both-ways-made.graph");
-    fs::write(&path, both_ways()).unwrap();
-    let ctx = egui::Context::default();
-    let mut app = App::new(&[path.display().to_string()], None);
-    let edge = "prim.hits -> shade.hits";
-    let t = Instant::now();
-    let mut time = 0.0;
-    let mut frame = |app: &mut App| {
-        assert!(t.elapsed() < Duration::from_secs(120));
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        painted(app, &ctx, time, vec![])
-    };
-    while app.editor.shown().is_none() {
-        frame(&mut app);
-    }
-    for c in ["pick edge prim.hits shade.hits", "check off"] {
-        app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
-    }
-    while !(app.editor.compiled() && observed(&app.editor).len() == 2) {
-        frame(&mut app);
-    }
-    frame(&mut app);
-    let texts = frame(&mut app);
-    let o = app.editor.shown().unwrap();
-    let status = o.session.status().unwrap();
-    assert_eq!(status.made_from.len(), status.edges.len());
-    let made: Vec<_> = status.edges.iter().zip(&status.made_from).filter(|m| m.1 == edge).map(|m| m.0.clone()).collect();
-    assert!(made.len() == 2 && made.iter().all(|m| m.edge != edge), "{made:?}");
-    // The inspector: each of them, by its own ends.
-    assert!(!texts.iter().any(|x| x.0 == "nothing yet"), "{texts:?}");
-    for m in &made {
-        assert!(texts.iter().any(|x| x.0 == m.edge), "{}: {texts:?}", m.edge);
-    }
-    // The canvas: what its wire says.
-    let scene = scene::Shown { graph: o.doc.graph(), layout: &o.doc.layout, library: &app.editor.library, reasons: &[], failure: None, status: Some(status), building: &[], form: Form::Full, outside: app.editor.outside(o) };
-    let scene = Scene::of(&scene, &mut |_, _, _| [10.0, 10.0]);
-    let line = scene.lines.iter().find(|l| matches!(&l.item, Item::Edge(id) if id.to_string() == edge)).unwrap();
-    assert_eq!(line.how, made);
-    // The status pane: each of its rows is the edge.
-    let rows = report::groups(o, &app.editor.library, None).into_iter().find(|g| g.key == "edges").unwrap().rows;
-    for m in &made {
-        let row = rows.iter().find(|r| r[0].text == m.edge).unwrap();
-        assert!(matches!(&row[0].item, Some(Item::Edge(id)) if id.to_string() == edge), "{:?}", row[0].item);
-    }
 }
 
 #[test]

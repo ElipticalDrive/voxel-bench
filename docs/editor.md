@@ -420,8 +420,8 @@ with the worlds that feed it: one click makes that world feed that input alone.
 
 **An output node** shows its name, its type, where it goes (`to view`, `to file PATH`, `to
 nowhere`: a picker; `view` where a tile can show the value), and the graph's features as rows,
-one per feature its path supports (on or off), `left out: ...` for what the output leaves out
-and, dim, `FEATURE: not supported here`. For a file there is `write` (every frame) and `write
+one per feature its path supports, each the knob of the view input requesting it (on or off),
+`left out: ...` for what its view does not request and, dim, `FEATURE: not supported here`. For a file there is `write` (every frame) and `write
 one` (the frame shown), and what was last written.
 
 **The graph's own page** (the Inspector with nothing selected): the file's leading comment,
@@ -487,7 +487,7 @@ interval); `counts` (device waits, functions run and units run in the last frame
 on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
 component, kernel and what it runs in); `builds` (function, API, when, seconds, size, how;
 failures and those under way); `swap checks`; `features` (per output: supported, left out,
-unsupported, copies); `edges` (how each came out; folded at first); `builds kept on disk` (per
+unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
 API, with the limit, and `clear`); `check against the reference` (per output, the equal share
 and each kind of difference; the corner cases). A node's or edge's name in a table selects it on the canvas.
 
@@ -784,7 +784,6 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `remove-output` | `OUTPUT` | remove an output node |
 | `rename-output` | `OUTPUT NEW` | rename an output node |
 | `output-from` | `OUTPUT A.out` | what an output node shows |
-| `output-knob` | `OUTPUT FEATURE VALUE or -` | set a feature of an output node |
 | `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
 | `world` | `INPUT WORLD` | which world feeds an input |

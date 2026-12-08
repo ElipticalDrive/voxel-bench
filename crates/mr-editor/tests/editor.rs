@@ -94,13 +94,11 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
         vec![Edit::RenameInput { name: i.clone(), to: s("ii") }],
         vec![Edit::SetInputType { name: i.clone(), ty: s("Arc<Vec<Some>>") }],
         vec![Edit::SetField { name: i.clone(), field: s("ff"), value: Some(-2.5) }, Edit::SetField { name: i, field: s("ff"), value: None }],
-        vec![Edit::AddOutput { name: s("oo"), from: end(&n, "x") }, Edit::SetOutputKnob { name: s("oo"), knob: s("ff"), value: Some(0.0) }],
-        vec![Edit::AddOutput { name: s("oo"), from: end(&n, "x") }, Edit::SetOutputKnob { name: s("oo"), knob: s("ff"), value: Some(0.0) }, Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: Some(1.0) }],
-        vec![Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: Some(0.0) }, Edit::RenameOutput { name: o.clone(), to: s("oo") }],
-        vec![Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: Some(0.0) }, Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: None }],
-        vec![Edit::SetOutputKnob { name: o.clone(), knob: s("ff"), value: Some(0.0) }, Edit::RemoveOutput { name: o.clone() }],
+        vec![Edit::AddOutput { name: s("oo"), from: end(&n, "x") }],
+        vec![Edit::RenameOutput { name: o.clone(), to: s("oo") }],
+        vec![Edit::RemoveOutput { name: o.clone() }],
         vec![Edit::SetOutputFrom { name: o, from: end(&n, "x") }],
-        vec![Edit::Insert(Box::new(Graph::parse("kernel kk = a\ninput ii : T\nnode nn = c in kk\nedge ii -> nn.x late\noutput oo = nn.y f=0\n").unwrap()))],
+        vec![Edit::Insert(Box::new(Graph::parse("kernel kk = a\ninput ii : T\nnode nn = c in kk\nedge ii -> nn.x late\noutput oo = nn.y\n").unwrap()))],
         vec![Edit::Describe(s("What it is.\n\nAnd more."))],
         vec![Edit::Replace(s("# Another.\nnode a = some_component k=2\noutput o = a.x\n"))],
         vec![Edit::Several(vec![Edit::AddNode { id: s("nn"), component: s("c") }, Edit::Bind(EdgeId { from: end("nn", "x"), to: end(&n, "y") })])],
@@ -143,15 +141,15 @@ fn every_edit_is_exact_and_undone() {
 /// What an edit says, and nothing else.
 #[test]
 fn edits_drop_and_rename_only_what_they_say() {
-    let content = Content::parse("# A graph.\n\nkernel k = a\ninput i : T\nnode a = c in k x=1\nnode b = c\nedge i -> a.in\nedge a.out -> b.in late\noutput o = b.out f=0\noutput p = a.out\n").unwrap();
+    let content = Content::parse("# A graph.\n\nkernel k = a\ninput i : T\nnode a = c in k x=1\nnode b = c\nedge i -> a.in\nedge a.out -> b.in late\noutput o = b.out\noutput p = a.out\n").unwrap();
     let after = |e: Edit| apply(&content, &e).map(|c| c.text());
     let s = str::to_string;
     let lead = "# A graph.\n\ninput i : T\nkernel k = a\n";
     assert_eq!(content.description(), "A graph.");
-    assert_eq!(after(Edit::RemoveNode { id: s("a") }).unwrap(), format!("{lead}node b = c\noutput o = b.out f=0\noutput p = a.out\n"));
+    assert_eq!(after(Edit::RemoveNode { id: s("a") }).unwrap(), format!("{lead}node b = c\noutput o = b.out\noutput p = a.out\n"));
     assert_eq!(
         after(Edit::RenameNode { id: s("a"), to: s("n") }).unwrap(),
-        format!("{lead}node n = c in k x=1\nnode b = c\nedge i.value -> n.in\nedge n.out -> b.in late\noutput o = b.out f=0\noutput p = n.out\n")
+        format!("{lead}node n = c in k x=1\nnode b = c\nedge i.value -> n.in\nedge n.out -> b.in late\noutput o = b.out\noutput p = n.out\n")
     );
     // Refused: nothing to make it on, a taken name, what the text form cannot say.
     let edge = EdgeId { from: end("a", "out"), to: end("b", "in") };

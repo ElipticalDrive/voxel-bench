@@ -140,7 +140,6 @@
 //! remove-output o
 //! rename-output o p
 //! output-from o n.out
-//! output-knob o some_feature 0
 //! lock i x
 //! lock i x 3.5
 //! drive i x
@@ -352,7 +351,6 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("remove-output", "OUTPUT", "remove an output node"),
     ("rename-output", "OUTPUT NEW", "rename an output node"),
     ("output-from", "OUTPUT A.out", "what an output node shows"),
-    ("output-knob", "OUTPUT FEATURE VALUE or -", "set a feature of an output node"),
     ("lock", "INPUT FIELD [VALUE]", "make a field the value typed (the one it has, or the one given)"),
     ("drive", "INPUT FIELD", "what drives a field again (the pose flown, the size of the view)"),
     ("world", "INPUT WORLD", "which world feeds an input"),

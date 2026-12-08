@@ -228,7 +228,6 @@ pub fn fragment(graph: &Graph, items: &[Item]) -> Graph {
     let edges = graph.edges.iter().filter(|e| inside(&e.from) && inside(&e.to)).cloned().collect();
     let outputs: Vec<_> = graph.outputs.iter().filter(|(n, e)| has(Item::Output(n.clone())) && inside(e)).cloned().collect();
     out.kernels = graph.kernels.iter().filter(|(k, _)| out.nodes.iter().any(|n| n.kernel.as_ref() == Some(k))).cloned().collect();
-    out.output_knobs = graph.output_knobs.iter().filter(|(o, _)| outputs.iter().any(|p| p.0 == *o)).cloned().collect();
     (out.edges, out.outputs) = (edges, outputs);
     out
 }
@@ -262,12 +261,9 @@ pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
         new(&mut e.to.node);
         e.observe.iter_mut().for_each(&mut value);
     }
-    let knobs = std::mem::take(&mut out.output_knobs);
     for (name, from) in &mut out.outputs {
-        let was = name.clone();
         new(&mut from.node);
         value(name);
-        out.output_knobs.extend(knobs.iter().filter(|k| k.0 == was).map(|k| (name.clone(), k.1.clone())));
     }
     let items = out.inputs.iter().map(|i| Item::Input(i.name.clone()));
     let items = items.chain(out.nodes.iter().map(|n| Item::Node(n.id.clone())));
