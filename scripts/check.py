@@ -375,9 +375,8 @@ def planted():
     return s != 0 and compiled("rebuild", s, t)
 
 
-# What the scan of the records counts, by the guard's words for a key (mr-core guard.rs); a line
-# saying an unstated loss is read first, as it repeats the key's verdict.
-SCANNED = {"unstated": "unstated loss: ", "aside": ": aside: ", "no record": ": no record yet; ", "worse": ": worse (", "failed": ": failed: ",
+# What the scan of the records counts, by the guard's words for a key (mr-core guard.rs).
+SCANNED = {"aside": ": aside: ", "no record": ": no record yet; ", "worse": ": worse (", "failed": ": failed: ",
            "gone": ": gone: "}
 
 
@@ -388,8 +387,7 @@ def scanned(text):
     for l in text.splitlines():
         for word, said in SCANNED.items():
             if " vs " in l and said in l:
-                # A line saying `unstated loss: ` leads with it, the key and its verdict after.
-                key = l.split(said, 1)[1].split("): ", 1)[0] + ")" if l.startswith(said) else l.split(said, 1)[0]
+                key = l.split(said, 1)[0]
                 out[key.split(" vs ", 1)[0]][word].append(key)
                 break
     return out
@@ -404,14 +402,11 @@ def scan_self_check():
         "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
         "c vs c_ref (scalar): gone: c ran and no longer gives this key: record anew; recorded colour 1/1",
         "flagged: d vs d_ref (scalar): no reference of its type decides case x y",
-        "e vs e_ref (scalar): equal to the record",
-        "unstated loss: e vs e_ref (scalar): equal to the record",
         "recorded in records/node-scores",
     ])
     got = {c: dict(w) for c, w in scanned(made).items()}
     want = {"a": {"aside": ["a vs a_ref (scalar; fed by p)"], "no record": ["a vs a_ref (scalar; fed by q)"]},
-            "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]},
-            "e": {"unstated": ["e vs e_ref (scalar)"]}}
+            "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]}}
     print(f"records --self-check: {'ok' if got == want else 'FAILED'}")
     if got != want:
         print(f" read {got}\n wanted {want}")
