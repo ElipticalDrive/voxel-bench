@@ -177,6 +177,12 @@ hostile to other instruction sets or platforms without a technical reason.
   way of talking to the renderer, in the graph's own representation. Each is typed, and its
   value is set by the caller of the renderer. Compilation may reduce the distinction to a much
   lower-level interface (owner, 2026-11-30).
+  Neither an input node nor an output node is a part of the graph (owner, 2026-12-08): that it
+  looks like a node from inside is an appearance, kept so the graph's nodes know nothing of
+  what lies outside. It is the interface between the outside and the inside of the renderer,
+  and the compiled output need hold no such detour. **◇** So an input node may hold knobs that
+  are no part of the value it hands in: they are read only by the code outside the graph, and
+  the graph never receives them.
   **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
   the nodes behind it make of it what they like (a camera node makes rays of a pose).
 - An input tells what it holds: its type and the parts of it its readers read. A value is set
@@ -189,7 +195,9 @@ hostile to other instruction sets or platforms without a technical reason.
 - A world neither contains nor offers views (owner, 2026-12-07). What restricts or prepares a
   view (only level or only orthographic views, for a component accepting no other; lights
   placed for the viewer's convenience from what is in view) is a knob of the view input, work
-  of the editor's side, never a node of the renderer.
+  of the editor's side, never a node of the renderer. A world's sky and lights following its
+  day are the same (owner, 2026-12-08): the editor setting the graph's inputs by itself, no
+  part of the graph.
 - The size of the display output is a knob, and it belongs to the camera, being a
   description of the rendered output: it arrives with the camera data at its input node.
   Changing it may require a rebuild. The screen is no domain of the core, only a grid sized

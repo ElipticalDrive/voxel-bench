@@ -227,10 +227,13 @@ G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
               -- the program's way of talking to the renderer, in the graph's own representation
 G9i o:12-02 must all n: InputNode | "n tells what it holds (its type and the parts of it its readers read); a value is set with what it is made of, and one of another type or other parts is refused, naming n, what it holds and what was given"
 G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
+G9x o:12-08 never some n: InputNode + OutputNode | "n is a part of the graph"   -- its look of a node keeps the graph's nodes knowing nothing of the outside; it is the interface between outside and inside
+G9y p  may   all n: InputNode | "n holds knobs that are no part of the value it hands in, read only by the code outside the graph"
 G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
 G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
 G9u o:12-07 never "a world contains or offers views"
 G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
+G9z o:12-08 must "a world's sky and lights following its day are the editor setting the graph's inputs by itself, no part of the graph"
 G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
