@@ -15,6 +15,8 @@ pub type Corners = [[f32; 3]; 3];
 
 /// Items a ray meets, by index.
 pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
+    /// What a query meeting them loses against the references of its type ([`mr_core::Loss`]).
+    const LOSS: mr_core::Loss;
     fn corners(&self) -> Vec<Corners>;
     /// Where a ray from `o` along `d` meets item `i` before `tmax`, and the side met.
     fn meet(&self, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)>;

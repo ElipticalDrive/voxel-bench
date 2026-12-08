@@ -11,6 +11,7 @@ use mr_core::Element;
 pub type Family = (&'static str, &'static str);
 
 impl Items for Value {
+    const LOSS: mr_core::Loss = super::LOSS;
     fn corners(&self) -> Vec<Corners> {
         self.iter().map(|t| t.corners).collect()
     }

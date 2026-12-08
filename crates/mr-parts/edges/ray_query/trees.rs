@@ -87,6 +87,7 @@ pub fn component<I: Items, T: Walk>(
                 .to_vec(),
             ..Default::default()
         },
+        loss: I::LOSS,
         ..Component::new(doc, mr_core::node_maker(make))
     }
 }
