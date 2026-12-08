@@ -2,7 +2,7 @@
 //! triangles as the items a walk meets ([`Items`]), and per family of trees (one node layout
 //! and walk) its walk in WGSL and its query for scalar code, as [`Family`] a component built by
 //! the shared body is given.
-use super::{Triangle, Value, meet::{self, meet}, orientation32};
+use super::{Triangle, Value, meet::meet};
 use crate::tree_mesh::{Corners, Items, Mesh, Node};
 use crate::{box_tree, kd_tree};
 use mr_core::Element;
@@ -22,7 +22,7 @@ impl Items for Value {
         self[i as usize].material
     }
     fn orientation(&self, i: u32, facing: bool) -> [f32; 3] {
-        orientation32(meet::normal(&self[i as usize]), facing)
+        self[i as usize].orientation(facing)
     }
     fn words(&self) -> Vec<u32> {
         let mut words = vec![];

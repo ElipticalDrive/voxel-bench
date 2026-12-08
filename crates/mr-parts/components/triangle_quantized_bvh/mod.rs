@@ -13,8 +13,9 @@ mod tree;
 
 use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},
-    triangles::{self, Triangle, meet::{self, meet}},
+    triangles::{self, Triangle},
 };
+use crate::tree_mesh::Nearest;
 use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
 /// The triangles, the tree over them, and how far past a hit the point naming its cell is taken.
@@ -23,22 +24,9 @@ pub struct Mesh(triangles::Value, std::sync::Arc<tree::Tree>, f32);
 impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin, ray.dir);
-        // The nearest so far: t, the triangle's index, the side met.
-        let mut best: Option<(f32, u32, bool)> = None;
-        self.1.walk(o, d, tmax, |i| {
-            if let Some((t, facing)) = meet(&self.0[i as usize], o, d, tmax)
-                && best.is_none_or(|(bt, bi, _)| t < bt || (t == bt && i < bi))
-            {
-                best = Some((t, i, facing));
-            }
-            best.map_or(f32::INFINITY, |b| b.0)
-        });
-        best.map(|(t, i, facing)| {
-            let tri = &self.0[i as usize];
-            Hit::new(t, ray_query::cell_behind(ray, t, self.2), tri.material).orientation(|| {
-                triangles::orientation32(meet::normal(tri), facing)
-            })
-        })
+        let mut best = Nearest::default();
+        self.1.walk(o, d, tmax, |i| best.offer(&self.0, i, o, d, tmax));
+        ray_query::trees::hit(&self.0, ray, self.2, best.0)
     }
 }
 
@@ -271,18 +259,8 @@ mod tests {
                 }
                 let ray = Ray { origin, dir };
                 let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-                let mut want: Option<(f32, usize, bool)> = None;
-                for (i, tri) in tris.iter().enumerate() {
-                    if let Some((t, facing)) = meet(tri, origin, dir, 1000.0)
-                        && want.is_none_or(|(bt, ..)| t < bt)
-                    {
-                        want = Some((t, i, facing));
-                    }
-                }
-                let want: Option<Hit<Full>> = want.map(|(t, i, facing)| {
-                    Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tris[i].material)
-                        .orientation(|| triangles::orientation32(meet::normal(&tris[i]), facing))
-                });
+                let want: Option<Hit<Full>> =
+                    ray_query::trees::every_item_tried(&node.tris, &ray, 1000.0, ray_query::BEHIND);
                 met += want.is_some() as u32;
                 assert_eq!(got, want, "round {round}, ray {ray:?}");
             }

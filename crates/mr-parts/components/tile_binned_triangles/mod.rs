@@ -15,8 +15,9 @@ use crate::edges::{
     camera_data::{self, View},
     field::{self, Field},
     ray_query::{self, Hit, Set},
-    triangles::{self, Triangle, meet::{self, meet}},
+    triangles,
 };
+use crate::tree_mesh::Nearest;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 pub struct Node {
@@ -68,21 +69,13 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
 ) -> Hit<O> {
     let size = node.size.max(1);
     let ray = cam.ray(px, screen);
-    let mut best: Option<(f32, &Triangle, bool)> = None;
+    let mut best = Nearest::default();
     let Some(bin) = node.bins.get(((px[1] / size) * node.across + px[0] / size) as usize) else { return Hit::MISS };
     for &i in bin {
-        let tri = &set[i as usize];
-        let Some((t, facing)) = meet(tri, ray.origin, ray.dir, node.tmax) else { continue };
-        if best.is_none_or(|(bt, ..)| t < bt) {
-            best = Some((t, tri, facing));
-        }
+        best.offer(set, i, ray.origin, ray.dir, node.tmax);
     }
-    best.map_or(Hit::MISS, |(t, tri, facing)| {
-        Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
-            triangles::orientation32(meet::normal(tri), facing)
-        })
-        .placed(&ray)
-    })
+    let hit = ray_query::trees::hit(set, &ray, ray_query::BEHIND, best.0);
+    hit.map_or(Hit::MISS, |h| h.placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
     set: &triangles::Value, cam: &C) -> Hit<O>);
@@ -164,6 +157,7 @@ pub fn component() -> Component {
 mod tests {
     use super::*;
     use crate::edges::ray_query::Full;
+    use crate::edges::triangles::{Triangle, meet::meet};
     use camera::Pinhole;
 
     /// Tiled triangles equal the nearest of all triangles by the same test, over random

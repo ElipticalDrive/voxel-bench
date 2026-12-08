@@ -78,9 +78,8 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
             let ray = cam.ray([x, y], screen);
             let met = meet::meet_prepared(&prepared, ray.origin, ray.dir, node.tmax);
             if let Some((t, facing)) = met {
-                let hit = Hit::new(t, ray_query::cell_behind(&ray, t, ray_query::BEHIND), tri.material).orientation(|| {
-                    triangles::orientation32(meet::normal(tri), facing)
-                })
+                let cell = ray_query::cell_behind(&ray, t, ray_query::BEHIND);
+                let hit = Hit::new(t, cell, tri.material).orientation(|| tri.orientation(facing))
                 .placed(&ray);
                 hits.push((y * screen[0] + x, t, hit));
             }

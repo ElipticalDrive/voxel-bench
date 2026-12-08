@@ -71,6 +71,15 @@ pub struct Triangle {
     pub material: u16,
 }
 
+impl Triangle {
+    /// Its unit normal turned towards the side a ray met (`facing`: the side the corners'
+    /// normal points to), in `f32` ([`orientation32`]).
+    #[inline]
+    pub fn orientation(&self, facing: bool) -> [f32; 3] {
+        orientation32(meet::normal(self), facing)
+    }
+}
+
 /// The orientation a hit on a triangle reports: its geometric normal `n` (corners b - a cross
 /// c - a) as a unit vector, turned towards the side the ray came from (`facing`: the ray met the
 /// side `n` points to).

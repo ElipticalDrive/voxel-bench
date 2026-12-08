@@ -7,8 +7,9 @@
 //! device as words.
 use crate::edges::{
     ray_query::{self, Hit, Set, RayQuery},
-    triangles::{self, Triangle, meet::{self, meet}},
+    triangles::{self, Triangle},
 };
+use crate::tree_mesh::Nearest;
 use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
 /// The triangles, and how far past a hit the point naming its cell is taken.
@@ -16,21 +17,11 @@ pub struct Mesh(triangles::Value, f32);
 
 impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let (o, d) = (ray.origin, ray.dir);
-        // The nearest so far: t, the triangle, the side met.
-        let mut best: Option<(f32, &Triangle, bool)> = None;
-        for tri in self.0.iter() {
-            let Some((t, facing)) = meet(tri, o, d, tmax) else { continue };
-            if best.is_some_and(|(b, ..)| b <= t) {
-                continue;
-            }
-            best = Some((t, tri, facing));
+        let mut best = Nearest::default();
+        for i in 0..self.0.len() as u32 {
+            best.offer(&self.0, i, ray.origin, ray.dir, tmax);
         }
-        best.map(|(t, tri, facing)| {
-            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material).orientation(|| {
-                triangles::orientation32(meet::normal(tri), facing)
-            })
-        })
+        ray_query::trees::hit(&self.0, ray, self.1, best.0)
     }
 }
 

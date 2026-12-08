@@ -10,10 +10,24 @@ use mr_core::{
 
 impl<I: Items, T: Walk, O: Set> RayQuery<O> for Mesh<I, T> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let (t, i, facing) = self.nearest(ray.origin, ray.dir, tmax)?;
-        let hit = Hit::new(t, cell_behind(ray, t, self.behind), self.items.material(i));
-        Some(hit.orientation(|| self.items.orientation(i, facing)))
+        hit(&self.items, ray, self.behind, self.nearest(ray.origin, ray.dir, tmax))
     }
+}
+
+/// The hit of a ray on the item of `items` met (t, its index, the side; [`Nearest`]): its cell
+/// `behind` past it, its material and, where asked, its orientation.
+///
+/// [`Nearest`]: crate::tree_mesh::Nearest
+#[inline]
+pub fn hit<I: Items, O: Set>(
+    items: &I,
+    ray: &Ray,
+    behind: f32,
+    met: Option<(f32, u32, bool)>,
+) -> Option<Hit<O>> {
+    let (t, i, facing) = met?;
+    let hit = Hit::new(t, cell_behind(ray, t, behind), items.material(i));
+    Some(hit.orientation(|| items.orientation(i, facing)))
 }
 
 impl<I: Items, T: Walk> DynNode for Node<I, T> {
@@ -92,6 +106,22 @@ pub fn component<I: Items, T: Walk>(
     }
 }
 
+/// The hit of a ray trying every item in turn, the nearest kept by the computed t (of equal ones
+/// the first listed): what a query through any tree answers.
+#[cfg(test)]
+pub fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32, behind: f32)
+-> Option<Hit<O>> {
+    let mut want: Option<(f32, u32, bool)> = None;
+    for i in 0..items.corners().len() as u32 {
+        if let Some((t, facing)) = items.meet(i, ray.origin, ray.dir, tmax)
+            && want.is_none_or(|(bt, ..)| t < bt)
+        {
+            want = Some((t, i, facing));
+        }
+    }
+    hit(items, ray, behind, want)
+}
+
 /// Through the tree `rule` builds (its knobs at their defaults) the query answers as trying
 /// every item in turn does, over random items ([`Items::random`]) and random rays (through
 /// corners and in planes).
@@ -123,18 +153,7 @@ pub fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
             }
             let ray = Ray { origin, dir };
             let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-            let mut want: Option<(f32, u32, bool)> = None;
-            for i in 0..items.corners().len() as u32 {
-                if let Some((t, facing)) = items.meet(i, origin, dir, 1000.0)
-                    && want.is_none_or(|(bt, ..)| t < bt)
-                {
-                    want = Some((t, i, facing));
-                }
-            }
-            let want: Option<Hit<Full>> = want.map(|(t, i, facing)| {
-                Hit::new(t, cell_behind(&ray, t, BEHIND), items.material(i))
-                    .orientation(|| items.orientation(i, facing))
-            });
+            let want: Option<Hit<Full>> = every_item_tried(&items, &ray, 1000.0, BEHIND);
             met += want.is_some() as u32;
             assert_eq!(got, want, "round {round}, ray {ray:?}");
         }

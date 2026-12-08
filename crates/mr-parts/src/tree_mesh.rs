@@ -89,16 +89,30 @@ pub struct Mesh<I, T> {
 impl<I: Items, T: Walk> Mesh<I, T> {
     /// The nearest item a ray from `o` along `d` meets before `tmax`: t, its index, the side.
     pub fn nearest(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, u32, bool)> {
-        let mut best: Option<(f32, u32, bool)> = None;
-        self.tree.walk(o, d, tmax, |i| {
-            if let Some((t, facing)) = self.items.meet(i, o, d, tmax)
-                && best.is_none_or(|(bt, bi, _)| t < bt || (t == bt && i < bi))
-            {
-                best = Some((t, i, facing));
-            }
-            best.map_or(f32::INFINITY, |b| b.0)
-        });
-        best
+        let mut best = Nearest::default();
+        self.tree.walk(o, d, tmax, |i| best.offer(&self.items, i, o, d, tmax));
+        best.0
+    }
+}
+
+/// The nearest of the items a walk offers a ray: t, the item's index, the side met; of equal t
+/// the first listed, so it answers as trying every item does whatever order they are offered in.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Nearest(pub Option<(f32, u32, bool)>);
+
+impl Nearest {
+    /// Meets item `i` of `items` by a ray from `o` along `d` before `tmax`, kept if nearer than
+    /// the nearest so far; the nearest t so far (infinity before any), past which a walk passes
+    /// parts by.
+    #[inline]
+    pub fn offer<I: Items>(&mut self, items: &I, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32)
+    -> f32 {
+        if let Some((t, facing)) = items.meet(i, o, d, tmax)
+            && self.0.is_none_or(|(bt, bi, _)| t < bt || (t == bt && i < bi))
+        {
+            self.0 = Some((t, i, facing));
+        }
+        self.0.map_or(f32::INFINITY, |b| b.0)
     }
 }
 
