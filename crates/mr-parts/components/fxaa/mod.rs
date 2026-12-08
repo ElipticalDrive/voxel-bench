@@ -25,7 +25,7 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The longest search a knob gives.
 const LONGEST: u32 = 64;
@@ -182,35 +182,11 @@ impl DynNode for Node {
     }
 }
 
-/// The knobs, as its reference states them too.
-fn knobs() -> Vec<KnobDecl> {
-    vec![
-        KnobDecl {
-            name: "contrast",
-            default: 0.125,
-            doc: "the relative edge threshold, 0 to 1: a pixel is smoothed where its luma range exceeds contrast · (|max| + |min|) (1: none)",
-            ..Default::default()
-        },
-        KnobDecl {
-            name: "floor",
-            default: 0.03125,
-            doc: "the absolute edge threshold, 0 and up: a pixel is smoothed where its luma range exceeds it too (0: no floor)",
-            ..Default::default()
-        },
-        KnobDecl {
-            name: "search",
-            default: 8.0,
-            doc: "how many pixels each way the edge's ends are looked for, 0 to 64 (0: none smoothed)",
-            ..Default::default()
-        },
-    ]
-}
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
-        knobs: knobs(),
+        knobs: crate::edges::field::knobs::EDGE_SEARCH.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

@@ -239,7 +239,7 @@ pub fn component() -> Component {
                 doc: "how far past a hit along the ray, in units of length, the point naming its cell is taken",
                 ..Default::default()
             },
-            KnobDecl { name: "density", default: 2.0, doc: "about how many sub-cells per triangle (at most 8 along an axis, 0.1 to 16)", ..Default::default() },
+            KnobDecl { name: "density", default: 2.0, doc: "about how many sub-cells per triangle (at most 8 along an axis, 0.1 to 16)", range: Some((0.1, 16.0)), ..Default::default() },
         ],
         functions: vec![
             FnDecl {

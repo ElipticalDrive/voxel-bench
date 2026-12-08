@@ -9,7 +9,7 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     r: i64,
@@ -47,28 +47,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOBS: [KnobDecl; 2] = [
-    KnobDecl {
-        name: "radius",
-        default: 2.0,
-        doc: "how far the window reaches from the pixel, 0 to 4 (its whole part, clamped); 0 the input given back as it is",
-        modes: &[],
-        range: None,
-    },
-    KnobDecl {
-        name: "falloff",
-        default: 8.0,
-        doc: "the levels of luma (of 255) over which a neighbour's weight halves, 1 to 255 (its whole part, clamped); from five times it on a neighbour counts nothing",
-        modes: &[],
-        range: None,
-    },
-];
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("filtered").carries("colour")],
-        knobs: KNOBS.to_vec(),
+        knobs: crate::edges::field::knobs::BILATERAL.to_vec(),
         functions: vec![field::window::function("filtered", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "smoothing")],
         known: mr_core::known_maker(known::answers),

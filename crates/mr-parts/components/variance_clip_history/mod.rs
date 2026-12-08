@@ -115,10 +115,11 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), field::port::<Rgb>("last"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("blended").carries("colour")],
-        knobs: vec![
-            KnobDecl { name: "weight", default: 0.25, doc: "the new frame's share of the blend (1: no history)", ..Default::default() },
-            KnobDecl { name: "gamma", default: 1.0, doc: "the box's half width in standard deviations of the 3x3 colours", ..Default::default() },
-        ],
+        knobs: [
+            &crate::edges::field::knobs::HISTORY[..],
+            &[KnobDecl { name: "gamma", default: 1.0, doc: "the box's half width in standard deviations of the 3x3 colours", ..Default::default() }],
+        ]
+        .concat(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

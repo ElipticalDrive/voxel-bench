@@ -27,6 +27,6 @@ pub const KNOBS: [KnobDecl; 3] = [
         default: 2.0,
         doc: "the largest reach r, 0 to 4 (its whole part, clamped): a pixel takes the mean of the (2 r + 1)^2 pixels around it; a miss takes the largest",
         modes: &[],
-        range: None,
+        range: Some((0.0, 4.0)),
     },
 ];

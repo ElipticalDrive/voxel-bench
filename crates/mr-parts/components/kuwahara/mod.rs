@@ -11,7 +11,7 @@
 //! window of the pixel alone).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The largest radius; the knob is clamped to 0 ..= this.
 pub const MOST: u32 = 8;
@@ -106,19 +106,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOB: KnobDecl = KnobDecl {
-    name: "radius",
-    default: 3.0,
-    doc: "how far each quadrant window reaches from the pixel, 0 to 8 (its whole part, clamped); 0 the input given back as it is",
-    modes: &[],
-    range: Some((0.0, 8.0)),
-};
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
-        knobs: vec![KNOB],
+        knobs: crate::edges::field::knobs::QUADRANTS.to_vec(),
         functions: vec![field::window::function("smoothed", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "painting")],

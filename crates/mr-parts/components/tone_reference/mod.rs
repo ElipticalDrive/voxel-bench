@@ -8,7 +8,7 @@ use crate::edges::{
     field,
 };
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, FnDecl, Io, KnobDecl};
+use mr_core::{Component, DynNode, FnDecl, Io};
 
 struct Node {
     white: f64,
@@ -31,7 +31,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
-        knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() }],
+        knobs: crate::edges::field::knobs::WHITE.to_vec(),
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],
         meta: &[("is", "reference"), ("effect", "curve")],
         known: mr_core::known_maker(known::answers),

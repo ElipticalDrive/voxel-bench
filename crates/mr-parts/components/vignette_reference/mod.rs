@@ -11,7 +11,7 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 struct Node {
     strength: f32,
@@ -39,7 +39,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("vignetted").carries("colour")],
-        knobs: vec![KnobDecl { name: "strength", default: 0.5, doc: "how dark the corners become (1: black)", ..Default::default() }],
+        knobs: crate::edges::field::knobs::CORNERS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

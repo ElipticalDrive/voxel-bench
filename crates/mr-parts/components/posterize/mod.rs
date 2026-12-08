@@ -11,7 +11,7 @@
 //! outside the accepted inputs.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The most levels; this many gives the input back.
 pub const MOST: u32 = 256;
@@ -87,19 +87,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOB: KnobDecl = KnobDecl {
-    name: "levels",
-    default: 5.0,
-    doc: "how many levels each channel keeps, evenly spaced from 0 to 1, 2 to 256 (its whole part, clamped); 256 the input given back as it is",
-    modes: &[],
-    range: None,
-};
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
-        knobs: vec![KNOB],
+        knobs: crate::edges::field::knobs::LEVELS.to_vec(),
         functions: vec![field::map::function("posterized", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{posterized}"))],
         meta: &[("is", "technique"), ("effect", "posterizing")],

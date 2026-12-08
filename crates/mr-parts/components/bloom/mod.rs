@@ -15,7 +15,7 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 const KERNEL: [f32; 5] = [1.0, 4.0, 6.0, 4.0, 1.0];
 
@@ -85,7 +85,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("bloomed").carries("colour")],
-        knobs: vec![KnobDecl { name: "threshold", default: 1.0, doc: "the brightness above which a channel blooms", ..Default::default() }],
+        knobs: crate::edges::field::knobs::BLOOM.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

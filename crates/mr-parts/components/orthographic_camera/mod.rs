@@ -9,7 +9,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Vec3, Write, math};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Vec3, Write, math};
 
 /// The camera: eye, its three axes, half the view's height and the shift.
 pub struct Orthographic {
@@ -131,7 +131,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
-        knobs: vec![KnobDecl { name: "extent", default: 32.0, doc: "the view's height in cells", ..Default::default() }],
+        knobs: crate::edges::camera::knobs::EXTENT.to_vec(),
         functions: vec![
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }],

@@ -5,7 +5,7 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     on: bool,
@@ -27,12 +27,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("filtered").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "radius",
-            default: 1.0,
-            doc: "the window's reach in pixels: 1 (or more) the 3x3 window, 0 (or less than 1) the pixel alone, given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::MEDIAN.to_vec(),
         functions: vec![field::window::function("median_of", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "denoising")],
         known: mr_core::known_maker(known::answers),

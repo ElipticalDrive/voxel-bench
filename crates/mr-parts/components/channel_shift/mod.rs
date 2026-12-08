@@ -6,7 +6,7 @@
 //! back exactly. One function per pixel reading the colours at any index (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The largest offset; the knob is clamped to 0 ..= this.
 pub const MOST: u32 = 16;
@@ -49,19 +49,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOB: KnobDecl = KnobDecl {
-    name: "n",
-    default: 2.0,
-    doc: "how many pixels red is read to the left and blue to the right, 0 to 16 (its whole part, clamped); 0 the input given back as it is",
-    modes: &[],
-    range: Some((0.0, 16.0)),
-};
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("shifted").carries("colour")],
-        knobs: vec![KNOB],
+        knobs: crate::edges::field::knobs::SHIFT.to_vec(),
         functions: vec![field::window::function("shifted", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{shifted}"))],
         meta: &[("is", "technique"), ("effect", "fringing")],

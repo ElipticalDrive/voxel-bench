@@ -6,7 +6,7 @@
 //! function per pixel reading the window (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The dilated or eroded colour of pixel `px` of `colours`, a frame `size` large, with the knob
 /// of `node`.
@@ -59,12 +59,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("morphed").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "grow",
-            default: 1.0,
-            doc: "by its sign: above 0 dilation (each channel the maximum of the 3x3 window), below 0 erosion (the minimum), 0 the input given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::GROW.to_vec(),
         functions: vec![field::window::function("morphed", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{morphed}"))],
         meta: &[("is", "technique"), ("effect", "dilation")],

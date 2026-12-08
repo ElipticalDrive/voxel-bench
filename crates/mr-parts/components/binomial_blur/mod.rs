@@ -6,7 +6,7 @@
 //! exactly and 1 the blur. One function per pixel reading the window (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The weights of the window's nine pixels, row by row from the top left.
 const WEIGHTS: [i32; 9] = [1, 2, 1, 2, 4, 2, 1, 2, 1];
@@ -72,13 +72,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("blurred").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "strength",
-            default: 1.0,
-            doc: "the share of the blur, 0 to 1 (clamped): 1 the blur alone, between a mix of it and the pixel, 0 the input given back as it is",
-            range: Some((0.0, 1.0)),
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::BINOMIAL.to_vec(),
         functions: vec![field::window::function("blurred", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blurred}"))],
         meta: &[("is", "technique"), ("effect", "blurring")],

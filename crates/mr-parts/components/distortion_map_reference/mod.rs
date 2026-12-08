@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     strength: i64,
@@ -57,15 +57,10 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    let knob_decl = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("distorted").carries("colour")],
-        knobs: vec![
-            knob_decl("strength", 3.0, "the largest offset in pixels, at the ripple's crests, 0 to 32 (its whole part, clamped); 0 the input given back as it is"),
-            knob_decl("scale", 24.0, "the ripple's period in pixels, 2 to 1024 (its whole part, clamped)"),
-            knob_decl("phase", 0.0, "how many pixels the ripple is moved along, a whole number (its whole part, clamped to 2^20 either way); fed by a graph, it animates the ripple"),
-        ],
+        knobs: field::knobs::RIPPLE.to_vec(),
         functions: vec![field::window::function("distorted", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "distortion")],
         known: mr_core::known_maker(known::answers),

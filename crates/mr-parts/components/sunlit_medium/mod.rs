@@ -34,7 +34,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, PickParts, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
 
 /// How far the medium reaches along a ray meeting nothing.
@@ -170,14 +170,6 @@ impl<F: Set> ray_query::Holding for Node<F> {
     }
 }
 
-/// The knobs: the medium's density and the parts of a ray.
-fn knobs() -> Vec<KnobDecl> {
-    vec![
-        KnobDecl { name: "density", default: 0.02, doc: "how thick the medium is, per unit of distance along the ray (0: none, the surface as one shadow ray shows it)", ..Default::default() },
-        KnobDecl { name: "steps", default: 8.0, doc: "how many equal parts of the ray send a shadow ray towards the sun, 1 to 32 (whole)", ..Default::default() },
-    ]
-}
-
 /// Makes its node with the features it is given, from its fields.
 struct Make(Node<()>);
 
@@ -204,7 +196,7 @@ pub fn component() -> Component {
             pictures::port("pictures"),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: knobs(),
+        knobs: crate::edges::lights::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

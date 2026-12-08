@@ -29,7 +29,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, PickParts, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
 use crate::random::hash;
 
@@ -190,7 +190,7 @@ pub fn component() -> Component {
             pictures::port("pictures"),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which bounces", ..Default::default() }],
+        knobs: crate::edges::lights::knobs::BOUNCES.to_vec(),
         functions: vec![
             FnDecl { reads: vec![Read::State], writes: vec![Write::State], pure: true, apis: vec!["scalar"], ..FnDecl::new("advance", Domain::Once) },
             FnDecl {

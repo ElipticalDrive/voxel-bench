@@ -1,0 +1,300 @@
+//! The knobs a filter over a field and its reference both state, written once for both: each
+//! set's knobs, defaults and ranges are the same words for the technique and its reference.
+use mr_core::KnobDecl;
+
+/// The knobs of an edge-keeping blur.
+pub const BILATERAL: [KnobDecl; 2] = [
+    KnobDecl {
+        name: "radius",
+        default: 2.0,
+        doc: "how far the window reaches from the pixel, 0 to 4 (its whole part, clamped); 0 the input given back as it is",
+        modes: &[],
+        range: Some((0.0, 4.0)),
+    },
+    KnobDecl {
+        name: "falloff",
+        default: 8.0,
+        doc: "the levels of luma (of 255) over which a neighbour's weight halves, 1 to 255 (its whole part, clamped); from five times it on a neighbour counts nothing",
+        modes: &[],
+        range: Some((1.0, 255.0)),
+    },
+];
+
+/// The knobs of a binomial blur.
+pub const BINOMIAL: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "strength",
+        default: 1.0,
+        doc: "the share of the blur, 0 to 1 (clamped): 1 the blur alone, between a mix of it and the pixel, 0 the input given back as it is",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a bloom.
+pub const BLOOM: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "threshold",
+        default: 1.0,
+        doc: "the brightness above which a channel blooms",
+        modes: &[],
+        range: None,
+    },
+];
+
+/// The knobs of a shift of red and blue apart.
+pub const SHIFT: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "n",
+        default: 2.0,
+        doc: "how many pixels red is read to the left and blue to the right, 0 to 16 (its whole part, clamped); 0 the input given back as it is",
+        modes: &[],
+        range: Some((0.0, 16.0)),
+    },
+];
+
+/// The knobs of a blend with the last frame.
+pub const HISTORY: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "weight",
+        default: 0.25,
+        doc: "the new frame's share of the blend (1: no history)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a blur along edges.
+pub const DIRECTIONAL_AA: [KnobDecl; 3] = [
+    KnobDecl {
+        name: "threshold",
+        default: 0.0625,
+        doc: "the edge threshold, 0 and up: a pixel is blurred where the larger of its luma's high-passes along the row and along the column, |west + east - 2 centre| and |north + south - 2 centre|, exceeds this",
+        modes: &[],
+        range: None,
+    },
+    KnobDecl {
+        name: "reach",
+        default: 2.0,
+        doc: "the blur's half length r, 1 to 4 (its whole part, clamped): an edge pixel takes the mean of the 2 r + 1 pixels of its row (a horizontal edge) or column (a vertical one) centred on it",
+        modes: &[],
+        range: Some((1.0, 4.0)),
+    },
+    KnobDecl {
+        name: "strength",
+        default: 1.0,
+        doc: "the blur's share of the output, 0 to 1 in whole 16384ths, the pixel the rest (0: unchanged; 1: the blur alone)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a blend with the neighbours along an edge.
+pub const EDGE_BLEND: [KnobDecl; 2] = [
+    KnobDecl {
+        name: "threshold",
+        default: 0.0625,
+        doc: "the edge threshold, 0 and up: a pixel is blended where the larger of its luma gradient's two components, east - west and south - north, is at least this",
+        modes: &[],
+        range: None,
+    },
+    KnobDecl {
+        name: "strength",
+        default: 0.5,
+        doc: "the share the two neighbours along the edge take together, 0 to 1 in whole 16384ths, each half of it (0: unchanged; 1/2: 1/4, 1/2, 1/4)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of an outline of edges.
+pub const OUTLINE: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "strength",
+        default: 1.0,
+        doc: "how dark an edge is drawn, 0 to 1: a pixel kept at 1 - strength · min(|gx| + |gy|, 1) of itself (0: unchanged; 1: black where the measure reaches 1)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a grain.
+pub const GRAIN: [KnobDecl; 2] = [
+    KnobDecl {
+        name: "strength",
+        default: 0.1,
+        doc: "how far the grain moves a pixel's channels, 0 to 1 (whole 4096ths, taken down): each moved by strength times a number from -1/2 to 1/2; 0 the input given back as it is",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+    KnobDecl {
+        name: "seed",
+        default: 0.0,
+        doc: "which grain, 0 to 16777216 (its whole part, clamped): the seed of the hash of each pixel's column and row",
+        modes: &[],
+        range: Some((0.0, 16777216.0)),
+    },
+];
+
+/// The knobs of a smoothing along searched edges.
+pub const EDGE_SEARCH: [KnobDecl; 3] = [
+    KnobDecl {
+        name: "contrast",
+        default: 0.125,
+        doc: "the relative edge threshold, 0 to 1: a pixel is smoothed where its luma range exceeds contrast · (|max| + |min|) (1: none)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+    KnobDecl {
+        name: "floor",
+        default: 0.03125,
+        doc: "the absolute edge threshold, 0 and up: a pixel is smoothed where its luma range exceeds it too (0: no floor)",
+        modes: &[],
+        range: None,
+    },
+    KnobDecl {
+        name: "search",
+        default: 8.0,
+        doc: "how many pixels each way the edge's ends are looked for, 0 to 64 (0: none smoothed)",
+        modes: &[],
+        range: Some((0.0, 64.0)),
+    },
+];
+
+/// The knobs of a mean of the calmest quadrant.
+pub const QUADRANTS: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "radius",
+        default: 3.0,
+        doc: "how far each quadrant window reaches from the pixel, 0 to 8 (its whole part, clamped); 0 the input given back as it is",
+        modes: &[],
+        range: Some((0.0, 8.0)),
+    },
+];
+
+/// The knobs of a median.
+pub const MEDIAN: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "radius",
+        default: 1.0,
+        doc: "the window's reach in pixels: 1 (or more) the 3x3 window, 0 (or less than 1) the pixel alone, given back as it is",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a blend along runs of edges.
+pub const RUNS: [KnobDecl; 2] = [
+    KnobDecl {
+        name: "threshold",
+        default: 0.0625,
+        doc: "the edge threshold, 0 and up: two neighbouring pixels lie across an edge where their lumas differ by more than this",
+        modes: &[],
+        range: None,
+    },
+    KnobDecl {
+        name: "reach",
+        default: 4.0,
+        doc: "the search's reach r, 0 to 8 (its whole part, clamped): an edge's run is searched up to r pixels each way; an end not found within r has no shape (0: the input)",
+        modes: &[],
+        range: Some((0.0, 8.0)),
+    },
+];
+
+/// The knobs of a dilation or erosion.
+pub const GROW: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "grow",
+        default: 1.0,
+        doc: "by its sign: above 0 dilation (each channel the maximum of the 3x3 window), below 0 erosion (the minimum), 0 the input given back as it is",
+        modes: &[],
+        range: Some((-1.0, 1.0)),
+    },
+];
+
+/// The knobs of square blocks.
+pub const BLOCKS: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "n",
+        default: 4.0,
+        doc: "the side of the square blocks in pixels, 1 to 64 (its whole part, clamped): each pixel takes its block's top left pixel; 1 the input given back as it is",
+        modes: &[],
+        range: Some((1.0, 64.0)),
+    },
+];
+
+/// The knobs of levels kept.
+pub const LEVELS: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "levels",
+        default: 5.0,
+        doc: "how many levels each channel keeps, evenly spaced from 0 to 1, 2 to 256 (its whole part, clamped); 256 the input given back as it is",
+        modes: &[],
+        range: Some((2.0, 256.0)),
+    },
+];
+
+/// The knobs of a sharpening.
+pub const SHARPENING: [KnobDecl; 2] = [
+    KnobDecl {
+        name: "strength",
+        default: 0.5,
+        doc: "how far a pixel is pushed from its neighbours' mean, 0 to 4, before it is held within its cross's range (0: unchanged)",
+        modes: &[],
+        range: Some((0.0, 4.0)),
+    },
+    KnobDecl {
+        name: "adapt",
+        default: 1.0,
+        doc: "how much the push fades with the cross's contrast (max - min) / (|max| + |min|), 0 to 1: weighed by 1 - adapt · contrast (0: the same everywhere; 1: none at a contrast of 1, a cross reaching 0)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a tone curve to a white point.
+pub const WHITE: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "white",
+        default: 2.0,
+        doc: "the brightness the curve maps to 1",
+        modes: &[],
+        range: None,
+    },
+];
+
+/// The knobs of darkened corners.
+pub const CORNERS: [KnobDecl; 1] = [
+    KnobDecl {
+        name: "strength",
+        default: 0.5,
+        doc: "how dark the corners become (1: black)",
+        modes: &[],
+        range: Some((0.0, 1.0)),
+    },
+];
+
+/// The knobs of a ripple moving pixels along.
+pub const RIPPLE: [KnobDecl; 3] = [
+    KnobDecl {
+        name: "strength",
+        default: 3.0,
+        doc: "the largest offset in pixels, at the ripple's crests, 0 to 32 (its whole part, clamped); 0 the input given back as it is",
+        modes: &[],
+        range: Some((0.0, 32.0)),
+    },
+    KnobDecl {
+        name: "scale",
+        default: 24.0,
+        doc: "the ripple's period in pixels, 2 to 1024 (its whole part, clamped)",
+        modes: &[],
+        range: Some((2.0, 1024.0)),
+    },
+    KnobDecl {
+        name: "phase",
+        default: 0.0,
+        doc: "how many pixels the ripple is moved along, a whole number (its whole part, clamped to 2^20 either way); fed by a graph, it animates the ripple",
+        modes: &[],
+        range: Some((-1048576.0, 1048576.0)),
+    },
+];

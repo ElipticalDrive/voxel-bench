@@ -22,7 +22,7 @@ pub const KNOBS: [KnobDecl; 4] = [
         default: 2.0,
         doc: "the window's half side r, 0 to 4 (its whole part, clamped): (2 r + 1)^2 pixels around each pixel",
         modes: &[],
-        range: None,
+        range: Some((0.0, 4.0)),
     },
     KnobDecl {
         name: "bias",
@@ -43,7 +43,7 @@ pub const KNOBS: [KnobDecl; 4] = [
         default: 0.5,
         doc: "0 to 1 (clamped), in whole 128ths (the nearest, ties to even): the darkening when every pixel of the window occludes",
         modes: &[],
-        range: None,
+        range: Some((0.0, 1.0)),
     },
 ];
 

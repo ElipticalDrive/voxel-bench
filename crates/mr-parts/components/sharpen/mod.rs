@@ -19,7 +19,7 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The sharpened colour of pixel `px` of `colours`, a frame `size` large, with the knobs of
 /// `node`.
@@ -111,20 +111,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("sharpened").carries("colour")],
-        knobs: vec![
-            KnobDecl {
-                name: "strength",
-                default: 0.5,
-                doc: "how far a pixel is pushed from its neighbours' mean, 0 to 4, before it is held within its cross's range (0: unchanged)",
-                ..Default::default()
-            },
-            KnobDecl {
-                name: "adapt",
-                default: 1.0,
-                doc: "how much the push fades with the cross's contrast (max - min) / (|max| + |min|), 0 to 1: weighed by 1 - adapt · contrast (0: the same everywhere; 1: none at a contrast of 1, a cross reaching 0)",
-                ..Default::default()
-            },
-        ],
+        knobs: crate::edges::field::knobs::SHARPENING.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

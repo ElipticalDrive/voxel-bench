@@ -11,7 +11,7 @@
 //! it to some pixels (those showing water) would be a mask input, not built.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The largest offset; `strength` is clamped to 0 ..= this.
 pub const MOST: u32 = 32;
@@ -81,36 +81,11 @@ impl DynNode for Node {
     }
 }
 
-/// The knobs.
-const KNOBS: [KnobDecl; 3] = [
-    KnobDecl {
-        name: "strength",
-        default: 3.0,
-        doc: "the largest offset in pixels, at the ripple's crests, 0 to 32 (its whole part, clamped); 0 the input given back as it is",
-        modes: &[],
-        range: Some((0.0, 32.0)),
-    },
-    KnobDecl {
-        name: "scale",
-        default: 24.0,
-        doc: "the ripple's period in pixels, 2 to 1024 (its whole part, clamped)",
-        modes: &[],
-        range: Some((2.0, 1024.0)),
-    },
-    KnobDecl {
-        name: "phase",
-        default: 0.0,
-        doc: "how many pixels the ripple is moved along, a whole number (its whole part, clamped to 2^20 either way); fed by a graph, it animates the ripple",
-        modes: &[],
-        range: None,
-    },
-];
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("distorted").carries("colour")],
-        knobs: KNOBS.to_vec(),
+        knobs: field::knobs::RIPPLE.to_vec(),
         functions: vec![field::window::function("distorted", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{distorted}"))],
         meta: &[("is", "technique"), ("effect", "distortion")],

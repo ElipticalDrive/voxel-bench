@@ -7,7 +7,7 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     s: f32,
@@ -35,12 +35,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("blurred").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "strength",
-            default: 1.0,
-            doc: "the share of the blur, 0 to 1 (clamped): 1 the blur alone, between a mix of it and the pixel, 0 the input given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::BINOMIAL.to_vec(),
         functions: vec![field::window::function("blurred", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "blurring")],
         known: mr_core::known_maker(known::answers),

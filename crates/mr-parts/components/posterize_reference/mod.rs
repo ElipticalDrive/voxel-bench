@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, FnDecl, Io, KnobDecl};
+use mr_core::{Component, DynNode, FnDecl, Io};
 
 struct Node {
     /// The levels, lowest first; none for the input given back.
@@ -54,12 +54,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "levels",
-            default: 5.0,
-            doc: "how many levels each channel keeps, evenly spaced from 0 to 1, 2 to 256 (its whole part, clamped); 256 the input given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::LEVELS.to_vec(),
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("posterized", camera_data::pixels) }],
         meta: &[("is", "reference"), ("effect", "posterizing")],
         known: mr_core::known_maker(known::answers),

@@ -25,7 +25,7 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 struct Node {
     threshold: f32,
@@ -114,29 +114,11 @@ impl DynNode for Node {
     }
 }
 
-/// The knobs, as the technique states them.
-fn knobs() -> Vec<KnobDecl> {
-    vec![
-        KnobDecl {
-            name: "threshold",
-            default: 0.0625,
-            doc: "the edge threshold, 0 and up: two neighbouring pixels lie across an edge where their lumas differ by more than this",
-            ..Default::default()
-        },
-        KnobDecl {
-            name: "reach",
-            default: 4.0,
-            doc: "the search's reach r, 0 to 8 (its whole part, clamped): an edge's run is searched up to r pixels each way; an end not found within r has no shape (0: the input)",
-            ..Default::default()
-        },
-    ]
-}
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
-        knobs: knobs(),
+        knobs: crate::edges::field::knobs::RUNS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

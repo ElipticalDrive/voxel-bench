@@ -1,5 +1,6 @@
 //! A camera: once per frame, gives the ray through any pixel of the frame.
 pub mod exact;
+pub mod knobs;
 
 use std::sync::Arc;
 

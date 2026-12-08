@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     n: usize,
@@ -48,12 +48,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("pixelated").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "n",
-            default: 4.0,
-            doc: "the side of the square blocks in pixels, 1 to 64 (its whole part, clamped): each pixel takes its block's top left pixel; 1 the input given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::BLOCKS.to_vec(),
         functions: vec![field::window::function("pixelated", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "mosaic")],
         known: mr_core::known_maker(known::answers),

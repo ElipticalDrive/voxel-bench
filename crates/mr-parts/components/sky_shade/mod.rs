@@ -141,7 +141,7 @@ pub fn component() -> Component {
             name: "fall",
             default: 0.5,
             doc: "the share of the sky's colour lost from the top of the image to its bottom (0: the sky everywhere)",
-            ..Default::default()
+            range: Some((0.0, 1.0)), ..Default::default()
         }],
         functions: vec![FnDecl {
             reads: vec![

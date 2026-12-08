@@ -11,7 +11,7 @@
 use crate::blend::blend;
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The pixel `px` of a `size` frame blended with `last` clamped into its 3x3 neighbourhood.
 #[inline]
@@ -80,7 +80,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), field::port::<Rgb>("last"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("blended").carries("colour")],
-        knobs: vec![KnobDecl { name: "weight", default: 0.25, doc: "the new frame's share of the blend (1: no history)", ..Default::default() }],
+        knobs: crate::edges::field::knobs::HISTORY.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

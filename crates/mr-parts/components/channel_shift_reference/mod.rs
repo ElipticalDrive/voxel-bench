@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     n: usize,
@@ -59,12 +59,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("shifted").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "n",
-            default: 2.0,
-            doc: "how many pixels red is read to the left and blue to the right, 0 to 16 (its whole part, clamped); 0 the input given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::SHIFT.to_vec(),
         functions: vec![field::window::function("shifted", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "fringing")],
         known: mr_core::known_maker(known::answers),

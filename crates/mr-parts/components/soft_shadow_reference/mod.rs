@@ -21,7 +21,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, PickParts, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
 
 /// The most rays per hit.
@@ -192,10 +192,7 @@ pub fn component() -> Component {
             pictures::port("pictures"),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![
-            KnobDecl { name: "radius", default: 0.0625, doc: "the sun disc's radius at distance 1 across its direction, 0 to 1 (its angular radius atan of it); 0 one ray, the hard shadow", ..Default::default() },
-            KnobDecl { name: "rays", default: 8.0, doc: "how many shadow rays per hit towards places on the disc, 1 to 16 (whole)", ..Default::default() },
-        ],
+        knobs: crate::edges::lights::knobs::SUN_DISC.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

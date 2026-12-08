@@ -20,7 +20,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, PickParts, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
 
 /// How far an occlusion ray goes, in units of its direction (a cube's diagonal, length sqrt 3).
@@ -164,7 +164,7 @@ pub fn component() -> Component {
             pictures::port("pictures"),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![KnobDecl { name: "rays", default: 4.0, doc: "how many occlusion rays per hit (1 to 8)", ..Default::default() }],
+        knobs: crate::edges::lights::knobs::OCCLUSION_RAYS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

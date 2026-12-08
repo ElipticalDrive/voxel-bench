@@ -4,6 +4,7 @@
 //! `Field<u32>` never bind to each other), and what is written here is written once for all
 //! of them.
 pub mod divide;
+pub mod knobs;
 pub mod focus;
 pub mod history;
 pub mod map;

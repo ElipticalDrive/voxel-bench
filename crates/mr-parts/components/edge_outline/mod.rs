@@ -9,7 +9,7 @@
 //! products (fused into one step or not) part it from its reference, by rounding steps.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The outlined colour of pixel `px` of `colours`, a frame `size` large, at `strength`.
 #[inline]
@@ -64,19 +64,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOB: KnobDecl = KnobDecl {
-    name: "strength",
-    default: 1.0,
-    doc: "how dark an edge is drawn, 0 to 1: a pixel kept at 1 - strength · min(|gx| + |gy|, 1) of itself (0: unchanged; 1: black where the measure reaches 1)",
-    modes: &[],
-    range: None,
-};
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("outlined").carries("colour")],
-        knobs: vec![KNOB],
+        knobs: crate::edges::field::knobs::OUTLINE.to_vec(),
         functions: vec![field::window::function("outlined", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{outlined}"))],
         meta: &[("is", "technique"), ("effect", "outlining")],

@@ -14,9 +14,9 @@ use mr_core::{KnobDecl, Knobs, Vec3};
 /// The knobs of a day's light: the hour, the latitude, the day of the year.
 pub fn knobs() -> Vec<KnobDecl> {
     vec![
-        KnobDecl { name: "hour", default: 12.0, doc: "local solar time, 0 to 24 (12: noon)", ..Default::default() },
-        KnobDecl { name: "latitude", default: 45.0, doc: "degrees north (negative: south), -90 to 90", ..Default::default() },
-        KnobDecl { name: "day", default: 80.0, doc: "day of the year from 0 (80: the March equinox)", ..Default::default() },
+        KnobDecl { name: "hour", default: 12.0, doc: "local solar time, 0 to 24 (12: noon)", range: Some((0.0, 24.0)), ..Default::default() },
+        KnobDecl { name: "latitude", default: 45.0, doc: "degrees north (negative: south), -90 to 90", range: Some((-90.0, 90.0)), ..Default::default() },
+        KnobDecl { name: "day", default: 80.0, doc: "day of the year from 0 (80: the March equinox)", range: Some((0.0, 365.0)), ..Default::default() },
     ]
 }
 

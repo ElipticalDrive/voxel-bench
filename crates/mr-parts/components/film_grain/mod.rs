@@ -9,7 +9,7 @@
 use crate::edges::{camera_data::{self, View}, field};
 use crate::image::Rgb;
 use crate::random;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The largest seed.
 pub const MOST_SEED: u32 = 1 << 24;
@@ -72,28 +72,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOBS: [KnobDecl; 2] = [
-    KnobDecl {
-        name: "strength",
-        default: 0.1,
-        doc: "how far the grain moves a pixel's channels, 0 to 1 (whole 4096ths, taken down): each moved by strength times a number from -1/2 to 1/2; 0 the input given back as it is",
-        modes: &[],
-        range: None,
-    },
-    KnobDecl {
-        name: "seed",
-        default: 0.0,
-        doc: "which grain, 0 to 16777216 (its whole part, clamped): the seed of the hash of each pixel's column and row",
-        modes: &[],
-        range: None,
-    },
-];
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view").reads(camera_data::FRAME)],
         outputs: vec![field::port::<Rgb>("grained").carries("colour")],
-        knobs: KNOBS.to_vec(),
+        knobs: crate::edges::field::knobs::GRAIN.to_vec(),
         functions: vec![field::map::also_whole(field::map::function("grained", camera_data::pixels), 1)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{grained}"))],
         meta: &[("is", "technique"), ("effect", "grain")],

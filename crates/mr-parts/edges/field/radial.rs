@@ -26,28 +26,28 @@ pub const KNOBS: [KnobDecl; 4] = [
         default: 8.0,
         doc: "how many pixels are averaged along the line to the centre, 1 to 16 (its whole part, clamped); 1 the input given back",
         modes: &[],
-        range: None,
+        range: Some((1.0, 16.0)),
     },
     KnobDecl {
         name: "strength",
         default: 0.25,
         doc: "the share of the way to the centre the samples cover, 0 to 1 in 256ths (clamped); 0 the input given back",
         modes: &[],
-        range: None,
+        range: Some((0.0, 1.0)),
     },
     KnobDecl {
         name: "x",
         default: 0.5,
         doc: "the centre's place across the frame, 0 (left) to 1 (right), in 65536ths (clamped)",
         modes: &[],
-        range: None,
+        range: Some((0.0, 1.0)),
     },
     KnobDecl {
         name: "y",
         default: 0.5,
         doc: "the centre's place down the frame, 0 (top) to 1 (bottom), in 65536ths (clamped)",
         modes: &[],
-        range: None,
+        range: Some((0.0, 1.0)),
     },
 ];
 

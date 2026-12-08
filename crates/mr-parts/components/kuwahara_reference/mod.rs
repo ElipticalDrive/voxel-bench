@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     r: usize,
@@ -89,12 +89,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
-        knobs: vec![KnobDecl {
-            name: "radius",
-            default: 3.0,
-            doc: "how far each quadrant window reaches from the pixel, 0 to 8 (its whole part, clamped); 0 the input given back as it is",
-            ..Default::default()
-        }],
+        knobs: crate::edges::field::knobs::QUADRANTS.to_vec(),
         functions: vec![field::window::function("smoothed", camera_data::pixels, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "painting")],
         known: mr_core::known_maker(known::answers),

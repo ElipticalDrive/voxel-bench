@@ -24,7 +24,7 @@ use crate::edges::{
     field::{self, Field, mean::Exact},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The weights' sum of the mix of the pixel and its blur.
 const WHOLE: i32 = field::mean::MOST_WEIGHT;
@@ -127,35 +127,11 @@ impl DynNode for Node {
     }
 }
 
-/// The knobs.
-fn knobs() -> Vec<KnobDecl> {
-    vec![
-        KnobDecl {
-            name: "threshold",
-            default: 0.0625,
-            doc: "the edge threshold, 0 and up: a pixel is blurred where the larger of its luma's high-passes along the row and along the column, |west + east - 2 centre| and |north + south - 2 centre|, exceeds this",
-            ..Default::default()
-        },
-        KnobDecl {
-            name: "reach",
-            default: 2.0,
-            doc: "the blur's half length r, 1 to 4 (its whole part, clamped): an edge pixel takes the mean of the 2 r + 1 pixels of its row (a horizontal edge) or column (a vertical one) centred on it",
-            ..Default::default()
-        },
-        KnobDecl {
-            name: "strength",
-            default: 1.0,
-            doc: "the blur's share of the output, 0 to 1 in whole 16384ths, the pixel the rest (0: unchanged; 1: the blur alone)",
-            ..Default::default()
-        },
-    ]
-}
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
-        knobs: knobs(),
+        knobs: crate::edges::field::knobs::DIRECTIONAL_AA.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

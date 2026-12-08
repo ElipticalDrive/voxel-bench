@@ -211,7 +211,7 @@ pub fn component() -> Component {
             name: "density",
             default: 2.0,
             doc: "about how many grid cells per block (0.1 to 16; at most 64 along an axis)",
-            ..Default::default()
+            range: Some((0.1, 16.0)), ..Default::default()
         }],
         functions: vec![
             FnDecl {

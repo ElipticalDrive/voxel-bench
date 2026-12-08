@@ -6,7 +6,7 @@
 //! at any index (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io, KnobDecl};
+use mr_core::{Component, DynNode, Io};
 
 /// The largest block side; the knob is clamped to 1 ..= this.
 pub const MOST: u32 = 64;
@@ -51,19 +51,11 @@ impl DynNode for Node {
     }
 }
 
-const KNOB: KnobDecl = KnobDecl {
-    name: "n",
-    default: 4.0,
-    doc: "the side of the square blocks in pixels, 1 to 64 (its whole part, clamped): each pixel takes its block's top left pixel; 1 the input given back as it is",
-    modes: &[],
-    range: None,
-};
-
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("pixelated").carries("colour")],
-        knobs: vec![KNOB],
+        knobs: crate::edges::field::knobs::BLOCKS.to_vec(),
         functions: vec![field::window::function("pixelated", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{pixelated}"))],
         meta: &[("is", "technique"), ("effect", "mosaic")],
