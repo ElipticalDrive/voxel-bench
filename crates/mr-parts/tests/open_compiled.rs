@@ -53,15 +53,14 @@ fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
     assert!(seen > 0, "some graph calls open functions natively");
 }
 
-/// The names each choice of `code` (lines `MODULE::{a, b}` between `$` lines) names, per line.
-fn named(code: &str) -> Vec<Vec<&str>> {
+/// The names each choice of `code` (`MODULE::{a, b}` between `$` lines, a name maybe a path
+/// ending in it) names, per choice.
+fn named(code: &str) -> Vec<Vec<String>> {
     let lines = code.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('$'));
-    lines
-        .map(|l| {
-            let names = l.split_once("::{").and_then(|(_, n)| n.strip_suffix('}')).unwrap_or("");
-            names.split(',').map(str::trim).collect()
-        })
-        .collect()
+    let text: String = lines.collect();
+    let names = text.split("::{").skip(1).map(|c| c.split_once('}').map_or("", |(n, _)| n));
+    let last = |n: &str| n.rsplit("::").next().unwrap_or("").trim().to_string();
+    names.map(|n| n.split(',').map(last).collect()).collect()
 }
 
 #[test]
@@ -82,8 +81,8 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
             for api in native.iter().filter(|a| open && f.apis.contains(a)) {
                 checked += 1;
                 let choices = c.code.iter().find(|(a, _)| a == api).map(|(_, code)| named(code));
-                let names = |ch: Vec<Vec<&str>>| {
-                    !ch.is_empty() && ch.iter().all(|n| n.contains(&f.name))
+                let names = |ch: Vec<Vec<String>>| {
+                    !ch.is_empty() && ch.iter().all(|n| n.iter().any(|n| n == f.name))
                 };
                 if !choices.is_some_and(names) {
                     lacking.push(format!("{name}.{} ({api})", f.name));

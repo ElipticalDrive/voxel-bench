@@ -208,7 +208,7 @@ pub fn component() -> Component {
         }],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("discover, sight", "hits", "query")),
+            ("scalar", ray_query::holdings_code!("discover", ["sight"], "hits", "query")),
         ],
         meta: &[("is", "technique")],
         known: mr_core::known_maker(known::answers),

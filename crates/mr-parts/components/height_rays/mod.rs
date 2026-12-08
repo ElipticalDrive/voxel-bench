@@ -84,7 +84,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
-        code: vec![("scalar", ray_query::holdings_code!("hits, list", "hits"))],
+        code: vec![("scalar", ray_query::holdings_code!("hits", ["list"], "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

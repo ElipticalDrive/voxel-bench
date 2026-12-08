@@ -105,8 +105,8 @@ fn holds(p: &Program, edge: &str) -> Vec<&'static str> {
 }
 
 /// What only code holding the orientation names: the wide hit (WGSL `Hit_orientation` and its
-/// fields; the scalar build's element functions of that holding, `holds::held`).
-const WIDE: &[&str] = &["Hit_orientation", "nx", "Orientation", "holds::held"];
+/// fields; the scalar build's element functions of that holding, naming it).
+const WIDE: &[&str] = &["Hit_orientation", "nx", "Orientation"];
 
 // ---- The tests.
 
@@ -150,7 +150,7 @@ fn lit_it_is_held_and_built_only_where_read() {
         let all = sources.join("\n");
         match how {
             How::CpuApart => {}
-            How::CpuFused => assert!(all.contains("holds::held") && all.contains("lighting::on::"), "{how:?}:\n{all}"),
+            How::CpuFused => assert!(all.contains("parts::Orientation") && all.contains("lighting::on::"), "{how:?}:\n{all}"),
             How::GpuApart | How::GpuFused => assert!(all.contains("Hit_orientation"), "{how:?}:\n{all}"),
         }
         images.push((how, output(&f, "image")));

@@ -210,7 +210,7 @@ pub fn component() -> Component {
                 ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
             },
         ],
-        code: vec![("scalar", ray_query::holdings_code!("colour, advance", "hits", "query"; [textures]))],
+        code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]))],
         meta: &[("is", "reference"), ("light", "bounced")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

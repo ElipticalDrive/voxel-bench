@@ -17,7 +17,8 @@
 //! removes the least recently used of them (`mr_core::trim_kept`).
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
-//! `module_path!()`, each name a `pub` `#[inline]` function there; lines `$with FEATURE`,
+//! `module_path!()`, each name a `pub` `#[inline]` function there or a path to one there ending in
+//! its name, `TYPE::<A, B>::name`; lines `$with FEATURE`,
 //! `$else`, `$end` around it choose the module by the features the node is made with, lines
 //! `$holds PORT.PART` by the parts of their types its ports' values hold (a generic element
 //! function needs none: the build's `at` and `collect` of the type holding them choose its
@@ -84,11 +85,28 @@ type Entry = for<'a, 'b> fn(&'a mut Group<'b>);
 /// A loaded build's entry, and how it was found or made. Builds are never unloaded.
 struct Loaded(Entry, Origin);
 
-/// The items `code` (`MODULE::{a, b}`) names, as full paths, if it names `name`.
+/// The item `code` (`MODULE::{a, b}`, over any lines) names `name`, as a full path, if it names
+/// it: a name may be a path in MODULE ending in it (`TYPE::<A, B>::name`).
 fn item(code: Option<&str>, name: &str) -> Option<String> {
-    let (module, names) = code?.split_once("::{")?;
+    let code: String = code?.split_whitespace().collect();
+    let (module, names) = code.split_once("::{")?;
     let names = names.strip_suffix('}')?;
-    names.split(',').map(str::trim).find(|n| *n == name).map(|n| format!("::{module}::{n}"))
+    // The names are split at the commas outside `<>`.
+    let (mut depth, mut start, mut found) = (0, 0, vec![]);
+    for (i, c) in names.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                found.push(&names[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(&names[start..]);
+    let named = |n: &&str| n.rsplit("::").next() == Some(name);
+    found.into_iter().find(named).map(|n| format!("::{module}::{n}"))
 }
 
 /// The element function of function `f` of node `n` (its code's lines chosen by the features

@@ -124,7 +124,7 @@ pub fn component() -> Component {
                 ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: pairs }))
             },
         ],
-        code: vec![("scalar", ray_query::holdings_code!("hits, advance", "hits", "query"))],
+        code: vec![("scalar", ray_query::holdings_code!("hits", ["advance"], "hits", "query"))],
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
         ..Component::new(

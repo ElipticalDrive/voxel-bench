@@ -213,7 +213,7 @@ pub fn component() -> Component {
                 ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
             },
         ],
-        code: vec![("scalar", ray_query::holdings_code!("colour, advance", "hits", "query"; [textures]))],
+        code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]))],
         meta: &[("is", "technique"), ("light", "bounced")],
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",

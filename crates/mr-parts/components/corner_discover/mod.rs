@@ -405,7 +405,7 @@ pub fn component() -> Component {
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("discover", Domain::Items { input: 3 })
         }],
-        code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("discover, sight", "hits", "query"))],
+        code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("discover", ["sight"], "hits", "query"))],
         meta: &[("is", "technique")],
         known: mr_core::known_maker(known::answers),
         loss: mr_core::Loss::Design,

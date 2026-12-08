@@ -13,8 +13,8 @@
 //! casts the rays ([`CAST`]), the place from the hit's orientation ([`cast_placed`],
 //! [`placed_wgsl`]), and never asked of a query.
 //!
-//! Code per set held: scalar element functions by [`holdings`] (one module per set of the
-//! declared parts, [`holdings_code`] naming the one the ports' holdings choose), node objects
+//! Code per set held: scalar element functions by [`holdings`] (one generic type over the sets of
+//! the declared parts, [`holdings_code`] naming the one the ports' holdings choose), node objects
 //! by [`run`] or [`put`] over the held bits; in WGSL the hit's struct is the port's element
 //! (`$type.PORT`, fields by name: `t`, `cx`, `cy`, `cz`, each part's, `material`; a part not
 //! given is zero), and `$as.PORT.FROM(h)` keeps of a hit what PORT's holds.
@@ -150,16 +150,17 @@ pub fn place(ray: &Ray, t: f32, cell: [i32; 3], n: [f32; 3]) -> [f32; 2] {
     }
 }
 
-/// Calls `$m!` with the parts hits declare, each `(TYPE, "name")` in the order of their bits,
+/// Calls `$m!` with the parts hits declare, each `(TYPE, "name", NAME)` in the order of their
+/// bits (`NAME` the type's own name, the code [`holdings_code`] chooses naming it so),
 /// and the arguments after it.
 #[cfg(not(feature = "planted"))]
 macro_rules! declared {
     ($m:ident $(, $a:tt)*) => {
         $crate::edges::ray_query::$m! {
             [
-                ($crate::edges::ray_query::Orientation, "orientation"),
-                ($crate::edges::ray_query::Direction, "direction"),
-                ($crate::edges::ray_query::Place, "place")
+                ($crate::edges::ray_query::Orientation, "orientation", Orientation),
+                ($crate::edges::ray_query::Direction, "direction", Direction),
+                ($crate::edges::ray_query::Place, "place", Place)
             ] $(, $a)*
         }
     };
@@ -170,10 +171,10 @@ macro_rules! declared {
     ($m:ident $(, $a:tt)*) => {
         $crate::edges::ray_query::$m! {
             [
-                ($crate::edges::ray_query::Orientation, "orientation"),
-                ($crate::edges::ray_query::planted::Mark, "mark"),
-                ($crate::edges::ray_query::Direction, "direction"),
-                ($crate::edges::ray_query::Place, "place")
+                ($crate::edges::ray_query::Orientation, "orientation", Orientation),
+                ($crate::edges::ray_query::planted::Mark, "mark", Mark),
+                ($crate::edges::ray_query::Direction, "direction", Direction),
+                ($crate::edges::ray_query::Place, "place", Place)
             ] $(, $a)*
         }
     };
@@ -182,7 +183,7 @@ pub(crate) use declared;
 
 /// The parts' statements, in order.
 macro_rules! part_list {
-    ([$(($x:ty, $n:literal)),*]) => {
+    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
         &[$(<$x as mr_core::ElementPart>::PART),*]
     };
 }
@@ -190,7 +191,7 @@ pub(crate) use part_list;
 
 /// The set of the parts every one held (`Has`) or none (`Not`).
 macro_rules! every {
-    ([$(($x:ty, $n:literal)),*], $w:ident) => {
+    ([$(($x:ty, $n:literal, $id:ident)),*], $w:ident) => {
         $crate::edges::ray_query::every!(@$w $($x),*)
     };
     (@$w:ident) => { mr_core::Nil };
@@ -333,7 +334,7 @@ pub fn face(axis: Option<usize>, dir: [f32; 3]) -> [f32; 3] {
 
 /// The parts after the orientation (the first), all held.
 macro_rules! after_first {
-    ([($x:ty, $n:literal) $(, ($r:ty, $m:literal))*]) => {
+    ([($x:ty, $n:literal, $id:ident) $(, ($r:ty, $m:literal, $rid:ident))*]) => {
         $crate::edges::ray_query::every!(@Has $($r),*)
     };
 }
@@ -730,19 +731,19 @@ pub fn give<S: Set, Q: RayQuery<S> + Send + Sync + 'static>(io: &mut Io, port: u
 
 /// Element functions of a caller per set held by the query it calls (`I`, its hits' parts) and
 /// by the hits it writes (`O`), for scalar code built together, which names its types:
-/// `holdings!(NAME<GENERICS>(ARGS) -> R);` makes a module `holds` holding per declared part,
-/// in order, modules `held` (both hold it), `narrowed` (the query's hits hold it, its own do
-/// not), `widened` (its own hits hold it, the query's do not: hits it reads apart from the
-/// query it calls) and `plain` (neither), the innermost each with a `NAME` calling the component's generic
-/// `NAME` with `I` and `O` fixed (ARGS, R and the bounds of GENERICS name them; each generic may
-/// be unsized) and the component's other public functions. [`holdings_code`] names the one its
-/// ports' holdings choose. `holdings!(NAME<GENERICS>(ARGS) -> R; [FEATURES])`: the features it
-/// supports inside itself stated as `featured!` states them (`crate::featured`), their levels
-/// outside the parts' and `F` fixed too, the generic `NAME` given the set of features last.
+/// `holdings!(NAME<GENERICS>(ARGS) -> R);` makes a module `holds` holding the component's other
+/// public functions, a module `parts` naming each declared part by its type's own name and a
+/// type `Holds<I, O>` whose `NAME` calls the component's generic `NAME` with `I` and `O` fixed
+/// (ARGS, R and the bounds of GENERICS name them; each generic may be unsized): one function
+/// however many parts are declared. [`holdings_code`] names the one its ports' holdings choose.
+/// `holdings!(NAME<GENERICS>(ARGS) -> R; [FEATURES])`: the features it supports inside itself
+/// stated as `featured!` states them (`crate::featured`), a `Holds` per set of them in their
+/// modules, `F` fixed too, the generic `NAME` given the set of features last.
 macro_rules! holdings {
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?) => {
         pub mod holds {
-            $crate::edges::ray_query::declared!(holdings_tree, [super::], { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
+            $crate::edges::ray_query::declared!(holdings_names);
+            $crate::edges::ray_query::holdings_leaf!([super::] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
     };
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]) => {
@@ -751,6 +752,7 @@ macro_rules! holdings {
             use super::*;
             /// The features stated, every one held.
             pub type Features = $crate::featured::features!([$($feat)*]);
+            $crate::edges::ray_query::declared!(holdings_names);
             $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
                 [$crate::edges::ray_query::holdings_parts] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
@@ -758,126 +760,155 @@ macro_rules! holdings {
 }
 pub(crate) use holdings;
 
-/// The part levels of [`holdings`] inside its feature levels.
+/// The module `parts` of [`holdings`].
+macro_rules! holdings_names {
+    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
+        /// The declared parts, each by its type's own name, and the set `R` with the part before
+        /// it not held (`Skip`): the code choosing a `Holds` names a part only where it is held.
+        pub mod parts {
+            $(pub type $id = $x;)*
+            pub type Skip<R> = mr_core::Not<<R as $crate::edges::ray_query::Before>::Part, R>;
+        }
+    };
+}
+pub(crate) use holdings_names;
+
+/// Of the set of the declared parts after one (each held or not; none after the last), that
+/// part: the code choosing a `Holds` names a part not held so.
+pub trait Before {
+    type Part;
+}
+
+/// The impls of [`Before`], one per declared part.
+macro_rules! before {
+    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
+        $crate::edges::ray_query::before!(@pairs $($x),*);
+    };
+    (@pairs $a:ty, $b:ty $(, $r:ty)*) => {
+        impl<R> Before for mr_core::Has<$b, R> {
+            type Part = $a;
+        }
+        impl<R> Before for mr_core::Not<$b, R> {
+            type Part = $a;
+        }
+        $crate::edges::ray_query::before!(@pairs $b $(, $r)*);
+    };
+    (@pairs $last:ty) => {
+        impl Before for mr_core::Nil {
+            type Part = $last;
+        }
+    };
+}
+pub(crate) use before;
+declared!(before);
+
+/// The innermost module of [`holdings`] inside its feature levels.
 macro_rules! holdings_parts {
     (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] $sig:tt) => {
-        $crate::edges::ray_query::declared!(holdings_tree, [$($up)*], $sig, { [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*] });
+        $crate::edges::ray_query::holdings_leaf!([$($up)*] $sig { [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*] });
     };
 }
 pub(crate) use holdings_parts;
 
-/// The modules of [`holdings`], a level per part.
-macro_rules! holdings_tree {
-    ([$(($x:ty, $n:literal)),*], [$($up:tt)*], $sig:tt $(, $feat:tt)?) => {
-        $crate::edges::ray_query::holdings_tree!(@level [$($x),*] [] [] [$($up)*] $sig $($feat)?);
-    };
-    (@level [$x:ty $(, $p:ty)*] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] $sig:tt $($feat:tt)?) => {
-        pub mod held {
-            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Has)] [$($o)* ($x, Has)] [$($up)* super::] $sig $($feat)?);
-        }
-        pub mod narrowed {
-            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Has)] [$($o)* ($x, Not)] [$($up)* super::] $sig $($feat)?);
-        }
-        pub mod widened {
-            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Not)] [$($o)* ($x, Has)] [$($up)* super::] $sig $($feat)?);
-        }
-        pub mod plain {
-            $crate::edges::ray_query::holdings_tree!(@level [$($p),*] [$($i)* ($x, Not)] [$($o)* ($x, Not)] [$($up)* super::] $sig $($feat)?);
-        }
-    };
+/// The type `Holds<I, O>` of [`holdings`] and what its module re-exports.
+macro_rules! holdings_leaf {
     // With features: `F` fixed too, the generic given the set of features last.
-    (@level [] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }
+    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }
         { [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
         #[allow(dead_code)]
-        type I = $crate::edges::ray_query::set_of!([$($i)*]);
-        #[allow(dead_code)]
-        type O = $crate::edges::ray_query::set_of!([$($o)*]);
-        #[allow(dead_code)]
         type F = $crate::featured::set_of!([$($s)*]);
-        #[inline]
-        #[allow(clippy::too_many_arguments)]
-        pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
-            $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
+        /// The element function with the query's hits holding `I` and its own `O`.
+        #[allow(dead_code)]
+        pub struct Holds<I, O>(std::marker::PhantomData<(I, O)>);
+        impl<I: mr_core::Set, O: mr_core::Set> Holds<I, O> {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
+                $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
+            }
         }
     };
-    (@level [] [$($i:tt)*] [$($o:tt)*] [$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
+    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
+        /// The element function with the query's hits holding `I` and its own `O`.
         #[allow(dead_code)]
-        type I = $crate::edges::ray_query::set_of!([$($i)*]);
-        #[allow(dead_code)]
-        type O = $crate::edges::ray_query::set_of!([$($o)*]);
-        #[inline]
-        #[allow(clippy::too_many_arguments)]
-        pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
-            $($up)* $f($($a),*)
+        pub struct Holds<I, O>(std::marker::PhantomData<(I, O)>);
+        impl<I: mr_core::Set, O: mr_core::Set> Holds<I, O> {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
+                $($up)* $f($($a),*)
+            }
         }
     };
 }
-pub(crate) use holdings_tree;
+pub(crate) use holdings_leaf;
 
-/// The scalar code naming element functions `f` (`"NAME"` or `"NAME, OTHER"`) of the modules
-/// [`holdings`] makes, the one the holdings of output `hits` and input `query` (if it calls
-/// one) choose. `holdings_code!(..; [FEATURE NAMES])`: of [`holdings`] stating features, the
-/// one the node's features choose too (`featured_code!` alike).
+/// The scalar code naming the element functions of the modules [`holdings`] makes:
+/// `holdings_code!("NAME", "hits")` or `holdings_code!("NAME", ["OTHER", ..], "hits")` (the
+/// component's other functions it names), `NAME` of the `Holds` the holdings of output `hits`
+/// and of input `query` (if it calls one: `.., "hits", "query"`) choose, its `I` and `O` chosen
+/// part by part. `holdings_code!(..; [FEATURE NAMES])`: of [`holdings`] stating features, in the
+/// module the node's features choose too (`featured_code!` alike).
 macro_rules! holdings_code {
-    ($f:literal, $hits:literal $(, $q:literal)?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [, "::holds"], $f, $hits $(, $q)?)
+    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, [, "::holds"], [$f $(, $m)*], $hits $(, $q)?)
     };
-    ($f:literal, $hits:literal $(, $q:literal)?; [$($n:ident),*]) => {
-        $crate::featured::featured_lines!([$($n),*] [, "::holds"] [$crate::edges::ray_query::holdings_after] $f, $hits $(, $q)?)
+    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?; [$($n:ident),*]) => {
+        $crate::featured::featured_lines!([$($n),*] [, "::holds"] [$crate::edges::ray_query::holdings_after]
+            [$f $(, $m)*], $hits $(, $q)?)
+    };
+    ($f:literal, $hits:literal $(, $q:literal)? $(; $feat:tt)?) => {
+        $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)? $(; $feat)?)
     };
 }
 pub(crate) use holdings_code;
 
 /// The part lines of [`holdings_code`] inside its feature lines.
 macro_rules! holdings_after {
-    (@segments [$($seg:tt)*] $f:literal, $hits:literal $(, $q:literal)?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [$($seg)*], $f, $hits $(, $q)?)
+    (@segments [$($seg:tt)*] $names:tt, $hits:literal $(, $q:literal)?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, [$($seg)*], $names, $hits $(, $q)?)
     };
 }
 pub(crate) use holdings_after;
 
-/// The lines of [`holdings_code`], a choice per part (the segments of the path each after a
-/// comma).
+/// The lines of [`holdings_code`] (the segments of the module's path each after a comma): `I`
+/// and `O` of the `Holds` named each a choice per part, by input `query` and output `hits`, or
+/// both by `hits` where it calls no query.
 macro_rules! holdings_lines {
-    ([$(($x:ty, $n:literal)),*], [$($start:tt)*], $f:literal, $hits:literal $(, $q:literal)?) => {
-        $crate::edges::ray_query::holdings_lines!(@level [$($n),*] [$($start)*] $f, $hits $(, $q)?)
+    ([$(($x:ty, $n:literal, $id:ident)),*], [$($seg:tt)*], $names:tt, $hits:literal) => {
+        $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] [$($seg)*] $names $hits, $hits)
     };
-    (@level [$n:literal $(, $rest:literal)*] [$($seg:tt)*] $f:literal, $hits:literal) => {
+    ([$(($x:ty, $n:literal, $id:ident)),*], [$($seg:tt)*], $names:tt, $hits:literal, $q:literal) => {
+        $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] [$($seg)*] $names $q, $hits)
+    };
+    (@lines [$(($n:literal, $id:ident)),*] [$($seg:tt)*] [$f:literal $(, $m:literal)*] $i:literal, $o:literal) => {
         concat!(
-            "$holds ", $hits, ".", $n, "\n",
-            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::held"] $f, $hits),
-            "$else\n",
-            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::plain"] $f, $hits),
-            "$end\n"
+            module_path!() $($seg)*, "::{Holds::<\n",
+            $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $i), ",\n",
+            $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $o), "\n",
+            ">::", $f, $(", ", $m,)* "}\n"
         )
     };
-    (@level [$n:literal $(, $rest:literal)*] [$($seg:tt)*] $f:literal, $hits:literal, $q:literal) => {
+    // The set held by `PORT`: each part `Has` where it holds it, else `Skip` (`Not`, unnamed).
+    (@set [$(($n:literal, $id:ident)),*] $port:literal) => {
         concat!(
-            "$holds ", $hits, ".", $n, "\n$holds ", $q, ".", $n, "\n",
-            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::held"] $f, $hits, $q),
-            "$else\n",
-            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::widened"] $f, $hits, $q),
-            "$end\n$else\n$holds ", $q, ".", $n, "\n",
-            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::narrowed"] $f, $hits, $q),
-            "$else\n",
-            $crate::edges::ray_query::holdings_lines!(@level [$($rest),*] [$($seg)*, "::plain"] $f, $hits, $q),
-            "$end\n$end\n"
+            $("$holds ", $port, ".", $n, "\n::mr_core::Has<::", module_path!(), "::holds::parts::", stringify!($id),
+                ",\n$else\n::", module_path!(), "::holds::parts::Skip<\n$end\n",)*
+            "::mr_core::Nil", $($crate::edges::ray_query::holdings_lines!(@close $id),)*
         )
     };
-    (@level [] [$($seg:tt)*] $f:literal, $hits:literal $(, $q:literal)?) => {
-        concat!(module_path!() $($seg)*, "::{", $f, "}\n")
-    };
+    (@close $id:ident) => { ">" };
 }
 pub(crate) use holdings_lines;
 
 /// A query answering for every set of parts its hits may hold, as a provider gives it, and
 /// [`put`].
 macro_rules! provided {
-    ([$(($x:ty, $n:literal)),*]) => {
+    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
         $crate::edges::ray_query::provided!(@sets [[]] $($x),*);
     };
     (@sets [$([$($s:tt)*])*] $x:ty $(, $r:ty)*) => {
