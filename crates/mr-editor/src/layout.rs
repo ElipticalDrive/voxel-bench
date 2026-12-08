@@ -604,7 +604,9 @@ impl Search {
     }
 }
 
-fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize, through: &[[Vec<usize>; 2]], stop: Stop) -> Option<Vec<usize>> {
+/// `corners[n]`, where given (none: empty), the wires turning at point n: one passed straight
+/// through there is counted as crossed too.
+fn cheapest(grid: &Grid, search: &mut Search, (from, to): (usize, usize), net: usize, through: &[[Vec<usize>; 2]], corners: &[Vec<usize>], stop: Stop) -> Option<Vec<usize>> {
     use std::cmp::Reverse;
     search.clear();
     let Search { best, came, touched, open } = search;
@@ -662,7 +664,8 @@ fn cheapest(grid: &Grid, search: &mut Search, from: usize, to: usize, net: usize
                 cost += BEND;
             } else if n != from {
                 let across = e / 2;
-                cost += CROSS * through[n][1 - across].iter().filter(|w| **w != net).count() as f32;
+                let turning = corners.get(n).map_or(0, |c| c.iter().filter(|w| **w != net).count());
+                cost += CROSS * (through[n][1 - across].iter().filter(|w| **w != net).count() + turning) as f32;
             }
             let t = m * 4 + e;
             if cost < best[t] {
@@ -999,28 +1002,75 @@ pub fn route_unless(boxes: &[Rect], wires: &[[[f32; 2]; 2]], stop: Stop) -> Opti
     routed(&grid, boxes, &around, wires, &nets, &order, stop)
 }
 
-fn routed(grid: &Grid, boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]], nets: &[usize], order: &[usize], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
-    let mut through: Vec<[Vec<usize>; 2]> = vec![[vec![], vec![]]; grid.xs.len() * grid.ys.len()];
-    let mut ways = vec![vec![]; wires.len()];
-    let mut search = Search::new(grid);
-    for &w in order {
-        let [start, end] = wires[w];
-        let (a, b) = ([start[0] + MARGIN, start[1]], [end[0] - MARGIN, end[1]]);
-        let nodes = cheapest(grid, &mut search, grid.at(a), grid.at(b), nets[w], &through, stop)?;
-        // Its ends go on across to their ports.
-        let across = |k: usize| k == 0 || k == nodes.len() || nodes[k - 1] / grid.xs.len() == nodes[k] / grid.xs.len();
-        for (k, n) in nodes.iter().copied().enumerate() {
-            match (across(k), across(k + 1)) {
-                (true, true) => through[n][0].push(nets[w]),
-                (false, false) => through[n][1].push(nets[w]),
-                _ => {}
-            }
+/// Where a way on the grid is held: `through[n]` the wires passing straight through point n
+/// across and along, `corners[n]` those turning there; put there or taken away.
+fn hold(grid: &Grid, nodes: &[usize], net: usize, through: &mut [[Vec<usize>; 2]], corners: &mut [Vec<usize>], put: bool) {
+    // Its ends go on across to their ports.
+    let across = |k: usize| k == 0 || k == nodes.len() || nodes[k - 1] / grid.xs.len() == nodes[k] / grid.xs.len();
+    for (k, n) in nodes.iter().copied().enumerate() {
+        let list = match (across(k), across(k + 1)) {
+            (true, true) => &mut through[n][0],
+            (false, false) => &mut through[n][1],
+            _ => &mut corners[n],
+        };
+        if put {
+            list.push(net);
+        } else if let Some(i) = list.iter().position(|w| *w == net) {
+            list.swap_remove(i);
         }
-        let points = std::iter::once(start).chain(nodes.iter().map(|n| grid.point(*n))).chain([end]);
-        ways[w] = turns(points.collect());
+    }
+}
+
+/// Whether a way on the grid passes straight through a point where another wire turns: a
+/// crossing its search did not count.
+fn passes_corner(grid: &Grid, nodes: &[usize], net: usize, corners: &[Vec<usize>]) -> bool {
+    let row = |n: usize| n / grid.xs.len();
+    nodes.windows(3).any(|t| (row(t[0]) == row(t[1])) == (row(t[1]) == row(t[2])) && corners[t[1]].iter().any(|w| *w != net))
+}
+
+fn way_of(grid: &Grid, wire: [[f32; 2]; 2], nodes: &[usize]) -> Vec<[f32; 2]> {
+    turns(std::iter::once(wire[0]).chain(nodes.iter().map(|n| grid.point(*n))).chain([wire[1]]).collect())
+}
+
+fn routed(grid: &Grid, boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]], nets: &[usize], order: &[usize], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
+    let points = grid.xs.len() * grid.ys.len();
+    let mut through: Vec<[Vec<usize>; 2]> = vec![[vec![], vec![]]; points];
+    let mut corners: Vec<Vec<usize>> = vec![vec![]; points];
+    let mut ways = vec![vec![]; wires.len()];
+    let mut paths = vec![vec![]; wires.len()];
+    let mut search = Search::new(grid);
+    let ends = |w: usize| (grid.at([wires[w][0][0] + MARGIN, wires[w][0][1]]), grid.at([wires[w][1][0] - MARGIN, wires[w][1][1]]));
+    for &w in order {
+        paths[w] = cheapest(grid, &mut search, ends(w), nets[w], &through, &[], stop)?;
+        hold(grid, &paths[w], nets[w], &mut through, &mut corners, true);
+        ways[w] = way_of(grid, wires[w], &paths[w]);
     }
     spread_apart(&mut ways, nets, boxes, around, 1, stop)?;
     spread_apart(&mut ways, nets, boxes, around, 0, stop)?;
+    // Last, each way passing straight through another's corner (which its search did not count
+    // as crossed) searched again among all the others, corners counted, and kept where it
+    // crosses fewer of them.
+    let mut moved = false;
+    for &w in order {
+        if !passes_corner(grid, &paths[w], nets[w], &corners) {
+            continue;
+        }
+        hold(grid, &paths[w], nets[w], &mut through, &mut corners, false);
+        let again = cheapest(grid, &mut search, ends(w), nets[w], &through, &corners, stop)?;
+        let way = way_of(grid, wires[w], &again);
+        let crossed = |way: &[[f32; 2]]| (0..ways.len()).filter(|v| *v != w).map(|v| crossings_of(way, &ways[v])).sum::<usize>();
+        // Priced as the search prices, the crossings counted as they are.
+        let priced = |way: &[[f32; 2]], crossed: usize| length(way) + BEND * way.len() as f32 + CROSS * crossed as f32;
+        let (now, was) = (crossed(&way), crossed(&ways[w]));
+        if again != paths[w] && now < was && priced(&way, now) < priced(&ways[w], was) {
+            (paths[w], ways[w], moved) = (again, way, true);
+        }
+        hold(grid, &paths[w], nets[w], &mut through, &mut corners, true);
+    }
+    if moved {
+        spread_apart(&mut ways, nets, boxes, around, 1, stop)?;
+        spread_apart(&mut ways, nets, boxes, around, 0, stop)?;
+    }
     diagonals(&mut ways, around);
     Some(ways)
 }

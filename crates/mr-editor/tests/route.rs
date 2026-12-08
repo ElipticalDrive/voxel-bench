@@ -380,9 +380,12 @@ fn a_large_graph_is_routed_with_bounded_work_and_ways_as_good() {
     println!("200 boxes, 300 wires: work {work}, crossings {crossed}, length {long}, {:?}", at.elapsed());
     // With a track carried past neighbours whose exchange changes nothing, to where it takes
     // crossings away (two tracks crossing twice had a third between them), 59_769_684 work for
-    // 10169 crossings (a tenth fewer) and a length of 402588 (0.07 % more: tracks moved).
-    assert!(work <= 59_900_000, "{work}");
-    assert!(crossed <= 10169, "{crossed}");
-    assert!(long <= 402588.0, "{long}");
+    // 10169 crossings (a tenth fewer) and a length of 402588 (0.07 % more: tracks moved). With
+    // a last pass searching again each way that passes straight through another's corner, those
+    // corners counted, 133_432_094 work (measured 2026-12-07) for 7427 crossings (27 % fewer)
+    // and a length of 415435.25 (3.2 % more).
+    assert!(work <= 133_500_000, "{work}");
+    assert!(crossed <= 7427, "{crossed}");
+    assert!(long <= 415435.3, "{long}");
 }
 
