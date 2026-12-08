@@ -162,15 +162,19 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
     let mut records = Records::default();
     let judged = records.judge(&lib, &lossy);
     assert!(failures(&judged).is_empty() && judged.iter().any(|j| j.verdict == Verdict::New));
-    // Its new keys below 100 % shown while its declaration states no loss; none once it states
+    // Its keys below 100 % shown while its declaration states no loss; none once it states
     // a loss (by design or by rounding).
     let said = unstated(&stating(mr_parts::library(), name, Loss::None), &judged);
     assert!(!said.is_empty() && said.iter().all(|s| s.starts_with("unstated loss: ") && s.contains(name)), "{said:?}");
     for loss in [Loss::Design, Loss::Rounding(&[])] {
         assert!(unstated(&stating(mr_parts::library(), name, loss), &judged).is_empty(), "{loss:?}");
     }
+    // Recorded, its keys below 100 % are shown still: a record does not make a loss stated.
     records.take(&judged);
-    assert!(unstated(&stating(mr_parts::library(), name, Loss::None), &records.judge(&lib, &lossy)).is_empty(), "a recorded key shown");
+    let again = records.judge(&lib, &lossy);
+    assert!(again.iter().any(|j| j.verdict == Verdict::Equal), "{again:?}");
+    let said = unstated(&stating(mr_parts::library(), name, Loss::None), &again);
+    assert!(!said.is_empty() && said.iter().all(|s| s.contains(name)), "a recorded key below 100 % not shown");
     let same = records.judge(&lib, &check(&planted(name, function, |calls| calls % 4 == 0), name, &sampling()));
     assert!(failures(&same).is_empty(), "{:?}", failures(&same));
     let lossier = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));

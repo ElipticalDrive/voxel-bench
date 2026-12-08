@@ -177,10 +177,18 @@ impl Element for Sample {
         let f = |i: usize| f32::from_bits(w[i]);
         Sample(Ray { origin: [f(0), f(1), f(2)], dir: [f(3), f(4), f(5)] })
     }
-    /// The origin in rounding steps (its furthest coordinate); the direction, a unit vector, in
-    /// steps of [`math::UNIT_STEP`].
+    /// The origin in rounding steps of its largest coordinate (of either), its furthest
+    /// coordinate: a coordinate near 0 is a sum of terms as large as the others (the eye and the
+    /// offset across the view cancelling), rounded in their steps, so its own finer steps say
+    /// nothing of the error. The direction, a unit vector, in steps of [`math::UNIT_STEP`].
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
-        let far = |x: Vec3, y: Vec3| (0..3).map(|i| math::rounding_steps(x[i], y[i])).max().unwrap_or(0);
+        let far = |x: Vec3, y: Vec3| {
+            let big = x.iter().chain(&y).fold(0.0f32, |m, v| m.max(v.abs()));
+            let step = f64::from(f32::from_bits(big.to_bits() + 1)) - f64::from(big);
+            let d = (0..3).map(|i| (f64::from(x[i]) - f64::from(y[i])).abs()).fold(0.0, f64::max);
+            let finite = x.iter().chain(&y).all(|v| v.is_finite());
+            if finite { ((d / step).ceil() as u64).max(1) } else { u64::MAX }
+        };
         let mut out = vec![];
         let (x, y) = (a.0.origin, b.0.origin);
         if x.iter().zip(&y).any(|(p, q)| p.to_bits() != q.to_bits()) {
@@ -335,5 +343,28 @@ mod tests {
         assert_eq!(steps([0.5, 1e-9, 0.5], [0.5, 2e-9, 0.5]), Some(1));
         assert_eq!(steps([0.5, 0.0, 0.5], [0.5, 3.0 * step, 0.5]), Some(3));
         assert_eq!(steps([0.5, 0.25, 0.5], [0.5, 0.25, 0.5]), None);
+    }
+
+    /// An orthographic camera's ray at eye (3.7, 1.2, -5.3) looking at 0, 4 cells high, pixel
+    /// (58, 19) of 64 x 48: its origin's x, 3.7 cancelled by the offset across the view, is
+    /// 1.54018e-4 in `f32` and 1.54276e-4 once rounded from `f64`, 17730 of its own steps apart
+    /// but one of the largest coordinate's (-7.716): one step.
+    #[test]
+    fn a_sample_s_origin_is_measured_in_steps_of_its_largest_coordinate() {
+        let sample = |origin: Vec3| Sample(Ray { origin, dir: [0.0, 0.0, 1.0] });
+        let steps = |a: Vec3, b: Vec3| {
+            let d = (Sample::MEASURE.expect("measured"))(&sample(a), &sample(b));
+            assert!(d.iter().all(|d| d.kind == "origin"));
+            d.first().map(|d| d.steps.expect("steps"))
+        };
+        let got = [0.000_154_018_4, 1.9374, -7.715_953];
+        let want = [0.000_154_276_4, 1.9374, -7.715_953];
+        assert!(math::rounding_steps(got[0], want[0]) > 10_000);
+        assert_eq!(steps(got, want), Some(1));
+        let step = f32::from_bits(4.0f32.to_bits() + 1) - 4.0;
+        assert_eq!(steps([4.0, 0.0, 1.0], [4.0, 3.0 * step, 1.0]), Some(3));
+        assert_eq!(steps([4.0, 0.0, 1.0], [4.0 + step, 0.0, 1.0]), Some(1));
+        assert_eq!(steps([4.0, 0.0, f32::NAN], [4.0, 0.0, 1.0]), Some(u64::MAX));
+        assert_eq!(steps([4.0, 0.0, 1.0], [4.0, 0.0, 1.0]), None);
     }
 }

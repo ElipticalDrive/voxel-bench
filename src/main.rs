@@ -802,7 +802,7 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
         let u: Vec<String> = s.uncovered.iter().map(|(c, m)| format!("case {c} {m}")).collect();
         println!("flagged: {}: no reference of its type decides {}", mr_core::guard::key(s), u.join(", "));
     }
-    // A new key below 100 % of a component stating no loss: shown (`scripts/check.py component`
+    // A key below 100 % of a component stating no loss: shown (`scripts/check.py component`
     // reads these lines).
     for u in mr_core::guard::unstated(&lib, &judged) {
         println!("{u}");

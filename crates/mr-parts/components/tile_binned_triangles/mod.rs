@@ -135,6 +135,8 @@ pub fn component() -> Component {
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits", ["bin"], "hits"))],
         meta: &[("is", "technique")],
+        // Rounding as the other triangle queries' (`triangles::LOSS`), measured on its own.
+        loss: mr_core::Loss::Rounding(&[("cpu", 544)]),
         cases: mr_core::Cases {
             // Of triangles met at one distance the one whose computed t rounds lower is hit (of
             // equal ones the first listed). Edges are its own (closed), not stated as kept: camera

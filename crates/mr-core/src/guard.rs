@@ -651,15 +651,16 @@ pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
     (!far.is_empty()).then(|| format!("rounding beyond its stated bound ({stated}): {}", far.join(", ")))
 }
 
-/// Each new score below 100 % (no record of its key yet) of a component stating no loss
-/// ([`crate::Loss::None`]), shown: the guard passes a new key, so a technique that ought to be
-/// exact would be recorded below 100 % unseen. A component lossy by design or rounding otherwise
-/// than its reference states so in its declaration ([`crate::Component::loss`]).
+/// Each score below 100 % of a component stating no loss ([`crate::Loss::None`]), recorded or
+/// new, shown: the guard passes a new key and one equal to its record, so a technique that ought
+/// to be exact would be recorded below 100 % unseen, and stay so. A component lossy by design or
+/// rounding otherwise than its reference states so in its declaration
+/// ([`crate::Component::loss`]).
 pub fn unstated(lib: &crate::Library, judged: &[Judged]) -> Vec<String> {
     let below = |r: &Recorded| r.iter().any(|o| o.equal < o.total);
     judged
         .iter()
-        .filter(|j| j.verdict == Verdict::New && j.now.as_ref().is_some_and(below))
+        .filter(|j| j.now.as_ref().is_some_and(below))
         .filter(|j| lib.component(component_of(&j.key)).is_some_and(|c| c.loss == crate::Loss::None))
         .map(|j| format!("unstated loss: {j}"))
         .collect()
