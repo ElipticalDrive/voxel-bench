@@ -45,16 +45,20 @@ fn held(port: &Port, bits: u32) -> Vec<(usize, &'static str)> {
 /// `decl` (its ports holding the parts `held` says) with each port of a type of members
 /// standing as its members held (see the module's doc).
 pub(crate) fn expand(decl: &mut Component, held: &Held) {
-    for i in 0..decl.inputs.len() {
+    // The members pushed are expanded in turn: a member of a type of members stands as its
+    // own members held, each member holding the parts held under its name.
+    let mut i = 0;
+    while i < decl.inputs.len() {
         let members = self::held(&decl.inputs[i], held.input(decl.inputs[i].name));
         if !decl.inputs[i].has_members() {
+            i += 1;
             continue;
         }
         let mut at = vec![];
         for (k, _) in members {
             at.push(decl.inputs.len());
             let m = decl.inputs[i].member(k);
-            decl.inputs.push(m);
+            decl.inputs.push(m.holding(held.input(m.name)));
         }
         let p = &mut decl.inputs[i];
         (p.need, p.stored) = (Need::Optional, None);
@@ -67,17 +71,20 @@ pub(crate) fn expand(decl: &mut Component, held: &Held) {
                 }
             }
         }
+        i += 1;
     }
-    for o in 0..decl.outputs.len() {
+    let mut o = 0;
+    while o < decl.outputs.len() {
         let members = self::held(&decl.outputs[o], held.output(decl.outputs[o].name));
         if !decl.outputs[o].has_members() {
+            o += 1;
             continue;
         }
         let mut at = vec![];
         for (k, _) in members {
             at.push(decl.outputs.len());
             let m = decl.outputs[o].member(k);
-            decl.outputs.push(m);
+            decl.outputs.push(m.holding(held.output(m.name)));
         }
         decl.outputs[o].stored = None;
         for f in &mut decl.functions {
@@ -92,6 +99,7 @@ pub(crate) fn expand(decl: &mut Component, held: &Held) {
                 }
             }
         }
+        o += 1;
     }
 }
 
@@ -113,20 +121,23 @@ pub(crate) fn indices(ports: &[Port], held: impl Fn(&str) -> u32) -> Vec<(usize,
 /// `graph` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
 /// type of members standing as its members held (see the module's doc), and per edge of it the
 /// edge of `graph` it is made from.
-pub(crate) fn split(graph: &Graph, lib: &Library) -> (Graph, Vec<usize>) {
+/// None where nothing is of a type of members (or was split a turn before).
+pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)> {
     let input_port = |node: &str| {
         let spec = graph.inputs.iter().find(|i| i.name == node)?;
         crate::input::stored_type(lib, &spec.ty).ok().filter(Port::has_members)
     };
+    // The ports as the parts traced so far declare them: members of members among them.
     let port = |e: &End, out: bool| -> Option<Port> {
         if out && e.port == INPUT_PORT && let Some(p) = input_port(&e.node) {
             return Some(p);
         }
         let spec = graph.nodes.iter().find(|n| n.id == e.node)?;
-        let c = lib.component(&spec.component)?;
+        let c = crate::parts::component(lib, graph, spec)?;
         let ports = if out { c.outputs } else { c.inputs };
         ports.into_iter().find(|p| p.name == e.port).filter(Port::has_members)
     };
+    let mut any = false;
     // The end of the member `part` of the output `e`.
     let from = |e: &End, part: &str| match input_port(&e.node) {
         Some(_) => End { node: name(&e.node, part).into(), port: INPUT_PORT.into() },
@@ -135,13 +146,14 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> (Graph, Vec<usize>) {
     if !graph.inputs.iter().any(|i| input_port(&i.name).is_some())
         && !graph.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.inputs.iter().chain(&c.outputs).any(Port::has_members)))
     {
-        return (graph.clone(), (0..graph.edges.len()).collect());
+        return None;
     }
     let mut g = Graph { edges: vec![], outputs: vec![], inputs: vec![], ..graph.clone() };
     let mut of = vec![];
     for (k, e) in graph.edges.iter().enumerate() {
         match port(&e.to, false) {
             Some(p) => {
+                any = true;
                 for (_, part) in held(&p, graph.held(&e.to.node).input(&e.to.port)) {
                     let to = End { node: e.to.node.clone(), port: name(&e.to.port, part).into() };
                     let observe = e.observe.as_ref().map(|o| name(o, part).to_string());
@@ -158,6 +170,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> (Graph, Vec<usize>) {
     for (n, e) in &graph.outputs {
         match port(e, true) {
             Some(p) => {
+                any = true;
                 for (_, part) in held(&p, graph.held(&e.node).output(&e.port)) {
                     g.outputs.push((name(n, part).into(), from(e, part)));
                 }
@@ -168,6 +181,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> (Graph, Vec<usize>) {
     for spec in &graph.inputs {
         match input_port(&spec.name) {
             Some(p) => {
+                any = true;
                 for (k, part) in held(&p, graph.held(&spec.name).output(INPUT_PORT)) {
                     let m = p.member(k);
                     let fields = m.stored.map_or(&[][..], |s| s.fields);
@@ -178,5 +192,40 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> (Graph, Vec<usize>) {
             None => g.inputs.push(spec.clone()),
         }
     }
-    (g, of)
+    any.then_some((g, of))
+}
+
+/// `graph` with what each node's ports hold traced ([`crate::parts::apply`]) and each value of
+/// a type of members standing as its members held ([`split`]), in turns: the members are
+/// traced as values of their own, and a member that is a type of members is split in the
+/// next turn, to any depth. Per edge of the graph given back, the edge of `graph` it is made
+/// from.
+pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<crate::Invalid>> {
+    let mut g = crate::parts::apply(graph, lib)?;
+    let mut of: Vec<usize> = (0..graph.edges.len()).collect();
+    while let Some((split, by)) = split(&g, lib) {
+        of = by.iter().map(|&k| of[k]).collect();
+        let before = std::mem::take(&mut g.held);
+        g = crate::parts::apply(&Graph { held: before.clone(), ..split }, lib)?;
+        // What a turn before found held stays (the ports split then are bound no more).
+        for (id, h) in before {
+            let now = match g.held.iter_mut().find(|(n, _)| *n == id) {
+                Some((_, now)) => now,
+                None => {
+                    g.held.push((id, Default::default()));
+                    &mut g.held.last_mut().expect("pushed").1
+                }
+            };
+            for (list, old) in [(&mut now.inputs, h.inputs), (&mut now.outputs, h.outputs)] {
+                for (port, bits) in old {
+                    match list.iter_mut().find(|(p, _)| *p == port) {
+                        Some((_, b)) => *b |= bits,
+                        None => list.push((port, bits)),
+                    }
+                }
+                list.sort();
+            }
+        }
+    }
+    Ok((g, of))
 }

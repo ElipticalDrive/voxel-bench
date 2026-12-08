@@ -211,9 +211,17 @@ impl Port {
         self.gives.push(part);
         self
     }
+    /// Checks that its type states `part`; `PART.SUB`: that `PART` is a member whose type
+    /// states `SUB`, to any depth.
     fn stating(&self, part: &str) {
         let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.category_name()));
-        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.category_name());
+        let (head, sub) = part.split_once('.').map_or((part, None), |(h, s)| (h, Some(s)));
+        let k = parts.parts.iter().position(|p| p.name == head);
+        let k = k.unwrap_or_else(|| panic!("{} states no part `{head}`", self.category_name()));
+        if let Some(sub) = sub {
+            assert!(parts.members, "{}: `{part}` names a part of a part, and its parts are no members", self.category_name());
+            self.member(k).stating(sub);
+        }
     }
     /// Why `value`, put on this output, is none: its Rust type is not the one the port carries.
     pub(crate) fn refuses(&self, value: &Value) -> Option<String> {
@@ -239,11 +247,20 @@ impl Port {
         }
     }
     /// The member of this port's type holding its part `part` alone ([`Parts::members`]):
-    /// named `PORT.PART`, of the type's variant holding that part, the node's facts kept.
+    /// named `PORT.PART`, of the type's variant holding that part, the node's facts kept. The
+    /// member's type may state parts of its own (on demand, or members again): the port's
+    /// parts `PART.SUB` read or given are the member's `SUB`, and an output carrying an input
+    /// carries that input's member of the same part.
     pub fn member(&self, part: usize) -> Port {
         let parts = self.parts.as_ref().expect("a type of members");
         let v = (parts.variant)(1 << part);
+        let own = parts.parts[part].name;
+        let sub = |p: &'static str| p.split_once('.').filter(|(h, _)| *h == own).map(|(_, s)| s);
         Port {
+            parts: v.parts,
+            reads: self.reads.iter().filter_map(|&(p, f)| Some((sub(p)?, f))).collect(),
+            gives: self.gives.iter().filter_map(|&p| sub(p)).collect(),
+            carries: self.carries.iter().map(|c| crate::members::name(c, own)).collect(),
             name: crate::members::name(self.name, parts.parts[part].name),
             ty: v.ty,
             ty_name: v.ty_name,
@@ -253,10 +270,6 @@ impl Port {
             type_fns: v.type_fns,
             empty: v.empty,
             category: v.category,
-            parts: None,
-            reads: vec![],
-            gives: vec![],
-            carries: vec![],
             offers: vec![],
             uses: vec![],
             ..self.clone()

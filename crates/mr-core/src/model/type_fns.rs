@@ -72,12 +72,13 @@ pub fn chosen(
     for line in src.lines() {
         let t = line.trim();
         if let Some(cond) = t.strip_prefix("$if ") {
-            let (input, name) = cond.trim().split_once('.').ok_or(format!("`{t}` is not `$if INPUT.NAME`"))?;
+            // The last word names the function; the input may be a member (`PORT.PART`).
+            let (input, name) = cond.trim().rsplit_once('.').ok_or(format!("`{t}` is not `$if INPUT.NAME`"))?;
             open.push((offered(input, name), false));
         } else if let Some(feature) = t.strip_prefix("$with ") {
             open.push((with(feature.trim()), false));
         } else if let Some(cond) = t.strip_prefix("$holds ") {
-            let (port, part) = cond.trim().split_once('.').ok_or(format!("`{t}` is not `$holds PORT.PART`"))?;
+            let (port, part) = cond.trim().rsplit_once('.').ok_or(format!("`{t}` is not `$holds PORT.PART`"))?;
             open.push((holds(port, part), false));
         } else if t == "$else" {
             let last = open.last_mut().ok_or("`$else` without `$if`")?;

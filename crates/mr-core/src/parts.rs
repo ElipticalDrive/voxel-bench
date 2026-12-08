@@ -127,8 +127,14 @@ struct Table<'g> {
 impl<'g> Table<'g> {
     fn of(graph: &'g Graph, lib: &Library) -> Table<'g> {
         let ids = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name)).collect();
+        // A port of a type of members stands as the members a turn before found held
+        // ([`crate::members::traced`]): the parts of each are traced in this turn.
+        let expanded = |mut c: Component, id: &str| {
+            crate::members::expand(&mut c, &graph.held(id));
+            (c.inputs, c.outputs)
+        };
         let mut ports: Vec<Option<(Vec<Port>, Vec<Port>)>> =
-            graph.nodes.iter().map(|n| lib.component(&n.component).map(|c| (c.inputs, c.outputs))).collect();
+            graph.nodes.iter().map(|n| lib.component(&n.component).map(|c| expanded(c, &n.id))).collect();
         let given = |ty: &str| crate::input::stored_type(lib, ty).ok().map(|port| (vec![], vec![port]));
         ports.extend(graph.inputs.iter().map(|i| given(&i.ty)));
         Table { graph, ids, ports }

@@ -232,3 +232,208 @@ fn an_observed_edge_of_a_type_of_members_is_observed_as_each_member_under_its_ow
     assert_eq!(OBSERVED.load(Ordering::SeqCst), 3, "both members are given for the observation");
     assert_eq!(shown(&mut p, "r"), 105);
 }
+
+// A type of members whose members have parts of their own: `nest`, its member `inner` a type
+// of members again (`u`, `v`: one word each), its member `plain` a word with a part on demand
+// (`extra`, a second word).
+struct Nest;
+struct Inner;
+struct U(u32);
+struct V(u32);
+struct Plain(u32);
+struct PlainExtra(u32, u32);
+
+const NEST: &[TypePart] = &[
+    TypePart { name: "inner", doc: "a member of members", needs: &[] },
+    TypePart { name: "plain", doc: "a member with a part on demand", needs: &[] },
+];
+const INNER: &[TypePart] = &[
+    TypePart { name: "u", doc: "the first member of the inner member", needs: &[] },
+    TypePart { name: "v", doc: "the second member of the inner member", needs: &[] },
+];
+const PLAIN: &[TypePart] = &[TypePart { name: "extra", doc: "a second word", needs: &[] }];
+
+impl Word for U {
+    const CATEGORY: &'static str = "nest inner u";
+    fn new(w: u32) -> U {
+        U(w)
+    }
+    fn get(&self) -> u32 {
+        self.0
+    }
+}
+impl Word for V {
+    const CATEGORY: &'static str = "nest inner v";
+    fn new(w: u32) -> V {
+        V(w)
+    }
+    fn get(&self) -> u32 {
+        self.0
+    }
+}
+impl Word for Plain {
+    const CATEGORY: &'static str = "nest plain";
+    fn new(w: u32) -> Plain {
+        Plain(w)
+    }
+    fn get(&self) -> u32 {
+        self.0
+    }
+}
+
+fn plain_variant(held: u32) -> Port {
+    match held {
+        0 => word::<Plain>(),
+        _ => {
+            let up = |v: &Value| {
+                let p = v.downcast_ref::<PlainExtra>().expect("a plain word with its extra");
+                vec![p.0, p.1]
+            };
+            let down = |w: &[u32], _| Box::new(PlainExtra(w[0], w[1])) as Value;
+            Port::of::<PlainExtra>("").category(Category::new("nest plain extra", "a word and its extra")).stored(crate::Stored::new(2, up, down))
+        }
+    }
+}
+
+fn inner_variant(held: u32) -> Port {
+    match held {
+        1 => word::<U>(),
+        2 => word::<V>(),
+        _ => Port::of::<Inner>("").category(Category::new("nest inner", "two members")),
+    }
+}
+
+fn nest_variant(held: u32) -> Port {
+    match held {
+        1 => inner_variant(0).parts(Parts { parts: INNER, variant: crate::variant(inner_variant), stated: &[], members: true }),
+        2 => plain_variant(0).parts(Parts { parts: PLAIN, variant: crate::variant(plain_variant), stated: &[], members: false }),
+        _ => Port::of::<Nest>("").category(Category::new("nest", "a member of members and a member with a part")),
+    }
+}
+
+fn nest(name: &'static str) -> Port {
+    Port { name, ..nest_variant(0) }.parts(Parts { parts: NEST, variant: crate::variant(nest_variant), stated: &[], members: true })
+}
+
+/// Reads one value (`U`, `V`, `Plain` as their word, `PlainExtra` as ten times the word and
+/// its extra), and adds 100.
+struct ReadNested(Option<usize>);
+impl DynNode for ReadNested {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.value(self.0.expect("its member held")).expect("its member given");
+        let w = (v.downcast_ref::<U>().map(Word::get))
+            .or(v.downcast_ref::<V>().map(Word::get))
+            .or(v.downcast_ref::<Plain>().map(Word::get))
+            .or(v.downcast_ref::<PlainExtra>().map(|p| p.0 * 10 + p.1));
+        io.put(0, w.expect("a member") + 100);
+    }
+}
+
+/// Reads the part `path` of its nest (`inner.u`, `plain` or `plain.extra`); its code finds the
+/// member read by `at`.
+fn read_nested(path: &'static str, at: fn(&crate::Knobs) -> Option<usize>) -> Component {
+    Component {
+        inputs: vec![nest("n").reads(path)],
+        outputs: vec![num("out")],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Once)
+        }],
+        ..Component::new("", crate::node_maker(move |k| Box::new(ReadNested(at(k)))))
+    }
+}
+
+/// What the `give_nest` node was made to give, as bits: u 1, v 2, plain 4, its extra 8.
+static NESTED: AtomicU32 = AtomicU32::new(0);
+
+/// Gives a nest (u 3, v 5, plain 6 with extra 7), each member and part only where held.
+struct GiveNest(Option<usize>, Option<usize>, Option<(usize, bool)>);
+impl DynNode for GiveNest {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        if let Some(u) = self.0 {
+            io.put(u, U(3));
+        }
+        if let Some(v) = self.1 {
+            io.put(v, V(5));
+        }
+        match self.2 {
+            Some((p, true)) => io.put(p, PlainExtra(6, 7)),
+            Some((p, false)) => io.put(p, Plain(6)),
+            None => {}
+        }
+    }
+}
+
+fn give_nest() -> Component {
+    Component {
+        outputs: vec![nest("out").gives("inner.u").gives("inner.v").gives("plain").gives("plain.extra")],
+        functions: vec![FnDecl {
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Once)
+        }],
+        ..Component::new("", crate::node_maker(|k| {
+            let inner = k.member_out(0, "inner");
+            let (u, v) = (inner.and_then(|i| k.member_out(i, "u")), inner.and_then(|i| k.member_out(i, "v")));
+            let plain = k.member_out(0, "plain").map(|p| (p, k.output_holds(p, "extra")));
+            let bits = [u.is_some(), v.is_some(), plain.is_some(), plain.is_some_and(|p| p.1)];
+            NESTED.store(bits.iter().enumerate().fold(0, |m, (b, &on)| m | u32::from(on) << b), Ordering::SeqCst);
+            Box::new(GiveNest(u, v, plain))
+        }))
+    }
+}
+
+fn nested() -> Library {
+    Library::new(
+        vec![
+            ("read_u", crate::component_maker(|| read_nested("inner.u", |k| k.member_in(k.member_in(0, "inner")?, "u")))),
+            ("read_plain", crate::component_maker(|| read_nested("plain", |k| k.member_in(0, "plain")))),
+            ("read_extra", crate::component_maker(|| read_nested("plain.extra", |k| k.member_in(0, "plain")))),
+            ("give_nest", crate::component_maker(give_nest)),
+        ],
+        vec![],
+        apis(),
+    )
+}
+
+/// A node reading `read` of what `give_nest` gives: what the giver was made to give, what the
+/// reader shows, and the edges of the program (as [`Program::made_from`]).
+fn given_and_shown(read: &str) -> (u32, u32, Vec<String>) {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let text = format!("node g = give_nest\nnode r = {read}\nedge g.out -> r.n\noutput shown = r.out\n");
+    let mut p = Program::compile(&Graph::parse(&text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    let given = NESTED.load(Ordering::SeqCst);
+    (given, shown(&mut p, "r"), p.made_from())
+}
+
+#[test]
+fn a_member_that_is_a_type_of_members_stands_as_its_own_members_held_in_turn() {
+    let text = "input n : nest\nnode r = read_u\nedge n -> r.n\noutput shown = r.out\n";
+    let mut p = Program::compile(&Graph::parse(text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(p.inputs(), [("n.inner.u".to_string(), "nest inner u".to_string())], "only the member of the member read is fed");
+    p.set_input("n.inner.u", &InputElement::of("nest inner u", &[]), vec![7]).unwrap();
+    assert_eq!(shown(&mut p, "r"), 107);
+}
+
+#[test]
+fn a_member_with_a_part_on_demand_holds_it_only_where_it_is_read() {
+    let edge = || vec!["g.out -> r.n".to_string()];
+    assert_eq!(given_and_shown("read_plain"), (4, 106, edge()), "plain alone, without its extra");
+    assert_eq!(given_and_shown("read_extra"), (4 | 8, 167, edge()), "plain with its extra");
+    let text = "input n : nest\nnode r = read_extra\nedge n -> r.n\noutput shown = r.out\n";
+    let mut p = Program::compile(&Graph::parse(text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(p.inputs(), [("n.plain".to_string(), "nest plain".to_string())]);
+    p.set_input("n.plain", &InputElement::of("nest plain", &["extra"]), vec![2, 3]).unwrap();
+    assert_eq!(shown(&mut p, "r"), 123);
+}
+
+#[test]
+fn a_part_of_a_member_nobody_reads_is_neither_given_nor_fed() {
+    let edge = vec!["g.out -> r.n".to_string()];
+    assert_eq!(given_and_shown("read_u"), (1, 103, edge), "u alone, on one edge: neither v nor plain is given");
+}

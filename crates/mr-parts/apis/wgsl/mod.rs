@@ -581,6 +581,17 @@ fn len_of(lens: &mut Vec<(usize, usize)>, b: usize, words: usize) -> usize {
     })
 }
 
+/// The names among `ports` that are members' (`PORT.PART`, [`mr_core::Parts::members`]): one
+/// word each in WGSL source.
+fn dotted<'a>(ports: impl IntoIterator<Item = &'a mr_core::Port>) -> Vec<&'static str> {
+    ports.into_iter().map(|p| p.name).filter(|n| n.contains('.')).collect()
+}
+
+/// A port's name as part of a WGSL name: a member's dots (`PORT.PART`) as `__`.
+fn ident(port: &str) -> String {
+    port.replace('.', "__")
+}
+
 /// The type's code in place of each optional function called whose provider does not offer
 /// it (`lacking`: provider, output, name, whether the caller requires it): its adapter where
 /// a caller requires it, else its default, compiled in as the provider's.
@@ -599,8 +610,8 @@ fn stand_ins(plan: &Plan, lacking: &[(usize, usize, &str, bool)]) -> Result<Stri
             invalid(&plan.nodes[p].id, format!("its output `{}` does not offer `{name}`, and its type has no {what} for it in WGSL", port.name))
         })?;
         let text = text.replace("$self.PORT.", &format!("$self.{}.", port.name));
-        let text = gpu::rewrite(&text, |head, n, sub| match (head, sub) {
-            ("self", Some(sub)) => Ok((format!("n{p}_{n}__{sub}"), true)),
+        let text = gpu::rewrite(&text, &dotted([port]), |head, n, sub| match (head, sub) {
+            ("self", Some(sub)) => Ok((format!("n{p}_{}__{sub}", ident(n)), true)),
             _ => Err(format!("`${head}.{n}`: a type's {what} calls only the type's functions (`$self.PORT.NAME`)")),
         })
         .map_err(|e| invalid(&plan.nodes[p].id, format!("its type's {what} of `{name}`: {e}")))?;
@@ -677,15 +688,15 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             let s = p.stored.or(p.element)?;
             Some((s.element(API)?, s.fields))
         };
-        let text = gpu::rewrite(&src, |head, name, sub| match head {
+        let text = gpu::rewrite(&src, &dotted(node.decl.inputs.iter().chain(&node.decl.outputs)), |head, name, sub| match head {
             // An open output's function: `$self.PORT.NAME`.
             "self" => Ok(match sub {
                 Some(sub) if node.decl.functions.iter().flat_map(|f| &f.writes).any(|w| {
                     matches!(*w, Write::Output { port, how: Out::Callable } if node.decl.outputs[port].name == name)
                 }) => {
-                    (format!("n{m}_{name}__{sub}"), true)
+                    (format!("n{m}_{}__{sub}", ident(name)), true)
                 }
-                _ => (format!("n{m}_{name}"), false),
+                _ => (format!("n{m}_{}", ident(name)), false),
             }),
             "bind" => {
                 let k: usize = name
@@ -850,7 +861,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     }
                 };
                 lacks(p, out);
-                let called = format!("n{p}_{}__{name}", given.name);
+                let called = format!("n{p}_{}__{name}", ident(given.name));
                 let Some(&z) = plan.empty.get(&slot) else {
                     return Ok((called, false));
                 };

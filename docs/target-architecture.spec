@@ -359,6 +359,7 @@ T14d o:12-01 may "a type states parts that providers give on demand; an edge's v
 T14e o:12-01 must "a port read with a part by one reader and without it by another gives one value, with the part; the reader that does not read it ignores it; nothing is computed twice and no node is made twice for it"
 T14f o:12-07 may "a part names the parts of the same value it is computed from (a hit's place on the face, from its orientation); asking it asks them too, on every edge that holds it"
 T14g p  may    "a type holds its parts as members, each a value of its own with its own stored form; a node reading a part is given that member alone; a member no node reads is neither fed, stored nor bound"
+T14h p  may    "a part has parts by the same rule: a member is a type with parts given on demand or with members of its own, read as PORT.PART.PART, to any depth"
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 

@@ -97,8 +97,7 @@ impl Program {
                     n.knobs.push((knob.clone(), *value));
                 }
             }
-            let featured = crate::parts::apply(&featured, lib)?;
-            let (featured, split_of) = crate::members::split(&featured, lib);
+            let (featured, split_of) = crate::members::traced(&featured, lib)?;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
             let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
             let mut gated = gate::expand(expanded, lib, options.gates_async, inputs)?;

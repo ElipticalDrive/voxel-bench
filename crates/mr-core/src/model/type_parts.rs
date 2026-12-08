@@ -54,9 +54,11 @@ impl std::fmt::Debug for Parts {
 }
 
 impl Parts {
-    /// The bits of the parts named in `names` (other names ignored).
+    /// The bits of the parts named in `names` (other names ignored); a name `PART.SUB` (a
+    /// part of a member, [`Parts::members`]) names its part `PART`.
     pub fn bits<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> u32 {
-        names.into_iter().filter_map(|n| self.parts.iter().position(|p| p.name == n)).fold(0, |m, k| m | 1 << k)
+        let head = |n: &'a str| n.split_once('.').map_or(n, |(h, _)| h);
+        names.into_iter().filter_map(|n| self.parts.iter().position(|p| p.name == head(n))).fold(0, |m, k| m | 1 << k)
     }
     /// `bits` with the bits of the parts each part set needs ([`TypePart::needs`]), and those
     /// they need, to the end: what asking the parts of `bits` asks.

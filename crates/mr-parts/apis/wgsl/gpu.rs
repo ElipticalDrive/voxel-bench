@@ -698,14 +698,21 @@ enum Kind {
 }
 
 /// Rewrites every `$HEAD.NAME` in `src` to what `resolve(HEAD, NAME, SUB)` gives, where `SUB`
-/// is the word after a following `.`, if any; `resolve` says whether it took `.SUB` too.
+/// is the word after a following `.`, if any; `resolve` says whether it took `.SUB` too. A
+/// name of `dotted` (a member's port, `PORT.PART`) stands as one word where HEAD or NAME is.
 pub fn rewrite(
     src: &str,
+    dotted: &[&str],
     mut resolve: impl FnMut(&str, &str, Option<&str>) -> Result<(String, bool), String>,
 ) -> Result<String, String> {
-    let word = |s: &str| {
+    let one = |s: &str| {
         s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .unwrap_or(s.len())
+    };
+    // The longest of the dotted names `s` starts with as a whole word, else its first word.
+    let word = |s: &str| {
+        let whole = |d: &&&str| s.starts_with(**d) && one(&s[d.len()..]) == 0;
+        dotted.iter().filter(whole).map(|d| d.len()).max().unwrap_or_else(|| one(s))
     };
     let mut out = String::with_capacity(src.len());
     let mut rest = src;
@@ -722,7 +729,7 @@ pub fn rewrite(
             return Err(format!("`${head}.` is not `$HEAD.NAME`"));
         }
         let (name, after) = after.split_at(n);
-        let sub = after.strip_prefix('.').map(|s| &s[..word(s)]).filter(|s| !s.is_empty());
+        let sub = after.strip_prefix('.').map(|s| &s[..one(s)]).filter(|s| !s.is_empty());
         let (text, took) = resolve(head, name, sub)?;
         out.push_str(&text);
         rest = match (took, sub) {
@@ -740,13 +747,15 @@ mod tests {
 
     #[test]
     fn names_are_rewritten() {
-        let r = rewrite("fn $self.f() { $a.g($bind.0); $self.o.h(); $self.v.x; }", |h, n, s| {
+        let r = rewrite("fn $self.f() { $a.g($bind.0); $self.o.h(); $self.v.x; }", &[], |h, n, s| {
             Ok(match (n, s) {
                 ("o", Some(s)) => (format!("<{h}:{n}:{s}>"), true),
                 _ => (format!("<{h}:{n}>"), false),
             })
         });
         assert_eq!(r.unwrap(), "fn <self:f>() { <a:g>(<bind:0>); <self:o:h>(); <self:v>.x; }");
-        assert!(rewrite("$self f", |_, _, _| Ok((String::new(), false))).is_err());
+        assert!(rewrite("$self f", &[], |_, _, _| Ok((String::new(), false))).is_err());
+        let r = rewrite("$self.o.a.h(); $o.a.h(); $o.ab; $o.a_b.h", &["o.a", "o.a.b"], |h, n, s| Ok((format!("<{h}:{n}:{s:?}>"), s.is_some())));
+        assert_eq!(r.unwrap(), "<self:o.a:Some(\"h\")>(); <o.a:h:None>(); <o:ab:None>; <o:a_b:Some(\"h\")>", "a dotted name is one word, as a whole word only");
     }
 }

@@ -47,10 +47,23 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     for c in lib.made().parts.iter().map(|p| &p.component) {
         for p in c.inputs.iter().chain(&c.outputs) {
             let members = p.parts.as_ref().filter(|m| m.members).map_or(0, |m| m.parts.len());
-            for m in (0..members).map(|k| p.member(k)) {
+            // Its members, and theirs, to any depth.
+            let mut todo: Vec<Port> = (0..members).map(|k| p.member(k)).collect();
+            while let Some(m) = todo.pop() {
+                if let Some(parts) = m.parts.as_ref().filter(|q| q.members) {
+                    todo.extend((0..parts.parts.len()).map(|k| m.member(k)));
+                }
                 if !seen.contains(&m.ty) {
                     seen.push(m.ty);
-                    let m = Port { name: INPUT_PORT, need: Need::Always, asynchronous: false, ..m };
+                    let m = Port {
+                        name: INPUT_PORT,
+                        need: Need::Always,
+                        asynchronous: false,
+                        carries: vec![],
+                        reads: vec![],
+                        gives: vec![],
+                        ..m
+                    };
                     out.push((m.category_name(), m));
                 }
             }

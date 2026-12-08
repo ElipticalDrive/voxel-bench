@@ -366,6 +366,9 @@ needed so far.
   - **◇** A type may hold its parts as members, each a value of its own with its own stored
     form: a node reading a part is given that member alone, and a member no node reads is
     neither fed, stored nor bound (derived from the world as one edge, 2026-12-08).
+  - **◇** A part may itself have parts, by the same rule: a member may be a type with parts
+    given on demand or with members of its own, read as `PORT.PART.PART`, to any depth
+    (derived from the world as one edge, 2026-12-08).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 
