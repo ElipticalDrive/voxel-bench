@@ -75,3 +75,17 @@ fn pictures_packed_side_by_side_keep_their_texels_and_a_rectangle_outside_the_ma
     t.faces[0][0] = Some(Face { id: 1, at: [2, 1], size: [2, 2] });
     assert_eq!((t.texel(1, 0, [0.1, 0.1]), t.texel(1, 0, [0.9, 0.1]), t.texel(1, 0, [0.1, 0.9])), (Some([0.4; 3]), None, None));
 }
+
+#[test]
+fn a_texture_used_as_data_is_read_by_its_name_through_its_own_mapping_and_kept_in_the_stored_form() {
+    let image = Picture { size: [1, 1], texels: vec![[0.7; 3]] };
+    let share = Picture { size: [2, 1], texels: vec![[0.25; 3], [0.5; 3]] };
+    let t = Textures::packed_with(&[image, share], &[[Some(0); 6]], &[("share", &[[Some(1), None, None, None, None, None]])]);
+    assert_eq!(t.texel(1, 0, [0.9, 0.5]), Some([0.7; 3]), "the image is read as without data");
+    assert_eq!((t.datum("share", 1, 0, [0.1, 0.5]), t.datum("share", 1, 0, [0.9, 0.5])), (Some([0.25; 3]), Some([0.5; 3])));
+    assert_eq!((t.datum("share", 1, 1, [0.5; 2]), t.datum("other", 1, 0, [0.5; 2]), t.datum("share", 2, 0, [0.5; 2])), (None, None, None));
+    assert_eq!(Textures::of(&t.words()), t);
+    // Without data the stored form ends with no datum, and reads back the same.
+    let plain = Textures::packed(&[Picture { size: [1, 1], texels: vec![[0.1; 3]] }], &[[Some(0); 6]]);
+    assert_eq!((plain.words().last(), Textures::of(&plain.words())), (Some(&0), plain));
+}

@@ -11,6 +11,12 @@
 //! Material `k` (1 and up) has entry `k` - 1; a material past the end has no texture. A reader
 //! reads a texture only through the mapping.
 //!
+//! Textures are data as well as images: besides the mapping of the faces' images, a world may
+//! name further mappings into the same map, each a property of its materials described by a
+//! texture (a [`Data`]: its name and, per material and face, a mapping as above). A reader asks
+//! for one by its name ([`Textures::datum`]); the type knows no property, only names. The texel
+//! of a datum is read as an image's is; what its red, green and blue mean is the reader's.
+//!
 //! Textures exist only with the feature [`TEXTURES`]: a port reading them exists only with it,
 //! and an output whose graph feeds none does not use it.
 //!
@@ -18,7 +24,8 @@
 //! `M`; the table of mappings, per material and face five items: the texture's number plus one
 //! (0: none), the rectangle's least column, least row, width, height; the map: its width, its
 //! height, its texels, each three items (the `f32` bits of red, green, blue), rows from the top,
-//! each row from the left.
+//! each row from the left; then the number of data `D` and per datum its key ([`key`] of its
+//! name), its number of materials and its table of mappings as the images' is.
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
@@ -65,6 +72,64 @@ pub struct Textures {
     pub map: Picture,
     /// Per material (1 and up at index 0 and up), per face, its mapping, or none.
     pub faces: Vec<[Option<Face>; 6]>,
+    /// The mappings of textures used as data, each named ([`Data`]).
+    pub data: Vec<Data>,
+}
+
+/// A texture of the map used as data: the name a reader asks for, as its [`key`], and per
+/// material (1 and up at index 0 and up), per face, its mapping, or none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Data {
+    pub key: u32,
+    pub faces: Vec<[Option<Face>; 6]>,
+}
+
+/// The key of the name of a datum: its bytes hashed (FNV-1a, 32 bits), what the stored form
+/// holds in place of the name.
+pub const fn key(name: &str) -> u32 {
+    let b = name.as_bytes();
+    let (mut h, mut i) = (0x811c_9dc5u32, 0);
+    while i < b.len() {
+        h = (h ^ b[i] as u32).wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    h
+}
+
+/// Per material, per face, a mapping or none.
+type Mappings = Vec<[Option<Face>; 6]>;
+
+/// The texel of a face's mapping in `faces` (per material) at `place` in `map`.
+fn through(map: &Picture, faces: &[[Option<Face>; 6]], material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
+    let k = (material as usize).checked_sub(1)?;
+    let f = faces.get(k)?[side]?;
+    let [w, h] = f.size;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let x = f.at[0].saturating_add(((place[0] * w as f32) as u32).min(w - 1));
+    let y = f.at[1].saturating_add(((place[1] * h as f32) as u32).min(h - 1));
+    let [mw, mh] = map.size;
+    if x >= mw || y >= mh {
+        return None;
+    }
+    map.texels.get((y * mw + x) as usize).copied()
+}
+
+fn table(out: &mut Vec<u32>, faces: &[[Option<Face>; 6]]) {
+    out.push(faces.len() as u32);
+    for f in faces.iter().flatten() {
+        out.extend(f.map_or([0; FACE], |f| [f.id + 1, f.at[0], f.at[1], f.size[0], f.size[1]]));
+    }
+}
+
+/// A table of mappings from its stored form, and the words after it.
+fn read_table(w: &[u32]) -> Option<(Mappings, &[u32])> {
+    let m = *w.first()? as usize;
+    let table = w.get(1..1 + 6 * FACE * m)?;
+    let face = |f: &[u32]| (f[0] != 0).then(|| Face { id: f[0] - 1, at: [f[1], f[2]], size: [f[3], f[4]] });
+    let faces = table.chunks(6 * FACE).map(|k| std::array::from_fn(|s| face(&k[FACE * s..FACE * (s + 1)]))).collect();
+    Some((faces, &w[1 + 6 * FACE * m..]))
 }
 
 /// What a pictures edge carries.
@@ -79,6 +144,12 @@ impl Textures {
     /// material's face `faces` gives picture `p` mapped to it as texture `p`: what a world
     /// keeping its textures as several pictures makes once, when it is loaded.
     pub fn packed(pictures: &[Picture], faces: &[[Option<u32>; 6]]) -> Textures {
+        Textures::packed_with(pictures, faces, &[])
+    }
+
+    /// [`Textures::packed`], and per datum named in `data` its mapping as `faces` gives the
+    /// images': a picture used as data is packed as any other.
+    pub fn packed_with(pictures: &[Picture], faces: &[[Option<u32>; 6]], data: &[(&str, &[[Option<u32>; 6]])]) -> Textures {
         let mut at = vec![];
         let w = pictures.iter().fold(0, |x, p| {
             at.push(x);
@@ -93,38 +164,39 @@ impl Textures {
             }
         }
         let face = |p: u32| pictures.get(p as usize).map(|q| Face { id: p, at: [at[p as usize], 0], size: q.size });
+        let mapped = |faces: &[[Option<u32>; 6]]| faces.iter().map(|f| f.map(|p| p.and_then(face))).collect();
         Textures {
             map: Picture { size: [w, h], texels },
-            faces: faces.iter().map(|f| f.map(|p| p.and_then(face))).collect(),
+            faces: mapped(faces),
+            data: data.iter().map(|&(name, f)| Data { key: key(name), faces: mapped(f) }).collect(),
         }
     }
 
     /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its rectangle;
     /// `None` where it has no texture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
     pub fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
-        let k = (material as usize).checked_sub(1)?;
-        let f = self.faces.get(k)?[side]?;
-        let [w, h] = f.size;
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let x = f.at[0].saturating_add(((place[0] * w as f32) as u32).min(w - 1));
-        let y = f.at[1].saturating_add(((place[1] * h as f32) as u32).min(h - 1));
-        let [mw, mh] = self.map.size;
-        if x >= mw || y >= mh {
-            return None;
-        }
-        self.map.texels.get((y * mw + x) as usize).copied()
+        through(&self.map, &self.faces, material, side, place)
+    }
+
+    /// The texel of the datum named `name` of `material` on `side` at `place`, read as
+    /// [`Textures::texel`] reads an image's; `None` where the world names no such datum or it
+    /// maps no texture there.
+    pub fn datum(&self, name: &str, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
+        let d = self.data.iter().find(|d| d.key == key(name))?;
+        through(&self.map, &d.faces, material, side, place)
     }
 
     /// Its stored form (see the module).
     pub fn words(&self) -> Vec<u32> {
-        let mut out = vec![self.faces.len() as u32];
-        for f in self.faces.iter().flatten() {
-            out.extend(f.map_or([0; FACE], |f| [f.id + 1, f.at[0], f.at[1], f.size[0], f.size[1]]));
-        }
+        let mut out = vec![];
+        table(&mut out, &self.faces);
         out.extend(self.map.size);
         out.extend(self.map.texels.iter().flatten().map(|c| c.to_bits()));
+        out.push(self.data.len() as u32);
+        for d in &self.data {
+            out.push(d.key);
+            table(&mut out, &d.faces);
+        }
         out
     }
 
@@ -134,15 +206,21 @@ impl Textures {
     }
 
     fn read(w: &[u32]) -> Option<Textures> {
-        let m = *w.first()? as usize;
-        let table = w.get(1..1 + 6 * FACE * m)?;
-        let face = |f: &[u32]| (f[0] != 0).then(|| Face { id: f[0] - 1, at: [f[1], f[2]], size: [f[3], f[4]] });
-        let faces = table.chunks(6 * FACE).map(|k| std::array::from_fn(|s| face(&k[FACE * s..FACE * (s + 1)]))).collect();
-        let at = 1 + 6 * FACE * m;
-        let size = [*w.get(at)?, *w.get(at + 1)?];
+        let (faces, w) = read_table(w)?;
+        let size = [*w.first()?, *w.get(1)?];
         let n = (size[0] as usize).checked_mul(size[1] as usize)?;
-        let texels = w.get(at + 2..at + 2 + 3 * n)?.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect();
-        Some(Textures { map: Picture { size, texels }, faces })
+        let texels = w.get(2..2 + 3 * n)?.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect();
+        let mut rest = w.get(2 + 3 * n..).unwrap_or(&[]);
+        let count = rest.first().map_or(0, |&d| d as usize);
+        rest = rest.get(1..).unwrap_or(&[]);
+        let mut data = vec![];
+        for _ in 0..count {
+            let key = *rest.first()?;
+            let (faces, after) = read_table(&rest[1..])?;
+            data.push(Data { key, faces });
+            rest = after;
+        }
+        Some(Textures { map: Picture { size, texels }, faces, data })
     }
 }
 
