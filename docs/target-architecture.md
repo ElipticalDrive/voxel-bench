@@ -982,6 +982,8 @@ is checked at compile time.
   - the build fails if code outside a component names it;
   - with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is
     measured.
+- They judge code: what a part's code refers to (paths, items, identifiers). Texts shown to
+  people (a type's sentence, hints, labels) and comments are outside them.
 - **◇** Progress is never counted by cases made to work.
 
 ## Open questions

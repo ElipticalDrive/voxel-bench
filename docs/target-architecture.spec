@@ -852,7 +852,7 @@ E6  o  may    text_form(Graph)                                -- concise, conver
 
 ## Keeping to this document
 rel changes(Any, Any), grants_exception(Any), differs(Any), violation(Any), by_design(Any)
-rel answered_by(Any, Any), clearer(Any), weakens(Any), asked_first(Any), binding_test(Any)
+rel answered_by(Any, Any), clearer(Any), weakens(Any), asked_first(Any), binding_test(Any), judges(Any, Any)
 rel run_with_every_change(Any), counted_by_cases(Any)
 
 K1  p  must   all x | changes(x, "these rules") or grants_exception(x) => x = Owner
@@ -865,6 +865,9 @@ K5a p  is     binding_test([N5a]) and binding_test([T3]) and binding_test([N5b])
               -- adding a component of existing types touches only its own files; adding a new type of node or edge
               -- touches only it and the components using it; the build fails if code outside a component names it
 K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is measured")
+K5c o:12-07 must all x | binding_test(x) => judges(x, "what a part's code refers to: paths, items, identifiers")
+              and not judges(x, "texts shown to people: a type's sentence, hints, labels")
+              and not judges(x, "comments")
 K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
 
 ## Open questions

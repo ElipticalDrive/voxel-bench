@@ -9,7 +9,8 @@
 //! - the core names no image, colour, screen or pixel: no word of its source, comments
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
-//! "Names" means, outside comments: the string `"name"`, or `name` joined to a path by `::`.
+//! "Names" means, in code (comments and text for people left out, `naming::code_of`): the
+//! string `"name"`, or `name` joined to a path by `::`.
 //! The fixture parts are read from `tests/fixtures/` by directory, so this file names none.
 use std::{
     fs,
@@ -99,17 +100,22 @@ fn naming_a_part_outside_it_is_caught() {
         .into_iter()
         .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
         .collect::<Vec<_>>();
-    // Each fixture part named from the core, once by path and once by string; in a comment,
-    // which is allowed, too.
+    // Each fixture part named from the core in code, once by path and once by a string that
+    // is its name; and in text, which is not code: a comment of each kind and a sentence for
+    // people (escapes, a raw string and character literals around it read as Rust reads them).
     for (i, (kind, name, _)) in added.iter().enumerate() {
         fs::write(
             tree.join(format!("crates/mr-core/src/leak{i}.rs")),
-            format!("// {name}\nuse crate::{kind}::{name};\n"),
+            format!("// {name}\n/* a {name} */\nuse crate::{kind}::{name};\n"),
         )
         .unwrap();
         fs::write(
             tree.join(format!("src/leak{i}.rs")),
-            format!("const N: &str = \"{name}\";\n"),
+            format!(
+                "const S: &str = \"a \\\"field\\\" of {kind}::{name}\";\n\
+                 const R: &str = r#\"of \"{name}\"\"#;\nconst Q: [char; 2] = ['\\'', '\"'];\n\
+                 const N: &str = \"{name}\";\n"
+            ),
         )
         .unwrap();
     }

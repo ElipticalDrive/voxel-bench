@@ -430,7 +430,7 @@ impl Scene {
         for i in &g.inputs {
             let item = Item::Input(i.name.clone());
             let lines = boundary::input(g, shown.library, &shown.outside, i);
-            let port = PortAbout { name: String::new(), ty: Some(i.ty.clone()), need: Need::Optional, asynchronous: false, stored: true, declared: true, notes: vec![] };
+            let port = PortAbout { name: String::new(), ty: Some(i.ty.clone()), ty_doc: None, need: Need::Optional, asynchronous: false, stored: true, declared: true, notes: vec![] };
             nodes.push(boxed(shown, item, &i.name, &i.ty, Contents { outputs: vec![port], lines, dropped: !boundary::is_read(g, &i.name), ..Contents::default() }, measure));
         }
         for n in &g.nodes {
@@ -461,7 +461,7 @@ impl Scene {
         }
         for (name, end) in &g.outputs {
             let ty = shown.library.carried(g, end, true);
-            let port = PortAbout { name: String::new(), ty: ty.clone(), need: Need::Always, asynchronous: false, stored: true, declared: true, notes: vec![] };
+            let port = PortAbout { name: String::new(), ty: ty.clone(), ty_doc: None, need: Need::Always, asynchronous: false, stored: true, declared: true, notes: vec![] };
             let contents = Contents { inputs: vec![port], lines: boundary::output(g, shown.library, &shown.outside, name), ..Contents::default() };
             nodes.push(boxed(shown, Item::Output(name.clone()), name, ty.as_deref().unwrap_or(""), contents, measure));
         }

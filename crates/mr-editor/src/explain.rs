@@ -285,12 +285,19 @@ fn port_said(g: &Graph, end: &End, input: bool, p: &crate::describe::PortAbout) 
         };
         let fed = listed(&fed, "nothing");
         out.push(format!("Input `{}` takes {}, fed by {fed}{lack}.", p.name, type_of(p.ty.as_deref())));
+        out.extend(type_said(p));
         out.extend(p.notes.iter().map(|n| format!("  {n}")));
     } else {
         let read = listed(&ends_reading(g, end), "nobody");
         out.push(format!("Output `{}` gives {}, read by {read}.", p.name, type_of(p.ty.as_deref())));
+        out.extend(type_said(p));
     }
     out
+}
+
+/// The sentence of a port's type, said under the port.
+fn type_said(p: &crate::describe::PortAbout) -> Option<String> {
+    Some(format!("  {}: {}", type_of(p.ty.as_deref()), p.ty_doc.as_ref()?))
 }
 
 /// Sentences of a value's row: its name, value and documentation, its default, the values it
@@ -367,6 +374,8 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
             let Some(spec) = g.edges.iter().find(|s| EdgeId::of(s) == *e) else { return out };
             let ty = lib.edge_type(g, spec);
             out.push(format!("The wire from `{}` to `{}` carries {}.", e.from, e.to, type_of(ty.as_deref())));
+            let doc = ty.as_deref().and_then(|t| lib.edge_types.iter().find(|x| x.name == t)?.doc.clone());
+            out.extend(doc.map(|d| format!("  {}: {d}", type_of(ty.as_deref()))));
             out.push(format!("It is {}.", timing(Timing::of(spec))));
             let name = e.to_string();
             if let Some(how) = open.session.status().and_then(|s| s.edge_shown(&name)) {

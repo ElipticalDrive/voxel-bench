@@ -29,6 +29,8 @@ pub struct PortAbout {
     pub name: String,
     /// Its type's name; `None`: not declared, no edge at it tells.
     pub ty: Option<String>,
+    /// What its type is, in its category's sentence (declared beside the type).
+    pub ty_doc: Option<String>,
     pub need: Need,
     /// Whether it takes an asynchronous edge.
     pub asynchronous: bool,
@@ -75,6 +77,8 @@ pub struct NodeTypeAbout {
 #[derive(Clone, Debug)]
 pub struct EdgeTypeAbout {
     pub name: String,
+    /// What it is, in its category's sentence (declared beside the type).
+    pub doc: Option<String>,
     /// The words of an element's stored form; `None`: an open value.
     pub words: Option<usize>,
     pub fields: Vec<&'static str>,
@@ -252,7 +256,7 @@ fn port(p: &Port, name: String) -> PortAbout {
     if p.stored.is_none() {
         notes.push("an open value: functions, not stored".into());
     }
-    PortAbout { name: p.name.into(), ty: Some(name), need: p.need, asynchronous: p.asynchronous, stored: p.stored.is_some(), declared: true, notes }
+    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, stored: p.stored.is_some(), declared: true, notes }
 }
 
 /// The types ports of `lib` carry, by name.
@@ -264,6 +268,7 @@ fn edge_types(lib: &Library, names: &HashMap<TypeId, String>) -> Vec<EdgeTypeAbo
             let name = names[&p.ty].clone();
             let t = out.entry(name.clone()).or_insert_with(|| EdgeTypeAbout {
                 name,
+                doc: p.category.map(|k| k.sentence()),
                 words: p.stored.map(|s| s.words),
                 fields: p.stored.map_or(vec![], |s| s.fields.iter().map(|f| f.name).collect()),
                 functions: p.type_fns.iter().map(function).collect(),
@@ -466,7 +471,7 @@ impl Described {
         let (mut inputs, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
         let named = |list: &mut Vec<PortAbout>, end: &End, ty: Option<String>| {
             if end.node == node.id && !list.iter().any(|p| p.name == end.port) {
-                list.push(PortAbout { name: end.port.clone(), ty, need: Need::Optional, asynchronous: false, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
+                list.push(PortAbout { name: end.port.clone(), ty, ty_doc: None, need: Need::Optional, asynchronous: false, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
             }
         };
         for e in &graph.edges {

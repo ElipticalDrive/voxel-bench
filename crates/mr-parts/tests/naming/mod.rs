@@ -1,7 +1,8 @@
 //! The naming rule of the binding tests, shared by `binding.rs` (over the whole tree) and
 //! `component.rs` (for one part): code outside a part's directory never names it (an edge type
 //! may be named by components, node types and worlds, an API by components and edge types).
-//! "Names" means, outside comments: the string `"name"`, or `name` joined to a path by `::`.
+//! "Names" means, in code (comments and text for people left out, see [`code_of`]): the string
+//! `"name"`, or `name` joined to a path by `::`.
 // Each test binary including this module uses a part of it.
 #![allow(dead_code)]
 use std::{
@@ -58,12 +59,85 @@ pub fn files(dir: &Path, top: bool, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Code with `//` comments removed (line and doc comments; enough for the tree's languages).
-pub fn uncommented(text: &str) -> String {
-    text.lines()
-        .map(|l| l.split("//").next().unwrap())
-        .collect::<Vec<_>>()
-        .join("\n")
+/// The code of `text`, lexed: comments (`//` to the line's end, `/* */`) dropped, and string
+/// literals holding text for people (any space in them: a sentence, a hint, a label) emptied;
+/// a literal of one word (a key, a path) is code and kept. Raw strings, escapes and character
+/// literals are read as Rust reads them, which covers the tree's languages.
+pub fn code_of(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (String::new(), 0);
+    let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, x)| c.get(i + k) == Some(&x));
+    while i < c.len() {
+        if at(i, "//") {
+            while i < c.len() && c[i] != '\n' {
+                i += 1;
+            }
+        } else if at(i, "/*") {
+            let (mut depth, start) = (0, i);
+            while i < c.len() {
+                if at(i, "/*") {
+                    depth += 1;
+                    i += 2;
+                } else if at(i, "*/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            // Its lines kept, so a line of the rest stays where it was.
+            out.extend(c[start..i].iter().filter(|x| **x == '\n'));
+        } else if c[i] == '\'' && (c.get(i + 1) == Some(&'\\') || c.get(i + 2) == Some(&'\'')) {
+            // A character literal (a lifetime goes on as code).
+            let from = i + 2 + (c[i + 1] == '\\') as usize;
+            let end = (from..c.len()).find(|&k| c[k] == '\'').unwrap_or(c.len() - 1);
+            out.extend(&c[i..=end]);
+            i = end + 1;
+        } else if c[i] == '"'
+            || c[i] == 'r'
+                && matches!(c.get(i + 1), Some('"' | '#'))
+                && (i == 0 || !c[i - 1].is_alphanumeric() && c[i - 1] != '_')
+        {
+            let raw = c[i] == 'r';
+            let mut j = i + raw as usize;
+            let hashes = c[j..].iter().take_while(|x| **x == '#').count();
+            if raw && c.get(j + hashes) != Some(&'"') {
+                out.push(c[i]);
+                i += 1;
+                continue;
+            }
+            j += hashes + 1;
+            let start = j;
+            while j < c.len() {
+                if !raw && c[j] == '\\' {
+                    j += 2;
+                } else if c[j] == '"'
+                    && c[j + 1..].iter().take(hashes).filter(|x| **x == '#').count() == hashes
+                {
+                    break;
+                } else {
+                    j += 1;
+                }
+            }
+            let inner: String = c[start..j.min(c.len())].iter().collect();
+            if inner.chars().any(char::is_whitespace) {
+                out.push_str("\"\"");
+                out.extend(inner.chars().filter(|x| *x == '\n'));
+            } else {
+                out.push('"');
+                out.push_str(&inner);
+                out.push('"');
+            }
+            i = j + 1 + hashes;
+        } else {
+            out.push(c[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 pub fn names(code: &str, name: &str) -> bool {
@@ -96,7 +170,7 @@ pub fn violations_of(root: &Path, only: Option<(&str, &str)>) -> Vec<String> {
     let mut out = vec![];
     for file in &all {
         let own = mine.as_ref().is_none_or(|d| file.starts_with(d));
-        let code = uncommented(&fs::read_to_string(file).unwrap_or_default());
+        let code = code_of(&fs::read_to_string(file).unwrap_or_default());
         for (kind, name, dir) in &parts {
             if !own && only.is_some_and(|o| o != (*kind, name.as_str())) {
                 continue;

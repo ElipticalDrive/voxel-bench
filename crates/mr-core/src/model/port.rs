@@ -100,6 +100,25 @@ impl Category {
             None => self.name.to_string(),
         }
     }
+    /// What a value of the category is, in one sentence: its own for an element; for a
+    /// container "A NAME OF ELEMENT: " its own, then "each value:" and its element's.
+    pub fn sentence(&self) -> String {
+        match self.of {
+            Some(e) => format!(
+                "A {}: {}; each value: {}",
+                self.named(),
+                lowered(self.doc.trim_end_matches('.')),
+                lowered(&e.sentence())
+            ),
+            None => self.doc.to_string(),
+        }
+    }
+}
+
+/// `s` with its first letter in lower case.
+fn lowered(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
 }
 
 /// A feature of the rendered result (lighting, transparency, ...), declared by the library: a

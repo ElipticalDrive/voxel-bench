@@ -49,3 +49,26 @@ fn every_port_type_declares_one_category_of_its_own() {
     clashes.dedup();
     assert!(clashes.is_empty(), "{}", clashes.join("\n"));
 }
+
+/// Every type a port of the library carries (so every type of a shipped graph) says what it is
+/// in one sentence; a container's reads "A NAME of ELEMENT: ..." in its element's own words.
+#[test]
+fn every_port_type_says_what_it_is_in_a_sentence() {
+    let mut types = vec![];
+    for (component, make) in mr_parts::library().components() {
+        for p in make().inputs.iter().chain(&make().outputs) {
+            let k = p.category.unwrap_or_else(|| panic!("{component}.{}: no category", p.name));
+            let said = k.sentence();
+            let one = said.ends_with('.') && !said.contains(". ");
+            assert!(one, "{component}.{}: {said:?}", p.name);
+            if let Some(e) = k.of {
+                assert!(said.starts_with(&format!("A {} of {}: ", k.name, e.named())), "{said}");
+                assert!(said.to_lowercase().ends_with(&e.sentence().to_lowercase()), "{said}");
+            }
+            if !types.contains(&p.ty) {
+                types.push(p.ty);
+            }
+        }
+    }
+    assert!(types.len() > 20, "{} types", types.len());
+}

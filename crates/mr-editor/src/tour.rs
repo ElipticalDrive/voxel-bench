@@ -8,9 +8,9 @@
 //!
 //! ```text
 //! say Words shown, `{doc COMPONENT}` the first sentence of its documentation,
-//! say `{knob COMPONENT.KNOB}` a knob's, `{type COMPONENT.PORT}` the type a port carries,
-//! say `{world WORLD}` the first sentence of a world's, `{menu KEY}` the label of the background
-//! say menu's entry (`node`, `input`, `output`).
+//! say `{knob COMPONENT.KNOB}` a knob's, `{type COMPONENT.PORT}` the type a port carries with
+//! say its sentence, `{world WORLD}` the first sentence of a world's, `{menu KEY}` the label of
+//! say the background menu's entry (`node`, `input`, `output`).
 //! do a line of the script (several: done in turn)
 //! done node COMPONENT
 //! done input TYPE
@@ -239,7 +239,9 @@ fn put(inner: &str, library: &Described) -> Option<String> {
         "type" => {
             let (c, p) = name.split_once('.')?;
             let a = library.component(c)?;
-            a.outputs.iter().chain(&a.inputs).find(|x| x.name == p)?.ty.clone()
+            let port = a.outputs.iter().chain(&a.inputs).find(|x| x.name == p)?;
+            let ty = port.ty.clone()?;
+            Some(port.ty_doc.as_ref().map_or(ty.clone(), |d| format!("{ty} ({})", d.trim_end_matches('.'))))
         }
         "world" => library.worlds.iter().find(|w| w.name == name).map(|w| sentence(w.doc)),
         "menu" => crate::ui::menu::ENTRIES.iter().find(|e| e.0 == name).map(|e| e.1.to_string()),
