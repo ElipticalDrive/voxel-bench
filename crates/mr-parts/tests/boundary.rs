@@ -19,7 +19,10 @@ const CHILD: &str = "MR_BOUNDARY_CHILD";
 /// Every stored type of the library, by name.
 fn types() -> &'static [(String, Port)] {
     static TYPES: OnceLock<Vec<(String, Port)>> = OnceLock::new();
-    TYPES.get_or_init(|| input::stored_types(&mr_parts::library()))
+    // A type of members has no stored form of its own: its members are listed as types.
+    TYPES.get_or_init(|| {
+        input::stored_types(&mr_parts::library()).into_iter().filter(|(_, p)| p.stored.is_some()).collect()
+    })
 }
 
 /// A planted node reading its input whole and writing it again through the stored form.
@@ -216,7 +219,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
     let process = Worker::start("process", command, &text);
     let g = Graph::parse(&text).unwrap();
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let inputs: Vec<(String, String)> = mr_parts::inputs_of(&g);
     // The worlds fed to each, alike.
     let (mut fed_thread, mut fed_process) = (mr_testing::feeder(&inputs), mr_testing::feeder(&inputs));
     let mut size = mr_parts::sized(&g, SCREEN).unwrap();
@@ -247,14 +250,14 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
     let spine = graph_text("spine.graph");
     let text = "input big : camera data w=40 h=30 lighting=1\ninput small : camera data w=16 h=8 lighting=1\n\
                 node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
-                input world : world changes\nnode store = dense_grid\n\
+                input world : world\nnode store = dense_grid\n\
                 node walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
                 node prim_big = primary\nnode shade_big = face_shade\nnode prim_small = primary\nnode shade_small = face_shade\n\
                 edge cam_big.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
                 edge cam_small.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
                 edge big -> prim_big.view\nedge big -> shade_big.view\nedge small -> prim_small.view\nedge small -> shade_small.view\n\
-                input colours : materials\ninput lighting : lights\nedge colours -> shade_big.materials\nedge lighting -> shade_big.lights\n\
-                edge colours -> shade_small.materials\nedge lighting -> shade_small.lights\n\
+                edge world -> shade_big.materials\nedge world -> shade_big.lights\n\
+                edge world -> shade_small.materials\nedge world -> shade_small.lights\n\
                 output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
     let mut p = mr_testing::fed(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));
     for fused in p.edges().iter().filter(|e| e.edge.contains(".hits")) {
@@ -336,7 +339,8 @@ fn the_size_changes_between_frames() {
 fn the_look_the_world_feeds_shades_the_frame() {
     let lib = mr_parts::library();
     let s = [64, 40];
-    let changed: &[(&str, &str, f64)] = &[("colours", "r", 0.0), ("colours", "b", 1.0), ("lighting", "r", 1.0), ("lighting", "yp", 0.5)];
+    let (colours, sky) = ("world.materials.colours", "world.lighting.sky");
+    let changed: &[(&str, &str, f64)] = &[(colours, "r", 0.0), (colours, "b", 1.0), (sky, "r", 1.0), (sky, "yp", 0.5)];
     let shot = |name: &str, set: &[(&str, &str, f64)]| {
         let mut p = mr_testing::fed(Program::compile(&graph(name), &lib).unwrap());
         mr_parts::set_size(&mut p, s).unwrap();
@@ -361,7 +365,7 @@ fn the_look_the_world_feeds_shades_the_frame() {
 #[test]
 fn a_graph_without_the_look_cannot_shade() {
     let text = graph_text("spine.graph");
-    let text: Vec<&str> = text.lines().filter(|l| l.starts_with("input view") || !l.contains("colours") && !l.contains("lighting")).collect();
+    let text: Vec<&str> = text.lines().filter(|l| !l.starts_with("edge world -> shade.")).collect();
     let err = Program::compile(&Graph::parse(&text.join("\n")).unwrap(), &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
@@ -501,7 +505,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let source = text.clone();
     let thread = Renderer::start("window", move || Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}")));
     let mut inputs = mr_parts::sized(&g, size).unwrap();
-    inputs.extend(mr_testing::feeder(&g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect::<Vec<_>>()).values());
+    inputs.extend(mr_testing::feeder(&mr_parts::inputs_of(&g)).values());
     let shot = thread.shoot_with(vec![], inputs, true).wait().unwrap().outputs.unwrap();
     assert_eq!(shot[0].words, headless.words, "the window's renderer");
 

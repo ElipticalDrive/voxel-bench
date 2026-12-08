@@ -134,17 +134,17 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let mut values = defaults();
     let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
     values[edits] = 4.0;
-    let mut a = world_changes::feed::<Shape>(&values);
+    let mut a = geometry::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
     let (lo, e) = Shape::of(&values).cube();
     assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4));
-    let mut b = world_changes::feed::<Shape>(&values);
+    let mut b = geometry::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = world_changes::feed::<Shape>(&with("seed", 1.0));
+    let mut other = geometry::feed::<Shape>(&with("seed", 1.0));
     assert_ne!(cells(&other()), first, "the maze is by the seed");
 }
 
@@ -163,7 +163,7 @@ fn its_knobs_are_held_to_their_ranges() {
 fn it_is_never_empty_at_either_end() {
     for (size, width, wall, storeys) in [(1.0, 1.0, 1.0, 1.0), (64.0, 1.0, 1.0, 1.0), (2.0, 16.0, 8.0, 3.0)] {
         let values = [size, width, wall, storeys, 0.0, 0.0];
-        let n = cells(&world_changes::feed::<Shape>(&values)()).len();
+        let n = cells(&geometry::feed::<Shape>(&values)()).len();
         assert!(n > 0, "{size} {width}");
     }
 }

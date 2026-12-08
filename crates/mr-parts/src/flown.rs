@@ -137,6 +137,9 @@ impl Given {
     /// Of the input nodes of `graph`.
     pub fn of(graph: &Graph, lib: &Library) -> Result<Given, String> {
         let mut values = vec![];
+        // An input of a type of members is given as its members ([`mr_core::members`]).
+        let traced = mr_core::features::apply(graph, lib).ok().and_then(|(g, _)| mr_core::members::traced(&g, lib).ok());
+        let graph = traced.as_ref().map_or(graph, |(g, _)| g);
         for i in &graph.inputs {
             let (element, port) = crate::input_held(graph, lib, &i.name)?;
             let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));

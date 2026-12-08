@@ -82,10 +82,10 @@ $end
 }
 pub(crate) use colour_wgsl;
 
-/// A lights port of a shader drawing on the WGSL light on a face: [`super::port`] declaring
-/// [`WGSL`].
+/// A port of a shader reading the world's sky (`lighting.sky`) and drawing on the WGSL light on
+/// a face: declaring [`WGSL`].
 pub fn port(name: &'static str) -> Port {
-    super::port(name).code("wgsl", WGSL)
+    crate::edges::the_world::port(name).reads("lighting.sky").code("wgsl", WGSL)
 }
 
 /// The same as [`Lights::side`] in WGSL: `lights_side(l, n)` the light of `l` on the side a

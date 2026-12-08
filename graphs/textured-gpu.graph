@@ -5,7 +5,7 @@ kernel gpu = gpu
 input view : camera data w=320 h=200 lighting=1 textures=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node store = dense_grid
 node walk = dda in gpu
 node prim = primary in gpu
@@ -15,12 +15,9 @@ edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> prim.view
 edge view -> shade.view
-input pictures : pictures
-edge pictures -> shade.pictures
+edge world -> shade.pictures
 output image = shade.colour

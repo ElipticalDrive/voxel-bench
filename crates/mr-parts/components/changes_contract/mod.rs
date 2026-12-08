@@ -1,6 +1,6 @@
 //! The reference of world-change sources: changes have nothing to be compared with, so this
 //! only probes that each frame's set keeps the contract of world changes
-//! (`world_changes::breaches`, the test living with the edge type), one breach code per item.
+//! (`geometry::breaches`, the test living with the edge type), one breach code per item.
 mod known;
 
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use mr_core::check::Breach;
 use crate::edges::{
     contract,
-    world_changes::{self},
+    the_world::geometry::{self},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -16,15 +16,15 @@ struct Node;
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let changes: &world_changes::Value = io.input(0);
-        let out: Vec<Breach> = world_changes::breaches(changes).into_iter().map(Breach).collect();
+        let changes: &geometry::Value = io.input(0);
+        let out: Vec<Breach> = geometry::breaches(changes).into_iter().map(Breach).collect();
         io.put::<contract::Value>(0, Arc::new(out));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes")],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry")],
         outputs: vec![contract::port("breaches")],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],

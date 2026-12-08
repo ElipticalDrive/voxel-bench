@@ -459,9 +459,9 @@ fn probes_contract(c: &Component, r: &Component) -> bool {
 
 /// The port of `to` that pairs with port `i` of `from`: the k-th of its type in both.
 fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
-    let ty = from[i].ty;
-    let k = from[..i].iter().filter(|p| p.ty == ty).count();
-    to.iter().enumerate().filter(|(_, p)| p.ty == ty).nth(k).expect("same type, same ports").0
+    let ty = from[i].typed();
+    let k = from[..i].iter().filter(|p| p.typed() == ty).count();
+    to.iter().enumerate().filter(|(_, p)| p.typed() == ty).nth(k).expect("same type, same ports").0
 }
 
 /// The iterated edges `c`'s type lets it close on itself, as (output, input) pairs: an output one
@@ -476,7 +476,7 @@ fn iterations(c: &Component) -> Vec<(usize, usize)> {
     let mut used = vec![];
     let mut pairs = vec![];
     for o in (0..c.outputs.len()).filter(|&o| emitted(o)) {
-        if let Some(i) = (0..c.inputs.len()).find(|&i| c.inputs[i].ty == c.outputs[o].ty && over(i) && !used.contains(&i)) {
+        if let Some(i) = (0..c.inputs.len()).find(|&i| c.inputs[i].typed() == c.outputs[o].typed() && over(i) && !used.contains(&i)) {
             used.push(i);
             pairs.push((o, i));
         }
@@ -857,7 +857,7 @@ pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateRe
     let mut inputs = vec![];
     for port in &c.inputs {
         let given = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find_map(|p| {
-            let at = p.component.outputs.iter().position(|o| o.ty == port.ty)?;
+            let at = p.component.outputs.iter().position(|o| o.typed() == port.typed())?;
             crate::known::call(&p.component, &[]).ok()?.swap_remove(at)
         });
         match (given, port.need) {
@@ -982,12 +982,12 @@ fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], plac
 /// The regions among `made` of values `c` itself neither takes nor gives: of what its inputs are
 /// made from.
 fn deep(c: &Component, made: &[Region]) -> Vec<Region> {
-    made.iter().filter(|m| !c.inputs.iter().chain(&c.outputs).any(|p| p.ty == (m.ty)())).copied().collect()
+    made.iter().filter(|m| !c.inputs.iter().chain(&c.outputs).any(|p| p.typed() == (m.ty)())).copied().collect()
 }
 
 /// Whether the way holds a value of each type `made` has regions of: then they lie inside.
 fn makes(lib: &Library, way: &Way, made: &[Region]) -> bool {
-    made.iter().all(|m| way.0.nodes.iter().any(|n| lib.made().part(&n.component).is_some_and(|p| p.component.outputs.iter().any(|o| o.ty == (m.ty)()))))
+    made.iter().all(|m| way.0.nodes.iter().any(|n| lib.made().part(&n.component).is_some_and(|p| p.component.outputs.iter().any(|o| o.typed() == (m.ty)()))))
 }
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside` (their
@@ -1027,7 +1027,7 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
             if *m != Some(meaning) {
                 continue;
             }
-            let Some(p) = c.outputs.iter().position(|o| o.ty == ty) else { continue };
+            let Some(p) = c.outputs.iter().position(|o| o.typed() == ty) else { continue };
             let Some(stay) = staying(&c.outputs[p], inside) else { continue };
             // At `place` only where it has code there: else no way, refused whatever the device.
             let at_place = lib.has_code(c, place.api).then_some((kernel, Some(place.api)));
@@ -1038,8 +1038,8 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
                 let mut all = vec![base];
                 let mut fed = true;
                 for (i, input) in c.inputs.iter().enumerate() {
-                    let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.ty).copied().collect();
-                    let ways = ways_of(lib, parts, input.ty, &within, made, place, depth - 1, seed, cap, known);
+                    let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.typed()).copied().collect();
+                    let ways = ways_of(lib, parts, input.typed(), &within, made, place, depth - 1, seed, cap, known);
                     if ways.is_empty() {
                         if input.need == Need::Always {
                             fed = false;
@@ -1123,7 +1123,7 @@ fn ref_output(port: &str, k: usize) -> String {
 /// The inputs among `inputs` of output `port`'s type, by name: those whose values the output's
 /// are counted changed from ([`Changed`]); none for most outputs (a storage, a query, a ray).
 fn alike_inputs<'a>(port: &'a crate::Port, inputs: &'a [crate::Port]) -> impl Iterator<Item = &'static str> + 'a {
-    inputs.iter().filter(|i| i.ty == port.ty).map(|i| i.name)
+    inputs.iter().filter(|i| i.typed() == port.ty).map(|i| i.name)
 }
 
 /// The name of the graph output showing what input `port` of the checked node was fed.
@@ -1184,7 +1184,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         let ro = r.outputs[rk].name;
         // A probe of the type: one input of it; its other inputs fed by providers.
-        let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.ty == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
+        let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.typed() == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
         if port.stored.is_some() && probe.is_none() {
             base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
             let mut names = vec![(port.name.to_string(), parts(port))];
@@ -1197,7 +1197,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             continue;
         }
         let (probe, pc) = probe.ok_or(format!("no probe of {}", port.category_name()))?;
-        let probed = pc.inputs.iter().position(|i| i.ty == port.ty).expect("found by it");
+        let probed = pc.inputs.iter().position(|i| i.typed() == port.ty).expect("found by it");
         // The probe asks inside the regions of a corner case made of what it asks.
         let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
         let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
@@ -1210,7 +1210,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             base.nodes.last_mut().expect("pushed").knobs.extend(stay.iter().cloned());
             base.edges.push(edge((who, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
-                let Some((way, at, port)) = providers(lib, input.ty, &[], &[], place, 3, seed, cap).into_iter().next() else {
+                let Some((way, at, port)) = providers(lib, input.typed(), &[], &[], place, 3, seed, cap).into_iter().next() else {
                     if input.need == Need::Always {
                         return Err(format!("nothing provides {} to the probe {probe}", input.category_name()));
                     }
@@ -1233,14 +1233,14 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     for (i, input) in c.inputs.iter().enumerate() {
         let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
         let mut inside = regions(c, modes, i);
-        for m in setup.made.iter().filter(|m| (m.ty)() == input.ty) {
+        for m in setup.made.iter().filter(|m| (m.ty)() == input.typed()) {
             if !inside.contains(m) {
                 inside.push(*m);
             }
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
-        let like = c.inputs[..i].iter().filter(|p| p.ty == input.ty).count() as u32;
-        let mut ways = providers(lib, input.ty, &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
+        let like = c.inputs[..i].iter().filter(|p| p.typed() == input.typed()).count() as u32;
+        let mut ways = providers(lib, input.typed(), &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
         // An input made from none of it is sampled as usual.
         if ways.iter().any(|w| makes(lib, w, &deep)) {
             ways.retain(|w| makes(lib, w, &deep));
@@ -1491,8 +1491,8 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             for made in made {
                 let mut regions = own.clone();
                 for m in &made {
-                    let probed = |p: &&crate::Port| probes.parts.iter().any(|q| q.meaning == Some(Meaning::Probe) && q.component.inputs.iter().any(|i| i.ty == p.ty));
-                    for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.ty == (m.ty)()) {
+                    let probed = |p: &&crate::Port| probes.parts.iter().any(|q| q.meaning == Some(Meaning::Probe) && q.component.inputs.iter().any(|i| i.typed() == p.ty));
+                    for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.typed() == (m.ty)()) {
                         if !regions.contains(&(p.name, m.name)) {
                             regions.push((p.name, m.name));
                         }
@@ -1501,7 +1501,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 // Those of what an input is made from, at each input made from it.
                 let deep = deep(&c, &made);
                 for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
-                    let ways = providers(lib, p.ty, &[], &deep, place, 3, 0, sampling.ways);
+                    let ways = providers(lib, p.typed(), &[], &deep, place, 3, 0, sampling.ways);
                     if ways.iter().any(|w| makes(lib, w, &deep)) {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
@@ -1555,7 +1555,7 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     for k in c.knobs.iter().filter(|k| !k.modes.is_empty() && !c.cases.decides.iter().any(|d| d.knob == k.name)) {
         sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| k.modes.iter().map(move |m| set.iter().copied().chain([(k.name, *m)]).collect())).collect();
     }
-    let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(|p| &p.only_with).map(|f| f.name).collect();
+    let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(crate::Port::features).map(|f| f.name).collect();
     features.sort();
     features.dedup();
     for f in features {
@@ -1579,7 +1579,7 @@ fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g:
         let Ok(port) = crate::input::stored_type(lib, &spec.ty) else { continue };
         let Some(parts) = &port.parts else { continue };
         for &f in parts.stated.iter().filter(|f| !off.contains(f)) {
-            let read = c.inputs.iter().any(|p| p.ty == port.ty && p.reads.iter().any(|(r, _)| *r == f));
+            let read = c.inputs.iter().any(|p| p.typed() == port.typed() && p.reads.iter().any(|(r, _)| *r == f));
             if read && !spec.fields.iter().any(|(n, _)| n == f) {
                 spec.fields.push((f.to_string(), 1.0));
             }

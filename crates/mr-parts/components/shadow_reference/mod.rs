@@ -16,10 +16,10 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::Lights,
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    sunlight::{self, Sunlight},
+    the_world::lighting::sunlight::Sunlight,
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
@@ -121,12 +121,12 @@ pub fn component() -> Component {
                 .reads(ray_query::ORIENTATION)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::port("lights"),
-            sunlight::port("sun"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            crate::edges::the_world::port("lights").reads("lighting.sky"),
+            crate::edges::the_world::port("sun").reads("lighting.sun"),
             camera::port("camera"),
             ray_query::port("query"),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![FnDecl {

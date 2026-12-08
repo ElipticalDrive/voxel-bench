@@ -11,7 +11,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -46,15 +46,15 @@ pub struct Mips {
 }
 
 impl Layout for Mips {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     /// The cell kept among the cells; the rest waits for the batch.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
     }
     /// The changes applied where every non-empty one is inside the bounds (else all made
     /// afresh): each its cell's word, and a cube's bit at each level up to where it stays as it
     /// was (set; cleared where its eight cells or cubes below are all clear).
-    fn settle(&mut self, changes: &world_changes::Value) {
+    fn settle(&mut self, changes: &geometry::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
             return self.rebuild();
@@ -233,7 +233,7 @@ pub fn volume(node: &Node) -> Arc<Mips> {
 pub fn component() -> Component {
     kept::component::<Mips>(
         "A dense grid of materials under a pyramid of occupancy bits that answers `empty`.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -243,7 +243,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world_changes::Change;
+    use geometry::Change;
 
 
 

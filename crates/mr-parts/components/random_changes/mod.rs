@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use crate::edges::world_changes::{self, Change};
+use crate::edges::the_world::geometry::{self, Change};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 use crate::random::{self, hash};
 
@@ -66,9 +66,9 @@ impl DynNode for Node {
             let cleared: Vec<Change> = layer.map(|&cell| Change { cell, material: 0 }).collect();
             changes.extend(cleared);
         }
-        world_changes::keep(&mut self.world, &changes);
+        geometry::keep(&mut self.world, &changes);
         self.frame += 1;
-        io.put::<world_changes::Value>(0, Arc::new(changes));
+        io.put::<geometry::Value>(0, Arc::new(changes));
     }
 }
 
@@ -77,9 +77,9 @@ pub fn component() -> Component {
     Component {
         // A world of the default size lies near the origin.
         outputs: vec![
-            world_changes::port("changes")
-                .within(world_changes::NEAR_2_20, &[("size", 16.0)])
-                .within(world_changes::NEAR_2_29, &[("size", 16.0)]),
+            crate::edges::the_world::port("changes").gives("geometry")
+                .within(geometry::NEAR_2_20, &[("size", 16.0)])
+                .within(geometry::NEAR_2_29, &[("size", 16.0)]),
         ],
         knobs: vec![
             knob("seed", 1.0, "which sample"),

@@ -25,7 +25,7 @@ pub(crate) fn taken(p: &crate::Port) -> bool {
 /// Whether `c` takes and gives the edge types of a node type (its inputs [`taken`]).
 fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
     let taken = c.inputs.iter().filter(|p| taken(p));
-    sorted(inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.ty)) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.ty))
+    sorted(inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.typed())) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.typed()))
 }
 
 /// The library's declarations, each made once ([`Library::made`]).
@@ -68,7 +68,7 @@ impl Made {
     /// no component carries by its Rust type's name, paths cut.
     pub fn edge_named(&self, e: &EdgeOf) -> String {
         let mut ports = self.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs));
-        ports.find(|p| p.ty == e.ty).map_or_else(|| crate::input::shortened(e.ty_name), crate::Port::category_name)
+        ports.find(|p| p.typed() == e.ty).map_or_else(|| crate::input::shortened(e.ty_name), crate::Port::category_name)
     }
 
     /// The components of node type `ty`, in the library's order.
@@ -364,7 +364,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
                 format!("component `{name}` of node type `{t}`: no reference of its type states its subtype ({}), so nothing would compare it", stated.join(", "))
             })
         }).or_else(|| {
-            let own = |f: &str| c.inputs.iter().chain(&c.outputs).any(|p| p.only_with.iter().any(|o| o.name == f));
+            let own = |f: &str| c.inputs.iter().chain(&c.outputs).any(|p| p.features().iter().any(|o| o.name == f));
             c.inputs.iter().find_map(|p| {
                 let (part, f) = p.reads.iter().find_map(|(part, f)| f.filter(|f| !own(f.name)).map(|f| (part, f)))?;
                 Some(format!(

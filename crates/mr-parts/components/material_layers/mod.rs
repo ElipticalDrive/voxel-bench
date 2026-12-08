@@ -16,7 +16,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -30,7 +30,7 @@ pub struct Layers {
 }
 
 impl Layout for Layers {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         if let Some(i) = self.layers.iter_mut().position(|(_, cells)| cells.remove(&cell))
             && self.layers[i].1.is_empty()
@@ -139,7 +139,7 @@ pub fn volume(node: &Node) -> Arc<Layers> {
 pub fn component() -> Component {
     kept::component::<Layers>(
         "One hash set of cells per material in use, asked material by material: the worst case for many materials.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],

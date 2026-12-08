@@ -111,9 +111,18 @@ impl Program {
             keys: (0..node.slots.len()).map(|_| None).collect(),
             open_calls: self.open_calls.clone(),
         };
+        for (i, m) in crate::members::standing(&node.knobs.members_in) {
+            io.inputs[i] = io.inputs[m];
+        }
         self.engines[e]
             .backend
             .call(self.dynamic[n].as_mut(), self.own_fn.get(&(n, f)).copied().unwrap_or(f), &mut io);
+        // What it wrote on a port of members standing as one member is that member's value.
+        for (o, m) in crate::members::standing(&node.knobs.members_out) {
+            if io.outputs[m].is_none() {
+                io.outputs[m] = io.outputs[o].take();
+            }
+        }
         let wanted = std::mem::take(&mut io.keys_wanted);
         for (p, keys) in std::mem::take(&mut io.keys).into_iter().enumerate() {
             if wanted[p] {

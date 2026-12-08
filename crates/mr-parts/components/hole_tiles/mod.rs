@@ -16,7 +16,7 @@ use crate::edges::{
     field,
     ray_query::{self, Hit, Set},
     tiles::{self, Tile},
-    world_changes::{self, Change},
+    the_world::geometry::{self, Change},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 use crate::random::hash;
@@ -127,7 +127,7 @@ impl Node {
     }
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let changes: world_changes::Value = io.input::<world_changes::Value>(1).clone();
+        let changes: geometry::Value = io.input::<geometry::Value>(1).clone();
         let cam: camera::Value = io.input::<camera::Value>(2).clone();
         let view = *io.input::<View>(3);
         let out = self.asked(&hits.values, &changes, &*cam, &view);
@@ -142,7 +142,7 @@ impl Node {
 pub fn blocks<O: Set, C: Camera + ?Sized>(
     node: &mut Node,
     hits: &field::Value<Hit<O>>,
-    changes: &world_changes::Value,
+    changes: &geometry::Value,
     cam: &C,
     view: &View,
     out: &mut Vec<Tile>,
@@ -150,7 +150,7 @@ pub fn blocks<O: Set, C: Camera + ?Sized>(
     out.extend(node.asked(&hits.values, changes, cam, view));
 }
 ray_query::holdings!(blocks<C: Camera>(node: &mut Node, hits: &field::Value<Hit<O>>,
-    changes: &world_changes::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
+    changes: &geometry::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
 
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
@@ -167,7 +167,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::parted::<ray_query::Hits>("hits"), world_changes::port("changes"), camera::port("camera"), camera_data::port("view")],
+        inputs: vec![field::parted::<ray_query::Hits>("hits"), crate::edges::the_world::port("changes").reads("geometry"), camera::port("camera"), camera_data::port("view")],
         outputs: vec![tiles::port("tiles")],
         knobs: vec![
             KnobDecl { name: "size", default: 8.0, doc: "the side of a block, pixels", ..Default::default() },

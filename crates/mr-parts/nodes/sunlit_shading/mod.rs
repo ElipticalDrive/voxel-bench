@@ -5,7 +5,7 @@
 //! side (as the lights state it); the direct term is the material's colour times the sun's
 //! strength times max(0, n . toward), where a ray from the hit point towards the sun meets
 //! nothing (else 0); a miss shows the sky. What the subtype `light` says is added to that.
-use crate::edges::{camera, camera_data, field, lights, materials, ray_query, sunlight};
+use crate::edges::{camera, camera_data, field, the_world::lighting::sky, the_world::materials, ray_query, the_world::lighting::sunlight};
 use crate::image::Rgb;
 use mr_core::{EdgeOf, MetaField, NodeType};
 
@@ -24,7 +24,7 @@ pub fn node_type() -> NodeType {
             EdgeOf::of::<materials::Value>(),
             EdgeOf::of::<field::Value<ray_query::Hit>>(),
             EdgeOf::of::<camera_data::View>(),
-            EdgeOf::of::<lights::Lights>(),
+            EdgeOf::of::<sky::Lights>(),
             EdgeOf::of::<sunlight::Sunlight>(),
             EdgeOf::of::<camera::Value>(),
             EdgeOf::of::<ray_query::Value>(),

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     faces::{self, Face},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Mode, Out, Read, Write};
 
@@ -119,7 +119,7 @@ impl Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let changes: &world_changes::Value = io.input(0);
+        let changes: &geometry::Value = io.input(0);
         for c in changes.iter() {
             match c.material {
                 0 => self.cells.remove(&c.cell),
@@ -141,7 +141,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![faces::port("faces")],
         knobs: vec![KnobDecl { name: "update", default: 1.0, doc: "1 patches the faces around each change, 0 finds them all afresh", modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }], range: None }],
         functions: vec![FnDecl {

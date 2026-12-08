@@ -12,9 +12,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Edited, Seeded, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Edited, Seeded, Change},
 };
 use crate::random::{hash, hash3};
 
@@ -132,14 +132,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The needles as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Needles on a floor: thin columns one cell wide, `low` to `high` cells tall, one in each of a `density` share of the grid's squares (`cell` cells a side) by a hash of the square and the seed, a different tip; then `edits` cells a value. Stresses rays passing many thin objects closely, the hard case for empty-space skipping. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

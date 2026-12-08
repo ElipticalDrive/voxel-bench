@@ -25,9 +25,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Change, Edited, Seeded},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Change, Edited, Seeded},
 };
 use crate::random::{hash, hash3};
 
@@ -153,14 +153,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The honeycomb as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Honeycomb: thin walls `thickness` across between hexagonal rooms `hex` cells apart in the x-z plane, running the whole height of a cube of `size` cells, with a floor every `storey` cells open in one room of four by a hash of the room, the storey and `seed`. Two of the three wall directions run at 60 degrees to the axes, stair-stepped in every cell: greedy boxes, runs and axis-aligned merging gain almost nothing while the solid share stays small; a ray meets a wall after a short known distance in every horizontal direction and runs free vertically through the open floors. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

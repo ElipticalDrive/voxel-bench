@@ -55,8 +55,14 @@ fn run(p: &mut Fed, n: usize) -> Vec<Vec<Output>> {
     (0..n).map(|_| frame(p)).collect()
 }
 
+/// Whether `held` is `name` or, for a type of members, a member held under `name.PART`.
+fn held(held: &str, name: &str) -> bool {
+    held.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The output held under `name` (its first member's, for a type of members).
 fn named<'a>(outputs: &'a [Output], name: &str) -> Option<&'a Output> {
-    outputs.iter().find(|o| o.name == name)
+    outputs.iter().find(|o| held(&o.name, name))
 }
 
 fn shown(e: &mr_core::graph::EdgeSpec) -> String {
@@ -65,7 +71,7 @@ fn shown(e: &mr_core::graph::EdgeSpec) -> String {
 
 /// The outputs but the observed one equal the plain frame's.
 fn same_frames(got: &[Output], plain: &[Output], at: &str) {
-    let rest: Vec<&Output> = got.iter().filter(|o| o.name != SEEN).collect();
+    let rest: Vec<&Output> = got.iter().filter(|o| !held(&o.name, SEEN)).collect();
     assert_eq!(rest, plain.iter().collect::<Vec<_>>(), "{at}: frames changed");
 }
 
@@ -86,7 +92,7 @@ fn every_edge_observed_in_turn() {
             continue;
         };
         let mut plain = plain.unwrap();
-        let before = plain.edges().to_vec();
+        let before: Vec<_> = (0..g.edges.len()).map(|k| plain.edge_shown(k).cloned()).collect();
         let plain = run(&mut plain, FRAMES);
         let (mut stored, mut handles, mut why_not, mut fused) = (0, 0, 0, 0);
         for k in 0..g.edges.len() {
@@ -94,13 +100,13 @@ fn every_edge_observed_in_turn() {
             let mut obs = g.clone();
             obs.edges[k].observe = Some(SEEN.into());
             let mut p = compile(&obs, true, edits).unwrap().unwrap_or_else(|e| panic!("{name}, {edge} observed: {e:?}"));
-            let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
-            let was = before.iter().find(|e| e.edge == edge).unwrap();
+            let report = p.edge_shown(k).unwrap().clone();
+            let was = before[k].as_ref().unwrap();
             assert_eq!(report.how, was.how, "{name}, {edge}: observing changed how it came out");
-            assert_eq!(report.observed.as_deref(), Some(SEEN));
-            assert!(report.to_string().contains("observed as `seen`"), "{report}");
+            assert!(report.observed.as_deref().is_some_and(|o| held(o, SEEN)), "{report}");
+            assert!(report.to_string().contains("observed as `seen"), "{report}");
             fused += usize::from(report.how == mr_core::EdgeHow::Fused);
-            let open = p.handles().into_iter().find(|(n, _)| n == SEEN).map(|(_, h)| h);
+            let open = p.handles().into_iter().find(|(n, _)| held(n, SEEN)).map(|(_, h)| h);
             let want = open.is_none().then(|| as_output(&g, &g.edges[k].from, FRAMES, edits));
             for i in 0..FRAMES {
                 let got = frame(&mut p);
@@ -124,7 +130,7 @@ fn every_edge_observed_in_turn() {
                 None => stored += 1,
             }
         }
-        assert!(fused > 0 || !before.iter().any(|e| e.how == mr_core::EdgeHow::Fused), "{name}: no fused edge observed");
+        assert!(fused > 0 || !before.iter().flatten().any(|e| e.how == mr_core::EdgeHow::Fused), "{name}: no fused edge observed");
         println!("{name}: {} edges observed: {stored} stored ({fused} of them fused for their reader), {handles} open with a handle, {why_not} open without (said why)", g.edges.len());
     }
 }
@@ -169,8 +175,8 @@ fn observed_with_every_timing() {
             match compile(&obs, true, edits).unwrap() {
                 Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("mismatched types: a gate")), "{edge} gated: {e:?}"),
                 Ok(mut p) => {
-                    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
-                    assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
+                    let report = p.edge_shown(k).unwrap();
+                    assert!(report.observed.as_deref().is_some_and(|o| held(o, SEEN)), "{report}");
                     assert_eq!(report.gates.len(), 1);
                     let want = as_output(&g, &g.edges[k].from, FRAMES, edits);
                     let got = run(&mut p, FRAMES);
@@ -353,7 +359,7 @@ fn an_open_edge_is_called_from_outside() {
                     Ok(p) => p,
                     Err(e) => panic!("{name}, {edge} with probe {probe_name}: {e:?}"),
                 };
-                if let Some((_, Err(why))) = p.handles().into_iter().find(|(n, _)| n == SEEN) {
+                if let Some((_, Err(why))) = p.handles().into_iter().find(|(n, _)| held(n, SEEN)) {
                     println!("{name}, {edge}: no handle: {why}");
                     continue;
                 }
@@ -409,7 +415,7 @@ fn observing_on_and_off_while_running() {
         let edge = shown(&g.edges[k]);
         let want = as_output(&g, &g.edges[k].from, 6, edits);
         let mut p = compile(&g, true, edits).unwrap().unwrap();
-        let before = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        let before = p.edge_shown(k).unwrap();
         let how = before.how.clone();
         assert_eq!(before.parts.is_empty(), !lit, "{name}: {before}");
         for (i, plain) in plain.iter().enumerate().take(2) {
@@ -418,8 +424,8 @@ fn observing_on_and_off_while_running() {
         assert!(p.observe(g.edges.len(), Some(SEEN)).is_err());
         assert!(p.observe(k, Some("image")).unwrap_err().contains("another output"));
         p.observe(k, Some(SEEN)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
-        assert_eq!((report.how.clone(), report.observed.as_deref()), (how, Some(SEEN)), "{report}");
+        let report = p.edge_shown(k).unwrap();
+        assert_eq!((report.how.clone(), report.observed.as_deref().map(|o| held(o, SEEN))), (how, Some(true)), "{report}");
         assert!(!report.parts.is_empty(), "{name}: {report}");
         for i in 2..4 {
             let got = frame(&mut p);
@@ -474,8 +480,8 @@ fn an_edge_a_producer_reads_is_observed() {
     let edge = shown(&inner);
     g.edges.push(inner);
     let mut p = compile(&g, true, edits).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
-    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
-    assert_eq!(report.observed.as_deref(), Some(SEEN), "{report}");
+    let report = p.edge_shown(g.edges.len() - 1).unwrap();
+    assert!(report.observed.as_deref().is_some_and(|o| held(o, SEEN)), "{report}");
     // Each value seen is one the world gave, in the order it gave them; one more than once where
     // the producer runs again before the next is set (its input holds it until then).
     let (mut last, mut frames) = (0, 0);
@@ -504,13 +510,13 @@ fn an_edge_a_producer_reads_is_observed() {
     // On the running program, observed no longer, then again: the producer, compiled anew on
     // its thread, goes on, and the values seen again follow those seen before.
     p.observe(g.edges.len() - 1, None).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed, None);
+    assert_eq!(p.edge_shown(g.edges.len() - 1).unwrap().observed, None);
     for i in 0..3 {
         plain.push(frame(&mut world));
         assert!(named(&frame(&mut p), SEEN).is_none(), "frame {i}: observed no longer");
     }
     p.observe(g.edges.len() - 1, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
+    assert_eq!(p.edge_shown(g.edges.len() - 1).unwrap().observed.as_deref().map(|o| held(o, SEEN)), Some(true));
     let again = arrive(&mut p, &mut world, &mut plain, "observed again");
     println!("{edge}, read in the world's producer: {arrived} values seen, in order; {again} more observed again on the running program");
 }
@@ -605,7 +611,7 @@ fn open_functions_a_producer_reads_are_observed() {
             assert!(p.handles().is_empty());
             p.observe(n, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
         }
-        assert_eq!(p.edges().iter().find(|e| e.edge == edge).unwrap().observed.as_deref(), Some(SEEN));
+        assert_eq!(p.edge_shown(n).unwrap().observed.as_deref().map(|o| held(o, SEEN)), Some(true));
         let (mut arrived, mut i, mut got) = (0, 0, vec![]);
         let start = std::time::Instant::now();
         // Until the producer's and the frame's own both show the world.

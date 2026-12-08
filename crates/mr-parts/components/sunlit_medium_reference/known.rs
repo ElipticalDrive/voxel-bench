@@ -10,10 +10,10 @@ use crate::edges::{
     camera::{self, Rays},
     camera_data::View,
     field::{self, Field},
-    lights::Lights,
-    materials::{self, Material, pictures::{self, Textures}},
+    the_world::lighting::sky::Lights,
+    the_world::materials::{self, Material, pictures::{self, Textures}},
     ray_query::{self, Full, Hit, RayQuery},
-    sunlight::Sunlight,
+    the_world::lighting::sunlight::Sunlight,
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Ray;

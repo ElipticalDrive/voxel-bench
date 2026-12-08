@@ -395,7 +395,7 @@ fn a_fit_stays_readable() {
         // Below 0.75 the body's text would be lower than at that zoom.
         let name = h.find(&h.component("tris"));
         assert!(name.height() > 6.0 && name.min.x > 0.0, "{share}: {name:?}");
-        for input in ["world", "mesh", "view", "colours", "lighting"] {
+        for input in ["world", "mesh", "view"] {
             assert!(h.find(input).min.x > 12.0, "{share}: {input}");
         }
     }
@@ -745,7 +745,7 @@ fn wires_are_dragged_and_the_picker_goes_by_keys() {
     h.settle();
     assert_eq!(h.text(), was);
     // Dropped on a port that does not fit: nothing, said why beside the pointer.
-    let (carried, taken) = (h.edge_from(&cam_id()), h.edge_from("lighting"));
+    let (carried, taken) = (h.edge_from(&cam_id()), h.edge_from("world"));
     let (a, b) = (h.output(&cam_id(), &carried.from.port), h.input(&taken.to.node, &taken.to.port));
     h.drag(a, b, LEFT);
     assert_eq!(h.text(), was);
@@ -1398,7 +1398,7 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     h.frames(2);
     let dragging = line(&h, "the background");
     assert!(dragging.contains("let go: a new node taking it") && dragging.contains(keys::DROP_WIRE.doc), "{dragging}");
-    let taken = h.edge_from("lighting");
+    let taken = h.edge_from("world");
     h.at(h.input(&taken.to.node, &taken.to.port));
     h.frames(2);
     assert!(line(&h, &format!("input port {}", taken.to.port)).contains("does not fit: carries"));
@@ -1597,7 +1597,7 @@ fn every_mark_is_painted_as_its_row_says() {
     h.frames(2);
     check(&h, "a node pointed at", &[Mark::Hovered], h.node_box(&cam));
     // A wire dragged from an output over an input that takes it, then one that does not.
-    let taken = h.edge_from("lighting");
+    let taken = h.edge_from("world");
     let (a, fit) = (h.output(&cam, &carried.from.port), h.input(&carried.to.node, &carried.to.port));
     h.time += 1.0;
     h.at(a);
@@ -1662,7 +1662,7 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::Gates], &["add-gate cam.camera prim.camera"], wire),
         (&[Mark::Observed], &["observe cam.camera prim.camera seen"], wire),
         (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"], wire),
-        (&[Mark::Dropped], &["unbind colours shade.materials"], |h| h.node_box("colours")),
+        (&[Mark::Dropped], &["unbind world store.changes", "unbind world shade.materials", "unbind world shade.lights"], |h| h.node_box("world")),
         (&[Mark::Kernel], &["add-kernel k0 0", "kernel prim k0"], node),
         (&[Mark::Nowhere], &["add-kernel k0 nodevice"], |h| h.window()),
     ];
@@ -1757,9 +1757,10 @@ fn every_mark_is_painted_as_its_row_says() {
     // Rows whose look the draw list of the scene does not show: the edge of the words beside a
     // dragged wire and of the chips saying building, rounds or unchanged over a node is drawn at
     // 0.6 of the row's colour, a selected wire's white is a halo of 0.45 alpha around a wire in
-    // its type's colour (docs/editor.md states none of these in numbers): the test fails when one
-    // is mended, so that the entry goes.
-    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Selected, Mark::Building, Mark::Rounds, Mark::Unchanged];
+    // its type's colour (docs/editor.md states none of these in numbers), an asynchronous wire's
+    // dots are filled circles of 1.5 times the row's width, no stroke of it (seen only while
+    // another wire crossed its box): the test fails when one is mended, so that the entry goes.
+    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Async, Mark::Selected, Mark::Building, Mark::Rounds, Mark::Unchanged];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
 }

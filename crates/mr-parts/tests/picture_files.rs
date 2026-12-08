@@ -126,13 +126,12 @@ fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> String {
     };
     format!(
         "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz} lighting=1 textures=1\n\
-         input cells : world changes\ninput colours : materials\ninput lighting : lights\n\
-         input pictures : pictures\n\
+         input cells : world\n\
          node cam = pinhole_camera\nnode store = dense_grid\n{nodes}\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
-         edge view -> shade.view\nedge pictures -> shade.pictures\noutput image = shade.colour\n"
+         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
+         edge view -> shade.view\nedge cells -> shade.pictures\noutput image = shade.colour\n"
     )
 }
 

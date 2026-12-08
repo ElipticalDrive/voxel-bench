@@ -1,7 +1,7 @@
 //! A storage: the non-empty cells as an array sorted by Morton code (the bits of a cell's offset
 //! from -2^20 on each axis, interleaved, 21 per axis), looked up by binary search. Lossy by
 //! design: a cell 2^20 or more from the origin along an axis is not held, so it states that it
-//! accepts only changes within 2^20 of the origin (`world_changes::NEAR_2_20`). The array has
+//! accepts only changes within 2^20 of the origin (`geometry::NEAR_2_20`). The array has
 //! gaps, each a copy of the next entry (or past the last, a code no cell has), so a search finds
 //! an entry's code and material at its first copy; it is kept by the changes alone, a
 //! [`Gapped`] array.
@@ -13,7 +13,7 @@ use crate::edges::{
         gapped::{Gapped, Slot},
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -102,7 +102,7 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ";
 
 impl Layout for Cells {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         if cell.iter().any(|&v| !(-HALF..HALF).contains(&v)) {
             return;
@@ -140,7 +140,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Cells>(
         "The non-empty cells sorted by Morton code, found by bisection.",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_20, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_20, &[]),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -151,7 +151,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
-    use crate::edges::{voxel_volume::gapped::REACH, world_changes::Change};
+    use crate::edges::{voxel_volume::gapped::REACH, the_world::geometry::Change};
 
     /// At the bound of the region its input states: cells at both ends of it are held (the
     /// widest span it accepts), a cell one past either end lies outside it.
@@ -162,7 +162,7 @@ mod tests {
         let ends = [[lo; 3], [hi; 3], [lo, hi, lo], [hi, lo, 0]];
         let changes = |cells: &[[i32; 3]]| -> mr_core::Value {
             let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
-            Box::new(Arc::new(changes) as world_changes::Value)
+            Box::new(Arc::new(changes) as geometry::Value)
         };
         assert!(region.contains(&changes(&ends)));
         assert!(!region.contains(&changes(&[[hi + 1, 0, 0]])));

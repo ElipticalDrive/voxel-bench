@@ -14,7 +14,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -63,7 +63,7 @@ pub struct Bricks {
 }
 
 impl Layout for Bricks {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let k = cell.map(|v| v >> 3);
         let l = local(cell);
@@ -224,7 +224,7 @@ pub fn volume(node: &Node) -> Arc<Bricks> {
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "A top grid of 8x8x8 bricks, each a 512-bit occupancy mask and the materials of its set cells, found by rank.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],

@@ -1,8 +1,8 @@
-//! Shading with sunlight from the sun's disc (subtype `light` `soft`): as `lights::sun::shade`
+//! Shading with sunlight from the sun's disc (subtype `light` `soft`): as `sky::sun::shade`
 //! states it, the sun seen from the hit point being the share of `rays` shadow rays meeting
 //! nothing up to t = 1000 in units of their direction: ray i towards d + radius (x u + y v),
-//! d the sun's direction, (u, v) its `lights::sun::basis`, (x, y) the pixel's place i on the
-//! unit disc (`lights::sun::place`, divided by 2048), each step an f32 one; the share k / rays
+//! d the sun's direction, (u, v) its `sky::sun::basis`, (x, y) the pixel's place i on the
+//! unit disc (`sky::sun::place`, divided by 2048), each step an f32 one; the share k / rays
 //! correctly rounded (in WGSL by `field::map::quotient_wgsl!`). Radius 0: one ray along d, the
 //! shading of one shadow ray bit for bit. Scalar by its node object (its query read as one of
 //! plain hits) and built together by its element function (per holding of its hits and of its
@@ -14,10 +14,10 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, sun, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    sunlight::{self, Sunlight},
+    the_world::lighting::sunlight::Sunlight,
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
@@ -59,13 +59,13 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
 /// rays towards places on its disc.
 const WGSL: &str = concat!(
     crate::random::hash_wgsl!(),
-    lights::sun::place_wgsl!(),
+    sky::sun::place_wgsl!(),
     field::map::quotient_wgsl!(),
     "\n$with textures\n",
     pictures::texel_wgsl!(),
     "$end\n",
-    lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
-    lights::sun::shadow_wgsl!("query"),
+    sky::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    sky::sun::shadow_wgsl!("query"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
 
@@ -167,15 +167,15 @@ pub fn component() -> Component {
                 .reads(ray_query::ORIENTATION)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::lit::port("lights"),
-            sunlight::port("sun"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            sky::lit::port("lights"),
+            crate::edges::the_world::port("sun").reads("lighting.sun"),
             camera::port("camera"),
             ray_query::port("query"),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::lights::knobs::SUN_DISC.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::SUN_DISC.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

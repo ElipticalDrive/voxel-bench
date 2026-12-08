@@ -19,7 +19,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -471,13 +471,13 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 impl Layout for Vdb {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let old = self.cells.get(&cell).copied().unwrap_or(0);
         if old == material {
             return;
         }
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
         if (old == 0) != (material == 0) {
             self.extent.count(cell, old == 0);
             (self.min, self.size) = self.extent.bounds();
@@ -510,7 +510,7 @@ pub fn volume(node: &Node) -> Arc<Vdb> {
 pub fn component() -> Component {
     kept::component::<Vdb>(
         "A hashed root over inner nodes of 32^3 and 16^3 and leaves of 8^3, with occupancy masks.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],

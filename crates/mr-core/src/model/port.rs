@@ -202,6 +202,8 @@ impl Port {
     }
     fn reads_part(mut self, part: &'static str, feature: Option<Feature>) -> Port {
         self.stating(part);
+        // A part held in a member existing only with a feature is read only with it.
+        let feature = feature.or_else(|| self.members_with(part).first().copied());
         self.reads.push((part, feature));
         self
     }
@@ -210,6 +212,40 @@ impl Port {
         self.stating(part);
         self.gives.push(part);
         self
+    }
+    /// The features the members on the way to `part` (`PART.SUB`: the member `PART`, then its
+    /// member `SUB`, to any depth) exist only with, as their type states them; none for a part
+    /// that is no member.
+    pub fn members_with(&self, part: &str) -> Vec<Feature> {
+        let Some(parts) = self.parts.as_ref().filter(|p| p.members) else { return vec![] };
+        let (head, sub) = part.split_once('.').map_or((part, None), |(h, s)| (h, Some(s)));
+        let Some(k) = parts.parts.iter().position(|p| p.name == head) else { return vec![] };
+        let m = self.member(k);
+        let mut out: Vec<Feature> = m.only_with.iter().filter(|f| !self.only_with.contains(f)).copied().collect();
+        out.extend(sub.map_or(vec![], |s| m.members_with(s)));
+        out
+    }
+    /// The features it exists only with ([`Port::only_with`](field@Port::only_with)) and those
+    /// the members it reads exist only with ([`Port::members_with`]).
+    pub fn features(&self) -> Vec<Feature> {
+        let mut out = self.only_with.clone();
+        for f in self.reads.iter().flat_map(|(p, _)| self.members_with(p)) {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
+    }
+    /// Every feature it or a member of it, to any depth, exists only with.
+    pub fn all_features(&self) -> Vec<Feature> {
+        let mut out = self.only_with.clone();
+        let n = self.parts.as_ref().filter(|p| p.members).map_or(0, |p| p.parts.len());
+        for f in (0..n).flat_map(|k| self.member(k).all_features()) {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
     }
     /// Checks that its type states `part`; `PART.SUB`: that `PART` is a member whose type
     /// states `SUB`, to any depth.
@@ -223,10 +259,11 @@ impl Port {
             self.member(k).stating(sub);
         }
     }
-    /// Why `value`, put on this output, is none: its Rust type is not the one the port carries.
+    /// Why `value`, put on this output, is none: its Rust type is not the one the port carries
+    /// (that of the member it stands as, [`Port::typed`]).
     pub(crate) fn refuses(&self, value: &Value) -> Option<String> {
         // The value's own type, not the box's.
-        ((**value).type_id() != self.ty).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.category_name()))
+        ((**value).type_id() != self.typed()).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.category_name()))
     }
     /// This port as the variant of its type holding `held` ([`Parts::variant`]; bits past its
     /// parts ignored): its type's Rust type, stored form, declarations and functions, the
@@ -234,11 +271,15 @@ impl Port {
     pub fn holding(&self, held: u32) -> Port {
         let Some(parts) = &self.parts else { return self.clone() };
         let v = (parts.variant)(held & ((1u64 << parts.parts.len()) - 1) as u32);
+        // The code the port states beyond its type's (code no variant of the type has) stays.
+        let types: Vec<_> = (0..1u32 << parts.parts.len()).flat_map(|h| (parts.variant)(h).code).collect();
+        let own = self.code.iter().filter(|c| !types.contains(c));
+        let code = v.code.iter().chain(own).copied().collect();
         Port {
             name: self.name,
             ty: v.ty,
             ty_name: v.ty_name,
-            code: v.code,
+            code,
             stored: v.stored,
             element: v.element,
             type_fns: v.type_fns,
@@ -272,8 +313,36 @@ impl Port {
             category: v.category,
             offers: vec![],
             uses: vec![],
+            only_with: self.only_with.iter().chain(v.only_with.iter().filter(|f| !self.only_with.contains(f))).copied().collect(),
             ..self.clone()
         }
+    }
+    /// The member it stands as: for a port of members whose node reads, or gives, one member
+    /// alone (`PART`, `PART.SUB`, to any depth), that member; none for any other port. Such a
+    /// port is of that member's type wherever ports are told apart by type (node types,
+    /// providers, references, probes), and its node reads or writes it as that member.
+    pub fn standing(&self) -> Option<Port> {
+        let mut paths = self.reads.iter().map(|r| r.0).chain(self.gives.iter().copied());
+        let first = paths.next()?;
+        if !self.has_members() || paths.any(|p| p != first) {
+            return None;
+        }
+        let mut m = self.clone();
+        for part in first.split('.') {
+            let parts = m.parts.as_ref().filter(|p| p.members)?;
+            let k = parts.parts.iter().position(|p| p.name == part)?;
+            m = m.member(k);
+        }
+        Some(m)
+    }
+    /// Its stored form: that of the member it stands as ([`Port::standing`]), else its own.
+    pub fn stored_form(&self) -> Option<Stored> {
+        self.standing().map_or(self.stored, |m| m.stored)
+    }
+    /// Its type as ports are told apart by: the type of the member it stands as
+    /// ([`Port::standing`]), else its own.
+    pub fn typed(&self) -> TypeId {
+        self.standing().map_or(self.ty, |m| m.ty)
     }
     /// Whether its type's parts are members ([`Parts::members`]).
     pub fn has_members(&self) -> bool {
@@ -340,7 +409,7 @@ impl Port {
     /// Values inside `region` only, when the node's knobs are set as `when` says (see
     /// [`Port::within`](field@Port::within)); the region must be of the port's type.
     pub fn within(mut self, region: Region, when: &'static [(&'static str, f64)]) -> Port {
-        assert!((region.ty)() == self.ty, "region `{}` is not of {}", region.name, self.category_name());
+        assert!((region.ty)() == self.typed(), "region `{}` is not of {}", region.name, self.category_name());
         self.within.push(Within { region, when });
         self
     }

@@ -273,7 +273,17 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             let node = &plan.nodes[n];
             let decl = &node.decl.functions[f];
             let mut args = vec![];
-            for (input, port) in node.decl.inputs.iter().enumerate() {
+            // A port of members holding one member is read at its place as that member
+            // ([`mr_core::members::standing`]); that member, and the members between, have no
+            // place of their own.
+            let standing = mr_core::members::standing(&node.knobs.members_in);
+            let member = |i: usize| node.knobs.members_in.iter().any(|m| m.2 == i);
+            for input in 0..node.decl.inputs.len() {
+                if standing.iter().any(|s| s.1 == input || (s.0 == input && member(input))) {
+                    continue;
+                }
+                let input = standing.iter().find(|s| s.0 == input).map_or(input, |s| s.1);
+                let port = &node.decl.inputs[input];
                 let Some(how) = decl.reads.iter().find_map(|r| match *r {
                     Read::Input { input: i, how } if i == input => Some(how),
                     _ => None,

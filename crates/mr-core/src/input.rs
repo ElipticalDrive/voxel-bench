@@ -122,7 +122,9 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
     if fields.is_empty() {
         return Ok(words);
     }
-    let stored = port.stored.expect("an input's type is stored");
+    let Some(stored) = port.stored else {
+        return Err(format!("`{}` is given as its members, each whole or by its own fields", port.category_name()));
+    };
     if stored.fields.is_empty() {
         return Err(format!("`{}` states no fields: its value is given only whole", port.category_name()));
     }

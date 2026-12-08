@@ -8,7 +8,7 @@
 //! the child's stored contents to the actual ones; of level 1, the cell's material. Of the
 //! eight mirrors of a content the least is stored, once however many cubes of its level have
 //! it in some mirror. The root is stored as it is (no mirror). It offers `empty`.
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30; the pool stays below 2^29 nodes (a reference holds the node plus
 //! one in 29 bits).
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use crate::edges::{
         self, dag,
         kept::{self, Kept, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -27,7 +27,7 @@ use mr_core::Component;
 pub struct Mirrors;
 
 impl dag::Sharing for Mirrors {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     const BITS: u32 = 3;
     /// The entry at digit d moves to d ^ m, and (level >= 2) each moved entry's mirror bits
     /// are xored with m.
@@ -58,7 +58,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Dag>(
         "An octree whose equal subtrees are stored once (a directed acyclic graph).",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn it_holds_the_ends_of_its_region() {
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
-        ends(&component(), world_changes::of_cells, dag_of);
+        ends(&component(), geometry::of_cells, dag_of);
     }
 
     /// Kept by the changes as made afresh (`dag::kept_as_made_afresh`), made afresh in at most

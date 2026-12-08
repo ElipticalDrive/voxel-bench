@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::edges::{
     heightfield::{self, Column, Heightfield},
     voxel_volume::{self, VoxelVolume},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -68,9 +68,9 @@ impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         match f {
             0 => {
-                let changes: &world_changes::Value = io.input(0);
+                let changes: &geometry::Value = io.input(0);
                 let cells = Arc::make_mut(&mut self.0);
-                world_changes::keep(&mut cells.0, changes);
+                geometry::keep(&mut cells.0, changes);
             }
             1 => heightfield::give(io, 0, heightfield(self)),
             _ => voxel_volume::give(io, 1, filled(self)),
@@ -87,7 +87,7 @@ pub fn component() -> Component {
         ..FnDecl::new(name, Domain::Open)
     };
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
         functions: vec![
             FnDecl {

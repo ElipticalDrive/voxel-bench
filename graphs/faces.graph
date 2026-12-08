@@ -3,7 +3,7 @@
 input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node exposed = exposed_faces
 node raster = face_raster
 node shade = face_shade
@@ -11,10 +11,8 @@ edge world -> exposed.changes
 edge cam.camera -> raster.camera
 edge exposed.faces -> raster.faces
 edge raster.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> raster.view
 edge view -> shade.view
 output image = shade.colour

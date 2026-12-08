@@ -150,7 +150,7 @@ fn show_pairs_edges_with_their_lines_by_identity() {
     assert!(ok, "{err}");
     let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
     // Each line its own edge's notes: what it holds of the view's features among them.
-    assert!(line("edge lighting -> shade.lights").contains("`shade` reads it"), "{said}");
+    assert!(line("edge world -> shade.lights").contains("`shade` reads it"), "{said}");
     assert!(line("edge view -> prim.view").contains("`prim` reads it") && line("edge view -> prim.view").contains("holds lighting"), "{said}");
     // A feature the view does not request leaves an edge out: the line says so, the others keep
     // their notes.
@@ -159,7 +159,7 @@ fn show_pairs_edges_with_their_lines_by_identity() {
     let (ok, said, err) = multirenderer(&["show", off.to_str().unwrap()]);
     assert!(ok, "{err}");
     let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
-    assert!(line("edge lighting -> shade.lights").contains("left out"), "{said}");
+    assert!(line("edge world -> shade.lights").contains("left out"), "{said}");
     assert!(line("edge view -> shade.view").contains("`shade` reads it"), "{said}");
     assert!(line("edge view -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);

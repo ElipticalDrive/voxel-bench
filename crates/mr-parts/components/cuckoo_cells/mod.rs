@@ -12,7 +12,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -221,13 +221,13 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ";
 
 impl Layout for Cells {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let old = self.cells.get(&cell).copied().unwrap_or(0);
         if old == material {
             return;
         }
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
         if (old == 0) != (material == 0) {
             self.counts.count(cell, old == 0);
         }
@@ -260,7 +260,7 @@ pub fn volume(node: &Node) -> Arc<Cells> {
 pub fn component() -> Component {
     kept::component::<Cells>(
         "The non-empty cells in two cuckoo hash tables: a lookup reads at most two slots.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -327,7 +327,7 @@ mod tests {
                     let far = r(30) == 30;
                     let cell = [0; 3].map(|_| if far { r(1 << 30) } else { r(reach) });
                     let material = if r(2) < 0 { 0 } else { 1 + r(2).unsigned_abs() as u16 };
-                    changes.push(world_changes::Change { cell, material });
+                    changes.push(geometry::Change { cell, material });
                 }
                 for ch in &changes {
                     let (before, made_before) = (kept.touched, kept.made);

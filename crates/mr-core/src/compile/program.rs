@@ -124,7 +124,7 @@ impl Program {
                     let refused = |e| vec![invalid("the program", e)];
                     let map = program.mapping(old).map_err(refused)?;
                     program.make_ready(old, &map).map_err(refused)?;
-                    let paused = split.remake(&mut old.producers, &gated.gates, inputs)?;
+                    let paused = split.remake(&mut old.producers, lib, options, &gated.gates, inputs)?;
                     program.take_over(old, &map);
                     split.prune();
                     drop(paused);

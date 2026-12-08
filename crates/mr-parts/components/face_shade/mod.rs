@@ -10,8 +10,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, PickParts, Read, Write};
@@ -24,8 +24,8 @@ fn shade<O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: 
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
     let surface = || pictures::surface(list, pics, h.material, at);
     let n = || h.part::<Orientation>();
-    let lit = f.get::<lights::Lit>();
-    Rgb(lights::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
+    let lit = f.get::<sky::Lit>();
+    Rgb(sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
 }
 
 /// The same per pixel, in WGSL.
@@ -33,7 +33,7 @@ const WGSL: &str = concat!(
     "\n$with textures\n",
     pictures::texel_wgsl!(),
     "$end\n",
-    lights::lit::colour_wgsl!(
+    sky::lit::colour_wgsl!(
         "vec3<f32>(l.r, l.g, l.b)",
         "c"
     )
@@ -52,7 +52,7 @@ pub fn colour<O: Set, F: Set>(
     shade(h, list, &f, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: lights::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
+    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
 
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -65,7 +65,7 @@ impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
-        let f = F::NONE.with::<lights::Lit>(|| *io.input::<Lights>(3));
+        let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
         let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
         let values = hits.rows(io.extent[0], io.rows).iter().map(|h| shade(h, list, &f, pics)).collect();
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -86,13 +86,13 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
-                .reads_with(ray_query::ORIENTATION, lights::LIGHTING)
+                .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
                 .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::lit::port("lights").only_with(lights::LIGHTING),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            sky::lit::port("lights").only_with(sky::LIGHTING),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![FnDecl {

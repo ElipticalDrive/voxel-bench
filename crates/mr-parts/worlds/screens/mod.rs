@@ -18,9 +18,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Change, Edited, Seeded},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Change, Edited, Seeded},
 };
 use crate::random::hash3;
 
@@ -124,14 +124,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The screens as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Screens: parallel walls one cell thick, normal to x, `spacing` apart in a cube of `size` cells, alternately of two materials, each pierced by a grid of square windows `window` wide between bars `bar` wide, each wall's grid shifted by a hash of it and `seed` by up to `shift` cells. Seen along x a ray passes many windows before it meets a bar: culling by the first wall fails, coarse levels are all mixed (mips and trees refine at every wall), rasters overdraw every wall and empty-space skipping gains little; at shift 0 the windows line up and far rays run free, so the knob's two ends flip rankings. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

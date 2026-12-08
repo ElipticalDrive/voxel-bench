@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     blocks::{self, Block},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -46,15 +46,15 @@ pub fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Block> {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let changes: &world_changes::Value = io.input(0);
-        world_changes::keep(&mut self.0, changes);
+        let changes: &geometry::Value = io.input(0);
+        geometry::keep(&mut self.0, changes);
         io.put::<blocks::Value>(0, Arc::new(merge(&self.0)));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![blocks::port("blocks")],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],

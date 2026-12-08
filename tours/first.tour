@@ -16,16 +16,17 @@ say it fits; the camera's port "view" carries {type pinhole_camera.view}.
 do connect data cam.view
 done wire camera data pinhole_camera.view
 
-say Add an input of the type world changes, the world's changes, as you added the view.
+say Add an input of the type world, the world: its geometry, materials and lighting, each read
+say where a node asks for it. Add it as you added the view.
 do ask input 0 200
-do choose world changes
-done input world changes
+do choose world
+done input world
 
 say Drag a wire from that input's port and drop it on empty canvas: the picker lists the
 say components with a port it fits. Pick dense_grid. {doc dense_grid}
-do ask node 220 200 from changes
+do ask node 220 200 from world
 do choose dense_grid
-done wire world changes dense_grid.changes
+done wire world dense_grid.changes
 
 say Likewise from the storage's port "volume", pick dda. {doc dda}
 do ask node 440 200 from grid.volume
@@ -52,30 +53,21 @@ do ask node 880 0 from prim.hits
 do choose face_shade
 done wire primary.hits face_shade.hits
 
-say Add an input of the type materials, the colours of the materials, and drag a wire
-say from it to the shading's port "materials".
-do ask input 660 300
-do choose materials
-do connect materials shade.materials
-done wire materials face_shade.materials
-
-say Add an input of the type lights, the lighting, and drag a wire from it to the shading's port
-say "lights".
-do ask input 660 400
-do choose lights
-do connect lights shade.lights
-done wire lights face_shade.lights
+say The shading reads the world's materials and lighting: drag a wire from the world input to
+say the shading's port "materials", and another to its port "lights".
+do connect world shade.materials
+do connect world shade.lights
+done wire world face_shade.materials
+done wire world face_shade.lights
 
 say And from the view input to the shading's port "view".
 do connect data shade.view
 done wire camera data face_shade.view
 
-say Choose the world that feeds the inputs: on the input node of the world's changes, click
+say Choose the world that feeds the input: on the world's input node, click
 say "world: none chosen" and pick test_world. {world test_world}
 do worlds test_world
-done world world changes
-done world materials
-done world lights
+done world world
 
 say Right-click the background, choose "{menu output}" and pick what it shows: the
 say shading's port "colour".

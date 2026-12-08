@@ -142,7 +142,7 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
                     continue;
                 }
             };
-            let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+            let report = p.edge_shown(k).unwrap().clone();
             assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
             assert!(report.to_string().contains("through gate"), "{report}");
             assert!(same(&frames(&mut p), &want), "{name}, {edge} gated: frames differ");
@@ -157,7 +157,7 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
             let mut late_gated = gated(&late, k, vec![gate(&[])]);
             late_gated.edges[k].late = true;
             let mut p = compile(&late_gated, &lib).unwrap().unwrap();
-            let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+            let report = p.edge_shown(k).unwrap();
             assert_eq!(report.how, EdgeHow::Late, "{name}, {edge}");
             assert!(same(&frames(&mut p), &late_want), "{name}, {edge} late, gated: frames differ");
             println!("{name}, {edge}: crosses a gate, in this frame and late");
@@ -198,7 +198,7 @@ fn latency_is_added_to_every_frame_and_gates_add_up() {
     for latencies in [vec![40.0], vec![25.0, 30.0]] {
         let gates = latencies.iter().map(|&l| gate(&[("latency", l)])).collect();
         let mut p = compile(&gated(&g, k, gates), &lib).unwrap().unwrap();
-        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        let report = p.edge_shown(k).unwrap();
         assert_eq!(report.gates.len(), latencies.len(), "{edge}");
         let (out, times) = timed(&mut p);
         assert!(same(&out, &want), "{edge} {latencies:?}: frames differ");
@@ -234,7 +234,7 @@ fn bandwidth_paces_the_bytes() {
 /// source it was drawn from whatever stands on it; no other node is reported.
 fn arrived(p: &Program, e: &mr_core::graph::EdgeSpec) -> u64 {
     let all = p.arrived();
-    assert!(all.iter().all(|(n, _)| *n == e.from.node), "{}: arrivals reported as {all:?}", shown(e));
+    assert!(all.iter().all(|(n, _)| *n == e.from.node || n.starts_with(&format!("{}.", e.from.node))), "{}: arrivals reported as {all:?}", shown(e));
     all.iter().map(|a| a.1).sum()
 }
 
@@ -257,7 +257,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let mut p = compile(&gated(&g, k, vec![gate(&[("latency", latency)])]), &lib)
         .unwrap()
         .unwrap();
-    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+    let report = p.edge_shown(k).unwrap();
     assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
     assert_eq!(report.gates.len(), 1, "{report}");
     // Decided by the order of events, whatever the latency (0 alike): the world's value is
@@ -316,7 +316,7 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
                 continue;
             }
         };
-        let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+        let report = p.edge_shown(k).unwrap().clone();
         match &report.forced {
             Some(Ok(())) => {
                 assert!(matches!(report.how, EdgeHow::Asynchronous { .. }), "{report}");
@@ -337,15 +337,14 @@ fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
         println!("{report}");
         // Off, the same edge stays in its frame.
         let p = compile(&gated(&g, k, vec![gate(&[])]), &lib).unwrap().unwrap();
-        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        let report = p.edge_shown(k).unwrap();
         assert_eq!(report.forced, None, "{report}");
     }
     let world = g.edges.iter().position(|e| e.from.node == "world").unwrap();
     let mut p = compile_with(&gated(&g, world, vec![gate(&[])]), &lib, forcing)
         .unwrap()
         .unwrap();
-    let edge = shown(&g.edges[world]);
-    let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+    let report = p.edge_shown(world).unwrap();
     assert_eq!(report.forced, Some(Ok(())), "the world's edge: {report}");
     shot(&mut p);
     assert!(made > 0 && not > 0, "made {made}, not {not}");
@@ -424,7 +423,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
         let forcing = Options { gates_async: true, ..options() };
         let with = gated(&with_items, k, gates.clone());
         let mut p = compile_with(&with, &lib, forcing).unwrap().unwrap();
-        let report = p.edges().iter().find(|e| e.edge == edge).unwrap();
+        let report = p.edge_shown(k).unwrap();
         assert_eq!(report.how, EdgeHow::Iterated, "{report}");
         assert_eq!((report.gates.len(), &report.forced), (latencies.len(), &None), "{report}");
         assert_eq!(stored_frames(&mut p), want, "{edge} {latencies:?}: frames differ");
@@ -456,13 +455,14 @@ fn gates_are_written_on_edges() {
     let bare = line.split(" waiting=").next().unwrap();
     let with = text.replace(line, &format!("{bare} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
     let g = Graph::parse(&with).unwrap();
-    let e = g.edges.iter().find(|e| e.asynchronous).unwrap();
+    let a = g.edges.iter().position(|e| e.asynchronous).unwrap();
+    let e = &g.edges[a];
     assert_eq!(e.knobs, [("waiting".to_string(), 2.0)]);
     assert_eq!(e.gates, [gate(&[("latency", 5.0)]), gate(&[("bandwidth", 3.0), ("piece", 500.0)])]);
     assert_eq!(e.gates[0].knob("bandwidth"), Some(0.0), "the default");
     let lib = mr_parts::library();
     let p = Program::compile_with(&g, &lib, options()).map(mr_testing::fed).unwrap();
-    let report = p.edges().iter().find(|r| r.edge == shown(e)).unwrap().to_string();
+    let report = p.edge_shown(a).unwrap().to_string();
     assert!(
         report.contains("waiting=2")
             && report.contains("through gate latency=5 ms bandwidth=unlimited")
@@ -707,7 +707,7 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
                 // called, and the frames are the plain ones.
                 let with = gated(&g, k, vec![gate(&[("latency", latency)])]);
                 let mut p = compile(&with, &lib).unwrap().unwrap_or_else(|e| panic!("{name}, {edge} gated: {e:?}"));
-                let report = p.edges().iter().find(|e| e.edge == edge).unwrap().clone();
+                let report = p.edge_shown(k).unwrap().clone();
                 assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
                 assert!(matches!(report.how, EdgeHow::Called | EdgeHow::CompiledIn), "{name}, {edge}: {report}");
                 assert!(same(&frames(&mut p), &want), "{name}, {edge} gated at {latency} ms: frames differ");

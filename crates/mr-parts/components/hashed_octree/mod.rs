@@ -3,7 +3,7 @@
 //! instead of linked by pointers. A cell's material is one table lookup at level 0; `empty`
 //! descends by computing child keys. A node of level >= 1 holds an eight-bit mask of its
 //! non-empty children. It offers `empty`, holds full cells, and accepts only changes within
-//! 2^29 cells of the origin (`world_changes::NEAR_2_29`), so its spans stay below 2^30.
+//! 2^29 cells of the origin (`geometry::NEAR_2_29`), so its spans stay below 2^30.
 use crate::edges::voxel_volume::octants::digit;
 use std::{collections::HashMap, sync::Arc};
 
@@ -12,7 +12,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -308,12 +308,12 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 impl Layout for Octree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     /// The table kept by the change (at most 5 words a level, 5 more per new root), made
     /// afresh where it was empty or the cell lies below the tree's first cell.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let was = self.cells.contains_key(&cell);
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
         if was != (material != 0) {
             self.extent.count(cell, !was);
         }
@@ -358,7 +358,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Octree>(
         "A hashed octree: the nodes in one hash table keyed by (level, position).",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -432,7 +432,7 @@ mod tests {
                 }
                 let changes: Vec<_> = batch
                     .iter()
-                    .map(|(&cell, &material)| world_changes::Change { cell, material })
+                    .map(|(&cell, &material)| geometry::Change { cell, material })
                     .collect();
                 let boxes: Vec<_> = (0..20)
                     .map(|_| {

@@ -11,9 +11,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Built, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Built, Change},
 };
 
 #[cfg(test)]
@@ -110,14 +110,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The pipes as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Pipes: hollow square tubes with walls one cell thick along x, y and z on a grid of `pitch` cells, inner side `bore`, in a cube of `size` cells; where tubes meet the junction is open inside, the rest empty. Not a height field: a viewpoint inside a tube sees long empty runs along it and a wall at once across it; thin walls a tree must refine along their whole length with both sides empty; distance fields small everywhere inside. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

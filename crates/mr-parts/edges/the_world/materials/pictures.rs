@@ -218,7 +218,7 @@ pub fn file(name: &str, bytes: &[u8]) -> Picture {
 /// decoded when the world makes its pictures, so a world reads nothing when it runs.
 macro_rules! picture_file {
     ($name:literal) => {
-        $crate::edges::materials::pictures::file($name, include_bytes!(concat!("pictures/", $name)))
+        $crate::edges::the_world::materials::pictures::file($name, include_bytes!(concat!("pictures/", $name)))
     };
 }
 pub(crate) use picture_file;

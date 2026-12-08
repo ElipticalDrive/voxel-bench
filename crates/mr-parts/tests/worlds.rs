@@ -28,13 +28,12 @@ fn inputs() -> Vec<(String, String)> {
 fn an_input_several_worlds_feed_is_refused_unless_one_is_chosen() {
     let Err(e) = Feeder::among(&with_planted(), &inputs(), &[]) else { panic!("fed with no world chosen") };
     assert!(e.contains("`world`") && e.contains("a_planted") && e.contains(mr_testing::tests_world()), "{e}");
+    // The world is chosen once for the input: each of its members is fed by it.
     let chosen = [("world".to_string(), "a_planted".to_string())];
-    // Chosen for one input only: the next input of the planted world's types is refused.
-    let Err(e) = Feeder::among(&with_planted(), &inputs(), &chosen) else { panic!("its other inputs too") };
-    assert!(!e.contains("`world`") && e.contains("`colours`"), "{e}");
-    let every: Vec<(String, String)> = inputs().iter().map(|i| (i.0.clone(), "a_planted".to_string())).collect();
-    let fed = Feeder::among(&with_planted(), &inputs(), &every).unwrap();
-    assert_eq!(fed.world("lighting"), Some("a_planted"));
+    let fed = Feeder::among(&with_planted(), &inputs(), &chosen).unwrap();
+    let members: Vec<String> = inputs().into_iter().map(|i| i.0).filter(|n| mr_parts::feed::is(n, "world")).collect();
+    assert!(members.len() > 1, "{members:?}");
+    assert!(members.iter().all(|m| fed.world(m) == Some("a_planted")), "{members:?}");
 }
 
 #[test]

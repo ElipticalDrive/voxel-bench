@@ -1,14 +1,14 @@
 //! Shading with sunlight seen through a uniform medium lit by the sun (subtype `light`
 //! `medium`, light shafts): the surface's colour c as one shadow ray shows it
-//! (`lights::sun::shade`, the sky on a miss), seen along the camera's ray through a medium of
+//! (`sky::sun::shade`, the sky on a miss), seen along the camera's ray through a medium of
 //! `density` per unit of t up to the hit's t, or up to [`FAR`] on a miss: L that length, the
 //! pixel is c exp(-density L) plus the sun's strength times S, the two summed by
 //! `crate::mean::sum`. S is the in-scattered share: the ray cut in `steps` equal parts, part i
 //! (from the eye) from L i / steps to L (i + 1) / steps, its share e_i q of 1 - exp(-density
-//! L), e_i = exp(-density (L (i / steps))) and q = `lights::medium::share`(density (L /
+//! L), e_i = exp(-density (L (i / steps))) and q = `sky::medium::share`(density (L /
 //! steps)), 1 - exp(-density L / steps) without cancellation; S the sum (`crate::mean::Exact`)
 //! over the parts seen: those whose middle, the ray at L ((i + 1/2) / steps)
-//! (`lights::sun::at`), sends one shadow ray towards the sun meeting nothing up to t = 1000.
+//! (`sky::sun::at`), sends one shadow ray towards the sun meeting nothing up to t = 1000.
 //! The shares telescope: where every part is seen S is 1 - exp(-density L) up to rounding, the
 //! medium's closed form with the sun's strength scattered in. Density 0 through the same
 //! arithmetic (exp(0) = 1, q = 0): the shading of one shadow ray bit for bit. Rounding: each
@@ -29,10 +29,10 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, sun, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    sunlight::{self, Sunlight},
+    the_world::lighting::sunlight::Sunlight,
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
@@ -65,7 +65,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
     let density = node.density;
     let fade = (-density * length).exp();
     let steps = node.steps as f32;
-    let q = lights::medium::share(density * (length / steps));
+    let q = sky::medium::share(density * (length / steps));
     let mut shares = crate::mean::Exact::default();
     for i in 0..node.steps {
         if free(sun::at(ray, length * ((i as f32 + 0.5) / steps))) {
@@ -81,8 +81,8 @@ const WGSL: &str = concat!(
     "\n$with textures\n",
     pictures::texel_wgsl!(),
     "$end\n",
-    lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
-    lights::sun::shadow_wgsl!("query"),
+    sky::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    sky::sun::shadow_wgsl!("query"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
 
@@ -188,15 +188,15 @@ pub fn component() -> Component {
                 .reads(ray_query::ORIENTATION)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::medium::port("lights"),
-            sunlight::port("sun"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            sky::medium::port("lights"),
+            crate::edges::the_world::port("sun").reads("lighting.sun"),
             camera::port("camera"),
             ray_query::port("query"),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::lights::knobs::SUNLIT_MEDIUM.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

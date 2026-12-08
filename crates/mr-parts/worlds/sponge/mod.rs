@@ -15,9 +15,9 @@ use std::any::TypeId;
 
 use crate::{
     edges::{
-        lights::{self, Lighting, Lights},
-        materials::{self, Coloured},
-        world_changes::{self, Edited, Seeded, Change},
+        the_world::lighting::sky::{self, Lighting, Lights},
+        the_world::materials::{self, Coloured},
+        the_world::geometry::{self, Edited, Seeded, Change},
     },
     random::hash,
 };
@@ -155,14 +155,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The sponge as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "A sponge: a block hollowed at every scale (the Menger rule generalised: each level cuts a cell into split^3 and removes those on fewer than two faces' rims), `levels` deep, its deepest blocks `cell` wide, a `skip` share of the holes filled again by seed. Long straight tunnels of every width, little to skip by coarse levels, extreme surface (materials 1-3); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

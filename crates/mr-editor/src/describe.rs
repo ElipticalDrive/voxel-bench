@@ -401,10 +401,19 @@ impl Described {
         self.shown.contains(ty)
     }
 
-    /// The worlds feeding inputs of type `ty`.
+    /// The worlds feeding inputs of type `ty`: of a type of members, those feeding one of its
+    /// members, to any depth ([`mr_core::members`]).
     pub fn feeding(&self, ty: &str) -> Vec<&WorldAbout> {
-        let Some(ty) = self.stored_type(ty) else { return vec![] };
-        self.worlds.iter().filter(|w| w.types.contains(&ty)).collect()
+        let Some(port) = self.types.iter().find(|t| t.0 == ty).map(|t| &t.1) else { return vec![] };
+        let mut types = vec![];
+        let mut todo = vec![port.clone()];
+        while let Some(p) = todo.pop() {
+            types.push(p.ty);
+            if let Some(parts) = p.parts.as_ref().filter(|q| q.members) {
+                todo.extend((0..parts.parts.len()).map(|k| p.member(k)));
+            }
+        }
+        self.worlds.iter().filter(|w| types.iter().any(|t| w.types.contains(t))).collect()
     }
 
     /// The viewpoint steering values of type `ty`.

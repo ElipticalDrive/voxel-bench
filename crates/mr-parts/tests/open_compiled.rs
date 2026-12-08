@@ -101,7 +101,7 @@ fn shadowed(query: &str) -> Graph {
         "input view : camera data w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node store = dense_grid
 node walk = dda
 node plain = brute_walk
@@ -114,10 +114,8 @@ edge store.volume -> plain.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge sun.sun -> shade.sun
 edge cam.camera -> shade.camera
 edge {query}.query -> shade.query

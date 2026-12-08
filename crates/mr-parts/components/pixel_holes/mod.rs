@@ -16,7 +16,7 @@ use crate::edges::{
     field,
     ray_query::{self, Hit, Set},
     tiles::{self, Tile},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -53,7 +53,7 @@ fn same(a: &View, b: &View) -> bool {
 pub fn holes<O: Set, C: Camera + ?Sized>(
     node: &mut Node,
     hits: &field::Value<Hit<O>>,
-    changes: &world_changes::Value,
+    changes: &geometry::Value,
     cam: &C,
     view: &View,
     out: &mut Vec<Tile>,
@@ -117,12 +117,12 @@ pub fn holes<O: Set, C: Camera + ?Sized>(
     out.extend(tiles);
 }
 ray_query::holdings!(holes<C: Camera>(node: &mut Node, hits: &field::Value<Hit<O>>,
-    changes: &world_changes::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
+    changes: &geometry::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
 
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: &field::Value<Hit<S>> = io.input(0);
-        let changes: &world_changes::Value = io.input(1);
+        let changes: &geometry::Value = io.input(1);
         let cam: &camera::Value = io.input(2);
         let view = *io.input::<View>(3);
         let mut out = vec![];
@@ -140,7 +140,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::parted::<ray_query::Hits>("hits"), world_changes::port("changes"), camera::port("camera"), camera_data::port("view")],
+        inputs: vec![field::parted::<ray_query::Hits>("hits"), crate::edges::the_world::port("changes").reads("geometry"), camera::port("camera"), camera_data::port("view")],
         outputs: vec![tiles::port("tiles")],
         knobs: vec![
             KnobDecl { name: "size", default: 8.0, doc: "the side of a block, pixels", ..Default::default() },
@@ -197,7 +197,7 @@ mod known {
     fn frame(drawn: impl Fn(u32, u32) -> bool, changes: &[[i32; 3]], view: View, want: Vec<Tile>) -> Frame {
         let hit = Hit::<Full>::new(1.0, [0; 3], 1);
         let hits = (0..128).map(|p| if drawn(p % 16, p / 16) { hit } else { Hit::MISS }).collect();
-        let changes: world_changes::Value = Arc::new(changes.iter().map(|&cell| world_changes::Change { cell, material: 1 }).collect());
+        let changes: geometry::Value = Arc::new(changes.iter().map(|&cell| geometry::Change { cell, material: 1 }).collect());
         let cam: camera::Value = Arc::new(Fixed);
         Frame {
             inputs: vec![given(Arc::new(field::Field { values: hits })), given(changes), given(cam), given(view)],

@@ -126,7 +126,7 @@ fn every_graph_with_the_same_ends_is_checked() {
 /// dropping every call of that function.
 fn planted(g: &Graph) -> Library {
     let mut lib = mr_parts::library();
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
     let fed = mr_testing::feeder(&inputs);
     let (name, function) = g
         .edges
@@ -190,7 +190,7 @@ fn sized(g: &Graph) -> Vec<InputValue> {
 
 /// The values a renderer of `g` is given for its first frame: the size, the worlds.
 fn first_inputs(g: &Graph) -> Vec<InputValue> {
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
     let mut given = sized(g);
     given.extend(mr_testing::feeder(&inputs).values());
     given

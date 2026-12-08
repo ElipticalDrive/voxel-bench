@@ -26,7 +26,7 @@ fn scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool) -> String {
     let on = if gpu { " in gpu" } else { "" };
     format!(
         "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}\n\
-         input cells : world changes cx=0 cy=0 cz=0 material=1\n\
+         input cells : world cx=0 cy=0 cz=0 material=1\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
          edge view -> cam.view\nedge cells -> store.changes\n{}",
         body.replace("ON", on)
@@ -137,14 +137,14 @@ fn world_scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool, pictures: boo
     let [tx, ty, tz] = at;
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
     let on = if gpu { " in gpu" } else { "" };
-    let pics = if pictures { "input pictures : pictures\nedge pictures -> shade.pictures\n" } else { "" };
+    let pics = if pictures { "edge cells -> shade.pictures\n" } else { "" };
     let asked = if textures { " lighting=1 textures=1" } else { " lighting=1" };
     format!(
         "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : world changes\ninput colours : materials\ninput lighting : lights\n\
+         input cells : world\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
          edge view -> cam.view\nedge cells -> store.changes\n{}\
-         edge colours -> shade.materials\nedge lighting -> shade.lights\nedge view -> shade.view\n{pics}",
+         edge cells -> shade.materials\nedge cells -> shade.lights\nedge view -> shade.view\n{pics}",
         body.replace("ON", on)
     )
 }
@@ -382,7 +382,7 @@ fn planted(plant: bool) -> (String, mr_core::Library) {
     let g = Graph::parse(shipped).unwrap_or_else(|e| panic!("{e}"));
     let edge = g.edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").expect("shaded hits");
     let maker = g.nodes.iter().find(|n| n.id == edge.from.node).expect("its maker").component.clone();
-    let text = format!("{}input pictures : pictures\nedge pictures -> shade.pictures\n", requesting_textures(shipped));
+    let text = format!("{}edge world -> shade.pictures\n", requesting_textures(shipped));
     let text = if plant { text.replace(&format!("= {maker}\n"), "= planted\n") } else { text };
     let mut lib = mr_parts::library();
     lib.components_mut().push((
@@ -474,9 +474,9 @@ fn every_shipped_graph_builds_with_textures() {
             }
         }
         let text = match more.is_empty() {
-            true if text.contains(": pictures") => text,
+            true if text.contains(".pictures\n") => text,
             true => continue,
-            false => format!("{}\ninput fed_pictures : pictures\n{more}", requesting_textures(&text)),
+            false => format!("{}\ninput fed_pictures : world\n{more}", requesting_textures(&text)),
         };
         fed += 1;
         let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));

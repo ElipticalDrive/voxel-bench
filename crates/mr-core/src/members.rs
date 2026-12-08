@@ -10,7 +10,8 @@
 //! The graph alike ([`split`]): an edge of such a type is one edge per member its reader
 //! holds (observed as `NAME.PART` where the edge is observed as `NAME`), a graph output one
 //! output per member held (`NAME.PART`), an input node one input node
-//! per member held (`NAME.PART`, of the member's type). So a node reading a part is given only
+//! per member held (`NAME.PART`, of the member's type, given the fields `PART.FIELD` as `FIELD`
+//! and the plain fields its type has). So a node reading a part is given only
 //! that member, and a member no node reads is neither fed, stored nor bound. A node's code
 //! finds its members by [`crate::Knobs::member_in`] and [`crate::Knobs::member_out`].
 use std::collections::HashSet;
@@ -60,13 +61,30 @@ pub(crate) fn expand(decl: &mut Component, held: &Held) {
             let m = decl.inputs[i].member(k);
             decl.inputs.push(m.holding(held.input(m.name)));
         }
+        // Holding no member (nothing bound to it), it stands as declared: needed as it states.
+        if at.is_empty() {
+            i += 1;
+            continue;
+        }
+        // The members its node is handed (not those only bound, [`asked`]).
+        let port = &decl.inputs[i];
+        let part = |m: usize| member_part(&decl.inputs[m], port);
+        let asked: Vec<usize> = at.iter().copied().filter(|&m| self::asked(&decl.outputs, port, part(m))).collect();
         let p = &mut decl.inputs[i];
         (p.need, p.stored) = (Need::Optional, None);
         for f in &mut decl.functions {
+            // A domain over the port is over its one member asked (the items or the extent of
+            // that member).
+            if let [m] = asked[..] {
+                match &mut f.domain {
+                    crate::Domain::Items { input } | crate::Domain::Grid(crate::Extent { input, .. }) if *input == i => *input = m,
+                    _ => {}
+                }
+            }
             let reads = std::mem::take(&mut f.reads);
             for r in reads {
                 match r {
-                    Read::Input { input, how } if input == i => f.reads.extend(at.iter().map(|&input| Read::Input { input, how })),
+                    Read::Input { input, how } if input == i => f.reads.extend(asked.iter().map(|&input| Read::Input { input, how })),
                     r => f.reads.push(r),
                 }
             }
@@ -113,6 +131,35 @@ pub(crate) fn indices(ports: &[Port], held: impl Fn(&str) -> u32) -> Vec<(usize,
             if let Some(m) = ports.iter().position(|q| q.name == name(p.name, part)) {
                 out.push((i, part, m));
             }
+        }
+    }
+    out
+}
+
+/// Whether the node of input `port` (of a type of members) asks its member `part`: it reads
+/// it, or an output of `outputs` carries the port (for its readers), or it names no part read.
+/// A member held and not asked (brought by an observed edge) is bound, not handed to the node.
+pub(crate) fn asked(outputs: &[Port], port: &Port, part: &str) -> bool {
+    let heads = || port.reads.iter().map(|r| r.0.split('.').next().unwrap_or(r.0));
+    port.reads.is_empty() || outputs.iter().any(|o| o.carries.contains(&port.name)) || heads().any(|h| h == part)
+}
+
+/// Per port of a type of members holding one member, to any depth (each member of a member
+/// holding one again): the port and the member it stands as (`members` as
+/// [`crate::Knobs::members_in`] lists them). A node reads such a port as that member.
+pub fn standing(members: &[(usize, &'static str, usize)]) -> Vec<(usize, usize)> {
+    let one = |p: usize| match members.iter().filter(|m| m.0 == p).collect::<Vec<_>>()[..] {
+        [m] => Some(m.2),
+        _ => None,
+    };
+    let mut out = vec![];
+    for p in members.iter().map(|m| m.0).collect::<std::collections::BTreeSet<_>>() {
+        let mut at = p;
+        while let Some(m) = one(at) {
+            at = m;
+        }
+        if at != p {
+            out.push((p, at));
         }
     }
     out
@@ -171,8 +218,14 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
         match port(e, true) {
             Some(p) => {
                 any = true;
+                // What is asked of it as `PART.SUB` is asked of its member `PART` as `SUB`.
+                let asked = graph.asked.iter().find(|(a, _)| a == n).map(|(_, parts)| parts);
                 for (_, part) in held(&p, graph.held(&e.node).output(&e.port)) {
                     g.outputs.push((name(n, part).into(), from(e, part)));
+                    if let Some(parts) = asked {
+                        let sub = parts.iter().filter_map(|a| a.strip_prefix(part)?.strip_prefix('.')).map(String::from).collect();
+                        g.asked.push((name(n, part).into(), sub));
+                    }
                 }
             }
             None => g.outputs.push((n.clone(), e.clone())),
@@ -184,8 +237,17 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
                 any = true;
                 for (k, part) in held(&p, graph.held(&spec.name).output(INPUT_PORT)) {
                     let m = p.member(k);
-                    let fields = m.stored.map_or(&[][..], |s| s.fields);
-                    let fields = spec.fields.iter().filter(|(f, _)| fields.iter().any(|x| x.name == f)).cloned().collect();
+                    // A field `PART.FIELD` goes to the member `PART` as `FIELD`; a plain one to
+                    // each member with a field of its name (or members of its own).
+                    let own = m.stored.map_or(&[][..], |s| s.fields);
+                    let fields = spec
+                        .fields
+                        .iter()
+                        .filter_map(|(f, v)| match f.strip_prefix(part).and_then(|r| r.strip_prefix('.')) {
+                            Some(sub) => Some((sub.to_string(), *v)),
+                            None => (!f.contains('.') && (m.has_members() || own.iter().any(|x| x.name == f))).then(|| (f.clone(), *v)),
+                        })
+                        .collect();
                     g.inputs.push(InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields });
                 }
             }
@@ -195,6 +257,27 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
     any.then_some((g, of))
 }
 
+/// Each edge of `graph` from or to a value of a type of members whose other end is of another
+/// type, refused as any edge of mismatched types (split, it would name an end that is gone).
+fn mismatched(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
+    let port = |e: &End, out: bool| -> Option<Port> {
+        if out && e.port == INPUT_PORT && let Some(spec) = graph.inputs.iter().find(|i| i.name == e.node) {
+            return crate::input::stored_type(lib, &spec.ty).ok();
+        }
+        // As declared: holding parts, a port is of the variant of its type holding them.
+        let c = lib.component(&graph.nodes.iter().find(|n| n.id == e.node)?.component)?;
+        (if out { c.outputs } else { c.inputs }).into_iter().find(|p| p.name == e.port)
+    };
+    let wrong = |e: &&crate::graph::EdgeSpec| {
+        let (from, to) = (port(&e.from, true), port(&e.to, false));
+        from.zip(to).filter(|(f, t)| f.ty != t.ty && (f.has_members() || t.has_members()))
+            .map(|(f, t)| crate::Invalid::new(graph.edge_said(e), format!(
+                "mismatched types: {} carries {}, {} takes {}", graph.end_said(&e.from), f.category_name(), e.to, t.category_name()
+            )))
+    };
+    graph.edges.iter().filter_map(|e| wrong(&e)).collect()
+}
+
 /// `graph` with what each node's ports hold traced ([`crate::parts::apply`]) and each value of
 /// a type of members standing as its members held ([`split`]), in turns: the members are
 /// traced as values of their own, and a member that is a type of members is split in the
@@ -202,6 +285,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
 /// from.
 pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<crate::Invalid>> {
     let mut g = crate::parts::apply(graph, lib)?;
+    let wrong = mismatched(&g, lib);
+    if !wrong.is_empty() {
+        return Err(wrong);
+    }
     let mut of: Vec<usize> = (0..graph.edges.len()).collect();
     while let Some((split, by)) = split(&g, lib) {
         of = by.iter().map(|&k| of[k]).collect();
@@ -228,4 +315,9 @@ pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<c
         }
     }
     Ok((g, of))
+}
+
+/// The part of `port` (of a type of members) that its member `member` is.
+fn member_part<'a>(member: &'a Port, port: &Port) -> &'a str {
+    member.name.strip_prefix(port.name).and_then(|r| r.strip_prefix('.')).unwrap_or(member.name)
 }

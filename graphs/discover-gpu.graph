@@ -4,7 +4,7 @@ kernel g = gpu
 input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node store = dense_grid in g
 node walk = dda in g
 node seed = screen_tiles
@@ -18,10 +18,8 @@ edge walk.query -> disc.query
 edge seed.tiles -> disc.tiles
 edge disc.children -> disc.tiles iterated
 edge disc.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> seed.view
 edge view -> disc.view
 edge view -> shade.view

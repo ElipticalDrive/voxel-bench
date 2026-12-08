@@ -395,8 +395,10 @@ fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
     let cells = cost::cells(&c, open(&e).doc.graph());
     assert!(cells.iter().any(|r| matches!(r[0].item, Some(Item::Node(_)))), "a function's row names its node: {:?}", c.status.times);
     make(&mut e, &["show status"]);
-    until(&mut e, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
-    assert!(open(&e).session.cost().is_none());
+    // A frame measured that ran no function holds no times either: the measuring is off once
+    // the option is, and the cost goes with it.
+    let off = |e: &Editor| !open(e).around.options.time_functions && open(e).session.cost().is_none();
+    until(&mut e, "no longer measured", |e| off(e) && times(e).is_some_and(|t| t.is_empty()));
 }
 
 /// The Explain pane: nothing selected, the legend (every mark of the one table); a node

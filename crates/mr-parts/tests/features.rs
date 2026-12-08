@@ -115,9 +115,9 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert_ne!(lit, unlit, "lit and unlit give the same image");
     assert_eq!(rendered("spine.graph", Some(1.0)).unwrap().0, lit);
     // Unlit: nothing binds the lights, no built source holds the lit code.
-    assert!(lit_p.inputs().iter().any(|(n, _)| n == "lighting"));
+    assert!(lit_p.inputs().iter().any(|(n, _)| n == "world.lighting.sky"));
     assert!(lit_p.edges().iter().any(|e| e.edge.contains(".lights")));
-    assert!(unlit_p.inputs().iter().all(|(n, _)| n != "lighting"), "{:?}", unlit_p.inputs());
+    assert!(unlit_p.inputs().iter().all(|(n, _)| !n.starts_with("world.lighting")), "{:?}", unlit_p.inputs());
     assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
     assert_eq!((lit_p.features()[0].left_out.clone(), unlit_p.features()[0].left_out.clone()), (vec![], vec!["lighting"]));
     assert!(lit_src.iter().any(|s| s.contains("::lighting::on::")), "the lit code built: {lit_src:?}");
@@ -179,7 +179,7 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
         .collect();
     let reference = parse(&graph_text("reference.graph"));
     let given = |g: &Graph| {
-        let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
         let mut v = mr_parts::sized(g, SIZE).unwrap();
         v.extend(mr_testing::feeder(&inputs).values());
         v

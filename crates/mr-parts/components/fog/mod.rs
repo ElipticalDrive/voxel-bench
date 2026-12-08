@@ -1,6 +1,6 @@
 //! Shading by material and face direction, as face_shade, the colour of a hit then blended
 //! towards the lights' sky colour by its distance: the sky's share 1 - exp(-density * t)
-//! (`lights::medium` with one density in every channel). Lossy
+//! (`sky::medium` with one density in every channel). Lossy
 //! against the shading type's reference, which shows a hit's colour unblended: every lit hit at
 //! t > 0 differs (none with `density` 0). The sky on a miss. Without lighting there is no sky:
 //! the material's colour as it is, black on a miss (the lights neither bound nor read), as the
@@ -12,8 +12,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
@@ -27,8 +27,8 @@ fn shade<O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material],
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
     let surface = || pictures::surface(list, pics, h.material, at);
     let n = || h.part::<Orientation>();
-    let through = |c, l: &Lights| lights::medium::through([density; 3], h.t, c, l.sky);
-    Rgb(lights::lit::colour(h.material, f.get::<lights::Lit>(), |sky| sky, surface, n, through))
+    let through = |c, l: &Lights| sky::medium::through([density; 3], h.t, c, l.sky);
+    Rgb(sky::lit::colour(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through))
 }
 
 /// The same per pixel, in WGSL.
@@ -36,7 +36,7 @@ const WGSL: &str = concat!(
     "\n$with textures\n",
     pictures::texel_wgsl!(),
     "$end\n",
-    lights::lit::colour_wgsl!(
+    sky::lit::colour_wgsl!(
         "vec3<f32>(l.r, l.g, l.b)",
         "lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density)), h.t)"
     )
@@ -55,7 +55,7 @@ pub fn colour<O: Set, F: Set>(
     shade(node.1, h, list, &f, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: lights::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
+    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
 
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -68,7 +68,7 @@ impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
-        let f = F::NONE.with::<lights::Lit>(|| *io.input::<Lights>(3));
+        let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
         let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
         let density = self.1;
         let values = hits.rows(io.extent[0], io.rows).iter().map(|h| shade(density, h, list, &f, pics)).collect();
@@ -91,13 +91,13 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
-                .reads_with(ray_query::ORIENTATION, lights::LIGHTING)
+                .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
                 .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::medium::port("lights").only_with(lights::LIGHTING),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            sky::medium::port("lights").only_with(sky::LIGHTING),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn as_the_reference_blended_by_distance() {
         let lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
-        let f = <Has<lights::Lit, Nil> as Set>::NONE.with::<lights::Lit>(|| lights);
+        let f = <Has<sky::Lit, Nil> as Set>::NONE.with::<sky::Lit>(|| lights);
         let list: Vec<materials::Material> =
             [[0.5, 0.25, 1.0], [0.75, 0.5, 0.125], [0.3, 0.6, 0.9]].map(|colour| materials::Material { colour }).to_vec();
         let mut s = 12345u64;

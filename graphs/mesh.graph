@@ -11,10 +11,9 @@ edge mesh -> tris.triangles
 edge cam.camera -> prim.camera
 edge tris.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+input world : world
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> prim.view
 edge view -> shade.view
 output image = shade.colour

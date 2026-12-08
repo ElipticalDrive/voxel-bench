@@ -57,7 +57,7 @@ fn a_column_has_many_spans_the_ground_has_no_hole_and_the_air_is_long() {
 
 #[test]
 fn holes_follow_their_share_at_its_ends() {
-    let count = |holes: f64| cells(&world_changes::feed::<Shape>(&with("holes", holes))()).iter().filter(|c| c.material == 1).count();
+    let count = |holes: f64| cells(&geometry::feed::<Shape>(&with("holes", holes))()).iter().filter(|c| c.material == 1).count();
     assert!(count(0.0) > count(30.0) && count(30.0) > count(100.0));
     // At 100 only the ground (64 by 64) is left, less the pillars' 4 by 4 columns' cells.
     assert_eq!(count(100.0), 64 * 64 - 16 * 4);
@@ -70,17 +70,17 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let mut values = defaults();
     let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
     values[edits] = 4.0;
-    let mut a = world_changes::feed::<Shape>(&values);
+    let mut a = geometry::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
     let (lo, e) = Shape::of(&values).cube();
     assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4));
-    let mut b = world_changes::feed::<Shape>(&values);
+    let mut b = geometry::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = world_changes::feed::<Shape>(&with("seed", 1.0));
+    let mut other = geometry::feed::<Shape>(&with("seed", 1.0));
     assert_ne!(cells(&other()), first, "the holes are by the seed");
 }
 

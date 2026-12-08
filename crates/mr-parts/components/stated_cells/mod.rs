@@ -6,7 +6,7 @@
 //! cells is given as boxes because knobs are numbers.
 use std::sync::Arc;
 
-use crate::edges::world_changes::{self, Change};
+use crate::edges::the_world::geometry::{self, Change};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 /// A box: its lower corner, its upper corner (not included), its material.
@@ -36,7 +36,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes = if self.frame == 0 { cells(&self.boxes) } else { vec![] };
         self.frame += 1;
-        io.put::<world_changes::Value>(0, Arc::new(changes));
+        io.put::<geometry::Value>(0, Arc::new(changes));
     }
 }
 
@@ -51,7 +51,7 @@ pub fn component() -> Component {
     let docs = ["lower corner x", "lower corner y", "lower corner z", "upper corner x (not included)", "upper corner y (not included)", "upper corner z (not included)", "material (0: no box)"];
     let knobs = (0..2).flat_map(|b| (0..7).map(move |k| KnobDecl { name: NAMES[b][k], default: defaults[b][k], doc: docs[k], ..Default::default() })).collect();
     Component {
-        outputs: vec![world_changes::port("changes")],
+        outputs: vec![crate::edges::the_world::port("changes").gives("geometry")],
         knobs,
         functions: vec![FnDecl {
             reads: vec![Read::State],

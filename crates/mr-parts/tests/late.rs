@@ -1,7 +1,8 @@
 //! Edges from the previous frame (`late`). Any one edge of a graph, marked late, makes the graph
 //! show each frame what it showed the frame before where the edge's source depends on the world
 //! input (fed changed cells every frame, nothing else changing), and the same frame where it
-//! does not (an input node's edge, whose value is the same every frame): on the CPU, the GPU and
+//! does not or the parts it hands its reader do not change (an input node's edge, whose value
+//! is the same every frame; the world's materials): on the CPU, the GPU and
 //! across them, fused or not, CPU and GPU forms of a graph alike. An edge carrying open
 //! functions carries them over its node's state as the frame before ended (a volume, a walk:
 //! the world's edits seen a frame late). The first frame takes the empty value of the type (no
@@ -65,6 +66,30 @@ fn depends(g: &Graph, from: &str, to: &str) -> bool {
     seen.iter().any(|n| n == to)
 }
 
+/// Whether the value edge `k` of `g` hands its reader changes from frame to frame: the edge
+/// observed, the parts its reader's port reads (all where it names none; an edge of a type of
+/// members observed as each member, `seen.PART`). `None` where it is observed as no output (open
+/// functions, observed as a handle).
+fn changes(g: &Graph, k: usize) -> Option<bool> {
+    let mut seen = g.clone();
+    seen.edges[k].observe = Some("seen".into());
+    let mut p = compile(&seen, false)?.unwrap_or_else(|e| panic!("{e:?}"));
+    let spec = g.nodes.iter().find(|n| n.id == g.edges[k].to.node)?;
+    let port = mr_parts::library().component(&spec.component)?.inputs.into_iter().find(|i| i.name == g.edges[k].to.port)?;
+    let near = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}.")) || b.starts_with(&format!("{a}."));
+    let read = |name: &str| match name.strip_prefix("seen.") {
+        Some(part) => port.reads.is_empty() || port.reads.iter().any(|r| near(part, r.0)),
+        None => name == "seen",
+    };
+    let values: Vec<Vec<mr_core::compile::Output>> = (0..FRAMES)
+        .map(|_| {
+            mr_parts::set_size(&mut p, SCREEN).unwrap();
+            p.frame().unwrap_or_else(|f| panic!("{f}")).into_iter().filter(|o| read(&o.name)).collect()
+        })
+        .collect();
+    (!values[0].is_empty()).then(|| values.windows(2).any(|w| w[0] != w[1]))
+}
+
 #[test]
 fn a_late_edge_carries_the_previous_frame() {
     // Per (graph family, edge, fuse), the frames of its first graph: the others equal them.
@@ -79,11 +104,8 @@ fn a_late_edge_carries_the_previous_frame() {
             };
             let mut plain = plain.unwrap();
             // The edges carrying open functions: called or compiled into their callers.
-            let opens: Vec<String> = plain
-                .edges()
-                .iter()
-                .filter(|e| matches!(e.how, EdgeHow::Called | EdgeHow::CompiledIn))
-                .map(|e| e.edge.clone())
+            let opens: Vec<usize> = (0..g.edges.len())
+                .filter(|&k| plain.edge_shown(k).is_some_and(|e| matches!(e.how, EdgeHow::Called | EdgeHow::CompiledIn)))
                 .collect();
             let plain = frames(&mut plain, SCREEN, FRAMES);
             let (mut carried, mut opened) = (0, 0);
@@ -102,14 +124,16 @@ fn a_late_edge_carries_the_previous_frame() {
                         continue;
                     }
                 };
-                let shown = p.edges().iter().find(|e| e.edge == edge).unwrap();
+                let shown = p.edge_shown(k).unwrap();
                 assert_eq!(shown.how, EdgeHow::Late, "{name}, {edge}");
                 carried += 1;
                 let got = frames(&mut p, SCREEN, FRAMES);
-                // A value not depending on the world is the same every frame: carried a frame
-                // late it changes nothing after the first.
-                let same = !depends(&g, mr_testing::world(&g), &g.edges[k].from.node);
-                if opens.contains(&edge) {
+                // A value not depending on the world is the same every frame, as is one whose
+                // parts read do not change (the world's materials): carried a frame late it
+                // changes nothing after the first.
+                let depending = depends(&g, mr_testing::world(&g), &g.edges[k].from.node);
+                let same = !depending || changes(&g, k) == Some(false);
+                if opens.contains(&k) {
                     opened += 1;
                     let one = got[0].rgb.iter().all(|&c| c == got[0].rgb[0]);
                     assert!(one, "{name} (fuse {fuse}), {edge} late: the first frame is not one colour (the empty value)");
@@ -144,6 +168,7 @@ fn a_late_edge_carries_the_previous_frame() {
 
 #[test]
 fn late_edges_from_one_output_each_carry_its_value() {
+    let _keep = mr_core::Keep::new();
     for name in NAMES {
         let g = graph(name);
         let Some(plain) = compile(&g, true) else {

@@ -76,21 +76,21 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let mut values = defaults();
     let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
     values[edits] = 4.0;
-    let mut a = world_changes::feed::<Shape>(&values);
+    let mut a = geometry::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4));
     let (lo, e) = Shape::of(&values).cube();
     assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = world_changes::feed::<Shape>(&values);
+    let mut b = geometry::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
     let mut seeded = values.clone();
     seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
-    let mut other = world_changes::feed::<Shape>(&seeded);
+    let mut other = geometry::feed::<Shape>(&seeded);
     other();
-    let mut same = world_changes::feed::<Shape>(&values);
+    let mut same = geometry::feed::<Shape>(&values);
     same();
     assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
 }

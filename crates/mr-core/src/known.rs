@@ -76,14 +76,43 @@ fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
 
 /// `c` with every port holding every part its type gives on demand ([`crate::Parts`]), and its
 /// default knobs saying so: known answers state whole values, as a graph's output shows them.
+///
+/// A port of a type of members holds the members its node reads, each holding every part in
+/// turn, to any depth ([`crate::members`]); a value given for such a port holding one member is
+/// that member's ([`spread`]).
 fn whole_made(c: &Component) -> (Component, Knobs) {
-    let all = |ports: &[crate::Port]| -> Vec<(&'static str, u32)> {
-        ports.iter().filter_map(|p| p.parts.as_ref().map(|parts| (p.name, (1u32 << parts.parts.len()) - 1))).collect()
+    let all = |ports: &[crate::Port], list: &mut Vec<(&'static str, u32)>| {
+        let mut more = false;
+        for p in ports {
+            if let Some(parts) = &p.parts
+                && !list.iter().any(|(n, _)| *n == p.name)
+            {
+                list.push((p.name, (1u32 << parts.parts.len()) - 1));
+                more = true;
+            }
+        }
+        more
     };
-    let held = crate::parts::Held { inputs: all(&c.inputs), outputs: all(&c.outputs) };
+    let mut held = crate::parts::Held::default();
+    let mut decl = c.clone();
+    while all(&decl.inputs, &mut held.inputs) | all(&decl.outputs, &mut held.outputs) {
+        decl = crate::parts::declared(c.clone(), &held);
+    }
     let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
-    let knobs = crate::parts::knobs(knobs, c, &held);
-    (crate::parts::declared(c.clone(), &held), knobs)
+    let knobs = crate::parts::knobs(knobs, &decl, &held);
+    (decl, knobs)
+}
+
+/// The values `given` for the declared inputs of a component, as the inputs of `c` (made by
+/// [`whole_made`]) take them: a port of members standing as one member gives it its value.
+fn spread<'a>(c: &Component, knobs: &Knobs, given: &[Option<&'a Value>]) -> Vec<Option<&'a Value>> {
+    let mut inputs: Vec<Option<&Value>> = (0..c.inputs.len()).map(|i| given.get(i).copied().flatten()).collect();
+    for (i, m) in crate::members::standing(&knobs.members_in) {
+        if i < given.len() {
+            inputs[m] = inputs[i];
+        }
+    }
+    inputs
 }
 
 /// `c` with every port holding every part its type gives on demand: the component [`run`] and
@@ -95,16 +124,18 @@ pub fn whole(c: &Component) -> Component {
 /// Runs one case on a node of `c`: what differed from the expected outputs, or that the
 /// node failed, else nothing.
 pub fn run(c: &Component, known: &Known) -> Result<(), String> {
+    let declared = (c.inputs.len(), c.outputs.len());
     let (c, knobs) = &whole_made(c);
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
     for (k, frame) in known.frames.iter().enumerate() {
         let at = |what: String| format!("{}, frame {k}: {what}", known.name);
-        if frame.inputs.len() != c.inputs.len() || frame.expect.len() != c.outputs.len() {
-            return Err(at(format!("{} inputs and {} outputs given, the node has {} and {}", frame.inputs.len(), frame.expect.len(), c.inputs.len(), c.outputs.len())));
+        if (frame.inputs.len(), frame.expect.len()) != declared {
+            return Err(at(format!("{} inputs and {} outputs given, the node has {} and {}", frame.inputs.len(), frame.expect.len(), declared.0, declared.1)));
         }
-        let inputs: Vec<Option<&Value>> = frame.inputs.iter().map(Option::as_ref).collect();
+        let given: Vec<Option<&Value>> = frame.inputs.iter().map(Option::as_ref).collect();
+        let inputs = spread(c, knobs, &given);
         let outputs = call_all(c, &mut *node, &order, &inputs).map_err(at)?;
         for (p, expect) in frame.expect.iter().enumerate() {
             let Some(expect) = expect else { continue };
@@ -164,7 +195,7 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
-    call_all(c, &mut *node, &order, inputs)
+    call_all(c, &mut *node, &order, &spread(c, knobs, inputs))
 }
 
 /// What the check of undeclared state reads ([`undeclared_state_reads`]) made of a component
@@ -227,7 +258,8 @@ pub fn undeclared_state_reads(c: &Component, reads: &[Vec<Option<Value>>]) -> Re
     for &f in &silent {
         let unsaid = |what: String| format!("`{}` writes its state and reads it without declaring Read::State: run again on the same reads from another state, {what}", c.functions[f].name);
         for inputs in reads {
-            let inputs: Vec<Option<&Value>> = inputs.iter().map(Option::as_ref).collect();
+            let given: Vec<Option<&Value>> = inputs.iter().map(Option::as_ref).collect();
+            let inputs = spread(c, knobs, &given);
             let ran = (|| -> Result<_, String> {
                 let (mut fresh, mut used) = (node()?, node()?);
                 let order = [f];

@@ -9,7 +9,7 @@ kernel g = gpu
 input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node store = dense_grid in g
 node kept_store = dense_grid
 node walk = dda in g
@@ -36,10 +36,8 @@ edge kept.faces -> kept.last late
 edge raster.hits -> kept.drawn late
 edge kept.faces -> raster.faces
 edge raster.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> holes.view
 edge view -> disc.view
 edge view -> raster.view

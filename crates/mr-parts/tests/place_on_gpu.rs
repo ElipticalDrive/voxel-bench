@@ -28,7 +28,8 @@ const DEPTH: usize = 3;
 /// node's input of hits (node, port).
 fn base(lib: &Library) -> (String, String, Graph, (String, String)) {
     let shipped = shipped();
-    let found = shipped.iter().filter(|(_, g)| g.inputs.iter().any(|i| i.ty == PICTURES)).find_map(|(name, g)| {
+    let reads = |g: &Graph| mr_testing::reads_part(lib, g, PICTURES);
+    let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(name, g)| {
         let reader = g.nodes.iter().filter(|n| n.kernel.is_some()).find_map(|n| {
             let c = mr_core::parts::component(lib, g, n)?;
             let port = c.inputs.iter().find(|p| p.reads.iter().any(|r| r.0 == "place"))?;

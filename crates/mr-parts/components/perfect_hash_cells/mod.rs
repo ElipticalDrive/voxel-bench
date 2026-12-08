@@ -12,7 +12,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -247,9 +247,9 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ";
 
 impl Layout for Cells {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
     }
     /// Each change kept in H where H has room for the cells and every one is kept; else all
     /// made afresh, H with room for half as many cells again. The bounds follow the cells'
@@ -293,7 +293,7 @@ pub fn volume(node: &Node) -> Arc<Cells> {
 pub fn component() -> Component {
     kept::component::<Cells>(
         "The non-empty cells in a perfect spatial hash: a lookup reads one offset and one slot.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -304,7 +304,7 @@ pub fn component() -> Component {
 mod tests {
     use super::*;
     use crate::same_bits::Made;
-    use world_changes::Change;
+    use geometry::Change;
 
     fn made(cells: &[([i32; 3], u16)]) -> Cells {
         let mut t = Cells::default();

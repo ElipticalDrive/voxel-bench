@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     blocks::{self, Block},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -16,8 +16,8 @@ struct Node(BTreeMap<[i32; 3], u16>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let changes: &world_changes::Value = io.input(0);
-        world_changes::keep(&mut self.0, changes);
+        let changes: &geometry::Value = io.input(0);
+        geometry::keep(&mut self.0, changes);
         let out = self.0.iter().map(|(&cell, &material)| Block { cell, extent: [1, 1, 1], material }).collect();
         io.put::<blocks::Value>(0, Arc::new(out));
     }
@@ -25,7 +25,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![blocks::port("blocks")],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],

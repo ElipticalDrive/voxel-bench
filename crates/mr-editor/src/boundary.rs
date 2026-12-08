@@ -710,7 +710,7 @@ pub fn everywhere(graph: &Graph, library: &Described, world: &str) -> Result<Vec
 
 /// The feeder of the worlds `around` says for the inputs `graph` reads.
 fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
-    let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| is_read(graph, &i.0)).collect();
+    let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| graph.inputs.iter().any(|g| mr_parts::feed::is(&i.0, &g.name) && is_read(graph, &g.name))).collect();
     let mut feeder = Feeder::choosing(&inputs, &around.worlds)?;
     for (world, setting, value) in &around.settings {
         let Some((input, _)) = inputs.iter().find(|i| feeder.world(&i.0) == Some(world)) else { continue };

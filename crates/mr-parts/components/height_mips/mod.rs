@@ -20,7 +20,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, Io};
 
@@ -150,7 +150,7 @@ impl Mips {
 }
 
 impl Layout for Mips {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let key = [cell[0], cell[2]];
         let had = self.cells.contains_key(&key);
@@ -329,7 +329,7 @@ pub fn filled(node: &Node) -> Arc<Mips> {
 pub fn component() -> Component {
     kept::component_of::<Mips>(
         "The world's top surface with max-height mipmaps: one solid column per (x, z), and per square of 2^l columns their lowest bottom and highest top, answering whether a box is empty.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         vec![heightfield::port("heightfield"), voxel_volume::port("filled").offers("empty")],
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
@@ -392,7 +392,7 @@ mod tests {
             let mut moved = 0;
             let corners = [[0, 0], [side, 0], [0, side], [side, side]];
             let frame: Vec<_> =
-                corners.iter().map(|c| world_changes::Change { cell: [c[0], 0, c[1]], material: 1 }).collect();
+                corners.iter().map(|c| geometry::Change { cell: [c[0], 0, c[1]], material: 1 }).collect();
             kept::updated(&mut mips, &Arc::new(frame));
             for batch in 0..40 {
                 let mut r = |n: i32| mr_seeded::below(&mut s, n as u32) as i32;
@@ -406,7 +406,7 @@ mod tests {
                 let (box_before, made_before, remade_before) = (Heightfield::bounds(&mips), mips.made, mips.remade);
                 let levels = mips.levels.len() as u64;
                 let changes: Vec<_> =
-                    changes.into_iter().map(|(cell, material)| world_changes::Change { cell, material }).collect();
+                    changes.into_iter().map(|(cell, material)| geometry::Change { cell, material }).collect();
                 let n = changes.len() as u64;
                 kept::updated(&mut mips, &Arc::new(changes));
                 let fresh = Mips::from_cells(mips.cells.clone());

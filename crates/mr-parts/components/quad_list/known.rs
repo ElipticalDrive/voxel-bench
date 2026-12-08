@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::edges::{
     faces::Face,
     quads,
-    world_changes::{self, Change},
+    the_world::geometry::{self, Change},
 };
 use mr_core::known::{Frame, Known, given};
 
@@ -17,7 +17,7 @@ fn sides(cell: [i32; 3], material: u16, sides: &[[i8; 3]]) -> Vec<Face> {
 }
 
 fn frame(changes: Vec<([i32; 3], u16)>, faces: Vec<Face>) -> Frame {
-    let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
+    let changes: geometry::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(quads::answers(faces.into_iter().map(|f| (f.cell, f.normal, f.material)).collect()))] }
 }
 

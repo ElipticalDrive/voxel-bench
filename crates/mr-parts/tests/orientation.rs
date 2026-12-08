@@ -35,8 +35,7 @@ const SCENE: &str = "input view : camera data w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 
 input mesh : triangles ax=-8 ay=-8 az=-2 bx=8 by=-8 bz=2 cx=0 cy=8 cz=3 material=6
 node cam = pinhole_camera
 edge view -> cam.view
-input colours : materials
-input lighting : lights
+input world : world
 ";
 
 /// The orientation the scene's hits give, each component rounded once to f32.
@@ -72,7 +71,7 @@ fn chain(lit: bool) -> String {
     format!(
         "{lighting}node tris = triangle_query\nnode prim = primary\nnode shade = face_shade\n\
          edge mesh -> tris.triangles\nedge cam.camera -> prim.camera\nedge tris.query -> prim.query\n\
-         edge prim.hits -> shade.hits MARK\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
+         edge prim.hits -> shade.hits MARK\nedge world -> shade.materials\nedge world -> shade.lights\n\
          edge view -> prim.view\nedge view -> shade.view\noutput image = shade.colour\n"
     )
 }
@@ -174,8 +173,8 @@ edge mesh -> tris.triangles\nedge mesh -> lens.triangles
 edge cam.camera -> prim.camera\nedge cam.camera -> rays.camera
 edge tris.query -> prim.query\nedge lens.query -> rays.query
 edge prim.hits -> shade.hits MARK\nedge rays.hits -> flat.hits MARK
-edge colours -> shade.materials\nedge colours -> flat.materials
-edge lighting -> shade.lights\nedge lighting -> flat.lights
+edge world -> shade.materials\nedge world -> flat.materials
+edge world -> shade.lights\nedge world -> flat.lights
 edge view -> prim.view\nedge plain -> rays.view\nedge view -> shade.view\nedge plain -> flat.view
 output image = shade.colour\noutput flat = flat.colour
 ";

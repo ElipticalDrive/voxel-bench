@@ -4,7 +4,7 @@
 input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_reference
 edge view -> cam.view
-input world : world changes
+input world : world
 node cells = cell_walk
 node rays = pixel_rays
 node shade = material_shade
@@ -13,10 +13,8 @@ edge cam.camera -> rays.camera
 edge cells.query -> rays.query
 edge view -> rays.view
 edge rays.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> shade.view
 node post = colour_matrix_reference
 edge shade.colour -> post.colour

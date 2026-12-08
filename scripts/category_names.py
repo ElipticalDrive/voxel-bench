@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Rewrites graph text from the old spelling of input types (Rust type names, `input world :
-Arc<Vec<Change>>`) to their category names (`input world : world changes`), in place.
+Arc<Vec<Change>>`) to their category names (`input world : world`), in place. An input of
+what is now a part of the world (its changes, materials, pictures, lights, sunlight) becomes an
+input of the world.
 
     scripts/category_names.py FILE...     (graph files, or any file holding graph text)
 
@@ -30,11 +32,11 @@ OLD = {
     'Arc<Field<Hit<Not<Orientation,Has<Mark,Has<Direction,Has<Place,Nil>>>>>>>': 'field of hits',
     'Arc<Field<Hit<Has<Orientation,Has<Mark,Has<Direction,Has<Place,Nil>>>>>>>': 'field of hits',
     'View': 'camera data',
-    'Arc<Vec<Material>>': 'materials',
-    'Lights': 'lights',
-    'Arc<Pictures>': 'pictures',
+    'Arc<Vec<Material>>': 'world',
+    'Lights': 'world',
+    'Arc<Pictures>': 'world',
     'Arc<Field<[f32;3]>>': 'field of vectors',
-    'Sunlight': 'sunlight',
+    'Sunlight': 'world',
     'Arc<dyn Camera>': 'cameras',
     'Arc<dyn RayQuery>': 'ray queries',
     'Arc<dyn RayQuery<Has<Orientation,Not<Mark,Not<Direction,Not<Place,Nil>>>>>>': 'ray queries',
@@ -52,7 +54,7 @@ OLD = {
     'Arc<dyn RayQuery<Has<Orientation,Not<Mark,Has<Direction,Has<Place,Nil>>>>>>': 'ray queries',
     'Arc<dyn RayQuery<Not<Orientation,Has<Mark,Has<Direction,Has<Place,Nil>>>>>>': 'ray queries',
     'Arc<dyn RayQuery<Has<Orientation,Has<Mark,Has<Direction,Has<Place,Nil>>>>>>': 'ray queries',
-    'Arc<Vec<Change>>': 'world changes',
+    'Arc<Vec<Change>>': 'world',
     'Arc<Vec<Quad>>': 'quads',
     'Arc<dyn VoxelVolume>': 'voxel volumes',
     'Arc<Vec<Face>>': 'faces',

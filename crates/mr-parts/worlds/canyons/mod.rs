@@ -13,9 +13,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Built, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
 
@@ -127,14 +127,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The canyons as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Canyons: a height field, a plateau of `size` by `size` columns `height` high cut by slots `width` wide and `depth` deep every `pitch` cells along x (and every `cross` along z, 0 = off), their places jittered by up to `jitter` cells per slot under `seed` (0 = regular); integer arithmetic alone. One surface a column, yet maximum-height mips learn nothing (every coarse cell holds plateau) so a grazing height march takes every slot as a possible hit; inside a slot two tall walls stand one width apart: long empty runs along it, none across; greedy faces are few, very large quads. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

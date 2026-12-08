@@ -458,7 +458,11 @@ fn a_worker_reports_what_a_thread_reports() {
         assert_eq!(thread, worker, "{name}: the status of a worker is that of a thread");
         let g = graph(name);
         assert!(thread.made && thread.failure.is_none(), "{name}: {:?}", thread.failure);
-        assert_eq!(thread.edges.len(), g.edges.len(), "{name}: every edge of the graph, named and shown");
+        // An edge of a type of members is shown once per member held, named for it.
+        let shown = |e: &mr_core::graph::EdgeSpec| {
+            thread.edges.iter().any(|s| s.edge.starts_with(&e.from.node) && s.edge.contains(&format!("-> {}", e.to)))
+        };
+        assert!(g.edges.iter().all(shown), "{name}: every edge of the graph, named and shown: {:?}", thread.edges);
         assert!(thread.edges.iter().all(|e| e.edge.contains("->")), "{name}: {:?}", thread.edges);
         assert!(!thread.ran.is_empty() && !thread.outputs.is_empty(), "{name}");
         listed_builds |= !thread.builds.is_empty();

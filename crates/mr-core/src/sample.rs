@@ -136,6 +136,12 @@ fn from_input(rng: &mut Rng, input: &str, node: &str, port: &str, takes_async: b
     e
 }
 
+/// Whether a value of `port`'s type is carried into a program by an input node: one of a stored
+/// type, or of a type of members (each member held fed as an input of its own).
+fn carried(port: &crate::Port) -> bool {
+    port.stored.is_some() || port.has_members()
+}
+
 /// The graph of `seed` over the components of `lib`, of at most [`NODES`] nodes.
 pub fn sample(lib: &Library, seed: u64) -> Graph {
     sample_of(lib, seed, NODES)
@@ -150,7 +156,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     // A generator an input node of type `ty` stands for (module doc).
     let feeds = |p: usize, ty: TypeId| {
         let c = &parts[p].1;
-        generator(p) && c.inputs.is_empty() && c.outputs.iter().any(|o| o.ty == ty && o.stored.is_some())
+        generator(p) && c.inputs.is_empty() && c.outputs.iter().any(|o| o.ty == ty && carried(o))
     };
     let mut rng = Rng(seed);
     // Module doc.
@@ -264,7 +270,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
                 // A generator: an input node instead, which the caller feeds such values
                 // ([`Feeds`]).
-                if let Some(out) = c.outputs.iter().find(|o| o.ty == ty && o.stored.is_some()).filter(|_| generator(part)) {
+                if let Some(out) = c.outputs.iter().find(|o| o.ty == ty && carried(o)).filter(|_| generator(part)) {
                     let name = format!("i{}", g.inputs.len());
                     g.inputs.push(InputSpec { name: name.clone(), ty: out.category_name(), fields: vec![] });
                     input_types.push(ty);
@@ -406,15 +412,21 @@ impl Feeds {
         for (input, ty) in program.inputs() {
             let element = program.input_element(&input)?.clone();
             let port = crate::input::stored_type(lib, &ty)?;
-            let gives = |c: &Component| c.outputs.iter().find(|o| o.ty == port.ty).map(|o| o.name);
+            // A generator giving one member of a type of members gives that member's type.
+            let gives = |c: &Component| c.outputs.iter().find(|o| o.typed() == port.ty).cloned();
             let (name, c, out) = parts
                 .iter()
                 .find_map(|(n, c, m)| (*m == Some(Meaning::Generator) && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
                 .ok_or(format!("no generator gives `{ty}`"))?;
             let mut made = Graph::default();
             made.nodes.push(node("g", name, c, None, None, seed as u32));
-            made.outputs.push(("value".into(), End { node: "g".into(), port: out.into() }));
-            made.asked.push(("value".into(), element.parts.clone()));
+            made.outputs.push(("value".into(), End { node: "g".into(), port: out.name.into() }));
+            // Of a member it gives, that member is asked holding the input's parts.
+            let asked = match out.standing().and(out.gives.first()) {
+                Some(path) => std::iter::once(path.to_string()).chain(element.parts.iter().map(|p| format!("{path}.{p}"))).collect(),
+                None => element.parts.clone(),
+            };
+            made.asked.push(("value".into(), asked));
             let run = Program::compile(&made, lib).map_err(|e| format!("{input}: {e:?}"))?;
             runs.push((input, element, run));
         }

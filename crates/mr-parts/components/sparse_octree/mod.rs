@@ -5,7 +5,7 @@
 //! A lookup descends from the root; with its type's cursor it remembers the last node of level
 //! 1 and of level 3 it went through, and resumes from the lowest of them holding the next cell.
 //! It offers `empty` (descending only where the box meets non-empty octants) and the cursor.
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30.
 //!
 //! It is kept by the changes alone ([`PointerTree`]).
@@ -17,7 +17,7 @@ use crate::edges::{
         kept::{self, Kept, Layout, Update},
         pointer_tree::{PointerTree, octant, within},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, Cursor, CursorValue};
 
@@ -213,7 +213,7 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ";
 
 impl Layout for Octree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         self.change(cell, material);
     }
@@ -238,7 +238,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Octree>(
         "A pointer octree of the non-empty cells; lookups resume from a cursor.",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -260,7 +260,7 @@ mod tests {
             t
         };
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
-        ends(&component(), world_changes::of_cells, made);
+        ends(&component(), geometry::of_cells, made);
     }
 
     /// The nodes kept by the changes answer as made afresh ([`PointerTree`]'s

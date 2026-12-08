@@ -8,6 +8,13 @@ use mr_core::{Failure, InputElement, InputValue, Program, compile::{Output, Stor
 
 use crate::World;
 
+/// Whether the input `fed` is `input` or a member of it (`INPUT.PART`, to any depth): an input
+/// of a type of members stands as its members held ([`mr_core::members`]), each fed by the
+/// world chosen for the input.
+pub fn is(fed: &str, input: &str) -> bool {
+    fed.strip_prefix(input).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
 /// One input node fed by a world.
 struct Fed1 {
     input: String,
@@ -53,28 +60,43 @@ impl Feeder {
         let lib = crate::library();
         // The worlds used, by their place in `all`.
         let (mut used, mut worlds, mut fed) = (vec![], vec![], vec![]);
-        for (name, ty) in inputs {
-            let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
-            let feeding: Vec<(usize, crate::NewFeed)> = all
-                .iter()
-                .enumerate()
-                .filter_map(|(w, (_, world))| world.feeds.iter().find(|f| f.0 == port.ty).map(|f| (w, f.1)))
-                .collect();
-            let named = chosen.iter().find(|c| c.0 == *name).map(|c| c.1.as_str());
-            let (w, new) = match feeding.iter().find(|f| Some(all[f.0].0) == named) {
-                Some(&f) => f,
-                None => match feeding[..] {
-                    [] => continue,
-                    [f] => f,
-                    _ => {
-                        let names: Vec<&str> = feeding.iter().map(|f| all[f.0].0).collect();
-                        return Err(format!(
-                            "input node `{name}` of type {ty} may be fed by several worlds ({}) and none is chosen",
-                            names.join(", ")
-                        ));
-                    }
-                },
+        // Each input's member types (an input of a type of members stands as its members):
+        // the world is chosen once per input, among the worlds feeding any of its members.
+        let ports: Vec<Option<std::any::TypeId>> =
+            inputs.iter().map(|(_, ty)| mr_core::input::stored_type(&lib, ty).ok().map(|p| p.ty)).collect();
+        let feeds = |w: usize, ty: std::any::TypeId| all[w].1.feeds.iter().find(|f| f.0 == ty).map(|f| f.1);
+        let mut choice: Vec<(&str, usize)> = vec![];
+        for (k, (name, ty)) in inputs.iter().enumerate() {
+            let Some(port) = ports[k] else { continue };
+            let input = name.split('.').next().unwrap_or(name);
+            let w = match choice.iter().find(|c| c.0 == input) {
+                Some(c) => c.1,
+                None => {
+                    let of_input = |j: usize| is(&inputs[j].0, input) && ports[j].is_some();
+                    let feeding: Vec<usize> = (0..all.len())
+                        .filter(|&w| (0..inputs.len()).any(|j| of_input(j) && feeds(w, ports[j].unwrap()).is_some()))
+                        .collect();
+                    let named = chosen.iter().find(|c| c.0 == input || is(name, &c.0)).map(|c| c.1.as_str());
+                    let w = match feeding.iter().find(|&&w| Some(all[w].0) == named) {
+                        Some(&w) => w,
+                        None => match feeding[..] {
+                            [] => continue,
+                            [w] => w,
+                            _ => {
+                                let names: Vec<&str> = feeding.iter().map(|&w| all[w].0).collect();
+                                let ty = if input == name { format!(" of type {ty}") } else { String::new() };
+                                return Err(format!(
+                                    "input node `{input}`{ty} may be fed by several worlds ({}) and none is chosen",
+                                    names.join(", ")
+                                ));
+                            }
+                        },
+                    };
+                    choice.push((input, w));
+                    w
+                }
             };
+            let Some(new) = feeds(w, port) else { continue };
             let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
                 used.push(w);
                 let (name, world) = &all[w];
@@ -88,24 +110,24 @@ impl Feeder {
 
     /// Whether input `input` is fed by a world.
     pub fn feeds(&self, input: &str) -> bool {
-        self.fed.iter().any(|f| f.input == input)
+        self.fed.iter().any(|f| is(&f.input, input))
     }
 
     /// The world feeding input `input`.
     pub fn world(&self, input: &str) -> Option<&'static str> {
-        self.fed.iter().find(|f| f.input == input).map(|f| self.worlds[f.world].0)
+        self.fed.iter().find(|f| is(&f.input, input)).map(|f| self.worlds[f.world].0)
     }
 
     /// The settings of the world feeding input `input`: name, default, what it is.
     pub fn settings(&self, input: &str) -> &'static [(&'static str, f64, &'static str)] {
-        self.fed.iter().find(|f| f.input == input).map_or(&[], |f| self.worlds[f.world].1.settings)
+        self.fed.iter().find(|f| is(&f.input, input)).map_or(&[], |f| self.worlds[f.world].1.settings)
     }
 
     /// Sets `setting` of the world feeding input `input` to `value`; every input it feeds starts
     /// anew (the next value of its changes is the whole world). Refused, saying why, for an
     /// input fed by none or a setting it has not.
     pub fn set(&mut self, input: &str, setting: &str, value: f64) -> Result<(), String> {
-        let w = self.fed.iter().find(|f| f.input == input).ok_or(format!("no input node `{input}` fed by a world"))?.world;
+        let w = self.fed.iter().find(|f| is(&f.input, input)).ok_or(format!("no input node `{input}` fed by a world"))?.world;
         let (_, world, values) = &mut self.worlds[w];
         let Some(i) = world.settings.iter().position(|s| s.0 == setting) else {
             let names: Vec<&str> = world.settings.iter().map(|s| s.0).collect();
@@ -134,6 +156,29 @@ impl Feeder {
         self.values_where(|input| inputs.iter().any(|i| i == input))
     }
 
+    /// The fed inputs as the program holds them now (`inputs`: name, type): where observing
+    /// changed the members an input of a type of members stands as, a member gone is fed no
+    /// more, and one come is fed by the world chosen for its input (from its first value: the
+    /// whole world); the others go on.
+    fn follow(&mut self, inputs: &[(String, String)]) {
+        let now = |f: &Fed1| inputs.iter().any(|(n, _)| *n == f.input);
+        if self.fed.iter().all(now) && inputs.iter().all(|(n, _)| self.fed.iter().any(|f| f.input == *n)) {
+            return;
+        }
+        self.fed.retain(now);
+        let lib = crate::library();
+        for (name, ty) in inputs {
+            if self.fed.iter().any(|f| f.input == *name) {
+                continue;
+            }
+            let input = name.split('.').next().unwrap_or(name);
+            let Some(world) = self.fed.iter().find(|f| is(&f.input, input)).map(|f| f.world) else { continue };
+            let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
+            let Some(new) = self.worlds[world].1.feeds.iter().find(|f| f.0 == port.ty).map(|f| f.1) else { continue };
+            self.fed.push(Fed1 { input: name.clone(), element: InputElement::of(ty, &[]), world, new, feed: None });
+        }
+    }
+
     /// The next value of each fed input `of` takes.
     fn values_where(&mut self, of: impl Fn(&str) -> bool) -> Vec<InputValue> {
         let worlds = &self.worlds;
@@ -150,6 +195,7 @@ impl Feeder {
     /// Sets each fed input of `program` to its next value (from the next frame), those whose
     /// readers' state started over ([`Program::restarted`]) started anew first.
     pub fn feed(&mut self, program: &mut Program) -> Result<(), String> {
+        self.follow(&program.inputs());
         self.restart_inputs(&program.restarted());
         for (name, element, words) in self.values() {
             program.set_input(&name, &element, words)?;

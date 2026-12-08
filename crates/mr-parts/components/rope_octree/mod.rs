@@ -10,7 +10,7 @@
 //! leaf reads it, a lookup in the cube beside it across a face follows that rope, any other
 //! descends from the root. It offers `empty` (descending only where the box meets non-empty
 //! octants) and the cursor.
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30.
 //!
 //! It is kept by the changes alone: the nodes as [`PointerTree`] keeps them, the ropes
@@ -24,7 +24,7 @@ use crate::edges::{
         kept::{self, Kept, Layout, Update},
         pointer_tree::{PointerTree, octant, within},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, Cursor, CursorValue};
 
@@ -313,7 +313,7 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ";
 
 impl Layout for Octree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         self.change(cell, material);
     }
@@ -343,7 +343,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Octree>(
         "A pointer octree with ropes (neighbour links of its leaves); lookups resume from the last leaf.",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn it_holds_the_ends_of_its_region() {
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
-        ends(&component(), world_changes::of_cells, octree_of);
+        ends(&component(), geometry::of_cells, octree_of);
     }
 
     /// The nodes and ropes kept by the changes answer as made afresh ([`PointerTree`]'s

@@ -1553,24 +1553,51 @@ impl Split {
     /// values waiting that are made of something else than the edges now carry are dropped.
     /// The producers wait until what is returned is dropped. Each is compiled anew and made ready
     /// first: nothing changed where one of them cannot be, or failed until then; then all take
-    /// over, the queues not there yet made.
-    pub(crate) fn remake(&mut self, producers: &mut [Producer], gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Paused, Vec<Invalid>> {
+    /// over, the queues not there yet made. Where observing changes how the graph falls into
+    /// parts (an observed edge of a type of members holds every member, each its own edge
+    /// joining its source to the reader), a part no producer ran is started, and a producer
+    /// whose part is gone stops.
+    pub(crate) fn remake(
+        &mut self,
+        producers: &mut Vec<Producer>,
+        lib: &Library,
+        options: Options,
+        gates: &[Gate],
+        inputs: &[crate::input::Input],
+    ) -> Result<Paused, Vec<Invalid>> {
         let paused = Paused::new(producers);
         let other = |(shared, key, queue): &&(Arc<Shared>, (String, Reader), Queue)| shared.lock().queues.get(key).is_some_and(|q| q.carries != queue.carries);
         let changed: Vec<_> = self.queues.iter().filter(other).cloned().collect();
         let mut anew = vec![];
         let mut refused = None;
+        let mut gone = vec![];
         for (k, p) in producers.iter().enumerate() {
             let own = |part: &Part| -> HashSet<String> {
                 part.graph.nodes.iter().map(|n| n.id.clone()).filter(|id| !part.arrivals.iter().any(|a| a.node == *id)).collect()
             };
-            let Some(at) = self.parts.iter().position(|part| own(part) == p.nodes) else { continue };
+            let Some(at) = self.parts.iter().position(|part| own(part) == p.nodes) else {
+                gone.push(k);
+                continue;
+            };
             let sources = changed.iter().filter(|(s, ..)| Arc::ptr_eq(s, &p.shared)).map(|(_, (node, _), _)| node.clone()).collect();
             match p.remake(self.parts.swap_remove(at), gates, inputs, sources) {
                 Ok(made) => anew.extend(made.map(|made| (k, made))),
                 Err(e) => {
                     refused = Some(e);
                     break;
+                }
+            }
+        }
+        // The parts no producer ran, started (they wait for the frame to start them).
+        let mut started = vec![];
+        if refused.is_none() {
+            for part in std::mem::take(&mut self.parts) {
+                match start(part, lib.clone(), options, gates.to_vec(), inputs.to_vec()) {
+                    Ok(p) => started.push(p),
+                    Err(e) => {
+                        refused = Some(e);
+                        break;
+                    }
                 }
             }
         }
@@ -1586,6 +1613,10 @@ impl Split {
         for (k, made) in anew {
             producers[k].take_over(made);
         }
+        for k in gone.into_iter().rev() {
+            producers.remove(k);
+        }
+        producers.extend(started);
         for (shared, key, queue) in changed {
             let mut line = shared.lock();
             let now = line.queues.get_mut(&key).expect("there");

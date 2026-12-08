@@ -15,10 +15,10 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, sun, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    sunlight::{self, Sunlight},
+    the_world::lighting::sunlight::Sunlight,
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
@@ -64,8 +64,8 @@ const WGSL: &str = concat!(
     "\n$with textures\n",
     pictures::texel_wgsl!(),
     "$end\n",
-    lights::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
-    lights::sun::shadow_wgsl!("query"),
+    sky::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    sky::sun::shadow_wgsl!("query"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 {
     if (all(n == vec3<f32>(0.0))) { return 1.0; }
@@ -156,15 +156,15 @@ pub fn component() -> Component {
                 .reads(ray_query::ORIENTATION)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::lit::port("lights"),
-            sunlight::port("sun"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            sky::lit::port("lights"),
+            crate::edges::the_world::port("sun").reads("lighting.sun"),
             camera::port("camera"),
             ray_query::port("query"),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::lights::knobs::OCCLUSION_RAYS.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::OCCLUSION_RAYS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

@@ -148,7 +148,8 @@ impl Placing<'_> {
             for w in &decl.writes {
                 if let Write::Output { port, .. } = *w {
                     let p = &node.decl.outputs[port];
-                    if p.stored.and_then(|s| s.element(api)).is_none() {
+                    // A port of members is given no value (its members are).
+                    if !p.has_members() && p.stored.and_then(|s| s.element(api)).is_none() {
                         self.errors.push(Invalid::unfit(
                             plan.name(n, f),
                             format!("its output {} has no stored form in `{api}`", p.category_name()),

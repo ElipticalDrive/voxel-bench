@@ -138,13 +138,18 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
 /// the pole), `knobs` set.
 fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
     let text = mr_testing::graph_text(name)
-        .replace("input world : world changes", "node world = stated_cells")
-        .replace("edge world -> ", "edge world.changes -> ");
+        .replace("input world : world\n", "input world : world\nnode cells = stated_cells\n")
+        .lines()
+        .map(|l| match l.strip_prefix("edge world -> ") {
+            Some(to) if to.contains(".changes") => format!("edge cells.changes -> {to}\n"),
+            _ => format!("{l}\n"),
+        })
+        .collect::<String>();
     let mut g = Graph::parse(&text).unwrap();
     let pole = [("a_x0", 0.0), ("a_y0", 0.0), ("a_z0", 0.0), ("a_x1", 1.0), ("a_y1", 12.0), ("a_z1", 1.0), ("a_material", 3.0)];
     let strip = [("b_x0", -40.0), ("b_y0", -20.0), ("b_z0", 0.0), ("b_x1", 41.0), ("b_y1", -19.0), ("b_z1", 1.0), ("b_material", 5.0)];
     let view = [("x", 2.0), ("y", 5.0), ("z", -60.0), ("tx", 2.0), ("ty", 5.0), ("tz", 0.0)];
-    let mut all: Vec<(&str, &str, f64)> = pole.iter().chain(&strip).map(|&(k, v)| ("world", k, v)).collect();
+    let mut all: Vec<(&str, &str, f64)> = pole.iter().chain(&strip).map(|&(k, v)| ("cells", k, v)).collect();
     all.extend(view.iter().map(|&(k, v)| ("view", k, v)));
     all.extend_from_slice(knobs);
     g = set(&g, &all);

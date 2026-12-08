@@ -10,7 +10,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -82,15 +82,15 @@ fn extent(len: u32) -> usize {
 }
 
 impl Layout for Bricks {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     /// The cell kept among the cells; the rest waits for the batch.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
     }
     /// The changes applied where every non-empty one is inside the bounds (else, or where the
     /// unused words grew to half of all, all made afresh): each brick they touch encoded again
     /// alone, written in place if it fits, else at the end.
-    fn settle(&mut self, changes: &world_changes::Value) {
+    fn settle(&mut self, changes: &geometry::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
             return self.rebuild();
@@ -232,7 +232,7 @@ pub fn volume(node: &Node) -> Arc<Bricks> {
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "Bricks of 4x4x4 cells, each a palette of its distinct values and per-cell indices of the fewest bits.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -242,7 +242,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world_changes::Change;
+    use geometry::Change;
 
 
 

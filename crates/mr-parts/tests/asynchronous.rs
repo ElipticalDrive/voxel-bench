@@ -35,10 +35,11 @@
 //! empty value in its first, each value once, oldest first; with no frame taking, the
 //! producer the frame reads finishes as many as may wait and stops, and so does the other.
 //! An input node read by a producer: the value the caller sets reaches every later run. The
-//! world input of spine-async.graph streams to the storage. Elsewhere the graphs' world input is
-//! made a planted node `world` (the nodes this test builds itself keep the names it gave them:
-//! world, relay, q, k, b; the nodes of a loaded graph are found by the graph's shape) standing
-//! in for a loader of the test world (24 edits a value).
+//! world input of spine-async.graph streams to the storage. Elsewhere each reader of the graphs'
+//! world input that takes an asynchronous edge reads a planted node `world` in its place (the
+//! nodes this test builds itself keep the names it gave them: world, relay, q, k, b; the nodes
+//! of a loaded graph are found by the graph's shape) standing in for a loader of the test world
+//! (24 edits a value); its other readers read the input.
 //! A slow producer reading the frame's value never holds the frame: with one value let wait it
 //! sees them in order with gaps, each given value replaced (counted), taken or waiting; with
 //! any number every value once in order, none replaced; what it gives reaches the frame.
@@ -100,25 +101,48 @@ fn framed(g: &Graph, node: &str) -> bool {
 
 /// A planted source standing in for a loader of the world: each run the next value of the
 /// world this program feeds an input of its type with ([`mr_parts::Feeder`]), the whole world
-/// first, then `edits` cells a value. (An input node streamed gives the value its caller set
-/// last, each run: values set between two runs are not each produced; see
+/// first, then `edits` cells a value. Of a type of members, it gives each member (to any depth)
+/// where it is held, as the feeder feeds an input's members. (An input node streamed gives the
+/// value its caller set last, each run: values set between two runs are not each produced; see
 /// [`an_input_node_streams_to_its_reader`].)
 struct Stream {
     feeder: mr_parts::Feeder,
-    stored: Stored,
+    /// Per member held: its output, the input of the feeder it is fed at, its stored form.
+    held: Vec<(usize, String, Stored)>,
 }
 
 impl DynNode for Stream {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let words = self.feeder.values().remove(0).2;
-        io.put_value(0, (self.stored.download)(&words, None));
+        let mut values = self.feeder.values();
+        for (out, input, stored) in &self.held {
+            let k = values.iter().position(|v| &v.0 == input).expect("each member fed");
+            io.put_value(*out, (stored.download)(&values.remove(k).2, None));
+        }
     }
 }
 
-/// The planted stream of type `ty`, stored as `port` says.
-fn stream(ty: String, port: Port) -> Component {
+/// The members of `port` that are no type of members, to any depth, by path (`PART.SUB`), with
+/// their ports; `port` itself (path empty) where it has no members.
+fn leaves(port: &Port) -> Vec<(String, Port)> {
+    let Some(parts) = port.parts.as_ref().filter(|p| p.members) else { return vec![(String::new(), port.clone())] };
+    (0..parts.parts.len())
+        .flat_map(|k| {
+            let name = parts.parts[k].name;
+            leaves(&port.member(k)).into_iter().map(move |(sub, m)| (if sub.is_empty() { name.to_string() } else { format!("{name}.{sub}") }, m))
+        })
+        .collect()
+}
+
+/// The planted stream of the type of input port `port`, stored as it says (as its members where
+/// it has them).
+fn stream(port: Port) -> Component {
+    let leaves = leaves(&port);
+    let mut out = Port { name: "changes", ..port.clone() };
+    for (path, _) in leaves.iter().filter(|l| !l.0.is_empty()) {
+        out = out.gives(String::leak(path.clone()));
+    }
     Component {
-        outputs: vec![Port { name: "changes", ..port.clone() }],
+        outputs: vec![out],
         knobs: vec![KnobDecl { name: "edits", doc: "cells changed each value after the first", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],
@@ -130,9 +154,18 @@ fn stream(ty: String, port: Port) -> Component {
         ..Component::new(
             "The test world's values, one a run.",
             mr_core::node_maker(move |k: &Knobs| {
-                let mut feeder = mr_testing::feeder(&[("world".into(), ty.clone())]);
+                let input = |path: &str| if path.is_empty() { "world".to_string() } else { format!("world.{path}") };
+                let fed: Vec<(String, String)> = leaves.iter().map(|(path, m)| (input(path), m.category_name())).collect();
+                let mut feeder = mr_testing::feeder(&fed);
                 feeder.set("world", "edits", k.get("edits")).unwrap();
-                Box::new(Stream { feeder, stored: port.stored.expect("a stored form") })
+                let held = leaves
+                    .iter()
+                    .filter_map(|(path, m)| {
+                        let out = member_at(path, |o, part| k.member_out(o, part))?;
+                        Some((out, input(path), m.stored.expect("a stored form")))
+                    })
+                    .collect();
+                Box::new(Stream { feeder, held })
             }),
         )
     }
@@ -145,21 +178,31 @@ fn library() -> Library {
     let ty = g.inputs.iter().find(|i| i.name == name).unwrap().ty.clone();
     let port = mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap();
     let mut lib = mr_parts::library();
-    lib.components_mut().push(("stream", mr_core::component_maker(move || stream(ty.clone(), port.clone()))));
+    lib.components_mut().push(("stream", mr_core::component_maker(move || stream(port.clone()))));
     lib
 }
 
-/// The graph with its world input made node `world`, the planted stream, giving 24 edits a
-/// value.
+/// The graph with node `world`, the planted stream giving 24 edits a value, in place of its
+/// world input for each reader taking an asynchronous edge; the world input, renamed
+/// `world_fed`, stays for the other readers (fed as a program's inputs are).
 fn graph(name: &str) -> Graph {
     let mut g = mr_testing::graph(name);
+    let lib = mr_parts::library();
     let name = mr_testing::world(&g).to_string();
-    let w = g.inputs.iter().position(|i| i.name == name).unwrap();
-    g.inputs.remove(w);
-    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], kernel: None, api: None, on: vec![] });
-    for e in g.edges.iter_mut().filter(|e| e.from.node == "world") {
-        e.from.port = "changes".into();
+    let takes_async = |node: &str, port: &str| {
+        let c = &g.nodes.iter().find(|n| n.id == node).unwrap().component;
+        (lib.listed(c).unwrap().1)().inputs.iter().any(|p| p.name == port && p.asynchronous)
+    };
+    let streamed: Vec<bool> = g.edges.iter().map(|e| e.from.node == name && takes_async(&e.to.node, &e.to.port)).collect();
+    g.inputs.iter_mut().find(|i| i.name == name).unwrap().name = "world_fed".into();
+    for (e, streamed) in g.edges.iter_mut().zip(streamed) {
+        if streamed {
+            e.from = End { node: "world".into(), port: "changes".into() };
+        } else if e.from.node == name {
+            e.from.node = "world_fed".into();
+        }
     }
+    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], kernel: None, api: None, on: vec![] });
     g
 }
 
@@ -186,7 +229,7 @@ fn image(p: &mut Program) -> Image {
 fn arrived(p: &Program) -> u64 {
     p.arrived()
         .iter()
-        .find(|(n, _)| n == "world")
+        .find(|(n, _)| mr_parts::feed::is(n, "world"))
         .map_or(0, |a| a.1)
 }
 
@@ -246,14 +289,16 @@ fn an_asynchronous_edge_streams_from_its_producer() {
                     continue;
                 }
             };
-            let shown = p.edges().iter().find(|e| e.edge == edge).unwrap();
+            let shown = p.edge_shown(k).unwrap();
             assert_eq!(shown.how, if from_input { EdgeHow::Asynchronous { waiting: None } } else { ONE_WAITS }, "{name}, {edge}");
             // The world before any value: the same edge from the previous frame, in its first.
             let mut late = g.clone();
             late.edges[k].late = true;
             late.edges[k].fuse = None;
             let mut late = fed(&late, &lib).unwrap().unwrap();
-            if framed(&with, &with.edges[k].from.node) {
+            // An input is set by the caller, never produced by the frame, though other readers
+            // read it in the frame (the world's other parts).
+            if !from_input && framed(&with, &with.edges[k].from.node) {
                 for f in 0..VALUES {
                     assert!(fed_image(&mut p).rgb == fed_image(&mut late).rgb, "{name}, {edge}: frame {f} not the late edge's");
                 }
@@ -516,20 +561,34 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
 /// APIs running it.
 type RelayPorts = (Port, Port, Out, Vec<&'static str>);
 
-/// Hands on what it takes, through the value's stored form.
-struct Relay(Stored, Arc<Slow>);
+/// Hands on what it takes, through the value's stored form: per member held (to any depth; the
+/// value itself where its type has none), its input, its output and its stored form.
+struct Relay(Vec<(usize, usize, Stored)>, Arc<Slow>);
 
 impl DynNode for Relay {
     fn call(&mut self, _: usize, io: &mut Io) {
         self.1.relay_runs.fetch_add(1, Ordering::SeqCst);
-        let words = (self.0.upload)(io.value(0).expect("the relay's input is connected"));
-        io.put_value(0, (self.0.download)(&words, None));
+        for (input, output, stored) in &self.0 {
+            let words = (stored.upload)(io.value(*input).expect("the relay's input is connected"));
+            io.put_value(*output, (stored.download)(&words, None));
+        }
     }
+}
+
+/// The member at `path` (`PART.SUB`, empty: the port itself) of port 0, by `member` (input or
+/// output); none where it is not held.
+fn member_at(path: &str, member: impl Fn(usize, &str) -> Option<usize>) -> Option<usize> {
+    path.split('.').filter(|p| !p.is_empty()).try_fold(0, member)
 }
 
 /// The planted relay of these ports.
 fn relay((input, output, how, apis): RelayPorts, slow: Arc<Slow>) -> Component {
-    let stored = output.stored.expect("a stored form");
+    // It reads what its reader reads (its input is the reader's) and gives every member.
+    let leaves = leaves(&output);
+    let mut output = output;
+    for (path, _) in leaves.iter().filter(|l| !l.0.is_empty()) {
+        output = output.gives(String::leak(path.clone()));
+    }
     Component {
         inputs: vec![input],
         outputs: vec![output],
@@ -545,7 +604,17 @@ fn relay((input, output, how, apis): RelayPorts, slow: Arc<Slow>) -> Component {
         }],
         ..Component::new(
             "Hands on what it takes.",
-            mr_core::node_maker(move |_| Box::new(Relay(stored, slow.clone()))),
+            mr_core::node_maker(move |k: &Knobs| {
+                let held = leaves
+                    .iter()
+                    .filter_map(|(path, m)| {
+                        let given = member_at(path, |o, part| k.member_out(o, part))?;
+                        let taken = member_at(path, |i, part| k.member_in(i, part))?;
+                        Some((taken, given, m.stored.expect("a stored form")))
+                    })
+                    .collect();
+                Box::new(Relay(held, slow.clone()))
+            }),
         )
     }
 }
@@ -648,7 +717,7 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
                 };
                 for k in [a, b] {
                     let edge = shown(k);
-                    let e = p.edges().iter().find(|e| e.edge == edge).unwrap();
+                    let e = p.edge_shown(k).unwrap();
                     assert_eq!(e.how, ONE_WAITS, "{name}, {edge}");
                 }
                 if [a, b].iter().any(|&k| framed(&with, &with.edges[k].from.node)) {
@@ -855,8 +924,8 @@ fn a_producer_reading_a_producer_is_bounded_alike() {
     slow.source_runs.store(0, Ordering::SeqCst);
     slow.relay_runs.store(0, Ordering::SeqCst);
     let mut p = compile(&g, &lib).unwrap().unwrap();
-    for (e, shown) in g.edges.iter().zip(p.edges()) {
-        assert_eq!(shown.edge, format!("{} -> {}", e.from, e.to), "edges in the graph's order");
+    for (k, e) in g.edges.iter().enumerate() {
+        let shown = p.edge_shown(k).unwrap();
         if e.asynchronous {
             let most = if e.from.node == "world" { world_most } else { relay_most };
             assert_eq!(shown.how, EdgeHow::Asynchronous { waiting: Some(most) });
@@ -1150,7 +1219,8 @@ fn a_knob_an_edge_does_not_have_is_refused() {
         let e = compile(&g, &lib).unwrap().err().unwrap_or_else(|| panic!("`{with}` compiled"));
         println!("{with}: {}", e[0]);
         assert!(
-            e.iter().any(|e| e.at.ends_with("-> store.changes") && e.reason.contains(says)),
+            // Said at the edge, or at each member's edge it is made of.
+            e.iter().any(|e| e.at.contains("-> store.changes") && e.reason.contains(says)),
             "{with}: {e:?}"
         );
     };
@@ -1188,7 +1258,8 @@ fn an_input_node_streams_to_its_reader() {
     let plain: Vec<Image> = (0..2 * VALUES).map(|_| fed_image(&mut plain)).collect();
     let g = parse("spine-async.graph");
     let mut p = fed(&g, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(p.edges().iter().any(|e| e.edge == "world.value -> store.changes" && e.how == EdgeHow::Asynchronous { waiting: None }), "{:?}", p.edges());
+    let k = g.edges.iter().position(|e| e.asynchronous).unwrap();
+    assert_eq!(p.edge_shown(k).map(|e| &e.how), Some(&EdgeHow::Asynchronous { waiting: None }), "{:?}", p.edges());
     // Values set with no frame between: all wait.
     for _ in 0..VALUES {
         p.feeder.feed(&mut p.program).unwrap();
@@ -1207,7 +1278,9 @@ fn an_input_node_streams_to_its_reader() {
     for _ in 0..3 {
         p.feeder.feed(&mut p.program).unwrap();
     }
-    assert_eq!(p.replaced(), [("world".to_string(), 2)]);
+    // Counted at the world's member the storage reads.
+    let replaced = p.replaced();
+    assert!(replaced.len() == 1 && mr_parts::feed::is(&replaced[0].0, "world") && replaced[0].1 == 2, "{replaced:?}");
     fed_image(&mut p);
     assert_eq!(arrived(&p), 1);
 }

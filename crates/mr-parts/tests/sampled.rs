@@ -56,10 +56,10 @@ const LEFT_OUT: &[Held] = &[
 seed: 111
 sizes: i0 25x12, i2 25x12, i3 25x12; i0 12x25, i2 12x25, i3 4x13; i0 31x7, i2 31x7, i3 31x7
 input i0 : camera data
-input i1 : lights
+input i1 : world
 input i2 : camera data
 input i3 : camera data
-input i4 : world changes
+input i4 : world
 kernel k_gpu = gpu
 node n0 = median_reference
 node n1 = height_fog_reference api scalar
@@ -86,7 +86,7 @@ const REPLAY: &[Held] = &[
 seed: 153
 sizes: i0 13x25; i0 19x24; i0 25x8
 input i0 : camera data
-input i1 : world changes
+input i1 : world
 kernel k_gpu = gpu
 node n0 = query_probe in k_gpu api wgsl seed=47341
 node n1 = hardware_cell_query api scalar
@@ -97,10 +97,10 @@ output n0_hits = n0.hits"#,
     r#"found: the same as seed 153 through another world (then the node test_world, now an input)
 seed: 205
 sizes: i1 32x3; i1 10x1; i1 5x26
-input i0 : world changes
+input i0 : world
 input i1 : camera data
-input i2 : materials
-input i3 : lights
+input i2 : world
+input i3 : world
 kernel k_gpu = gpu
 node n0 = query_probe in k_gpu api wgsl seed=61660
 node n1 = hardware_cell_query api scalar
@@ -119,7 +119,7 @@ seed: 1161
 sizes: i0 7x0, i1 7x0; i0 9x16, i1 15x15; i0 5x5, i1 5x5
 input i0 : camera data
 input i1 : camera data
-input i2 : world changes
+input i2 : world
 kernel k_gpu = gpu
 node n0 = column_march tilt=1
 node n1 = pinhole_camera in k_gpu api wgsl
@@ -136,7 +136,7 @@ seed: 5
 sizes: i0 27x11, i1 27x11, i3 27x11; i0 11x27, i1 11x27, i3 11x27; i0 2x30, i1 2x30, i3 2x30
 input i0 : camera data
 input i1 : camera data
-input i2 : world changes
+input i2 : world
 input i3 : camera data
 kernel k_gpu = gpu
 node n0 = pixel_rays api scalar
@@ -160,7 +160,7 @@ sizes: i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x
 input i0 : camera data
 input i1 : camera data
 input i2 : camera data
-input i3 : world changes
+input i3 : world
 kernel k_gpu = gpu
 node n0 = volume_probe seed=1393
 node n1 = rope_octree api scalar
@@ -236,7 +236,7 @@ type Size = Vec<(String, Port, Vec<(String, f64)>)>;
 
 /// The sizes graph `g` of seed `seed` runs at, one after the other.
 fn sized(g: &Graph, seed: u64) -> Vec<Size> {
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
     let stating = mr_parts::dimensioned(&inputs);
     let port = |name: &str| input::stored_type(&mr_parts::library(), &g.inputs.iter().find(|i| i.name == name).unwrap().ty).unwrap();
     sizes(seed, SIZES, stating.len(), MOST)
@@ -247,7 +247,7 @@ fn sized(g: &Graph, seed: u64) -> Vec<Size> {
 
 /// Of graph `g`, the sizes `text` writes (as [`Held`] does), or why it does not.
 fn sizes_of(g: &Graph, text: &str) -> Result<Vec<Size>, String> {
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
     let stating = mr_parts::dimensioned(&inputs);
     let lib = mr_parts::library();
     let step = |step: &str| -> Result<Size, String> {

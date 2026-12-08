@@ -17,11 +17,13 @@ fn code_chosen_by_holdings_asks_every_port_holding_parts() {
         let c = lib.component(name).unwrap();
         for (_, code) in c.code.iter().filter(|(api, _)| *api == "scalar") {
             let asked: BTreeSet<(&str, &str)> =
-                code.lines().filter_map(|l| l.trim().strip_prefix("$holds ")).filter_map(|t| t.trim().split_once('.')).collect();
+                code.lines().filter_map(|l| l.trim().strip_prefix("$holds ")).filter_map(|t| t.trim().rsplit_once('.')).collect();
             if asked.is_empty() {
                 continue;
             }
-            for p in c.inputs.iter().chain(&c.outputs) {
+            let mut ports = vec![];
+            c.inputs.iter().chain(&c.outputs).for_each(|p| held(p, &mut ports));
+            for p in &ports {
                 // A part its input nodes state (a feature requested) chooses no code by `$holds`.
                 let stated = p.parts.as_ref().map_or(&[][..], |ps| ps.stated);
                 let named = |held: u32| {
@@ -39,4 +41,19 @@ fn code_chosen_by_holdings_asks_every_port_holding_parts() {
         }
     }
     assert!(found.is_empty(), "{} parts of ports not asked about:\n{}", found.len(), found.join("\n"));
+}
+
+/// `port` as the build has it, into `out`: a port of a type of members as each member its node
+/// reads or gives (`PORT.PART`, to any depth), each a port of its own; any other as it is.
+fn held(port: &mr_core::Port, out: &mut Vec<mr_core::Port>) {
+    let Some(parts) = port.parts.as_ref().filter(|p| p.members) else {
+        return out.push(port.clone());
+    };
+    let paths = port.reads.iter().map(|r| r.0).chain(port.gives.iter().copied());
+    let named: BTreeSet<&str> = paths.filter_map(|p| p.split('.').next()).collect();
+    for (k, part) in parts.parts.iter().enumerate() {
+        if named.contains(part.name) {
+            held(&port.member(k), out);
+        }
+    }
 }

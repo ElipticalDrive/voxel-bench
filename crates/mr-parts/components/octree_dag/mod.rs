@@ -5,7 +5,7 @@
 //! words, its children in order of digit (z, y, x bits): of a node of level >= 2, the child's
 //! node plus one (0: an empty cube); of level 1, the cell's material. A node is stored once
 //! however many cubes of its level have its contents. It offers `empty`.
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30.
 //!
 //! It is kept by the changes alone (HashDAG, Careil et al. 2020): a change copies the path from
@@ -22,7 +22,7 @@ use crate::edges::{
         self, dag,
         kept::{self, Kept, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -31,7 +31,7 @@ use mr_core::Component;
 pub struct Equal;
 
 impl dag::Sharing for Equal {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     const BITS: u32 = 0;
     fn turned(words: &[u32; 8], _: u32, _: u32) -> [u32; 8] {
         *words
@@ -56,7 +56,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Dag>(
         "An octree whose equal subtrees are stored once (a directed acyclic graph).",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn it_holds_the_ends_of_its_region() {
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
-        ends(&component(), world_changes::of_cells, Dag::of);
+        ends(&component(), geometry::of_cells, Dag::of);
     }
 
     /// Kept by the changes as made afresh (`dag::kept_as_made_afresh`), made afresh in at most

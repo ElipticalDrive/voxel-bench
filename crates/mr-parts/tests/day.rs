@@ -13,7 +13,7 @@ fn at(hour: f64) -> Image {
         "input view : camera data w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node store = dense_grid
 node walk = dda
 node prim = primary
@@ -25,8 +25,7 @@ edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : materials
-edge colours -> shade.materials
+edge world -> shade.materials
 edge sky.lights -> shade.lights
 edge sun.sun -> shade.sun
 edge cam.camera -> shade.camera
@@ -69,13 +68,14 @@ fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
 fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    // The types as the graph lit by the world's sun takes them.
-    let g = mr_testing::graph("spine-sunlit-medium.graph");
+    // The types of the world's lighting as the graph lit by the world's sun reads them.
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-sunlit-medium.graph"));
     let ty = |input: &str| {
-        let shown = &g.inputs.iter().find(|i| i.name == input).expect("an input").ty;
+        let shown = inputs.iter().find(|i| i.0 == input);
+        let shown = &shown.unwrap_or_else(|| panic!("{input}: {inputs:?}")).1;
         mr_core::input::stored_type(&lib, shown).expect("a stored type").ty
     };
-    let (sun, sky) = (ty("sun"), ty("lighting"));
+    let (sun, sky) = (ty("world.lighting.sun"), ty("world.lighting.sky"));
     let all = mr_parts::worlds();
     let lit: Vec<_> = all.iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == sky)).collect();
     assert!(!lit.is_empty(), "no world has a sky");

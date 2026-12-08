@@ -31,11 +31,45 @@ pub fn reference_graphs() -> Vec<(String, Graph)> {
     shipped().into_iter().filter(|(_, g)| !g.nodes.is_empty() && g.nodes.iter().all(|n| reference(&n.component))).collect()
 }
 
+/// Whether `g`, made with the features its views request ([`mr_core::features::apply`]), has
+/// a node reading the part `part` (its last word, at any depth: `pictures` of
+/// `materials.pictures`) or a port of the stored type of that name.
+pub fn reads_part(lib: &Library, g: &Graph, part: &str) -> bool {
+    let Ok((g, _)) = mr_core::features::apply(g, lib) else { return false };
+    let ty = mr_core::input::stored_type(lib, part).ok().map(|p| p.ty);
+    g.edges.iter().any(|e| {
+        let Some(n) = g.nodes.iter().find(|n| n.id == e.to.node) else { return false };
+        let Some(c) = mr_core::parts::component(lib, &g, n) else { return false };
+        c.inputs.iter().filter(|p| p.name == e.to.port).any(|p| {
+            Some(p.ty) == ty || p.reads.iter().any(|r| r.0.rsplit('.').next() == Some(part))
+        })
+    })
+}
+
 /// The shipped reference graphs whose input and output nodes have the names (and the inputs
-/// the types) of `g`'s: those a pipeline of `g` may be checked against, as a user names one.
+/// the types, and the types of the ports they feed: of a type of members, the members read)
+/// of `g`'s: those a pipeline of `g` may be checked against, as a user names one.
 pub fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
+    let lib = mr_parts::library();
     let ends = |g: &Graph| {
-        let mut inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+        let fed = |i: &mr_core::graph::InputSpec| {
+            let mut fed: Vec<String> = g
+                .edges
+                .iter()
+                .filter(|e| e.from.node == i.name)
+                .filter_map(|e| {
+                    let n = g.nodes.iter().find(|n| n.id == e.to.node)?;
+                    let c = mr_core::parts::component(&lib, g, n)?;
+                    let p = c.inputs.iter().find(|p| p.name == e.to.port)?;
+                    let reads: Vec<&str> = p.reads.iter().map(|r| r.0).collect();
+                    Some(format!("{}[{}]", p.ty_name, reads.join(",")))
+                })
+                .collect();
+            fed.sort();
+            fed.dedup();
+            fed.join(" ")
+        };
+        let mut inputs: Vec<(String, String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone(), fed(i))).collect();
         let mut outputs: Vec<String> = g.outputs.iter().map(|o| o.0.clone()).collect();
         inputs.sort();
         outputs.sort();
@@ -171,7 +205,11 @@ pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<StoredOutput
 /// The frame size `s` given to the camera data of graph `g`, and the whole world to its world
 /// inputs at their default settings, as a program compiled anew is given first.
 pub fn sized(g: &Graph, s: [u32; 2]) -> Vec<InputValue> {
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    // An input of a type of members is fed as the members its readers read, as compiled.
+    let featured = mr_core::features::apply(g, &mr_parts::library()).map(|f| f.0);
+    let traced = featured.ok().and_then(|f| mr_core::members::traced(&f, &mr_parts::library()).ok());
+    let held = traced.as_ref().map_or(g, |t| &t.0);
+    let inputs: Vec<(String, String)> = held.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut all = mr_parts::sized(g, s).unwrap();
     all.extend(feeder(&inputs).values());
     all
@@ -262,9 +300,9 @@ pub fn input_of<'a>(g: &'a Graph, ty: &str) -> &'a str {
     &input.name
 }
 
-/// The world input of a graph: the input of the type of the changes a world gives the storage.
+/// The world input of a graph: the input of the world's type.
 pub fn world(g: &Graph) -> &str {
-    input_of(g, "world changes")
+    input_of(g, "world")
 }
 
 /// The edge from a port of node `from` into one of node `to` (the only one between them).

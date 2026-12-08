@@ -15,9 +15,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Edited, Seeded, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Edited, Seeded, Change},
 };
 
 #[cfg(test)]
@@ -136,14 +136,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The gyroid as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "A gyroid wall: cells full where |sin x cos y + sin y cos z + sin z cos x| of the cell's centre is under `thickness`, `period` cells to a repeat, by integer arithmetic alone (the same on every machine); then `edits` cells a value. A curved wall with no axis-aligned face and no large empty or full box anywhere: the hard case for runs, greedy boxes and trees (surface everywhere), easy for nothing. Colours (a material for each side of the wall), a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

@@ -829,6 +829,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     .iter()
                     .position(|p| p.name == name)
                     .ok_or(format!("`${head}.{name}`: no input `{name}`"))?;
+                let i = stood(&node.knobs, i);
                 if node.decl.inputs[i].stored.and_then(|s| s.element(API)).is_none() {
                     return Err(format!("`${head}.{name}`: its type has no stored form on the GPU"));
                 }
@@ -844,6 +845,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     .iter()
                     .position(|p| p.name == port)
                     .ok_or(format!("`${port}` is no input"))?;
+                let i = stood(&node.knobs, i);
                 let slot = node.bound[i].ok_or(format!(
                     "calls `${port}.{name}`, and input `{port}` is not connected (test `$bound.{port}`)"
                 ))?;
@@ -952,7 +954,10 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         .writes
         .iter()
         .filter_map(|w| match *w {
-            Write::Output { port, how: Out::One } => Some(port),
+            // A port of members is given no value: its members are.
+            Write::Output { port, how: Out::One } if !node.decl.outputs[port].has_members() => {
+                Some(port)
+            }
             _ => None,
         })
         .collect();
@@ -1160,6 +1165,12 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     });
     let src = format!("{enable}{PRELUDE}{}{}\n{code}\n{entry}", decls.concat(), converters.concat());
     Ok(Assembled { src, binds, boxes, scatters, pass, raster: covers, lens })
+}
+
+/// Input `i`, or the member it stands as where it is a port of members holding one member
+/// ([`mr_core::members::standing`]): what its node's code names by the input's name.
+fn stood(knobs: &mr_core::Knobs, i: usize) -> usize {
+    mr_core::members::standing(&knobs.members_in).into_iter().find(|s| s.0 == i).map_or(i, |s| s.1)
 }
 
 #[cfg(test)]

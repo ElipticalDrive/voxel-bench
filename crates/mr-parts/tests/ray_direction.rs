@@ -21,7 +21,7 @@ fn scene(at: [f32; 3], z: f32, gpu: bool) -> String {
     format!(
         "{kernel}input view : camera data w=16 h=12 x=0 y=0 z=0 tx={tx} ty={ty} tz={tz} lighting=1\n\
          input mesh : triangles ax=-400 ay=-400 az={z} bx=400 by=-400 bz={z} cx=0 cy=400 cz={z} material=2\n\
-         input colours : materials\ninput lighting : lights\n\
+         input world : world\n\
          node cam = pinhole_camera\nedge view -> cam.view\n"
     )
 }
@@ -33,7 +33,7 @@ fn chain(gpu: bool) -> String {
     format!(
         "node tris = triangle_query\nnode prim = primary{on}\nnode shade = face_shade{on}\n\
          edge mesh -> tris.triangles\nedge cam.camera -> prim.camera\nedge tris.query -> prim.query\n\
-         edge prim.hits -> shade.hits\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
+         edge prim.hits -> shade.hits\nedge world -> shade.materials\nedge world -> shade.lights\n\
          edge view -> prim.view\nedge view -> shade.view\n"
     )
 }
@@ -62,7 +62,7 @@ fn readers(lib: &Library) -> Vec<(&'static str, &'static str, Component)> {
 }
 
 /// Where the chain gives what an input of the same name takes: `PORT=SOURCE` each.
-const SOURCES: &str = "colour=shade.colour hits=prim.hits lights=lighting view=view";
+const SOURCES: &str = "colour=shade.colour hits=prim.hits lights=world view=view";
 
 /// The node `post` of component `name` (shaped as `c`) after the chain (on the GPU in kernel
 /// `gpu`), each input bound to the chain's output or graph input of its name ([`SOURCES`]),

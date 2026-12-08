@@ -16,9 +16,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Built, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
 
@@ -147,14 +147,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The maze as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "A maze: a block of corridors `width` wide between walls `wall` thick, `size` by `size` maze cells a storey, `storeys` storeys, a binary-tree maze (each cell opens north or west by one hashed bit: a perfect maze, every cell asked alone) closed by an outer wall; then `edits` cells a value. From inside nearly everything is hidden behind the nearest wall (best for first-hit and occlusion, worst for what draws every face) with long axis-aligned runs and large boxes. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

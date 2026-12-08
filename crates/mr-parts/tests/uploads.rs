@@ -52,7 +52,7 @@ impl Run {
         let mut element = None;
         let mut inputs = vec![];
         for (name, el, w) in mr_testing::feeder(&p.inputs()).values() {
-            if name == "world" {
+            if name == "world.geometry" {
                 element = Some(el);
             } else {
                 let w = given.iter().find(|g| g.0 == name).map_or(w, |g| g.1.clone());
@@ -68,7 +68,7 @@ impl Run {
 
     /// Gives `changes` as the next frame's world changes.
     fn set(&mut self, changes: &World) {
-        self.p.set_input("world", &self.element, words(changes)).unwrap();
+        self.p.set_input("world.geometry", &self.element, words(changes)).unwrap();
     }
 
     /// The words input `name` was last given.
@@ -92,11 +92,11 @@ impl Run {
     }
 }
 
-/// The first world the graph's world source gives (all of it, as changes).
+/// The first world's geometry the graph's world source gives (all of it, as changes).
 fn first_world() -> World {
     let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
     let inputs = mr_parts::inputs_of(&g);
-    let (_, _, w) = mr_testing::feeder(&inputs).values().into_iter().find(|v| v.0 == "world").unwrap();
+    let (_, _, w) = mr_testing::feeder(&inputs).values().into_iter().find(|v| v.0 == "world.geometry").unwrap();
     w.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect()
 }
 
@@ -190,8 +190,8 @@ fn inputs_crossing_to_a_device_upload_only_the_words_that_changed() {
     let world = first_world();
     let Some(mut run) = Run::new(&world) else { return };
     run.frame(&world);
-    let colours = run.input("colours");
-    let lighting = run.input("lighting");
+    let colours = run.input("world.materials.colours");
+    let lighting = run.input("world.lighting.sky");
     assert!(colours.len() >= 6 && lighting.len() >= 3, "materials and a sky to change");
     let brighter = |w: u32| (f32::from_bits(w) * 0.5 + 0.1).to_bits();
     let mut one_colour = colours.clone();
@@ -203,16 +203,17 @@ fn inputs_crossing_to_a_device_upload_only_the_words_that_changed() {
     // Name, words given, bytes the frame uploads (each case leaving its words in place); one
     // changing size uploads its words whole and its count of elements.
     let cases: Vec<(&str, Vec<u32>, usize)> = vec![
-        ("colours", colours.clone(), 0),
-        ("colours", one_colour.clone(), 4),
-        ("lighting", sky.clone(), 4),
-        ("colours", more.clone(), 4 * more.len() + 4),
-        ("colours", one_colour.clone(), 4 * one_colour.len() + 4),
+        ("world.materials.colours", colours.clone(), 0),
+        ("world.materials.colours", one_colour.clone(), 4),
+        ("world.lighting.sky", sky.clone(), 4),
+        ("world.materials.colours", more.clone(), 4 * more.len() + 4),
+        ("world.materials.colours", one_colour.clone(), 4 * one_colour.len() + 4),
     ];
     for (name, words, want) in cases {
         run.give(name, words.clone());
         let (image, bytes) = run.frame(&World::new());
-        let given = [("colours", run.input("colours")), ("lighting", run.input("lighting"))];
+        let (colours, sky) = ("world.materials.colours", "world.lighting.sky");
+        let given = [(colours, run.input(colours)), (sky, run.input(sky))];
         let Some(mut fresh) = Run::with(&world, &given) else { return };
         let (expected, _) = fresh.frame(&world);
         eprintln!("{name} of {} words: {bytes} bytes", words.len());

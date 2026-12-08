@@ -22,7 +22,7 @@ fn cells(words: &[u32]) -> Vec<Change> {
 
 /// How many distinct materials the first value of the settings `values` holds.
 fn distinct(values: &[f64]) -> usize {
-    let first = cells(&world_changes::feed::<Shape>(values)());
+    let first = cells(&geometry::feed::<Shape>(values)());
     first.iter().map(|c| c.material).collect::<std::collections::BTreeSet<_>>().len()
 }
 
@@ -69,16 +69,16 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let mut values = defaults();
     let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
     values[edits] = 4.0;
-    let mut a = world_changes::feed::<Shape>(&values);
+    let mut a = geometry::feed::<Shape>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole());
     assert!(first.iter().all(|c| c.cell.iter().all(|&a| (0..32).contains(&a))));
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4));
-    let mut b = world_changes::feed::<Shape>(&values);
+    let mut b = geometry::feed::<Shape>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = world_changes::feed::<Shape>(&with("seed", 1.0));
+    let mut other = geometry::feed::<Shape>(&with("seed", 1.0));
     assert_ne!(cells(&other()), first, "the materials are by the seed");
 }
 

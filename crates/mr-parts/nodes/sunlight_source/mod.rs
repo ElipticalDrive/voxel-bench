@@ -1,5 +1,5 @@
 //! Makes sunlight.
-use crate::edges::sunlight;
+use crate::edges::the_world::lighting::sunlight;
 use mr_core::{EdgeOf, MetaField, NodeType};
 
 pub fn node_type() -> NodeType {

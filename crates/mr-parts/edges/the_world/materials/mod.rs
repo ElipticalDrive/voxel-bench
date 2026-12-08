@@ -8,7 +8,28 @@ pub mod sheet;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Parts, Port, Stored, TypePart, Vec3, measure_of};
+
+/// The materials as a whole; never a value of its own (its members are).
+pub struct Materials;
+
+const PARTS: &[TypePart] = &[
+    TypePart { name: "colours", doc: "the colour of each material", needs: &[] },
+    TypePart { name: "pictures", doc: "the texture map and each block face's texture in it", needs: &[] },
+];
+
+fn variant(held: u32) -> Port {
+    match held {
+        1 => port(""),
+        2 => pictures::port(""),
+        _ => Port::of::<Materials>("").category(Category::new("world materials", "The materials' colours and their pictures.")),
+    }
+}
+
+/// The materials as the world's member: a type of members, `colours` and `pictures`.
+pub fn members() -> Port {
+    variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {

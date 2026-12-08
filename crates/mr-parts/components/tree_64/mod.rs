@@ -5,7 +5,7 @@
 //! where its non-empty children start, packed in order of digit: a child's place is the start
 //! plus the number of mask bits below its digit. Children of a node of level >= 2 are nodes; of
 //! level 1, materials in `mats`. It offers `empty` (descending where the box meets set bits).
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30.
 //!
 //! A node's children lie in a block of the power of two at or above their number. It is kept
@@ -24,7 +24,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -372,13 +372,13 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 impl Layout for Tree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let old = self.cells.get(&cell).copied().unwrap_or(0);
         if old == material {
             return;
         }
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
         if (old == 0) != (material == 0) {
             self.counts.count(cell, old == 0);
         }
@@ -414,7 +414,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Tree>(
         "A tree branching 4x4x4 with a 64-bit child mask per node, children packed by popcount.",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -425,7 +425,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
-    use crate::edges::world_changes::Change;
+    use crate::edges::the_world::geometry::Change;
 
     /// At the bound of the region its input states: cells at both ends of it are held (the
     /// widest span it accepts), a cell one past either end lies outside it.
@@ -438,7 +438,7 @@ mod tests {
             t
         };
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
-        ends(&component(), world_changes::of_cells, made);
+        ends(&component(), geometry::of_cells, made);
     }
 
     /// After random batches of cells set and cleared, in boxes across zero that widen as it

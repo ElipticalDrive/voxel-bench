@@ -6,12 +6,12 @@ use std::sync::Arc;
 use crate::edges::{
     heightfield::{self, Column},
     voxel_volume,
-    world_changes::{self, Change},
+    the_world::geometry::{self, Change},
 };
 use mr_core::known::{Frame, Known, given};
 
 fn frame(changes: Vec<([i32; 3], u16)>, columns: Vec<([i32; 2], Option<Column>)>, filled: Vec<([i32; 3], u16)>) -> Frame {
-    let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
+    let changes: geometry::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(heightfield::answers(columns)), Some(voxel_volume::answers(filled))] }
 }
 

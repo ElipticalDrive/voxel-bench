@@ -86,6 +86,7 @@ pub fn knobs(mut knobs: Knobs, decl: &Component, held: &Held) -> Knobs {
     knobs.held_in = decl.inputs.iter().enumerate().flat_map(|(i, p)| names(p, held.input(p.name)).into_iter().map(move |n| (i, n))).collect();
     knobs.held_out = decl.outputs.iter().enumerate().flat_map(|(o, p)| names(p, held.output(p.name)).into_iter().map(move |n| (o, n))).collect();
     knobs.members_in = crate::members::indices(&decl.inputs, |p| held.input(p));
+    knobs.members_in.retain(|m| crate::members::asked(&decl.outputs, &decl.inputs[m.0], m.1));
     knobs.members_out = crate::members::indices(&decl.outputs, |p| held.output(p));
     knobs
 }
@@ -385,13 +386,29 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
     };
     let mut held: Vec<Held> = vec![Held::default(); ids.len()];
     for (&(n, p), &bits) in &asked_out {
+        // A member is a value of its own: one its output does not give is not held (it has no
+        // value of none), unless a reader needs it (refused below).
+        let bits = match out_port((n, p)).has_members() {
+            true => bits & (gives((n, p)) | need_out.get(&(n, p)).copied().unwrap_or(0)),
+            false => bits,
+        };
         if bits != 0 {
             held[n].outputs.push((out_port((n, p)).name, bits));
         }
     }
+    // What an input holds: what its edge brings; of a type of members, the members asked of it
+    // alone (each a value of its own), every one its edge brings where the edge is observed.
+    let observed = |o: (usize, usize), i: (usize, usize)| {
+        graph.edges.iter().any(|e| e.observe.is_some() && output_at(&e.from) == Some(o) && input_at(&e.to) == Some(i))
+    };
     let mut given: HashMap<(usize, usize), u32> = HashMap::new();
     for &(o, i) in &edges {
-        given.insert(i, asked_out.get(&o).copied().unwrap_or(0));
+        let brought = asked_out.get(&o).copied().unwrap_or(0);
+        let asked = match in_port(i).has_members() && !observed(o, i) {
+            true => asked_in.get(&i).copied().unwrap_or(0),
+            false => brought,
+        };
+        given.insert(i, brought & asked);
     }
     for (&(n, i), &r) in &reads {
         let port = in_port((n, i));

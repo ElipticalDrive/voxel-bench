@@ -4,7 +4,7 @@ kernel gpu = gpu
 input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node boxes = box_list
 node bvh = hardware_box_query
 node prim = primary in gpu
@@ -14,10 +14,8 @@ edge boxes.blocks -> bvh.blocks
 edge bvh.query -> prim.query
 edge cam.camera -> prim.camera
 edge prim.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> prim.view
 edge view -> shade.view
 output image = shade.colour

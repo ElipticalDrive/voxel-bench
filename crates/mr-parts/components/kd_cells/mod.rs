@@ -18,7 +18,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -261,13 +261,13 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 impl Layout for Tree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let was = self.cells.get(&cell).copied().unwrap_or(0);
         if was == material {
             return;
         }
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
         if (was == 0) != (material == 0) {
             self.extent.count(cell, material != 0);
         }
@@ -321,7 +321,7 @@ pub fn component() -> Component {
         "A k-d tree over the non-empty cells, split at the median of the longest axis, leaves \
          of at most 8 made with room for as many again; kept by the changes, made afresh when a \
          leaf is full.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -381,7 +381,7 @@ mod tests {
     /// and then.
     #[test]
     fn kept_by_the_changes_as_made_afresh() {
-        use crate::edges::world_changes::Change;
+        use crate::edges::the_world::geometry::Change;
         let mut s = 47u64;
         let (mut batches, mut remade) = (0, 0);
         for round in 0..30 {

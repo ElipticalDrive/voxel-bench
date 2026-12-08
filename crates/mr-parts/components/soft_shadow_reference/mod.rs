@@ -1,7 +1,7 @@
 //! The reference of shading with sunlight from the sun's disc (subtype `light` `soft`), checking
-//! rounding only: as `lights::sun::shade` states it, the sun seen from the hit point being the
+//! rounding only: as `sky::sun::shade` states it, the sun seen from the hit point being the
 //! share of `rays` shadow rays meeting nothing up to t = 1000: ray i towards d + radius (x u + y v),
-//! d the sun's direction, (x, y) the pixel's place i on the unit disc (`lights::sun::place` over
+//! d the sun's direction, (x, y) the pixel's place i on the unit disc (`sky::sun::place` over
 //! 2048), the vectors (u, v) across d by Duff et al. and the direction computed in f64, rounded to
 //! f32 only as the ray is cast; the share k / rays in f64, rounded to f32. Radius 0: one ray along
 //! d. It takes the technique's own places, so its score shows f32 rounding alone, nothing of the
@@ -16,10 +16,10 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, sun, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    sunlight::{self, Sunlight},
+    the_world::lighting::sunlight::Sunlight,
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
@@ -75,7 +75,7 @@ pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3
 }
 
 /// The share of `rays` rays from `origin` towards the disc of `radius` about `d` meeting nothing
-/// of `query`, ray i at `place(i)` (on the unit disc in units of 1 / `lights::sun::HALF`), its
+/// of `query`, ray i at `place(i)` (on the unit disc in units of 1 / `sky::sun::HALF`), its
 /// direction in f64 ([`towards`]), the share in f64; radius 0: one ray along d.
 fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], d: [f32; 3], radius: f32, rays: u32, place: impl Fn(u32) -> [i32; 2]) -> f64 {
     let rays = if radius == 0.0 { 1 } else { rays };
@@ -184,15 +184,15 @@ pub fn component() -> Component {
                 .reads(ray_query::ORIENTATION)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::lit::port("lights"),
-            sunlight::port("sun"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            sky::lit::port("lights"),
+            crate::edges::the_world::port("sun").reads("lighting.sun"),
             camera::port("camera"),
             ray_query::port("query"),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::lights::knobs::SUN_DISC.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::SUN_DISC.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

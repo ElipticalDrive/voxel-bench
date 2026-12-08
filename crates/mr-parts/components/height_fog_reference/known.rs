@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::edges::camera_data::View;
 use crate::edges::field::{Field, Value};
-use crate::edges::lights::Lights;
+use crate::edges::the_world::lighting::sky::Lights;
 use crate::edges::ray_query::{Direction, Full, Hit};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};

@@ -9,7 +9,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, KnobDecl};
 
@@ -219,7 +219,7 @@ fn $self.volume.empty_side() -> i32 {
 ";
 
 impl Layout for Grid {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
         self.reach(lo);
         self.reach(hi);
@@ -277,7 +277,7 @@ pub fn volume(node: &Node) -> Arc<Grid> {
 pub fn component() -> Component {
     let kept = kept::component::<Grid>(
         "A dense box of cells, grown to hold every non-empty change.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("empty_side"),
         Update::PerChange,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],

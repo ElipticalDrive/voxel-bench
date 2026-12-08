@@ -75,9 +75,13 @@ pub type NewFeed = fn(&[f64]) -> Feed;
 /// A world's values one by one, each in its stored form.
 pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
 
-/// The input nodes of `graph`: name and type.
+/// The input nodes of `graph` as a program of it has them: name and type, an input of a type of
+/// members standing as its members held (`NAME.PART`, [`mr_core::members`]). A graph the parts
+/// are not traced in (it does not compile) has them as written.
 pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
-    graph.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
+    let lib = library();
+    let traced = mr_core::features::apply(graph, &lib).ok().and_then(|(g, _)| mr_core::members::traced(&g, &lib).ok());
+    traced.as_ref().map_or(graph, |(g, _)| g).inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
 }
 
 /// What input node `name` of `graph` holds (its type and the parts of it its readers read, as

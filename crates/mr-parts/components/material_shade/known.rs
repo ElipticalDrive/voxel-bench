@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use crate::edges::{
     field::{self, Field},
-    lights::Lights,
-    materials::{self, Material, pictures::{self, Picture, Textures}},
+    the_world::lighting::sky::Lights,
+    the_world::materials::{self, Material, pictures::{self, Picture, Textures}},
     ray_query::{Hit, Full, Place},
 };
 use mr_core::known::{Expect, Frame, Known, given};

@@ -10,7 +10,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -40,14 +40,14 @@ pub struct Spans {
 }
 
 impl Layout for Spans {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     /// Nothing yet: [`Layout::settle`] applies the batch, as it needs each cell's material
     /// from before it.
     fn apply(&mut self, _: [i32; 3], _: u16) {}
     /// The changes applied where every non-empty one is inside the bounds (else, or where the
     /// unused grew to half of all, all made afresh): a cell staying non-empty has its material
     /// written, a column whose cells became empty or non-empty is written again alone.
-    fn settle(&mut self, changes: &world_changes::Value) {
+    fn settle(&mut self, changes: &geometry::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         let grows = self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell));
         let mut columns = std::collections::BTreeSet::new();
@@ -227,7 +227,7 @@ pub fn volume(node: &Node) -> Arc<Spans> {
 pub fn component() -> Component {
     kept::component::<Spans>(
         "Per column, sorted solid spans with the cells' materials beside them, found by bisection.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -237,7 +237,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world_changes::Change;
+    use geometry::Change;
 
 
 

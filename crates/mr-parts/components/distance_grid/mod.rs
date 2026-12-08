@@ -14,7 +14,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -227,7 +227,7 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 impl Layout for Grid {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     /// The box widened to hold `lo` to `hi` beside what it holds.
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
         let (mut min, mut end) = (lo, hi.map(|v| v + 1));
@@ -271,7 +271,7 @@ pub fn volume(node: &Node) -> Arc<Grid> {
 pub fn component() -> Component {
     kept::component::<Grid>(
         "A dense grid keeping per empty cell its Chebyshev distance to the nearest non-empty cell.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -282,7 +282,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
-    use crate::edges::world_changes::Change;
+    use crate::edges::the_world::geometry::Change;
 
     /// The grid made afresh from its cells: the distances by a breadth-first sweep outwards
     /// from the non-empty cells through the 26 neighbours (what the waves must equal).
@@ -315,7 +315,7 @@ mod tests {
     }
 
     fn update(kept: &mut Node, changes: Vec<Change>) {
-        kept.update(&(Arc::new(changes) as world_changes::Value));
+        kept.update(&(Arc::new(changes) as geometry::Value));
     }
 
     /// After every batch of random sets and clears (single changes and batches, in boxes that

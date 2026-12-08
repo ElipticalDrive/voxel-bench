@@ -8,7 +8,7 @@
 //! set bits at 0..=x (found in constant time from the words and the count of set bits in the
 //! words before each). The material of the cell at bit x is the (rank1(x) - R - 1)th of the
 //! materials, R the set bits that are not cells. It offers `empty`.
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30.
 use crate::edges::voxel_volume::octants::digit;
 use std::{collections::HashMap, sync::Arc};
@@ -18,7 +18,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -196,9 +196,9 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 );
 
 impl Layout for Tree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
     }
     fn settle(&mut self, _: &Self::By) {
         self.rebuild();
@@ -225,7 +225,7 @@ pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Tree>(
         "A pointerless octree as one bit string in level order, children found by rank (a k^3-tree, k = 2).",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -285,6 +285,6 @@ mod tests {
     #[test]
     fn it_holds_the_ends_of_its_region() {
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
-        ends(&component(), world_changes::of_cells, tree_of);
+        ends(&component(), geometry::of_cells, tree_of);
     }
 }

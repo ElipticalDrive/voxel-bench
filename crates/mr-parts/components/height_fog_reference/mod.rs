@@ -1,7 +1,7 @@
 //! The reference of height fog on one finished image, written another way than the technique:
 //! each pixel's optical depth tau is the integral of the density `density` exp(-`falloff` (y -
 //! `base`)) over its ray from its start (height 0) to its hit, in f64 by `exp_m1`
-//! ([`lights::medium::height_depth`]), and its colour c + (sky - c) (1 - exp(-tau)) in f64,
+//! ([`sky::medium::height_depth`]), and its colour c + (sky - c) (1 - exp(-tau)) in f64,
 //! rounded to f32 once. A miss (material 0) gives the colour back.
 mod known;
 
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
+    the_world::lighting::sky::{self, Lights},
     ray_query::{self, Direction, Hit, Set},
 };
 use crate::image::Rgb;
@@ -37,7 +37,7 @@ impl ray_query::Holding for Node {
                 return c;
             }
             let d = h.part::<Direction>().map(f64::from);
-            let kept = (-lights::medium::height_depth(self.knobs, f64::from(h.t), d)).exp();
+            let kept = (-sky::medium::height_depth(self.knobs, f64::from(h.t), d)).exp();
             Rgb([0, 1, 2].map(|k| (sky[k] + (f64::from(c[k]) - sky[k]) * kept) as f32))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
@@ -56,11 +56,11 @@ pub fn component() -> Component {
         inputs: vec![
             field::port::<Rgb>("colour"),
             field::parted::<ray_query::Hits>("hits").reads(ray_query::DIRECTION),
-            lights::medium::port("lights"),
+            sky::medium::port("lights"),
             camera_data::port("view"),
         ],
         outputs: vec![field::port::<Rgb>("fogged").carries("colour")],
-        knobs: lights::medium::HEIGHT_KNOBS.to_vec(),
+        knobs: sky::medium::HEIGHT_KNOBS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

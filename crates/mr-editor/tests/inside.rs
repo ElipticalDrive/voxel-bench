@@ -68,8 +68,9 @@ fn every_value_of_the_shipped_graphs_is_shown() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let library = Described::new(&lib);
-    // Each stored type that a port carries: empty, and on a grid of 0 x 0.
-    for (name, port) in input::stored_types(&lib) {
+    // Each stored type that a port carries: empty, and on a grid of 0 x 0 (a type of members
+    // is shown as its members, each listed with the stored types).
+    for (name, port) in input::stored_types(&lib).into_iter().filter(|t| !t.1.has_members()) {
         for (words, extent) in [(vec![], None), (vec![], Some([0, 0])), (input::empty(&port), Some([3, 0])), (vec![7], Some([1, 1]))] {
             assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), parts: vec![], words: words.into(), extent, lives: None }).contains(&Look::Table), "{name}");
         }
@@ -209,6 +210,13 @@ fn named<'a>(e: &'a Editor, name: &str) -> Option<&'a Output> {
     e.shown().unwrap().session.outputs().iter().find(|o| o.name == name)
 }
 
+/// What is observed of an edge observed under `name`: its value, or, of a type of members, the
+/// value of each member held, named `name.PART`.
+fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
+    let member = format!("{name}.");
+    e.shown().unwrap().session.outputs().iter().filter(|o| o.name == name || o.name.starts_with(&member)).collect()
+}
+
 #[test]
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::default();
@@ -236,7 +244,7 @@ fn every_edge_of_the_spine_is_seen() {
         assert!(said.is_empty(), "{said:?}");
         let name = name.unwrap();
         assert!(name.contains(&edge.to.node) && name.contains(&edge.from.node), "{name}");
-        until(&mut e, &line, |e| e.compiled() && named(e, &name).is_some());
+        until(&mut e, &line, |e| e.compiled() && !observed(e, &name).is_empty());
         let n = e.shown().unwrap().session.counts().1;
         until(&mut e, &line, |e| e.shown().unwrap().session.counts().1 > n + 1);
         assert_eq!(named(&e, "image").unwrap().words, image, "{line}: the frame is another");
@@ -279,11 +287,13 @@ fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
     assert!(e.library.feeding("pictures").iter().any(|w| w.name == feeding), "{feeding}");
-    assert!(make(&mut e, &format!("world pictures {feeding}")).is_empty());
-    assert!(make(&mut e, "show-edge pictures shade.pictures").is_empty());
+    assert!(make(&mut e, &format!("world world {feeding}")).is_empty());
+    assert!(make(&mut e, "show-edge world shade.pictures").is_empty());
     let name = e.shown().unwrap().doc.graph().edges.iter().find_map(|x| x.observe.clone()).expect("observed");
-    until(&mut e, "the pictures", |e| e.compiled() && named(e, &name).is_some_and(|o| !o.words.is_empty()));
-    let v = named(&e, &name).unwrap().clone();
+    // The world's edge is observed as each member held: the pictures among them.
+    let pictures = |e: &Editor| observed(e, &name).into_iter().find(|o| o.name.ends_with("pictures")).cloned();
+    until(&mut e, "the pictures", |e| e.compiled() && pictures(e).is_some_and(|o| !o.words.is_empty()));
+    let v = pictures(&e).unwrap();
     let s = e.library.value(&v).unwrap();
     let look = values::usual(&v, &s, e.library.shows(&v.ty));
     assert_eq!(look, Look::Image);
@@ -803,10 +813,10 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     frame(&mut app, key(egui::Key::ArrowDown));
     frame(&mut app, key(egui::Key::ArrowRight));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▾ face_hits  (5)") && has(&texts, "▸ dense_grid → dda  (2)"), "{texts:?}");
+    assert!(has(&texts, "▾ face_hits · exposed_faces  (3)") && has(&texts, "▸ default kernel + gpu · post  (2)"), "{texts:?}");
     frame(&mut app, key(egui::Key::ArrowLeft));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▸ face_hits  (5)") && !has(&texts, "▸ dense_grid → dda"), "{texts:?}");
+    assert!(has(&texts, "▸ face_hits · exposed_faces  (3)") && !has(&texts, "▸ default kernel + gpu · post"), "{texts:?}");
     // Typed words open every branch of a match and hide the others.
     frame(&mut app, vec![egui::Event::Text("async".into())]);
     frame(&mut app, vec![]);

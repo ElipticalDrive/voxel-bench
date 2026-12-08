@@ -789,6 +789,8 @@ fn marks<const BESIDE: bool>() -> Component {
 fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input() {
     let types = mr_core::input::stored_types(&mr_parts::library());
     let (mut others, mut fewer) = (0, 0);
+    // A type of members is held as its members, each listed among the stored types.
+    let types: Vec<_> = types.into_iter().filter(|t| !t.1.has_members()).collect();
     for (name, port) in &types {
         // A graph output asks every part its type states but those its input node states (a
         // request by its knobs, no part of the value given).

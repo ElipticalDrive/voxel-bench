@@ -11,15 +11,15 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    lights::{self, Lights},
-    materials::{self, pictures::{self, Textures, Textured}},
+    the_world::lighting::sky::{self, Lights},
+    the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Has, Io, Nil, Out, PickParts, Read, Write};
 use crate::image::Rgb;
 
 /// The features it supports, every one held.
-type Features = Has<lights::Lit, Has<Textured, Nil>>;
+type Features = Has<sky::Lit, Has<Textured, Nil>>;
 
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is.
@@ -27,8 +27,8 @@ fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F, pics:
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
     let surface = || pictures::surface(list, pics, h.material, at);
     let n = || h.part::<Orientation>();
-    let lit = f.get::<lights::Lit>();
-    Rgb(lights::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
+    let lit = f.get::<sky::Lit>();
+    Rgb(sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
 }
 
 /// The node, made with the features `F`; its field: the parts its hits hold.
@@ -45,7 +45,7 @@ impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
-        let f = F::NONE.with::<lights::Lit>(|| *io.input::<Lights>(3));
+        let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
         let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
         let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, &f, pics)).collect();
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -66,13 +66,13 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
-                .reads_with(ray_query::ORIENTATION, lights::LIGHTING)
+                .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
                 .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
-            materials::port("materials"),
-            lights::port("lights").only_with(lights::LIGHTING),
-            pictures::port("pictures"),
+            crate::edges::the_world::port("materials").reads("materials.colours"),
+            crate::edges::the_world::port("lights").reads("lighting.sky").only_with(sky::LIGHTING),
+            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
         ],
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![FnDecl {

@@ -10,7 +10,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, Cursor, CursorValue};
 
@@ -260,7 +260,7 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ";
 
 impl Layout for Bricks {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
         self.reach(lo, hi);
     }
@@ -290,7 +290,7 @@ pub fn volume(node: &Node) -> Arc<Bricks> {
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "Two levels: a top grid of 4x4x4 bricks, each empty or one of a pool; lookups resume from a cursor.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -306,7 +306,7 @@ mod tests {
     /// The levels made afresh from every non-empty cell, in one batch in the cells' order:
     /// the box just holding them.
     fn rebuilt(cells: &HashMap<[i32; 3], u16>) -> Arc<Bricks> {
-        let change = |(&cell, &material): (&[i32; 3], &u16)| world_changes::Change { cell, material };
+        let change = |(&cell, &material): (&[i32; 3], &u16)| geometry::Change { cell, material };
         let mut sorted: Vec<_> = cells.iter().map(change).collect();
         sorted.sort_unstable_by_key(|c| c.cell);
         let mut node = Node::default();
@@ -334,7 +334,7 @@ mod tests {
                     let c = [r(span) - span / 2, r(span) - 3, r(span)];
                     batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(5) as u16 });
                 }
-                let changes: Vec<_> = batch.iter().map(|(&cell, &material)| world_changes::Change { cell, material }).collect();
+                let changes: Vec<_> = batch.iter().map(|(&cell, &material)| geometry::Change { cell, material }).collect();
                 let before = node.volume().touched;
                 node.update(&Arc::new(changes.clone()));
                 assert!(node.volume().touched - before <= 2 * changes.len() as u64, "round {round}");

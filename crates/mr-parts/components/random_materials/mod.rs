@@ -3,7 +3,7 @@
 //! random; now and then exactly 0 or 1). `seed` chooses them; each frame's list is new.
 use std::sync::Arc;
 
-use crate::edges::materials::{self, Material};
+use crate::edges::the_world::materials::{self, Material};
 use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
@@ -26,7 +26,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        outputs: vec![materials::port("materials")],
+        outputs: vec![crate::edges::the_world::port("materials").gives("materials.colours")],
         knobs: vec![knob("seed", 1.0, "which colours"), knob("count", 8.0, "materials coloured")],
         functions: vec![FnDecl {
             reads: vec![Read::State],

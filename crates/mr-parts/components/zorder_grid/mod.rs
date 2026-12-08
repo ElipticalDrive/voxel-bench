@@ -12,7 +12,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -119,13 +119,13 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ";
 
 impl Layout for Grid {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
     }
     /// The changes written in place where every non-empty one is inside the bounds and a cell
     /// is left; else all made afresh.
-    fn settle(&mut self, changes: &world_changes::Value) {
+    fn settle(&mut self, changes: &geometry::Value) {
         let inside = |c: [i32; 3]| voxel_volume::within(c, self.min, self.size);
         if self.cells.is_empty() || changes.iter().any(|ch| ch.material != 0 && inside(ch.cell).is_none()) {
             return self.rebuild();
@@ -157,7 +157,7 @@ pub fn volume(node: &Node) -> Arc<Grid> {
 pub fn component() -> Component {
     kept::component::<Grid>(
         "A dense grid in Morton (Z-order) layout: every cell of the bounds, neighbours near.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -167,7 +167,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world_changes::Change;
+    use geometry::Change;
 
     fn made(cells: &[([i32; 3], u16)]) -> Grid {
         let mut t = Grid::default();

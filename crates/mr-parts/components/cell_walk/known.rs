@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     ray_query::{self, Hit, Full},
-    world_changes::{self, Change},
+    the_world::geometry::{self, Change},
 };
 use mr_core::Ray;
 use mr_core::known::{Frame, Known, given};
@@ -16,7 +16,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 }
 
 fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {
-    let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
+    let changes: geometry::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(ray_query::answers(asked))] }
 }
 
@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
         ray_query::worked::check(super::super::component(), |cells| {
-            let changes: world_changes::Value = Arc::new(cells.iter().map(|&(cell, material)| Change { cell, material }).collect());
+            let changes: geometry::Value = Arc::new(cells.iter().map(|&(cell, material)| Change { cell, material }).collect());
             given(changes)
         });
     }

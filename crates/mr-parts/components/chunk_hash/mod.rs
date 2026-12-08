@@ -15,7 +15,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, Cursor, CursorValue};
 
@@ -64,7 +64,7 @@ fn local(c: [i32; 3]) -> usize {
 }
 
 impl Layout for Chunks {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let k = cell.map(|v| v >> 4);
         if material == 0 {
@@ -247,7 +247,7 @@ pub fn volume(node: &Node) -> Arc<Chunks> {
 pub fn component() -> Component {
     kept::component::<Chunks>(
         "Dense 16x16x16 chunks in a hash map by chunk, empty chunks absent; lookups resume from a cursor.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],

@@ -1,7 +1,7 @@
 //! A generator of lights and sky for the checks of components: each frame a random sky colour
 //! and six random side lights, each number from 0 to 1 drawn as [`crate::random`] says (every
 //! bit random; now and then exactly 0 or 1). `seed` chooses them.
-use crate::edges::lights::{self, Lights};
+use crate::edges::the_world::lighting::sky::Lights;
 use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -21,7 +21,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![lights::port("lights")],
+        outputs: vec![crate::edges::the_world::port("lights").gives("lighting.sky")],
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which lights", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],

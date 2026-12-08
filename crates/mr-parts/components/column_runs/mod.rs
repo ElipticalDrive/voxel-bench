@@ -8,7 +8,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -34,15 +34,15 @@ pub struct Runs {
 }
 
 impl Layout for Runs {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     /// The cell kept among the cells; the rest waits for the batch.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
+        geometry::put(&mut self.cells, cell, material);
     }
     /// The changes applied: the columns they touch written again alone where every non-empty
     /// change is inside the bounds, else (or where unused runs grew to half of all) all made
     /// afresh.
-    fn settle(&mut self, changes: &world_changes::Value) {
+    fn settle(&mut self, changes: &geometry::Value) {
         let inside = |c: [i32; 3]| (0..3).all(|a| c[a] >= self.min[a] && c[a] < self.min[a] + self.size[a]);
         if self.size[0] == 0 || changes.iter().any(|ch| ch.material != 0 && !inside(ch.cell)) {
             return self.rebuild();
@@ -202,7 +202,7 @@ pub fn volume(node: &Node) -> Arc<Runs> {
 pub fn component() -> Component {
     kept::component::<Runs>(
         "Per column, sorted runs of equal cells, found by bisection.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -212,7 +212,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world_changes::Change;
+    use geometry::Change;
 
 
 

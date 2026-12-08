@@ -13,7 +13,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Component, Io, KnobDecl, Knobs, Mode};
 
@@ -180,7 +180,7 @@ impl Surface {
 }
 
 impl Layout for Surface {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let key = [cell[0], cell[2]];
         self.count(key, self.held(key), -1);
@@ -240,7 +240,7 @@ pub fn filled(node: &Node) -> Arc<Surface> {
 pub fn component() -> Component {
     let kept = kept::component_of::<Surface>(
         "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],

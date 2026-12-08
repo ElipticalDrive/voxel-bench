@@ -5,12 +5,12 @@ use std::sync::Arc;
 use mr_core::check::Breach;
 use crate::edges::{
     contract,
-    world_changes::{self, Change},
+    the_world::geometry::{self, Change},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 
 fn frame(changes: Vec<([i32; 3], u16)>, codes: Vec<u32>) -> Frame {
-    let changes: world_changes::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
+    let changes: geometry::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
     let want: contract::Value = Arc::new(codes.into_iter().map(Breach).collect());
     Frame { inputs: vec![given(changes)], expect: vec![Some(Expect::stored(want))] }
 }

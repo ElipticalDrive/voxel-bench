@@ -12,9 +12,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Built, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
 
@@ -128,14 +128,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The overhangs as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Overhangs: `storeys` thin floors `height` cells apart joined by pillars every `pillars` cells, holes in every floor but the ground at hashed tiles (a `holes` percent), integer arithmetic alone; then `edits` cells a value. Stresses everything that assumes one surface per column (height fields, top surfaces; column runs get many spans) while most of the volume is empty air crossed by long rays. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

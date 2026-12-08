@@ -3,14 +3,14 @@
 //! lowest cell holding them all; a cube wholly of one material is one block, a wholly empty
 //! cube nothing, any other cube is split into its eight octants (in order of digit: z, y, x
 //! bits); a cube of one cell is always a block. Every frame afresh from the cells kept.
-//! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so the
+//! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so the
 //! offsets from the lowest cell stay below 2^30.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::edges::{
     blocks::{self, Block},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -57,15 +57,15 @@ pub fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Block> {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let changes: &world_changes::Value = io.input(0);
-        world_changes::keep(&mut self.0, changes);
+        let changes: &geometry::Value = io.input(0);
+        geometry::keep(&mut self.0, changes);
         io.put::<blocks::Value>(0, Arc::new(merge(&self.0)));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_29, &[])],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[])],
         outputs: vec![blocks::port("blocks")],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],

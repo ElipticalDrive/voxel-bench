@@ -11,9 +11,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Built, Change},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
 
@@ -115,14 +115,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The noise palette as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Noise palette: one solid flat-topped box of `size` cells whose materials change by a hash, `materials` kinds, over patches of `patch` cells on a side (1 = every cell differs; `patch` = `size` gives one material). The geometry is one box, so whatever merges by material (greedy faces and boxes, runs, palettes, bricks, DAGs sharing equal subtrees) degrades from one item to one a cell as `patch` falls, while walks and height fields do not care: a ranking flip by one knob. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Shape>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

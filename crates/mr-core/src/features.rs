@@ -52,7 +52,7 @@ pub fn declared(lib: &Library) -> BTreeMap<&'static str, Feature> {
     lib.made()
         .parts
         .iter()
-        .flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs).flat_map(|p| p.only_with.clone()).collect::<Vec<_>>())
+        .flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs).flat_map(Port::all_features).collect::<Vec<_>>())
         .map(|f| (f.name, f))
         .collect()
 }
@@ -88,7 +88,7 @@ fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTree
                         .iter()
                         .enumerate()
                         .filter(|&(i, input)| f.reads_input(i) && (input.need != Need::Optional || bound(n, input.name)))
-                        .flat_map(|(_, i)| &i.only_with)
+                        .flat_map(|(_, i)| i.features())
                         .map(|f| f.name),
                 );
             }
@@ -192,7 +192,7 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .map(|(spec, c)| {
             let Some(c) = c else { return HashSet::new() };
             let held = stated.get(&spec.id).cloned().unwrap_or_default();
-            let own = |name: &str| c.inputs.iter().chain(&c.outputs).flat_map(|q| &q.only_with).any(|f| f.name == name);
+            let own = |name: &str| c.inputs.iter().chain(&c.outputs).flat_map(Port::features).any(|f| f.name == name);
             c.inputs
                 .iter()
                 .filter_map(|p| Some((p, p.parts.as_ref()?)))
@@ -208,7 +208,7 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .enumerate()
         .filter_map(|(n, s)| {
             let c = comps[n].as_ref()?;
-            let named = c.inputs.iter().chain(&c.outputs).flat_map(|p| &p.only_with).map(|f| f.name);
+            let named = c.inputs.iter().chain(&c.outputs).flat_map(Port::features).map(|f| f.name);
             let mut w: Vec<&'static str> = named.filter(|f| !on[n].contains(f)).collect();
             w.sort();
             w.dedup();

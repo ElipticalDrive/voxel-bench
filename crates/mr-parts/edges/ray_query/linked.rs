@@ -30,15 +30,14 @@ const HOWS: [How; 3] = [How::CpuApart, How::GpuApart, How::GpuFused];
 const SCENE: &str = "input view : camera data w=16 h=12 x=0 y=4 z=-12 tx=0 ty=0 tz=0
 node cam = pinhole_camera
 edge view -> cam.view
-input colours : materials r=0.5 g=0.25 b=1
-input lighting : lights r=0.1 g=0.2 b=0.3 xp=0.5 xn=0.5 yp=0.75 yn=0.25 zp=0.5 zn=0.5
+input world : world materials.colours.r=0.5 materials.colours.g=0.25 materials.colours.b=1 lighting.sky.r=0.1 lighting.sky.g=0.2 lighting.sky.b=0.3 lighting.sky.xp=0.5 lighting.sky.xn=0.5 lighting.sky.yp=0.75 lighting.sky.yn=0.25 lighting.sky.zp=0.5 lighting.sky.zn=0.5
 node prim = primary
 edge cam.camera -> prim.camera
 edge view -> prim.view
 node shade = face_shade
 edge prim.hits -> shade.hits MARK
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> shade.view
 ";
 

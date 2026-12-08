@@ -16,7 +16,7 @@ use crate::edges::{
         self, VoxelVolume,
         kept::{self, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -240,7 +240,7 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 );
 
 impl Layout for Cells {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let old = self.map.get(&cell).copied().unwrap_or(0);
         if material != 0 {
@@ -253,7 +253,7 @@ impl Layout for Cells {
         if old == material {
             return;
         }
-        world_changes::put(&mut self.map, cell, material);
+        geometry::put(&mut self.map, cell, material);
         if room_for(self.map.len()) > self.room() {
             return self.rebuild(room_for(self.map.len()));
         }
@@ -317,7 +317,7 @@ fn held(state: &[u32], words: &[u32]) -> Vec<([i32; 3], u16)> {
 pub fn component() -> Component {
     kept::component::<Cells>(
         "A hash map of the non-empty cells.",
-        world_changes::port("changes").asynchronous(),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::PerChange,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -365,8 +365,8 @@ mod tests {
                 if clearing {
                     changes.extend(kept.map.keys().filter(|_| r(9) != 9).map(|&c| (c, 0)));
                 }
-                let changes: world_changes::Value = Arc::new(
-                    changes.into_iter().map(|(cell, material)| world_changes::Change { cell, material }).collect(),
+                let changes: geometry::Value = Arc::new(
+                    changes.into_iter().map(|(cell, material)| geometry::Change { cell, material }).collect(),
                 );
                 let before = kept.room();
                 kept::updated(&mut kept, &changes);

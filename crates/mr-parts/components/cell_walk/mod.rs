@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::edges::{
     ray_query::{self, Allowed, Hit, Set, RayQuery, Rules},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -32,7 +32,7 @@ pub fn query(node: &Node) -> Cells {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let changes: &world_changes::Value = io.input(0);
+            let changes: &geometry::Value = io.input(0);
             for c in changes.iter() {
                 let key = [c.cell[2], c.cell[1], c.cell[0]];
                 if c.material == 0 {
@@ -59,7 +59,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: Rules::knobs(),
         functions: vec![

@@ -6,7 +6,7 @@
 //! the last); the device's structure is built anew over all boxes after any change.
 use std::collections::HashMap;
 
-use crate::edges::{ray_query, world_changes};
+use crate::edges::{ray_query, the_world::geometry};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// The query in WGSL. Bindings: the boxes (six floats per cell), the cells (x, y, z, material
@@ -127,7 +127,7 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         assert_eq!(f, 0, "its query's only API is wgsl");
-        let changes: &world_changes::Value = io.input(0);
+        let changes: &geometry::Value = io.input(0);
         for c in changes.iter() {
             self.apply(c.cell, c.material);
         }
@@ -145,7 +145,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         functions: vec![
             FnDecl {

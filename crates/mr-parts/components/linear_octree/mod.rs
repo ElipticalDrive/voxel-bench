@@ -9,7 +9,7 @@
 //! level L) and merges eight siblings of one material up as far as they go, each leaf put
 //! into a gap; spread afresh only where gaps run out. Lossy by design: a cell outside the cube is
 //! not held, so it states that it accepts only changes within 2^20 of the origin
-//! (`world_changes::NEAR_2_20`). It offers `empty` for aligned cubes up to 2^20 a side (one
+//! (`geometry::NEAR_2_20`). It offers `empty` for aligned cubes up to 2^20 a side (one
 //! range of codes: no leaf meets it); of any other box it cannot say.
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use crate::edges::{
         gapped::{Gapped, Slot},
         kept::{self, Extent, Kept, Layout, Update},
     },
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::Component;
 
@@ -224,7 +224,7 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 
 impl Layout for Octree {
-    type By = world_changes::Value;
+    type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let Some(r) = offset(cell) else { return };
         let old = self.material(cell);
@@ -263,7 +263,7 @@ pub fn component() -> Component {
     // It accepts only worlds inside the cube it holds.
     kept::component::<Octree>(
         "A linear octree: leaves of one material sorted by Morton code with their level, found by bisection.",
-        world_changes::port("changes").asynchronous().within(world_changes::NEAR_2_20, &[]),
+        crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_20, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
@@ -275,7 +275,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::edges::world_changes::Change;
+    use crate::edges::the_world::geometry::Change;
 
     /// The leaves made afresh from `cells`: sorted by code, eight siblings of one material at
     /// the top merged into their parent as they come.
@@ -370,7 +370,7 @@ mod tests {
         let ends = [[lo; 3], [hi; 3], [lo, hi, lo], [hi, lo, 0]];
         let changes = |cells: &[[i32; 3]]| -> mr_core::Value {
             let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
-            Box::new(Arc::new(changes) as world_changes::Value)
+            Box::new(Arc::new(changes) as geometry::Value)
         };
         assert!(region.contains(&changes(&ends)));
         assert!(!region.contains(&changes(&[[hi + 1, 0, 0]])));
@@ -426,7 +426,7 @@ mod tests {
                 kept::updated(&mut kept, &Arc::new(changes));
                 remade += (kept.leaves.made() > was) as u32;
                 batches += 1;
-                batch.iter().for_each(|(&c, &m)| world_changes::put(&mut cells, c, m));
+                batch.iter().for_each(|(&c, &m)| geometry::put(&mut cells, c, m));
                 assert_eq!(kept.leaves.entries(), afresh(&cells), "round {round}");
                 assert_eq!(kept.leaves.count(), afresh(&cells).len(), "round {round}");
                 let lo = cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));

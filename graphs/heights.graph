@@ -3,7 +3,7 @@
 input view : camera data w=320 h=200 ty=20 shift=-0.8 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : world changes
+input world : world
 node surface = top_surface
 node walk = height_march
 node prim = primary
@@ -13,10 +13,8 @@ edge surface.heightfield -> walk.heightfield
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : materials
-input lighting : lights
-edge colours -> shade.materials
-edge lighting -> shade.lights
+edge world -> shade.materials
+edge world -> shade.lights
 edge view -> prim.view
 edge view -> shade.view
 output image = shade.colour

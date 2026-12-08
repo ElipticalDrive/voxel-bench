@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{self, VoxelVolume},
-    world_changes,
+    the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -34,9 +34,9 @@ pub fn volume(node: &Node) -> Arc<Cells> {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let changes: &world_changes::Value = io.input(0);
+            let changes: &geometry::Value = io.input(0);
             let cells = Arc::make_mut(&mut self.0);
-            world_changes::keep(&mut cells.0, changes);
+            geometry::keep(&mut cells.0, changes);
         } else {
             voxel_volume::give(io, 0, volume(self));
         }
@@ -45,7 +45,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
+        inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![voxel_volume::port("volume")],
         functions: vec![
             FnDecl {

@@ -253,7 +253,7 @@ fn the_component_mr_check_one_names() {
 fn a_generator_keeps_its_promises(lib: &Library, name: &str) {
     let c = lib.component(name).expect("a component");
     for o in c.outputs.iter() {
-        if o.stored.is_none() {
+        if o.stored_form().is_none() {
             println!("{name}.{}: no stored values: skipped (read only through its readers' checks)", o.name);
             continue;
         }
@@ -280,9 +280,9 @@ fn a_generator_keeps_its_promises(lib: &Library, name: &str) {
 fn through_a_technique(lib: &Library, name: &str) -> Option<&'static str> {
     let made = lib.made();
     let probe = made.parts.iter().find(|p| p.name == name && p.meaning == Some(Meaning::Probe))?;
-    let picked = |ty| made.parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.ty == ty).count() == 1).map(|p| p.name);
+    let picked = |ty| made.parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.typed() == ty).count() == 1).map(|p| p.name);
     let t = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Compared)).find(|p| {
-        p.component.outputs.iter().any(|o| probe.component.inputs.iter().any(|i| i.ty == o.ty) && picked(o.ty) == Some(name))
+        p.component.outputs.iter().any(|o| probe.component.inputs.iter().any(|i| i.typed() == o.typed()) && picked(o.typed()) == Some(name))
     });
     Some(t.unwrap_or_else(|| panic!("{name}: a probe no technique's check draws on: nothing checks it")).name)
 }
@@ -491,7 +491,7 @@ fn fed(lib: &Library, id: &str, c: &Component, but: Option<usize>) -> String {
         let (from, port) = mr_core::meta::meanings(lib)
             .into_iter()
             .filter(|(_, _, m)| *m == Some(Meaning::Generator))
-            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.ty == input.ty).map(|o| (n, o.name)))
+            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.typed() == input.typed()).map(|o| (n, o.name)))
             .unwrap_or_else(|| panic!("no generator gives input `{}` of `{id}`", input.name));
         text += &format!("node i{i} = {from}\nedge i{i}.{port} -> {id}.{}\n", input.name);
     }
@@ -539,11 +539,11 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
     };
     let mut found = 0;
     for (generator, c, _) in parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Generator)) {
-        for port in c.outputs.iter().filter(|o| o.stored.is_none()) {
+        for port in c.outputs.iter().filter(|o| o.stored_form().is_none()) {
             let (name, probe, at) = parts
                 .iter()
                 .filter(|(_, _, m)| *m == Some(Meaning::Probe))
-                .find_map(|(n, p, _)| Some((*n, p, p.inputs.iter().position(|i| i.ty == port.ty)?)))
+                .find_map(|(n, p, _)| Some((*n, p, p.inputs.iter().position(|i| i.typed() == port.typed())?)))
                 .expect("a probe of the generator's open type");
             found += 1;
             let on = |kernel| probed(&lib, (generator, port.name), (name, probe), at, kernel);
@@ -575,7 +575,7 @@ fn stored_on_both(lib: &Library) -> Vec<(&'static str, &'static str, Vec<&'stati
     let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let mut out = vec![];
     for p in lib.made().parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)) {
-        for (at, port) in p.component.outputs.iter().enumerate().filter(|(_, o)| o.stored.is_some()) {
+        for (at, port) in p.component.outputs.iter().enumerate().filter(|(_, o)| o.stored_form().is_some()) {
             let writes = |f: &&FnDecl| f.writes.iter().any(|w| matches!(w, Write::Output { port, .. } if *port == at));
             for f in p.component.functions.iter().filter(writes) {
                 let others: Vec<&'static str> = f.apis.iter().copied().filter(|a| !native(a)).collect();
@@ -651,11 +651,11 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
         .parts
         .iter()
         .filter(|p| p.meaning == Some(Meaning::Generator) && p.component.functions.len() == 1 && p.component.outputs.len() == 1)
-        .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored.is_some())
+        .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored_form().is_some())
         .map(|p| (p.name, p.component.clone()))
         .expect("a generator writing one stored output once");
     let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
-    let (api, ty) = c.outputs[0].stored.and_then(|s| s.types.iter().find(|t| !native(t.api))).map(|t| (t.api, t.name)).expect("a GPU type of its output");
+    let (api, ty) = c.outputs[0].stored_form().and_then(|s| s.types.iter().find(|t| !native(t.api))).map(|t| (t.api, t.name)).expect("a GPU type of its output");
     let code: &'static str = Box::leak(format!("fn $self.{}() -> {ty} {{ var v: {ty}; return v; }}\n", c.functions[0].name).into_boxed_str());
     c.functions[0].apis.push(api);
     c.functions[0].reads.clear();
@@ -710,11 +710,11 @@ fn cameras_made_inside_a_region_give_the_same_rays_on_the_gpu() {
             parts
                 .iter()
                 .filter(|(_, _, m)| *m == Some(Meaning::Generator))
-                .flat_map(|(n, c, _)| c.outputs.iter().flat_map(move |o| o.within.iter().filter(move |_| o.ty == ty).map(move |w| (*n, o.name, w.when, w.region.name))))
+                .flat_map(|(n, c, _)| c.outputs.iter().flat_map(move |o| o.within.iter().filter(move |_| o.typed() == ty).map(move |w| (*n, o.name, w.when, w.region.name))))
                 .collect()
         };
-        let per_input: Vec<_> = probe.inputs.iter().map(|i| stating(i.ty)).collect();
-        if per_input.iter().any(Vec::is_empty) || probe.outputs[0].stored.is_none() {
+        let per_input: Vec<_> = probe.inputs.iter().map(|i| stating(i.typed())).collect();
+        if per_input.iter().any(Vec::is_empty) || probe.outputs[0].stored_form().is_none() {
             continue;
         }
         for choice in per_input[0].iter() {
@@ -1207,18 +1207,18 @@ impl<'a> Wiring<'a> {
     /// where there is one, then a generator's, else that of the first component that can be
     /// bound.
     fn provider(&mut self, input: &Port, inside: &[Region], apis: &[&'static str], path: &[&str]) -> Option<String> {
-        let fits = |m: &&Made| m.ty == input.ty && m.inside == inside && apis.iter().all(|a| m.apis.contains(a));
+        let fits = |m: &&Made| m.ty == input.typed() && m.inside == inside && apis.iter().all(|a| m.apis.contains(a));
         if let Some(m) = self.made.iter().find(fits) {
             return Some(m.from.clone());
         }
         let parts = self.parts;
         let mut order: Vec<&Part> = parts.iter().filter(|p| !path.contains(&p.0)).collect();
-        let fused = |p: &Part| self.sharing && p.1.outputs.iter().position(|o| o.ty == input.ty).is_some_and(|o| fuses(&p.1, o));
+        let fused = |p: &Part| self.sharing && p.1.outputs.iter().position(|o| o.typed() == input.typed()).is_some_and(|o| fuses(&p.1, o));
         order.sort_by_key(|p| (!fused(p), p.2 != Some(Meaning::Generator)));
         for (name, c, _) in order {
-            let Some(port) = c.outputs.iter().position(|o| o.ty == input.ty) else { continue };
+            let Some(port) = c.outputs.iter().position(|o| o.typed() == input.typed()) else { continue };
             let out = &c.outputs[port];
-            if out.stored.is_none() && !apis.iter().all(|a| opens(c, port, a)) {
+            if out.stored_form().is_none() && !apis.iter().all(|a| opens(c, port, a)) {
                 continue;
             }
             let staying: Option<Vec<_>> = inside.iter().map(|r| out.within.iter().find(|w| w.region == *r)).collect();
@@ -1271,14 +1271,14 @@ fn shown(
     sharing: bool,
 ) -> Option<String> {
     let mut w = Wiring::new(lib, parts, places, sharing);
-    let read_at = |p: usize| places.iter().copied().find(|x| c.outputs[p].stored.is_none() && opens(c, p, x.api));
+    let read_at = |p: usize| places.iter().copied().find(|x| c.outputs[p].stored_form().is_none() && opens(c, p, x.api));
     let read_at: Vec<Option<Place>> = (0..c.outputs.len()).map(read_at).collect();
     let called: Vec<CalledIn> = read_at.iter().enumerate().filter_map(|(p, x)| Some((p, (*x)?.api))).collect();
     let id = w.node((name, c), knobs, places, &called, None, &[])?;
     let mut shown = vec![];
     for (p, port) in c.outputs.iter().enumerate() {
         let from = format!("{id}.{}", port.name);
-        let stored = port.stored.is_some();
+        let stored = port.stored_form().is_some();
         if stored {
             shown.push(from.clone());
             if !sharing {
@@ -1294,9 +1294,9 @@ fn shown(
                 true => matches!(f.domain, Domain::Grid(_)) && f.reads.contains(&Read::Input { input: i, how: Access::AtOwn }),
                 false => f.domain != Domain::Open && f.reads_input(i),
             };
-            let takes = |i: &usize| r.inputs[*i].ty == port.ty && r.functions.iter().any(|f| reads(*i, f));
+            let takes = |i: &usize| r.inputs[*i].typed() == port.typed() && r.functions.iter().any(|f| reads(*i, f));
             let Some(at) = (0..r.inputs.len()).find(takes) else { continue };
-            let Some(out) = r.outputs.iter().find(|o| o.stored.is_some()) else { continue };
+            let Some(out) = r.outputs.iter().find(|o| o.stored_form().is_some()) else { continue };
             let was = w.mark();
             match w.node((reader, r), &[], &on, &[], Some((at, &from)), &[]) {
                 Some(id) => {
@@ -1709,7 +1709,7 @@ fn a_planted_region_is_respected() {
         // frame at the defaults shows whether they do leave it (the size it gives may lie inside).
         let own = |w: &&mr_core::Within| w.when.iter().any(|&(k, v)| default(k) != v);
         let first = |p: &mr_core::Port| {
-            let stored = p.stored.as_ref()?;
+            let stored = p.stored_form()?;
             let text = format!("node g = {n}\noutput out = g.{}\n", p.name);
             let mut program = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).ok()?;
             Some((stored.download)(&program.frame().unwrap_or_else(|f| panic!("{text}{f}")).remove(0).words, None))
@@ -1728,7 +1728,7 @@ fn a_planted_region_is_respected() {
             if meaning(&lib, &c) != Some(Meaning::Compared) || !has_reference(&lib, &c) || !c.functions.iter().all(|f| f.apis.iter().any(|a| native(a))) {
                 return None;
             }
-            c.inputs.iter().enumerate().find_map(|(i, p)| regions.iter().find(|r| (r.ty)() == p.ty && p.within.is_empty()).map(|r| (*name, i, *r)))
+            c.inputs.iter().enumerate().find_map(|(i, p)| regions.iter().find(|r| (r.ty)() == p.typed() && p.within.is_empty()).map(|r| (*name, i, *r)))
         })
         .expect("a technique with an input some generator's region is of");
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
@@ -1914,7 +1914,7 @@ fn breaking(name: &'static str, case: usize) -> Component {
     let functions = (0..contract.inputs.len())
         .map(|p| {
             let port = &contract.inputs[p];
-            let (domain, how) = match port.stored {
+            let (domain, how) = match port.stored_form() {
                 None => (Domain::Open, Out::Callable),
                 Some(_) => (Domain::Once, Out::Emit),
             };
@@ -1924,7 +1924,12 @@ fn breaking(name: &'static str, case: usize) -> Component {
     let mut planted = Component {
         doc: "a planted source",
         inputs: vec![],
-        outputs: contract.inputs.iter().map(|p| Port { within: vec![], ..p.clone() }).collect(),
+        // Each giving the parts its input reads (a port of members gives the members read).
+        outputs: contract
+            .inputs
+            .iter()
+            .map(|p| Port { within: vec![], gives: p.reads.iter().map(|r| r.0).collect(), reads: vec![], ..p.clone() })
+            .collect(),
         knobs: vec![],
         functions,
         new: mr_core::node_maker(move |_| Box::new(Source(name, case))),
@@ -1945,12 +1950,12 @@ fn the_declared_checks_of_every_source_are_the_contracts_of_its_outputs() {
     let lib = mr_parts::library();
     assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
     let types = |ports: &[Port]| {
-        let mut t: Vec<_> = ports.iter().map(|p| p.ty).collect();
+        let mut t: Vec<_> = ports.iter().map(|p| p.typed()).collect();
         t.sort();
         t
     };
     let breaches = |p: &Port| {
-        p.stored.as_ref().is_some_and(|s| s.measure.is_some_and(|m| {
+        p.stored_form().is_some_and(|s| s.measure.is_some_and(|m| {
             let d = m(&vec![0; s.words], &vec![1; s.words]);
             !d.is_empty() && d.iter().all(|d| d.kind == "breach")
         }))
@@ -1981,7 +1986,7 @@ fn a_planted_contract_breach_is_caught() {
         let c = lib.component(name).unwrap();
         let cases = (c.known)();
         let breaching = |k: &Known| {
-            k.frames[0].expect.iter().zip(&c.outputs).any(|(e, port)| match (e, port.stored) {
+            k.frames[0].expect.iter().zip(&c.outputs).any(|(e, port)| match (e, port.stored_form()) {
                 (Some(Expect::Stored(v)), Some(s)) => (s.upload)(v).iter().any(|w| *w != 0),
                 _ => false,
             })
@@ -2072,14 +2077,14 @@ fn a_component_naming_an_api_wrongly_is_refused() {
 fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Library, Component) {
     let made = lib.made();
     let generator = |ty: TypeId| {
-        let gives = |p: &&mr_core::meta::Part| p.component.outputs.iter().any(|o| o.ty == ty);
+        let gives = |p: &&mr_core::meta::Part| p.component.outputs.iter().any(|o| o.typed() == ty);
         made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find(gives).map(|p| p.component.clone())
     };
     let fits = |c: &Component| {
-        c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty) && generator(i.ty).is_some())
+        c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.typed() == i.typed()) && generator(i.typed()).is_some())
     };
     let (name, api, broken, mended) = mr_testing::unbuildable_where(lib, fits);
-    let provider = generator(lib.component(name).unwrap().inputs[0].ty).expect("a generator of its first input");
+    let provider = generator(lib.component(name).unwrap().inputs[0].typed()).expect("a generator of its first input");
     (name, api, broken, mended, provider)
 }
 
@@ -2090,7 +2095,7 @@ fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Li
 fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
     let lib = mr_parts::library();
     let made = lib.made();
-    let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.outputs.iter().any(|o| o.ty == ty));
+    let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.outputs.iter().any(|o| o.typed() == ty));
     let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let other = made
         .parts
@@ -2099,7 +2104,7 @@ fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
             let c = &p.component;
             p.meaning == Some(Meaning::Compared)
                 && c.code.iter().any(|(a, _)| !native(a))
-                && c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.ty == i.ty) && !generated(i.ty))
+                && c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.typed() == i.typed()) && !generated(i.typed()))
         })
         .expect("a technique whose first input no generator gives")
         .component
@@ -2123,8 +2128,8 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
     }
     let lib = mr_parts::library();
     let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
-    let ty = lib.component(name).unwrap().inputs[0].ty;
-    let gives = |c: &Component| c.outputs.iter().any(|o| o.ty == ty);
+    let ty = lib.component(name).unwrap().inputs[0].typed();
+    let gives = |c: &Component| c.outputs.iter().any(|o| o.typed() == ty);
     let mut planted = provider.clone();
     for f in &mut planted.functions {
         f.apis = vec!["unopenable"];
@@ -2174,8 +2179,8 @@ fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
     }
     let lib = mr_parts::library();
     let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
-    let ty = lib.component(name).unwrap().inputs[0].ty;
-    let gives = |c: &Component| c.outputs.iter().any(|o| o.ty == ty);
+    let ty = lib.component(name).unwrap().inputs[0].typed();
+    let gives = |c: &Component| c.outputs.iter().any(|o| o.typed() == ty);
     let copy = |apis: Vec<&'static str>| {
         let mut c = provider.clone();
         for f in &mut c.functions {

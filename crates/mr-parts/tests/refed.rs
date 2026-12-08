@@ -83,7 +83,7 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
         eprintln!("SKIPPED: {e:?}");
         return;
     }
-    let inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
+    let inputs: Vec<(String, String)> = mr_parts::inputs_of(&g);
     let mut feeder = mr_testing::feeder(&inputs);
     feeder.set(mr_testing::world(&g), "edits", 20.0).unwrap();
     let made = g.clone();
@@ -100,7 +100,9 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     let restarted = r.restart().wait().unwrap();
     assert_eq!(restarted.refused, Vec::<String>::new());
     let named = &restarted.restarted;
-    assert!(named.iter().all(|n| g.inputs.iter().any(|i| &i.name == n)), "{named:?}");
+    // Each an input of the graph or a member of one (an input of a type of members stands as
+    // its members held).
+    assert!(named.iter().all(|n| g.inputs.iter().any(|i| mr_parts::feed::is(n, &i.name))), "{named:?}");
     assert!(named.iter().enumerate().all(|(k, n)| !named[..k].contains(n)), "{named:?}");
     let lib = mr_parts::library();
     let store = mr_testing::storage(&g);
@@ -110,7 +112,7 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     let mut p = Program::compile(&g, &lib).unwrap();
     p.set_knob(&store.id, knob.name, value).unwrap();
     let by_knob = p.restarted();
-    assert!(by_knob.contains(&mr_testing::world(&g).to_string()), "{by_knob:?}");
+    assert!(by_knob.iter().any(|i| mr_parts::feed::is(i, mr_testing::world(&g))), "{by_knob:?}");
     assert!(by_knob.iter().all(|i| named.contains(i)), "{by_knob:?} not all in {named:?}");
     feeder.restart_inputs(&restarted.restarted);
     assert_eq!(shoot(&r, &mut feeder).matching(&first), 1.0, "the image after the restart");

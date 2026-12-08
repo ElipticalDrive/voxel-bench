@@ -2,7 +2,7 @@
 //! upper half of space (+y up: y from 1/16 to 1, x and z from -1 to 1, the vector then scaled to
 //! length 1) and a random strength per colour component from 0 to 1, each number drawn as
 //! [`crate::random`] says (now and then exactly 0 or 1 for the strength). `seed` chooses them.
-use crate::edges::sunlight::{self, Sunlight};
+use crate::edges::the_world::lighting::sunlight::{self, Sunlight};
 use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -24,7 +24,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![sunlight::port("sun")],
+        outputs: vec![crate::edges::the_world::port("sun").gives("lighting.sun")],
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which sunlight", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],

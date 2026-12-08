@@ -1,5 +1,5 @@
 //! Makes materials.
-use crate::edges::materials;
+use crate::edges::the_world::materials;
 use mr_core::{EdgeOf, MetaField, NodeType};
 
 pub fn node_type() -> NodeType {

@@ -207,8 +207,11 @@ impl Check {
     pub fn beside(graph: &Graph, stated: &[Stated], reference: &Graph) -> Result<Check, String> {
         let (reference, cases) = Check::reference(graph, stated, reference)?;
         // The input nodes the pipeline reads: those an edge reads once its features are traced
-        // (an input read only where a feature is left out is dropped, as any unread one).
-        let read = mr_core::features::apply(graph, &crate::library()).map_or_else(|_| graph.clone(), |(g, _)| g);
+        // (an input read only where a feature is left out is dropped, as any unread one), an
+        // input of a type of members standing as its members read ([`mr_core::members`]).
+        let lib = crate::library();
+        let read = mr_core::features::apply(graph, &lib).map_or_else(|_| graph.clone(), |(g, _)| g);
+        let read = mr_core::members::traced(&read, &lib).map_or(read, |(g, _)| g);
         let inputs: Vec<(String, String)> = read
             .inputs
             .iter()

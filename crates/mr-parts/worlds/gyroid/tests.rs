@@ -57,7 +57,7 @@ fn its_cells_are_full_where_the_formula_says_but_at_the_bound() {
     let values = defaults();
     let s = Shape::of(&values);
     let t = values[2];
-    let whole: HashMap<[i32; 3], u16> = cells(&world_changes::feed::<Edited<Shape>>(&values)()).iter().map(|c| (c.cell, c.material)).collect();
+    let whole: HashMap<[i32; 3], u16> = cells(&geometry::feed::<Edited<Shape>>(&values)()).iter().map(|c| (c.cell, c.material)).collect();
     for x in 0..s.extent {
         for y in 0..s.extent {
             for z in 0..s.extent {
@@ -99,17 +99,17 @@ fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
     let mut values = defaults();
     let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
     values[edits] = 4.0;
-    let mut a = world_changes::feed::<Edited<Shape>>(&values);
+    let mut a = geometry::feed::<Edited<Shape>>(&values);
     let first = cells(&a());
     assert_eq!(first, Shape::of(&values).whole(0));
     let (lo, s) = Shape::of(&values).cube();
     assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
     let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
     assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = world_changes::feed::<Edited<Shape>>(&values);
+    let mut b = geometry::feed::<Edited<Shape>>(&values);
     assert_eq!(cells(&b()), first);
     assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = world_changes::feed::<Edited<Shape>>(&with("seed", 1.0));
+    let mut other = geometry::feed::<Edited<Shape>>(&with("seed", 1.0));
     assert_eq!(cells(&other()), first, "the gyroid is not random");
     assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
 }
@@ -133,7 +133,7 @@ fn it_is_empty_at_thickness_0_full_at_2_and_between_in_between() {
         for period in [4.0, 9.0, 999.0] {
             let count = |t: f64| {
                 let values = [extent, period, t, 4.0, 0.0];
-                cells(&world_changes::feed::<Edited<Shape>>(&values)()).len() as i32
+                cells(&geometry::feed::<Edited<Shape>>(&values)()).len() as i32
             };
             let e = Shape::of(&[extent, period, 0.0, 0.0, 0.0]).extent;
             assert_eq!(count(0.0), 0);

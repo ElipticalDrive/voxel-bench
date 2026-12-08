@@ -1,5 +1,5 @@
 //! The sun of an hour of a day, the same each frame: its direction by the plain solar-position
-//! rule of [`crate::edges::sunlight::day`] (knobs `hour`, `latitude`, `day`; +x east, +y up,
+//! rule of [`crate::edges::the_world::lighting::sunlight::day`] (knobs `hour`, `latitude`, `day`; +x east, +y up,
 //! +z south). With s the sine of its elevation, its strength is smooth(0, 0.1, s) times the
 //! colour (1, 0.5, 0.2) turning white (1, 1, 1) by smooth(0, 0.5, s) (smooth: the smooth step
 //! of `day::smooth`): 0 at and below the horizon, rising to full and white by an elevation of
@@ -11,7 +11,7 @@
 //! across it. The takers are safe with it: its strength is 0 there, so the direct term
 //! (strength times n . toward times the share seen) is 0 whatever the direction, and a shadow
 //! ray cast along it is an ordinary ray upwards.
-use crate::edges::sunlight::{self, Sunlight, day::{self, Day, sunlight as sun}};
+use crate::edges::the_world::lighting::sunlight::{Sunlight, day::{self, Day, sunlight as sun}};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, Out, Write};
 
 struct Node(Day);
@@ -24,7 +24,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![sunlight::port("sun")],
+        outputs: vec![crate::edges::the_world::port("sun").gives("lighting.sun")],
         knobs: day::knobs(),
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],

@@ -20,9 +20,9 @@
 use std::any::TypeId;
 
 use crate::edges::{
-    lights::{self, Lighting, Lights},
-    materials::{self, Coloured},
-    world_changes::{self, Change, Edited, Seeded},
+    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::materials::{self, Coloured},
+    the_world::geometry::{self, Change, Edited, Seeded},
 };
 use crate::random::{hash, hash3};
 
@@ -165,14 +165,14 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The helix as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::sunlight::day::sunlit(crate::World {
+    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
         doc: "Helix: spiral stairs, one around each of a grid of pillars `spacing` apart in a cube of `size` cells, `width` cells wide, climbing one cell a step and `storey` steps a turn along square rings, each stair's starting step and its turning by a hash of its pillar and `seed`. Large axis-aligned boxes and runs gain little (one short span a storey in every column, boxes one step across); faces of all six directions in every view, long free rays between the pillars. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
-            (TypeId::of::<world_changes::Value>(), world_changes::feed::<Edited<Shape>>),
+            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
             (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), lights::feed::<Shape>),
+            (TypeId::of::<Lights>(), sky::feed::<Shape>),
         ],
     })
 }

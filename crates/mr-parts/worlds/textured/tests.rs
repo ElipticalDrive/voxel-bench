@@ -14,5 +14,5 @@ fn its_pictures_survive_their_stored_form_and_give_known_texels() {
     // Material 3 on -x, and a material past the end: none.
     assert_eq!(p.texel(3, 1, [0.5, 0.5]), None);
     assert_eq!(p.texel(9, 0, [0.5, 0.5]), None);
-    assert_eq!(world_changes::feed::<Edited<Shape>>(&[3.0, 0.0, 0.0])().len(), 12);
+    assert_eq!(geometry::feed::<Edited<Shape>>(&[3.0, 0.0, 0.0])().len(), 12);
 }

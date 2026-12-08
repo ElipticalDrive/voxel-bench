@@ -192,15 +192,22 @@ fn fields_are_driven_until_typed() {
     }
 }
 
+/// The spine with its lights from a second world input, `sky`: a graph of two inputs of type
+/// world.
+fn two_worlds() -> String {
+    let text = graph_text("spine.graph").replace("edge world -> shade.lights", "edge sky -> shade.lights");
+    text.replace("input world : world\n", "input world : world\ninput sky : world\n")
+}
+
 /// With several worlds and none chosen, each input a world could feed offers the choice; a world
 /// chosen for one input feeds every input of the graph it feeds that has none chosen; one chosen
 /// after for one of them changes that one only; the graph runs.
 #[test]
 fn a_world_chosen_for_one_input_feeds_the_others_it_can() {
-    let mut e = unchosen(&graph_text("spine.graph"));
+    let mut e = unchosen(&two_worlds());
     let tests = mr_testing::tests_world();
     let other = e.library.worlds.iter().map(|w| w.name).find(|w| *w != tests).expect("several worlds");
-    for i in ["world", "colours", "lighting"] {
+    for i in ["world", "sky"] {
         assert!(says(&lines(&e, i), "world: none chosen"), "{i}: {:?}", lines(&e, i));
     }
     let chosen = |e: &Editor| {
@@ -208,14 +215,40 @@ fn a_world_chosen_for_one_input_feeds_the_others_it_can() {
         all.sort();
         all
     };
-    let these = |w: [&str; 3]| ["colours", "lighting", "world"].into_iter().zip(w).map(|(i, w)| (i.to_string(), w.to_string())).collect::<Vec<_>>();
-    // Chosen for one input: the others it feeds take it.
-    make(&mut e, &[&format!("world lighting {other}")]);
-    assert_eq!(chosen(&e), these([other, other, other]));
-    assert!(says(&lines(&e, "colours"), &format!("world: {other}")) && says(&lines(&e, "colours"), "fed by the same world"));
-    // Another for one of them: those chosen keep theirs.
+    let these = |w: [&str; 2]| ["sky", "world"].into_iter().zip(w).map(|(i, w)| (i.to_string(), w.to_string())).collect::<Vec<_>>();
+    // Chosen for one input: the other takes it (its settings held on the first, `world`).
+    make(&mut e, &[&format!("world sky {other}")]);
+    assert_eq!(chosen(&e), these([other, other]));
+    assert!(says(&lines(&e, "sky"), &format!("world: {other}")) && says(&lines(&e, "sky"), "fed by the same world"), "{:?}", lines(&e, "sky"));
+    // Another for one of them: the one chosen keeps its own.
     make(&mut e, &[&format!("world world {tests}")]);
-    assert_eq!(chosen(&e), these([other, other, tests]));
+    assert_eq!(chosen(&e), these([other, tests]));
+    settled(&mut e, SIZE);
+}
+
+/// The toolbar's inputs menu: every input some world feeds, each with exactly the worlds feeding
+/// it; a world picked for one input (the sky) feeds that input alone, the other keeping its
+/// own; the graph runs with its inputs from two worlds.
+#[test]
+fn a_world_picked_for_one_input_feeds_that_input_alone() {
+    let mut e = editor(&two_worlds());
+    let tests = mr_testing::tests_world();
+    let graph = open(&e).doc.graph().clone();
+    let listed = boundary::sources(&graph, &e.library);
+    let mut names: Vec<_> = listed.iter().map(|(i, _)| i.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["sky", "world"]);
+    for (input, worlds) in &listed {
+        let ty = &graph.inputs.iter().find(|i| &i.name == input).unwrap().ty;
+        let feeding: Vec<_> = e.library.feeding(ty).iter().map(|w| w.name).collect();
+        assert_eq!(worlds.iter().map(|w| w.name).collect::<Vec<_>>(), feeding, "{input}");
+    }
+    let other = listed[0].1.iter().map(|w| w.name).find(|w| *w != tests).expect("another world");
+    make(&mut e, &[&format!("world sky {other}")]);
+    let mut chosen = open(&e).around.worlds.clone();
+    chosen.sort();
+    let want = [("sky", other), ("world", tests)].map(|(i, w)| (i.to_string(), w.to_string()));
+    assert_eq!(chosen, want.to_vec());
     settled(&mut e, SIZE);
 }
 
@@ -228,16 +261,14 @@ fn one_world_picked_feeds_every_input_it_can() {
     let tests = mr_testing::tests_world();
     let listed = boundary::feeders(open(&e).doc.graph(), &e.library);
     let feeding = |i: &str| e.library.feeding(&open(&e).doc.graph().inputs.iter().find(|n| n.name == i).unwrap().ty).len();
-    for i in ["world", "colours", "lighting"] {
-        assert_eq!(listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == i)).count(), feeding(i), "{i}");
-    }
+    assert_eq!(listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == "world")).count(), feeding("world"));
     let other = listed.iter().map(|(w, _)| w.name).find(|w| *w != tests).expect("several worlds");
     let chosen = |e: &Editor| {
         let mut all = open(e).around.worlds.clone();
         all.sort();
         all
     };
-    let all = |w: &str| ["colours", "lighting", "world"].map(|i| (i.to_string(), w.to_string())).to_vec();
+    let all = |w: &str| ["world"].map(|i| (i.to_string(), w.to_string())).to_vec();
     make(&mut e, &[&format!("world world {tests}"), &format!("worlds {other}")]);
     assert_eq!(chosen(&e), all(other));
     let said = refused(&mut e, "worlds no_such_world");
@@ -248,49 +279,18 @@ fn one_world_picked_feeds_every_input_it_can() {
     settled(&mut e, SIZE);
 }
 
-/// The toolbar's inputs menu: every input some world feeds, each with exactly the worlds feeding
-/// it; a world picked for one input (the lighting) feeds that input alone, the others keeping
-/// theirs; the graph runs with its inputs from two worlds.
-#[test]
-fn a_world_picked_for_one_input_feeds_that_input_alone() {
-    let mut e = editor(&graph_text("spine.graph"));
-    let tests = mr_testing::tests_world();
-    let graph = open(&e).doc.graph().clone();
-    let listed = boundary::sources(&graph, &e.library);
-    let mut names: Vec<_> = listed.iter().map(|(i, _)| i.as_str()).collect();
-    names.sort();
-    assert_eq!(names, ["colours", "lighting", "world"]);
-    for (input, worlds) in &listed {
-        let ty = &graph.inputs.iter().find(|i| &i.name == input).unwrap().ty;
-        let feeding: Vec<_> = e.library.feeding(ty).iter().map(|w| w.name).collect();
-        assert_eq!(worlds.iter().map(|w| w.name).collect::<Vec<_>>(), feeding, "{input}");
-    }
-    let lighting = &listed.iter().find(|(i, _)| i == "lighting").unwrap().1;
-    let other = lighting.iter().map(|w| w.name).find(|w| *w != tests).expect("another world lights");
-    make(&mut e, &[&format!("world lighting {other}")]);
-    let mut chosen = open(&e).around.worlds.clone();
-    chosen.sort();
-    let want = [("colours", tests), ("lighting", other), ("world", tests)].map(|(i, w)| (i.to_string(), w.to_string()));
-    assert_eq!(chosen, want.to_vec());
-    settled(&mut e, SIZE);
-}
-
 #[test]
 fn one_world_feeds_its_inputs() {
     let mut e = editor(&graph_text("spine.graph"));
     let before = settled(&mut e, SIZE);
     let world = e.library.worlds.iter().find(|w| w.name == mr_testing::tests_world()).unwrap().clone();
     let named = format!("world: {}", world.name);
-    // Its settings once, on the first input it feeds; the others say so.
+    // Its settings on the world input.
     let first = lines(&e, "world");
     assert!(says(&first, &named));
     for (name, default, _) in world.settings {
         let r = row(&first, name);
         assert_eq!((r.value, r.default, r.by), (*default, Some(*default), None));
-    }
-    for other in ["colours", "lighting"] {
-        let l = lines(&e, other);
-        assert!(says(&l, &named) && says(&l, "fed by the same world") && !l.iter().any(|l| matches!(l, Line::Row(_))), "{l:?}");
     }
     // The picker of its worlds.
     let Some(Line::Pick { choice, .. }) = first.first() else { panic!("{first:?}") };
@@ -389,16 +389,16 @@ fn features_are_rows_of_outputs() {
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through
 /// a spine of its own into an output of its own.
 const TWO_VIEWS: &str = "input near : camera data w=64 h=40 lighting=1\ninput far : camera data w=64 h=40 lighting=0\n\
-     input world : world changes\ninput colours : materials\ninput lighting : lights\n\
+     input world : world\n\
      node store = dense_grid\nnode walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
      node cam_n = pinhole_camera\nnode prim_n = primary\nnode shade_n = face_shade\n\
      edge near -> cam_n.view\nedge cam_n.camera -> prim_n.camera\nedge walk.query -> prim_n.query\n\
-     edge near -> prim_n.view\nedge prim_n.hits -> shade_n.hits\nedge colours -> shade_n.materials\n\
-     edge lighting -> shade_n.lights\nedge near -> shade_n.view\n\
+     edge near -> prim_n.view\nedge prim_n.hits -> shade_n.hits\nedge world -> shade_n.materials\n\
+     edge world -> shade_n.lights\nedge near -> shade_n.view\n\
      node cam_f = pinhole_camera\nnode prim_f = primary\nnode shade_f = face_shade\n\
      edge far -> cam_f.view\nedge cam_f.camera -> prim_f.camera\nedge walk.query -> prim_f.query\n\
-     edge far -> prim_f.view\nedge prim_f.hits -> shade_f.hits\nedge colours -> shade_f.materials\n\
-     edge lighting -> shade_f.lights\nedge far -> shade_f.view\n\
+     edge far -> prim_f.view\nedge prim_f.hits -> shade_f.hits\nedge world -> shade_f.materials\n\
+     edge world -> shade_f.lights\nedge far -> shade_f.view\n\
      output lit = shade_n.colour\noutput flat = shade_f.colour\n";
 
 #[test]
@@ -412,7 +412,7 @@ fn each_output_shows_the_features_of_its_own_view() {
     // the far view's lighting, not requested, leaves out.
     let made = &open(&e).session.status().unwrap().made_from;
     let edges = open(&e).doc.graph().edges.iter().map(|g| format!("{} -> {}", g.from, g.to));
-    let kept: Vec<String> = edges.filter(|g| g != "lighting.value -> shade_f.lights").collect();
+    let kept: Vec<String> = edges.filter(|g| g != "world.value -> shade_f.lights").collect();
     assert_eq!(*made, kept);
     // Each output's row is its own view's knob, its `left out` line its own view's.
     let sets = |input: &str| Sets::Field { input: input.into(), field: "lighting".into(), driven: false };
@@ -720,13 +720,12 @@ fn textured(e: &Editor) -> &'static str {
 /// the world of known pictures.
 fn pictured() -> Editor {
     let text = "input view : camera data w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5 lighting=1 textures=1\n\
-         input cells : world changes\ninput colours : materials\ninput lighting : lights\n\
-         input pictures : pictures\n\
+         input cells : world\n\
          node cam = pinhole_camera\nnode store = dense_grid\nnode walk = dda\nnode prim = primary\nnode shade = face_shade\n\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
-         edge view -> shade.view\nedge pictures -> shade.pictures\noutput image = shade.colour\n";
+         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
+         edge view -> shade.view\nedge cells -> shade.pictures\noutput image = shade.colour\n";
     let mut e = unchosen(text);
     let world = textured(&e);
     let inputs: Vec<String> = boundary::sources(open(&e).doc.graph(), &e.library).into_iter().map(|(i, _)| i).collect();
@@ -741,7 +740,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     let mut e = pictured();
     // The world is listed for the pictures, its knobs shown.
     let sources = boundary::sources(open(&e).doc.graph(), &e.library);
-    assert!(sources.iter().any(|(i, w)| i == "pictures" && w.iter().any(|w| w.name == textured(&e))), "{:?}", sources.iter().map(|s| &s.0).collect::<Vec<_>>());
+    assert!(sources.iter().any(|(i, w)| i == "cells" && w.iter().any(|w| w.name == textured(&e))), "{:?}", sources.iter().map(|s| &s.0).collect::<Vec<_>>());
     // One of its inputs holds its settings, the others say they are fed by the same world.
     let inputs: Vec<String> = sources.iter().map(|s| s.0.clone()).collect();
     let rows = |i: &String| lines(&e, i).into_iter().filter_map(|l| if let Line::Row(r) = l { Some(r) } else { None }).collect::<Vec<_>>();
