@@ -9,39 +9,32 @@
 //! With the feature `textures` (pictures fed on the port `pictures`): the surface's colour is
 //! the texel at the place on the side hit where its material has a picture there.
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
     the_world::lighting::sky::{self, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Set},
+    ray_query::{self, Hit, Orientation, Set},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
+use mr_core::{Component, DynNode, Io, KnobDecl, PickParts};
 use crate::image::Rgb;
+use crate::nodes::shading;
 
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side seen through the medium; unlit,
 /// black and the colour as it is.
 #[inline]
 fn shade<O: Set, F: Set>(density: [f32; 3], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    let surface = || pictures::surface(list, pics, h.material, at);
+    let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let through = |c, l: &Lights| sky::medium::through(density, h.t, c, l.sky);
     Rgb(sky::lit::colour(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through))
 }
 
 /// The same per pixel, in WGSL.
-const WGSL: &str = concat!(
-    "\n$with textures\n",
-    pictures::texel_wgsl!(),
-    "$end\n",
-    sky::lit::colour_wgsl!(
-        "vec3<f32>(l.r, l.g, l.b)",
-        "lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.red), f32($knob.green), f32($knob.blue)), h.t)"
-    )
+const WGSL: &str = shading::wgsl!(
+    "vec3<f32>(l.r, l.g, l.b)",
+    "lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.red), f32($knob.green), f32($knob.blue)), h.t)"
 );
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then the densities
@@ -69,14 +62,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
         let density = self.1;
-        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| shade(density, h, list, &f, pics)).collect();
-        let out = Field { values };
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        shading::run::<S, F>(io, |_, h, list, f, pics| shade(density, h, list, f, pics))
     }
 }
 
@@ -93,16 +80,7 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
-                .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            sky::medium::port("lights").only_with(sky::LIGHTING),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: shading::ports(sky::medium::port("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: ["red", "green", "blue"]
             .into_iter()
@@ -114,18 +92,7 @@ pub fn component() -> Component {
                 ..Default::default()
             })
             .collect(),
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),

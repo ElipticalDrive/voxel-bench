@@ -7,17 +7,16 @@
 //! With the feature `textures` (pictures fed on the port `pictures`): the surface's colour is
 //! the texel at the place on the side hit where its material has a picture there.
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
+    field,
     the_world::lighting::sky::{self, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Set},
+    ray_query::{self, Hit, Orientation, Set},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
+use mr_core::{Component, DynNode, Io, KnobDecl, PickParts};
 use crate::image::Rgb;
+use crate::nodes::shading;
 
 /// The sky's factor in row `y` of `rows`: 1 - fall * (y + 0.5) / rows, each step an f32 one.
 #[inline]
@@ -30,22 +29,16 @@ fn gradient(fall: f32, y: u32, rows: u32) -> f32 {
 /// is.
 #[inline]
 fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    let surface = || pictures::surface(list, pics, h.material, at);
+    let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let miss = |sky: [f32; 3]| sky.map(|c| c * gradient(fall, px[1], screen[1]));
     Rgb(sky::lit::colour(h.material, f.get::<sky::Lit>(), miss, surface, n, |c, _| c))
 }
 
 /// The same per pixel, in WGSL.
-const WGSL: &str = concat!(
-    "\n$with textures\n",
-    pictures::texel_wgsl!(),
-    "$end\n",
-    sky::lit::colour_wgsl!(
-        "vec3<f32>(l.r, l.g, l.b) * (1.0 - f32($knob.fall) * ((f32(px.y) + 0.5) / f32(screen.y)))",
-        "c"
-    )
+const WGSL: &str = shading::wgsl!(
+    "vec3<f32>(l.r, l.g, l.b) * (1.0 - f32($knob.fall) * ((f32(px.y) + 0.5) / f32(screen.y)))",
+    "c"
 );
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then `fall`.
@@ -72,16 +65,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
-        let (extent, rows, fall) = (io.extent, io.rows, self.1);
-        let row = hits.rows(extent[0], rows);
-        let w = extent[0] as usize;
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * w + px[0] as usize];
-        let out = Field::from_fn(extent, rows, |px| shade(fall, px, extent, at(px), list, &f, pics));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        let (extent, fall) = (io.extent, self.1);
+        shading::run::<S, F>(io, |px, h, list, f, pics| shade(fall, px, extent, h, list, f, pics))
     }
 }
 
@@ -97,16 +82,7 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
-                .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            sky::lit::port("lights").only_with(sky::LIGHTING),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: shading::ports(sky::lit::port("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
             name: "fall",
@@ -114,18 +90,7 @@ pub fn component() -> Component {
             doc: "the share of the sky's colour lost from the top of the image to its bottom (0: the sky everywhere)",
             range: Some((0.0, 1.0)), ..Default::default()
         }],
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),
