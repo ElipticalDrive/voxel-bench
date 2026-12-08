@@ -28,10 +28,37 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
   builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
   4 GB by default).
 
+## Install
+
+Linux and Windows, with Python 3.9+ (on Windows from python.org, e.g. `winget install
+Python.Python.3.13`, run as `py`: the Microsoft Store's Python hides what it writes under
+AppData, and the installer stops on it).
+
+    python3 install.py              # a wizard: install, update, reinstall or uninstall
+    python3 install.py install --yes
+    python3 install.py update       # new sources, rebuild
+    python3 install.py reinstall    # uninstall, keeping the prerequisites, then install
+    python3 install.py uninstall    # --purge also removes your files and the prerequisites
+
+It asks before installing what is missing: the Rust toolchain (rustup) and a C compiler (on
+Windows, Visual Studio Build Tools with C++ and a Windows SDK; `install.py status` lists what is
+missing). It builds from this checkout (or `--source <git URL or directory>`) into
+`~/.local/share/multirenderer` (Windows: `%LOCALAPPDATA%\multirenderer`) and puts the program
+in its `bin` with the shared libraries it runs on (the core, the parts and Rust's std), on your
+PATH, with a desktop or Start menu entry. The sources and the toolchain stay installed:
+generated builds are compiled against them.
+
+An install made before 2026-12-08 copied only the program, which no longer runs alone (on
+Windows it exits at once, missing DLLs); its `update` does the same. Run this checkout's
+`install.py update` once.
+
 ## Trying it
 
     cargo build --release
     target/release/multirenderer edit graphs/spine.graph
+
+On Windows, `target\release\multirenderer.exe` runs as built too: the build puts Rust's std DLL
+beside it.
 
 The graph opens on a canvas with its renderer running; the View shows what it gives. A first
 few things to do: click a tile of the View and fly with W A S D and the mouse (Esc gives the
