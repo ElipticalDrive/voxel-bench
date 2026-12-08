@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn its_pictures_survive_their_stored_form_and_give_known_texels() {
     let p = Shape::pictures();
-    assert_eq!(Pictures::of(&p.words()), p);
+    assert_eq!(Textures::of(&p.words()), p);
     // Material 1, any side: the checker, (0, 0) white, (1, 0) dark red.
     assert_eq!(p.texel(1, 3, [0.1, 0.1]), Some([1.0, 1.0, 1.0]));
     assert_eq!(p.texel(1, 0, [0.3, 0.1]), Some([0.5, 0.1, 0.1]));

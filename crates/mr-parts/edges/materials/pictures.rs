@@ -1,19 +1,24 @@
-//! The pictures on the materials' faces, as the world ideally looks: per material, per side of
-//! a block (+x, -x, +y, -y, +z, -z, numbered as `crate::side::side` does) the picture it shows,
-//! or none (the material's flat colour there); sides and materials may share a picture. Each
-//! picture states its size, width by height texels, each texel red, green and blue as a
-//! material's colour is; the texel at the place `[u, v]` of a side (u across, v down, each from 0
-//! to 1) is the nearest one: column `u` times the width, row `v` times the height, each cut to a
-//! whole number and kept inside the picture. Material `k` (1 and up) has entry `k` - 1; a
-//! material past the end has no picture.
+//! The textures of the materials' faces, as the world ideally looks, in two layers: one texture
+//! map per world, a single picture (width by height texels, each red, green and blue as a
+//! material's colour is, rows from the top), and per material (block type) and face of a block
+//! (+x, -x, +y, -y, +z, -z, numbered as `crate::side::side` does) its mapping into the map: the
+//! texture's number (faces showing the same texture share it) and its rectangle in the map
+//! (least column and row, width and height), or none (the material's flat colour there). A
+//! material chooses its mapping freely; faces and materials may share a rectangle. The texel at
+//! the place `[u, v]` of a face (u across, v down, each from 0 to 1) is the nearest one of its
+//! rectangle: column `u` times the width, row `v` times the height, each cut to a whole number
+//! and kept inside the rectangle; a rectangle reaching outside the map gives none there.
+//! Material `k` (1 and up) has entry `k` - 1; a material past the end has no texture. A reader
+//! reads a texture only through the mapping.
 //!
-//! Pictures exist only with the feature [`TEXTURES`]: a port reading them exists only with it,
-//! and an output whose graph feeds no pictures does not use it.
+//! Textures exist only with the feature [`TEXTURES`]: a port reading them exists only with it,
+//! and an output whose graph feeds none does not use it.
 //!
 //! The stored form, one word per item (WGSL `PictureWord { w: u32 }`): the number of materials
-//! `M`; per material and side, the picture's number plus one (0: none); the number of pictures
-//! `P`; per picture its first texel's item, width and height; the texels, each three items (the
-//! `f32` bits of red, green, blue), a picture's rows from the top, each row from the left.
+//! `M`; the table of mappings, per material and face five items: the texture's number plus one
+//! (0: none), the rectangle's least column, least row, width, height; the map: its width, its
+//! height, its texels, each three items (the `f32` bits of red, green, blue), rows from the top,
+//! each row from the left.
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
@@ -27,7 +32,7 @@ mod tests;
 pub use crate::featured::TEXTURES;
 
 /// [`TEXTURES`] as a member of the set of features a node is made with (`crate::featured`):
-/// the pictures are passed beside the set, by reference.
+/// the textures are passed beside the set, by reference.
 pub struct Textured;
 
 impl ElementPart for Textured {
@@ -36,83 +41,117 @@ impl ElementPart for Textured {
     const NONE: () = ();
 }
 
-/// One picture: its size, width by height texels, and its texels, rows from the top.
+/// One picture: its size, width by height texels, and its texels, rows from the top. A world's
+/// texture map is one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picture {
     pub size: [u32; 2],
     pub texels: Vec<Vec3>,
 }
 
-/// The pictures of the materials' sides.
+/// The mapping of one face into the map: the texture's number and its rectangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Face {
+    pub id: u32,
+    /// The rectangle's least column and row in the map.
+    pub at: [u32; 2],
+    /// Its width and height in texels.
+    pub size: [u32; 2],
+}
+
+/// A world's textures: its one map and, per material, per face, the mapping into it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Pictures {
-    /// Per material (1 and up at index 0 and up), per side, the picture's index, or none.
-    pub sides: Vec<[Option<u32>; 6]>,
-    pub pictures: Vec<Picture>,
+pub struct Textures {
+    pub map: Picture,
+    /// Per material (1 and up at index 0 and up), per face, its mapping, or none.
+    pub faces: Vec<[Option<Face>; 6]>,
 }
 
 /// What a pictures edge carries.
-pub type Value = Arc<Pictures>;
+pub type Value = Arc<Textures>;
 
-impl Pictures {
-    /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one; `None` where it
-    /// has no picture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
+/// Items of the table of mappings per face.
+const FACE: usize = 5;
+
+impl Textures {
+    /// The textures of `pictures` packed into one map, side by side from the left, their tops
+    /// on row 0 (the map as high as the highest, the texels no picture covers black), each
+    /// material's face `faces` gives picture `p` mapped to it as texture `p`: what a world
+    /// keeping its textures as several pictures makes once, when it is loaded.
+    pub fn packed(pictures: &[Picture], faces: &[[Option<u32>; 6]]) -> Textures {
+        let mut at = vec![];
+        let w = pictures.iter().fold(0, |x, p| {
+            at.push(x);
+            x + p.size[0]
+        });
+        let h = pictures.iter().map(|p| p.size[1]).max().unwrap_or(0);
+        let mut texels = vec![[0.0; 3]; (w * h) as usize];
+        for (p, &x) in pictures.iter().zip(&at) {
+            for (i, &t) in p.texels.iter().enumerate().take((p.size[0] * p.size[1]) as usize) {
+                let (c, r) = (i as u32 % p.size[0], i as u32 / p.size[0]);
+                texels[(r * w + x + c) as usize] = t;
+            }
+        }
+        let face = |p: u32| pictures.get(p as usize).map(|q| Face { id: p, at: [at[p as usize], 0], size: q.size });
+        Textures {
+            map: Picture { size: [w, h], texels },
+            faces: faces.iter().map(|f| f.map(|p| p.and_then(face))).collect(),
+        }
+    }
+
+    /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its rectangle;
+    /// `None` where it has no texture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
     pub fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
         let k = (material as usize).checked_sub(1)?;
-        let p = self.pictures.get(self.sides.get(k)?[side]? as usize)?;
-        let [w, h] = p.size;
+        let f = self.faces.get(k)?[side]?;
+        let [w, h] = f.size;
         if w == 0 || h == 0 {
             return None;
         }
-        let x = ((place[0] * w as f32) as u32).min(w - 1);
-        let y = ((place[1] * h as f32) as u32).min(h - 1);
-        p.texels.get((y * w + x) as usize).copied()
+        let x = f.at[0].saturating_add(((place[0] * w as f32) as u32).min(w - 1));
+        let y = f.at[1].saturating_add(((place[1] * h as f32) as u32).min(h - 1));
+        let [mw, mh] = self.map.size;
+        if x >= mw || y >= mh {
+            return None;
+        }
+        self.map.texels.get((y * mw + x) as usize).copied()
     }
 
     /// Its stored form (see the module).
     pub fn words(&self) -> Vec<u32> {
-        let m = self.sides.len();
-        let mut out = vec![m as u32];
-        out.extend(self.sides.iter().flat_map(|s| s.map(|p| p.map_or(0, |p| p + 1))));
-        out.push(self.pictures.len() as u32);
-        let mut first = out.len() + 3 * self.pictures.len();
-        for p in &self.pictures {
-            out.extend([first as u32, p.size[0], p.size[1]]);
-            first += 3 * p.texels.len();
+        let mut out = vec![self.faces.len() as u32];
+        for f in self.faces.iter().flatten() {
+            out.extend(f.map_or([0; FACE], |f| [f.id + 1, f.at[0], f.at[1], f.size[0], f.size[1]]));
         }
-        out.extend(self.pictures.iter().flat_map(|p| p.texels.iter().flatten().map(|c| c.to_bits())));
+        out.extend(self.map.size);
+        out.extend(self.map.texels.iter().flatten().map(|c| c.to_bits()));
         out
     }
 
-    /// From its stored form; too few words: no pictures.
-    pub fn of(words: &[u32]) -> Pictures {
-        Pictures::read(words).unwrap_or_default()
+    /// From its stored form; too few words: no textures.
+    pub fn of(words: &[u32]) -> Textures {
+        Textures::read(words).unwrap_or_default()
     }
 
-    fn read(w: &[u32]) -> Option<Pictures> {
+    fn read(w: &[u32]) -> Option<Textures> {
         let m = *w.first()? as usize;
-        let side = |i: usize| w.get(i).map(|&p| p.checked_sub(1));
-        let sides = (0..m).map(|k| (0..6).map(|s| side(1 + 6 * k + s)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?;
-        let at = 1 + 6 * m;
-        let count = *w.get(at)? as usize;
-        let mut pictures = vec![];
-        for p in 0..count {
-            let h = w.get(at + 1 + 3 * p..at + 4 + 3 * p)?;
-            let (first, size) = (h[0] as usize, [h[1], h[2]]);
-            let n = (size[0] * size[1]) as usize;
-            let texels = w.get(first..first + 3 * n)?.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect();
-            pictures.push(Picture { size, texels });
-        }
-        Some(Pictures { sides: sides.into_iter().map(|s| [s[0], s[1], s[2], s[3], s[4], s[5]]).collect(), pictures })
+        let table = w.get(1..1 + 6 * FACE * m)?;
+        let face = |f: &[u32]| (f[0] != 0).then(|| Face { id: f[0] - 1, at: [f[1], f[2]], size: [f[3], f[4]] });
+        let faces = table.chunks(6 * FACE).map(|k| std::array::from_fn(|s| face(&k[FACE * s..FACE * (s + 1)]))).collect();
+        let at = 1 + 6 * FACE * m;
+        let size = [*w.get(at)?, *w.get(at + 1)?];
+        let n = (size[0] as usize).checked_mul(size[1] as usize)?;
+        let texels = w.get(at + 2..at + 2 + 3 * n)?.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect();
+        Some(Textures { map: Picture { size, texels }, faces })
     }
 }
 
-/// The colour of a surface of `material` (not 0): with pictures, the texel at the place on the
-/// side `at` gives (asked only with pictures) where the material has a picture there, else (and
-/// without pictures) its flat colour by the list `list` ([`super::colour`]). The shaders' one
+/// The colour of a surface of `material` (not 0): with textures, the texel at the place on the
+/// side `at` gives (asked only with textures) where the material has a texture there, else (and
+/// without textures) its flat colour by the list `list` ([`super::colour`]). The shaders' one
 /// statement of it; in WGSL `$self.texel` ([`texel_wgsl`]).
 #[inline]
-pub fn surface(list: &[Material], pics: Option<&Pictures>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> Vec3 {
+pub fn surface(list: &[Material], pics: Option<&Textures>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> Vec3 {
     let flat = || super::colour(list, material);
     match pics {
         Some(p) => {
@@ -123,13 +162,13 @@ pub fn surface(list: &[Material], pics: Option<&Pictures>, material: u16, at: im
     }
 }
 
-/// A world whose pictures are the same every value: what [`feed`] needs of it.
+/// A world whose textures are the same every value: what [`feed`] needs of it.
 pub trait Pictured {
-    /// The pictures of the materials' sides, made in code.
-    fn pictures() -> Pictures;
+    /// The world's textures, made in code.
+    fn pictures() -> Textures;
 }
 
-/// The pictures of a [`Pictured`] world, each value.
+/// The textures of a [`Pictured`] world, each value.
 pub fn feed<P: Pictured>(_: &[f64]) -> crate::Feed {
     let words = P::pictures().words();
     Box::new(move || words.clone())
@@ -184,25 +223,26 @@ macro_rules! picture_file {
 }
 pub(crate) use picture_file;
 
-/// The same as [`Pictures::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
-/// textures`), its pictures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
-/// of material `m` (not 0) on `side` at `place`, or `c` where it has no picture there.
+/// The same as [`Textures::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
+/// textures`), its textures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
+/// of material `m` on `side` at `place` through its mapping, or `c` where it has no texture there.
 macro_rules! texel_wgsl {
     () => {
         "fn $self.texel(m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     if ($count.pictures == 0u) { return c; }
     let count = $any.pictures(0u).w;
-    if (m > count) { return c; }
-    let pic = $any.pictures(1u + 6u * (m - 1u) + side).w;
-    if (pic == 0u) { return c; }
-    let at = 2u + 6u * count + 3u * (pic - 1u);
-    let first = $any.pictures(at).w;
-    let w = $any.pictures(at + 1u).w;
-    let h = $any.pictures(at + 2u).w;
+    if (m == 0u || m > count) { return c; }
+    let f = 1u + 5u * (6u * (m - 1u) + side);
+    if ($any.pictures(f).w == 0u) { return c; }
+    let w = $any.pictures(f + 3u).w;
+    let h = $any.pictures(f + 4u).w;
     if (w == 0u || h == 0u) { return c; }
-    let x = min(u32(place.x * f32(w)), w - 1u);
-    let y = min(u32(place.y * f32(h)), h - 1u);
-    let t = first + 3u * (y * w + x);
+    let x = $any.pictures(f + 1u).w + min(u32(place.x * f32(w)), w - 1u);
+    let y = $any.pictures(f + 2u).w + min(u32(place.y * f32(h)), h - 1u);
+    let map = 1u + 30u * count;
+    let mw = $any.pictures(map).w;
+    if (x >= mw || y >= $any.pictures(map + 1u).w) { return c; }
+    let t = map + 2u + 3u * (y * mw + x);
     return vec3<f32>(bitcast<f32>($any.pictures(t).w), bitcast<f32>($any.pictures(t + 1u).w), bitcast<f32>($any.pictures(t + 2u).w));
 }
 "
@@ -215,13 +255,13 @@ const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "
 /// The one word of an item (what it means is stated by its place in the list).
 const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
 
-/// A port carrying pictures, existing only with [`TEXTURES`] and optional (left unconnected,
+/// A port carrying a world's textures, existing only with [`TEXTURES`] and optional (left unconnected,
 /// the graph does not use textures); stored, one word per item; its WGSL readers given
 /// `ray_query_side`.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(
         "pictures",
-        "Per material and side of a block, the picture its faces show.",
+        "The world's one texture map and, per block type and face, the texture's number and its rectangle in the map.",
     ))
         .stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(1, upload, download) })
         .code("wgsl", crate::side::WGSL)
@@ -234,5 +274,5 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
 }
 
 fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
-    Box::new(Arc::new(Pictures::of(words)) as Value)
+    Box::new(Arc::new(Textures::of(words)) as Value)
 }

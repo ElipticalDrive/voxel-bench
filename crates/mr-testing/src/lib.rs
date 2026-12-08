@@ -78,8 +78,8 @@ pub fn tests_world() -> &'static str {
     tests_world_among(&mr_parts::worlds())
 }
 
-/// The one world whose pictures differ from side to side of a material (every other world gives
-/// a material one picture on all its sides, made by a rule from its colour), by the library's
+/// The one world whose textures differ from face to face of a material (every other world maps
+/// a material's faces all to one texture, made by a rule from its colour), by the library's
 /// list of worlds, at its default settings: the world of known pictures the tests of textures
 /// look at.
 pub fn pictured_by_side() -> &'static str {
@@ -87,10 +87,12 @@ pub fn pictured_by_side() -> &'static str {
     let by_side = |w: &mr_parts::World| {
         let Some(feed) = w.feeds.iter().find(|f| f.0 == ty) else { return false };
         let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
-        // The stored form: the number of materials, then six sides' words per material.
+        // The stored form: the number of materials, then five words per material and face
+        // (the texture's number plus one, 0: none; its rectangle).
         let words = feed.1(&defaults)();
         let m = words.first().map_or(0, |&m| m as usize);
-        words.get(1..1 + 6 * m).is_some_and(|s| s.chunks(6).any(|s| s.iter().any(|&p| p != s[0])))
+        let differ = |k: &[u32]| k.chunks(5).any(|f| f != &k[..5]);
+        words.get(1..1 + 30 * m).is_some_and(|s| s.chunks(30).any(differ))
     };
     let found: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| by_side(&w.1)).map(|w| w.0).collect();
     match found[..] {

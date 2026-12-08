@@ -13,7 +13,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, Lights},
-    materials::{self, pictures::{self, Pictures, Textured}},
+    materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, PickParts, Read, Write};
@@ -29,7 +29,7 @@ fn gradient(fall: f32, y: u32, rows: u32) -> f32 {
 /// a miss and the colour times the light on the face's side; unlit, black and the colour as it
 /// is.
 #[inline]
-fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Pictures>) -> Rgb {
+fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
         let g = gradient(fall, px[1], screen[1]);

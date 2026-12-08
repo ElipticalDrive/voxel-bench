@@ -16,7 +16,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Pictures, Textured}},
+    materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
@@ -35,7 +35,7 @@ fn diagonal(i: u32) -> [f32; 3] {
 /// `I` (none of its parts read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32, pics: Option<&Pictures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);

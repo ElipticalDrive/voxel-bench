@@ -96,7 +96,7 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     Box::new(Arc::new(list) as Value)
 }
 
-/// Pictures are shown as a sheet of the materials' sides ([`sheet`]).
+/// Textures are shown as a sheet of the materials' faces ([`sheet`]).
 pub fn observers() -> Vec<crate::Observer> {
     vec![crate::Observer { ty: std::any::TypeId::of::<pictures::Value>(), image: sheet::image }]
 }

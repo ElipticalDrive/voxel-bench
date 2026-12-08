@@ -21,7 +21,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Pictures, Textured}},
+    materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
@@ -53,7 +53,7 @@ fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, length: f64, density: f
 /// read), seen through the medium of `node`.
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
-    h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>,
+    h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     let (c, length) = if h.material == 0 {
         (Rgb(l.sky), FAR)

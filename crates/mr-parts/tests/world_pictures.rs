@@ -1,6 +1,6 @@
 //! Every shipped world feeds pictures (by the library's list of worlds): each material in use
-//! has a picture on at least one side. (A side of none shows the material's flat colour:
-//! textures.rs and textured_shading.rs; that graphs reading pictures show every such world as
+//! has a texture on at least one face, its rectangle inside the world's one map. (A face of
+//! none shows the material's flat colour: textures.rs and textured_shading.rs; that graphs reading pictures show every such world as
 //! their reference does: own_references.rs.)
 
 /// The type of `name` in the library.
@@ -24,10 +24,10 @@ fn cells(world: &mr_parts::World) -> Vec<([i32; 3], u32)> {
 fn every_world_gives_each_material_in_use_a_picture_on_a_side() {
     for (name, world) in mr_parts::worlds() {
         let words = fed(&world, ty("pictures")).unwrap_or_else(|| panic!("{name}: no pictures fed"));
-        // The stored form: the number of materials, six sides' words per material (0: none),
-        // the number of pictures.
+        // The stored form: the number of materials, five words per material and face (the
+        // texture's number plus one, 0: none; the rectangle), the map's width and height.
         let m = words[0] as usize;
-        let count = words[1 + 6 * m];
+        let map = [words[1 + 30 * m], words[2 + 30 * m]];
         let mut used: Vec<u32> = cells(&world).into_iter().map(|c| c.1).collect();
         used.sort_unstable();
         used.dedup();
@@ -35,9 +35,10 @@ fn every_world_gives_each_material_in_use_a_picture_on_a_side() {
         for k in used {
             let k = k as usize;
             assert!(k <= m, "{name}: material {k} in use, pictures for {m}");
-            let sides = &words[1 + 6 * (k - 1)..1 + 6 * k];
-            assert!(sides.iter().all(|&p| p <= count), "{name}: material {k}: {sides:?} of {count}");
-            assert!(sides.iter().any(|&p| p != 0), "{name}: material {k} has no picture on any side");
+            let faces: Vec<&[u32]> = words[1 + 30 * (k - 1)..1 + 30 * k].chunks(5).collect();
+            let inside = |f: &&[u32]| f[3] > 0 && f[4] > 0 && f[1] + f[3] <= map[0] && f[2] + f[4] <= map[1];
+            assert!(faces.iter().filter(|f| f[0] != 0).all(inside), "{name}: material {k}: {faces:?} in {map:?}");
+            assert!(faces.iter().any(|f| f[0] != 0), "{name}: material {k} has no texture on any face");
         }
     }
 }

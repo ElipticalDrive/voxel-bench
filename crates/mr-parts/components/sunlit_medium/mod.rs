@@ -30,7 +30,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, sun, Lights},
-    materials::{self, pictures::{self, Pictures, Textured}},
+    materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
@@ -52,7 +52,7 @@ const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 {
 /// read), seen through the medium of `node`.
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
-    h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>,
+    h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     let free = |origin: [f32; 3]| query.cast(&Ray { origin, dir: sun.toward }, sun::TMAX).is_none();
     let (c, length) = if h.material == 0 {

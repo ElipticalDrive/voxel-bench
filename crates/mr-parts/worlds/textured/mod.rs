@@ -14,7 +14,7 @@ use crate::edges::{
     lights::{self, Lighting, Lights},
     materials::{
         self, Coloured,
-        pictures::{self, Picture, Pictured, Pictures, picture_file},
+        pictures::{self, Picture, Pictured, Textures, picture_file},
     },
     world_changes::{self, Change, Edited, Seeded},
 };
@@ -57,26 +57,25 @@ impl Pictured for Shape {
     /// texel its own colour; 2: 2 by 2 quarters, red, green, blue, yellow from the top left.
     /// 3, 4, 5: the files `bands.png`, `tiles.png`, `grain.png`, 16 by 16. Material 1 shows
     /// picture 0 everywhere, material 2 picture 1 on +x and -x, 0 on +y and -y, 2 on +z and -z;
-    /// material 3 picture 3 on +x, 4 on +y, 5 on -y, none on -x, +z and -z.
-    fn pictures() -> Pictures {
+    /// material 3 picture 3 on +x, 4 on +y, 5 on -y, none on -x, +z and -z. The pictures are
+    /// packed into the world's one map when it is loaded, each its own texture.
+    fn pictures() -> Textures {
         let checker = (0..16).map(|i| if (i % 4 + i / 4) % 2 == 0 { [1.0, 1.0, 1.0] } else { [0.5, 0.1, 0.1] }).collect();
         let strip = (0..6).map(|i| [i as f32 / 5.0, 0.5, 1.0 - i as f32 / 5.0]).collect();
         let quarters = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]];
-        Pictures {
-            sides: vec![
-                [Some(0); 6],
-                [Some(1), Some(1), Some(0), Some(0), Some(2), Some(2)],
-                [Some(3), None, Some(4), Some(5), None, None],
-            ],
-            pictures: vec![
-                Picture { size: [4, 4], texels: checker },
-                Picture { size: [3, 2], texels: strip },
-                Picture { size: [2, 2], texels: quarters },
-                picture_file!("bands.png"),
-                picture_file!("tiles.png"),
-                picture_file!("grain.png"),
-            ],
-        }
+        let pictures = [
+            Picture { size: [4, 4], texels: checker },
+            Picture { size: [3, 2], texels: strip },
+            Picture { size: [2, 2], texels: quarters },
+            picture_file!("bands.png"),
+            picture_file!("tiles.png"),
+            picture_file!("grain.png"),
+        ];
+        Textures::packed(&pictures, &[
+            [Some(0); 6],
+            [Some(1), Some(1), Some(0), Some(0), Some(2), Some(2)],
+            [Some(3), None, Some(4), Some(5), None, None],
+        ])
     }
 }
 

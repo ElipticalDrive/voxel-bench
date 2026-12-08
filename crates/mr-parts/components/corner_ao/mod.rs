@@ -23,7 +23,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, Lights},
-    materials::{self, pictures::{self, Pictures, Textured}},
+    materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     sunlight::{self, Sunlight},
 };
@@ -75,7 +75,7 @@ fn corner_share<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, cell: [i32; 3], n: [
 /// read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);

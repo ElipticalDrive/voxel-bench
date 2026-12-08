@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::edges::{
     field::{self, Field},
     lights::Lights,
-    materials::{self, Material, pictures::{self, Picture, Pictures}},
+    materials::{self, Material, pictures::{self, Picture, Textures}},
     ray_query::{Hit, Full, Place},
 };
 use mr_core::known::{Expect, Frame, Known, given};
@@ -31,10 +31,10 @@ const TWO: Rgb = Rgb([0.75, 0.5, 0.125]);
 
 fn case(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], colours_out: Vec<impl Into<Rgb>>) -> Known {
     let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
-    pictured(name, screen, hits, colours, Pictures::default(), colours_out)
+    pictured(name, screen, hits, colours, Textures::default(), colours_out)
 }
 
-fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], pics: Pictures, colours_out: Vec<impl Into<Rgb>>) -> Known {
+fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], pics: Textures, colours_out: Vec<impl Into<Rgb>>) -> Known {
     let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour: *colour }).collect());
@@ -124,10 +124,7 @@ pub fn answers() -> Vec<Known> {
                 placed(1, [0, 1, 0], [0.5, 0.5]),
             ],
             &[ONE, TWO],
-            Pictures {
-                sides: vec![[None, None, Some(0), None, None, None]],
-                pictures: vec![Picture { size: [2, 2], texels: vec![*A, *B, *C, *D] }],
-            },
+            Textures::packed(&[Picture { size: [2, 2], texels: vec![*A, *B, *C, *D] }], &[[None, None, Some(0), None, None, None]]),
             vec![
                 // Column 1 of row 0, light 1.
                 B,

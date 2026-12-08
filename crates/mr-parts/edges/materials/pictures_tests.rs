@@ -1,6 +1,7 @@
 //! The decoder of PNG files on each form it reads (RGB, RGBA, grey, grey with alpha, a palette,
 //! grey of 1 bit), each texel the file's sRGB sample made linear, alpha dropped; a file of 16
-//! bits per sample and bytes that are no PNG refused, saying what.
+//! bits per sample and bytes that are no PNG refused, saying what. Pictures packed into one map,
+//! read through the faces' rectangles.
 use super::*;
 
 /// The PNG file of `ty` at `depth`, `size`, `palette` (RGB triples, empty for none) and `data`
@@ -59,4 +60,18 @@ fn sixteen_bits_and_no_png_are_refused_saying_what() {
     assert!(e.contains("16 bits") && e.contains("Rgb"), "{e}");
     let e = decoded(b"not a picture").expect_err("no PNG read");
     assert!(e.contains("PNG"), "{e}");
+}
+
+#[test]
+fn pictures_packed_side_by_side_keep_their_texels_and_a_rectangle_outside_the_map_gives_none() {
+    let a = Picture { size: [2, 1], texels: vec![[0.1; 3], [0.2; 3]] };
+    let b = Picture { size: [1, 2], texels: vec![[0.3; 3], [0.4; 3]] };
+    let mut t = Textures::packed(&[a, b], &[[Some(1), Some(0), None, None, None, None]]);
+    assert_eq!(t.map.size, [3, 2]);
+    assert_eq!(t.map.texels, vec![[0.1; 3], [0.2; 3], [0.3; 3], [0.0; 3], [0.0; 3], [0.4; 3]]);
+    assert_eq!(t.faces[0][0], Some(Face { id: 1, at: [2, 0], size: [1, 2] }));
+    assert_eq!((t.texel(1, 0, [0.9, 0.9]), t.texel(1, 1, [0.9, 0.9]), t.texel(1, 2, [0.5; 2])), (Some([0.4; 3]), Some([0.2; 3]), None));
+    assert_eq!(Textures::of(&t.words()), t);
+    t.faces[0][0] = Some(Face { id: 1, at: [2, 1], size: [2, 2] });
+    assert_eq!((t.texel(1, 0, [0.1, 0.1]), t.texel(1, 0, [0.9, 0.1]), t.texel(1, 0, [0.1, 0.9])), (Some([0.4; 3]), None, None));
 }

@@ -179,6 +179,11 @@ type Shown = (Vec<[f32; 3]>, Vec<String>, Vec<String>);
 
 /// What `text` shows, the world fed; `None` where the device does not open.
 fn image(text: &str) -> Option<Shown> {
+    image_among(text, &mr_parts::worlds())
+}
+
+/// [`image`], the world of that name taken from `all`.
+fn image_among(text: &str, all: &[(&'static str, mr_parts::World)]) -> Option<Shown> {
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
@@ -188,7 +193,9 @@ fn image(text: &str) -> Option<Shown> {
         Err(e) => panic!("{e:?}\n{text}"),
     };
     let edges = p.edges().iter().filter(|e| !e.parts.is_empty()).map(|e| format!("{} {:?}", e.edge, e.parts)).collect();
-    let mut p = Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
+    let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world().to_string())).collect();
+    let feeder = mr_parts::feed::Feeder::among(all, &p.inputs(), &chosen).unwrap_or_else(|e| panic!("{e}"));
+    let mut p = Fed::of(p, feeder);
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
     let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
     let words = f.into_iter().find(|o| o.name == "image").expect("image").words.to_vec();
@@ -253,6 +260,70 @@ fn textured_blocks_seen_aslant_agree_with_the_reference() {
     let off = ways(eye, at, false, true);
     for ((name, a, _, _), (_, b, _, _)) in on.iter().zip(&off) {
         assert!(a != b, "{name}: textures change nothing");
+    }
+}
+
+/// The planted textures: a map of seven rectangles of 3 by 3 texels side by side, rectangle `r`
+/// at column 3r, its middle texel [`middle`] of r, the others white; materials 1 and 2 map
+/// rectangle 0 on every face (one texture shared), material 3 rectangle 1 + s on face s (six
+/// textures), in the stored form as the module of the type states it.
+fn planted_textures(_: &[f64]) -> mr_parts::Feed {
+    let mut words = vec![3];
+    for m in 0..3u32 {
+        for s in 0..6u32 {
+            let r = if m < 2 { 0 } else { 1 + s };
+            words.extend([r + 1, 3 * r, 0, 3, 3]);
+        }
+    }
+    words.extend([21, 3]);
+    for y in 0..3 {
+        for x in 0..21u32 {
+            let c = if y == 1 && x % 3 == 1 { middle(x / 3) } else { [1.0; 3] };
+            words.extend(c.map(f32::to_bits));
+        }
+    }
+    Box::new(move || words.clone())
+}
+
+/// The middle texel of the planted rectangle `r`.
+fn middle(r: u32) -> [f32; 3] {
+    [(r + 1) as f32 / 8.0, 0.5, 1.0 - (r + 1) as f32 / 8.0]
+}
+
+/// Each face looked at straight on at its middle shows its rectangle's middle texel, lit by the
+/// face's light, on every way (reference, CPU, GPU) alike: the two materials sharing one
+/// rectangle the same texel, the six faces of material 3 each its own.
+#[test]
+fn a_planted_map_is_read_through_each_face_s_mapping_on_every_way() {
+    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
+    let mut all = mr_parts::worlds();
+    all.retain(|w| w.0 == world());
+    for f in all[0].1.feeds.iter_mut().filter(|f| f.0 == ty) {
+        f.1 = planted_textures;
+    }
+    // The world's lights per side (+x, -x, +y, -y, +z, -z).
+    const LIGHT: [f32; 6] = [0.8, 0.7, 1.0, 0.4, 0.9, 0.6];
+    let c = [4.5, 0.5, 0.5];
+    let views = [
+        ([0.5, 0.5, -5.0], [0.5, 0.5, 0.5], 5, middle(0)),
+        ([2.5, 0.5, -5.0], [2.5, 0.5, 0.5], 5, middle(0)),
+        ([8.0, 0.5, 0.5], c, 0, middle(1)),
+        ([3.5, 0.5, 0.5], c, 1, middle(2)),
+        ([4.5, 5.0, 0.45], c, 2, middle(3)),
+        ([4.5, -4.0, 0.45], c, 3, middle(4)),
+        ([4.5, 0.5, 5.0], c, 4, middle(5)),
+        ([4.5, 0.5, -5.0], c, 5, middle(6)),
+    ];
+    for (eye, at, side, texel) in views {
+        let want = texel.map(|t| t * LIGHT[side]);
+        for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
+            let Some((img, _, _)) = image_among(&world_scene(eye, at, &shaded(reference), gpu, true, true), &all) else {
+                eprintln!("{name}: no device, skipped");
+                continue;
+            };
+            let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
+            assert!(close(got, want), "{name} on side {side} seen from {eye:?}: {got:?}, expected {want:?}");
+        }
     }
 }
 

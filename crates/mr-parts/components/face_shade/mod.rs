@@ -11,7 +11,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     lights::{self, Lights},
-    materials::{self, pictures::{self, Pictures, Textured}},
+    materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, Set},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, PickParts, Read, Write};
@@ -20,7 +20,7 @@ use crate::image::Rgb;
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side; unlit, black and the colour as it is.
 #[inline]
-fn shade<O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Pictures>) -> Rgb {
+fn shade<O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
         return Rgb(lit.map_or([0.0; 3], |l| l.sky));
