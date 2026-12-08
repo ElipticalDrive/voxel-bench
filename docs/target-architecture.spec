@@ -232,6 +232,15 @@ G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, 
 G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it"
 G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
 G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
+G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear fixed point, 1.0 being the full white of SDR"
+              -- a precedent: scRGB's 16-bit form; so G9e still holds
+G9n o:12-07 must "the view carries the form's knobs: the white point (a default and an offset), the headroom above white in whole bits (none: SDR), the precision in bits after the point"
+G9o o:12-07 must "the precision requested is met or exceeded, never missed"
+G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
+G9q o:12-07 must "light between components inside the renderer stays unbounded linear"
+G9r o:12-07 must "a mapping after the renderer, a component of its own outside the result of the renderer's graph, applies the display's curve and rounds to its codes, SDR or HDR"
+G9s o:12-07 must "a component's declared rounding loss (the largest difference it was seen at, in steps, per device) is held against the precision requested"   -- G9o is a check
+G9t o:12-07 open "whether the headroom is requested by the view or stated by the display; how a loss in steps of floating point is held against bits after the point; whether the mapping is a node of a second graph or a fixed stage; the white point's default; whether the form holds values below zero"
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
 G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))

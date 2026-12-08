@@ -188,6 +188,27 @@ hostile to other instruction sets or platforms without a technical reason.
   lives on may ask for it where it lives (the device's buffer, laid out in its type's stored
   form), and then it is not read back; an output nobody asked for is not read (owner,
   2026-12-07).
+- Colour leaves the renderer in one form (owner, 2026-12-07): linear fixed point, 1.0 being
+  the full white of SDR. A renderer solving for more accuracy than is asked of it is slowed
+  down, and a fixed point lets free choices at compile time (smaller numbers) take the rest.
+  The form is stated by the colour type, so the core still knows no colour. A precedent is
+  scRGB's 16-bit form (linear, 1.0 at 8192: 13 bits after the point, up to about 7.5).
+  - The view carries three knobs for it: the white point (a default and an offset from it);
+    the headroom above white, in whole bits (none: SDR; h bits: up to 2^h times white); the
+    precision, in bits after the point. The precision is a request, met or exceeded, never
+    missed: a component is free to use smaller numbers wherever they still meet it, chosen at
+    compile time, so it costs nothing while running.
+  - Light between components inside the renderer stays unbounded linear; only the colour that
+    leaves takes the form.
+  - A mapping after the renderer applies the display's curve and rounds to its codes, SDR or
+    HDR. It is a component of its own, outside the result of the renderer's graph.
+  - That the precision is met is a check, not a hope: a component's declared rounding loss
+    (the largest difference it was seen at, in steps, per device) is held against the
+    requested precision.
+  - Open: whether the headroom is requested by the view or stated by the display; how a loss
+    declared in steps of floating point is held against bits after the point; whether the
+    mapping is a node of a second graph or a fixed stage; the white point's default; whether
+    the form holds values below zero (colours outside the primaries, as scRGB's does).
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.
@@ -848,6 +869,8 @@ is checked at compile time.
   (stated by the owner as probable): they are stated with the view, and the view's edge
   carries them from there to every node that needs to know something about the view, and to
   everything in the editor that needs to know which features are requested.
+  - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
+    see [The graph](#the-graph), the boundary.
 - Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted): every
   output of a node states the features its value uses, every input the features it does not
   support, and an edge joining an output using a feature to an input not supporting it makes
