@@ -791,10 +791,11 @@ F3b o  must   all x | "x is a report" => names(x, left_out(x))
 F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bound_in(f, g) or branched_on(f, g))
 F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
 F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
-F5b o:11-30 must all n: OutputNode | "the features n supports are inferred from the graph, as if n's type held a flag for every feature, traced through the graph to n"
-              -- per view output: two outputs of one graph may support different sets
-F5c o:12-01 must "a node asked for a feature both ways by two outputs is made twice (once each way) when it holds no state; holding state it is refused with the reason (two copies of a state are not what the graph says; the user splits the graph)"
-F6  o  must   all g: Graph, f: Feature | f in supported_set(g) => "f is a knob on the graph's output"
+F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"
+              -- since 2026-12-07 each such output is fed from a view input of its own
+F5c o:12-07 never some n: Node, f: Feature | "the compiler makes n twice for f"
+              -- replaces the copies of 2026-12-01: a feature wanted both ways is two view inputs, the nodes after each written in the graph; so no node is refused for holding state
+F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a view input of g"
 F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
 F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
               -- a fact on the functions and outputs that exist only with it

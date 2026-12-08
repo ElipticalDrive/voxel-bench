@@ -835,13 +835,14 @@ is checked at compile time.
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.
-- Support is inferred from the graph itself, per view output: as if an output's very type
-  held a flag for every feature it supports, so that the set can be traced through the graph
-  to each output. Two outputs of one graph may support different sets (owner, 2026-11-30).
-- A node that two outputs ask for a feature both ways (one with it, one without) is made
-  twice, once each way, when it holds no state. A node holding state is refused then, with
-  the reason: two copies of a state are not what the graph says, and the user splits the
-  graph (owner, 2026-12-01).
+- Support is inferred from the graph itself: the set can be traced through the graph, held
+  in the types of its edges. Two outputs of one graph may hold different sets (owner,
+  2026-11-30); since the features are owned by the view, each is then fed from a view input
+  of its own.
+- Nothing is made twice for a feature (owner, 2026-12-07, replacing the copies of
+  2026-12-01): a feature wanted both ways in one graph is two view inputs, and what follows
+  each is nodes of its own, written in the graph. The compiler copies no node for it, so no
+  node is refused for holding state.
 - Features are requested by one mechanism, the one everything else is set by: knobs, never a
   mechanism of their own (owner, 2026-12-07). The features requested are owned by the view
   (stated by the owner as probable): they are stated with the view, and the view's edge
