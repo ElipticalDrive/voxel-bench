@@ -842,13 +842,19 @@ is checked at compile time.
   twice, once each way, when it holds no state. A node holding state is refused then, with
   the reason: two copies of a state are not what the graph says, and the user splits the
   graph (owner, 2026-12-01).
-- The features are presented as knobs on the graph's output.
+- Features are requested by one mechanism, the one everything else is set by: knobs, never a
+  mechanism of their own (owner, 2026-12-07). The features requested are owned by the view
+  (stated by the owner as probable): they are stated with the view, and the view's edge
+  carries them from there to every node that needs to know something about the view, and to
+  everything in the editor that needs to know which features are requested.
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
   2026-11-30).
 
 ## The editor
 
+- The editor always follows the architecture: it has no mechanism of its own, and where the
+  architecture changes the editor changes with it (owner, 2026-12-07).
 - The graph is the document. Editing is always allowed; diagnostics sit on the node or edge at
   fault, with the reason. A choice that cannot work says why.
 - The editor owns everything beyond the graph's boundary: what feeds each input node and where
