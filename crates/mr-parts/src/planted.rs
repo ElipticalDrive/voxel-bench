@@ -991,3 +991,61 @@ pub mod glint {
         mr_core::pick_with::<holds::Features, _>(k, Make)
     }
 }
+
+/// A planted view (`tests/view_features.rs`, `tests/features.rs`): a list of words whose type
+/// states the planted features `shine` and `gleam` as parts its input node requests by its knobs
+/// (`input v : Vec<Sight<0>> shine=1`), each set held its own Rust type ([`Sight`], `B` the bits
+/// held: bit 0 `shine`, bit 1 `gleam`), stored as one `u32` per element for the API holding
+/// words named where the port is made.
+pub mod sight {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    use mr_core::{ApiType, Parts, Port, Stored, TypePart, Value};
+
+    /// A view holding the stated parts whose bits are `B`.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct Sight<const B: u32>(pub u32);
+
+    pub fn sight_upload<const B: u32>(v: &Value) -> Vec<u32> {
+        v.downcast_ref::<Vec<Sight<B>>>().expect("a sight").iter().map(|s| s.0).collect()
+    }
+
+    pub fn sight_download<const B: u32>(w: &[u32], _: Option<Value>) -> Value {
+        Box::new(w.iter().map(|&x| Sight::<B>(x)).collect::<Vec<Sight<B>>>())
+    }
+
+    /// The parts the type states, in the order of their bits.
+    pub const SIGHT_PARTS: &[TypePart] =
+        &[TypePart { name: "shine", doc: "planted", needs: &[] }, TypePart { name: "gleam", doc: "planted", needs: &[] }];
+
+    /// The stored type of the API `words` (one `u32`), made once per API.
+    fn types(words: &'static str) -> &'static [ApiType] {
+        static MADE: OnceLock<Mutex<HashMap<&'static str, &'static [ApiType]>>> = OnceLock::new();
+        let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        made.entry(words).or_insert_with(|| Box::leak(Box::new([ApiType { api: words, name: "u32", decls: "" }])))
+    }
+
+    /// The port of `Vec<Sight<B>>`, stored for the API `words`.
+    pub fn sight_of<const B: u32>(words: &'static str) -> Port {
+        Port::of::<Vec<Sight<B>>>("")
+            .stored(Stored { types: types(words), ..Stored::new(1, sight_upload::<B>, sight_download::<B>) })
+    }
+
+    /// The port of the type holding the parts whose bits are `held`, stored for the API `words`.
+    pub fn sight_variant(words: &'static str, held: u32) -> Port {
+        let port = match held {
+            0 => sight_of::<0>(words),
+            1 => sight_of::<1>(words),
+            2 => sight_of::<2>(words),
+            _ => sight_of::<3>(words),
+        };
+        let variant = mr_core::variant(move |held| sight_variant(words, held));
+        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"] })
+    }
+
+    /// A port named `name` of the view as declared (holding none), stored for the API `words`.
+    pub fn sight(name: &'static str, words: &'static str) -> Port {
+        Port { name, ..sight_variant(words, 0) }
+    }
+}

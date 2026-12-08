@@ -12,9 +12,10 @@ use std::sync::OnceLock;
 
 use mr_core::{
     Access, ApiType, Builds, Component, Domain, DynNode, Extent, Feature, FnDecl, Graph, Io, Knobs,
-    Library, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
+    Library, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
+use mr_parts::planted::sight::Sight;
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u32 = SIZE[0] * SIZE[1];
@@ -30,41 +31,8 @@ fn apis() -> (&'static str, &'static str) {
 
 // ---- The planted types.
 
-/// A view holding the stated parts whose bits are `B` (bit 0 `shine`, bit 1 `gleam`).
-#[derive(Clone, Copy, Debug, Default)]
-struct Sight<const B: u32>(u32);
-
-fn sight_upload<const B: u32>(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<Sight<B>>>().expect("a sight").iter().map(|s| s.0).collect()
-}
-
-fn sight_download<const B: u32>(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.iter().map(|&x| Sight::<B>(x)).collect::<Vec<Sight<B>>>())
-}
-
-const SIGHT_PARTS: &[TypePart] =
-    &[TypePart { name: "shine", doc: "planted", needs: &[] }, TypePart { name: "gleam", doc: "planted", needs: &[] }];
-
-fn sight_of<const B: u32>() -> Port {
-    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-    Port::of::<Vec<Sight<B>>>("").stored(Stored {
-        types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
-        ..Stored::new(1, sight_upload::<B>, sight_download::<B>)
-    })
-}
-
-fn sight_variant(held: u32) -> Port {
-    let port = match held {
-        0 => sight_of::<0>(),
-        1 => sight_of::<1>(),
-        2 => sight_of::<2>(),
-        _ => sight_of::<3>(),
-    };
-    port.parts(Parts { parts: SIGHT_PARTS, variant: mr_core::variant(sight_variant), stated: &["shine", "gleam"] })
-}
-
 fn sight(name: &'static str) -> Port {
-    Port { name, ..sight_variant(0) }
+    planted::sight::sight(name, apis().1)
 }
 
 fn list_upload(v: &Value) -> Vec<u32> {

@@ -2,12 +2,26 @@
 //! unlit (its view requesting lighting or not) differ, each equal to the reference renderer given
 //! the same view, on the CPU and the GPU; unlit, no built source holds the lit code or the
 //! lights, no edge or input node binds them, and the output says lighting left out;
-//! `multirenderer show` lists each output's supported and left-out features.
+//! `multirenderer show` lists each output's supported and left-out features. With planted parts
+//! and the planted features `shine` and `gleam`, requested by a view each featured part reads
+//! (`mr_parts::planted::sight`): two outputs of one graph support different sets, traced through
+//! a carrying node; left out, an input existing only with a feature is not bound (its input node
+//! dropped); a function writing only an output existing with a feature is called only with it on,
+//! and a reader needing that output of a node made without it is refused
+//! naming the edge; an input and an output existing with two features together, natively and on
+//! the GPU, are bound and built only with both; open functions of a node made with a feature or
+//! without it cross every timing of an edge as themselves, and a node made again for its open
+//! functions is made with the features its view requests.
 use mr_testing::{graph_text, recorded};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
-use mr_core::{Builds, Graph, Library, Options, Program};
+use mr_core::{
+    Access, ApiType, Builds, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Io, Library, Options, Out,
+    Port, Program, Read, Stored, Value, Write,
+};
+use mr_parts::planted;
 use mr_parts::pipeline::Checked;
 
 const SIZE: [u32; 2] = [64, 40];
@@ -17,6 +31,8 @@ const SIZE: [u32; 2] = [64, 40];
 struct Seen {
     /// The sources its back ends built since the last [`Seen::recorded`].
     sources: recorded::Sources,
+    /// Calls of the planted `extra.spark`.
+    sparks: AtomicU64,
 }
 
 impl Seen {
@@ -177,4 +193,474 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
         images.push(s.outputs.as_ref().unwrap()[0].words.clone());
     }
     assert_ne!(images[0], images[1]);
+}
+
+// ---- Planted parts and the planted features `shine` and `gleam`, requested by a view
+// (`input v : Vec<Sight<0>> shine=1`, `mr_parts::planted::sight`) each featured part reads.
+
+const SHINE: Feature = Feature { name: "shine", doc: "planted" };
+const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
+
+/// A planted value: a list of words.
+struct Words(Vec<u32>);
+
+fn upload(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Words>().expect("words").0.clone()
+}
+
+fn download(w: &[u32], _: Option<Value>) -> Value {
+    Box::new(Words(w.to_vec()))
+}
+
+fn words(name: &'static str) -> Port {
+    Port::of::<Words>(name).stored(Stored { ..Stored::new(1, upload, download) })
+}
+
+fn native(lib: &Library) -> &'static str {
+    lib.apis().iter().find(|(_, a)| a.facts.native).expect("a native API").0
+}
+
+/// An API holding words (no native one).
+fn holding(lib: &Library) -> &'static str {
+    lib.apis().iter().find(|(_, a)| !a.facts.native).expect("an API holding words").0
+}
+
+/// The input `view` of a featured part, reading the features `features`.
+fn view(features: &[Feature]) -> Port {
+    let port = planted::sight::sight("view", holding(&mr_parts::library()));
+    features.iter().fold(port, |p, f| p.reads(f.name))
+}
+
+/// The first word of input `i`, 0 when none.
+fn first(io: &Io, i: usize) -> u32 {
+    io.input::<Words>(i).0.first().copied().unwrap_or(0)
+}
+
+fn once(name: &'static str, reads: &[usize], writes: &[usize]) -> FnDecl {
+    FnDecl {
+        reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtAny }).collect(),
+        writes: writes.iter().map(|&port| Write::Output { port, how: Out::One }).collect(),
+        pure: true,
+        apis: vec![native(&mr_parts::library())],
+        ..FnDecl::new(name, Domain::Once)
+    }
+}
+
+fn planted(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static) -> Component {
+    Component { inputs, outputs, functions, ..Component::new("A planted part.", mr_core::node_maker(new)) }
+}
+
+/// Gives `[1]`.
+struct Base;
+impl DynNode for Base {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![1]));
+    }
+}
+
+/// Its input `x`, plus its input `glow` when made with `shine`.
+struct Shiny(bool);
+impl DynNode for Shiny {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = if self.0 { first(io, 1) } else { 0 };
+        io.put(0, Words(vec![first(io, 0) + glow]));
+    }
+}
+
+/// Its input as it is.
+struct Same;
+impl DynNode for Same {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![first(io, 0)]));
+    }
+}
+
+/// `main`: its input; `spark` (only with `shine`): 100 times it, counted.
+struct Extra(Arc<Seen>);
+impl DynNode for Extra {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            io.put(0, Words(vec![first(io, 0)]));
+        } else {
+            self.0.sparks.fetch_add(1, Ordering::Relaxed);
+            io.put(1, Words(vec![100 * first(io, 0)]));
+        }
+    }
+}
+
+fn base() -> Component {
+    planted(vec![], vec![words("out")], vec![once("make", &[], &[0])], |_| Box::new(Base))
+}
+fn shiny() -> Component {
+    let inputs = vec![words("x"), words("glow").only_with(SHINE), view(&[SHINE])];
+    planted(inputs, vec![words("out")], vec![once("paint", &[0, 1], &[0])], |k| Box::new(Shiny(k.with(SHINE.name))))
+}
+fn pass() -> Component {
+    planted(vec![words("x")], vec![words("out").carries("x")], vec![once("pass", &[0], &[0])], |_| Box::new(Same))
+}
+fn block() -> Component {
+    planted(vec![words("x")], vec![words("out")], vec![once("block", &[0], &[0])], |_| Box::new(Same))
+}
+fn extra(seen: Arc<Seen>) -> Component {
+    planted(
+        vec![words("x"), view(&[SHINE])],
+        vec![words("out"), words("sparkle").only_with(SHINE)],
+        vec![once("main", &[0], &[0]), once("spark", &[0], &[1])],
+        move |_| Box::new(Extra(seen.clone())),
+    )
+}
+
+/// The library with the planted parts, recording into `seen`.
+fn planted_library(seen: &Arc<Seen>) -> Library {
+    let mut lib = library(seen);
+    let sparks = seen.clone();
+    lib.components_mut().extend([
+        ("base", mr_core::component_maker(base)),
+        ("shiny", mr_core::component_maker(shiny)),
+        ("pass", mr_core::component_maker(pass)),
+        ("block", mr_core::component_maker(block)),
+        ("extra", mr_core::component_maker(move || extra(sparks.clone()))),
+    ]);
+    lib
+}
+
+fn refused(g: &Graph, lib: &Library) -> String {
+    compiled(g, lib).err().expect("refused")
+}
+
+/// Each output's first word, by name.
+fn first_words(p: &mut Program) -> Vec<(String, u32)> {
+    p.frame().unwrap().into_iter().map(|o| (o.name, o.words.first().copied().unwrap_or(0))).collect()
+}
+
+/// The view `v` requesting `shine` as `shine` says; shiny glows from the input `g`; `a` shows it
+/// through a carrying node, `b` through one that carries nothing.
+fn two(shine: u32) -> String {
+    format!(
+        "input v : Vec<Sight<0>> shine={shine}\ninput g : Words\nnode base = base\nnode s = shiny\nnode p = pass\n\
+         node q = pass\nnode b = block\nedge v -> s.view\nedge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\n\
+         edge p.out -> q.x\nedge s.out -> b.x\noutput a = q.out\noutput b = b.out\n"
+    )
+}
+
+/// Two outputs of one graph support different sets, traced through the carrying node; one node
+/// is made, with the feature its view requests, and both read it.
+#[test]
+fn two_outputs_of_one_graph_support_different_sets() {
+    let lib = planted_library(&Arc::default());
+    let mut p = compiled(&parse(&two(1)), &lib).unwrap();
+    let f = p.features().to_vec();
+    assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
+    assert_eq!((f[1].output.as_str(), f[1].supported.clone()), ("b", vec![]));
+    assert!(f[1].unsupported.contains(&"shine") && !f[0].unsupported.contains(&"shine"), "{f:?}");
+    p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
+    assert_eq!(first_words(&mut p), [("a".to_string(), 11), ("b".to_string(), 11)]);
+}
+
+/// The view not requesting `shine`: the output says it left out, the glow's input node is
+/// dropped and no edge binds it.
+#[test]
+fn left_out_its_input_is_not_bound() {
+    let lib = planted_library(&Arc::default());
+    let mut p = compiled(&parse(&two(0)), &lib).unwrap();
+    assert_eq!(p.features()[0].left_out, ["shine"]);
+    assert!(p.inputs().iter().all(|(n, _)| n != "g"), "the glow's input node is dropped: {:?}", p.inputs());
+    assert!(p.edges().iter().all(|e| !e.edge.contains("glow")), "{:?}", p.edges().iter().map(|e| &e.edge).collect::<Vec<_>>());
+    assert_eq!(first_words(&mut p), [("a".to_string(), 1), ("b".to_string(), 1)]);
+}
+
+/// A function writing only an output existing with `shine` is called only with it on; a reader
+/// needing that output of a node made without it is refused, the reason naming the edge.
+#[test]
+fn a_function_existing_only_with_a_feature_is_called_only_with_it() {
+    let seen = Arc::<Seen>::default();
+    let lib = planted_library(&seen);
+    let g = |shine: u32| format!("input v : Vec<Sight<0>> shine={shine}\nnode base = base\nnode e = extra\nedge base.out -> e.x\nedge v -> e.view\n");
+    let shown = "output o = e.out\noutput s = e.sparkle\n";
+    for (shine, outputs, called) in [(0, "output o = e.out\n", false), (1, shown, true)] {
+        let at = format!("shine={shine} {outputs}");
+        seen.sparks.store(0, Ordering::Relaxed);
+        let mut p = compiled(&parse(&format!("{}{outputs}", g(shine))), &lib).unwrap();
+        let mut ran = 0;
+        let frames: Vec<_> = (0..3)
+            .map(|_| {
+                let f = first_words(&mut p);
+                ran += p.ran().iter().filter(|c| *c == "e.spark").count() as u64;
+                f
+            })
+            .collect();
+        assert_eq!(p.calls().contains(&"e.spark".to_string()), called, "{at}: {:?}", p.calls());
+        // Called each time it runs (once: the frames after the first read what it read).
+        assert_eq!(seen.sparks.load(Ordering::Relaxed), ran, "{at}");
+        assert_eq!(ran > 0, called, "{at}");
+        assert_eq!(frames[2][0], ("o".to_string(), 1), "{at}");
+        if called {
+            assert_eq!(frames[2][1], ("s".to_string(), 100), "{at}");
+        }
+    }
+    let e = refused(&parse(&format!("{}node p = pass\nedge e.sparkle -> p.x\noutput o = p.out\n", g(0))), &lib);
+    assert!(e.contains("p.x") && e.contains("reads `e.sparkle`, which exists only with `shine`, and `e` is made without `shine`"), "{e}");
+}
+
+/// `paint`: its input `x`, plus `glow` made with `shine`, `gleam` made with `gleam`, `glimmer`
+/// made with both; `spark` (writing the output existing only with both): 7 times `glimmer`.
+struct Glimmers(bool, bool);
+impl DynNode for Glimmers {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 1 {
+            return io.put(1, Words(vec![7 * first(io, 3)]));
+        }
+        let mut v = first(io, 0);
+        for (i, on) in [(1, self.0), (2, self.1), (3, self.0 && self.1)] {
+            v += if on { first(io, i) } else { 0 };
+        }
+        io.put(0, Words(vec![v]));
+    }
+}
+
+const GLIMMERS: &str = "
+fn $self.paint() -> u32 {
+    var v = $any.x(0u);
+$with shine
+    v += $any.glow(0u);
+$end
+$with gleam
+    v += $any.gleam(0u);
+$end
+$with shine
+$with gleam
+    v += $any.glimmer(0u) * GLIMMER_HELD;
+$end
+$end
+    return v;
+}
+$with shine
+$with gleam
+fn $self.spark() -> u32 {
+    return 7u * $any.glimmer(0u);
+}
+$end
+$end
+";
+
+/// `words` as code of the API holding words sees them, with `decls` for it.
+fn held(name: &'static str, decls: &'static str) -> Port {
+    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+    let api = holding(&mr_parts::library());
+    let mut port = words(name).code(api, decls);
+    let stored = port.stored.as_mut().expect("stored");
+    stored.types = TYPES.get_or_init(|| [ApiType { api, name: "u32", decls: "" }]);
+    port
+}
+
+fn glimmers() -> Component {
+    let lib = mr_parts::library();
+    let mut functions = vec![once("paint", &[0, 1, 2, 3], &[0]), once("spark", &[3], &[1])];
+    functions.iter_mut().for_each(|f| f.apis.push(holding(&lib)));
+    let both = |p: Port| p.only_with(SHINE).only_with(GLEAM);
+    let mut c = planted(
+        vec![
+            held("x", ""),
+            held("glow", "").only_with(SHINE),
+            held("gleam", "").only_with(GLEAM),
+            both(held("glimmer", "const GLIMMER_HELD = 1u;")),
+            view(&[SHINE, GLEAM]),
+        ],
+        vec![held("out", ""), both(held("sparkle", ""))],
+        functions,
+        |k| Box::new(Glimmers(k.with(SHINE.name), k.with(GLEAM.name))),
+    );
+    c.code = vec![(holding(&lib), GLIMMERS)];
+    c
+}
+
+/// Its input `x` plus, where bound, its input `y`.
+struct Joins;
+impl DynNode for Joins {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let y = io.value(1).map_or(0, |_| first(io, 1));
+        io.put(0, Words(vec![first(io, 0) + y]));
+    }
+}
+
+fn joins() -> Component {
+    planted(
+        vec![words("x"), words("y").optional()],
+        vec![words("out").carries("x").carries("y")],
+        vec![once("join", &[0, 1], &[0])],
+        |_| Box::new(Joins),
+    )
+}
+
+/// An input and an output existing only with two features together: bound, written and their
+/// function built and called with both requested by the view, and not with one of them or none,
+/// natively and on the GPU; a reader needing that output of a node made without one is refused.
+#[test]
+fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
+    let seen = Arc::<Seen>::default();
+    let mut lib = planted_library(&seen);
+    lib.components_mut().extend([("glimmers", mr_core::component_maker(glimmers)), ("joins", mr_core::component_maker(joins))]);
+    let nodes = |shine: u32, gleam: u32| {
+        format!("input v : Vec<Sight<0>> shine={shine} gleam={gleam}\ninput g : Words\ninput h : Words\ninput k : Words\nnode base = base\n")
+    };
+    let edges = "edge v -> e.view\nedge base.out -> e.x\nedge g -> e.glow\nedge h -> e.gleam\nedge k -> e.glimmer\n";
+    for (made, device) in [("node e = glimmers\n", "native"), ("kernel words = gpu\nnode e = glimmers in words\n", "gpu")] {
+        for (shine, gleam) in [(1, 1), (1, 0), (0, 1), (0, 0)] {
+            let at = format!("{device}, shine {shine}, gleam {gleam}");
+            let text = format!(
+                "{}{made}node j = joins\n{edges}edge e.out -> j.x\nedge e.sparkle -> j.y\noutput o = j.out\n",
+                nodes(shine, gleam)
+            );
+            let mut p = match reached(&parse(&text), &lib, &at) {
+                Ok(p) => p,
+                Err(None) => continue,
+                Err(Some(e)) => panic!("{at}: {e}"),
+            };
+            let sources = seen.recorded();
+            let both = shine + gleam == 2;
+            assert_eq!(p.inputs().iter().any(|(n, _)| n == "k"), both, "{at}: {:?}", p.inputs());
+            for port in ["e.glimmer", "e.sparkle"] {
+                assert_eq!(p.edges().iter().any(|e| e.edge.contains(port)), both, "{at}: {port}");
+            }
+            assert_eq!(p.calls().contains(&"e.spark".to_string()), both, "{at}: {:?}", p.calls());
+            let shaders: Vec<&String> = sources.iter().filter(|s| s.contains("@compute")).collect();
+            assert_eq!(shaders.len(), if device == "gpu" { 1 + usize::from(both) } else { 0 }, "{at}: {sources:?}");
+            assert_eq!(shaders.iter().any(|s| s.contains("GLIMMER_HELD")), both && device == "gpu", "{at}");
+            for (name, on, v) in [("g", shine == 1, 10), ("h", gleam == 1, 300), ("k", both, 1000)] {
+                if on {
+                    p.set_input(name, &InputElement::of("Words", &[]), vec![v]).unwrap();
+                }
+            }
+            let want = 1 + 10 * shine + 300 * gleam + if both { 8000 } else { 0 };
+            assert_eq!(first_words(&mut p), [("o".to_string(), want)], "{at}");
+        }
+    }
+    let text = format!("{}node e = glimmers\nnode p = pass\n{edges}edge e.sparkle -> p.x\noutput o = p.out\n", nodes(1, 0));
+    let e = refused(&parse(&text), &lib);
+    assert!(e.contains("exists only with `shine` and `gleam`, and `e` is made without `gleam`"), "{e}");
+}
+
+/// Open functions of a number.
+type Opened = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// `spark` (only with `shine`): 1000 times the number; `plain`: the number and 1.
+struct Opens;
+impl DynNode for Opens {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            io.put::<Opened>(0, std::sync::Arc::new(|x| 1000 * x));
+        } else {
+            io.put::<Opened>(1, std::sync::Arc::new(|x| x + 1));
+        }
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, _: Vec<Vec<u32>>) {}
+}
+
+/// What the open functions it takes give for 7.
+struct Asks;
+impl DynNode for Asks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let f = io.input::<Opened>(0).clone();
+        io.put(0, Words(vec![f(7)]));
+    }
+}
+
+fn opened(name: &'static str) -> Port {
+    Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 0u32) as Opened), code: &[], offers: &[] })
+}
+
+fn opens() -> Component {
+    let open = |name, port| FnDecl { domain: Domain::Open, writes: vec![Write::Output { port, how: Out::Callable }], ..once(name, &[], &[]) };
+    let outputs = vec![opened("sparkle").only_with(SHINE), opened("f")];
+    planted(vec![view(&[SHINE])], outputs, vec![open("spark", 0), open("plain", 1)], |_| Box::new(Opens))
+}
+
+fn asks() -> Component {
+    let mut f = once("ask", &[], &[0]);
+    f.reads = vec![Read::Input { input: 0, how: Access::Calls }];
+    planted(vec![opened("f").asynchronous()], vec![words("out")], vec![f], |_| Box::new(Asks))
+}
+
+/// The edge timings an open function crosses.
+const TIMINGS: [&str; 7] = ["", "late", "gate", "gate gate", "late gate", "async", "async gate"];
+
+/// The first word of output 0 of `p` once one is there (the empty value gives 0 until then).
+fn first_given(p: &mut Program, at: &str) -> u32 {
+    let start = std::time::Instant::now();
+    loop {
+        assert!(start.elapsed().as_secs() < 30, "{at}: nothing came");
+        let got = first_words(p)[0].1;
+        if got != 0 {
+            return got;
+        }
+    }
+}
+
+/// Open functions of a node made with a feature or without it cross every timing of an edge
+/// as themselves.
+#[test]
+fn open_functions_of_a_node_made_without_a_feature_cross_as_themselves() {
+    let seen = Arc::<Seen>::default();
+    let mut lib = planted_library(&seen);
+    lib.components_mut().extend([("opens", mr_core::component_maker(opens)), ("asks", mr_core::component_maker(asks))]);
+    for shine in [0, 1] {
+        for timing in TIMINGS {
+            let at = format!("shine={shine} {timing}");
+            let text = format!("input v : Vec<Sight<0>> shine={shine}\nnode o = opens\nnode t = asks\nedge v -> o.view\nedge o.f -> t.f {timing}\noutput out = t.out\n");
+            let mut p = compiled(&parse(&text), &lib).unwrap_or_else(|e| panic!("{at}: {e}"));
+            assert_eq!(first_given(&mut p, &at), 8, "{at}");
+        }
+    }
+}
+
+/// `spark` (only with `shine`): 1000 times the number; `plain`: the number and 1, made with
+/// `shine` also 100 times what its input `glow` gives.
+struct Tints(bool);
+impl DynNode for Tints {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            return io.put::<Opened>(0, std::sync::Arc::new(|x| 1000 * x));
+        }
+        let glow = self.0.then(|| io.input::<Opened>(0).clone());
+        io.put::<Opened>(1, std::sync::Arc::new(move |x| x + 1 + glow.as_ref().map_or(0, |g| 100 * g(x))));
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, _: Vec<Vec<u32>>) {}
+}
+
+fn tints() -> Component {
+    let mut c = opens();
+    c.inputs = vec![opened("glow").only_with(SHINE), view(&[SHINE])];
+    c.functions[1].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+    c.new = mr_core::node_maker(|k| Box::new(Tints(k.with(SHINE.name))));
+    c
+}
+
+/// A node made again for its open functions (across a late, gated or asynchronous edge) is
+/// made with the features its view requests.
+#[test]
+fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made_with() {
+    let seen = Arc::<Seen>::default();
+    let mut lib = planted_library(&seen);
+    lib.components_mut().extend([
+        ("opens", mr_core::component_maker(opens)),
+        ("tints", mr_core::component_maker(tints)),
+        ("asks", mr_core::component_maker(asks)),
+    ]);
+    for (shine, want) in [(1, 7 + 1 + 100 * 8), (0, 7 + 1)] {
+        for timing in TIMINGS {
+            let at = format!("shine={shine} {timing}");
+            let text = format!(
+                "input v : Vec<Sight<0>> shine={shine}\nnode o = opens\nnode t = tints\nnode a = asks\nedge v -> o.view\n\
+                 edge v -> t.view\nedge o.f -> t.glow\nedge t.f -> a.f {timing}\noutput out = a.out\n"
+            );
+            let mut p = compiled(&parse(&text), &lib).unwrap_or_else(|e| panic!("{at}: {e}"));
+            assert_eq!(first_given(&mut p, &at), want, "{at}");
+        }
+    }
 }

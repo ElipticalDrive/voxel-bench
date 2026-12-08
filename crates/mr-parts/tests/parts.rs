@@ -7,7 +7,7 @@
 //! exactly on the edges leading there, through a passer, which narrows it again where its own
 //! readers read none. A port read with and without it: one value, the provider run once. Of two
 //! parts only the one read is computed and held. A part read only with a reader's feature is
-//! held only with it on (here: off, no view requesting it, none held). The demand crosses late, asynchronous, gated and iterated edges (a
+//! held only with it on (its view requesting it). The demand crosses late, asynchronous, gated and iterated edges (a
 //! value read after the rounds holds the part in every round, or in none), and open functions
 //! (compiled into their callers on the GPU); a provider split over two devices joins the
 //! element held. Frames are equal on the CPU apart and fused (the scalar build) and on the
@@ -329,12 +329,13 @@ $end
 ";
 
 /// `sum`, reading the part only with its feature `shine` (which its optional input `glow`
-/// exists only with, and gives where bound).
+/// exists only with, and gives where bound), on where its input `view` holds it.
 fn lit() -> Component {
     let mut f = over_frame("lit", Some(Access::AtOwn), Out::One);
     f.reads.push(Read::Input { input: 2, how: Access::AtAny });
+    let view = planted::sight::sight("view", apis().1).reads("shine");
     component(
-        vec![list("size"), one("x").reads_with("twice", SHINE), list("glow").optional().only_with(SHINE)],
+        vec![list("size"), one("x").reads_with("twice", SHINE), list("glow").optional().only_with(SHINE), view],
         vec![list("out")],
         f,
         p::new_sum,
@@ -1078,17 +1079,19 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
 fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
     let seen = Arc::<Seen>::default();
     // `glow` bound: an optional input existing only with a feature gives it only where bound.
-    let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\nedge z.size -> l.glow\nedge g.out -> l.x MARK\n";
+    let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\n\
+        edge z.size -> l.glow\nedge g.out -> l.x MARK\nedge v -> l.view\noutput l = l.out\n";
     for how in HOWS {
-        // No view requests the feature: off.
-        for (knob, parts, want) in [("", Vec::<&str>::new(), expect(|v| v))] {
-            let Some((mut prog, sources)) = compiled(&seen, &text(&format!("{body}output l = l.out{knob}\n"), how)) else { continue };
+        // The view requesting the feature: on; not requesting it: off.
+        for (shine, parts, want) in [(1, vec!["twice"], expect(|v| 3 * v + 1)), (0, vec![], expect(|v| v))] {
+            let viewed = format!("input v : Vec<Sight<0>> shine={shine}\n{body}");
+            let Some((mut prog, sources)) = compiled(&seen, &text(&viewed, how)) else { continue };
             seen.counts.twice.store(0, Ordering::Relaxed);
-            assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?}{knob}");
-            assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?}{knob}");
+            assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?} shine={shine}");
+            assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?} shine={shine}");
             let all = sources.join("\n");
             if parts.is_empty() {
-                assert!(!all.contains("One1") && !all.contains("one1"), "{how:?}{knob}:\n{all}");
+                assert!(!all.contains("One1") && !all.contains("one1"), "{how:?} shine={shine}:\n{all}");
                 assert_eq!(seen.counts.twice.load(Ordering::Relaxed), 0);
             }
         }
