@@ -83,7 +83,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let (lo, hi) = self.1;
         let w = Dda::enter(ray, lo, hi, tmax)?;
-        let (t_in, t_out, start, axis) = (w.t, w.t_out, w.cell, w.axis);
+        let (t_in, t_out, start) = (w.t, w.t_out, w.cell);
         let (o, d) = (ray.origin, ray.dir);
         // The way the ray goes on each axis, along which the nodes' children are taken (an
         // axis it does not move on is taken as up).
@@ -142,13 +142,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
         // or began; the descent skips it.
         let material = if cursor { self.0.material_at(start, &mut at) } else { self.0.material(start) };
         if material != 0 {
-            return Some(Hit::new(t_in, start, material).orientation(|| {
-                let mut n = [0.0; 3];
-                if let Some(a) = axis {
-                    n[a] = -sg[a] as f32;
-                }
-                n
-            }));
+            return Some(Hit::new(t_in, start, material).orientation(|| w.normal().map(f32::from)));
         }
         for _ in 0..MOST {
             let child = next[depth];
@@ -212,7 +206,9 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
 }
 
 /// The same walk in WGSL.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    crate::edges::voxel_volume::stepping::hit_wgsl!(),
+    "
 fn $self.t_near(o: vec3<f32>, d: vec3<f32>, corner: vec3<i32>) -> vec3<f32> {
     return select(vec3<f32>(-FAR), (vec3<f32>(corner) - o) / d, d != vec3<f32>(0.0));
 }
@@ -264,14 +260,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let d = ray.dir;
     let t0 = w.t;
     let t1 = w.t_out;
-    var t = t0;
-    let axis = w.axis;
-    let step = w.step;
-    var cell = w.cell;
-$holds query.orientation
-    var normal = volume_dda_normal(w);
-$end
-    let limit = volume_dda_limit(w);
+    let cell = w.cell;
     let sg = select(vec3<i32>(1), vec3<i32>(-1), d < vec3<f32>(0.0));
     let extent = max(hi.x - lo.x, max(hi.y - lo.y, hi.z - lo.z));
     var root = 1u;
@@ -297,14 +286,7 @@ $else
     let first_mat = $volume.material(cell);
 $end
     if (first_mat != 0u) {
-        var h: $type.query;
-        h.t = t0; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = first_mat;
-$holds query.orientation
-        var n = vec3<f32>(0.0);
-        if (axis >= 0) { n[axis] = f32(-sg[axis]); }
-        h.nx = n.x; h.ny = n.y; h.nz = n.z;
-$end
-        return h;
+        return $self.hit(w, first_mat);
     }
     for (var i = 0; i < 1048576; i++) {
         let child = f_next[depth];
@@ -383,7 +365,8 @@ $end
     }
     return miss;
 }
-";
+"
+);
 
 /// The node; its fields: the parts its query's hits hold ([`ray_query::held_out`]).
 pub struct Node<C>(u32, PhantomData<C>);

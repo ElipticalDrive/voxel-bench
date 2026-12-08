@@ -38,105 +38,77 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let cursor = const { is_on::<C>(CURSOR) };
         let (lo, hi) = self.1;
-        let w = Dda::enter(ray, lo, hi, tmax)?;
-        let (mut t, t_out, mut cell) = (w.t, w.t_out, w.cell);
+        let mut w = Dda::enter(ray, lo, hi, tmax)?;
         let (o, d) = (ray.origin, ray.dir);
-        let (step, mut normal, limit) = (w.step, w.normal(), w.limit());
         let mut at = Cursor::default();
-        for _ in 0..limit {
+        for _ in 0..w.limit() {
+            let cell = w.cell;
             let material = if cursor { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
-                return Some(Hit::new(t, cell, material).orientation(|| normal.map(f32::from)));
+                return Some(Hit::new(w.t, cell, material).orientation(|| w.normal().map(f32::from)));
             }
             // The slabs: the distance to the far face of the cell's box on each axis; the exit
             // is the nearest, the lowest axis on a tie.
-            let far = |a: usize| w.face(a, cell[a] + (step[a] > 0) as i32);
-            let a = (0..3).min_by(|&x, &y| far(x).total_cmp(&far(y))).unwrap();
-            t = far(a);
-            if t > t_out || t.is_infinite() {
+            let (a, t) = w.exit();
+            if t > w.t_out || t.is_infinite() {
                 return None;
             }
             // The cell re-entered: across the exit face, else the one holding the exit point.
             let at_exit = [0, 1, 2].map(|b| (o[b] + d[b] * t).floor() as i32);
             for b in 0..3 {
-                let (near, past) = (cell[b], cell[b] + step[b]);
-                cell[b] = if b == a { past } else { at_exit[b].clamp(near.min(past), near.max(past)) };
+                let (near, past) = (cell[b], cell[b] + w.step[b]);
+                w.cell[b] = if b == a { past } else { at_exit[b].clamp(near.min(past), near.max(past)) };
             }
-            if (0..3).any(|b| cell[b] < lo[b] || cell[b] >= hi[b]) {
+            (w.t, w.axis) = (t, Some(a));
+            if (0..3).any(|b| w.cell[b] < lo[b] || w.cell[b] >= hi[b]) {
                 return None;
             }
-            normal = [0; 3];
-            normal[a] = -step[a] as i8;
         }
         None
     }
 }
 
 /// The same walk in WGSL.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    crate::edges::voxel_volume::stepping::hit_wgsl!(),
+    "
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var miss: $type.query;
-    let lo = $volume.bounds_min();
-    let hi = $volume.bounds_max();
-    let w = volume_dda_enter(ray, lo, hi, tmax);
+    var w = volume_dda_enter(ray, $volume.bounds_min(), $volume.bounds_max(), tmax);
     if (!w.inside) { return miss; }
     let o = ray.origin;
     let d = ray.dir;
-    let t0 = w.t;
-    let t1 = w.t_out;
-    var t = t0;
-    let axis = w.axis;
-    let step = w.step;
-    var cell = w.cell;
-$holds query.orientation
-    var normal = volume_dda_normal(w);
-$end
     let limit = volume_dda_limit(w);
 $if volume.cursor
     var at: $volume.cursor;
 $end
     for (var i = 0; i < limit; i++) {
 $if volume.cursor
-        let mat = $volume.material_at(cell, &at);
+        let mat = $volume.material_at(w.cell, &at);
 $else
-        let mat = $volume.material(cell);
+        let mat = $volume.material(w.cell);
 $end
         if (mat != 0u) {
-            var h: $type.query;
-            h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = mat;
-$holds query.orientation
-            h.nx = f32(normal.x); h.ny = f32(normal.y); h.nz = f32(normal.z);
-$end
-            return h;
+            return $self.hit(w, mat);
         }
-        var a = -1;
-        var ta = 0.0;
-        for (var x = 0; x < 3; x++) {
-            if (d[x] != 0.0) {
-                let n = (f32(cell[x] + select(0, 1, step[x] > 0)) - o[x]) / d[x];
-                if (a < 0 || n < ta) { a = x; ta = n; }
-            }
-        }
-        if (a < 0) { return miss; }
-        t = ta;
-        if (t > t1) { return miss; }
-        let exit_point = o + d * t;
-        let across = cell + step;
+        let e = volume_dda_exit(w, ray);
+        if (e.axis < 0 || e.t > w.t_out) { return miss; }
+        let exit_point = o + d * e.t;
+        let across = w.cell + w.step;
         for (var b = 0; b < 3; b++) {
-            let near = cell[b];
+            let near = w.cell[b];
             let past = across[b];
             let inside = floor_within(exit_point[b], min(near, past), max(near, past));
-            cell[b] = select(inside, past, b == a);
+            w.cell[b] = select(inside, past, b == e.axis);
         }
-        if (any(cell < lo) || any(cell >= hi)) { return miss; }
-$holds query.orientation
-        normal = vec3<i32>(0);
-        normal[a] = -step[a];
-$end
+        w.t = e.t;
+        w.axis = e.axis;
+        if (any(w.cell < w.lo) || any(w.cell >= w.hi)) { return miss; }
     }
     return miss;
 }
-";
+"
+);
 
 /// The node; its fields: the parts its query's hits hold ([`ray_query::held_out`]).
 pub struct Node<C>(u32, PhantomData<C>);

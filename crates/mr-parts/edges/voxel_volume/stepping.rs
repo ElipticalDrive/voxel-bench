@@ -59,24 +59,36 @@ impl Dda {
         for a in 0..3 {
             let first = if step[a] > 0 { (o[a].floor() as i32).max(lo[a]) } else { (o[a].floor() as i32).min(hi[a] - 1) };
             w.cell[a] = first;
-            let Some(e) = axis.filter(|&e| e != a && d[a] != 0.0) else { continue };
-            let crossed = |f: i32| w.face(a, f) < t || (w.face(a, f) == t && a < e);
-            let mut c = ((o[a] + d[a] * t).floor() as i32).clamp(lo[a], hi[a] - 1);
-            if (c - first) * step[a] < 0 {
-                c = first;
-            }
-            while c != first && !crossed(c + (step[a] < 0) as i32) {
-                c -= step[a];
-            }
-            while (lo[a]..hi[a]).contains(&c) && crossed(c + (step[a] > 0) as i32) {
-                c += step[a];
-            }
+            let Some(e) = axis.filter(|&e| e != a) else { continue };
+            let c = w.reached(a, t, e, first);
             if c < lo[a] || c >= hi[a] {
                 return None;
             }
             w.cell[a] = c;
         }
         Some(w)
+    }
+
+    /// The cell on axis `a` once the faces crossed before the crossing of axis `by` at `t`
+    /// (nearer, or as near and the axis lower) are, from cell `start` it stood in on that axis,
+    /// found from the point there; one past the bounds where it leaves them.
+    pub fn reached(&self, a: usize, t: f32, by: usize, start: i32) -> i32 {
+        if self.d[a] == 0.0 {
+            return start;
+        }
+        let (lo, hi, step) = (self.lo[a], self.hi[a], self.step[a]);
+        let crossed = |f: i32| self.face(a, f) < t || (self.face(a, f) == t && a < by);
+        let mut c = ((self.o[a] + self.d[a] * t).floor() as i32).clamp(lo - 1, hi);
+        if (c - start) * step < 0 {
+            c = start;
+        }
+        while c != start && !crossed(c + (step < 0) as i32) {
+            c -= step;
+        }
+        while (lo..hi).contains(&c) && crossed(c + (step > 0) as i32) {
+            c += step;
+        }
+        c
     }
 
     /// The distance to face `f` of axis `a` (where a cell index changes), as each step computes
@@ -98,13 +110,20 @@ impl Dda {
         !(self.t > self.t_out || self.cell[a] < self.lo[a] || self.cell[a] >= self.hi[a])
     }
 
+    /// The face the cell is left through first: its axis (the lowest on a tie) and distance.
+    #[inline]
+    pub fn exit(&self) -> (usize, f32) {
+        let n = self.exits();
+        let a = (0..3).min_by(|&x, &y| n[x].total_cmp(&n[y])).unwrap();
+        (a, n[a])
+    }
+
     /// One step across the nearest face (the lowest axis on a tie); false when it leaves the
     /// bounds or passes `t_out`.
     #[inline]
     pub fn step(&mut self) -> bool {
-        let n = self.exits();
-        let a = (0..3).min_by(|&x, &y| n[x].total_cmp(&n[y])).unwrap();
-        self.t = n[a];
+        let a;
+        (a, self.t) = self.exit();
         self.cell[a] += self.step[a];
         self.axis = Some(a);
         self.within(a)
@@ -181,7 +200,9 @@ pub fn port(name: &'static str) -> Port {
 /// The same stepping in WGSL: `volume_enter(ray, lo, hi, tmax)` where the ray enters the bounds
 /// (as [`enter`]; `inside` false when it misses them or they hold no cell),
 /// `volume_dda_enter(ray, lo, hi, tmax)` the walk
-/// (`inside` false when the ray misses the bounds), `volume_dda_step(w, ray)` and
+/// (`inside` false when the ray misses the bounds), `volume_dda_reached(w, ray, a, t, by, start)`
+/// and `volume_dda_exit(w, ray)` as [`Dda::reached`] and [`Dda::exit`] (`axis` -1 where the
+/// ray moves on no axis), `volume_dda_step(w, ray)` and
 /// `volume_dda_jump(w, ray, clo, chi)` the walk one step or one jump on (`inside` false when it
 /// leaves; `volume_dda_step_masked(w, ray)` the step choosing its axis by masks, with no
 /// branch), `volume_dda_normal(w)` the face last crossed,
@@ -189,6 +210,7 @@ pub fn port(name: &'static str) -> Port {
 pub const WGSL: &str = "
 struct VolumeDda { t: f32, t_out: f32, cell: vec3<i32>, axis: i32, step: vec3<i32>, lo: vec3<i32>, hi: vec3<i32>, inside: bool }
 struct VolumeEntry { t_in: f32, t_out: f32, axis: i32, inside: bool }
+struct VolumeExit { axis: i32, t: f32 }
 fn volume_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> VolumeEntry {
     var e: VolumeEntry;
     e.inside = false;
@@ -225,47 +247,59 @@ fn volume_dda_enter(ray: Ray, lo: vec3<i32>, hi: vec3<i32>, tmax: f32) -> Volume
     let axis = e.axis;
     let t = e.t_in;
     let step = select(vec3<i32>(-1), vec3<i32>(1), d > vec3<f32>(0.0));
+    w.step = step; w.lo = lo; w.hi = hi;
     var cell: vec3<i32>;
     for (var a = 0; a < 3; a++) {
         let at = i32(floor(o[a]));
         let first = select(min(at, hi[a] - 1), max(at, lo[a]), step[a] > 0);
         cell[a] = first;
-        if (axis == a || axis < 0 || d[a] == 0.0) { continue; }
-        cell[a] = floor_within(o[a] + d[a] * t, lo[a], hi[a] - 1);
-        if ((cell[a] - first) * step[a] < 0) { cell[a] = first; }
-        loop {
-            if (cell[a] == first) { break; }
-            let tx = (f32(cell[a] + select(1, 0, step[a] > 0)) - o[a]) / d[a];
-            if (tx < t || (tx == t && a < axis)) { break; }
-            cell[a] -= step[a];
-        }
-        loop {
-            let tx = (f32(cell[a] + select(0, 1, step[a] > 0)) - o[a]) / d[a];
-            if (!(tx < t || (tx == t && a < axis))) { break; }
-            cell[a] += step[a];
-            if (cell[a] < lo[a] || cell[a] >= hi[a]) { return w; }
-        }
+        if (axis == a || axis < 0) { continue; }
+        cell[a] = volume_dda_reached(w, ray, a, t, axis, first);
+        if (cell[a] < lo[a] || cell[a] >= hi[a]) { return w; }
     }
-    w.t = t; w.t_out = t1; w.cell = cell; w.axis = axis; w.step = step; w.lo = lo; w.hi = hi;
+    w.t = t; w.t_out = t1; w.cell = cell; w.axis = axis;
     w.inside = true;
     return w;
+}
+fn volume_dda_reached(w: VolumeDda, ray: Ray, a: i32, t: f32, by: i32, start: i32) -> i32 {
+    let o = ray.origin[a];
+    let d = ray.dir[a];
+    let step = w.step[a];
+    if (d == 0.0) { return start; }
+    var c = floor_within(o + d * t, w.lo[a] - 1, w.hi[a]);
+    if ((c - start) * step < 0) { c = start; }
+    loop {
+        if (c == start) { break; }
+        let tx = (f32(c + select(1, 0, step > 0)) - o) / d;
+        if (tx < t || (tx == t && a < by)) { break; }
+        c -= step;
+    }
+    loop {
+        if (c < w.lo[a] || c >= w.hi[a]) { break; }
+        let tx = (f32(c + select(0, 1, step > 0)) - o) / d;
+        if (!(tx < t || (tx == t && a < by))) { break; }
+        c += step;
+    }
+    return c;
+}
+fn volume_dda_exit(w: VolumeDda, ray: Ray) -> VolumeExit {
+    var e = VolumeExit(-1, 0.0);
+    for (var a = 0; a < 3; a++) {
+        if (ray.dir[a] != 0.0) {
+            let n = (f32(w.cell[a] + select(0, 1, w.step[a] > 0)) - ray.origin[a]) / ray.dir[a];
+            if (e.axis < 0 || n < e.t) { e.axis = a; e.t = n; }
+        }
+    }
+    return e;
 }
 fn volume_dda_limit(w: VolumeDda) -> i32 {
     return (w.hi.x - w.lo.x) + (w.hi.y - w.lo.y) + (w.hi.z - w.lo.z) + 1;
 }
 fn volume_dda_step(w0: VolumeDda, ray: Ray) -> VolumeDda {
     var w = w0;
-    let o = ray.origin;
-    let d = ray.dir;
-    var best = -1;
-    var bt = 0.0;
-    for (var a = 0; a < 3; a++) {
-        if (d[a] != 0.0) {
-            let n = (f32(w.cell[a] + select(0, 1, w.step[a] > 0)) - o[a]) / d[a];
-            if (best < 0 || n < bt) { best = a; bt = n; }
-        }
-    }
-    w.t = bt;
+    let e = volume_dda_exit(w, ray);
+    let best = e.axis;
+    w.t = e.t;
     w.cell[best] += w.step[best];
     w.axis = best;
     w.inside = !(w.t > w.t_out || w.cell[best] < w.lo[best] || w.cell[best] >= w.hi[best]);

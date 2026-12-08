@@ -46,7 +46,6 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
         let (lo, hi) = self.1;
         let w = Dda::enter(ray, lo, hi, tmax)?;
         let (t, t_out, mut cell, axis) = (w.t, w.t_out, w.cell, w.axis);
-        let (o, d) = (ray.origin, ray.dir);
         let (step, face) = (w.step, |a: usize, f: i32| w.face(a, f));
         // The distance and the axis the ray entered the column across.
         let (mut t_in, mut axis_in) = (t, axis);
@@ -61,22 +60,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
             // crossed before that distance, or as near with the axis lower than the one left
             // across), as the steps would cross them.
             let first = cell[1];
-            let last = if d[1] == 0.0 {
-                first
-            } else {
-                let crossed = |f: i32| face(1, f) < t_col || (face(1, f) == t_col && 1 < axis_col);
-                let mut y = ((o[1] + d[1] * t_col).floor() as i32).clamp(lo[1] - 1, hi[1]);
-                if (y - first) * step[1] < 0 {
-                    y = first;
-                }
-                while y != first && !crossed(y + (step[1] < 0) as i32) {
-                    y -= step[1];
-                }
-                while (lo[1]..hi[1]).contains(&y) && crossed(y + (step[1] > 0) as i32) {
-                    y += step[1];
-                }
-                y
-            };
+            let last = w.reached(1, t_col, axis_col, first);
             // The interval within the bounds; the ray leaves them inside the column when not
             // all of it is.
             let within = last.clamp(lo[1], hi[1] - 1);
@@ -148,18 +132,11 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (!w.inside) { return miss; }
     let o = ray.origin;
     let d = ray.dir;
-    let t0 = w.t;
     let t1 = w.t_out;
-    var t = t0;
-    let axis = w.axis;
     let step = w.step;
     var cell = w.cell;
-$holds query.orientation
-    var normal = volume_dda_normal(w);
-$end
-    let limit = volume_dda_limit(w);
-    var t_in = t;
-    var axis_in = axis;
+    var t_in = w.t;
+    var axis_in = w.axis;
     let columns = (hi.x - lo.x) + (hi.z - lo.z) + 1;
 $if volume.cursor
     var at: $volume.cursor;
@@ -171,24 +148,7 @@ $end
         var axis_col = 0;
         if (nz < nx) { t_col = nz; axis_col = 2; }
         let first = cell.y;
-        var last = first;
-        if (d.y != 0.0) {
-            var y = i32(clamp(floor(o.y + d.y * t_col), f32(lo.y - 1), f32(hi.y)));
-            if ((y - first) * step.y < 0) { y = first; }
-            loop {
-                if (y == first) { break; }
-                let ty = (f32(y + select(0, 1, step.y < 0)) - o.y) / d.y;
-                if (ty < t_col || (ty == t_col && axis_col > 1)) { break; }
-                y -= step.y;
-            }
-            loop {
-                if (y < lo.y || y >= hi.y) { break; }
-                let ty = (f32(y + select(0, 1, step.y > 0)) - o.y) / d.y;
-                if (!(ty < t_col || (ty == t_col && axis_col > 1))) { break; }
-                y += step.y;
-            }
-            last = y;
-        }
+        let last = volume_dda_reached(w, ray, 1, t_col, axis_col, first);
         let within = clamp(last, lo.y, hi.y - 1);
         let y_lo = min(first, within);
         let y_hi = max(first, within) + 1;
