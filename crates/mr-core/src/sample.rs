@@ -13,8 +13,9 @@
 //! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
 //! closing one sometimes `late`, or `async` where its input takes that; an input carrying
 //! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
-//! its node within the frame (an iterated edge closing none is refused as a type mismatch). A generator with nothing to read, giving a stored value an input takes anywhere,
-//! is an input node instead, fed values of its kind by the caller ([`Feeds`]). The graph shows
+//! its node within the frame (an iterated edge closing none is refused as a type mismatch). A
+//! generator is never a node: one with nothing to read, giving a stored value, is an input node
+//! instead, fed values of its kind by the caller ([`Feeds`]); any other is not drawn. The graph shows
 //! some of its stored outputs, unread ones first.
 //!
 //! Wired so, hardly two nodes run over one grid (each has an input node of its own stating it) or
@@ -145,6 +146,12 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     let nodes = nodes.max(2);
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
+    let generator = |p: usize| meanings[p] == Some(Meaning::Generator);
+    // A generator an input node of type `ty` stands for (module doc).
+    let feeds = |p: usize, ty: TypeId| {
+        let c = &parts[p].1;
+        generator(p) && c.inputs.is_empty() && c.outputs.iter().any(|o| o.ty == ty && o.stored.is_some())
+    };
     let mut rng = Rng(seed);
     // Module doc.
     let joined = seed.is_multiple_of(2);
@@ -209,7 +216,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     };
 
     // The first node: one with a stored output.
-    let starts: Vec<usize> = (0..parts.len()).filter(|&p| parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
+    let starts: Vec<usize> = (0..parts.len()).filter(|&p| !generator(p) && parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
     let reading: Vec<usize> = starts.iter().copied().filter(|&p| (0..parts[p].1.inputs.len()).any(|i| at_own(lib, &parts[p].1, i))).collect();
     let starts = if joined && !reading.is_empty() && !rng.one_in(4) { reading } else { starts };
     let Some(&first) = rng.pick(&starts) else { return g };
@@ -228,7 +235,9 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 .enumerate()
                 .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == ty).map(move |(o, _)| (n, o)))
                 .collect();
-            let new: Vec<usize> = (0..parts.len()).filter(|&p| parts[p].1.outputs.iter().any(|o| o.ty == ty)).collect();
+            let new: Vec<usize> = (0..parts.len())
+                .filter(|&p| (!generator(p) || feeds(p, ty)) && parts[p].1.outputs.iter().any(|o| o.ty == ty))
+                .collect();
             let grids: Vec<usize> = new.iter().copied().filter(|&p| parts[p].1.outputs.iter().enumerate().any(|(o, out)| out.ty == ty && over_grid(lib, &parts[p].1, o))).collect();
             let new = if joined && at_own(lib, &parts[made[k].part].1, i) && !grids.is_empty() && !rng.one_in(4) { grids } else { new };
             // A needed input gets a new node past the size, up to twice it.
@@ -253,11 +262,11 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 let part = *rng.pick(&new).unwrap();
                 let c = &parts[part].1;
                 let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
-                // A generator with nothing to read, of a stored value the input takes anywhere:
-                // an input node instead, which the caller feeds such values ([`Feeds`]).
-                if meanings[part] == Some(Meaning::Generator) && c.inputs.is_empty() && c.outputs[o].stored.is_some() && inside.is_empty() {
+                // A generator: an input node instead, which the caller feeds such values
+                // ([`Feeds`]).
+                if let Some(out) = c.outputs.iter().find(|o| o.ty == ty && o.stored.is_some()).filter(|_| generator(part)) {
                     let name = format!("i{}", g.inputs.len());
-                    g.inputs.push(InputSpec { name: name.clone(), ty: crate::input::type_name(lib, &c.outputs[o]), fields: vec![] });
+                    g.inputs.push(InputSpec { name: name.clone(), ty: crate::input::type_name(lib, out), fields: vec![] });
                     input_types.push(ty);
                     g.edges.push(from_input(&mut rng, &name, &format!("n{k}"), parts[made[k].part].1.inputs[i].name, takes_async, late));
                     continue;
@@ -293,7 +302,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
         let outs: Vec<(usize, usize)> = made.iter().enumerate().flat_map(|(n, m)| (0..parts[m.part].1.outputs.len()).map(move |o| (n, o))).collect();
         let &(n, o) = rng.pick(&outs).unwrap();
         let ty = parts[made[n].part].1.outputs[o].ty;
-        let readers: Vec<(usize, usize)> = (0..parts.len()).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty).map(move |(i, _)| (p, i))).collect();
+        let readers: Vec<(usize, usize)> = (0..parts.len()).filter(|&p| !generator(p)).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty).map(move |(i, _)| (p, i))).collect();
         let own: Vec<(usize, usize)> = readers.iter().copied().filter(|&(p, i)| at_own(lib, &parts[p].1, i)).collect();
         let readers = if joined && over_grid(lib, &parts[made[n].part].1, o) && !own.is_empty() && !rng.one_in(4) { own } else { readers };
         let Some(&(part, i)) = rng.pick(&readers) else { continue };

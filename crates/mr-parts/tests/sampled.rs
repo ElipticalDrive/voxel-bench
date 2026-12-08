@@ -52,6 +52,32 @@ type Held = &'static str;
 /// Graphs whose seeds are left out of the default set, each with what it found (never
 /// silently); an entry whose seed no longer draws its graph is a finding.
 const LEFT_OUT: &[Held] = &[
+    r#"found: refused for a reason the document does not list (a gap stated as "not yet" is a finding): n2.query: carries to a reader the part(s) direction of Arc<dyn RayQuery>, which `n3` does not give on demand (its port does not state it gives them)
+seed: 111
+sizes: i0 25x12, i2 25x12, i3 25x12; i0 12x25, i2 12x25, i3 4x13; i0 31x7, i2 31x7, i3 31x7
+input i0 : View
+input i1 : Lights
+input i2 : View
+input i3 : View
+input i4 : Arc<Vec<Change>>
+kernel k_gpu = gpu
+node n0 = median_reference
+node n1 = height_fog_reference api scalar
+node n2 = query_probe in k_gpu api wgsl seed=63453
+node n3 = box_grid_query
+node n4 = box_list
+edge n0.filtered -> n0.colour late
+edge i0.value -> n0.view
+edge n0.filtered -> n1.colour
+edge n2.hits -> n1.hits
+edge i1.value -> n1.lights
+edge i2.value -> n1.view
+edge n3.query -> n2.query
+edge i3.value -> n2.view
+edge n4.blocks -> n3.blocks
+edge i4.value -> n4.changes
+output n1_fogged = n1.fogged
+output n4_blocks = n4.blocks"#,
 ];
 
 /// Graphs that once found something: they stay tests.
@@ -60,13 +86,13 @@ const REPLAY: &[Held] = &[
 seed: 153
 sizes: i0 13x25; i0 19x24; i0 25x8
 input i0 : View
+input i1 : Arc<Vec<Change>>
 kernel k_gpu = gpu
 node n0 = query_probe in k_gpu api wgsl seed=47341
 node n1 = hardware_cell_query api scalar
-node n2 = random_changes seed=48070
 edge n1.query -> n0.query
 edge i0.value -> n0.view
-edge n2.changes -> n1.changes async
+edge i1.value -> n1.changes async
 output n0_hits = n0.hits"#,
     r#"found: the same as seed 153 through another world (then the node test_world, now an input)
 seed: 205
@@ -134,16 +160,16 @@ sizes: i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x
 input i0 : View
 input i1 : View
 input i2 : View
+input i3 : Arc<Vec<Change>>
 kernel k_gpu = gpu
 node n0 = volume_probe seed=1393
 node n1 = rope_octree api scalar
-node n2 = stated_cells
 node n3 = corner_discover api scalar
 node n4 = panoramic_camera in k_gpu api wgsl
 node n5 = octree_restart_walk in k_gpu api wgsl
 edge n1.volume -> n0.volume
 edge i0.value -> n0.view late
-edge n2.changes -> n1.changes
+edge i3.value -> n1.changes
 edge n1.volume -> n3.volume
 edge n4.camera -> n3.camera
 edge n5.query -> n3.query
@@ -158,25 +184,25 @@ output n0_cursor = n0.cursor"#,
 /// A graph [`REPLAY`] holds, on the host alone: the planted finding's.
 const LATE_TONE: Held = r#"found: a late value not fitted to its grid, read by a writer compiled into its reader
 seed: 3557
-sizes: i0 20x24, i1 5x12; i0 12x5, i1 12x5; i0 5x12, i1 5x12
+sizes: i0 20x24, i1 5x12, i2 9x14; i0 12x5, i1 12x5, i2 14x9; i0 5x12, i1 5x12, i2 6x6
 input i0 : View
 input i1 : View
-node n0 = random_pose seed=36550
+input i2 : View
 node n1 = tone_curve api scalar
 node n2 = tone_reference api scalar
 node n3 = tone_reference
 node n4 = tone_curve api scalar
 node n5 = tone_curve api scalar
-edge n0.view -> n1.view
+edge i2.value -> n1.view
 edge n2.toned -> n1.colour
 edge n3.toned -> n2.colour
 edge i0.value -> n2.view
 edge n4.toned -> n3.colour
 edge i1.value -> n3.view
 edge n5.toned -> n4.colour
-edge n0.view -> n4.view
+edge i2.value -> n4.view
 edge n4.toned -> n5.colour late
-edge n0.view -> n5.view
+edge i2.value -> n5.view
 output n1_toned = n1.toned"#;
 
 /// How many sizes each valid graph runs at, the longest side of one, frames per size.
@@ -694,6 +720,48 @@ fn a_finding_pasted_back_holds_its_graph_and_runs() {
     assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
 }
 
+
+/// The nodes of `g` whose component is a generator ([`Meaning::Generator`], as its declaration
+/// says): a generator feeds a graph from outside, through its inputs, and is never its node.
+fn generator_nodes(g: &Graph) -> Vec<String> {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let generator = |name: &str| made.parts.iter().any(|p| p.name == name && p.meaning == Some(Meaning::Generator));
+    g.nodes.iter().filter(|n| generator(&n.component)).map(|n| format!("{} = {}", n.id, n.component)).collect()
+}
+
+/// No graph under `graphs/`, no graph held here and no graph of the seeds sampled by default
+/// has a generator node; a graph with one is told by [`generator_nodes`].
+#[test]
+fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
+    let lib = mr_parts::library();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../graphs");
+    let mut graphs: Vec<(String, Graph)> = vec![];
+    for path in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+        if path.extension().is_some_and(|e| e == "graph") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            graphs.push((path.display().to_string(), g));
+        }
+    }
+    assert!(graphs.len() > 1, "graph files read from {}", dir.display());
+    for h in REPLAY.iter().chain(LEFT_OUT) {
+        let (found, seed, g, _) = unheld(h).unwrap();
+        graphs.push((format!("held graph of seed {seed} ({found})"), g));
+    }
+    graphs.extend((0..SEEDS).map(|seed| (format!("seed {seed}"), sample(&lib, seed))));
+    let with: Vec<String> = graphs
+        .iter()
+        .filter_map(|(name, g)| Some(generator_nodes(g)).filter(|n| !n.is_empty()).map(|n| format!("{name}: {}", n.join(", "))))
+        .collect();
+    assert!(with.is_empty(), "graphs with a generator node:\n{}", with.join("\n"));
+    // Planted: a graph of a generator of the library is told.
+    let made = lib.made();
+    let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Generator)).expect("a generator");
+    let out = p.component.outputs[0].name;
+    let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
+    assert_eq!(generator_nodes(&planted), [format!("n0 = {}", p.name)]);
+}
 
 /// An entry of [`LEFT_OUT`] leaves its seed out while the seed draws its graph, and is a finding
 /// once the seed draws another.
