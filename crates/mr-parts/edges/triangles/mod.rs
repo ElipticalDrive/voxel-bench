@@ -103,8 +103,9 @@ pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
 /// another order of `f32` operations; its error grows as the ray grazes the plane, the divisor
 /// small) and the orientation from the corners subtracted, crossed and normalised in `f32`
 /// ([`orientation32`]), each against one rounding of the `f64` answer. Which triangle is met
-/// is decided exactly ([`sides`]), so every difference is of rounding.
-pub const LOSS: mr_core::Loss = mr_core::Loss::Rounding;
+/// is decided exactly ([`sides`]), so every difference is of rounding: up to 1291 steps of the
+/// distance on a CPU, 1640 on a GPU, where the ray grazes (the largest seen).
+pub const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 1291), ("gpu", 1640)]);
 
 /// Where a ray passes a triangle's edges, exactly, for any finite `f32` corners and ray: the
 /// signs (-1, 0, 1) of `det[d, x - o, y - o]` for the edges (x, y) = (a, c), (b, a), (c, b),

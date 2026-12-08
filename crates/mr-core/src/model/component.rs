@@ -38,15 +38,20 @@ pub struct Component {
 
 /// What a component states of its scores against its type's reference: a score below 100 % of
 /// a component stating [`Loss::None`] is shown loudly when first recorded
-/// ([`crate::guard::unstated`]); the others are expected to score lower.
+/// ([`crate::guard::unstated`]); the others are expected to score lower, one rounding beyond
+/// the bound it states failing ([`crate::guard::Records::judge`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Loss {
     /// Exact: equal to the reference wherever its regions and cases hold.
     #[default]
     None,
     /// Right, but rounding otherwise than the reference does (f32 in another order against a
-    /// once-rounded f64): every difference a few rounding steps.
-    Rounding,
+    /// once-rounded f64): a few rounding steps where the problem is well conditioned, amplified
+    /// where it is badly conditioned (a ray grazing a plane, a divisor near zero). It states the
+    /// largest difference in steps seen, per device it runs on (device, steps; as a
+    /// placement's key names the device): a later difference beyond it is a failure, as is one
+    /// on a device it states no bound for.
+    Rounding(&'static [(&'static str, u64)]),
     /// Lossy by design: a technique giving up exactness (fewer rays, fixed steps, another
     /// filter or pattern than the reference's).
     Design,

@@ -115,7 +115,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("blurred", "hits"))],
         meta: &[("is", "technique"), ("effect", "defocus")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "Depth of field: each pixel the exact mean of the square window of reach min(reach, floor(|distance - focus| / range)) around it, a miss the largest; the gather form by the pixel's own reach.",
             mr_core::node_maker(|k| {

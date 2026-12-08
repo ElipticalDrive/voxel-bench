@@ -17,7 +17,7 @@ answers, the check against its reference, its scores printed and guarded): secon
    nothing.
 2. Rewrite each marked place and drop its mark (`grep -n 'NEW(NAME)' .../NAME/`): the module
    doc and the component's doc, the facts (cases, regions, knobs, `loss`: `Loss::Design`
-   where it is lossy by design, `Loss::Rounding` where it rounds otherwise than its reference, the APIs it has code for), its scalar code, its WGSL where PATTERN has some.
+   where it is lossy by design, `Loss::Rounding` where it rounds otherwise than its reference, with the largest difference in steps seen per device, the APIs it has code for), its scalar code, its WGSL where PATTERN has some.
 3. Its unit test first: its scalar function against its type's reference, bit for bit, over a
    few thousand made inputs with ties, in seconds; the helper is
    `use crate::same_bits::{Made, same_bits};` in the test module.

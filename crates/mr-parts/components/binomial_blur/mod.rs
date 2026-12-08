@@ -76,7 +76,7 @@ pub fn component() -> Component {
         functions: vec![field::window::function("blurred", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blurred}"))],
         meta: &[("is", "technique"), ("effect", "blurring")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "The binomial blur: each channel the 3x3 window weighted 1 2 1 / 2 4 2 / 1 2 1 over 16, mixed with the pixel by strength.",
             mr_core::node_maker(|k| Box::new(Node { s: (k.get("strength") as f32).clamp(0.0, 1.0) })),

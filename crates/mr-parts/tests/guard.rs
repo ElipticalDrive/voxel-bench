@@ -3,12 +3,13 @@
 //! the message naming the key, both scores and the kind of difference; the unbroken technique
 //! passes; a component lossy by design scores lower without failing while no record exists,
 //! its new keys below 100 % shown only while it states no loss, then fails only once it gets
-//! worse; a library gaining a provider gives new keys beside the recorded ones, and a key recorded that a component checked no longer gives (its providers
+//! worse; a component rounding otherwise than its reference passes within the bound it states
+//! and fails beyond it; a library gaining a provider gives new keys beside the recorded ones, and a key recorded that a component checked no longer gives (its providers
 //! gone included) fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check, has_reference};
-use mr_core::guard::{Records, Verdict, failures, key, split_fed, unstated};
+use mr_core::guard::{Records, Verdict, beyond, failures, key, split_fed, unstated};
 use mr_core::{Component, Domain, Library, Loss};
 use mr_parts::planted::Dropping;
 
@@ -108,6 +109,45 @@ fn a_planted_wrong_component_is_caught() {
     }
 }
 
+/// The component stating rounding with the smallest bound above 0 (of equal ones the first):
+/// its scores pass at the bounds it states; stating one step less on a device a score of its
+/// largest difference ran on, that score fails, the message saying the bound and the largest;
+/// stating no bound for the device, it fails too.
+#[test]
+fn rounding_beyond_its_stated_bound_fails() {
+    let lib = mr_parts::library();
+    let rounding = |c: &Component| match c.loss {
+        Loss::Rounding(b) => b.iter().map(|(_, n)| *n).filter(|n| *n > 0).min(),
+        _ => None,
+    };
+    let (name, _) = lib
+        .components()
+        .iter()
+        .filter_map(|(name, make)| Some((*name, rounding(&make())?)))
+        .min_by_key(|(_, b)| *b)
+        .expect("a component stating rounding with a bound above 0");
+    let scores = check(&lib, name, &sampling());
+    let judged = Records::default().judge(&lib, &scores);
+    assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+    let largest = |s: &mr_core::check::Score| s.outcome.as_ref().ok()?.outputs.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
+    let far = scores.iter().filter(|s| largest(s).is_some_and(|l| l > 0)).max_by_key(|s| largest(s)).expect("a difference in steps");
+    let (l, device) = (largest(far).unwrap(), far.placement.rsplit_once(" on ").unwrap().1);
+    let Loss::Rounding(stated) = lib.component(name).unwrap().loss else { unreachable!() };
+    let less: Vec<(&'static str, u64)> = stated.iter().map(|&(d, n)| (d, if d == device { l - 1 } else { n })).collect();
+    let tighter = [
+        (Loss::Rounding(less.leak()), format!("stated {} on {device}", l - 1)),
+        (Loss::Rounding(&[]), format!("no bound stated on {device}")),
+    ];
+    for (loss, said) in tighter {
+        let tight = stating(mr_parts::library(), name, loss);
+        let why = beyond(&tight, far).expect("the excess was not told");
+        println!("{name}: {why}");
+        assert!(why.contains(&said) && why.contains(&format!("largest {l} steps")), "{why}");
+        let judged = Records::default().judge(&tight, &scores);
+        assert!(failures(&judged).iter().any(|f| f.contains(": failed: rounding beyond its stated bound")), "{judged:?}");
+    }
+}
+
 /// A component lossy by design (it misses every fourth frame's changes) scores lower than the
 /// technique and passes while its key has no record; recorded, it passes again; missing every
 /// second frame's changes it is worse and fails; missing none it is better and passes.
@@ -126,7 +166,7 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
     // a loss (by design or by rounding).
     let said = unstated(&stating(mr_parts::library(), name, Loss::None), &judged);
     assert!(!said.is_empty() && said.iter().all(|s| s.starts_with("unstated loss: ") && s.contains(name)), "{said:?}");
-    for loss in [Loss::Design, Loss::Rounding] {
+    for loss in [Loss::Design, Loss::Rounding(&[])] {
         assert!(unstated(&stating(mr_parts::library(), name, loss), &judged).is_empty(), "{loss:?}");
     }
     records.take(&judged);

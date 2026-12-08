@@ -196,7 +196,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "antialiasing")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 8)]),
         ..Component::new(
             "Antialiasing after FXAA: where the luma range of a pixel and its neighbours passes the thresholds, a blend toward the side of the edge by the nearer end's distance.",
             mr_core::node_maker(|k| {

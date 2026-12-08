@@ -141,7 +141,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "directional")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "Directionally localised antialiasing: where a pixel's luma high-pass along its column or row passes the threshold, the exact mean of the pixels along the edge, mixed with it by strength.",
             mr_core::node_maker(|k| {

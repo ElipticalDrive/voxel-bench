@@ -323,7 +323,9 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "technique")],
-        loss: triangles::LOSS,
+        // Rounding as the other triangle queries' (`triangles::LOSS`), its distance off by
+        // fewer steps where the ray grazes (the largest seen).
+        loss: mr_core::Loss::Rounding(&[("cpu", 331), ("gpu", 331)]),
         cases: mr_core::Cases {
             // Of triangles met at one distance the one whose computed t rounds lower is hit (of
             // equal ones the first listed).

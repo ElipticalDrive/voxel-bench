@@ -138,7 +138,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("fogged", "hits"))],
         meta: &[("is", "technique"), ("effect", "height fog")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 22), ("gpu", 67)]),
         ..Component::new(
             "Height fog: each pixel seen through fog of density density exp(-falloff (height - base)) along its ray, heights from the ray's start, towards the sky's colour; f32 steps.",
             mr_core::node_maker(|k| {

@@ -101,7 +101,7 @@ pub fn component() -> Component {
         functions: vec![field::window::function("filtered", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{filtered}"))],
         meta: &[("is", "technique"), ("effect", "smoothing")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "The bilateral filter: each pixel the mean of its window weighted by a whole tent in space times a whole weight halving every falloff levels of luma difference.",
             mr_core::node_maker(|k| {

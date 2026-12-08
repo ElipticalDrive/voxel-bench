@@ -196,7 +196,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),
         ],
         meta: &[("is", "technique"), ("light", "soft")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength, n . toward and the share of shadow rays towards places on the sun's disc meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {

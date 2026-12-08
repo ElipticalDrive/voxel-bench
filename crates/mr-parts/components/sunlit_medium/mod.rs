@@ -219,7 +219,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("light", "medium")],
         // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density L
         // (scalar, `BOUND`); on a GPU a few more (its exp and division not correctly rounded).
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 3)]),
         ..Component::new(
             "The surface as one shadow ray shows it, seen through a uniform medium: times exp(-density t), plus the sun's strength times the shares of 1 - exp(-density t) of the ray's parts whose middle sees the sun; sky on a miss, through the medium up to a far distance.",
             mr_core::node_maker(|k| {

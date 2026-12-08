@@ -123,7 +123,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "blending")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "Antialiasing by an edge blend: where a pixel's luma gradient passes the threshold, the exact weighted mean of it and its two neighbours along the edge.",
             mr_core::node_maker(|k| {

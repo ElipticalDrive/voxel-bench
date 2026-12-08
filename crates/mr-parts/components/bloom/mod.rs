@@ -95,7 +95,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{bloomed}"))],
         meta: &[("is", "technique"), ("effect", "glow")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 2)]),
         ..Component::new(
             "A bloom: each channel's brightness above threshold blurred by (1, 4, 6, 4, 1) / 16 along rows and columns, added back.",
             mr_core::node_maker(|k| Box::new(Node { t: k.get("threshold") as f32 })),

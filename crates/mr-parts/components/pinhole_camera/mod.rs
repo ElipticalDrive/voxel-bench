@@ -96,7 +96,7 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", CODE.as_str()), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique"), ("projection", "pinhole")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 7)]),
         ..Component::new(
             "A pinhole camera as the camera data gives it (pose, field of view, lens shift); y is up.",
             mr_core::node_maker(new),

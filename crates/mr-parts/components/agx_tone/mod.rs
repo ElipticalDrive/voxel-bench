@@ -105,7 +105,7 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "agx")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 124), ("gpu", 135)]),
         ..Component::new(
             "AgX tone mapping: into the inset space, log2 within 16.5 stops, a polynomial sigmoid, back out and to linear by the power 2.2.",
             mr_core::node_maker(|_| Box::new(Node)),

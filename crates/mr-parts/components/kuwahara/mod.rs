@@ -114,7 +114,7 @@ pub fn component() -> Component {
         functions: vec![field::window::function("smoothed", camera_data::pixels, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "painting")],
-        loss: mr_core::Loss::Rounding,
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "Kuwahara's smoothing: each pixel the mean colour of whichever of its four quadrant windows has the least variance of luma.",
             mr_core::node_maker(|k| Box::new(Node { radius: field::window::whole(k.get("radius"), 0, MOST) })),
