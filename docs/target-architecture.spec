@@ -796,6 +796,19 @@ F5b o:11-30 must "the features supported are inferred from the graph, traced thr
 F5c o:12-07 never some n: Node, f: Feature | "the compiler makes n twice for f"
               -- replaces the copies of 2026-12-01: a feature wanted both ways is two view inputs, the nodes after each written in the graph; so no node is refused for holding state
 F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a view input of g"
+F6a o:12-07 must "support is a rule of every edge: every output states the features its value uses, every input those it supports; an edge joining an output using a feature to an input not supporting it makes the graph invalid, the reason at that edge; the same at every interface"
+F6b o:12-07 must "the statement is exhaustive: an edge type defines in one place the full set of features it can hold, and every port of that type states its support for each; a node leaving one unstated is not valid"
+F6c o:12-07 is "a request is no rule of its own: the features requested are what the view fed to the graph uses, and the graph's view input must support them by the rule of every edge"
+F6d o:12-07 is "a feature is one of the things a renderer can take as input and make use of (texturing; lighting; rendering voxels at all, definitional); the type of an edge is the category of information the user sees; a part is a sub-type of information within an edge type; a data path is the low-level interface or data type by which a category is sent between nodes"
+              -- the words are open (Open questions)
+F6e o:12-07 must "every port, input and output alike, states the features it supports and, per feature it needs, the data paths it has code for in descending order of preference; the order is of the ways of sending one feature, never of the features"
+F6f o:12-07 never some n: Node | "n states or contains a conversion between data paths"
+              -- converters are a library of their own, inserted by the compiler; a port's support seen from outside is its statement with what the library converts to it
+F6g o:12-07 must "the compiler chooses each edge's connection at compile time from the ports' statements; where reader and writer rank differently the costs of conversion decide for the fastest; a missing cost makes the choice a guess"
+F6h o:12-07 may "the user overrides the chosen connection on the edge, the level of the graph not lowered"
+F6i o:12-07 must "conversion is measured work: an edge is an entity of the heat map and benchmarks take its conversion into account"
+F6j o:12-07 is "the user chooses the world and configures the view and needs no more; a graph is agnostic to both while they do not break its validity, known before anything runs; the editor offers the requestable features from it"
+F6k o:12-07 must "a world able to give more than the view requests stays valid: validity is judged against what is requested"
 F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
 F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
               -- a fact on the functions and outputs that exist only with it

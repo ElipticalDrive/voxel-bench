@@ -863,6 +863,40 @@ is checked at compile time.
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
   nodes it feeds.
+- What the words mean (owner, 2026-12-07; the words themselves are open, see Open
+  questions). A *feature* is one of the things a renderer can take as input and make use of:
+  texturing; lighting (the interaction of light with surfaces, the positions of lights, or
+  both); rendering voxels at all, a feature whose support is definitional. There is a list
+  of them. The *type* of an edge names the category of information flowing through it, and
+  is the abstraction the user sees. A *part* is one of the sub-types of information within
+  an edge type. A *data path* is the low-level interface or data type by which a category
+  of information is sent between two nodes; one category can have several.
+- Every port, input and output alike, states two things: the set of features it supports,
+  and, for each feature it needs, the data paths it has code for, in descending order of
+  preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
+  the features. A node asks for the features it needs and cannot make one up; its order says
+  how it is fed, or gives, most efficiently.
+- A node knows nothing of conversion (owner, 2026-12-07): the reader says which data paths
+  it supports, the writer which it gives, and matching them is the compiler's work. The code
+  that adapts one data path to another is a converter, inserted by the compiler; converters
+  are a library of their own and never part of a node, and what a port supports as seen
+  from outside is what it states together with what the library can convert to it.
+- The compiler chooses each edge's connection at compile time from these statements (owner,
+  2026-12-07). The choice is plain except where reader and writer rank differently; there
+  the costs given with the statements (what a conversion between two data paths costs)
+  decide for the fastest, and where a cost is missing for want of measurement the choice is
+  a guess.
+- The choice is a property of the edge, and the user may override it on the edge; doing so
+  does not lower the level of the graph (owner, 2026-12-07).
+- Conversion is measured work (owner, 2026-12-07): an edge is an entity of the heat map like
+  a node, and benchmarks take what its conversion costs into account.
+- So the user chooses the world and configures the view, and needs no more (owner,
+  2026-12-07). A graph is agnostic to both for as long as the world and the view requested
+  do not break its validity, which is known before anything runs. The editor uses that
+  knowledge to offer the features the user may request, and the viewer needs no mechanism of
+  its own for it.
+- A world able to give more than the view requests is no misfit: validity is judged against
+  what is requested (owner, 2026-12-07).
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
   2026-11-30).
@@ -901,4 +935,14 @@ is checked at compile time.
 
 ## Open questions
 
-None at present.
+- The names of [Features](#features): *data path* and *part* (the owner also offered
+  "typelet") are working words, to be settled in one pass with *feature*, *type* or
+  category, and requested, supported and used (owner, 2026-12-07: "all names open").
+- Whether an effect with no input of its own (shadows, ambient occlusion) is a feature: the
+  line of 2026-11-30 counts every particular lighting effect, the definition of 2026-12-07
+  speaks of what a renderer takes as input.
+- Transparent voxels and geometry that is not voxels differ fundamentally from opaque voxel
+  worlds (owner, 2026-12-07): how a world using them stands with a graph that does not
+  support them, beyond the rule that validity is judged against the request.
+- Whether the stored forms that are types of their own today (an octree, a grid) become data
+  paths of one category.
