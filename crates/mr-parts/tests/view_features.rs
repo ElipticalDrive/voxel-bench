@@ -386,3 +386,33 @@ fn a_view_requesting_what_no_reader_supports_is_refused() {
     let bad = refused("node z = size\nnode n = vglint\ninput v : Vec<Sight<0>> shine=2\nedge v -> n.view\n");
     assert!(bad.contains("knob `shine` requests a feature, 1 (requested) or 0, not 2"), "{bad}");
 }
+
+/// A fact of the fusion rule as it is (`same_grid` in the compiler's fusion): two grids are one
+/// when their extents are the same value (one slot), never by equal contents. Two views give two
+/// nodes each fusing what it reads on its own grid; but where each view states the grid of what
+/// follows it (as the spine's camera takes the frame from its view), two values of equal size
+/// are two grids, and a reader over one does not fuse a writer over the other: "the writer ... is
+/// not over the same grid". Shown with two sizes of equal contents.
+#[test]
+fn two_equal_extents_are_two_grids_to_fusion() {
+    let views = "node z = size
+node r = ramp
+node m = vglint
+node n = vglint
+input lit : Vec<Sight<0>> shine=1
+\
+        input plain : Vec<Sight<0>>\nedge z.size -> r.size\nedge z.size -> m.size\nedge z.size -> n.size\n\
+        edge r.out -> m.x MARK\nedge r.out -> m.glow MARK\nedge r.out -> n.x MARK\nedge r.out -> n.glow MARK\n\
+        edge lit -> m.view\nedge plain -> n.view\noutput m = m.out\noutput n = n.out\n";
+    let sizes = "node z = size\nnode y = size\nnode r = ramp\nnode n = vglint\ninput plain : Vec<Sight<0>>\n\
+        edge z.size -> r.size\nedge y.size -> n.size\nedge r.out -> n.x\nedge plain -> n.view\noutput n = n.out\n";
+    for how in [How::CpuFused, How::GpuFused] {
+        let Some((p, _)) = compiled(&text(views, how)) else { continue };
+        let said = |p: &Program, e: &str| p.edges().iter().find(|x| x.edge == e).map(|x| x.to_string()).unwrap_or_default();
+        for e in ["r.out -> m.x", "r.out -> n.x"] {
+            assert_eq!(said(&p, e), format!("{e}: fused"), "{how:?}");
+        }
+        let (p, _) = compiled(&text(sizes, how)).expect("opened once");
+        assert!(said(&p, "r.out -> n.x").contains("the writer `r.ramp` is not over the same grid"), "{how:?}: {}", said(&p, "r.out -> n.x"));
+    }
+}
