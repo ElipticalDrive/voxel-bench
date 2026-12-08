@@ -1,6 +1,7 @@
 //! The naming rule of the binding tests, shared by `binding.rs` (over the whole tree) and
 //! `component.rs` (for one part): code outside a part's directory never names it (an edge type
-//! may be named by components, node types and worlds, an API by components and edge types).
+//! may be named by components, node types and worlds, an API by components and edge types, a
+//! node type by the components of that type, as the library finds their types).
 //! "Names" means, in code (comments and text for people left out, see [`code_of`]): the string
 //! `"name"`, or `name` joined to a path by `::`.
 // Each test binary including this module uses a part of it.
@@ -159,10 +160,21 @@ pub fn violations(root: &Path) -> Vec<String> {
     violations_of(root, None)
 }
 
+/// Each component of the library with the name of its node type (those of a type).
+pub fn types() -> Vec<(&'static str, &'static str)> {
+    let made = mr_parts::library().made();
+    made.parts.iter().filter_map(|p| Some((p.name, made.type_name(p)?))).collect()
+}
+
 /// [`violations`] that concern the part `only` (kind directory, name) alone, if given: its own
 /// files naming another part, and other files naming it. Only the files of the tree are read,
 /// no part built, so it takes a fraction of a second.
 pub fn violations_of(root: &Path, only: Option<(&str, &str)>) -> Vec<String> {
+    violations_typed(root, only, &types())
+}
+
+/// [`violations_of`] with the components' node types `types` (component, type).
+pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str, &str)]) -> Vec<String> {
     let parts = parts(root);
     let mine = only.map(|(k, n)| root.join(PARTS).join(k).join(n));
     let mut all = vec![];
@@ -179,6 +191,7 @@ pub fn violations_of(root: &Path, only: Option<(&str, &str)>) -> Vec<String> {
             let user = match *kind {
                 "edges" => under("components") || under("nodes") || under("worlds"),
                 "apis" => under("components") || under("edges"),
+                "nodes" => types.iter().any(|(c, t)| t == name && file.starts_with(root.join(PARTS).join("components").join(c))),
                 _ => false,
             };
             if !file.starts_with(dir) && !user && names(&code, name) {

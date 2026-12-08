@@ -1,7 +1,8 @@
 //! The binding tests of `docs/target-architecture.md` ("Keeping to this document") that the
 //! skeleton can already state:
 //! - code outside a part's directory never names it (an edge type may be named by components
-//!   and node types, an API by components and edge types, which state their code per API);
+//!   and node types, an API by components and edge types, which state their code per API, a
+//!   node type by the components of that type, for code they share);
 //! - adding a component, or a new edge type with a node type and a component using it, is
 //!   adding their directories: a copy of the tree with only those added builds, lists them and
 //!   refuses none (the new node type's metadata form, with a field and values no other type
@@ -19,7 +20,7 @@ use std::{
 };
 
 mod naming;
-use naming::{PARTS, SKIP, files, parts, root, violations};
+use naming::{PARTS, SKIP, files, parts, root, violations, violations_typed};
 
 fn copy(from: &Path, to: &Path, top: bool) {
     fs::create_dir_all(to).unwrap();
@@ -121,6 +122,26 @@ fn naming_a_part_outside_it_is_caught() {
     }
     let v = violations(&tree);
     assert_eq!(v.len(), 2 * added.len(), "{}", v.join("\n"));
+}
+
+/// A node type's module is named by a component of that type and by no component of another:
+/// a tree of one node type and two components naming it, one of its type, one not.
+#[test]
+fn a_node_type_is_named_by_its_components_alone() {
+    let tree = root().join("target/binding/types");
+    let _ = fs::remove_dir_all(&tree);
+    for (dir, text) in [
+        ("nodes/kind_a", "pub fn shared() {}\n"),
+        ("nodes/kind_b", "pub fn shared() {}\n"),
+        ("components/of_a", "use crate::nodes::kind_a::shared;\n"),
+        ("components/of_b", "use crate::nodes::kind_a::shared;\n"),
+    ] {
+        let dir = tree.join(PARTS).join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("mod.rs"), text).unwrap();
+    }
+    let v = violations_typed(&tree, None, &[("of_a", "kind_a"), ("of_b", "kind_b")]);
+    assert_eq!(v, ["crates/mr-parts/components/of_b/mod.rs names nodes/kind_a"]);
 }
 
 /// The words the core never says (lower case), with what each would name.
