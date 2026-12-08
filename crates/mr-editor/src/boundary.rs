@@ -559,7 +559,7 @@ pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> 
             name: f.name.clone(),
             value: o.value(library, i, &f, by),
             default: f.default,
-            doc: String::new(),
+            doc: f.doc.into(),
             modes: &[],
             sets: Sets::Field { input: at().0, field: at().1, driven: by != By::Typed },
             refused: vec![],

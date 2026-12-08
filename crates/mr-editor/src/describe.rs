@@ -144,6 +144,9 @@ pub struct FieldAbout {
     pub value: f64,
     /// Its value in the type's empty value; `None`: the type has no such field.
     pub default: Option<f64>,
+    /// What it does, in one sentence, where the type says (a knob of the input node's); else
+    /// empty.
+    pub doc: &'static str,
 }
 
 /// A world the program may feed input nodes with.
@@ -499,16 +502,21 @@ impl Described {
                     Number::U32 => word as f64,
                     Number::I32 => word as i32 as f64,
                 };
-                out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(empty), default: Some(empty) });
+                out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(empty), default: Some(empty), doc: "" });
             }
             // The features it requests by its knobs: 0 (not requested) where unsaid.
             for &name in port.parts.as_ref().map_or(&[][..], |p| p.stated) {
-                out.push(FieldAbout { name: name.into(), value: given(name).unwrap_or(0.0), default: Some(0.0) });
+                out.push(FieldAbout { name: name.into(), value: given(name).unwrap_or(0.0), default: Some(0.0), doc: "" });
+            }
+            // The input node's knobs, no part of its value: their defaults where unsaid.
+            for k in port.stored.map_or(&[][..], |s| s.input_knobs) {
+                let value = given(k.name).unwrap_or(k.default);
+                out.push(FieldAbout { name: k.name.into(), value, default: Some(k.default), doc: k.doc });
             }
         }
         for (name, value) in &i.fields {
             if !out.iter().any(|f| f.name == *name) {
-                out.push(FieldAbout { name: name.clone(), value: *value, default: None });
+                out.push(FieldAbout { name: name.clone(), value: *value, default: None, doc: "" });
             }
         }
         out

@@ -261,3 +261,79 @@ fn heightfield_march_matches_reference() {
     }
 }
 
+
+/// A tilted view (looking down at a slant, no lens shift), which the exact march refuses, made
+/// level by the view input's knob `level`: the march is used on it over a world it was not
+/// shown on (the library's first other than the tests' world), its image the reference's (the
+/// same knob set there) on both frames.
+#[test]
+fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
+    let worlds = mr_parts::worlds();
+    let other = worlds.iter().map(|w| w.0).find(|&w| w != mr_testing::tests_world()).unwrap();
+    let knobs = [("view", "ty", 4.0), ("view", "shift", 0.0), ("view", "level", 1.0)];
+    let run = |name: &str| -> Option<Vec<Image>> {
+        let g = set(&graph(name), &knobs);
+        let p = match Program::compile(&g, &mr_parts::library()) {
+            Ok(p) => p,
+            Err(e) if unopened(&e) => return None,
+            Err(e) => panic!("{e:?}"),
+        };
+        let mut fed = mr_parts::Fed::with(p, other).unwrap();
+        Some((0..2).map(|_| frame(&mut fed, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
+    };
+    for name in ["columns.graph", "columns-gpu.graph"] {
+        let (Some(images), Some(reference)) = (run(name), run("columns-reference.graph")) else { continue };
+        for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
+            assert_eq!(a.matching(b), 1.0, "{name} on {other}, frame {f}: {:.3} % equal", 100.0 * a.matching(b));
+        }
+    }
+}
+
+/// The view input's knob `level` makes arbitrary given views level: the target at the eye's
+/// height, and a pinhole camera of the view handed on gives each screen column's rays in one
+/// vertical plane (the region the exact march accepts, within its default tolerance).
+#[test]
+fn the_view_inputs_level_knob_hands_on_level_views_of_arbitrary_views() {
+    let text = "input view : camera data w=9 h=7 level=1\nnode cam = pinhole_camera\nedge view -> cam.view\n\
+                node probe = ray_probe\nedge cam.camera -> probe.camera\nedge view -> probe.view\n\
+                output rays = probe.rays\noutput given = view\n";
+    let g = Graph::parse(text).unwrap();
+    let mut p = Program::compile(&g, &mr_parts::library()).unwrap();
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = |lo: f64, hi: f64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        lo + (hi - lo) * f64::from(seed) / f64::from(u32::MAX)
+    };
+    for case in 0..64 {
+        let view = [
+            ("x", next(-50.0, 50.0)),
+            ("y", next(-50.0, 50.0)),
+            ("z", next(-50.0, 50.0)),
+            ("tx", next(-50.0, 50.0)),
+            ("ty", next(-50.0, 50.0)),
+            ("tz", next(-50.0, 50.0)),
+            ("fov", next(20.0, 100.0)),
+            ("shift", next(-1.0, 1.0)),
+        ];
+        for (field, v) in view {
+            p.set_input_field("view", field, v).unwrap();
+        }
+        let out = p.frame_stored().unwrap();
+        let words = |n: &str| out.iter().find(|o| o.0 == n).unwrap().1.clone();
+        let given = words("given");
+        assert_eq!(given[1], given[4], "case {case}: the target at the eye's height ({view:?})");
+        let rays = words("rays");
+        let f = |i: usize| f64::from(f32::from_bits(rays[i]));
+        for c in 0..9 {
+            let at = |y: usize| 6 * (y * 9 + c);
+            let ground = (0..7).map(|y| [f(at(y) + 3), f(at(y) + 5)]).max_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1]))).unwrap();
+            let len = ground[0].hypot(ground[1]);
+            for y in 0..7 {
+                let side = (f(at(y) + 3) * ground[1] - f(at(y) + 5) * ground[0]) / len;
+                assert!(side.abs() <= 1e-4, "case {case}, column {c}, row {y}: {side} off the column's plane ({view:?})");
+            }
+        }
+    }
+}

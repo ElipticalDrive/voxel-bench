@@ -16,7 +16,7 @@
 //! name them), stated by knobs of the input node giving it (`input view : camera data lighting=1`),
 //! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
 //! ([`crate::featured::by_view`]) is made with those its view holds.
-use mr_core::{ApiType, Category, Field, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
+use mr_core::{ApiType, Category, Field, InputKnob, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
 
 use crate::featured::{LIGHTING, TEXTURES, part};
 
@@ -161,13 +161,51 @@ pub fn port(name: &'static str) -> Port {
 /// and 2, change nothing of the value).
 fn variant(held: u32) -> Port {
     let stored = match held & 1 {
-        0 => Stored { types: TYPES, fields: FIELDS, ..Stored::new(WORDS, upload, download) },
-        _ => Stored { types: NUMBERED_TYPES, fields: NUMBERED_FIELDS, ..Stored::new(WORDS + 1, upload_numbered, download) },
+        0 => Stored { types: TYPES, fields: FIELDS, input_knobs: KNOBS, ..Stored::new(WORDS, upload, download) },
+        _ => Stored { types: NUMBERED_TYPES, fields: NUMBERED_FIELDS, input_knobs: KNOBS, ..Stored::new(WORDS + 1, upload_numbered, download) },
     };
     Port::of::<View>("view").category(Category::new(
         "camera data",
         "Where a viewer stands, the point it looks at, the size of the output and the lens.",
     )).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES, members: false })
+}
+
+/// The knobs of an input node of camera data (`input view : camera data level=1`): `level`
+/// lets a component accepting only level views be used on any view through it.
+const KNOBS: &[InputKnob] = &[LEVEL];
+
+/// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up
+/// or down moved into the lens shift (the point looked at stays in the middle of the output of
+/// a view of no shift); a view looking straight up or down looks along z, tilted by 89 degrees
+/// at most. A pinhole camera of a level view gives rays of each screen column in one vertical
+/// plane.
+pub const LEVEL: InputKnob = InputKnob {
+    name: "level",
+    default: 0.0,
+    doc: "At 1, makes every view level: the eye's height kept, looking up or down by lens shift only.",
+    apply: |words, _| {
+        let v = View::of(words);
+        let l = level(&v);
+        let bits = |f: f32| f.to_bits();
+        [words[3], words[4], words[5], words[9]] = [bits(l.target[0]), bits(l.target[1]), bits(l.target[2]), bits(l.shift)];
+    },
+};
+
+/// `v` made level ([`LEVEL`]).
+pub fn level(v: &View) -> View {
+    let d = [0, 1, 2].map(|k| f64::from(v.target[k]) - f64::from(v.eye[k]));
+    let flat = d[0].hypot(d[2]);
+    let most = 89f64.to_radians();
+    let pitch = d[1].atan2(flat).clamp(-most, most);
+    if pitch == 0.0 && flat > 0.0 {
+        return *v;
+    }
+    let half = (f64::from(v.fov).to_radians() / 2.0).tan();
+    let target = match flat > 0.0 {
+        true => [v.target[0], v.eye[1], v.target[2]],
+        false => [v.eye[0], v.eye[1], v.eye[2] + 1.0],
+    };
+    View { target, shift: (f64::from(v.shift) + pitch.tan() / half) as f32, ..*v }
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.

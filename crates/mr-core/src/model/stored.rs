@@ -86,6 +86,26 @@ pub struct Stored {
     /// [`Element::FIELDS`]): what a value of one element is given by in text, and what the
     /// program outside names in a value; empty: none (given only whole, as words).
     pub fields: &'static [Field],
+    /// The knobs an input node of the type holds besides its value ([`InputKnob`]); empty: none.
+    pub input_knobs: &'static [InputKnob],
+}
+
+/// A knob of an input node of a stored type, stated once by the type (`input NAME : TYPE
+/// KNOB=V`): no part of the value the node hands in, read only by the node's code outside the
+/// graph, never received by the graph's nodes. At a value other than its default the node hands
+/// on every value it is given as `apply` makes it, its value in the graph text and those its
+/// caller sets alike; at its default, as given.
+#[derive(Clone, Copy, Debug)]
+pub struct InputKnob {
+    /// The knob's name.
+    pub name: &'static str,
+    /// Its value where nothing is said.
+    pub default: f64,
+    /// What it does, in one sentence (the knob's hint).
+    pub doc: &'static str,
+    /// Makes one element in its stored form what the node hands on at the knob's value `v`, in
+    /// place; one already so made is unchanged.
+    pub apply: fn(element: &mut [u32], v: f64),
 }
 
 /// One number of a stored type's element, named for text (an input node's value given in the
@@ -138,7 +158,7 @@ impl Stored {
         upload: fn(&Value) -> Vec<u32>,
         download: fn(&[u32], Option<Value>) -> Value,
     ) -> Stored {
-        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[] }
+        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[] }
     }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {

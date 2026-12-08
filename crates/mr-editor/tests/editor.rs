@@ -2524,3 +2524,18 @@ fn every_tip_goes_through_one_place() {
     }
     assert!(said.is_empty(), "{said:#?}");
 }
+
+/// The view input lists the knobs its type states besides its fields, each its default where
+/// unsaid, with the type's one sentence as its hint: `level` among the knobs of the column
+/// march's view.
+#[test]
+fn the_view_input_lists_its_knobs_with_their_hints() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("columns.graph");
+    let view = g.inputs.iter().find(|i| i.name == "view").unwrap();
+    let fields = library.fields(view);
+    let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
+    assert_eq!((level.value, level.default), (0.0, Some(0.0)));
+    assert!(level.doc.ends_with('.') && level.doc.matches(". ").count() == 0, "{}", level.doc);
+    assert!(fields.iter().filter(|f| f.name != "level").all(|f| f.doc.is_empty()));
+}

@@ -99,10 +99,13 @@ pub fn empty(port: &Port) -> Vec<u32> {
 /// set in its first element ([`crate::Field`]); a type stating no fields is given only whole.
 ///
 /// A field named as a part its input nodes state ([`crate::Parts::stated`]) is no field of the
-/// value: it requests the part ([`crate::parts`]) and is passed over here.
+/// value: it requests the part ([`crate::parts`]) and is passed over here; so is a knob of the
+/// input node ([`crate::InputKnob`]).
 pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)]) -> Result<Option<Vec<u32>>, String> {
     let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
-    let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !stated.contains(&n.as_str())).collect();
+    let knobs = port.stored.map_or(&[][..], |s| s.input_knobs);
+    let knob = |n: &str| stated.contains(&n) || knobs.iter().any(|k| k.name == n);
+    let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !knob(n)).collect();
     if fields.is_empty() {
         return Ok(words);
     }
@@ -122,6 +125,25 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
         words[f.word] = f.word_of(*v)?;
     }
     Ok(Some(words))
+}
+
+/// The knobs of an input node of `port`'s type ([`crate::InputKnob`]) given `fields`, each with
+/// its value (the last saying, else its default), in the type's order.
+pub fn knobs(port: &Port, fields: &[(String, f64)]) -> Vec<(crate::InputKnob, f64)> {
+    let said = |k: &crate::InputKnob| {
+        fields.iter().rev().find(|(n, _)| n == k.name).map_or(k.default, |f| f.1)
+    };
+    port.stored.map_or(&[][..], |s| s.input_knobs).iter().map(|k| (*k, said(k))).collect()
+}
+
+/// `words` (whole elements of `port`'s type) as an input node of the `knobs` hands them on: each
+/// element made by every knob not at its default ([`crate::InputKnob::apply`]).
+pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u32>) -> Vec<u32> {
+    let n = port.stored.expect("an input's type is stored").words;
+    for (k, v) in knobs.iter().filter(|(k, v)| *v != k.default) {
+        words.chunks_mut(n).for_each(|e| (k.apply)(e, *v));
+    }
+    words
 }
 
 /// What a value set at an input node is made of: its type, by the name graph text gives it
@@ -184,8 +206,10 @@ pub(crate) struct Input {
     pub(crate) node: String,
     element: InputElement,
     port: Port,
-    /// Its value as the text gives it (`None`: the type's empty value).
+    /// Its value as the text gives it, as its knobs make it (`None`: the type's empty value).
     given: Option<Vec<u32>>,
+    /// Its knobs with their values ([`knobs`]).
+    knobs: Vec<(crate::InputKnob, f64)>,
 }
 
 impl Input {
@@ -236,12 +260,18 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
             let held = graph.held(&spec.name).output(INPUT_PORT);
             let element = InputElement::given(&spec.ty, &port, held);
             let port = port.holding(held);
-            Ok((with_fields(&port, None, &spec.fields)?, port, element))
+            let knobs = knobs(&port, &spec.fields);
+            let given = with_fields(&port, None, &spec.fields)?;
+            let given = match knobs.iter().all(|(k, v)| *v == k.default) {
+                true => given,
+                false => Some(prepared(&port, &knobs, given.unwrap_or_else(|| empty(&port)))),
+            };
+            Ok((given, port, element, knobs))
         });
         match made {
-            Ok((given, port, element)) => {
+            Ok((given, port, element, knobs)) => {
                 g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], kernel: None, api: None, on: vec![] });
-                inputs.push(Input { node: spec.name.clone(), element, port, given });
+                inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
             }
             Err(e) => errors.push(invalid(&spec.name, e)),
         }
@@ -275,7 +305,8 @@ impl Input {
     }
 
     pub(crate) fn giver(&self) -> Box<dyn DynNode> {
-        Box::new(Giver { element: self.element.clone(), port: self.port.clone(), value: self.given.as_deref().map(Arc::from) })
+        let value = self.given.as_deref().map(Arc::from);
+        Box::new(Giver { element: self.element.clone(), port: self.port.clone(), value, knobs: self.knobs.clone() })
     }
 }
 
@@ -286,16 +317,22 @@ pub(crate) struct Giver {
     pub(crate) port: Port,
     /// `None`: the type's empty value.
     pub(crate) value: Option<Arc<[u32]>>,
+    /// Its knobs with their values ([`knobs`]): what it makes of every value it is given.
+    pub(crate) knobs: Vec<(crate::InputKnob, f64)>,
 }
 
 impl Giver {
-    /// Takes `words` as its value from the next frame, or says why they are not one; whether
-    /// they differ from the value it held.
+    /// Takes `words`, as its knobs make them, as its value from the next frame, or says
+    /// why they are not one; whether they differ from the value it held.
     pub(crate) fn set(&mut self, words: Arc<[u32]>) -> Result<bool, String> {
         let stored = self.port.stored.expect("an input's type is stored");
         if !words.len().is_multiple_of(stored.words) {
             return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
         }
+        let words = match self.knobs.iter().all(|(k, v)| *v == k.default) {
+            true => words,
+            false => prepared(&self.port, &self.knobs, words.to_vec()).into(),
+        };
         let changed = self.value.as_ref().is_none_or(|v| *v != words);
         self.value = Some(words);
         Ok(changed)
