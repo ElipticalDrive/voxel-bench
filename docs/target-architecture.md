@@ -854,6 +854,10 @@ is checked at compile time.
   inputs and outputs, a gate, what the editor feeds and takes). **◇** What an output uses
   follows from what its node was requested through its view, so the lists are part of the
   edge's type, beside the parts it holds, and the rule is the rule of types fitting.
+- The statement is exhaustive (owner, 2026-12-07): the type of an edge defines, in one
+  place, the full set of features an edge of that type can hold, and every port of that type
+  states its support for every one of them, one by one. A node leaving any feature of the
+  full set unstated is not valid; nothing is supported, or unsupported, by silence.
 - So a request is no rule of its own: the features requested are what the view fed to the
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
