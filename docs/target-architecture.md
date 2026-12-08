@@ -847,6 +847,13 @@ is checked at compile time.
   (stated by the owner as probable): they are stated with the view, and the view's edge
   carries them from there to every node that needs to know something about the view, and to
   everything in the editor that needs to know which features are requested.
+- Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted): every
+  output of a node states the features its value uses, every input the features it does not
+  support, and an edge joining an output using a feature to an input not supporting it makes
+  the graph invalid, the reason at that edge. The same holds at every interface (a graph's
+  inputs and outputs, a gate, what the editor feeds and takes). **◇** What an output uses
+  follows from what its node was requested through its view, so the lists are part of the
+  edge's type, beside the parts it holds, and the rule is the rule of types fitting.
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
   2026-11-30).
