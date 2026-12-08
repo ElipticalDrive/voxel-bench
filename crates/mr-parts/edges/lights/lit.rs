@@ -1,6 +1,8 @@
 //! The colour of a face under the lights, written once for the shaders to draw on, in Rust
 //! ([`face`], drawing on [`Lights::side`]) and the light on a face in WGSL ([`WGSL`],
-//! declared by a shader's lights port through [`port`]).
+//! declared by a shader's lights port through [`port`]); the colour of a hit, a miss's sky or
+//! the lit surface each passed on by the shader, in Rust ([`colour`]) and WGSL
+//! ([`colour_wgsl!`]).
 use mr_core::Port;
 
 use mr_core::Vec3;
@@ -19,6 +21,66 @@ pub fn face(c: Vec3, n: impl FnOnce() -> [f32; 3], lit: Option<Lights>) -> Vec3 
         None => c,
     }
 }
+
+/// The colour of a hit of `material` (0: a miss) under the lights `lit`: lit, `miss(sky)` on a
+/// miss and on a hit `then(c, lights)` of `c` the surface's colour `surface()` by [`face`]
+/// (orientation `n()`); unlit, black on a miss and `surface()` as it is.
+#[inline]
+pub fn colour(
+    material: u16, lit: Option<Lights>, miss: impl FnOnce(Vec3) -> Vec3, surface: impl FnOnce() -> Vec3,
+    n: impl FnOnce() -> [f32; 3], then: impl FnOnce(Vec3, &Lights) -> Vec3,
+) -> Vec3 {
+    if material == 0 {
+        return lit.map_or([0.0; 3], |l| miss(l.sky));
+    }
+    let c = face(surface(), n, lit);
+    match lit {
+        Some(l) => then(c, &l),
+        None => c,
+    }
+}
+
+/// The same as [`colour`] per pixel in WGSL, for a shader whose input ports are named `hits`
+/// (holding their orientation when lit, and their place with textures), `materials`, `lights`
+/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb`, black without materials; `$miss` a
+/// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
+/// the colour on a hit (of `c` the surface's colour times the light on its side, `l`, `h`).
+/// With the feature `textures` it calls the node's own `$self.texel(m, side, place, c)` (the
+/// pictures' shared WGSL, which the node holds inside `$with textures`).
+macro_rules! colour_wgsl {
+    ($miss:literal, $then:literal) => {
+        concat!(
+            "
+fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
+$with lighting
+    let l = $any.lights(0u);
+    if (h.material == 0u) {
+        let o = ", $miss, ";
+        return Rgb(o.x, o.y, o.z);
+    }
+$else
+    if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
+$end
+    let count = $count.materials;
+    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
+    let m = $any.materials(min(h.material - 1u, count - 1u));
+    var s = vec3<f32>(m.r, m.g, m.b);
+$with textures
+    s = $self.texel(h.material, ray_query_side(vec3<f32>(h.nx, h.ny, h.nz)), vec2<f32>(h.u, h.v), s);
+$end
+$with lighting
+    let c = s * lights_side(l, vec3<f32>(h.nx, h.ny, h.nz));
+    let o = ", $then, ";
+    return Rgb(o.x, o.y, o.z);
+$else
+    return Rgb(s.x, s.y, s.z);
+$end
+}
+"
+        )
+    };
+}
+pub(crate) use colour_wgsl;
 
 /// A lights port of a shader drawing on the WGSL light on a face: [`super::port`] declaring
 /// [`WGSL`].

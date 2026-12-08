@@ -24,12 +24,11 @@ type Features = Has<lights::Lit, Has<Textured, Nil>>;
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is.
 fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let lit = f.get::<lights::Lit>();
-    if h.material == 0 {
-        return Rgb(lit.map_or([0.0; 3], |l| l.sky));
-    }
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    Rgb(lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>()))
+    let surface = || pictures::surface(list, pics, h.material, at);
+    let n = || h.part::<Orientation>();
+    let lit = f.get::<lights::Lit>();
+    Rgb(lights::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
 }
 
 /// The node, made with the features `F`; its field: the parts its hits hold.

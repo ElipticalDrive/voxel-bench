@@ -24,56 +24,23 @@ use crate::image::Rgb;
 /// black and the colour as it is.
 #[inline]
 fn shade<O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let lit = f.get::<lights::Lit>();
-    if h.material == 0 {
-        return Rgb(lit.map_or([0.0; 3], |l| l.sky));
-    }
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    let c = lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>());
-    match lit {
-        Some(l) => Rgb(lights::medium::through([density; 3], h.t, c, l.sky)),
-        None => Rgb(c),
-    }
+    let surface = || pictures::surface(list, pics, h.material, at);
+    let n = || h.part::<Orientation>();
+    let through = |c, l: &Lights| lights::medium::through([density; 3], h.t, c, l.sky);
+    Rgb(lights::lit::colour(h.material, f.get::<lights::Lit>(), |sky| sky, surface, n, through))
 }
 
 /// The same per pixel, in WGSL.
-const WGSL: &str = concat!("
-$with textures
-", pictures::texel_wgsl!(), "$end
-fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-$with lighting
-    let l = $any.lights(0u);
-    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
-$else
-    if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
-$end
-    let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-$with textures
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let s = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
-$with lighting
-    let light = lights_side(l, n);
-    let c = s * light;
-    let o = lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density)), h.t);
-    return Rgb(o.x, o.y, o.z);
-$else
-    return Rgb(s.x, s.y, s.z);
-$end
-$else
-$with lighting
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let light = lights_side(l, n);
-    let c = vec3<f32>(m.r * light, m.g * light, m.b * light);
-    let o = lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density)), h.t);
-    return Rgb(o.x, o.y, o.z);
-$else
-    return Rgb(m.r, m.g, m.b);
-$end
-$end
-}
-");
+const WGSL: &str = concat!(
+    "\n$with textures\n",
+    pictures::texel_wgsl!(),
+    "$end\n",
+    lights::lit::colour_wgsl!(
+        "vec3<f32>(l.r, l.g, l.b)",
+        "lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density)), h.t)"
+    )
+);
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then `density`.
 pub struct Node<F>(u32, f32, PhantomData<F>);

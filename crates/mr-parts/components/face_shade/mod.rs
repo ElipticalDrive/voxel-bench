@@ -21,48 +21,23 @@ use crate::image::Rgb;
 /// times the light on the face's side; unlit, black and the colour as it is.
 #[inline]
 fn shade<O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let lit = f.get::<lights::Lit>();
-    if h.material == 0 {
-        return Rgb(lit.map_or([0.0; 3], |l| l.sky));
-    }
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    Rgb(lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>()))
+    let surface = || pictures::surface(list, pics, h.material, at);
+    let n = || h.part::<Orientation>();
+    let lit = f.get::<lights::Lit>();
+    Rgb(lights::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
 }
 
 /// The same per pixel, in WGSL.
-const WGSL: &str = concat!("
-$with textures
-", pictures::texel_wgsl!(), "$end
-fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-$with lighting
-    let l = $any.lights(0u);
-    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
-$else
-    if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
-$end
-    let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-$with textures
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let c = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
-$with lighting
-    let light = lights_side(l, n);
-    return Rgb(c.x * light, c.y * light, c.z * light);
-$else
-    return Rgb(c.x, c.y, c.z);
-$end
-$else
-$with lighting
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let light = lights_side(l, n);
-    return Rgb(m.r * light, m.g * light, m.b * light);
-$else
-    return Rgb(m.r, m.g, m.b);
-$end
-$end
-}
-");
+const WGSL: &str = concat!(
+    "\n$with textures\n",
+    pictures::texel_wgsl!(),
+    "$end\n",
+    lights::lit::colour_wgsl!(
+        "vec3<f32>(l.r, l.g, l.b)",
+        "c"
+    )
+);
 
 /// The node, made with the features `F`; its field: the parts its hits hold.
 pub struct Node<F>(u32, PhantomData<F>);
