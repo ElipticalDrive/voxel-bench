@@ -6,6 +6,7 @@
 use crate::edges::{
     heightfield::{self, Heightfield},
     ray_query::{self, Hit, Set, RayQuery, Rules},
+    voxel_volume::stepping,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -23,28 +24,12 @@ impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
             return None;
         }
         let (o, d) = (ray.origin, ray.dir);
-        // Where the ray enters the plane's box within [0, tmax], and the axis entered (none when
-        // it starts inside, each axis [lo, hi)); of axes entered at once the last crossed.
-        let (mut t, mut t_out, mut axis) = (0.0f32, tmax, None);
-        for (i, a) in AXES.into_iter().enumerate() {
-            let (l, h) = (lo[i] as f32, hi[i] as f32);
-            let (before, past) = if d[a] > 0.0 { (o[a] < l, o[a] >= h) } else { (o[a] >= h, o[a] < l) };
-            if past || (d[a] == 0.0 && before) {
-                return None;
-            }
-            if d[a] == 0.0 {
-                continue;
-            }
-            let (near, far) = if d[a] > 0.0 { (l, h) } else { (h, l) };
-            let (near, far) = ((near - o[a]) / d[a], (far - o[a]) / d[a]);
-            if before && near >= t {
-                (t, axis) = (near, Some(i));
-            }
-            t_out = t_out.min(far);
-        }
-        if t > t_out {
-            return None;
-        }
+        // Where the ray enters the plane's box within [0, tmax] (a box unbounded in height), and
+        // the axis entered (of the plane's, by its index there).
+        let low = [lo[0] as f32, f32::NEG_INFINITY, lo[1] as f32];
+        let high = [hi[0] as f32, f32::INFINITY, hi[1] as f32];
+        let (mut t, t_out, axis) = stepping::enter(ray, low, high, tmax)?;
+        let axis = axis.map(|a| a / 2);
         let step = AXES.map(|a| if d[a] > 0.0 { 1 } else { -1 });
         // The distance to face `f` of axis `a` (where a cell index changes).
         let face = |a: usize, f: i32| (f as f32 - o[a]) / d[a];
