@@ -17,7 +17,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Samplings, Write};
-use crate::random::hash;
+use crate::random::{self, hash};
 
 pub struct Node {
     seed: u32,
@@ -32,7 +32,7 @@ pub struct Node {
 impl Node {
     /// The frame's sub-pixel, each of `0..grid`.
     fn jitter(&self) -> [u32; 2] {
-        let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
+        let s = random::of_frame(self.seed, self.frame);
         [s % self.grid, hash(s) % self.grid]
     }
 }

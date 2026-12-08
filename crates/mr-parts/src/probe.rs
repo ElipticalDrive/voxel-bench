@@ -9,6 +9,8 @@ use std::any::Any;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Port, Read};
 use mr_core::Write;
 
+use crate::random::{hash, unit};
+
 /// An element a ray can meet.
 pub trait Meet: Send + Sync {
     /// Orders two elements met at the same t: the lesser is the one seen.
@@ -22,19 +24,6 @@ pub trait Meet: Send + Sync {
     fn bounds(&self) -> ([f32; 3], [f32; 3]);
     /// The sample of the element met at `t`.
     fn hit(&self, t: f32) -> Self::Hit;
-}
-
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ x >> 16
-}
-
-/// A float in [0, 1) from `x`.
-fn unit(x: u32) -> f32 {
-    (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
 /// The box of every element, the unit box if there are none.

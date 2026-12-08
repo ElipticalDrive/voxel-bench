@@ -10,6 +10,7 @@
 //! a box empty but by asking every cell of every layer).
 use std::{collections::HashSet, sync::Arc};
 
+use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
@@ -26,13 +27,6 @@ pub struct Layers {
     /// A box holding every non-empty cell, loose after cells are emptied (none: zero).
     min: [i32; 3],
     max: [i32; 3],
-}
-
-/// The table's slot for `cell` to start probing at; `room` is a power of two. The WGSL `hash`
-/// is the same.
-fn first_slot(cell: [i32; 3], room: usize) -> usize {
-    let h = (cell[0] as u32).wrapping_mul(73856093) ^ (cell[1] as u32).wrapping_mul(19349663) ^ (cell[2] as u32).wrapping_mul(83492791);
-    h as usize & (room - 1)
 }
 
 impl Layout for Layers {
@@ -73,7 +67,7 @@ impl Layout for Layers {
             let mut sorted: Vec<_> = cells.iter().copied().collect();
             sorted.sort_unstable();
             for c in sorted {
-                let mut s = first_slot(c, room);
+                let mut s = random::first_slot(c, room);
                 while slots[4 * (first + s) + 3] != 0 {
                     s = (s + 1) & (room - 1);
                 }
@@ -100,17 +94,16 @@ impl VoxelVolume for Layers {
 /// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, max and
 /// the number of layers; per layer its material, its first slot and its room (slots, a power
 /// of two); per slot a cell and 1 if it holds one (0: free).
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.head: array<i32, 8>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.layers: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.slots: array<i32>;
-fn $self.hash(c: vec3<i32>) -> u32 {
-    let u = bitcast<vec3<u32>>(c);
-    return (u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u);
-}
-// Whether the layer whose table starts at slot `first` with `room` slots holds `cell`.
+",
+    crate::random::cell_hash_wgsl!(),
+    "// Whether the layer whose table starts at slot `first` with `room` slots holds `cell`.
 fn $self.holds(first: u32, room: u32, cell: vec3<i32>) -> bool {
-    var s = $self.hash(cell) & (room - 1u);
+    var s = $self.cell_hash(cell) & (room - 1u);
     for (var probe = 0u; probe < room; probe++) {
         let at = 4u * (first + s);
         if ($self.slots[at + 3u] == 0) { return false; }
@@ -131,7 +124,8 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
     }
     return 0u;
 }
-";
+",
+);
 
 /// The layers and a count of the updates that changed them.
 pub type Node = Kept<Layers>;

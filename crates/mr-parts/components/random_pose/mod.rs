@@ -5,7 +5,7 @@
 //! (given where a reader reads it). `seed` chooses them.
 use crate::edges::camera_data::{self, View};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
-use crate::random::hash;
+use crate::random::{self, hash};
 
 struct Node {
     seed: u32,
@@ -17,12 +17,10 @@ struct Node {
 
 impl Node {
     fn view(&self) -> View {
-        let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
-        let r = |i: u32| (hash(s ^ i) >> 8) as f32 / (1u32 << 24) as f32;
-        let (z, phi) = (2.0 * r(0) - 1.0, std::f32::consts::TAU * r(1));
-        let ring = (1.0 - z * z).max(0.0).sqrt();
+        let s = random::of_frame(self.seed, self.frame);
+        let r = |i: u32| random::unit(hash(s ^ i));
         let far = self.distance * (0.2 + 0.8 * r(2));
-        let eye = [ring * phi.cos() * far, z * far, ring * phi.sin() * far];
+        let eye = random::direction(r(0), r(1)).map(|c| c * far);
         let mut target = [3, 4, 5].map(|i| 8.0 * r(i) - 4.0);
         // Never straight up or down: the target at least a cell away across the ground.
         if (target[0] - eye[0]).hypot(target[2] - eye[2]) < 1.0 {

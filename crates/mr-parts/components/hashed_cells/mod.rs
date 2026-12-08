@@ -10,6 +10,7 @@
 //! most a sixteenth.
 use std::{collections::HashMap, sync::Arc};
 
+use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
@@ -44,13 +45,6 @@ impl VoxelVolume for Cells {
     }
 }
 
-/// The table's slot for `cell` to start probing at; `room` is a power of two. The WGSL `hash`
-/// is the same.
-fn first_slot(cell: [i32; 3], room: usize) -> usize {
-    let h = (cell[0] as u32).wrapping_mul(73856093) ^ (cell[1] as u32).wrapping_mul(19349663) ^ (cell[2] as u32).wrapping_mul(83492791);
-    h as usize & (room - 1)
-}
-
 /// The room of a table made for `n` cells: at most a quarter full.
 fn room_for(n: usize) -> usize {
     (4 * n).next_power_of_two().max(64)
@@ -80,7 +74,7 @@ impl Cells {
 
     /// How far slot `s` lies past `cell`'s first slot.
     fn distance(&self, cell: [i32; 3], s: usize) -> usize {
-        s.wrapping_sub(first_slot(cell, self.room())) & (self.room() - 1)
+        s.wrapping_sub(random::first_slot(cell, self.room())) & (self.room() - 1)
     }
 
     /// The slot holding `cell`, if one does.
@@ -89,7 +83,7 @@ impl Cells {
         if room == 0 {
             return None;
         }
-        let mut s = first_slot(cell, room);
+        let mut s = random::first_slot(cell, room);
         for d in 0..room {
             let (c, _) = self.at(s)?;
             if c == cell {
@@ -109,7 +103,7 @@ impl Cells {
     fn insert(&mut self, cell: [i32; 3], material: u16) {
         let room = self.room();
         let (mut cur, mut d) = ((cell, material), 0);
-        let mut s = first_slot(cell, room);
+        let mut s = random::first_slot(cell, room);
         loop {
             let Some(o) = self.at(s) else { return self.put(s, Some(cur)) };
             let od = self.distance(o.0, s);
@@ -165,15 +159,14 @@ impl Cells {
 /// free, 1 being claimed, 2 holding a cell); per slot the cell and its material (0 = emptied).
 /// A slot claimed during this call never holds the caller's cell (a frame's changes are a
 /// set), so probing skips slots in state 1 without waiting for them.
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.head: array<atomic<i32>, 8>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.state: array<atomic<u32>>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.cells: array<i32>;
-fn $self.hash(c: vec3<i32>) -> u32 {
-    let u = bitcast<vec3<u32>>(c);
-    return (u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u);
-}
-fn $self.holds(s: u32, c: vec3<i32>) -> bool {
+",
+    crate::random::cell_hash_wgsl!(),
+    "fn $self.holds(s: u32, c: vec3<i32>) -> bool {
     return $self.cells[4u * s] == c.x && $self.cells[4u * s + 1u] == c.y && $self.cells[4u * s + 2u] == c.z;
 }
 fn $self.include(c: vec3<i32>) {
@@ -187,7 +180,7 @@ fn $self.include(c: vec3<i32>) {
 fn $self.update(i: u32, count: u32, screen: vec2<u32>, ch: Change) {
     let cell = vec3<i32>(ch.cx, ch.cy, ch.cz);
     let room = $len.1;
-    var s = $self.hash(cell) & (room - 1u);
+    var s = $self.cell_hash(cell) & (room - 1u);
     var counted = false;
     // At most half the slots are claimed, so a free one comes within `room` probes; a weak
     // exchange failing spuriously retries the same slot, within the bound too.
@@ -234,7 +227,7 @@ fn $self.volume.bounds_max() -> vec3<i32> {
 fn $self.volume.material(cell: vec3<i32>) -> u32 {
     if (any(cell < $self.volume.bounds_min()) || any(cell >= $self.volume.bounds_max())) { return 0u; }
     let room = $len.1;
-    var s = $self.hash(cell) & (room - 1u);
+    var s = $self.cell_hash(cell) & (room - 1u);
     for (var probe = 0u; probe < room; probe++) {
         let st = atomicLoad(&$self.state[s]);
         if (st == 0u) { return 0u; }
@@ -243,7 +236,8 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
     }
     return 0u;
 }
-";
+",
+);
 
 impl Layout for Cells {
     type By = world_changes::Value;

@@ -43,6 +43,44 @@ fn $self.hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
 }
 pub(crate) use hash_wgsl;
 
+/// The word of frame `frame` of a generator of seed `seed`, from which its numbers of that frame
+/// are drawn.
+pub fn of_frame(seed: u32, frame: u32) -> u32 {
+    hash(hash(seed) ^ frame.wrapping_mul(0x9e37_79b9))
+}
+
+/// A number in `[0, 1)` from the upper 24 bits of `w` (the precision of an `f32`).
+pub fn unit(w: u32) -> f32 {
+    (w >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// A point of the unit sphere from two numbers `u`, `v` in `[0, 1)`: its height `2u - 1`, its
+/// angle about the vertical `2 pi v`.
+pub fn direction(u: f32, v: f32) -> [f32; 3] {
+    let (z, phi) = (2.0 * u - 1.0, std::f32::consts::TAU * v);
+    let ring = (1.0 - z * z).max(0.0).sqrt();
+    [ring * phi.cos(), z, ring * phi.sin()]
+}
+
+/// The slot of a table of `room` slots (a power of two) at which to start looking for cell `c`.
+pub fn first_slot(c: [i32; 3], room: usize) -> usize {
+    let h = (c[0] as u32).wrapping_mul(73856093) ^ (c[1] as u32).wrapping_mul(19349663) ^ (c[2] as u32).wrapping_mul(83492791);
+    h as usize & (room - 1)
+}
+
+/// The WGSL of [`first_slot`]'s word before it is cut to the table: `fn $self.cell_hash(c:
+/// vec3<i32>) -> u32`.
+macro_rules! cell_hash_wgsl {
+    () => {
+        "fn $self.cell_hash(c: vec3<i32>) -> u32 {
+    let u = bitcast<vec3<u32>>(c);
+    return (u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u);
+}
+"
+    };
+}
+pub(crate) use cell_hash_wgsl;
+
 /// Whether the draw of random word `w` is a special one.
 pub fn special(w: u32) -> bool {
     w.is_multiple_of(SPECIAL)
@@ -51,8 +89,7 @@ pub fn special(w: u32) -> bool {
 /// A number in `[lo, hi)` from random word `w`, its 24 bits random (the precision of an `f32`),
 /// independent of whether the draw is [`special`].
 pub fn uniform(w: u32, lo: f32, hi: f32) -> f32 {
-    let unit = (hash(w) >> 8) as f32 / (1u32 << 24) as f32;
-    (lo + (hi - lo) * unit).min(hi.next_down())
+    (lo + (hi - lo) * unit(hash(w))).min(hi.next_down())
 }
 
 /// A number in `[lo, hi)` from random word `w` ([`uniform`]), or, when the draw is special, one

@@ -3,7 +3,7 @@
 //! length 1) and a random strength per colour component from 0 to 1, each number drawn as
 //! [`crate::random`] says (now and then exactly 0 or 1 for the strength). `seed` chooses them.
 use crate::edges::sunlight::{self, Sunlight};
-use crate::random::{hash, number};
+use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
@@ -13,7 +13,7 @@ struct Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
+        let s = random::of_frame(self.seed, self.frame);
         let r = |i: u32, lo: f32, specials: &[f32]| number(hash(s ^ i), lo, 1.0, specials);
         self.frame += 1;
         let d = [r(0, -1.0, &[]), r(1, 1.0 / 16.0, &[]), r(2, -1.0, &[])];

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::world_changes::{self, Change};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
-use crate::random::hash;
+use crate::random::{self, hash};
 
 struct Node {
     seed: u32,
@@ -23,7 +23,7 @@ struct Node {
 impl Node {
     /// The `i`-th random number of this frame.
     fn random(&self, i: u32) -> u32 {
-        hash(hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9)) ^ i)
+        hash(random::of_frame(self.seed, self.frame) ^ i)
     }
     fn material(&self, i: u32) -> u16 {
         let r = self.random(i);

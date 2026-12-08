@@ -31,7 +31,7 @@ fn material(m: u32) -> u16 {
 impl Node {
     /// The `i`-th random number of this frame.
     fn random(&self, i: u32) -> u32 {
-        hash(hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9)) ^ i)
+        hash(random::of_frame(self.seed, self.frame) ^ i)
     }
 
     fn triangle(&self, k: u32) -> Triangle {

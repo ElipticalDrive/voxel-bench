@@ -9,6 +9,7 @@
 //! the cursor.
 use std::{collections::HashMap, sync::Arc};
 
+use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
@@ -62,13 +63,6 @@ fn local(c: [i32; 3]) -> usize {
     (l[2] * 16 + l[1]) * 16 + l[0]
 }
 
-/// The table's slot for chunk `k` to start probing at; `room` is a power of two. The WGSL
-/// `hash` is the same.
-fn first_slot(k: [i32; 3], room: usize) -> usize {
-    let h = (k[0] as u32).wrapping_mul(73856093) ^ (k[1] as u32).wrapping_mul(19349663) ^ (k[2] as u32).wrapping_mul(83492791);
-    h as usize & (room - 1)
-}
-
 impl Layout for Chunks {
     type By = world_changes::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
@@ -103,7 +97,7 @@ impl Layout for Chunks {
         let room = (2 * keys.len()).next_power_of_two().max(16);
         let (mut table, mut pool) = (vec![0u32; 4 * room], Vec::with_capacity(keys.len() * CELLS / 2));
         for (i, k) in keys.iter().enumerate() {
-            let mut s = first_slot(*k, room);
+            let mut s = random::first_slot(*k, room);
             while table[4 * s + 3] != 0 {
                 s = (s + 1) & (room - 1);
             }
@@ -170,19 +164,18 @@ impl VoxelVolume for Chunks {
 /// room (slots, a power of two) and chunks; per slot the chunk's coordinates and 1 + its place
 /// in the pool (0: a free slot); the pool, 2048 words per chunk (two materials per word, the
 /// even cell in the low half).
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    "
 @group(0) @binding($bind.0) var<storage, read_write> $self.head: array<i32, 8>;
 @group(0) @binding($bind.1) var<storage, read_write> $self.table: array<u32>;
 @group(0) @binding($bind.2) var<storage, read_write> $self.pool: array<u32>;
 struct $self.volume.cursor { chunk: vec3<i32>, known: u32 }
-fn $self.hash(c: vec3<i32>) -> u32 {
-    let u = bitcast<vec3<u32>>(c);
-    return (u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u);
-}
-// 1 + the place in the pool of chunk k, 0 if absent; the table is at most half full.
+",
+    crate::random::cell_hash_wgsl!(),
+    "// 1 + the place in the pool of chunk k, 0 if absent; the table is at most half full.
 fn $self.find(k: vec3<i32>) -> u32 {
     let room = u32($self.head[6]);
-    var s = $self.hash(k) & (room - 1u);
+    var s = $self.cell_hash(k) & (room - 1u);
     for (var probe = 0u; probe < room; probe++) {
         let e = $self.table[4u * s + 3u];
         if (e == 0u) { return 0u; }
@@ -239,7 +232,8 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
     $self.at(k, at);
     return (*at).known == 1u;
 }
-";
+",
+);
 
 /// The chunks and a count of the updates that changed them.
 pub type Node = Kept<Chunks>;

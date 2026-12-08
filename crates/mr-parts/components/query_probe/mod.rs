@@ -15,16 +15,11 @@ use crate::edges::{
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
-const WGSL: &str = "
-fn $self.hash(x0: u32) -> u32 {
-    var x = x0;
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    return x ^ (x >> 16u);
-}
-fn $self.r(s: u32, i: u32, k: u32) -> u32 {
+const WGSL: &str = concat!(
+    "
+",
+    crate::random::hash_wgsl!(),
+    "fn $self.r(s: u32, i: u32, k: u32) -> u32 {
     return $self.hash(s ^ (16u * i + k));
 }
 // random::exact: a whole number of up to 24 bits times 2^-m, no rounding.
@@ -77,7 +72,8 @@ fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
     let h = $query.cast(Ray(origin, dir), tmax);
     return $as.hits.query(h);
 }
-";
+",
+);
 
 pub struct Node {
     seed: u32,

@@ -2,7 +2,7 @@
 //! and six random side lights, each number from 0 to 1 drawn as [`crate::random`] says (every
 //! bit random; now and then exactly 0 or 1). `seed` chooses them.
 use crate::edges::lights::{self, Lights};
-use crate::random::{hash, number};
+use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 struct Node {
@@ -12,7 +12,7 @@ struct Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let s = hash(hash(self.seed) ^ self.frame.wrapping_mul(0x9e37_79b9));
+        let s = random::of_frame(self.seed, self.frame);
         let r = |i: u32| number(hash(s ^ i), 0.0, 1.0, &[0.0, 1.0]);
         self.frame += 1;
         io.put::<Lights>(0, Lights { sky: [0, 1, 2].map(r), sides: [3, 4, 5, 6, 7, 8].map(r) });

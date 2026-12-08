@@ -23,16 +23,11 @@ fn sample<T: Heightfield + ?Sized>(h: &T, i: u32, seed: u32, range: u32) -> Samp
     }
 }
 
-const WGSL: &str = "
-fn $self.hash(x0: u32) -> u32 {
-    var x = x0;
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    return x ^ (x >> 16u);
-}
-fn $self.samples(px: vec2<u32>, screen: vec2<u32>) -> ColumnSample {
+const WGSL: &str = concat!(
+    "
+",
+    crate::random::hash_wgsl!(),
+    "fn $self.samples(px: vec2<u32>, screen: vec2<u32>) -> ColumnSample {
     let i = px.y * screen.x + px.x;
     let r = u32($knob.range);
     let s = $self.hash(u32($knob.seed));
@@ -43,7 +38,8 @@ fn $self.samples(px: vec2<u32>, screen: vec2<u32>) -> ColumnSample {
     let outside = any(at < $heightfield.bounds_min()) || any(at >= $heightfield.bounds_max());
     return ColumnSample(at.x, at.y, c.bottom, c.top, c.material, select(0u, 1u, outside));
 }
-";
+",
+);
 
 pub struct Node {
     seed: u32,
