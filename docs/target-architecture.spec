@@ -213,18 +213,24 @@ G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
 G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node"
-G8  o:11-30 must   all x | x in "camera, time, lights, the world and its changes" => via_boundary(x)
+G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
 G8e p  must   "which world feeds an input is chosen by the program around the graph (the editor, a command, a test), never by the graph; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
 G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
 G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
+G8f o:12-07 never some g: Graph | alters(g, "the world") or alters(g, "the view")   -- it converts them into another form
+G8g o:12-07 must "the world is one edge, its value in three parts: geometry, materials, lighting; a graph has one world input, the world's changes arriving with it"
+G8h o:12-07 must "a node states which parts of the world it reads [T14d]; a part no node reads costs nothing; the world states what it uses of each part [F6l]"
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
+G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
               -- the program's way of talking to the renderer, in the graph's own representation
 G9i o:12-02 must all n: InputNode | "n tells what it holds (its type and the parts of it its readers read); a value is set with what it is made of, and one of another type or other parts is refused, naming n, what it holds and what was given"
 G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
 G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
 G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
+G9u o:12-07 never "a world contains or offers views"
+G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
 G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
@@ -348,7 +354,7 @@ T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
 # A first taxonomy (incomplete by nature; not yet checked against today's techniques)
-T16 p  is     family(t) = Sources       <=> "t enters the system from outside"          -- camera, lights and sky, world changes, chunk supply, mesh instances
+T16 p  is     family(t) = Sources       <=> "t enters the system from outside"          -- camera, the world and its changes, chunk supply, mesh instances
 T16a p is     family(t) = Volumes       <=> "t answers questions about space"           -- voxel volume, heightfield
 T16b p is     family(t) = PrimitiveSets <=> "things to enumerate, then draw or trace"   -- quads, boxes, points, triangles
 T16c p is     family(t) = Queries       <=> "asked along a ray, answers with a hit"     -- ray query
@@ -795,6 +801,9 @@ F2c o:11-30 may all f: Feature | "f is supported by nodes of its own or within n
 F2d o:12-01 is "bloom, the emulation of light's interaction with fluids (haze and fog, the cyan tint under water) and every other interaction of light with a surface are each a feature"
 F2e o:12-01 must "while the foundation is built: the mechanism of features (lighting first) and one mesh path; the other features arrive in scaling as additions of features, except a feature whose later addition would leave technical debt avoidable only by supporting it now, which is supported now"
 F2f o:12-07 must "textures are a feature the bench cannot be without: every block can have a texture, a picture on its faces in place of one flat colour"
+F2g o:12-07 must "textures are two layers: one texture map per world, a single picture loaded once from an embedded file or generated, a value of the world's materials part; a block type's description holds per face ids and coordinates into the map; a shader reads a texture only through that mapping"
+F2h o:12-07 is  "mip levels are levels of the texture map"
+F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
 F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
 F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
 F3b o  must   all x | "x is a report" => names(x, left_out(x))
@@ -859,3 +868,4 @@ K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their
 K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
 
 ## Open questions
+X1  o  open   "the form of the world's lighting part (a list of point, direction and area lights, for one)"   -- [G8g]

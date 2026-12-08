@@ -154,9 +154,11 @@ hostile to other instruction sets or platforms without a technical reason.
   are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
 - The final frame is still the graph's business before it leaves: post-processing and
   analysis happen inside the graph, ahead of the output node (owner, 2026-11-30).
-- Camera, time, lights, the world and its changes enter through the boundary, and nothing
+- Camera, time and the world with its changes enter through the boundary, and nothing
   reaches a node by another route. A graph cannot and should not generate its own world: the
-  world and the camera data are inputs to the renderer (owner, 2026-11-30).
+  world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer graph
+  changes neither the world nor the view: it converts them into another form (owner,
+  2026-12-07).
 - **◇** Which world feeds an input is chosen by the program around the graph (the editor, a
   command, a test), never by the graph. There is no default world: where several worlds could
   feed an input and none is chosen, the input is refused, naming it and those worlds; where
@@ -166,9 +168,15 @@ hostile to other instruction sets or platforms without a technical reason.
   render that accurately. A world may hold whatever kinds of data it wants; where it lacks
   some, the nodes that need them cannot be supported, since nothing provides their inputs
   (owner, 2026-11-30).
-- Input nodes are the program's way of talking to the renderer, in the graph's own
-  representation. Each is typed, and its value is set by the caller of the renderer.
-  Compilation may reduce the distinction to a much lower-level interface (owner, 2026-11-30).
+- The world is one edge, its value in three parts: geometry, materials and lighting (owner,
+  2026-12-07). A graph has one world input, the world's changes arriving with it; a node
+  states which parts it reads, as with any type's parts given on demand, and a part no node
+  reads costs nothing. What the world uses of each part it states itself, by the rule of
+  features.
+- An input node is code outside the graph handing data in (owner, 2026-12-07): the program's
+  way of talking to the renderer, in the graph's own representation. Each is typed, and its
+  value is set by the caller of the renderer. Compilation may reduce the distinction to a much
+  lower-level interface (owner, 2026-11-30).
   **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
   the nodes behind it make of it what they like (a camera node makes rays of a pose).
 - An input tells what it holds: its type and the parts of it its readers read. A value is set
@@ -178,6 +186,10 @@ hostile to other instruction sets or platforms without a technical reason.
   render, given the world. The lens shift and every other property of the camera itself are
   part of it and arrive at its input node, never as a knob of a node inside the graph
   (owner, 2026-12-01).
+- A world neither contains nor offers views (owner, 2026-12-07). What restricts or prepares a
+  view (only level or only orthographic views, for a component accepting no other; lights
+  placed for the viewer's convenience from what is in view) is a knob of the view input, work
+  of the editor's side, never a node of the renderer.
 - The size of the display output is a knob, and it belongs to the camera, being a
   description of the rendered output: it arrives with the camera data at its input node.
   Changing it may require a rebuild. The screen is no domain of the core, only a grid sized
@@ -338,7 +350,7 @@ needed so far.
 
 | Family | Types | What defines the family |
 |---|---|---|
-| Sources | camera, lights and sky, world changes, chunk supply, mesh instances | Enters the system from outside |
+| Sources | camera, the world and its changes, chunk supply, mesh instances | Enters the system from outside |
 | Volumes | voxel volume, heightfield | Answers questions about space |
 | Primitive sets | quads, boxes, points, triangles | Things to enumerate, then draw or trace |
 | Queries | ray query | Asked along a ray, answers with a hit |
@@ -848,6 +860,11 @@ is checked at compile time.
   2026-12-01).
 - Textures are a feature and one the bench cannot be without: every block must be able to
   have a texture, a picture on its faces in place of one flat colour (owner, 2026-12-07).
+  Textures are two layers (owner, 2026-12-07): one texture map per world, a single picture
+  loaded once from an embedded file or generated, is a value of the world's materials part;
+  a block type's description holds, per face, ids and coordinates into the map, and a shader
+  reads a texture only through that mapping. Mip levels are levels of the map. Whether the map
+  is virtual (only the parts in use held) is decided by a measurement.
 - While the foundation is built, the mechanism of features is built and proven (lighting
   first) with one mesh path; the other features arrive in scaling, as additions of features.
   The exception is a feature whose later addition would leave technical debt: where the debt
@@ -969,4 +986,5 @@ is checked at compile time.
 
 ## Open questions
 
-None at present.
+- The form of the world's lighting part (a list of point, direction and area lights, for
+  one).
