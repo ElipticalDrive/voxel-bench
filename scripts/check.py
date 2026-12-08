@@ -44,7 +44,9 @@ lacks keys its checks give now (`no record yet`), and each other failure of the 
 component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
 binary's lines, on made lines, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
-seconds and the memory then available, so a run killed from outside names where it was."""
+seconds, its peak resident memory and the memory then available, so a run killed from outside
+names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as processes of at
+most N tests each."""
 import collections
 import concurrent.futures
 import os
@@ -140,9 +142,13 @@ def cargo(args, log, env=None):
     progress(f"start {log.name}")
     began = time.monotonic()
     with open(log, "w") as f:
-        s = subprocess.run(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                           env={**cache, **os.environ, **(env or {})}).returncode
-    progress(f"end {log.name}: status {s}, {time.monotonic() - began:.0f} s")
+        p = subprocess.Popen(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
+                             env={**cache, **os.environ, **(env or {})})
+        # wait4's peak is the largest of cargo and the processes it waited for (the test binary).
+        _, w, use = os.wait4(p.pid, 0)
+        p.returncode = s = os.waitstatus_to_exitcode(w)
+    progress(f"end {log.name}: status {s}, {time.monotonic() - began:.0f} s, "
+             f"peak {use.ru_maxrss / (1 << 20):.1f} GB")
     return s, log.read_text(errors="replace")
 
 
@@ -152,6 +158,26 @@ def cargo(args, log, env=None):
 # them `spine` and 54 s `asynchronous`.
 JOBS = max(2, min(6, (os.cpu_count() or 4) // 4))
 LONGEST = ("references", "swaps", "fuzz", "sampled", "spine", "cases")
+
+
+# Where no real GPU holds the devices' memory (CI's lavapipe), a test binary's resident memory
+# grows with the tests it has run: references grew ~0.5 GB a minute to 14.6 GB of the runner's
+# 16 GB and the runner was ended (on NVIDIA it stays at 0.7 GB). MR_CHECK_SHARD=N runs every
+# binary as processes of at most N tests each, so none holds what all its tests left.
+SHARD = int(os.environ.get("MR_CHECK_SHARD", "0"))
+
+
+def shards(flags, name):
+    """The test-name lists of `name`'s processes under `SHARD` ([None]: one process, all)."""
+    if SHARD <= 0:
+        return [None]
+    out = subprocess.run(["cargo", "test", "-q", *flags, "--test", name, "--", "--list"],
+                         cwd=ROOT, capture_output=True, text=True).stdout
+    tests = [l[:-len(": test")] for l in out.splitlines() if l.endswith(": test")]
+    if len(tests) <= SHARD:
+        return [None]
+    k = -(-len(tests) // SHARD)
+    return [tests[i::k] for i in range(k)]
 
 
 # A test opening a device anew more often than this (none of its programs or `mr_core::Keep`s
@@ -231,27 +257,34 @@ def run_tests(files):
     def weight(n):
         usual = checktimes.usual(past.get(n, []))
         return -usual if usual is not None else LONGEST.index(n) if n in LONGEST else len(LONGEST)
-    jobs = [(weight(n), ["--test", n])
-            for n in sorted(names) if (not files or n in files) and n != ALONE]
+    jobs = [(weight(n), ["--test", n, *(["--", "--exact", *part] if part else [])])
+            for n in sorted(names) if (not files or n in files) and n != ALONE
+            for part in shards(flags, n)]
     if not files:
         jobs += [(weight("bins"), ["--lib", "--bins"]), (weight("doc"), ["--doc"])]
     jobs.sort(key=lambda j: j[0])
+    which = lambda job: job[1][1] if job[1][0] == "--test" else job[1][-1]
+    count = collections.Counter(map(which, jobs))
     def one(job):
-        name = re.sub(r"[^\w]+", "-", " ".join(job[1])).strip("-")
+        binary = which(job)
+        part = job[1][:2] + ([f"part{jobs.index(job)}"] if count[binary] > 1 else [])
+        name = re.sub(r"[^\w]+", "-", " ".join(part)).strip("-")
         opens = logs / f"opens-{name}.txt"
         opens.unlink(missing_ok=True)
         began = time.monotonic()
         s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log",
                      {"MR_OPENS": str(opens)})
         # A binary far over its usual time is said (scripts/checktimes.py keeps the history).
-        if line := checktimes.note(job[1][-1].lstrip("-"), time.monotonic() - began, s == 0, t):
+        # (A part's time is no binary's usual time.)
+        took_s = time.monotonic() - began
+        if count[binary] == 1 and (line := checktimes.note(binary.lstrip("-"), took_s, s == 0, t)):
             t += f"\nslow: {line}\n"
         if s != 0 and not re.search(r"test result: FAILED", t):
             # The binary died (a signal, a build error; perhaps at exit, its tests passed): count it
             # as one failure. Cargo says the signal.
             sig = ", ".join(sorted(set(re.findall(r"signal: \d+(?:, SIG\w+)?", t))))
-            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(job[1])} died{f': {sig}' if sig else ''})\n"
-        if many := opened(opens, job[1][-1]):
+            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(part)} died{f': {sig}' if sig else ''})\n"
+        if many := opened(opens, binary):
             s, t = s or 1, t + many
         return s, t
 

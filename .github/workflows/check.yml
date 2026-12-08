@@ -39,6 +39,10 @@ jobs:
         env:
           MR_REQUIRE_GPU: "1"
           MR_CHECK_PROGRESS: "1"
+          # On lavapipe a test binary's memory grows with the tests it ran (references: 14.6 GB
+          # of 16 after 35 min, then the runner was ended): every binary as processes of at most
+          # 4 tests each.
+          MR_CHECK_SHARD: "4"
       - if: always()
         run: free -m; df -h .; sudo dmesg | grep -iE 'killed process|out of memory|oom' | tail -20
       - if: always()
