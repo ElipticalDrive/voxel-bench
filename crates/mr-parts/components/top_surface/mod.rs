@@ -9,14 +9,26 @@ use std::sync::Arc;
 
 use crate::edges::{
     heightfield::{self, Column, Heightfield},
-    voxel_volume::{self, VoxelVolume},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Mode, Out, Read, Write};
+use mr_core::{Component, Io, KnobDecl, Knobs, Mode};
 
-/// The columns over a dense (x, z) box.
+/// The columns over a dense (x, z) box, kept from the non-empty cells.
 #[derive(Clone, Default)]
 pub struct Surface {
+    /// Whether a batch patches the columns it changed (else all is made afresh).
+    patch: bool,
+    /// Non-empty cells per (x, z), by height.
+    cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
+    /// Of the non-empty columns: their x, their z, their bottoms, their tops.
+    xs: Counts,
+    zs: Counts,
+    bottoms: Counts,
+    tops: Counts,
     min: [i32; 2],
     size: [i32; 2],
     columns: Vec<Option<Column>>,
@@ -82,7 +94,7 @@ fn $self.filled.material(cell: vec3<i32>) -> u32 {
 ";
 
 /// A multiset of numbers, for the extremes of what is kept.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Counts(BTreeMap<i32, usize>);
 
 impl Counts {
@@ -101,45 +113,30 @@ impl Counts {
     }
 }
 
-#[derive(Default)]
-pub struct Node {
-    patch: bool,
-    /// Non-empty cells per (x, z), by height.
-    cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
-    /// Of the non-empty columns: their x, their z, their bottoms, their tops.
-    xs: Counts,
-    zs: Counts,
-    bottoms: Counts,
-    tops: Counts,
-    surface: Arc<Surface>,
-    /// How many times the surface was rebuilt.
-    version: u64,
-}
-
-impl Node {
+impl Surface {
     fn rebuild(&mut self) {
-        let mut s = Surface::default();
-        if !self.cells.is_empty() {
-            let x0 = self.cells.keys().map(|k| k[0]).min().unwrap();
-            let x1 = self.cells.keys().map(|k| k[0]).max().unwrap();
-            let z0 = self.cells.keys().map(|k| k[1]).min().unwrap();
-            let z1 = self.cells.keys().map(|k| k[1]).max().unwrap();
+        let s = self;
+        (s.min, s.size, s.columns, s.ys) = ([0; 2], [0; 2], vec![], [0; 2]);
+        if !s.cells.is_empty() {
+            let x0 = s.cells.keys().map(|k| k[0]).min().unwrap();
+            let x1 = s.cells.keys().map(|k| k[0]).max().unwrap();
+            let z0 = s.cells.keys().map(|k| k[1]).min().unwrap();
+            let z1 = s.cells.keys().map(|k| k[1]).max().unwrap();
             s.min = [x0, z0];
             s.size = [x1 - x0 + 1, z1 - z0 + 1];
             s.columns = vec![None; (s.size[0] * s.size[1]) as usize];
             s.ys = [i32::MAX, i32::MIN];
-            for (k, ys) in &self.cells {
+            for (k, ys) in &s.cells {
                 let (&bottom, _) = ys.first_key_value().unwrap();
                 let (&top, &material) = ys.last_key_value().unwrap();
                 s.ys = [s.ys[0].min(bottom), s.ys[1].max(top + 1)];
                 s.columns[((k[1] - z0) * s.size[0] + k[0] - x0) as usize] = Some(Column { bottom, top, material });
             }
         }
-        self.surface = Arc::new(s);
     }
 
     /// The column at `key` from its cells.
-    fn column(&self, key: [i32; 2]) -> Option<Column> {
+    fn held(&self, key: [i32; 2]) -> Option<Column> {
         let ys = self.cells.get(&key)?;
         let (&bottom, _) = ys.first_key_value()?;
         let (&top, &material) = ys.last_key_value()?;
@@ -158,7 +155,7 @@ impl Node {
     fn patch(&mut self, keys: BTreeSet<[i32; 2]>) {
         let x = self.xs.range();
         let z = self.zs.range();
-        let s = &self.surface;
+        let s = &*self;
         let same = match (x, z) {
             (Some(x), Some(z)) => s.min == [x.0, z.0] && s.size == [x.1 - x.0 + 1, z.1 - z.0 + 1],
             _ => false,
@@ -166,12 +163,12 @@ impl Node {
         if !same {
             return self.rebuild();
         }
-        let columns: Vec<_> = keys.into_iter().map(|k| (k, self.column(k))).collect();
+        let columns: Vec<_> = keys.into_iter().map(|k| (k, self.held(k))).collect();
         let ys = match (self.bottoms.range(), self.tops.range()) {
             (Some(b), Some(t)) => [b.0, t.1 + 1],
             _ => [i32::MAX, i32::MIN],
         };
-        let s = Arc::make_mut(&mut self.surface);
+        let s = self;
         // A key outside the box has no column (else the box would have changed): a change
         // clearing a cell already empty there writes nothing.
         let inside = |k: [i32; 2]| (0..2).all(|a| (s.min[a]..s.min[a] + s.size[a]).contains(&k[a]));
@@ -182,57 +179,32 @@ impl Node {
     }
 }
 
-/// Its heightfield, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn heightfield(node: &Node) -> Arc<Surface> {
-    node.surface.clone()
-}
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn filled(node: &Node) -> Arc<Surface> {
-    node.surface.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        match f {
-            0 => {
-                let changes: &world_changes::Value = io.input(0);
-                let keys: BTreeSet<_> = changes.iter().map(|c| [c.cell[0], c.cell[2]]).collect();
-                for &k in &keys {
-                    self.count(k, self.column(k), -1);
-                }
-                for c in changes.iter() {
-                    let key = [c.cell[0], c.cell[2]];
-                    if c.material == 0 {
-                        if let Some(ys) = self.cells.get_mut(&key) {
-                            ys.remove(&c.cell[1]);
-                            if ys.is_empty() {
-                                self.cells.remove(&key);
-                            }
-                        }
-                    } else {
-                        self.cells.entry(key).or_default().insert(c.cell[1], c.material);
-                    }
-                }
-                for &k in &keys {
-                    self.count(k, self.column(k), 1);
-                }
-                if !changes.is_empty() {
-                    if self.patch { self.patch(keys) } else { self.rebuild() }
-                    self.version += 1;
+impl Layout for Surface {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let key = [cell[0], cell[2]];
+        self.count(key, self.held(key), -1);
+        if material == 0 {
+            if let Some(ys) = self.cells.get_mut(&key) {
+                ys.remove(&cell[1]);
+                if ys.is_empty() {
+                    self.cells.remove(&key);
                 }
             }
-            1 => heightfield::give(io, 0, heightfield(self)),
-            _ => voxel_volume::give(io, 1, filled(self)),
+        } else {
+            self.cells.entry(key).or_default().insert(cell[1], material);
+        }
+        self.count(key, self.held(key), 1);
+    }
+    fn settle(&mut self, changes: &Self::By) {
+        if self.patch {
+            self.patch(changes.iter().map(|c| [c.cell[0], c.cell[2]]).collect())
+        } else {
+            self.rebuild()
         }
     }
-    fn words_version(&self) -> u64 {
-        self.version
-    }
     fn words(&self) -> Vec<Vec<u32>> {
-        let s = &self.surface;
+        let s = self;
         let header = [s.min[0], s.min[1], s.size[0], s.size[1], s.ys[0], s.ys[1]].map(|v| v as u32).to_vec();
         let columns = s
             .columns
@@ -241,19 +213,39 @@ impl DynNode for Node {
             .collect();
         vec![header, columns]
     }
+    /// The heightfield at output 0, the volume it fills at output 1.
+    fn give(io: &mut Io, port: usize, surface: Arc<Surface>) {
+        match port {
+            0 => heightfield::give(io, port, surface),
+            _ => voxel_volume::give(io, port, surface),
+        }
+    }
+}
+
+/// The surface and a count of the updates that changed it.
+pub type Node = Kept<Surface>;
+
+/// Its heightfield, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn heightfield(node: &Node) -> Arc<Surface> {
+    node.volume()
+}
+
+/// Its volume, for scalar code built together and its node's own `call` alike.
+#[inline]
+pub fn filled(node: &Node) -> Arc<Surface> {
+    node.volume()
 }
 
 pub fn component() -> Component {
-    let open = |name, port, apis| FnDecl {
-        reads: vec![Read::State],
-        writes: vec![Write::Output { port, how: Out::Callable }],
-        pure: true,
-        apis,
-        ..FnDecl::new(name, Domain::Open)
-    };
+    let kept = kept::component_of::<Surface>(
+        "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
+        world_changes::port("changes").asynchronous(),
+        vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
+    );
     Component {
-        inputs: vec![world_changes::port("changes").asynchronous()],
-        outputs: vec![heightfield::port("heightfield"), voxel_volume::port("filled")],
         knobs: vec![KnobDecl {
             name: "update",
             default: 1.0,
@@ -261,22 +253,9 @@ pub fn component() -> Component {
             modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }],
             range: None,
         }],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            open("heightfield", 0, vec!["scalar", "wgsl"]),
-            open("filled", 1, vec!["scalar", "wgsl"]),
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
-        meta: &[("is", "technique")],
-        ..Component::new(
-            "The world's top surface: one solid column per (x, z), lowest to highest cell, of the highest cell's material.",
-            mr_core::node_maker(|k: &Knobs| Box::new(Node { patch: k.get("update") != 0.0, ..Node::default() })),
-        )
+        new: mr_core::node_maker(|k: &Knobs| {
+            Box::new(Kept::new(Surface { patch: k.get("update") != 0.0, ..Surface::default() }))
+        }),
+        ..kept
     }
 }

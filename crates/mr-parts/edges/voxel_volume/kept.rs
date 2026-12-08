@@ -2,8 +2,8 @@
 //! shared with built code, and a count of the updates that changed it), the update over the
 //! batch, the words its code holds and when they change, and its two functions' declarations.
 //! A storage states only its layout ([`Layout`]): how one change applies, what it needs to
-//! grow first and to finish a batch, its words and, if its code updates on the GPU, how it
-//! grows and is made from its words there.
+//! grow first and to finish a batch, its words, what each output gives of it and, if its code
+//! updates on the GPU, how it grows and is made from its words there.
 use std::{any::Any, collections::BTreeMap, sync::Arc};
 
 use super::VoxelVolume;
@@ -44,6 +44,10 @@ pub trait Layout: VoxelVolume + Clone + Default + Send + Sync + 'static {
     /// The bindings [`Layout::grow`] reads to decide ([`DynNode::grow_reads`]).
     fn grow_reads() -> Vec<usize> {
         vec![]
+    }
+    /// Its value at output `port`, a view of the layout (one output by default: the volume).
+    fn give(io: &mut Io, port: usize, layout: Arc<Self>) {
+        super::give(io, port, layout)
     }
     /// Whether it is made from its code's words ([`Layout::of_words`]).
     const TAKES_WORDS: bool = false;
@@ -137,7 +141,7 @@ impl<T: Layout> DynNode for Kept<T> {
     fn call(&mut self, f: usize, io: &mut Io) {
         match f {
             0 => self.update(io.input(0)),
-            _ => super::give(io, 0, self.volume()),
+            f => T::give(io, f - 1, self.volume()),
         }
     }
     fn words_version(&self) -> u64 {
@@ -184,29 +188,42 @@ pub fn component<T: Layout>(
     update: Update,
     code: Vec<(&'static str, &'static str)>,
 ) -> Component {
+    component_of::<T>(doc, changes, vec![volume], update, code)
+}
+
+/// A storage's component of several outputs, each a view of its layout ([`Layout::give`]):
+/// as [`component`], with per output a function of the output's name.
+pub fn component_of<T: Layout>(
+    doc: &'static str,
+    changes: Port,
+    outputs: Vec<Port>,
+    update: Update,
+    code: Vec<(&'static str, &'static str)>,
+) -> Component {
+    let open = outputs.iter().enumerate().map(|(port, o)| FnDecl {
+        reads: vec![Read::State],
+        writes: vec![Write::Output { port, how: Out::Callable }],
+        pure: true,
+        apis: vec!["scalar", "wgsl"],
+        ..FnDecl::new(o.name, Domain::Open)
+    });
     let (domain, how, apis) = match update {
         Update::Once => (Domain::Once, Access::AtAny, vec!["scalar"]),
         Update::PerChange => (Domain::Items { input: 0 }, Access::AtOwn, vec!["scalar", "wgsl"]),
     };
     Component {
         inputs: vec![changes],
-        outputs: vec![volume],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis,
-                ..FnDecl::new("update", domain)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("volume", Domain::Open)
-            },
-        ],
+        functions: [FnDecl {
+            reads: vec![Read::Input { input: 0, how }, Read::State],
+            writes: vec![Write::State],
+            pure: true,
+            apis,
+            ..FnDecl::new("update", domain)
+        }]
+        .into_iter()
+        .chain(open)
+        .collect(),
+        outputs,
         code,
         meta: &[("is", "technique")],
         ..Component::new(doc, mr_core::node_maker(|_| Box::new(Kept::<T>::default())))

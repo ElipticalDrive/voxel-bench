@@ -16,10 +16,13 @@ use std::sync::Arc;
 
 use crate::edges::{
     heightfield::{self, Column, Heightfield},
-    voxel_volume::{self, VoxelVolume, kept::Extent},
+    voxel_volume::{
+        self, VoxelVolume,
+        kept::{self, Extent, Kept, Layout, Update},
+    },
     world_changes,
 };
-use mr_core::{Access, Component, Declare, Domain, DynNode, FnDecl, Func, InPort, Io, Out, OutPort, Read, Write};
+use mr_core::{Component, Io};
 
 /// The most squares a box is asked of at one level.
 const MOST: i64 = 64;
@@ -33,9 +36,13 @@ struct Level {
     first: usize,
 }
 
-/// The columns over a dense (x, z) box, and their pyramid.
+/// The columns over a dense (x, z) box, and their pyramid, kept from the non-empty cells.
 #[derive(Clone, Default)]
 pub struct Mips {
+    /// Non-empty cells per (x, z), by height.
+    cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
+    /// The extent of the cells' (x, _, z).
+    extent: Extent,
     min: [i32; 2],
     size: [i32; 2],
     columns: Vec<Option<Column>>,
@@ -60,9 +67,10 @@ fn column(ys: &BTreeMap<i32, u16>) -> Column {
 
 impl Mips {
     /// Made from the non-empty cells per (x, z).
-    fn from_cells(cells: &BTreeMap<[i32; 2], BTreeMap<i32, u16>>) -> Mips {
-        let mut s = Mips { made: 1, ..Mips::default() };
-        let Some(x0) = cells.keys().map(|k| k[0]).min() else { return s };
+    fn from_cells(cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>) -> Mips {
+        let extent = Extent::of(cells.keys().map(|k| [k[0], 0, k[1]]));
+        let mut s = Mips { made: 1, extent, ..Mips::default() };
+        let Some(x0) = cells.keys().map(|k| k[0]).min() else { return Mips { cells, ..s } };
         let x1 = cells.keys().map(|k| k[0]).max().unwrap();
         let z0 = cells.keys().map(|k| k[1]).min().unwrap();
         let z1 = cells.keys().map(|k| k[1]).max().unwrap();
@@ -80,7 +88,7 @@ impl Mips {
                 break;
             }
         }
-        for (k, ys) in cells {
+        for (k, ys) in &cells {
             let Column { bottom, top, material } = column(ys);
             s.ys = [s.ys[0].min(bottom), s.ys[1].max(top + 1)];
             s.columns[((k[1] - z0) * s.size[0] + k[0] - x0) as usize] = Some(Column { bottom, top, material });
@@ -90,21 +98,15 @@ impl Mips {
                 *h = [h[0].min(bottom), h[1].max(top)];
             }
         }
-        s
+        Mips { cells, ..s }
     }
 }
 
 impl Mips {
     /// The columns at `keys` (some changed) remade from the cells, and every square above
-    /// them; false (nothing done) if the cells no longer span this box (`ends`: their lowest
-    /// and highest (x, _, z)).
-    fn patch(
-        &mut self,
-        cells: &BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
-        ends: Option<([i32; 3], [i32; 3])>,
-        keys: &BTreeSet<[i32; 2]>,
-    ) -> bool {
-        let Some((lo, hi)) = ends else { return false };
+    /// them; false (nothing done) if the cells no longer span this box.
+    fn patch(&mut self, keys: &BTreeSet<[i32; 2]>) -> bool {
+        let Some((lo, hi)) = self.extent.ends() else { return false };
         let size = [hi[0] - lo[0] + 1, hi[2] - lo[2] + 1];
         if self.levels.is_empty() || self.min != [lo[0], lo[2]] || self.size != size {
             return false;
@@ -113,7 +115,7 @@ impl Mips {
         let inside = |k: &&[i32; 2]| (0..2).all(|a| (0..self.size[a]).contains(&(k[a] - self.min[a])));
         let keys: BTreeSet<[i32; 2]> = keys.iter().filter(inside).copied().collect();
         for k in &keys {
-            let column = cells.get(k).map(column);
+            let column = self.cells.get(k).map(column);
             let i = ((k[1] - self.min[1]) * self.size[0] + k[0] - self.min[0]) as usize;
             self.columns[i] = column;
             self.heights[self.levels[0].first + i] = column.map_or([i32::MAX, i32::MIN], |c| [c.bottom, c.top]);
@@ -145,7 +147,44 @@ impl Mips {
         true
     }
 
-    /// The words of its code's bindings ([`DynNode::words`]).
+}
+
+impl Layout for Mips {
+    type By = world_changes::Value;
+    fn apply(&mut self, cell: [i32; 3], material: u16) {
+        let key = [cell[0], cell[2]];
+        let had = self.cells.contains_key(&key);
+        if material == 0 {
+            if let Some(ys) = self.cells.get_mut(&key) {
+                ys.remove(&cell[1]);
+                if ys.is_empty() {
+                    self.cells.remove(&key);
+                }
+            }
+        } else {
+            self.cells.entry(key).or_default().insert(cell[1], material);
+        }
+        if had != self.cells.contains_key(&key) {
+            self.extent.count([key[0], 0, key[1]], !had);
+        }
+    }
+    /// The columns the batch changed and the squares above them remade, or all made afresh
+    /// when the box of the columns changed.
+    fn settle(&mut self, changes: &Self::By) {
+        let keys = changes.iter().map(|c| [c.cell[0], c.cell[2]]).collect();
+        if !self.patch(&keys) {
+            let made = self.made;
+            *self = Mips::from_cells(std::mem::take(&mut self.cells));
+            self.made += made;
+        }
+    }
+    /// The heightfield at output 0, the volume it fills at output 1.
+    fn give(io: &mut Io, port: usize, mips: Arc<Mips>) {
+        match port {
+            0 => heightfield::give(io, port, mips),
+            _ => voxel_volume::give(io, port, mips),
+        }
+    }
     fn words(&self) -> Vec<Vec<u32>> {
         let s = self;
         let mut head = vec![s.min[0], s.min[1], s.size[0], s.size[1], s.ys[0], s.ys[1], s.levels.len() as i32, 0];
@@ -163,45 +202,6 @@ impl Mips {
         }
         vec![head.into_iter().map(|v| v as u32).collect(), columns, heights]
     }
-}
-
-/// The non-empty cells per (x, z) by height, the extent of their (x, _, z) and the columns
-/// kept by a batch of changes; false if it was empty.
-fn update(
-    cells: &mut BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
-    extent: &mut Extent,
-    mips: &mut Arc<Mips>,
-    changes: &[world_changes::Change],
-) -> bool {
-    if changes.is_empty() {
-        return false;
-    }
-    let mut keys = BTreeSet::new();
-    for c in changes {
-        let key = [c.cell[0], c.cell[2]];
-        keys.insert(key);
-        let had = cells.contains_key(&key);
-        if c.material == 0 {
-            if let Some(ys) = cells.get_mut(&key) {
-                ys.remove(&c.cell[1]);
-                if ys.is_empty() {
-                    cells.remove(&key);
-                }
-            }
-        } else {
-            cells.entry(key).or_default().insert(c.cell[1], c.material);
-        }
-        if had != cells.contains_key(&key) {
-            extent.count([key[0], 0, key[1]], !had);
-        }
-    }
-    let m = Arc::make_mut(mips);
-    if !m.patch(cells, extent.ends(), &keys) {
-        let made = m.made;
-        *m = Mips::from_cells(cells);
-        m.made += made;
-    }
-    true
 }
 
 impl Heightfield for Mips {
@@ -311,102 +311,29 @@ fn $self.filled.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-pub struct Node {
-    /// Its ports and functions.
-    p: Ports,
-    /// Non-empty cells per (x, z), by height.
-    cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>>,
-    /// The extent of the cells' (x, _, z).
-    extent: Extent,
-    mips: Arc<Mips>,
-    /// How many times the columns were changed.
-    version: u64,
-}
+/// The columns and a count of the updates that changed them.
+pub type Node = Kept<Mips>;
 
 /// Its heightfield, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn heightfield(node: &Node) -> Arc<Mips> {
-    node.mips.clone()
+    node.volume()
 }
 
 /// Its volume, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn filled(node: &Node) -> Arc<Mips> {
-    node.mips.clone()
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        let p = self.p;
-        if f == p.update {
-            let changes: &world_changes::Value = io.read(p.changes);
-            if update(&mut self.cells, &mut self.extent, &mut self.mips, changes) {
-                self.version += 1;
-            }
-        } else if f == p.heightfield_fn {
-            heightfield::give(io, p.heightfield.index(), heightfield(self))
-        } else if f == p.filled_fn {
-            voxel_volume::give(io, p.filled.index(), filled(self))
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.version
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        self.mips.words()
-    }
-}
-
-/// Its ports and functions, declared once: what its facts and its code name them by.
-#[derive(Clone, Copy)]
-struct Ports {
-    changes: InPort,
-    heightfield: OutPort,
-    filled: OutPort,
-    update: Func,
-    heightfield_fn: Func,
-    filled_fn: Func,
-}
-
-impl Ports {
-    fn declare(d: &mut Declare) -> Ports {
-        let changes = d.input(world_changes::port("changes").asynchronous());
-        let heightfield = d.output(heightfield::port("heightfield"));
-        let filled = d.output(voxel_volume::port("filled").offers("empty"));
-        let open = |name, port: OutPort| FnDecl {
-            reads: vec![Read::State],
-            writes: vec![port.write(Out::Callable)],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new(name, Domain::Open)
-        };
-        Ports {
-            changes,
-            heightfield,
-            filled,
-            update: d.function(FnDecl {
-                reads: vec![changes.read(Access::AtAny), Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            }),
-            heightfield_fn: d.function(open("heightfield", heightfield)),
-            filled_fn: d.function(open("filled", filled)),
-        }
-    }
+    node.volume()
 }
 
 pub fn component() -> Component {
-    Component {
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
-        meta: &[("is", "technique")],
-        ..Component::declared(
-            "The world's top surface with max-height mipmaps: one solid column per (x, z), and per square of 2^l columns their lowest bottom and highest top, answering whether a box is empty.",
-            Ports::declare,
-            |_, p| Box::new(Node { p, cells: BTreeMap::new(), extent: Extent::default(), mips: Arc::default(), version: 0 }),
-        )
-    }
+    kept::component_of::<Mips>(
+        "The world's top surface with max-height mipmaps: one solid column per (x, z), and per square of 2^l columns their lowest bottom and highest top, answering whether a box is empty.",
+        world_changes::port("changes").asynchronous(),
+        vec![heightfield::port("heightfield"), voxel_volume::port("filled").offers("empty")],
+        Update::Once,
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{heightfield, filled}"))],
+    )
 }
 
 #[cfg(test)]
@@ -433,7 +360,7 @@ mod tests {
                 let (x, z, y) = (ox + next(24), oz + next(24), next(20) - 6);
                 cells.entry([x, z]).or_default().insert(y, 1 + next(5) as u16);
             }
-            let m = Mips::from_cells(&cells);
+            let m = Mips::from_cells(cells);
             for _ in 0..200 {
                 let lo = [ox + next(30) - 3, next(30) - 10, oz + next(30) - 3];
                 let hi = [0, 1, 2].map(|i| lo[i] + 1 + next(if i == 1 { 8 } else { 12 }));
@@ -460,14 +387,13 @@ mod tests {
     fn kept_by_the_changes_as_made_afresh() {
         let mut s = 43u64;
         for round in 0..30 {
-            let (mut cells, mut extent) = (BTreeMap::new(), Extent::default());
-            let mut mips: Arc<Mips> = Arc::default();
+            let mut mips = Mips::default();
             let side = 8 + 2 * round;
             let mut moved = 0;
             let corners = [[0, 0], [side, 0], [0, side], [side, side]];
             let frame: Vec<_> =
                 corners.iter().map(|c| world_changes::Change { cell: [c[0], 0, c[1]], material: 1 }).collect();
-            update(&mut cells, &mut extent, &mut mips, &frame);
+            kept::updated(&mut mips, &Arc::new(frame));
             for batch in 0..40 {
                 let mut r = |n: i32| mr_seeded::below(&mut s, n as u32) as i32;
                 let mut changes = BTreeMap::new();
@@ -477,16 +403,17 @@ mod tests {
                     let material = if r(3) == 0 { 0 } else { 1 + r(4) as u16 };
                     changes.insert([x, r(24) - 8, z], material);
                 }
-                let (box_before, made_before, remade_before) = (Heightfield::bounds(&*mips), mips.made, mips.remade);
+                let (box_before, made_before, remade_before) = (Heightfield::bounds(&mips), mips.made, mips.remade);
                 let levels = mips.levels.len() as u64;
                 let changes: Vec<_> =
                     changes.into_iter().map(|(cell, material)| world_changes::Change { cell, material }).collect();
-                update(&mut cells, &mut extent, &mut mips, &changes);
-                let fresh = Mips::from_cells(&cells);
+                let n = changes.len() as u64;
+                kept::updated(&mut mips, &Arc::new(changes));
+                let fresh = Mips::from_cells(mips.cells.clone());
                 assert_eq!(mips.words(), fresh.words(), "round {round} batch {batch}");
-                if Heightfield::bounds(&*mips) == box_before && !cells.is_empty() {
+                if Heightfield::bounds(&mips) == box_before && !mips.cells.is_empty() {
                     assert_eq!(mips.made, made_before, "round {round} batch {batch}: made afresh");
-                    let bound = changes.len() as u64 * levels;
+                    let bound = n * levels;
                     assert!(mips.remade - remade_before <= bound, "round {round} batch {batch}");
                 } else {
                     moved += 1;
