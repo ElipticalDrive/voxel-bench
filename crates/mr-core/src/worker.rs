@@ -606,7 +606,7 @@ fn swap_in(m: &mut In) -> io::Result<SwapCheck> {
 fn supported_out(m: Out, s: &Supported) -> Out {
     let m = names_out(m.str(&s.output), &s.supported);
     let m = names_out(m, &s.left_out);
-    names_out(m, &s.unsupported)
+    strings_out(names_out(m, &s.unsupported), &s.views)
 }
 
 fn supported_in(m: &mut In) -> io::Result<Supported> {
@@ -615,6 +615,7 @@ fn supported_in(m: &mut In) -> io::Result<Supported> {
         supported: names_in(m)?,
         left_out: names_in(m)?,
         unsupported: names_in(m)?,
+        views: strings_in(m)?,
     })
 }
 

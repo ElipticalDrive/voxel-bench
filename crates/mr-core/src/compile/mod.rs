@@ -315,8 +315,8 @@ pub struct Program {
     crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
-    /// Per shown edge, the index of the edge of the graph given it comes from (a node made once
-    /// per way makes an edge once per copy of its reader).
+    /// Per shown edge, the index of the edge of the graph given it comes from (each edge of the
+    /// graph is shown at most once: none where a feature its view does not request left it out).
     edge_of: Vec<usize>,
     /// The fused form being built in the background, while the dynamic form runs.
     pending: Option<Pending>,

@@ -221,10 +221,10 @@ impl Status {
         }
     }
 
-    /// How the edges made from `edge` of the graph, `A.x -> B.y`, came out: one, one per copy of
-    /// its reader when that is made once per way, none when a feature left it out.
-    pub fn edges_of(&self, edge: &str) -> impl Iterator<Item = &EdgeShown> {
-        self.edges.iter().zip(&self.made_from).filter(move |(_, of)| *of == edge).map(|(e, _)| e)
+    /// How the edge made from `edge` of the graph, `A.x -> B.y`, came out; none where a feature
+    /// its view does not request left it out (an edge of the graph is made at most once).
+    pub fn edge_shown(&self, edge: &str) -> Option<&EdgeShown> {
+        self.edges.iter().zip(&self.made_from).find(|(_, of)| *of == edge).map(|(e, _)| e)
     }
 
     /// Per node with a function in `times`, in their order, its functions' measured time and

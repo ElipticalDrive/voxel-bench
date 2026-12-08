@@ -173,7 +173,7 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Async, mark: "a dotted wire", means: said(format!("`{}`", Timing::Async.word())), sample: Sample::Wire(Timing::Async), look: WIRE },
     Mark { key: Key::Wrong, mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong, look: Look { line: RED, words: RED, ..WIRE } },
     Mark { key: Key::Selected, mark: "a thick white-haloed wire", means: "selected", sample: Sample::Selected, look: Look { line: WHITE, width: 3.0, ..Look::NONE } },
-    Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: said(format!("how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way). {}", OUTCOME.all().map(|w| format!("`{w}`: {}.", OUTCOME_SAID.of(w).unwrap_or_default())).join(" "))), sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
+    Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: said(format!("how it came out compiled (hover: the program's reason). {}", OUTCOME.all().map(|w| format!("`{w}`: {}.", OUTCOME_SAID.of(w).unwrap_or_default())).join(" "))), sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
     Mark { key: Key::Fusion, mark: said(format!("`{}`, `{}`", fusion_word(true), fusion_word(false))), means: "the user's own fusion mark", sample: Sample::Badge(said(format!("{} · {}", fusion_word(true), fusion_word(false)))), look: BADGE },
     Mark { key: Key::Gates, mark: concat!("`", glyph!(gates), " N`"), means: "N gates on the edge", sample: Sample::Badge(concat!(glyph!(gates), " 2")), look: BADGE },
     Mark { key: Key::Observed, mark: concat!("`", glyph!(observed), " NAME`"), means: "the edge is observed under NAME", sample: Sample::Badge(concat!(glyph!(observed), " NAME")), look: BADGE },
@@ -369,14 +369,12 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
             out.push(format!("The wire from `{}` to `{}` carries {}.", e.from, e.to, type_of(ty.as_deref())));
             out.push(format!("It is {}.", timing(Timing::of(spec))));
             let name = e.to_string();
-            if let Some(s) = open.session.status() {
-                for how in s.edges_of(&name) {
-                    out.push(format!("Compiled: {how}."));
-                    if let Some(w) = crate::scene::outcome(&how.how)
-                        && let Some(means) = OUTCOME_SAID.of(w)
-                    {
-                        out.push(format!("  `{w}`: {means}."));
-                    }
+            if let Some(how) = open.session.status().and_then(|s| s.edge_shown(&name)) {
+                out.push(format!("Compiled: {how}."));
+                if let Some(w) = crate::scene::outcome(&how.how)
+                    && let Some(means) = OUTCOME_SAID.of(w)
+                {
+                    out.push(format!("  `{w}`: {means}."));
                 }
             }
         }

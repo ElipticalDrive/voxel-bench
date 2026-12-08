@@ -241,10 +241,10 @@ impl Program {
         &self.edges
     }
 
-    /// The edges shown that are made from edge `i` of the graph compiled: one, one per copy
-    /// of its reader when that is made once per way, none when a feature left it out.
-    pub fn edges_of(&self, i: usize) -> impl Iterator<Item = &EdgeShown> {
-        self.edges.iter().zip(&self.edge_of).filter(move |(_, o)| **o == i).map(|(e, _)| e)
+    /// The edge shown that is made from edge `i` of the graph compiled, none where a feature
+    /// its view does not request left it out (an edge of the graph is made at most once).
+    pub fn edge_shown(&self, i: usize) -> Option<&EdgeShown> {
+        self.edges.iter().zip(&self.edge_of).find(|(_, o)| **o == i).map(|(e, _)| e)
     }
 
     /// Per edge shown ([`Program::edges`]), the edge of the graph compiled it is made from,
@@ -256,8 +256,7 @@ impl Program {
     }
 
     /// What it observes: per edge made observed, the name it is observed under and the edge of
-    /// the graph compiled it is made from, `A.x -> B.y` (one made once per way is observed once
-    /// per copy of its reader, each under a name of its own).
+    /// the graph compiled it is made from, `A.x -> B.y`.
     pub fn observed(&self) -> Vec<(String, String)> {
         self.edges.iter().zip(self.made_from()).filter_map(|(e, of)| Some((e.observed.clone()?, of))).collect()
     }

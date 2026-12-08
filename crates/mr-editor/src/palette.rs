@@ -136,7 +136,6 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         "T" => Timing::ALL.iter().map(|t| (t.1.to_string(), t.2.to_string())).collect(),
         "F" => FUSIONS.iter().map(|f| (f.1.to_string(), f.2.to_string())).collect(),
         "HOW" => crate::values::Look::WORDS.iter().map(|w| (w.0.to_string(), w.1.to_string())).collect(),
-        "FEATURE" => o.library.features.iter().map(|(n, f)| (n.to_string(), f.doc.to_string())).collect(),
         // Where an output goes (after the output); else what a menu is opened on.
         "WHERE" if given(line, "OUTPUT").is_some() => crate::boundary::SINKS.iter().map(|s| (s.0.to_string(), s.1.to_string())).collect(),
         "OPTION" => mr_core::Options::KNOBS.iter().map(|k| (k.knob.name.to_string(), k.knob.doc.to_string())).collect(),

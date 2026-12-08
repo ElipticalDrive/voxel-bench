@@ -42,6 +42,9 @@ pub struct Supported {
     pub left_out: Vec<&'static str>,
     /// The features the library declares that nothing on its path gives.
     pub unsupported: Vec<&'static str>,
+    /// The views feeding it: the input nodes on its path whose type states features, in the
+    /// graph's order. Their knobs are what requests the features.
+    pub views: Vec<String>,
 }
 
 /// Every feature some part of `lib` declares a port exists only with, by name.
@@ -117,8 +120,9 @@ fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTree
 }
 
 /// The features the input nodes feeding `node` request (their stated parts with knob 1): every
-/// input node it is reached from, over any edges.
-fn requested(graph: &Graph, lib: &Library, node: &str) -> BTreeSet<&'static str> {
+/// input node it is reached from, over any edges; with those of them whose type states features
+/// (the views), in the graph's order.
+fn requested(graph: &Graph, lib: &Library, node: &str) -> (BTreeSet<&'static str>, Vec<String>) {
     let mut seen: HashSet<&str> = HashSet::new();
     let mut todo = vec![node];
     let mut out = BTreeSet::new();
@@ -133,7 +137,12 @@ fn requested(graph: &Graph, lib: &Library, node: &str) -> BTreeSet<&'static str>
         }
         todo.extend(graph.edges.iter().filter(|e| e.to.node == at).map(|e| e.from.node.as_str()));
     }
-    out
+    let states = |i: &&crate::graph::InputSpec| {
+        let port = crate::input::stored_type(lib, &i.ty).ok();
+        port.and_then(|p| p.parts).is_some_and(|p| !p.stated.is_empty())
+    };
+    let views = graph.inputs.iter().filter(|i| seen.contains(i.name.as_str())).filter(states).map(|i| i.name.clone());
+    (out, views.collect())
 }
 
 /// `graph` as compiled: each node made with the features its view input holds
@@ -163,12 +172,13 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .iter()
         .map(|(name, end)| {
             let given: BTreeSet<&'static str> = port_of(end).map(|a| supports[&a].clone()).unwrap_or_default();
-            let asked = requested(graph, lib, &end.node);
+            let (asked, views) = requested(graph, lib, &end.node);
             Supported {
                 output: name.clone(),
                 supported: given.iter().copied().collect(),
                 left_out: given.iter().copied().filter(|f| !asked.contains(f)).collect(),
                 unsupported: library.keys().copied().filter(|f| !given.contains(f)).collect(),
+                views,
             }
         })
         .collect();

@@ -386,6 +386,55 @@ fn features_are_rows_of_outputs() {
     assert!(says(&lines(&e, "seen"), &format!("{on}: not supported here")), "{:?}", lines(&e, "seen"));
 }
 
+/// Two views over one world, `near` requesting the lighting and `far` not, each seen through
+/// a spine of its own into an output of its own.
+const TWO_VIEWS: &str = "input near : View w=64 h=40 lighting=1\ninput far : View w=64 h=40 lighting=0\n\
+     input world : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
+     node store = dense_grid\nnode walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
+     node cam_n = pinhole_camera\nnode prim_n = primary\nnode shade_n = face_shade\n\
+     edge near -> cam_n.view\nedge cam_n.camera -> prim_n.camera\nedge walk.query -> prim_n.query\n\
+     edge near -> prim_n.view\nedge prim_n.hits -> shade_n.hits\nedge colours -> shade_n.materials\n\
+     edge lighting -> shade_n.lights\nedge near -> shade_n.view\n\
+     node cam_f = pinhole_camera\nnode prim_f = primary\nnode shade_f = face_shade\n\
+     edge far -> cam_f.view\nedge cam_f.camera -> prim_f.camera\nedge walk.query -> prim_f.query\n\
+     edge far -> prim_f.view\nedge prim_f.hits -> shade_f.hits\nedge colours -> shade_f.materials\n\
+     edge lighting -> shade_f.lights\nedge far -> shade_f.view\n\
+     output lit = shade_n.colour\noutput flat = shade_f.colour\n";
+
+#[test]
+fn each_output_shows_the_features_of_its_own_view() {
+    let mut e = editor(TWO_VIEWS);
+    until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| s.features.len() == 2));
+    let views: Vec<_> = open(&e).session.status().unwrap().features.iter().map(|f| (f.output.clone(), f.views.clone())).collect();
+    let named = |o: &str, v: &str| (o.to_string(), vec![v.to_string()]);
+    assert_eq!(views, [named("lit", "near"), named("flat", "far")]);
+    // Nothing is made twice for a feature: every edge of the graph is made once, but the one
+    // the far view's lighting, not requested, leaves out.
+    let made = &open(&e).session.status().unwrap().made_from;
+    let edges = open(&e).doc.graph().edges.iter().map(|g| format!("{} -> {}", g.from, g.to));
+    let kept: Vec<String> = edges.filter(|g| g != "lighting.value -> shade_f.lights").collect();
+    assert_eq!(*made, kept);
+    // Each output's row is its own view's knob, its `left out` line its own view's.
+    let sets = |input: &str| Sets::Field { input: input.into(), field: "lighting".into(), driven: false };
+    let (lit, flat) = (row(&lines(&e, "lit"), "lighting"), row(&lines(&e, "flat"), "lighting"));
+    assert_eq!((lit.value, lit.sets.clone()), (1.0, sets("near")));
+    assert_eq!((flat.value, flat.sets.clone()), (0.0, sets("far")));
+    assert!(!says(&lines(&e, "lit"), "left out: lighting"), "{:?}", lines(&e, "lit"));
+    assert!(says(&lines(&e, "flat"), "left out: lighting"), "{:?}", lines(&e, "flat"));
+    // Each view input shows its own knob.
+    assert_eq!(row(&lines(&e, "near"), "lighting").value, 1.0);
+    assert_eq!(row(&lines(&e, "far"), "lighting").value, 0.0);
+    // Setting the far output's row sets the far view's field alone.
+    e.push(flat.set(Some(1.0)));
+    assert!(e.frame().is_empty());
+    let text = open(&e).doc.text();
+    assert!(text.contains("input far : View w=64 h=40 lighting=1\n"), "{text}");
+    assert!(text.contains("input near : View w=64 h=40 lighting=1\n"), "{text}");
+    until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| f.left_out.is_empty())));
+    assert_eq!(row(&lines(&e, "flat"), "lighting").value, 1.0);
+    assert!(!says(&lines(&e, "flat"), "left out: lighting"), "{:?}", lines(&e, "flat"));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_output_is_written_once_off_the_ui_thread() {

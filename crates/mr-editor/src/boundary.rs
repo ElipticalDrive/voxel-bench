@@ -584,17 +584,24 @@ pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Ve
         out.push(Line::Said(wrote.map_or("nothing written yet".into(), |w| w.1.clone())));
     }
     let supported = o.features.iter().find(|s| s.output == name);
-    // A feature its path gives is requested by an input node (the view's knob, 0 where
-    // unsaid): set there.
-    let row = |feature: &str| {
+    // A feature its path gives is requested by the knob of the view feeding it (the program
+    // says which input nodes those are; 0 where unsaid): set there, as any field of an input.
+    // Fed by several views, each row names its view.
+    let rows = |s: &Supported, feature: &str| -> Vec<Row> {
         let doc = library.features.get(feature).map_or("", |f| f.doc);
-        let i = graph.inputs.iter().find(|i| library.stated(&i.ty).contains(&feature))?;
-        let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(0.0, |f| f.1);
-        let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
-        Some(Row { modes: OFF_ON, ..Row::of(sets, feature, value, 0.0, doc) })
+        let views = graph.inputs.iter().filter(|i| s.views.contains(&i.name));
+        let stating: Vec<_> = views.filter(|i| library.stated(&i.ty).contains(&feature)).collect();
+        let several = stating.len() > 1;
+        let row = |i: &&InputSpec| {
+            let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(0.0, |f| f.1);
+            let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
+            let name = if several { format!("{feature} ({})", i.name) } else { feature.to_string() };
+            Row { modes: OFF_ON, ..Row::of(sets, &name, value, 0.0, doc) }
+        };
+        stating.iter().map(row).collect()
     };
     if let Some(s) = supported {
-        out.extend(s.supported.iter().copied().filter_map(row).map(Line::Row));
+        out.extend(s.supported.iter().flat_map(|f| rows(s, f)).map(Line::Row));
         if !s.left_out.is_empty() {
             out.push(Line::Said(format!("left out: {}", s.left_out.join(", "))));
         }

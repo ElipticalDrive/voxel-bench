@@ -252,16 +252,9 @@ impl Inspector {
         head(ui, "how it came out");
         let compiles = open.session.reasons().is_empty();
         let status = open.session.status().filter(|_| compiles);
-        let made: Vec<_> = status.map_or(vec![], |s| s.edges_of(&id.to_string()).collect());
-        if made.is_empty() {
-            ui.weak(if compiles { "nothing yet" } else { "the graph does not compile" });
-        }
-        for how in &made {
-            // Made once per way: each by its own ends.
-            if made.len() > 1 {
-                ui.strong(&how.edge);
-            }
-            came_out(ui, how);
+        match status.and_then(|s| s.edge_shown(&id.to_string())) {
+            Some(how) => came_out(ui, how),
+            None => _ = ui.weak(if compiles { "nothing yet" } else { "the graph does not compile" }),
         }
     }
 

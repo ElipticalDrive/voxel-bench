@@ -183,18 +183,16 @@ fn port_hint(words: String, p: &describe::PortAbout) -> String {
     std::iter::once(words).chain(p.notes.iter().cloned()).collect::<Vec<_>>().join("; ")
 }
 
-/// What the hint line says over a wire: its edge and type, what the program says of it (each
-/// way by its own ends where it was made once per way), why it is wrong.
+/// What the hint line says over a wire: its edge and type, what the program says of it, why it
+/// is wrong.
 fn wire_hint(line: &Line) -> String {
     let ty = line.ty.as_deref().unwrap_or("type not known");
     let edge = match &line.item {
         Item::Edge(id) => format!(" {id}"),
         _ => String::new(),
     };
-    let said = line.said().into_iter().map(|(ends, said)| match ends {
-        Some(ends) => format!("{ends}: {}", said.join(", ")),
-        None => said.join(", "),
-    });
+    let said = line.said();
+    let said = (!said.is_empty()).then(|| said.join(", "));
     let parts = std::iter::once(format!("a wire{edge} ({ty})")).chain(said).chain(line.reasons.iter().cloned());
     parts.collect::<Vec<_>>().join("; ")
 }
@@ -1262,7 +1260,7 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
     let frame = Frame { rect: r, at: Pos2::ZERO, zoom: 1.0 };
     let path = [r.left_center() + Vec2::new(4.0, 0.0), r.right_center() - Vec2::new(4.0, 0.0)];
     let typed = Some("a type".to_string());
-    let line = |ty: Option<String>, timing, reasons: Vec<String>| Line { item: Item::Node(String::new()), ty, timing, ends: (0, 0), marks: vec![], how: vec![], reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] };
+    let line = |ty: Option<String>, timing, reasons: Vec<String>| Line { item: Item::Node(String::new()), ty, timing, ends: (0, 0), marks: vec![], how: None, reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] };
     let font = FontId::proportional(CHIP);
     let l = mark.look;
     match mark.sample {

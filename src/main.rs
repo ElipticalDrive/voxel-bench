@@ -1051,36 +1051,31 @@ fn run(args: &[String]) -> Result<(), String> {
                     println!("{line}");
                     continue;
                 }
-                let made: Vec<_> = program.edges_of(at).collect();
+                let noted = program.edge_shown(at).map(|e| {
+                    let mut said = how(&e.how);
+                    if e.replaces {
+                        said += &format!("; {}", mr_core::REPLACES);
+                    }
+                    for f in &e.functions {
+                        said += &format!("; {f}");
+                    }
+                    if !e.parts.is_empty() {
+                        said += &format!("; holds {}", e.parts.join(", "));
+                    }
+                    for g in &e.gates {
+                        said += &format!("; through {g}");
+                    }
+                    match &e.forced {
+                        Some(Ok(())) => said += "; made asynchronous by --gates-async",
+                        Some(Err(why)) => said += &format!("; not made asynchronous: {why}"),
+                        None => {}
+                    }
+                    said
+                });
                 at += 1;
-                let noted: Vec<String> = made
-                    .iter()
-                    .map(|e| {
-                        let mut said = how(&e.how);
-                        if e.replaces {
-                            said += &format!("; {}", mr_core::REPLACES);
-                        }
-                        for f in &e.functions {
-                            said += &format!("; {f}");
-                        }
-                        if !e.parts.is_empty() {
-                            said += &format!("; holds {}", e.parts.join(", "));
-                        }
-                        for g in &e.gates {
-                            said += &format!("; through {g}");
-                        }
-                        match &e.forced {
-                            Some(Ok(())) => said += "; made asynchronous by --gates-async",
-                            Some(Err(why)) => said += &format!("; not made asynchronous: {why}"),
-                            None => {}
-                        }
-                        if made.len() > 1 { format!("{}: {said}", e.edge) } else { said }
-                    })
-                    .collect();
-                if noted.is_empty() {
-                    println!("{code}  # left out: made only with a feature its view does not request");
-                } else {
-                    println!("{code}  # {}", noted.join(" | "));
+                match noted {
+                    None => println!("{code}  # left out: made only with a feature its view does not request"),
+                    Some(noted) => println!("{code}  # {noted}"),
                 }
             }
             for (name, ty) in program.inputs() {

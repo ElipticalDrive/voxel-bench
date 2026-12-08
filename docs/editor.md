@@ -260,7 +260,7 @@ the canvas, the legend and this document read one table of marks.
 | a dotted wire | `async` |
 | a red wire with the reason beside it | a reason names the edge |
 | a thick white-haloed wire | selected |
-| `fused`, `stored`, `compiled in`, `called` | how it came out compiled, each once of an edge made once per way (hover: the program's reason, per way). `fused`: the reader computes the value in place, its writer's code compiled into its own; the value is still stored for any other reader, and a writer whose every read is fused is not run. `stored`: the writer's value is written to a buffer and the reader reads it from there; the program's reason says why it is not fused. `compiled in`: the value is an open function (only called, never stored, such as one asked along a ray), and its code is compiled into its caller's, running where the caller runs. `called`: the value is an open function, and its caller calls it through the value while the program runs, its code not compiled into the caller's. |
+| `fused`, `stored`, `compiled in`, `called` | how it came out compiled (hover: the program's reason). `fused`: the reader computes the value in place, its writer's code compiled into its own; the value is still stored for any other reader, and a writer whose every read is fused is not run. `stored`: the writer's value is written to a buffer and the reader reads it from there; the program's reason says why it is not fused. `compiled in`: the value is an open function (only called, never stored, such as one asked along a ray), and its code is compiled into its caller's, running where the caller runs. `called`: the value is an open function, and its caller calls it through the value while the program runs, its code not compiled into the caller's. |
 | `fuse`, `apart` | the user's own fusion mark |
 | `⛩ N` | N gates on the edge |
 | `👁 NAME` | the edge is observed under NAME |
@@ -383,8 +383,8 @@ code holding its values rebuilt (the node shows `◔ building` meanwhile), and t
 into the graph. The remade node's state starts over, as at the first frame: the program says which
 input nodes it reads, and the worlds feeding them give their first value again (the whole
 world) in the same frame, also while paused. Nothing is compiled anew when a node's knobs are all that changed. The other
-knobs (an edge's, a gate's, a feature's, an input field typed in the graph) are edits that
-compile the graph anew. A change of a world, a world's setting, the isolation or a compile
+knobs (an edge's, a gate's, an input field typed in the graph, a feature's among them) are
+edits that compile the graph anew. A change of a world, a world's setting, the isolation or a compile
 option also compiles anew.
 
 ## The boundary
@@ -419,9 +419,11 @@ can. The 📥 inputs menu beside it lists each input some world feeds (`lighting
 with the worlds that feed it: one click makes that world feed that input alone.
 
 **An output node** shows its name, its type, where it goes (`to view`, `to file PATH`, `to
-nowhere`: a picker; `view` where a tile can show the value), and the graph's features as rows,
-one per feature its path supports, each the knob of the view input requesting it (on or off),
-`left out: ...` for what its view does not request and, dim, `FEATURE: not supported here`. For a file there is `write` (every frame) and `write
+nowhere`: a picker; `view` where a tile can show the value), and its features as rows, one
+per feature its path supports, each the knob of the view feeding it (the input node the program
+names; on or off; set as that input's field is; fed by several views, a row per view, named
+`FEATURE (VIEW)`), `left out: ...` for what its view does not request and, dim, `FEATURE: not
+supported here`. With two views in a graph, each output shows its own view's. For a file there is `write` (every frame) and `write
 one` (the frame shown), and what was last written.
 
 **The graph's own page** (the Inspector with nothing selected): the file's leading comment,

@@ -197,8 +197,8 @@ pub struct Line {
     pub ends: (usize, usize),
     /// The user's mark, its gates and the name it is observed under.
     pub marks: Vec<String>,
-    /// How it came out in the running program, per edge made from it.
-    pub how: Vec<EdgeShown>,
+    /// How it came out in the running program; none where it is not made.
+    pub how: Option<EdgeShown>,
     pub reasons: Vec<String>,
     pub start: [f32; 2],
     pub end: [f32; 2],
@@ -232,16 +232,12 @@ impl Line {
         timing.into_iter().chain(how).map(str::to_string).chain(self.marks.iter().cloned()).collect()
     }
 
-    /// What the program says of it, per edge made from it: that edge's ends where it was made
-    /// once per way (else none), and what is said, without the ends again, a line each.
-    pub fn said<'a>(&'a self) -> Vec<(Option<&'a str>, Vec<String>)> {
-        let one = |how: &'a EdgeShown| {
-            let said = how.to_string();
-            let said = said.strip_prefix(&how.edge).map_or(said.as_str(), |s| s.trim_start_matches(": ")).to_string();
-            let ends = (self.how.len() > 1).then_some(how.edge.as_str());
-            (ends, said.split("; ").map(str::to_string).collect())
-        };
-        self.how.iter().map(one).collect()
+    /// What the program says of it, without its ends, a line each; none where it is not made.
+    pub fn said(&self) -> Vec<String> {
+        let Some(how) = &self.how else { return vec![] };
+        let said = how.to_string();
+        let said = said.strip_prefix(&how.edge).map_or(said.as_str(), |s| s.trim_start_matches(": "));
+        said.split("; ").map(str::to_string).collect()
     }
 }
 
@@ -528,8 +524,8 @@ impl Scene {
         }
         if let Some(l) = self.lines.iter().find(|l| l.item == *item && matches!(item, Item::Edge(_))) {
             facts.first.extend(l.reasons.iter().cloned());
-            let said = |(ends, lines): (Option<&str>, Vec<String>)| ends.map_or(String::new(), |e| format!("{e}: ")) + &lines.join("; ");
-            facts.first.extend(l.said().into_iter().map(said));
+            let said = l.said();
+            facts.first.extend((!said.is_empty()).then(|| said.join("; ")));
             facts.rest.extend(l.ty.iter().cloned().chain(l.badges()));
         }
         facts
@@ -556,7 +552,7 @@ impl Scene {
             }
             marks.extend(e.observe.iter().map(|n| format!("{OBSERVED} {n}")));
             let (reasons, timing) = (shown.at(&item), Timing::of(e));
-            let how = shown.status.map_or(vec![], |s| s.edges_of(&name).cloned().collect());
+            let how = shown.status.and_then(|s| s.edge_shown(&name).cloned());
             let ty = shown.library.edge_type(g, e);
             wires.push(Wire { from, to, ahead: timing == Timing::InFrame });
             self.lines.push(Line { item, ty, timing, ends: (from.0, to.0), marks, how, reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] });
@@ -567,7 +563,7 @@ impl Scene {
             let Some(to) = self.nodes.iter().position(|n| n.item == item) else { continue };
             let ty = shown.library.carried(g, end, true);
             wires.push(Wire { from, to: (to, self.nodes[to].inputs[0].y), ahead: true });
-            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: vec![], reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: vec![] });
+            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: None, reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: vec![] });
         }
         let boxes: Vec<Boxed> = self.nodes.iter().map(|n| Boxed { side: n.side(), size: n.size }).collect();
         let Laid { at, .. } = layout::lay(&boxes, &wires);

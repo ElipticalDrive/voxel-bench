@@ -89,8 +89,8 @@ impl Program {
         let tk = crate::tally::key(&graph.to_string());
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (mut featured, features, origins) = crate::features::apply_with_origins(graph, lib)?;
-            // The knobs as set since, on the nodes as made (one made once per way by its copies'
-            // ids): the nodes made anew take the values the old ones run with.
+            // The knobs as set since, on the nodes as made: the nodes made anew take the values
+            // the old ones run with.
             for (node, knob, value) in old.iter().flat_map(|o| &o.knobs_set) {
                 if let Some(n) = featured.nodes.iter_mut().find(|n| n.id == *node) {
                     n.knobs.retain(|(k, _)| k != knob);

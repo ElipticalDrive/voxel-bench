@@ -595,10 +595,10 @@ fn two_edges_between_the_same_ports_are_told_apart() {
         let hows: Vec<_> = p.edges().iter().map(|e| e.how.clone()).collect();
         assert_eq!(hows, [Late, Iterated], "{text}");
         for (k, how) in [Late, Iterated].into_iter().enumerate() {
-            let of: Vec<_> = p.edges_of(k).cloned().collect();
-            assert!(of.len() == 1 && of[0].how == how, "{text}edge {k}: {of:?}");
-            assert_eq!(of[0].gates.len(), gated as usize, "{text}{of:?}");
-            assert!(!gated || of[0].gates[0].contains(&format!("latency={}", k + 1)), "{text}{of:?}");
+            let of = p.edge_shown(k).unwrap_or_else(|| panic!("{text}edge {k} not made"));
+            assert_eq!(of.how, how, "{text}edge {k}: {of:?}");
+            assert_eq!(of.gates.len(), gated as usize, "{text}{of:?}");
+            assert!(!gated || of.gates[0].contains(&format!("latency={}", k + 1)), "{text}{of:?}");
         }
         // Each observed by itself on the running program.
         for k in [1, 0] {
