@@ -976,7 +976,7 @@ impl PickParts for QueryPort {
 }
 
 fn query_variant(held: u32) -> Port {
-    pick(held, QueryPort).parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant) })
+    pick(held, QueryPort).parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant), stated: &[] })
 }
 
 /// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every

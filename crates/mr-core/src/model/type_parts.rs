@@ -28,6 +28,11 @@ pub struct Parts {
     /// `parts[k]`); 0: none, the type as declared. Its name and the facts of the node's port
     /// are taken from the port it replaces.
     pub variant: Variant,
+    /// The parts (by name) its input nodes state by their knobs (`input NAME : TYPE PART=1`),
+    /// features requested where the value enters the graph, not given on demand: an edge holds
+    /// those its input node states, carried forward through the nodes that pass the value on;
+    /// a reader reading one only reads it where it is held ([`crate::parts`]).
+    pub stated: &'static [&'static str],
 }
 
 /// Gives a type's port holding the parts whose bits are set ([`Parts::variant`]).
@@ -59,6 +64,10 @@ impl Parts {
             }
             bits = needed;
         }
+    }
+    /// The bits of the parts its input nodes state ([`Parts::stated`](field@Parts::stated)).
+    pub fn stated_bits(&self) -> u32 {
+        self.bits(self.stated.iter().copied())
     }
     /// The names of the parts whose bits are set in `held`.
     pub fn names(&self, held: u32) -> Vec<&'static str> {

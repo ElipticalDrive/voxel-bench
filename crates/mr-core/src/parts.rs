@@ -23,10 +23,21 @@
 //! holds. A node object chooses its code by what its ports hold when it is made
 //! ([`crate::Knobs::input_holds`], [`crate::Knobs::output_holds`]); text code by lines `$holds
 //! PORT.PART` ([`crate::chosen`]). No node is made twice for a part.
+//!
+//! A type may also state parts its input nodes request by their knobs
+//! ([`Parts::stated`](field@Parts::stated): features requested with the value where it enters
+//! the graph, `input view : TYPE PART=1`). Those flow the other way, in the same sets and
+//! variants: an edge holds what its input node states, carried forward through every output
+//! carrying an input holding them, never what a reader reads; a reader reading one reads it
+//! only where it is held, and a feature a node's ports exist only with that names such a part
+//! is on for the node exactly where its input holds it ([`crate::features`]). What readers read
+//! is traced backward alike, as support: a part stated that no reader reads (itself or through
+//! the nodes passing the value on) is refused, and so is a node whose inputs of one type hold
+//! different sets of them (it is made one way, never copied for it).
 use std::collections::HashMap;
 
 use crate::graph::{End, Graph, NodeSpec};
-use crate::{Component, Invalid, Knobs, Library, Port};
+use crate::{Component, Invalid, Knobs, Library, Parts, Port};
 
 /// What one node's ports hold: per input and per output (by name), the bits of the parts held
 /// ([`crate::Parts::bits`]); a port not listed holds none.
@@ -98,36 +109,191 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
+
+/// An input or an output: a node (input nodes after the others) and the port's index.
+type At = (usize, usize);
+
+/// A graph's nodes and their ports (inputs, outputs), the input nodes after the others; none
+/// of an unknown component or type.
+struct Table<'g> {
+    graph: &'g Graph,
+    ids: Vec<&'g String>,
+    ports: Vec<Option<(Vec<Port>, Vec<Port>)>>,
+}
+
+impl<'g> Table<'g> {
+    fn of(graph: &'g Graph, lib: &Library) -> Table<'g> {
+        let ids = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name)).collect();
+        let mut ports: Vec<Option<(Vec<Port>, Vec<Port>)>> =
+            graph.nodes.iter().map(|n| lib.component(&n.component).map(|c| (c.inputs, c.outputs))).collect();
+        let given = |ty: &str| crate::input::stored_type(lib, ty).ok().map(|port| (vec![], vec![port]));
+        ports.extend(graph.inputs.iter().map(|i| given(&i.ty)));
+        Table { graph, ids, ports }
+    }
+    fn at(&self, e: &End) -> Option<usize> {
+        self.ids.iter().position(|id| **id == e.node)
+    }
+    fn output_at(&self, e: &End) -> Option<At> {
+        let n = self.at(e)?;
+        Some((n, self.ports[n].as_ref()?.1.iter().position(|o| o.name == e.port)?))
+    }
+    fn input_at(&self, e: &End) -> Option<At> {
+        let n = self.at(e)?;
+        Some((n, self.ports[n].as_ref()?.0.iter().position(|i| i.name == e.port)?))
+    }
+    fn out_port(&self, (n, p): At) -> &Port {
+        &self.ports[n].as_ref().expect("known").1[p]
+    }
+    fn in_port(&self, (n, i): At) -> &Port {
+        &self.ports[n].as_ref().expect("known").0[i]
+    }
+    /// Edges between ports of one type stating parts, as (source output, reader input).
+    fn edges(&self) -> Vec<(At, At)> {
+        self.graph
+            .edges
+            .iter()
+            .filter_map(|e| Some((self.output_at(&e.from)?, self.input_at(&e.to)?)))
+            .filter(|&(o, i)| self.out_port(o).parts.is_some() && self.out_port(o).ty == self.in_port(i).ty)
+            .collect()
+    }
+    /// Carried inputs: per output, the inputs stating parts it carries.
+    fn carried(&self) -> Vec<(At, At)> {
+        let mut out = vec![];
+        for (n, p) in self.ports.iter().enumerate() {
+            let Some((inputs, outputs)) = p else { continue };
+            for (p, port) in outputs.iter().enumerate() {
+                for name in &port.carries {
+                    if let Some(i) = inputs.iter().position(|q| q.name == *name)
+                        && port.parts.is_some()
+                        && inputs[i].parts.is_some()
+                    {
+                        out.push(((n, p), (n, i)));
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// The parts its input nodes state ([`Parts::stated`](field@Parts::stated)), per output
+    /// holding some: from each input node, along every edge and through every output carrying
+    /// an input holding them; and the refusals of what they state. A part stated that no
+    /// reader reads (itself or through the nodes passing the value on) is refused: a pipeline
+    /// is never asked for what it lacks. A node whose inputs of one type hold different sets of
+    /// its stated parts is refused: it is made one way.
+    fn stated(&self) -> (HashMap<At, u32>, Vec<Invalid>) {
+        let mask = |p: &Port| p.parts.as_ref().map_or(0, Parts::stated_bits);
+        let (edges, carried) = (self.edges(), self.carried());
+        let mut errors = vec![];
+        let mut out: HashMap<At, u32> = HashMap::new();
+        let first = self.graph.nodes.len();
+        for (k, spec) in self.graph.inputs.iter().enumerate() {
+            let Some(parts) = self.ports[first + k].as_ref().and_then(|p| p.1[0].parts.as_ref()) else { continue };
+            let mut bits = 0;
+            for (name, v) in spec.fields.iter().filter(|(f, _)| parts.stated.contains(&f.as_str())) {
+                match *v {
+                    0.0 => {}
+                    1.0 => bits |= parts.bits([name.as_str()]),
+                    v => errors.push(invalid(&spec.name, format!("knob `{name}` requests a feature, 1 (requested) or 0, not {v}"))),
+                }
+            }
+            if bits != 0 {
+                out.insert((first + k, 0), bits);
+            }
+        }
+        // Held forward; supported (read) backward.
+        let mut held_in: HashMap<At, u32> = HashMap::new();
+        let mut read_in: HashMap<At, u32> = HashMap::new();
+        for &(_, i) in edges.iter().chain(&carried) {
+            let port = self.in_port(i);
+            let reads = port.parts.as_ref().map_or(0, |p| p.bits(port.reads.iter().map(|(r, _)| *r)));
+            read_in.insert(i, reads & mask(port));
+        }
+        let mut read_out: HashMap<At, u32> = HashMap::new();
+        loop {
+            let before = (held_in.clone(), out.clone(), read_in.clone(), read_out.clone());
+            for &(o, i) in &edges {
+                *held_in.entry(i).or_default() |= out.get(&o).copied().unwrap_or(0) & mask(self.in_port(i));
+                *read_out.entry(o).or_default() |= read_in.get(&i).copied().unwrap_or(0);
+            }
+            for &(o, i) in &carried {
+                let (from, to) = (self.in_port(i), self.out_port(o));
+                *out.entry(o).or_default() |= by_name(from, to, held_in.get(&i).copied().unwrap_or(0)) & mask(to);
+                *read_in.entry(i).or_default() |= by_name(to, from, read_out.get(&o).copied().unwrap_or(0)) & mask(from);
+            }
+            if (held_in.clone(), out.clone(), read_in.clone(), read_out.clone()) == before {
+                break;
+            }
+        }
+        for (k, spec) in self.graph.inputs.iter().enumerate() {
+            let at = (first + k, 0);
+            let lacking = out.get(&at).copied().unwrap_or(0) & !read_out.get(&at).copied().unwrap_or(0);
+            if lacking != 0 {
+                errors.push(invalid(
+                    &spec.name,
+                    format!(
+                        "requests {}, which none of its readers supports (none reads it, itself or through the nodes passing the value on)",
+                        names(self.out_port(at), lacking).iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                    ),
+                ));
+            }
+        }
+        for (n, spec) in self.graph.nodes.iter().enumerate() {
+            let mut bound: Vec<(At, u32)> = edges.iter().filter(|(_, i)| i.0 == n && mask(self.in_port(*i)) != 0).map(|&(_, i)| (i, held_in.get(&i).copied().unwrap_or(0))).collect();
+            bound.sort();
+            bound.dedup();
+            for (k, &(a, x)) in bound.iter().enumerate() {
+                if let Some(&(b, y)) = bound[k + 1..].iter().find(|(b, y)| self.in_port(*b).ty == self.in_port(a).ty && *y != x) {
+                    let said = |at: At, bits: u32| {
+                        let held = names(self.in_port(at), bits);
+                        format!("`{}` holds {}", self.in_port(at).name, if held.is_empty() { "none".into() } else { held.join(", ") })
+                    };
+                    errors.push(invalid(
+                        &spec.id,
+                        format!("its inputs of one type hold different sets of the features stated: {} and {}; a node is made one way", said(a, x), said(b, y)),
+                    ));
+                    break;
+                }
+            }
+        }
+        out.retain(|_, b| *b != 0);
+        (out, errors)
+    }
+}
+
+/// What the input nodes of `graph` state ([`Parts::stated`](field@Parts::stated)), carried
+/// forward: per node, the bits of the stated parts its ports hold; and the refusals of what
+/// they state (see [`apply`]).
+pub fn stated(graph: &Graph, lib: &Library) -> (HashMap<String, Held>, Vec<Invalid>) {
+    let t = Table::of(graph, lib);
+    let (out, errors) = t.stated();
+    let mut held: HashMap<String, Held> = HashMap::new();
+    for (o, i) in t.edges() {
+        if let Some(&b) = out.get(&o) {
+            let b = b & t.in_port(i).parts.as_ref().map_or(0, Parts::stated_bits);
+            held.entry(t.ids[i.0].clone()).or_default().inputs.push((t.in_port(i).name, b));
+        }
+    }
+    for ((n, p), b) in out {
+        held.entry(t.ids[n].clone()).or_default().outputs.push((t.out_port((n, p)).name, b));
+    }
+    (held, errors)
+}
+
 /// `graph` with what each node's ports hold ([`Graph::held`](field@Graph::held)) traced from
 /// its readers, its graph outputs and its observed edges. Run after
 /// [`crate::features::apply`]: a part read only with a feature is read where the node is made
 /// with it.
 pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
-    // Each node's id and ports (inputs, outputs), the input nodes after the others; none of an
-    // unknown component or type.
-    let ids: Vec<&String> = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name)).collect();
-    let mut ports: Vec<Option<(Vec<Port>, Vec<Port>)>> =
-        graph.nodes.iter().map(|n| lib.component(&n.component).map(|c| (c.inputs, c.outputs))).collect();
-    let given = |ty: &str| crate::input::stored_type(lib, ty).ok().map(|port| (vec![], vec![port]));
-    ports.extend(graph.inputs.iter().map(|i| given(&i.ty)));
-    let at = |e: &End| ids.iter().position(|id| **id == e.node);
-    let output_at = |e: &End| -> Option<(usize, usize)> {
-        let n = at(e)?;
-        Some((n, ports[n].as_ref()?.1.iter().position(|o| o.name == e.port)?))
-    };
-    let input_at = |e: &End| -> Option<(usize, usize)> {
-        let n = at(e)?;
-        Some((n, ports[n].as_ref()?.0.iter().position(|i| i.name == e.port)?))
-    };
-    let out_port = |(n, p): (usize, usize)| &ports[n].as_ref().expect("known").1[p];
-    let in_port = |(n, i): (usize, usize)| &ports[n].as_ref().expect("known").0[i];
-    // Edges between ports of one type stating parts, as (source output, reader input).
-    let edges: Vec<((usize, usize), (usize, usize))> = graph
-        .edges
-        .iter()
-        .filter_map(|e| Some((output_at(&e.from)?, input_at(&e.to)?)))
-        .filter(|&(o, i)| out_port(o).parts.is_some() && out_port(o).ty == in_port(i).ty)
-        .collect();
+    let t = Table::of(graph, lib);
+    let (ids, ports) = (&t.ids, &t.ports);
+    let output_at = |e: &End| t.output_at(e);
+    let input_at = |e: &End| t.input_at(e);
+    let out_port = |o: (usize, usize)| t.out_port(o);
+    let in_port = |i: (usize, usize)| t.in_port(i);
+    let edges = t.edges();
+    // The parts input nodes state, held forward, apart from those given on demand.
+    let (stated_out, mut errors) = t.stated();
+    let stated = |p: &Port| p.parts.as_ref().map_or(0, Parts::stated_bits);
     // What each input reads itself, its features as the node is made.
     let mut reads: HashMap<(usize, usize), u32> = HashMap::new();
     for (n, p) in ports.iter().enumerate() {
@@ -136,7 +302,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         for (i, p) in inputs.iter().enumerate() {
             let Some(parts) = &p.parts else { continue };
             let on = p.reads.iter().filter(|(_, f)| f.is_none_or(|f| !without.contains(&f.name))).map(|(part, _)| *part);
-            reads.insert((n, i), parts.closed(parts.bits(on)));
+            reads.insert((n, i), parts.closed(parts.bits(on)) & !parts.stated_bits());
         }
     }
     let mut asked_in = reads.clone();
@@ -147,28 +313,15 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             let port = out_port(o);
             let some = graph.asked.iter().find(|(n, _)| n == name);
             let bits = some.map(|(_, parts)| port.parts.as_ref().map_or(0, |p| p.bits(parts.iter().map(String::as_str))));
-            *asked_out.entry(o).or_default() |= closed(port, bits.unwrap_or_else(|| all(port)));
+            *asked_out.entry(o).or_default() |= closed(port, bits.unwrap_or_else(|| all(port))) & !stated(port);
         }
     }
     for e in graph.edges.iter().filter(|e| e.observe.is_some()) {
         if let Some(o) = output_at(&e.from) {
-            *asked_out.entry(o).or_default() |= all(out_port(o));
+            *asked_out.entry(o).or_default() |= all(out_port(o)) & !stated(out_port(o));
         }
     }
-    // Carried inputs: per output, the inputs stating parts it carries.
-    let carried: Vec<((usize, usize), (usize, usize))> = ports
-        .iter()
-        .enumerate()
-        .filter_map(|(n, p)| p.as_ref().map(|p| (n, p)))
-        .flat_map(|(n, (inputs, outputs))| {
-            outputs.iter().enumerate().flat_map(move |(p, out)| {
-                out.carries.iter().filter_map(move |name| {
-                    let i = inputs.iter().position(|q| q.name == *name)?;
-                    (out.parts.is_some() && inputs[i].parts.is_some()).then_some(((n, p), (n, i)))
-                })
-            })
-        })
-        .collect();
+    let carried = t.carried();
     // What must be given (read, beside what is only shown), traced alike.
     let mut need_in = reads.clone();
     let mut need_out: HashMap<(usize, usize), u32> = HashMap::new();
@@ -208,6 +361,9 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             break;
         }
     }
+    for (o, bits) in stated_out {
+        *asked_out.entry(o).or_default() |= bits;
+    }
     // What each output gives: the parts it states it gives and those it carries; an input
     // node, whatever its caller gives.
     let gives = |(n, p): (usize, usize)| {
@@ -224,7 +380,6 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             held[n].outputs.push((out_port((n, p)).name, bits));
         }
     }
-    let mut errors = vec![];
     let mut given: HashMap<(usize, usize), u32> = HashMap::new();
     for &(o, i) in &edges {
         given.insert(i, asked_out.get(&o).copied().unwrap_or(0));
@@ -278,6 +433,6 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         return Err(errors);
     }
     let mut out = graph.clone();
-    out.held = ids.into_iter().zip(held).filter(|(_, h)| *h != Held::default()).map(|(id, h)| (id.clone(), h)).collect();
+    out.held = ids.iter().zip(held).filter(|(_, h)| *h != Held::default()).map(|(id, h)| ((*id).clone(), h)).collect();
     Ok(out)
 }

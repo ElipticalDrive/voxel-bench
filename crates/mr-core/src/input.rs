@@ -138,7 +138,12 @@ pub fn empty(port: &Port) -> Vec<u32> {
 
 /// `words` (a value of `port`'s type, or its empty value when `None`) with each of `fields`
 /// set in its first element ([`crate::Field`]); a type stating no fields is given only whole.
+///
+/// A field named as a part its input nodes state ([`crate::Parts::stated`]) is no field of the
+/// value: it requests the part ([`crate::parts`]) and is passed over here.
 pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)]) -> Result<Option<Vec<u32>>, String> {
+    let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
+    let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !stated.contains(&n.as_str())).collect();
     if fields.is_empty() {
         return Ok(words);
     }

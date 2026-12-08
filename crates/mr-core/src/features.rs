@@ -234,11 +234,30 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .map(|o| asked.iter().find(|(_, outputs)| outputs.contains(&o)).map(|(k, _)| k.clone()))
         .collect();
     let copies = Copies::of(graph, &t, asked, &mut errors);
-    let (copied, src, on, made_from) = copies.graph(graph, &t, |o| shows[o].clone());
+    let (copied, src, mut on, made_from) = copies.graph(graph, &t, |o| shows[o].clone());
     for (o, r) in report.iter_mut().enumerate() {
         r.copies = copies.read_by(graph, o);
     }
     let comp = |n: usize| t.comps[src[n]].as_ref();
+    // A feature one of a node's inputs states the parts of (its value requested at an input
+    // node, `crate::parts::stated`) is on where that input holds it, off where not, whatever
+    // the outputs ask: the view requests it.
+    let (stated, _) = crate::parts::stated(&copied, lib);
+    for (n, spec) in copied.nodes.iter().enumerate() {
+        let Some(c) = comp(n) else { continue };
+        let held = stated.get(&spec.id).cloned().unwrap_or_default();
+        for p in &c.inputs {
+            let Some(parts) = &p.parts else { continue };
+            for &name in parts.stated {
+                if c.inputs.iter().chain(&c.outputs).flat_map(|q| &q.only_with).any(|f| f.name == name) {
+                    match held.input(p.name) & parts.bits([name]) != 0 {
+                        true => on[n].insert(name),
+                        false => on[n].remove(name),
+                    };
+                }
+            }
+        }
+    }
     let node_of = |e: &End| copied.nodes.iter().position(|s| s.id == e.node);
     let port_of = |e: &End| -> Option<PortAt> {
         let n = node_of(e)?;

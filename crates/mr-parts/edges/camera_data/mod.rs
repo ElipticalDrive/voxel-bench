@@ -148,7 +148,7 @@ fn variant(held: u32) -> Port {
         0 => Stored { types: TYPES, fields: FIELDS, ..Stored::new(WORDS, upload, download) },
         _ => Stored { types: NUMBERED_TYPES, fields: NUMBERED_FIELDS, ..Stored::new(WORDS + 1, upload_numbered, download) },
     };
-    Port::of::<View>("view").stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant) })
+    Port::of::<View>("view").stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[] })
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.
