@@ -8,7 +8,8 @@
 //! declared ones; a function reading the port reads its members instead, and one writing it writes its
 //! members too (the port itself, which nothing reads, is left without a value).
 //! The graph alike ([`split`]): an edge of such a type is one edge per member its reader
-//! holds, a graph output one output per member held (`NAME.PART`), an input node one input node
+//! holds (observed as `NAME.PART` where the edge is observed as `NAME`), a graph output one
+//! output per member held (`NAME.PART`), an input node one input node
 //! per member held (`NAME.PART`, of the member's type). So a node reading a part is given only
 //! that member, and a member no node reads is neither fed, stored nor bound. A node's code
 //! finds its members by [`crate::Knobs::member_in`] and [`crate::Knobs::member_out`].
@@ -110,8 +111,9 @@ pub(crate) fn indices(ports: &[Port], held: impl Fn(&str) -> u32) -> Vec<(usize,
 }
 
 /// `graph` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
-/// type of members standing as its members held (see the module's doc).
-pub(crate) fn split(graph: &Graph, lib: &Library) -> Graph {
+/// type of members standing as its members held (see the module's doc), and per edge of it the
+/// edge of `graph` it is made from.
+pub(crate) fn split(graph: &Graph, lib: &Library) -> (Graph, Vec<usize>) {
     let input_port = |node: &str| {
         let spec = graph.inputs.iter().find(|i| i.name == node)?;
         crate::input::stored_type(lib, &spec.ty).ok().filter(Port::has_members)
@@ -133,18 +135,24 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Graph {
     if !graph.inputs.iter().any(|i| input_port(&i.name).is_some())
         && !graph.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.inputs.iter().chain(&c.outputs).any(Port::has_members)))
     {
-        return graph.clone();
+        return (graph.clone(), (0..graph.edges.len()).collect());
     }
     let mut g = Graph { edges: vec![], outputs: vec![], inputs: vec![], ..graph.clone() };
-    for e in &graph.edges {
+    let mut of = vec![];
+    for (k, e) in graph.edges.iter().enumerate() {
         match port(&e.to, false) {
             Some(p) => {
                 for (_, part) in held(&p, graph.held(&e.to.node).input(&e.to.port)) {
                     let to = End { node: e.to.node.clone(), port: name(&e.to.port, part).into() };
-                    g.edges.push(crate::graph::EdgeSpec { from: from(&e.from, part), to, ..e.clone() });
+                    let observe = e.observe.as_ref().map(|o| name(o, part).to_string());
+                    g.edges.push(crate::graph::EdgeSpec { from: from(&e.from, part), to, observe, ..e.clone() });
+                    of.push(k);
                 }
             }
-            None => g.edges.push(e.clone()),
+            None => {
+                g.edges.push(e.clone());
+                of.push(k);
+            }
         }
     }
     for (n, e) in &graph.outputs {
@@ -170,5 +178,5 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Graph {
             None => g.inputs.push(spec.clone()),
         }
     }
-    g
+    (g, of)
 }

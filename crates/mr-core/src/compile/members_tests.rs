@@ -103,7 +103,7 @@ impl DynNode for Give {
     }
 }
 
-fn give() -> Component {
+fn give(given: &'static AtomicU32) -> Component {
     Component {
         outputs: vec![pair("out").gives("a").gives("b")],
         functions: vec![FnDecl {
@@ -114,7 +114,7 @@ fn give() -> Component {
         }],
         ..Component::new("", crate::node_maker(|k| {
             let (a, b) = (k.member_out(0, "a"), k.member_out(0, "b"));
-            GIVEN.store(u32::from(a.is_some()) | u32::from(b.is_some()) << 1, Ordering::SeqCst);
+            given.store(u32::from(a.is_some()) | u32::from(b.is_some()) << 1, Ordering::SeqCst);
             Box::new(Give(a, b))
         }))
     }
@@ -125,7 +125,7 @@ fn lib() -> Library {
         vec![
             ("read_a", crate::component_maker(|| read("a"))),
             ("read_b", crate::component_maker(|| read("b"))),
-            ("give", crate::component_maker(give)),
+            ("give", crate::component_maker(|| give(&GIVEN))),
         ],
         vec![],
         apis(),
@@ -159,5 +159,76 @@ fn a_node_giving_members_makes_only_those_read_and_its_reader_gets_its_own() {
     let text = "node g = give\nnode r = read_b\nedge g.out -> r.p\noutput shown = r.out\n";
     let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(GIVEN.load(Ordering::SeqCst), 2, "only b is held, so only b is given");
+    assert_eq!(shown(&mut p, "r"), 105);
+}
+
+/// The members the `give` node of [`carrying`] was made to give (as [`GIVEN`]).
+static OBSERVED: AtomicU32 = AtomicU32::new(0);
+
+/// Hands its pair on, member by member, each where held: the members its reader reads.
+struct Pass(Vec<(usize, usize)>);
+impl DynNode for Pass {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        for &(i, o) in &self.0 {
+            let v = io.value(i).expect("its member given");
+            match (v.downcast_ref::<A>(), v.downcast_ref::<B>()) {
+                (Some(a), _) => io.put(o, A(a.get())),
+                (_, Some(b)) => io.put(o, B(b.get())),
+                _ => panic!("a member"),
+            }
+        }
+    }
+}
+
+fn pass() -> Component {
+    Component {
+        inputs: vec![pair("p")],
+        outputs: vec![pair("out").carries("p")],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["native"],
+            ..FnDecl::new("f", crate::Domain::Once)
+        }],
+        ..Component::new("", crate::node_maker(|k| {
+            let held = ["a", "b"].iter().filter_map(|m| Some((k.member_in(0, m)?, k.member_out(0, m)?)));
+            Box::new(Pass(held.collect()))
+        }))
+    }
+}
+
+fn carrying() -> Library {
+    Library::new(
+        vec![
+            ("read_a", crate::component_maker(|| read("a"))),
+            ("read_b", crate::component_maker(|| read("b"))),
+            ("give", crate::component_maker(|| give(&OBSERVED))),
+            ("pass", crate::component_maker(pass)),
+        ],
+        vec![],
+        apis(),
+    )
+}
+
+#[test]
+fn a_node_carrying_a_type_of_members_hands_on_the_members_its_readers_read_alone() {
+    let text = "input p : pair\nnode c = pass\nnode r = read_b\nedge p -> c.p\nedge c.out -> r.p\n\
+                output shown = r.out\n";
+    let mut p = Program::compile(&Graph::parse(text).unwrap(), &carrying()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(p.inputs(), [("p.b".to_string(), "pair b".to_string())], "only b is read through the carrier");
+    p.set_input("p.b", &InputElement::of("pair b", &[]), vec![4]).unwrap();
+    assert_eq!(shown(&mut p, "r"), 104);
+}
+
+#[test]
+fn an_observed_edge_of_a_type_of_members_is_observed_as_each_member_under_its_own_name() {
+    let text = "node g = give\nnode r = read_b\nedge g.out -> r.p observe seen\noutput shown = r.out\n";
+    let mut p = Program::compile(&Graph::parse(text).unwrap(), &carrying()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut names: Vec<String> = p.observed().into_iter().map(|o| o.0).collect();
+    names.sort();
+    assert_eq!(names, ["seen.a", "seen.b"], "an observed edge holds every part, each member observed");
+    assert_eq!(p.made_from(), ["g.out -> r.p", "g.out -> r.p"], "each member made from the one edge");
+    assert_eq!(OBSERVED.load(Ordering::SeqCst), 3, "both members are given for the observation");
     assert_eq!(shown(&mut p, "r"), 105);
 }

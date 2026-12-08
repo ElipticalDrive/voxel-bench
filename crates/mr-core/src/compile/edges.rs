@@ -242,7 +242,8 @@ impl Program {
     }
 
     /// The edge shown that is made from edge `i` of the graph compiled, none where a feature
-    /// its view does not request left it out (an edge of the graph is made at most once).
+    /// its view does not request left it out (an edge of the graph is made at most once; an edge
+    /// of a type of members once per member held, the first of them given: [`crate::members`]).
     pub fn edge_shown(&self, i: usize) -> Option<&EdgeShown> {
         self.edges.iter().zip(&self.edge_of).find(|(_, o)| **o == i).map(|(e, _)| e)
     }
