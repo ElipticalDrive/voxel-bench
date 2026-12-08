@@ -1,7 +1,7 @@
 # The reference renderer with textures: the reference renderer's nodes, the pictures fed to its
 # shading (the texel at the place hit in place of the flat colour). What a pipeline reading
 # pictures is checked against, with the same ends.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1 textures=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : Arc<Vec<Change>>

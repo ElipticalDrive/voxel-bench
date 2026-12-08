@@ -46,14 +46,17 @@ fn sloped() -> [f32; 3] {
 
 /// `body` added to the scene, as `how` says: `MARK` replaced by `fuse` or `apart`; on the GPU
 /// the rays and the shading in kernel `gpu` (the triangle query's open function compiled into
-/// the rays with its state).
+/// the rays with its state); a line `LIT` in it: the view requests lighting.
 fn text(body: &str, how: How) -> String {
     let gpu = matches!(how, How::GpuApart | How::GpuFused);
     let mark = if matches!(how, How::CpuFused | How::GpuFused) { "fuse" } else { "apart" };
     let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
-    for line in SCENE.lines().chain(body.lines()) {
+    let lit = body.lines().any(|l| l == "LIT");
+    for line in SCENE.lines().chain(body.lines()).filter(|l| *l != "LIT") {
         let line = line.trim();
-        if gpu && line.starts_with("node ") && (line.ends_with("= primary") || line.ends_with("= face_shade")) {
+        if lit && line.starts_with("input view : View") {
+            out += &format!("{line} lighting=1\n");
+        } else if gpu && line.starts_with("node ") && (line.ends_with("= primary") || line.ends_with("= face_shade")) {
             out += &format!("{line} in gpu\n");
         } else {
             out += &format!("{}\n", line.replace("MARK", mark));
@@ -62,15 +65,15 @@ fn text(body: &str, how: How) -> String {
     out
 }
 
-/// One chain: the triangle query, primary rays, face shading; `lit`: its output with the
-/// feature lighting (the shading reads the orientation), else `lighting=0`.
+/// One chain: the triangle query, primary rays, face shading; `lit`: the shading's view
+/// requesting the feature lighting (the shading reads the orientation), else not.
 fn chain(lit: bool) -> String {
-    let unlit = if lit { "" } else { " lighting=0" };
+    let lighting = if lit { "LIT\n" } else { "" };
     format!(
-        "node tris = triangle_query\nnode prim = primary\nnode shade = face_shade\n\
+        "{lighting}node tris = triangle_query\nnode prim = primary\nnode shade = face_shade\n\
          edge mesh -> tris.triangles\nedge cam.camera -> prim.camera\nedge tris.query -> prim.query\n\
          edge prim.hits -> shade.hits MARK\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
-         edge view -> prim.view\nedge view -> shade.view\noutput image = shade.colour{unlit}\n"
+         edge view -> prim.view\nedge view -> shade.view\noutput image = shade.colour\n"
     )
 }
 
@@ -160,18 +163,21 @@ fn lit_it_is_held_and_built_only_where_read() {
     }
 }
 
-/// Two chains from one mesh: `tris` to `shade`, which reads the orientation (lit), and `lens`
-/// to `flat`, which does not (unlit); `both` shades `tris`'s hits unlit beside `shade`.
-const BRANCHES: &str = "node tris = triangle_query\nnode prim = primary\nnode shade = face_shade\nnode both = face_shade
+/// Two chains from one mesh: `tris` to `shade`, which reads the orientation (lit, the scene's
+/// view requesting lighting), and `lens` to `flat`, which does not (unlit: its rays and shading
+/// over a view of the same pose requesting nothing).
+const BRANCHES: &str = "LIT
+input plain : View w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
+node tris = triangle_query\nnode prim = primary\nnode shade = face_shade
 node lens = triangle_query\nnode rays = primary\nnode flat = face_shade
 edge mesh -> tris.triangles\nedge mesh -> lens.triangles
 edge cam.camera -> prim.camera\nedge cam.camera -> rays.camera
 edge tris.query -> prim.query\nedge lens.query -> rays.query
-edge prim.hits -> shade.hits MARK\nedge prim.hits -> both.hits MARK\nedge rays.hits -> flat.hits MARK
-edge colours -> shade.materials\nedge colours -> both.materials\nedge colours -> flat.materials
-edge lighting -> shade.lights\nedge lighting -> both.lights\nedge lighting -> flat.lights
-edge view -> prim.view\nedge view -> rays.view\nedge view -> shade.view\nedge view -> both.view\nedge view -> flat.view
-output image = shade.colour\noutput both = both.colour lighting=0\noutput flat = flat.colour lighting=0
+edge prim.hits -> shade.hits MARK\nedge rays.hits -> flat.hits MARK
+edge colours -> shade.materials\nedge colours -> flat.materials
+edge lighting -> shade.lights\nedge lighting -> flat.lights
+edge view -> prim.view\nedge plain -> rays.view\nedge view -> shade.view\nedge plain -> flat.view
+output image = shade.colour\noutput flat = flat.colour
 ";
 
 #[test]
@@ -182,12 +188,8 @@ fn read_on_one_branch_it_is_held_on_the_edges_leading_there_only() {
         let f = frame(&mut prog);
         assert_eq!(holds(&prog, "tris.query -> prim.query"), ["orientation"], "{how:?}");
         assert_eq!(holds(&prog, "prim.hits -> shade.hits"), ["orientation"], "{how:?}");
-        // One value per port: `both` reads the hits `shade` asks the orientation of.
-        assert_eq!(holds(&prog, "prim.hits -> both.hits"), ["orientation"], "{how:?}");
         assert!(holds(&prog, "lens.query -> rays.query").is_empty(), "{how:?}");
         assert!(holds(&prog, "rays.hits -> flat.hits").is_empty(), "{how:?}");
-        // Unlit from wide hits or narrow: the same frame.
-        assert!(output(&f, "both") == output(&f, "flat"), "{how:?}");
         seen.push((how, f));
     }
     for (how, f) in &seen[1..] {

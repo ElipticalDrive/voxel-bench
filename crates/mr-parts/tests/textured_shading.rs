@@ -2,7 +2,7 @@
 //! turns a hit's material into a surface colour shades with textures on CPU and GPU, its knobs
 //! set so that it shows what the shading type's reference shows, and agrees with the reference
 //! (known texels at chosen pixels, every pixel alike but on a texel's edge); with its own knobs
-//! at their defaults the pictures still change what it shows. Left out (`textures=0`) or no
+//! at their defaults the pictures still change what it shows. Not requested by the view or no
 //! pictures fed, the same image and the same sources built word for word, and nothing built
 //! names the pictures or the place.
 use mr_testing::unopened;
@@ -29,13 +29,15 @@ fn world() -> &'static str {
 }
 
 /// The world's inputs and the shading by `shade` (or the reference's), pictures fed when
-/// `pictures`, the eye at `eye` looking at `at`; `knob` on the output.
+/// `pictures`, the eye at `eye` looking at `at`; the view requesting lighting, and textures
+/// where pictures are fed and `knob` is not ` textures=0`.
 fn scene(eye: [f32; 3], at: [f32; 3], shade: Option<&str>, gpu: bool, pictures: bool, knob: &str) -> String {
     let [x, y, z] = eye;
     let [tx, ty, tz] = at;
     let on = if gpu { " in gpu" } else { "" };
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
     let pics = if pictures { "input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n" } else { "" };
+    let asked = format!(" lighting=1{}", textures(pictures, knob));
     let nodes = match shade {
         None => "node walk = brute_walk\nnode prim = pixel_rays\nnode shade = material_shade\n".to_string(),
         Some(s) => {
@@ -44,14 +46,20 @@ fn scene(eye: [f32; 3], at: [f32; 3], shade: Option<&str>, gpu: bool, pictures: 
         }
     };
     format!(
-        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}\n\
+        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
          input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
          node cam = pinhole_camera\nnode store = dense_grid\n{nodes}\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
          edge prim.hits -> shade.hits\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
-         edge view -> shade.view\n{pics}output image = shade.colour{knob}\n"
+         edge view -> shade.view\n{pics}output image = shade.colour\n"
     )
+}
+
+/// The view's knob requesting textures: where pictures are fed and `knob` does not leave them
+/// out (` textures=0`).
+fn textures(pictures: bool, knob: &str) -> &'static str {
+    if pictures && knob != " textures=0" { " textures=1" } else { "" }
 }
 
 /// An image's pixels (r, g, b) and the sources built.
@@ -213,15 +221,16 @@ const SUN: f32 = 0.4;
 
 /// The world's inputs, a sun towards -z of strength [`SUN`] and the shading by `shade` with
 /// `knobs`, on the GPU where `gpu`, pictures fed when `pictures`, the eye at `eye` looking at
-/// `at`; `knob` on the output.
+/// `at`; the view requesting textures where pictures are fed and `knob` is not ` textures=0`.
 fn sunlit(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, gpu: bool, pictures: bool, knob: &str) -> String {
     let [x, y, z] = eye;
     let [tx, ty, tz] = at;
     let on = if gpu { " in gpu" } else { "" };
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
     let pics = if pictures { "input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n" } else { "" };
+    let asked = textures(pictures, knob);
     format!(
-        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}\n\
+        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
          input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
          input sun : Sunlight dx=0 dy=0 dz=-1 r={SUN} g={SUN} b={SUN}\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
@@ -230,7 +239,7 @@ fn sunlit(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, gpu: bool, pict
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
          edge prim.hits -> shade.hits\nedge colours -> shade.materials\nedge lighting -> shade.lights\n\
          edge sun -> shade.sun\nedge cam.camera -> shade.camera\nedge walk.query -> shade.query\n\
-         edge view -> shade.view\n{pics}output image = shade.colour{knob}\n"
+         edge view -> shade.view\n{pics}output image = shade.colour\n"
     )
 }
 

@@ -1,7 +1,7 @@
 # The world's solid cells merged into blocks, asked by the GPU's ray-query hardware over one
 # box per block. Its reference: spine-reference.graph.
 kernel gpu = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

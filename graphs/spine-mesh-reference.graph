@@ -1,6 +1,6 @@
 # The reference of spine-mesh.graph: the walk, the triangle query, the join, primary rays and
 # shading replaced by reference components.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
 node cam = pinhole_camera
 edge view -> cam.view

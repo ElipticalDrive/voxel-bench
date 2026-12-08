@@ -49,13 +49,14 @@ const PLANE: &str = "node q = planted_plane\n";
 fn text(query: &str, lit: bool, marked: bool, how: How) -> String {
     let gpu = matches!(how, How::GpuApart | How::GpuFused);
     let mark = if how == How::GpuFused { "fuse" } else { "apart" };
-    let unlit = if lit { "" } else { " lighting=0" };
     let feed = if marked { "node read = planted_marks\nedge q.query -> read.marked\nedge read.query -> prim.query\n" } else { "edge q.query -> prim.query\n" };
-    let body = format!("{query}{feed}output image = shade.colour{unlit}\n");
+    let body = format!("{query}{feed}output image = shade.colour\n");
     let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
     for line in SCENE.lines().chain(body.lines()) {
         let placed = ["= primary", "= face_shade"].iter().any(|n| line.ends_with(n));
-        if gpu && line.starts_with("node ") && placed {
+        if lit && line.starts_with("input view : View") {
+            out += &format!("{line} lighting=1\n");
+        } else if gpu && line.starts_with("node ") && placed {
             out += &format!("{line} in gpu\n");
         } else {
             out += &format!("{}\n", line.replace("MARK", mark));

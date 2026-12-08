@@ -176,7 +176,7 @@ impl PickParts for Make {
 }
 
 pub fn component() -> Component {
-    Component {
+    crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
                 .reads(ray_query::ORIENTATION)
@@ -220,5 +220,5 @@ pub fn component() -> Component {
                 mr_core::pick_with::<holds::Features, _>(k, Make(node))
             }),
         )
-    }
+    })
 }

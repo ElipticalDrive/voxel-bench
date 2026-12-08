@@ -396,7 +396,9 @@ fn observing_on_and_off_while_running() {
         let edits = 24.0;
         let mut g = graph(name);
         if !lit {
-            g.output_knobs = vec![("image".into(), vec![("lighting".into(), 0.0)])];
+            // Lighting not requested by the view.
+            let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
+            view.fields.retain(|(f, _)| f != "lighting");
         }
         let Some(plain) = compile(&g, true, edits) else {
             eprintln!("SKIPPED: {name}");

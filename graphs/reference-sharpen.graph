@@ -1,7 +1,7 @@
 # The reference renderer with sharpening: the reference renderer's nodes, and sharpen's reference
 # ahead of the output. What a pipeline with that sharpening is checked against, when the user
 # names it for that pipeline.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : Arc<Vec<Change>>

@@ -1,7 +1,7 @@
 # The spine plus a mesh: the mesh's triangles enter through an input node (here one triangle;
 # a caller sets any mesh), are asked by a brute-force triangle query, and its query is joined
 # with the voxel walk's, nearest hit wins; primary rays and shading ask the joined query.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
 node cam = pinhole_camera
 edge view -> cam.view

@@ -10,16 +10,31 @@
 //! frames for it. It is a part given on demand: held only where a reader states it reads it
 //! ([`Port::reads`]), so the view of a graph none of whose nodes reads it does not change as
 //! the frames go by.
+//!
+//! The view also holds the features requested with it ([`Parts::stated`](field@Parts::stated)):
+//! [`LIGHTING`] and [`TEXTURES`] (declared once, in [`crate::featured`], where every part may
+//! name them), stated by knobs of the input node giving it (`input view : View lighting=1`),
+//! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
+//! ([`crate::featured::by_view`]) is made with those its view holds.
 use mr_core::{ApiType, Field, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
+
+use crate::featured::{LIGHTING, TEXTURES, part};
 
 /// The part of the view given on demand: the frame's number.
 pub const FRAME: &str = "frame";
 
-const PARTS: &[TypePart] = &[TypePart {
-    name: FRAME,
-    doc: "which frame this one is, counted from the first (1); 0 where no number was set",
-    needs: &[],
-}];
+const PARTS: &[TypePart] = &[
+    TypePart {
+        name: FRAME,
+        doc: "which frame this one is, counted from the first (1); 0 where no number was set",
+        needs: &[],
+    },
+    part(LIGHTING),
+    part(TEXTURES),
+];
+
+/// The features a view can request: the full set, stated by knobs of its input node.
+const FEATURES: &[&str] = &[LIGHTING.name, TEXTURES.name];
 
 /// What a camera data edge carries.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,13 +157,14 @@ pub fn port(name: &'static str) -> Port {
     Port { name, ..variant(0) }
 }
 
-/// The port of the type holding the parts `held` names (bit 0: [`FRAME`]).
+/// The port of the type holding the parts `held` names (bit 0: [`FRAME`]; the features, bits 1
+/// and 2, change nothing of the value).
 fn variant(held: u32) -> Port {
     let stored = match held & 1 {
         0 => Stored { types: TYPES, fields: FIELDS, ..Stored::new(WORDS, upload, download) },
         _ => Stored { types: NUMBERED_TYPES, fields: NUMBERED_FIELDS, ..Stored::new(WORDS + 1, upload_numbered, download) },
     };
-    Port::of::<View>("view").stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[] })
+    Port::of::<View>("view").stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES })
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.

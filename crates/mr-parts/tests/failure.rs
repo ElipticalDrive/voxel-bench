@@ -790,10 +790,11 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     let types = mr_core::input::stored_types(&mr_parts::library());
     let (mut others, mut fewer) = (0, 0);
     for (name, port) in &types {
-        // A graph output asks every part its type states.
+        // A graph output asks every part its type states but those its input node states (a
+        // request by its knobs, no part of the value given).
         let g = Graph::parse(&format!("input i : {name}\noutput o = i\n")).unwrap();
         let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
-        let parts = port.parts.as_ref().map_or(vec![], |p| p.names(u32::MAX));
+        let parts = port.parts.as_ref().map_or(vec![], |p| p.names(!p.stated_bits()));
         let held = InputElement::of(name, &parts);
         assert_eq!(p.input_element("i"), Ok(&held));
         // Whole elements of the type held, and of every other.

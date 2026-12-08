@@ -6,7 +6,7 @@
 # the discoverer's hits to the host, the kept faces to the device, the raster's hits to the host
 # (late, read by both host nodes), the blocks to the device.
 kernel g = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

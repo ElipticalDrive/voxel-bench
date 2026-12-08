@@ -8,8 +8,8 @@
 //! GPU, are bound and built only with both. A node two outputs ask for a feature both ways is made once per way (a second
 //! planted feature `gleam` for more than one), each output equal to the graph showing it alone,
 //! a node asked one way shared; holding state, it is refused with the reason. With the
-//! library: the spine lit and unlit differ, each equal to the reference renderer given the same
-//! output knob, on the CPU and the GPU, and as two outputs of one graph each equal to it alone;
+//! library: the spine lit and unlit (its view requesting lighting or not) differ, each equal to
+//! the reference renderer given the same view, on the CPU and the GPU;
 //! a node made again for its open functions has its node's features, a knob set on a copy stays
 //! set when an edge is observed, an observed edge whose reader is made once per way is observed
 //! once per way;
@@ -741,10 +741,13 @@ fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made
 
 // ---- Lighting, with the library: sources recorded by wrapping every API's back end.
 
+/// `name` with lighting requested by its view as `lighting` says (`None`: as the file states).
 fn spine(name: &str, lighting: Option<f64>) -> Graph {
     let mut g = parse(&graph_text(name));
     if let Some(v) = lighting {
-        g.set_output_knob("image", "lighting", v);
+        let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
+        view.fields.retain(|(f, _)| f != "lighting");
+        view.fields.push(("lighting".into(), v));
     }
     g
 }
@@ -787,7 +790,6 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(lit_p.edges().iter().any(|e| e.edge.contains(".lights")));
     assert!(unlit_p.inputs().iter().all(|(n, _)| n != "lighting"), "{:?}", unlit_p.inputs());
     assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
-    assert_eq!(unlit_p.features()[0].left_out, ["lighting"]);
     assert!(lit_src.iter().any(|s| s.contains("::lighting::on::")), "the lit code built: {lit_src:?}");
     // Beside the module of the code made without lighting, nothing names the lights.
     let unlit_only = |s: &String| !s.contains("::lighting::on::") && !s.replace("::lighting::off::", "").contains("ights");
@@ -797,38 +799,6 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert_eq!((gpu_lit, gpu_unlit), (lit, unlit), "GPU = CPU");
     assert!(gpu_lit_src.iter().any(|s| s.contains("ights")), "the lights in the lit shader");
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
-}
-
-/// The spine with a second output unlit: `shade` made once per way, the rest shared; each output
-/// equal to the spine asked that way alone, on the CPU and the GPU.
-#[test]
-fn the_spine_lit_and_unlit_as_two_outputs_each_equal_it_alone() {
-    let seen = Arc::<Seen>::default();
-    for name in ["spine.graph", "spine-gpu.graph"] {
-        let text = graph_text(name);
-        let mut program = match reached(&parse(&format!("{text}output plain = shade.colour lighting=0\n")), &library(&seen), name) {
-            Ok(p) => p,
-            Err(None) => continue,
-            Err(Some(e)) => panic!("{name}: {e}"),
-        };
-        mr_parts::set_size(&mut program, SIZE).unwrap();
-        let mut fed = mr_testing::fed(program);
-        let mut out = vec![];
-        for _ in 0..2 {
-            out = fed.frame().unwrap();
-        }
-        let (lit, _, _) = rendered(name, None).unwrap();
-        let (unlit, _, _) = rendered(name, Some(0.0)).unwrap();
-        assert_eq!((out[0].name.as_str(), out[1].name.as_str()), ("image", "plain"));
-        assert!(*out[0].words == lit && *out[1].words == unlit && lit != unlit, "{name}");
-        if name == "spine.graph" {
-            let calls = fed.program.calls();
-            assert_eq!(calls.iter().filter(|c| *c == "store.update").count(), 1, "{calls:?}");
-            // The walk's open function, compiled into the rays, runs on its own nowhere.
-            assert_eq!(calls.iter().filter(|c| *c == "walk.cast").count(), 0, "{calls:?}");
-            assert_eq!(calls.iter().filter(|c| c.starts_with("shade with lighting.") || c.starts_with("shade without lighting.")).count(), 2, "{calls:?}");
-        }
-    }
 }
 
 /// `multirenderer show` lists each output's supported and left-out features; built in the
@@ -848,25 +818,17 @@ fn show_lists_each_outputs_features() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("two.graph");
     let text = graph_text("spine.graph");
-    std::fs::write(&path, format!("{text}output plain = shade.colour lighting=0\noutput hits = prim.hits\n")).unwrap();
-    // One node asked both ways is made once per way, `show` naming the copies each output reads.
+    std::fs::write(&path, format!("{text}output hits = prim.hits\n")).unwrap();
     let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("# output node image features: supported lighting; left out none; not supported textures; reads the copy `shade with lighting` of a node made once per way it is asked"), "{said}");
-    assert!(said.contains("# output node plain features: supported lighting; left out lighting; not supported textures; reads the copy `shade without lighting`"), "{said}");
+    assert!(said.contains("# output node image features: supported lighting; left out none; not supported textures\n"), "{said}");
     assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting, textures\n"), "{said}");
-    std::fs::write(&path, format!("{}output hits = prim.hits\n", text.replace("output image = shade.colour", "output image = shade.colour lighting=0"))).unwrap();
-    let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("# output node image features: supported lighting; left out lighting"), "{said}");
-    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting"), "{said}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each checked
-/// beside it: the reference given each graph's output knobs, both equal to it; unlit, the lights
+/// beside it: the reference given each graph's view, both equal to it; unlit, the lights
 /// it is given are passed over.
 #[test]
 fn isolated_renderers_lit_and_unlit_are_checked_beside() {

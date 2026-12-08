@@ -2,7 +2,7 @@
 # changes and each ray met with the nearest, each pixel's camera ray asked, a colour per
 # material under the world's lights). Its input and output nodes are the pipelines' it checks, by name and type: a
 # pipeline compiled is fed with it through them and its outputs compared with these.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : Arc<Vec<Change>>

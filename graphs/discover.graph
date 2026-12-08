@@ -1,6 +1,6 @@
 # Quadtree discovery: screen tiles split round by round (the discoverer's children come back to
 # its own tiles, iterated) until single pixels, which ask the walk. Its reference is the spine's.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

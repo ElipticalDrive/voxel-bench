@@ -181,6 +181,14 @@ impl InputElement {
         InputElement { ty: ty.into(), parts: parts.iter().map(|p| p.to_string()).collect() }
     }
 
+    /// What a value given to an input node of the type named `ty` (its port `port`) holding
+    /// the parts `held` holds: those parts but what the input node states (a request by its
+    /// knobs, [`crate::Parts::stated`](field@crate::Parts::stated), no part of the value).
+    pub fn given(ty: &str, port: &Port, held: u32) -> InputElement {
+        let stated = port.parts.as_ref().map_or(0, crate::Parts::stated_bits);
+        InputElement::of(ty, &crate::parts::names(port, held & !stated))
+    }
+
     /// Why a value of `given` is none for input node `name`, which holds this.
     pub(crate) fn refuses(&self, name: &str, given: &InputElement) -> Option<String> {
         let within = |a: &InputElement, b: &InputElement| a.parts.iter().all(|p| b.parts.contains(p));
@@ -267,7 +275,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
         }
         let made = stored_type(lib, &spec.ty).and_then(|port| {
             let held = graph.held(&spec.name).output(INPUT_PORT);
-            let element = InputElement::of(&spec.ty, &crate::parts::names(&port, held));
+            let element = InputElement::given(&spec.ty, &port, held);
             let port = port.holding(held);
             Ok((with_fields(&port, None, &spec.fields)?, port, element))
         });

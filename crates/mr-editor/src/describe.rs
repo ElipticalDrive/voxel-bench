@@ -386,6 +386,12 @@ impl Described {
         self.types.iter().map(|(n, p)| (n.as_str(), fields(p))).collect()
     }
 
+    /// The features an input node of type `ty` requests by its knobs
+    /// ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
+    pub fn stated(&self, ty: &str) -> &'static [&'static str] {
+        self.types.iter().find(|t| t.0 == ty).and_then(|t| t.1.parts.as_ref()).map_or(&[], |p| p.stated)
+    }
+
     /// The stored type named `ty`.
     fn stored_type(&self, ty: &str) -> Option<TypeId> {
         self.types.iter().find(|t| t.0 == ty).map(|t| t.1.ty)
@@ -503,6 +509,10 @@ impl Described {
                     Number::I32 => word as i32 as f64,
                 };
                 out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(empty), default: Some(empty) });
+            }
+            // The features it requests by its knobs: 0 (not requested) where unsaid.
+            for &name in port.parts.as_ref().map_or(&[][..], |p| p.stated) {
+                out.push(FieldAbout { name: name.into(), value: given(name).unwrap_or(0.0), default: Some(0.0) });
             }
         }
         for (name, value) in &i.fields {

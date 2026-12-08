@@ -2,7 +2,7 @@
 # the march, marched once per screen column, then shaded there. Its reference:
 # columns-reference.graph.
 kernel gpu = gpu
-input view : View w=320 h=200 ty=20 shift=-0.8
+input view : View w=320 h=200 ty=20 shift=-0.8 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

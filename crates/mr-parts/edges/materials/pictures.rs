@@ -16,7 +16,7 @@
 //! `f32` bits of red, green, blue), a picture's rows from the top, each row from the left.
 use std::sync::Arc;
 
-use mr_core::{ApiType, ElementPart, Feature, Field, Number, Port, Stored, TypePart, Vec3};
+use mr_core::{ApiType, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
 
 use super::Material;
 
@@ -24,20 +24,14 @@ use super::Material;
 #[path = "pictures_tests.rs"]
 mod tests;
 
-/// Textures: a picture on the faces of a block in place of its material's one flat colour.
-/// Without it every face shows its material's colour; a port reading pictures exists only with
-/// it.
-pub const TEXTURES: Feature = Feature {
-    name: "textures",
-    doc: "a picture on the faces of blocks, the texel at the place hit in place of the material's flat colour; without it: flat colours",
-};
+pub use crate::featured::TEXTURES;
 
 /// [`TEXTURES`] as a member of the set of features a node is made with (`crate::featured`):
 /// the pictures are passed beside the set, by reference.
 pub struct Textured;
 
 impl ElementPart for Textured {
-    const PART: TypePart = TypePart { name: TEXTURES.name, doc: TEXTURES.doc, needs: &[] };
+    const PART: TypePart = crate::featured::part(TEXTURES);
     type Value = ();
     const NONE: () = ();
 }

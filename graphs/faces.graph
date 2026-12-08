@@ -1,6 +1,6 @@
 # Rasterised faces: the world's exposed faces scattered into the screen, nearest wins, then the
 # spine's shading. Its reference is the spine's.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

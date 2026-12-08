@@ -1,7 +1,7 @@
 # The spine with its walk, primary rays and shading on the GPU; the camera, world and storage
 # on the CPU. The storage's open function is compiled into the GPU caller with its state.
 kernel gpu = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

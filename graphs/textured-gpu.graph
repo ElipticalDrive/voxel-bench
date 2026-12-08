@@ -2,7 +2,7 @@
 # storage on the CPU (pictures fed by the world of textured blocks). Checked against the
 # reference renderer with textures (textured-reference.graph), whose ends it has.
 kernel gpu = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1 textures=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

@@ -589,9 +589,15 @@ pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Ve
     let supported = o.features.iter().find(|s| s.output == name);
     let knows = |feature: &str| supported.is_some_and(|s| s.supported.contains(&feature));
     let row = |feature: &str| {
+        let doc = library.features.get(feature).map_or("", |f| f.doc);
+        // A feature an input node requests (the view's knob, 0 where unsaid) is set there.
+        if let Some(i) = graph.inputs.iter().find(|i| library.stated(&i.ty).contains(&feature)) {
+            let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(0.0, |f| f.1);
+            let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
+            return Row { modes: OFF_ON, ..Row::of(sets, feature, value, 0.0, doc) };
+        }
         let value = set.iter().rev().find(|k| k.0 == feature).map(|k| k.1);
         let sets = Sets::Feature { output: name.into(), feature: feature.into() };
-        let doc = library.features.get(feature).map_or("", |f| f.doc);
         Row { modes: if value.is_none_or(|v| v == 0.0 || v == 1.0) { OFF_ON } else { &[] }, ..Row::of(sets, feature, value.unwrap_or(1.0), 1.0, doc) }
     };
     for feature in supported.map_or(&[][..], |s| &s.supported) {

@@ -1,7 +1,7 @@
 # A column march: the world's top surface as a heightfield, marched once per screen column,
 # then the spine's shading. The camera is level, looking down by lens shift (exact). Its
 # reference: columns-reference.graph.
-input view : View w=320 h=200 ty=20 shift=-0.8
+input view : View w=320 h=200 ty=20 shift=-0.8 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

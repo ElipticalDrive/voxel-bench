@@ -1,6 +1,6 @@
 # The world's solid cells merged into blocks, asked through a bounding volume hierarchy over
 # them. Its reference: spine-reference.graph.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

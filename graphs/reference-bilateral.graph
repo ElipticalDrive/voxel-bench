@@ -1,7 +1,7 @@
 # The reference renderer with the bilateral filter: the reference renderer's nodes, and the
 # reference of the bilateral filter ahead of the output. What a pipeline with that filter is
 # checked against, when the user names it for that pipeline.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : Arc<Vec<Change>>

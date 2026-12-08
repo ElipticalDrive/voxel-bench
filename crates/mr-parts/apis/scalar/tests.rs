@@ -21,7 +21,9 @@ fn code_chosen_by_holdings_asks_every_port_holding_parts() {
                 continue;
             }
             for p in c.inputs.iter().chain(&c.outputs) {
-                for part in p.parts.iter().flat_map(|ps| ps.parts) {
+                // A part its input nodes state (a feature requested) chooses no code by `$holds`.
+                let stated = p.parts.as_ref().map_or(&[][..], |ps| ps.stated);
+                for part in p.parts.iter().flat_map(|ps| ps.parts).filter(|t| !stated.contains(&t.name)) {
                     if !asked.contains(&(p.name, part.name)) {
                         found.push(format!("{name}: no `$holds {}.{}` in its scalar code", p.name, part.name));
                     }

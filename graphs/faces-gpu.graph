@@ -1,7 +1,7 @@
 # Rasterised faces with the raster and shading on the GPU: the faces found on the CPU,
 # scattered into the screen there, nearest wins. Its reference is the spine's.
 kernel gpu = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

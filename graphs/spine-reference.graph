@@ -1,5 +1,5 @@
 # The spine's reference: the same graph with the walk replaced by the brute-force reference walk.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

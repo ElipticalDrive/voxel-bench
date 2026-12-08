@@ -1,7 +1,7 @@
 # The reference renderer with post-processing: the reference renderer's nodes, and the tone
 # curve's reference ahead of the output, with the setting of spine-post.graph's curve. What a
 # pipeline with that post-processing is checked against, when the user names it for that pipeline.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : Arc<Vec<Change>>

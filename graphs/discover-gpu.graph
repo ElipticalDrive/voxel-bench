@@ -1,7 +1,7 @@
 # Quadtree discovery on the GPU: the rounds of the discoverer run there, each round's count
 # read back at its end. Its reference is the spine's.
 kernel g = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

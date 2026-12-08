@@ -2373,8 +2373,9 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let top = find(&texts, "filter: input, type, world or field").unwrap();
     let docks = find(&texts, "👁 View").unwrap().min.x;
     let pane: Vec<&str> = texts.iter().filter(|t| t.1.min.x < docks && t.1.min.y > top.max.y).map(|t| t.0.as_str()).collect();
-    for name in ["view", "world", "colours", "lighting"] {
-        assert_eq!(pane.iter().filter(|t| **t == name).count(), 1, "{name}: {pane:?}");
+    // (`lighting` twice: an input, and the view's knob requesting the feature.)
+    for (name, rows) in [("view", 1), ("world", 1), ("colours", 1), ("lighting", 2)] {
+        assert_eq!(pane.iter().filter(|t| **t == name).count(), rows, "{name}: {pane:?}");
     }
     let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
     let mut typed = |app: &mut App, text: &str| {

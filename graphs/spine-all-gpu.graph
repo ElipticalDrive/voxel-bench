@@ -1,6 +1,6 @@
 # The whole spine in one GPU kernel: the world the caller gives stored, walked and shaded on the device.
 kernel gpu = gpu
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera in gpu
 edge view -> cam.view
 input world : Arc<Vec<Change>>

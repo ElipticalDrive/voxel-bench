@@ -125,7 +125,7 @@ fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> String {
         format!("node walk = dda{on}\nnode prim = primary{on}\nnode shade = face_shade{on}\n")
     };
     format!(
-        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}\n\
+        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz} lighting=1 textures=1\n\
          input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
          input pictures : Arc<Pictures>\n\
          node cam = pinhole_camera\nnode store = dense_grid\n{nodes}\

@@ -2,7 +2,7 @@
 # and the reference of screen-space ambient occlusion ahead of the output, led by the rays'
 # hits. What a pipeline with it is checked against, when the user names it for that
 # pipeline.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : Arc<Vec<Change>>

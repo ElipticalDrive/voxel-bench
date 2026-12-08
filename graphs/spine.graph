@@ -1,5 +1,5 @@
 # The spine: a camera and a world, one voxel storage, a walk, primary rays, shading.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

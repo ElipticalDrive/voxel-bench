@@ -1,6 +1,6 @@
 # The spine with the Khronos PBR Neutral tone mapper on its finished image inside the graph:
 # its colours through neutral_tone ahead of the output node.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

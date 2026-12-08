@@ -363,17 +363,16 @@ fn features_are_rows_of_outputs() {
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let features = open(&e).session.status().unwrap().features.clone();
     let on = features[0].supported[0];
-    // On; off it is another frame, and said in the graph, on the node and of the output.
+    // Requested by the view (its knob; not requested where unsaid); off it is another frame,
+    // and said in the graph, on the view.
     let r = row(&lines(&e, "image"), on);
-    assert_eq!((r.value, r.default), (1.0, Some(1.0)));
+    assert_eq!((r.value, r.default), (1.0, Some(0.0)));
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains(&format!("output image = {} {on}=0\n", spine_ids().3)));
+    assert!(open(&e).doc.text().contains(&format!(" {on}=0\n")), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
-    assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
-    until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
-    assert_eq!(open(&e).session.state(), State::Runs { left_out: vec![format!("{on} (image)")] });
-    e.push(row(&lines(&e, "image"), on).set(None));
+    assert_eq!(row(&lines(&e, "image"), on).value, 0.0);
+    e.push(row(&lines(&e, "image"), on).set(Some(1.0)));
     e.frame();
     assert_eq!(settled(&mut e, SIZE), lit);
     // Those nothing on the path gives are listed; asked for all the same, the reason is on the
@@ -675,7 +674,7 @@ fn textured(e: &Editor) -> &'static str {
 /// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
 /// the world of known pictures.
 fn pictured() -> Editor {
-    let text = "input view : View w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5\n\
+    let text = "input view : View w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5 lighting=1 textures=1\n\
          input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
          input pictures : Arc<Pictures>\n\
          node cam = pinhole_camera\nnode store = dense_grid\nnode walk = dda\nnode prim = primary\nnode shade = face_shade\n\
@@ -706,15 +705,16 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     assert_eq!(held[0].iter().take(3).map(|r| (r.name.as_str(), r.value)).collect::<Vec<_>>(), [("size", 3.0), ("edits", 0.0), ("seed", 0.0)]);
     let lit = settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
+    // Requested by the view: its knob, not requested where unsaid.
     let r = row(&lines(&e, "image"), "textures");
-    assert_eq!((r.value, r.default), (1.0, Some(1.0)));
-    // Off: rebuilt, another frame, said.
+    assert_eq!((r.value, r.default), (1.0, Some(0.0)));
+    // Off: rebuilt, another frame, the view's knob said so.
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains("output image = shade.colour textures=0\n"));
+    assert!(open(&e).doc.text().contains("lighting=1 textures=0\n"), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
-    assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
-    e.push(row(&lines(&e, "image"), "textures").set(None));
+    assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
+    e.push(row(&lines(&e, "image"), "textures").set(Some(1.0)));
     e.frame();
     assert_eq!(settled(&mut e, SIZE), lit);
 }

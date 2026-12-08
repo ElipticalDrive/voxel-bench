@@ -4,7 +4,7 @@
 # something small between agreeing corners is missed), the faces they meet joined with the set
 # kept from the frame before (a late edge; faces leave when no longer exposed or not met for
 # `keep` frames, a face still drawn counting as met), the set rasterised and shaded.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

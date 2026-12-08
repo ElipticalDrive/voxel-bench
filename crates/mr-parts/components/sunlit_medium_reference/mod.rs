@@ -140,7 +140,7 @@ impl PickParts for Make {
 }
 
 pub fn component() -> Component {
-    Component {
+    crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
                 .reads(ray_query::ORIENTATION)
@@ -182,5 +182,5 @@ pub fn component() -> Component {
                 mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), density, steps: (k.get("steps") as u32).clamp(1, MOST), features: PhantomData }))
             }),
         )
-    }
+    })
 }

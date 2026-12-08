@@ -115,7 +115,7 @@ impl PickParts for Make {
 }
 
 pub fn component() -> Component {
-    Component {
+    crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
                 .reads(ray_query::ORIENTATION)
@@ -151,5 +151,5 @@ pub fn component() -> Component {
             "Reference: the material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
         )
-    }
+    })
 }

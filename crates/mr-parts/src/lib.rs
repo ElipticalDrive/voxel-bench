@@ -88,7 +88,7 @@ pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) ->
     let port = mr_core::input::stored_type(lib, &spec.ty)?;
     let traced = mr_core::features::apply(graph, lib).and_then(|(g, _)| mr_core::parts::apply(&g, lib));
     let held = traced.map_or(0, |g| g.held(name).output(mr_core::graph::INPUT_PORT));
-    let element = mr_core::InputElement::of(&spec.ty, &mr_core::parts::names(&port, held));
+    let element = mr_core::InputElement::given(&spec.ty, &port, held);
     Ok((element, port.holding(held)))
 }
 

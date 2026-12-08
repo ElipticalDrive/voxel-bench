@@ -2,7 +2,7 @@
 # triangles tried in turn, each pixel's camera ray, a colour per material under the world's
 # lights). What a pipeline of a mesh alone is checked against, when the user names it for that
 # pipeline.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 input mesh : Arc<Vec<Triangle>> ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
 node cam = pinhole_reference
 edge view -> cam.view

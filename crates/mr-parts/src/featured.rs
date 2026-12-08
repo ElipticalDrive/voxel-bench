@@ -19,6 +19,30 @@
 // Some macros serve only components without ray queries, of which the library may have none.
 #![allow(unused_macros, unused_imports)]
 
+use mr_core::{Feature, TypePart};
+
+/// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
+/// Without it a face shows its material's colour as it is and a miss is black; a port reading
+/// lights exists only with it.
+pub const LIGHTING: Feature = Feature {
+    name: "lighting",
+    doc: "light on each face by the side it faces, the sky on a miss; without it: material colours as they are, a miss black",
+};
+
+/// Textures: a picture on the faces of a block in place of its material's one flat colour.
+/// Without it every face shows its material's colour; a port reading pictures exists only with
+/// it.
+pub const TEXTURES: Feature = Feature {
+    name: "textures",
+    doc: "a picture on the faces of blocks, the texel at the place hit in place of the material's flat colour; without it: flat colours",
+};
+
+/// A feature as a part of a type holding it: of a node's set of features
+/// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
+pub const fn part(f: Feature) -> TypePart {
+    TypePart { name: f.name, doc: f.doc, needs: &[] }
+}
+
 /// The set of shape `[(TYPE, Has|Not) ...]`, the first outermost.
 macro_rules! set_of {
     ([]) => { mr_core::Nil };
@@ -158,3 +182,20 @@ macro_rules! featured_end {
     };
 }
 pub(crate) use featured_end;
+
+/// `c` taking its features from its view: each input of a type whose input nodes state
+/// features ([`mr_core::Parts::stated`](field@mr_core::Parts::stated), the view's) reads every
+/// one of them that a port of `c` exists only with, so `c` is made with those its view holds
+/// (`mr_core::features`), none where it holds none. Nothing of its work reads the view for it.
+pub fn by_view(mut c: mr_core::Component) -> mr_core::Component {
+    let own: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(|p| &p.only_with).map(|f| f.name).collect();
+    for input in &mut c.inputs {
+        let stated = input.parts.as_ref().map_or(&[][..], |p| p.stated);
+        for &name in stated.iter().filter(|n| own.contains(n)) {
+            if !input.reads.iter().any(|(r, _)| *r == name) {
+                *input = input.clone().reads(name);
+            }
+        }
+    }
+    c
+}

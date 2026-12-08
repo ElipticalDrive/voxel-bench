@@ -7,22 +7,16 @@ pub mod lit;
 pub mod medium;
 pub mod sun;
 
-use mr_core::{ApiType, Difference, ElementPart, Feature, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
+use mr_core::{ApiType, Difference, ElementPart, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
 
-/// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
-/// Without it a face shows its material's colour as it is and a miss is black; a port reading
-/// lights exists only with it.
-pub const LIGHTING: Feature = Feature {
-    name: "lighting",
-    doc: "light on each face by the side it faces, the sky on a miss; without it: material colours as they are, a miss black",
-};
+pub use crate::featured::LIGHTING;
 
 /// [`LIGHTING`] as a member of the set of features a node is made with (`crate::featured`):
 /// its value the lights.
 pub struct Lit;
 
 impl ElementPart for Lit {
-    const PART: TypePart = TypePart { name: LIGHTING.name, doc: LIGHTING.doc, needs: &[] };
+    const PART: TypePart = crate::featured::part(LIGHTING);
     type Value = Lights;
     const NONE: Lights = Lights { sky: [0.0; 3], sides: [0.0; 6] };
 }

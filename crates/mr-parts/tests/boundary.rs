@@ -244,7 +244,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
 fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
     let spine = graph_text("spine.graph");
-    let text = "input big : View w=40 h=30\ninput small : View w=16 h=8\n\
+    let text = "input big : View w=40 h=30 lighting=1\ninput small : View w=16 h=8 lighting=1\n\
                 node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
                 input world : Arc<Vec<Change>>\nnode store = dense_grid\n\
                 node walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
@@ -360,7 +360,7 @@ fn the_look_the_world_feeds_shades_the_frame() {
 #[test]
 fn a_graph_without_the_look_cannot_shade() {
     let text = graph_text("spine.graph");
-    let text: Vec<&str> = text.lines().filter(|l| !l.contains("colours") && !l.contains("lighting")).collect();
+    let text: Vec<&str> = text.lines().filter(|l| l.starts_with("input view") || !l.contains("colours") && !l.contains("lighting")).collect();
     let err = Program::compile(&Graph::parse(&text.join("\n")).unwrap(), &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");

@@ -1,6 +1,6 @@
 # The spine with depth of field on its finished image inside the graph: its colours, led by
 # the primary hits' distances, through depth_of_field ahead of the output node.
-input view : View w=320 h=200
+input view : View w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>

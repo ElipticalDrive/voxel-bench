@@ -1,5 +1,5 @@
 //! Shading by material and face direction only, by the look the world states: no shadows. Sky
-//! where nothing was hit. Without the feature `lighting` (its output's knob `lighting=0`): the
+//! where nothing was hit. Without the feature `lighting` (not requested by its view): the
 //! material's colour as it is, black on a miss; the port `lights` then does not exist, so
 //! nothing need feed it (with the feature, it must be connected). With the feature `textures`
 //! (pictures fed on the port `pictures`): the surface's colour is the texel at the place on the
@@ -108,7 +108,7 @@ impl PickParts for Make {
 }
 
 pub fn component() -> Component {
-    Component {
+    crate::featured::by_view(Component {
         inputs: vec![
             field::parted::<ray_query::Hits>("hits")
                 .reads_with(ray_query::ORIENTATION, lights::LIGHTING)
@@ -141,5 +141,5 @@ pub fn component() -> Component {
             "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
             mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
         )
-    }
+    })
 }

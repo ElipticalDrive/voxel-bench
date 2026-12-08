@@ -5,8 +5,8 @@
 //! downwards, as the side is seen from outside. Names no part: the graphs do.
 //!
 //! Then the feature `textures` itself, on the world of textured blocks: shaded on CPU and GPU
-//! against the reference, known texels at chosen pixels; left out (or no pictures fed), nothing
-//! holds the place or builds the pictures. Hits made by corner discovery (no ray of its own per
+//! against the reference, known texels at chosen pixels; not requested by the view (or no
+//! pictures fed), nothing holds the place or builds the pictures. Hits made by corner discovery (no ray of its own per
 //! pixel cast) show the same texels. A graph whose hits come from a producer giving no place
 //! asks textures in vain, and every shipped output of hits gives the place.
 use mr_testing::unopened;
@@ -131,14 +131,16 @@ fn world() -> &'static str {
 }
 
 /// The world's inputs, its pictures fed when `pictures`, the eye at `eye` looking at `at`.
-fn world_scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool, pictures: bool) -> String {
+/// The view requests lighting, and textures where `textures`.
+fn world_scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool, pictures: bool, textures: bool) -> String {
     let [x, y, z] = eye;
     let [tx, ty, tz] = at;
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
     let on = if gpu { " in gpu" } else { "" };
     let pics = if pictures { "input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n" } else { "" };
+    let asked = if textures { " lighting=1 textures=1" } else { " lighting=1" };
     format!(
-        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}\n\
+        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
          input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
          edge view -> cam.view\nedge cells -> store.changes\n{}\
@@ -147,9 +149,8 @@ fn world_scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool, pictures: boo
     )
 }
 
-/// Shaded primary rays over the dda, or (`reference`) the reference rays, walk and shading;
-/// `knob` on the output (`""`, ` textures=0`).
-fn shaded(reference: bool, knob: &str) -> String {
+/// Shaded primary rays over the dda, or (`reference`) the reference rays, walk and shading.
+fn shaded(reference: bool) -> String {
     let nodes = if reference {
         "node walk = brute_walk\nnode prim = pixel_rays\nnode shade = material_shade\n"
     } else {
@@ -158,20 +159,19 @@ fn shaded(reference: bool, knob: &str) -> String {
     format!(
         "{nodes}edge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\noutput image = shade.colour{knob}\n"
+         edge prim.hits -> shade.hits\noutput image = shade.colour\n"
     )
 }
 
 /// Shaded hits of corner discovery over the dda: the tiles of the screen, split where their
-/// corners disagree; `knob` on the output.
-fn cornered(knob: &str) -> String {
-    format!(
-        "node walk = dda ON\nnode seed = screen_tiles\nnode prim = corner_discover ON\nnode shade = face_shade ON\n\
+/// corners disagree.
+fn cornered() -> String {
+    "node walk = dda ON\nnode seed = screen_tiles\nnode prim = corner_discover ON\nnode shade = face_shade ON\n\
          edge store.volume -> walk.volume\nedge store.volume -> prim.volume\nedge cam.camera -> prim.camera\n\
          edge walk.query -> prim.query\nedge view -> seed.view\nedge seed.tiles -> prim.tiles\n\
          edge prim.children -> prim.tiles iterated\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\noutput image = shade.colour{knob}\n"
-    )
+         edge prim.hits -> shade.hits\noutput image = shade.colour\n"
+        .into()
 }
 
 /// An image's pixels (r, g, b), the edges' parts and the sources built.
@@ -200,17 +200,17 @@ fn image(text: &str) -> Option<Shown> {
 type Way = (&'static str, Vec<[f32; 3]>, Vec<String>, Vec<String>);
 
 /// Every way of building the shading (reference, CPU, GPU) of the scene seen from `eye` at
-/// `at`.
-fn ways(eye: [f32; 3], at: [f32; 3], knob: &str, pictures: bool) -> Vec<Way> {
-    ways_by(eye, at, pictures, |reference| shaded(reference, knob))
+/// `at`, its view requesting textures where `textures`.
+fn ways(eye: [f32; 3], at: [f32; 3], textures: bool, pictures: bool) -> Vec<Way> {
+    ways_by(eye, at, pictures, textures, shaded)
 }
 
 /// [`ways`], the CPU's and GPU's graph (`body(false)`) and the reference's (`body(true)`) as
 /// `body` gives them.
-fn ways_by(eye: [f32; 3], at: [f32; 3], pictures: bool, body: impl Fn(bool) -> String) -> Vec<Way> {
+fn ways_by(eye: [f32; 3], at: [f32; 3], pictures: bool, textures: bool, body: impl Fn(bool) -> String) -> Vec<Way> {
     let mut out = vec![];
     for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
-        match image(&world_scene(eye, at, &body(reference), gpu, pictures)) {
+        match image(&world_scene(eye, at, &body(reference), gpu, pictures, textures)) {
             Some((i, e, b)) => out.push((name, i, e, b)),
             None => eprintln!("{name}: no device, skipped"),
         }
@@ -228,7 +228,7 @@ fn close(a: [f32; 3], b: [f32; 3]) -> bool {
 #[test]
 fn textured_blocks_show_the_texel_at_the_place_hit_on_every_way() {
     for (x, want) in [(0.25, [0.6, 0.6, 0.6]), (2.25, [0.0, 0.6, 0.0]), (4.25, [0.3 * 0.6, 0.4 * 0.6, 0.75 * 0.6])] {
-        let ways = ways([x, 0.75, -5.0], [x, 0.75, 0.5], "", true);
+        let ways = ways([x, 0.75, -5.0], [x, 0.75, 0.5], true, true);
         for (name, img, edges, _) in &ways {
             let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
             assert!(close(got, want), "{name} at x {x}: {got:?}, expected {want:?}");
@@ -245,12 +245,12 @@ fn textured_blocks_show_the_texel_at_the_place_hit_on_every_way() {
 #[test]
 fn textured_blocks_seen_aslant_agree_with_the_reference() {
     let (eye, at) = ([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5]);
-    let on = ways(eye, at, "", true);
+    let on = ways(eye, at, true, true);
     for (name, img, _, _) in &on[1..] {
         let differ = img.iter().zip(&on[0].1).filter(|(a, b)| !close(**a, **b)).count();
         assert!(differ * 100 <= img.len(), "{name}: {differ} pixels differ from the reference");
     }
-    let off = ways(eye, at, " textures=0", true);
+    let off = ways(eye, at, false, true);
     for ((name, a, _, _), (_, b, _, _)) in on.iter().zip(&off) {
         assert!(a != b, "{name}: textures change nothing");
     }
@@ -260,14 +260,14 @@ fn textured_blocks_seen_aslant_agree_with_the_reference() {
 /// scalar build's element functions made with them, the hits' place fields.
 const TEXTURED: &[&str] = &["PictureWord", "texel", "textures::on", "Hit_orientation_place", "Place"];
 
-/// Left out (`textures=0`) or no pictures fed (the graph as before textures), the shading is the
+/// Not requested by the view or no pictures fed (the graph as before textures), the shading is the
 /// flat one on every way: the same image, the same sources built word for word, no edge holds the
 /// place, no built source names the pictures or the place.
 #[test]
 fn without_textures_nothing_holds_the_place_or_reads_pictures() {
     let (eye, at) = ([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5]);
-    let off = ways(eye, at, " textures=0", true);
-    let unfed = ways(eye, at, "", false);
+    let off = ways(eye, at, false, true);
+    let unfed = ways(eye, at, false, false);
     for ((name, a, ea, ba), (_, b, eb, bb)) in off.iter().zip(&unfed) {
         assert!(a == b, "{name}: left out and unfed differ");
         assert!(ba == bb, "{name}: left out builds other sources than unfed");
@@ -280,14 +280,6 @@ fn without_textures_nothing_holds_the_place_or_reads_pictures() {
             assert!(!all.contains(trace), "{name}: `{trace}` in a built source:\n{all}");
         }
     }
-    for pictures in [true, false] {
-        let text = world_scene(eye, at, &shaded(false, if pictures { " textures=0" } else { "" }), false, pictures);
-        let g = Graph::parse(&text).unwrap();
-        let shown = mr_core::features::apply(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
-        let used = |s: &mr_core::features::Supported| s.supported.contains(&"textures") && !s.left_out.contains(&"textures");
-        assert!(!shown.1.iter().any(used), "{pictures}: {:?}", shown.1);
-        assert_eq!(shown.1.iter().any(|s| s.supported.contains(&"textures")), pictures, "{:?}", shown.1);
-    }
 }
 
 /// Through corner discovery, its hits made without a ray of its own cast per pixel: each block's
@@ -296,15 +288,15 @@ fn without_textures_nothing_holds_the_place_or_reads_pictures() {
 /// corners (lossy by design).
 #[test]
 fn corner_discovery_shows_the_texel_at_the_place_hit() {
-    let body = |reference: bool| if reference { shaded(true, "") } else { cornered("") };
+    let body = |reference: bool| if reference { shaded(true) } else { cornered() };
     for (x, want) in [(0.25, [0.6, 0.6, 0.6]), (2.25, [0.0, 0.6, 0.0]), (4.25, [0.3 * 0.6, 0.4 * 0.6, 0.75 * 0.6])] {
-        for (name, img, edges, _) in &ways_by([x, 0.75, -5.0], [x, 0.75, 0.5], true, body) {
+        for (name, img, edges, _) in &ways_by([x, 0.75, -5.0], [x, 0.75, 0.5], true, true, body) {
             let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
             assert!(close(got, want), "{name} at x {x}: {got:?}, expected {want:?}");
             assert!(edges.iter().any(|e| e.contains("place")), "{name}: no edge holds the place: {edges:?}");
         }
     }
-    let on = ways_by([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5], true, body);
+    let on = ways_by([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5], true, true, body);
     for (name, img, _, _) in &on[1..] {
         let differ = img.iter().zip(&on[0].1).filter(|(a, b)| !close(**a, **b)).count();
         assert!(differ * 100 <= img.len(), "{name}: {differ} pixels differ from the reference");
@@ -319,7 +311,7 @@ fn planted(plant: bool) -> (String, mr_core::Library) {
     let g = Graph::parse(shipped).unwrap_or_else(|e| panic!("{e}"));
     let edge = g.edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").expect("shaded hits");
     let maker = g.nodes.iter().find(|n| n.id == edge.from.node).expect("its maker").component.clone();
-    let text = format!("{shipped}input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n");
+    let text = format!("{}input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n", requesting_textures(shipped));
     let text = if plant { text.replace(&format!("= {maker}\n"), "= planted\n") } else { text };
     let mut lib = mr_parts::library();
     lib.components_mut().push((
@@ -337,7 +329,7 @@ fn planted(plant: bool) -> (String, mr_core::Library) {
 
 /// A graph whose shaded hits come from corner rays, rasterised by a planted raster giving no
 /// place, with pictures fed: textures are refused, the place being read of hits that do not
-/// give it; left out, it compiles; with the shipped raster, it compiles.
+/// give it; not requested, it compiles; with the shipped raster, it compiles.
 #[test]
 fn textures_asked_of_hits_without_a_place_are_refused() {
     let (text, lib) = planted(true);
@@ -350,7 +342,7 @@ fn textures_asked_of_hits_without_a_place_are_refused() {
             assert!(said.contains("place"), "{said}");
         }
     }
-    let off = text.replace("output image = shade.colour", "output image = shade.colour textures=0");
+    let off = text.replace(" textures=1", "");
     Program::compile(&Graph::parse(&off).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let (shipped, lib) = planted(false);
     Program::compile(&Graph::parse(&shipped).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
@@ -413,7 +405,7 @@ fn every_shipped_graph_builds_with_textures() {
         let text = match more.is_empty() {
             true if text.contains(": Arc<Pictures>") => text,
             true => continue,
-            false => format!("{text}\ninput fed_pictures : Arc<Pictures>\n{more}"),
+            false => format!("{}\ninput fed_pictures : Arc<Pictures>\n{more}", requesting_textures(&text)),
         };
         fed += 1;
         let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
@@ -425,4 +417,9 @@ fn every_shipped_graph_builds_with_textures() {
         }
     }
     assert!(fed > 0, "no graph shades with textures");
+}
+
+/// `text` with its view requesting textures (its input node `view` stating `textures=1`).
+fn requesting_textures(text: &str) -> String {
+    text.lines().map(|l| if l.starts_with("input view : View") { format!("{l} textures=1\n") } else { format!("{l}\n") }).collect()
 }

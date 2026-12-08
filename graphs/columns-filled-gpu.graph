@@ -1,7 +1,7 @@
 # The volume the top surface fills, read on the GPU by a walk compiled there (next to the
 # heightfield in the same node's code). Its reference: columns-reference.graph.
 kernel gpu = gpu
-input view : View w=320 h=200 ty=20 shift=-0.8
+input view : View w=320 h=200 ty=20 shift=-0.8 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : Arc<Vec<Change>>
