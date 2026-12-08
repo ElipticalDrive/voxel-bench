@@ -11,8 +11,8 @@ use mr_core::known::Known;
 fn case(
     name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, levels: Vec<[u8; 3]>,
 ) -> Known {
-    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
-    field::map::case(name, View { w, h, ..View::EMPTY }, colours, levels.into_iter().map(Rgb8::of).collect())
+    let levels: Vec<Rgb8> = levels.into_iter().map(Rgb8::of).collect();
+    field::map::case::<Rgb, Rgb8, _>(name, View { w, h, ..View::EMPTY }, colours, levels)
 }
 
 pub fn answers() -> Vec<Known> {

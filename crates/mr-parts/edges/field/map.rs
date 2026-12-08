@@ -40,10 +40,13 @@ pub fn run<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2]
     io.put::<Value<B>>(0, Arc::new(out));
 }
 
-/// A known answer of a map: with `grid` the value of input 1, the values `input` give `want`.
-pub fn case<A: Any + Send + Sync, B: Any + Send + Sync, G: Any + Send + Sync>(name: &'static str, grid: G, input: Vec<A>, want: Vec<B>) -> Known {
-    let input: Value<A> = Arc::new(Field { values: input });
-    let want: Value<B> = Arc::new(Field { values: want });
+/// A known answer of a map: with `grid` the value of input 1, the values `input` give `want`,
+/// each given as anything that converts into the field's element (`case::<A, B, _>`).
+pub fn case<A: Any + Send + Sync, B: Any + Send + Sync, G: Any + Send + Sync>(
+    name: &'static str, grid: G, input: Vec<impl Into<A>>, want: Vec<impl Into<B>>,
+) -> Known {
+    let input: Value<A> = Arc::new(Field { values: input.into_iter().map(Into::into).collect() });
+    let want: Value<B> = Arc::new(Field { values: want.into_iter().map(Into::into).collect() });
     Known { name, frames: vec![Frame { inputs: vec![given(input), given(grid)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

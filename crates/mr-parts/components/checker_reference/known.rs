@@ -11,7 +11,7 @@ fn hit(t: f32, x: i32) -> Hit<Full> {
 }
 
 fn case(name: &'static str, w: u32, h: u32, hits: Vec<Hit<Full>>, filled: Vec<Hit<Full>>) -> Known {
-    field::map::case(name, View { w, h, ..View::EMPTY }, hits, filled)
+    field::map::case::<Hit<Full>, Hit<Full>, _>(name, View { w, h, ..View::EMPTY }, hits, filled)
 }
 
 pub fn answers() -> Vec<Known> {
