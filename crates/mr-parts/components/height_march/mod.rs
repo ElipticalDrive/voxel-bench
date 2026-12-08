@@ -29,7 +29,7 @@ impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
         let low = [lo[0] as f32, f32::NEG_INFINITY, lo[1] as f32];
         let high = [hi[0] as f32, f32::INFINITY, hi[1] as f32];
         let (mut t, t_out, axis) = stepping::enter(ray, low, high, tmax)?;
-        let axis = axis.map(|a| a / 2);
+        let axis = axis.and_then(|a| AXES.iter().position(|&x| x == a));
         let step = AXES.map(|a| if d[a] > 0.0 { 1 } else { -1 });
         // The distance to face `f` of axis `a` (where a cell index changes).
         let face = |a: usize, f: i32| (f as f32 - o[a]) / d[a];
