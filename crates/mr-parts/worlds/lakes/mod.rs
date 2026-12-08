@@ -12,11 +12,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
@@ -127,14 +126,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The lakes as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Lakes, a height field of hills with standing water: a ground of `size` by `size` columns 1 to `relief` high (material 1), hills of hashed values on a lattice `hill` cells apart and half that at half the weight, smoothed between (integer arithmetic alone); every column lower than `level` filled from its ground up to `level` with water (material 2), one flat surface across the world (`level` 0 or 1 = none, the dry hills). Stresses one large flat surface of a second material meeting sloped ground along a long ragged shoreline (merging: one huge face with a ragged edge; later the test bed for media and refraction at a flat surface) and columns of two materials. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Lakes, a height field of hills with standing water: a ground of `size` by `size` columns 1 to `relief` high (material 1), hills of hashed values on a lattice `hill` cells apart and half that at half the weight, smoothed between (integer arithmetic alone); every column lower than `level` filled from its ground up to `level` with water (material 2), one flat surface across the world (`level` 0 or 1 = none, the dry hills). Stresses one large flat surface of a second material meeting sloped ground along a long ragged shoreline (merging: one huge face with a ragged edge; later the test bed for media and refraction at a flat surface) and columns of two materials. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

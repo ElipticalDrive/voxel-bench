@@ -3,13 +3,12 @@
 //! changes from an empty one; after that, `edits` cells a value (none by default), a run of cells
 //! along x or z set to materials 0-5 (dug or built), chosen by `seed` and the value's number. How
 //! it ideally looks, the same every value: the colours of its materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::random::hash;
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
-    the_world::geometry::{self, Change},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
+    the_world::geometry::Change,
 };
 
 /// Value `f`'s edits (`f` >= 1): `n` cells (at most `s`) in a run along x (odd values) or z,
@@ -100,14 +99,12 @@ fn changes(values: &[f64]) -> crate::Feed {
 
 /// The test world as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "A floor of size x size cells, three pillars, a ball and an overhang (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), changes),
-            (TypeId::of::<materials::Value>(), materials::feed::<Look>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Look>),
-            (TypeId::of::<Lights>(), sky::feed::<Look>),
-        ],
-    })
+    crate::edges::the_world::world::<Look>(
+        "A floor of size x size cells, three pillars, a ball and an overhang (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Look {
+    const GEOMETRY: crate::NewFeed = changes;
 }

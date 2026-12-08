@@ -160,7 +160,7 @@ pub struct WorldAbout {
     types: Vec<TypeId>,
     /// Their names.
     pub feeds: Vec<String>,
-    /// Its feeds, each made from its settings' values.
+    /// Its members' feeds, each made from its settings' values.
     made: Vec<(TypeId, mr_parts::NewFeed)>,
     /// Its picture, made at the first asking.
     picture: std::sync::Arc<std::sync::OnceLock<Option<Picture>>>,
@@ -342,9 +342,10 @@ impl Described {
         let components = made.parts.iter().map(|p| (p.name, about(p.name, p.component.clone()))).collect();
         let named = |ty: TypeId, else_: &str| names.get(&ty).cloned().unwrap_or_else(|| else_.into());
         let world = |(name, w): (_, mr_parts::World)| {
-            let types: Vec<TypeId> = w.feeds.iter().map(|f| f.0).collect();
+            let made: Vec<(TypeId, mr_parts::NewFeed)> = w.members().into_iter().map(|m| (m.1.ty, m.2)).collect();
+            let types: Vec<TypeId> = made.iter().map(|f| f.0).collect();
             let feeds = types.iter().map(|t| named(*t, "a type no port carries")).collect();
-            WorldAbout { name, doc: w.doc, settings: w.settings, feeds, types, made: w.feeds, picture: Default::default() }
+            WorldAbout { name, doc: w.doc, settings: w.settings, feeds, types, made, picture: Default::default() }
         };
         let node_type = |(name, t): &(&'static str, NodeType)| {
             let all = |ends: &[EdgeOf]| ends.iter().map(|e| made.edge_named(e)).collect();

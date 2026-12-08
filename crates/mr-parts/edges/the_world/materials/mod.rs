@@ -47,6 +47,13 @@ pub trait Coloured {
     }
 }
 
+/// The materials of a world stating `W` of its own, as their members' values: their colours
+/// ([`feed`]) and their pictures.
+pub fn member<W: super::Own>(path: &str) -> Option<crate::NewFeed> {
+    let colours = |p: &str| crate::feed::leaf(p, feed::<W>);
+    crate::feed::member(path, PARTS, &[colours, |p| crate::feed::leaf(p, W::PICTURES)])
+}
+
 /// The colours of a [`Coloured`] world's materials, each value.
 pub fn feed<C: Coloured>(values: &[f64]) -> crate::Feed {
     let colours = C::colours(values);

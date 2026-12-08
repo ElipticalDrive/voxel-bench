@@ -14,8 +14,7 @@ fn the_tests_world() -> (&'static str, World) {
 
 /// The program's worlds and, first, one planted feeding what the tests' world feeds.
 fn with_planted() -> Vec<(&'static str, World)> {
-    let feeds = the_tests_world().1.feeds;
-    let mut all = vec![("a_planted", World { doc: "planted", settings: PLANTED, feeds })];
+    let mut all = vec![("a_planted", World { doc: "planted", settings: PLANTED, ..the_tests_world().1 })];
     all.extend(mr_parts::worlds());
     all
 }
@@ -63,7 +62,7 @@ fn a_world_added_changes_no_tests_world() {
 fn every_world_feeds_the_same_values_twice_and_something_first() {
     for (name, world) in mr_parts::worlds() {
         let values: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
-        for (k, (_, feed)) in world.feeds.iter().enumerate() {
+        for (k, (_, _, feed)) in world.members().iter().enumerate() {
             let (mut a, mut b) = (feed(&values), feed(&values));
             let first = a();
             assert!(!first.is_empty(), "{name}: its feed {k} gives nothing first");

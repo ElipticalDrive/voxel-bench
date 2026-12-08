@@ -14,11 +14,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Change, Edited, Seeded},
 };
 use crate::random::{hash, hash3};
@@ -146,14 +145,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The foam as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Foam: the walls between Voronoi chambers in a cube of `size` cells, one point a block of `block` cells placed by a hash of the block and `seed`, a cell solid when its Manhattan distances to its nearest and second nearest points differ by at most `thickness`, coloured by its nearest point. Irregular: closed chambers of every size and wall direction, no period shorter than the world, so instancing, DAG merging and palettes find nothing equal, while occlusion is total after one or two walls. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Foam: the walls between Voronoi chambers in a cube of `size` cells, one point a block of `block` cells placed by a hash of the block and `seed`, a cell solid when its Manhattan distances to its nearest and second nearest points differ by at most `thickness`, coloured by its nearest point. Irregular: closed chambers of every size and wall direction, no period shorter than the world, so instancing, DAG merging and palettes find nothing equal, while occlusion is total after one or two walls. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
 }

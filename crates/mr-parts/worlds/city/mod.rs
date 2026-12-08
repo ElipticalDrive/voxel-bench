@@ -8,12 +8,11 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::random::hash;
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Edited, Seeded, Change},
 };
 
@@ -117,14 +116,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The city as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "A city of boxes: an extent x extent ground cut by streets street wide every block cells, each lot an open court (a court share) or one solid box low to high tall (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "A city of boxes: an extent x extent ground cut by streets street wide every block cells, each lot an open court (a court share) or one solid box low to high tall (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
 }

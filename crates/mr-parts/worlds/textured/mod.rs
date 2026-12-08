@@ -8,12 +8,11 @@
 //! Its world changes: first the whole world as changes from an empty one; after that, `edits`
 //! cells a value, chosen by `seed` and the value's number. How it ideally looks, the same every
 //! value: the colours and pictures of its materials, its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
+    the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{
-        self, Coloured,
+        Coloured,
         pictures::{self, Picture, Pictured, Textures, picture_file},
     },
     the_world::geometry::{self, Change, Edited, Seeded},
@@ -94,14 +93,13 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The row of textured blocks as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "A row of size blocks along x, materials 1 to 3 in turn: one picture on every side, different pictures per side, none; then `edits` cells a value. Colours, pictures, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<pictures::Value>(), pictures::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "A row of size blocks along x, materials 1 to 3 in turn: one picture on every side, different pictures per side, none; then `edits` cells a value. Colours, pictures, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
+    const PICTURES: crate::NewFeed = pictures::feed::<Shape>;
 }

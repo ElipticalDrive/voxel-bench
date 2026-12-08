@@ -119,11 +119,11 @@ pub fn tests_world() -> &'static str {
 pub fn pictured_by_side() -> &'static str {
     let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     let by_side = |w: &mr_parts::World| {
-        let Some(feed) = w.feeds.iter().find(|f| f.0 == ty) else { return false };
+        let Some(feed) = w.member_of(ty) else { return false };
         let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
         // The stored form: the number of materials, then five words per material and face
         // (the texture's number plus one, 0: none; its rectangle).
-        let words = feed.1(&defaults)();
+        let words = feed(&defaults)();
         let m = words.first().map_or(0, |&m| m as usize);
         let differ = |k: &[u32]| k.chunks(5).any(|f| f != &k[..5]);
         words.get(1..1 + 30 * m).is_some_and(|s| s.chunks(30).any(differ))

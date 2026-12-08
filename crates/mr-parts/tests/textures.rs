@@ -285,6 +285,17 @@ fn planted_textures(_: &[f64]) -> mr_parts::Feed {
     Box::new(move || words.clone())
 }
 
+/// The value of the world of [`world`] with [`planted_textures`] as its pictures (the member of
+/// the type `pictures`), by members' paths.
+fn with_planted_textures(path: &str) -> Option<mr_parts::NewFeed> {
+    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
+    let real = mr_parts::worlds().into_iter().find(|w| w.0 == world()).expect("the world").1;
+    match real.members().iter().any(|m| m.0 == path && m.1.ty == ty) {
+        true => Some(planted_textures),
+        false => (real.feed)(path),
+    }
+}
+
 /// The middle texel of the planted rectangle `r`.
 fn middle(r: u32) -> [f32; 3] {
     [(r + 1) as f32 / 8.0, 0.5, 1.0 - (r + 1) as f32 / 8.0]
@@ -295,12 +306,9 @@ fn middle(r: u32) -> [f32; 3] {
 /// rectangle the same texel, the six faces of material 3 each its own.
 #[test]
 fn a_planted_map_is_read_through_each_face_s_mapping_on_every_way() {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     let mut all = mr_parts::worlds();
     all.retain(|w| w.0 == world());
-    for f in all[0].1.feeds.iter_mut().filter(|f| f.0 == ty) {
-        f.1 = planted_textures;
-    }
+    all[0].1.feed = with_planted_textures;
     // The world's lights per side (+x, -x, +y, -y, +z, -z).
     const LIGHT: [f32; 6] = [0.8, 0.7, 1.0, 0.4, 0.9, 0.6];
     let c = [4.5, 0.5, 0.5];

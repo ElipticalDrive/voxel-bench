@@ -18,7 +18,7 @@ fn graphs_reading_pictures_give_their_references_image() {
     let on_gpu = |g: &mr_core::Graph| !g.kernels.is_empty();
     assert!(pipelines.iter().any(|p| on_gpu(&p.1)) && pipelines.iter().any(|p| !on_gpu(&p.1)), "{:?}", pipelines.iter().map(|p| &p.0).collect::<Vec<_>>());
     let ty = mr_core::input::stored_type(&lib, PICTURES).expect("pictures").ty;
-    let worlds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == ty)).map(|w| w.0).collect();
+    let worlds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.member_of(ty).is_some()).map(|w| w.0).collect();
     assert!(!worlds.is_empty(), "no world feeds pictures");
     let mut ran = 0;
     for ((name, g), world) in pipelines.iter().flat_map(|p| worlds.iter().map(move |w| (p, *w))) {

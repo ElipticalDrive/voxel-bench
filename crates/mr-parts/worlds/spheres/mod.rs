@@ -12,11 +12,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 use crate::random::{hash, hash3};
@@ -129,14 +128,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The balls as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Spheres: balls on a jittered grid in a cube of `size` cells, one per grid cell of `spacing` cells, its radius 1 to `radius`, its centre (inside its grid cell) and one of four materials by a hash of the grid cell and `seed`. Curved surfaces everywhere: merging faces gains little and octrees find no flat regions, while distance steps gain much in the empty space between the balls. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Spheres: balls on a jittered grid in a cube of `size` cells, one per grid cell of `spacing` cells, its radius 1 to `radius`, its centre (inside its grid cell) and one of four materials by a hash of the grid cell and `seed`. Curved surfaces everywhere: merging faces gains little and octrees find no flat regions, while distance steps gain much in the empty space between the balls. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

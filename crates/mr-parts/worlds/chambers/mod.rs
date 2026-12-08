@@ -10,11 +10,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 use crate::random::{hash, hash3};
@@ -150,14 +149,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The chambers as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Chambers: a solid cube of `size` cells hollowed into box rooms on a grid of `pitch` cells with walls `wall` thick; each wall between two neighbouring rooms has, in `doors` per cent of them (100 = every wall, 0 = sealed rooms), a door `door` cells wide and high at a place along the wall hashed per wall under `seed`; outer walls and what the rooms leave of the cube are solid. Not a height field: a view ends within one room's length whatever the world's size (occlusion is everything: a walk does little work, a rasteriser draws every room's faces), long sight lines only through aligned doors, flat large faces for merging. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Chambers: a solid cube of `size` cells hollowed into box rooms on a grid of `pitch` cells with walls `wall` thick; each wall between two neighbouring rooms has, in `doors` per cent of them (100 = every wall, 0 = sealed rooms), a door `door` cells wide and high at a place along the wall hashed per wall under `seed`; outer walls and what the rooms leave of the cube are solid. Not a height field: a view ends within one room's length whatever the world's size (occlusion is everything: a walk does little work, a rasteriser draws every room's faces), long sight lines only through aligned doors, flat large faces for merging. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

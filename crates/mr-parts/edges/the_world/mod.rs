@@ -37,6 +37,28 @@ pub fn port(name: &'static str) -> Port {
     Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true })
 }
 
+/// What a world states of its own: its geometry, its colours ([`materials::Coloured`]), its
+/// lights ([`lighting::sky::Lighting`]) and, where they are not made from its colours, its
+/// pictures. The rest of its value every world shares ([`world`]).
+pub trait Own: materials::Coloured + lighting::sky::Lighting + Sized + 'static {
+    /// Its geometry value by value: [`geometry::feed`] of its shape, mostly.
+    const GEOMETRY: crate::NewFeed;
+    /// Its pictures: by default each material's made from its colour.
+    const PICTURES: crate::NewFeed = materials::patterned::feed::<Self>;
+}
+
+/// The value of a world stating `W` of its own, as its members' values ([`crate::World::feed`]).
+pub fn feed<W: Own>(path: &str) -> Option<crate::NewFeed> {
+    let geometry = |p: &str| crate::feed::leaf(p, W::GEOMETRY);
+    crate::feed::member(path, PARTS, &[geometry, materials::member::<W>, lighting::member::<W>])
+}
+
+/// The world stating `W` of its own, the settings `settings` and the doc `doc`: its settings
+/// followed by its day's ([`lighting::sunlight::day::knobs`]), its value of this type.
+pub fn world<W: Own>(doc: &'static str, settings: &'static [(&'static str, f64, &'static str)]) -> crate::World {
+    crate::World { doc, settings: lighting::sunlight::day::with_day(settings), port, feed: feed::<W> }
+}
+
 /// Textures are shown as a sheet of the materials' faces ([`materials::sheet`]).
 pub fn observers() -> Vec<crate::Observer> {
     materials::observers()

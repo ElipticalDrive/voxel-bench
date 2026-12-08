@@ -56,20 +56,46 @@ pub struct FrameNumber {
 }
 
 /// A world the program feeds input nodes with, value by value, as the program around a graph
-/// does (a graph makes no world of its own): one entity feeding every input of a type it offers
-/// (its changes, how it ideally looks), all from one set of settings. Each is a part under
-/// `worlds/` (`pub fn world()` in its `mod.rs`), found by the types it feeds.
+/// does (a graph makes no world of its own): one value of one type (its changes, how it ideally
+/// looks), all from one set of settings, given as its members' values. Each is a part under
+/// `worlds/` (`pub fn world()` in its `mod.rs`), found by the members it feeds.
 #[derive(Clone)]
 pub struct World {
     pub doc: &'static str,
     /// Its settings: name, default, what it is.
     pub settings: &'static [(&'static str, f64, &'static str)],
-    /// Per type it feeds, the feed of the settings' values (in `settings`' order): each call,
-    /// the next value in its stored form.
-    pub feeds: Vec<(std::any::TypeId, NewFeed)>,
+    /// The type its value is of: its members' names and types, to any depth.
+    pub port: fn(&'static str) -> mr_core::Port,
+    /// Its value as its members' values: the feed of the member at path `PART.PART` (as
+    /// [`mr_core::members`] names a member of a member), `None` where it holds none.
+    pub feed: feed::Member,
 }
 
-/// A world's feed of one type, made from its settings' values.
+impl World {
+    /// The members of its value it feeds, to any depth: path, the member's port, its feed.
+    pub fn members(&self) -> Vec<(String, mr_core::Port, NewFeed)> {
+        let (mut out, mut todo) = (vec![], vec![(String::new(), (self.port)(""))]);
+        while let Some((path, port)) = todo.pop() {
+            match port.parts.as_ref().filter(|p| p.members).map(|p| p.parts) {
+                Some(parts) => {
+                    for (k, part) in parts.iter().enumerate().rev() {
+                        let at = if path.is_empty() { part.name.to_string() } else { format!("{path}.{}", part.name) };
+                        todo.push((at, port.member(k)));
+                    }
+                }
+                None => out.extend((self.feed)(&path).map(|new| (path, port, new))),
+            }
+        }
+        out
+    }
+
+    /// The feed of its member of type `ty` (the first, by [`World::members`]' order).
+    pub fn member_of(&self, ty: std::any::TypeId) -> Option<NewFeed> {
+        self.members().into_iter().find(|m| m.1.ty == ty).map(|m| m.2)
+    }
+}
+
+/// A world's feed of one member, made from its settings' values.
 pub type NewFeed = fn(&[f64]) -> Feed;
 
 /// A world's values one by one, each in its stored form.

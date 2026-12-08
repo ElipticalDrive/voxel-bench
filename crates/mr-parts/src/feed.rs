@@ -1,7 +1,8 @@
 //! Feeding a program's input nodes from outside, frame by frame, as the program around a graph
-//! does: each input node whose type a [`World`] feeds is given that world's values (its changes:
-//! the whole world first, then its edits; how it looks). Inputs are found by type; no part is
-//! named. One world feeds every input of a type it offers, from one set of settings.
+//! does: a [`World`]'s one value is split per member the program holds (an input of a type of
+//! members stands as its members, `INPUT.PART.PART`), each member given that world's values of
+//! it (its changes: the whole world first, then its edits; how it looks). Members are found by
+//! their path and type; no part is named. A member nobody reads is not made.
 use std::ops::{Deref, DerefMut};
 
 use mr_core::{Failure, InputElement, InputValue, Program, compile::{Output, StoredOutput}};
@@ -15,12 +16,40 @@ pub fn is(fed: &str, input: &str) -> bool {
     fed.strip_prefix(input).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
+/// The feed of the member at `path` (`PART` or `PART.PART`, to any depth) of a value whose type
+/// has the members `parts`, by each part's own `members` (in `parts`' order): the members' rule
+/// ([`mr_core::members`]), one level at a time; the shared shape of a world's [`World::feed`].
+pub fn member(path: &str, parts: &[mr_core::TypePart], members: &[Member]) -> Option<crate::NewFeed> {
+    let (head, rest) = path.split_once('.').unwrap_or((path, ""));
+    members.get(parts.iter().position(|p| p.name == head)?)?(rest)
+}
+
+/// The feed of a member at a path within it ([`member`]).
+pub type Member = fn(&str) -> Option<crate::NewFeed>;
+
+/// A member holding no members: `new` at its own path (the empty rest of [`member`]'s), none
+/// below it.
+pub fn leaf(path: &str, new: crate::NewFeed) -> Option<crate::NewFeed> {
+    path.is_empty().then_some(new)
+}
+
+/// The path within its input of the input node `name` (`INPUT.PART.PART`): the member it is.
+fn path(name: &str) -> &str {
+    name.split_once('.').map_or("", |s| s.1)
+}
+
+/// The feed of `world`'s member at the path of input node `name`, where that member's type is
+/// `ty`.
+fn fed_by(world: &World, name: &str, ty: std::any::TypeId) -> Option<crate::NewFeed> {
+    world.members().into_iter().find(|m| m.0 == path(name) && m.1.ty == ty).map(|m| m.2)
+}
+
 /// One input node fed by a world.
 struct Fed1 {
     input: String,
     /// What its values are made of: its type, with no parts.
     element: InputElement,
-    /// Its world in [`Feeder::worlds`] and that world's feed for the input's type.
+    /// Its world in [`Feeder::worlds`] and that world's feed of the member it is.
     world: usize,
     new: crate::NewFeed,
     /// The feed under way; `None`: started anew at the next value.
@@ -35,22 +64,22 @@ pub struct Feeder {
 }
 
 impl Feeder {
-    /// For each of `inputs` (name, type as [`mr_core::Port::category_name`] names it) whose type a
-    /// world feeds, that world at its default settings; refused, naming the input and the
-    /// worlds, where several feed its type: there is no default world (choose one:
+    /// For each of `inputs` (name, type as [`mr_core::Port::category_name`] names it) that is a
+    /// member a world feeds (at the input's path, of the input's type), that world at its default
+    /// settings; refused, naming the input and the worlds, where several feed it: there is no default world (choose one:
     /// [`Feeder::choosing`]).
     pub fn new(inputs: &[(String, String)]) -> Result<Feeder, String> {
         Feeder::choosing(inputs, &[])
     }
 
-    /// [`Feeder::choosing`] world `world` for every input of a type it feeds.
+    /// [`Feeder::choosing`] world `world` for every input it feeds.
     pub fn of_world(inputs: &[(String, String)], world: &str) -> Result<Feeder, String> {
         let chosen: Vec<(String, String)> = inputs.iter().map(|i| (i.0.clone(), world.to_string())).collect();
         Feeder::choosing(inputs, &chosen)
     }
 
     /// [`Feeder::new`], an input `chosen` names (input, world) being fed by that world where it
-    /// feeds the input's type.
+    /// feeds the input.
     pub fn choosing(inputs: &[(String, String)], chosen: &[(String, String)]) -> Result<Feeder, String> {
         Feeder::among(&crate::worlds(), inputs, chosen)
     }
@@ -64,17 +93,19 @@ impl Feeder {
         // the world is chosen once per input, among the worlds feeding any of its members.
         let ports: Vec<Option<std::any::TypeId>> =
             inputs.iter().map(|(_, ty)| mr_core::input::stored_type(&lib, ty).ok().map(|p| p.ty)).collect();
-        let feeds = |w: usize, ty: std::any::TypeId| all[w].1.feeds.iter().find(|f| f.0 == ty).map(|f| f.1);
+        let feeds = |w: usize, j: usize| fed_by(&all[w].1, &inputs[j].0, ports[j]?);
         let mut choice: Vec<(&str, usize)> = vec![];
         for (k, (name, ty)) in inputs.iter().enumerate() {
-            let Some(port) = ports[k] else { continue };
+            if ports[k].is_none() {
+                continue;
+            }
             let input = name.split('.').next().unwrap_or(name);
             let w = match choice.iter().find(|c| c.0 == input) {
                 Some(c) => c.1,
                 None => {
                     let of_input = |j: usize| is(&inputs[j].0, input) && ports[j].is_some();
                     let feeding: Vec<usize> = (0..all.len())
-                        .filter(|&w| (0..inputs.len()).any(|j| of_input(j) && feeds(w, ports[j].unwrap()).is_some()))
+                        .filter(|&w| (0..inputs.len()).any(|j| of_input(j) && feeds(w, j).is_some()))
                         .collect();
                     let named = chosen.iter().find(|c| c.0 == input || is(name, &c.0)).map(|c| c.1.as_str());
                     let w = match feeding.iter().find(|&&w| Some(all[w].0) == named) {
@@ -96,7 +127,7 @@ impl Feeder {
                     w
                 }
             };
-            let Some(new) = feeds(w, port) else { continue };
+            let Some(new) = feeds(w, k) else { continue };
             let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
                 used.push(w);
                 let (name, world) = &all[w];
@@ -174,7 +205,7 @@ impl Feeder {
             let input = name.split('.').next().unwrap_or(name);
             let Some(world) = self.fed.iter().find(|f| is(&f.input, input)).map(|f| f.world) else { continue };
             let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
-            let Some(new) = self.worlds[world].1.feeds.iter().find(|f| f.0 == port.ty).map(|f| f.1) else { continue };
+            let Some(new) = fed_by(&self.worlds[world].1, name, port.ty) else { continue };
             self.fed.push(Fed1 { input: name.clone(), element: InputElement::of(ty, &[]), world, new, feed: None });
         }
     }
@@ -224,8 +255,8 @@ pub struct Fed {
 }
 
 impl Fed {
-    /// `program` fed world `world` (at its default settings) at each input node of a type it
-    /// feeds, any other input by the one world feeding its type ([`Feeder::of_world`]).
+    /// `program` fed world `world` (at its default settings) at each input node it feeds, any
+    /// other input by the one world feeding it ([`Feeder::of_world`]).
     pub fn with(program: Program, world: &str) -> Result<Fed, String> {
         let feeder = Feeder::of_world(&program.inputs(), world)?;
         Ok(Fed::of(program, feeder))

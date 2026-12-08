@@ -8,11 +8,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 
@@ -110,14 +109,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The pipes as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Pipes: hollow square tubes with walls one cell thick along x, y and z on a grid of `pitch` cells, inner side `bore`, in a cube of `size` cells; where tubes meet the junction is open inside, the rest empty. Not a height field: a viewpoint inside a tube sees long empty runs along it and a wall at once across it; thin walls a tree must refine along their whole length with both sides empty; distance fields small everywhere inside. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Pipes: hollow square tubes with walls one cell thick along x, y and z on a grid of `pitch` cells, inner side `bore`, in a cube of `size` cells; where tubes meet the junction is open inside, the rest empty. Not a height field: a viewpoint inside a tube sees long empty runs along it and a wall at once across it; thin walls a tree must refine along their whole length with both sides empty; distance fields small everywhere inside. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

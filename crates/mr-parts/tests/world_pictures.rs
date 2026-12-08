@@ -16,7 +16,7 @@ fn ty(path: &str) -> std::any::TypeId {
 /// The first value `world`'s feed of type `t` gives at its default settings.
 fn fed(world: &mr_parts::World, t: std::any::TypeId) -> Option<Vec<u32>> {
     let defaults: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
-    world.feeds.iter().find(|f| f.0 == t).map(|f| f.1(&defaults)())
+    world.member_of(t).map(|f| f(&defaults)())
 }
 
 /// The cells set by a world's first changes (cell, material), 0 left out.

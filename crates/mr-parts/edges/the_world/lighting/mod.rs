@@ -26,3 +26,10 @@ fn variant(held: u32) -> Port {
 pub fn members() -> Port {
     variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true })
 }
+
+/// The lighting of a world stating `W` of its own, as its members' values: its sky
+/// ([`sky::feed`]) and its sun, by the world's day ([`sunlight::day::feed`]).
+pub fn member<W: super::Own>(path: &str) -> Option<crate::NewFeed> {
+    let sky = |p: &str| crate::feed::leaf(p, sky::feed::<W>);
+    crate::feed::member(path, PARTS, &[sky, |p| crate::feed::leaf(p, sunlight::day::feed)])
+}

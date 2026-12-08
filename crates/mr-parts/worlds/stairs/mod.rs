@@ -11,11 +11,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 
@@ -100,14 +99,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The stairs as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Stairs: a diagonal staircase height field of `size` by `size` columns, the height rising one cell every `run` cells along x and every `slant` cells along z (0 = off), wrapping after `rise` steps; integer arithmetic alone. One surface a column (best case for columns and height mips) while every step is a silhouette and its faces long thin strips: a test bed for antialiasing along near-horizontal and near-vertical edges at a stated pitch, kind to runs along one axis and unkind along the other. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Stairs: a diagonal staircase height field of `size` by `size` columns, the height rising one cell every `run` cells along x and every `slant` cells along z (0 = off), wrapping after `rise` steps; integer arithmetic alone. One surface a column (best case for columns and height mips) while every step is a silhouette and its faces long thin strips: a test bed for antialiasing along near-horizontal and near-vertical edges at a stated pitch, kind to runs along one axis and unkind along the other. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

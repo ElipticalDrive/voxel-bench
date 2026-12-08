@@ -8,11 +8,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials (one for each of the `materials` kinds, by a hash) and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
@@ -115,14 +114,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The noise palette as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Noise palette: one solid flat-topped box of `size` cells whose materials change by a hash, `materials` kinds, over patches of `patch` cells on a side (1 = every cell differs; `patch` = `size` gives one material). The geometry is one box, so whatever merges by material (greedy faces and boxes, runs, palettes, bricks, DAGs sharing equal subtrees) degrades from one item to one a cell as `patch` falls, while walks and height fields do not care: a ranking flip by one knob. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Noise palette: one solid flat-topped box of `size` cells whose materials change by a hash, `materials` kinds, over patches of `patch` cells on a side (1 = every cell differs; `patch` = `size` gives one material). The geometry is one box, so whatever merges by material (greedy faces and boxes, runs, palettes, bricks, DAGs sharing equal subtrees) degrades from one item to one a cell as `patch` falls, while walks and height fields do not care: a ranking flip by one knob. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

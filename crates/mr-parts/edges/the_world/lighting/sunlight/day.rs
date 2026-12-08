@@ -9,7 +9,6 @@
 //! north = cos p sin d - sin p cos d cos h,
 //! a unit vector by construction (a rotation of the celestial pole's frame); its `up` is the
 //! sine of the sun's elevation.
-use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -87,17 +86,9 @@ pub fn sunlight(d: &Day) -> Sunlight {
 /// A world's setting: name, default, what it is.
 type Setting = (&'static str, f64, &'static str);
 
-/// `world` with its sun, for a world with a sky: the settings of [`knobs`] after its own and a
-/// feed of [`Sunlight`], the [`sunlight`] of those settings, the same each value.
-pub fn sunlit(mut world: crate::World) -> crate::World {
-    world.settings = with_day(world.settings);
-    world.feeds.push((TypeId::of::<Sunlight>(), feed));
-    world
-}
-
 /// `own` and then the settings of [`knobs`], made once for each `own` (the worlds are listed
 /// anew each time they are asked for).
-fn with_day(own: &'static [Setting]) -> &'static [Setting] {
+pub(crate) fn with_day(own: &'static [Setting]) -> &'static [Setting] {
     static MADE: OnceLock<Mutex<HashMap<usize, &'static [Setting]>>> = OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     made.entry(own.as_ptr() as usize).or_insert_with(|| {
@@ -107,8 +98,8 @@ fn with_day(own: &'static [Setting]) -> &'static [Setting] {
 }
 
 /// The sunlight of a world's settings' values, the same each value: the last three are those
-/// of [`knobs`] (as [`sunlit`] places them).
-fn feed(values: &[f64]) -> crate::Feed {
+/// of [`knobs`] (as [`crate::edges::the_world::world`] places them).
+pub fn feed(values: &[f64]) -> crate::Feed {
     let [hour, latitude, day] = values[values.len() - 3..] else { unreachable!("three settings") };
     let words = sunlight(&Day { hour, latitude, day }).words();
     Box::new(move || words.clone())

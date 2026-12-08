@@ -59,8 +59,8 @@ fn the_materials_met_follow_the_knobs_at_their_ends() {
 
 #[test]
 fn its_colours_are_one_for_each_kind() {
-    let list = |v: &[f64]| materials::feed::<Shape>(v)();
-    assert_eq!(list(&with("materials", 5.0)).len(), 5 * <materials::Material as mr_core::Element>::WORDS);
+    let list = |v: &[f64]| crate::edges::the_world::materials::feed::<Shape>(v)();
+    assert_eq!(list(&with("materials", 5.0)).len(), 5 * <crate::edges::the_world::materials::Material as mr_core::Element>::WORDS);
     assert_ne!(list(&defaults()), list(&with("seed", 1.0)));
 }
 

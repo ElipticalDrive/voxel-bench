@@ -10,11 +10,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
 use crate::random::hash3;
@@ -122,14 +121,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The prairie as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "A prairie, a height field flat at one height nearly everywhere: a floor of `size` by `size` columns `floor` high with rare single-column posts `tall` cells above it, one column in about `rarity` by hash under `seed` (65536 = none: one flat floor), and `ripple` lifting one column in about `ripple` by exactly one cell (0 = off); integer arithmetic alone. Stresses the largest possible merged faces against one-cell features that break them (ripple on: greedy merging collapses while the height range stays 1), maximum-height mips flat except near a post (a grazing height march skips far but must not skip a post), and a horizon filling half the view of rays that hit nothing. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Shape>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "A prairie, a height field flat at one height nearly everywhere: a floor of `size` by `size` columns `floor` high with rare single-column posts `tall` cells above it, one column in about `rarity` by hash under `seed` (65536 = none: one flat floor), and `ripple` lifting one column in about `ripple` by exactly one cell (0 = off); integer arithmetic alone. Stresses the largest possible merged faces against one-cell features that break them (ripple on: greedy merging collapses while the height range stays 1), maximum-height mips flat except near a post (a grazing height march skips far but must not skip a post), and a horizon filling half the view of rays that hit nothing. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
 }

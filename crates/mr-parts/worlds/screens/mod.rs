@@ -15,11 +15,10 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
-use std::any::TypeId;
 
 use crate::edges::{
-    the_world::lighting::sky::{self, Lighting, Lights},
-    the_world::materials::{self, Coloured},
+    the_world::lighting::sky::{Lighting, Lights},
+    the_world::materials::{Coloured},
     the_world::geometry::{self, Change, Edited, Seeded},
 };
 use crate::random::hash3;
@@ -124,14 +123,12 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The screens as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::edges::the_world::lighting::sunlight::day::sunlit(crate::World {
-        doc: "Screens: parallel walls one cell thick, normal to x, `spacing` apart in a cube of `size` cells, alternately of two materials, each pierced by a grid of square windows `window` wide between bars `bar` wide, each wall's grid shifted by a hash of it and `seed` by up to `shift` cells. Seen along x a ray passes many windows before it meets a bar: culling by the first wall fails, coarse levels are all mixed (mips and trees refine at every wall), rasters overdraw every wall and empty-space skipping gains little; at shift 0 the windows line up and far rays run free, so the knob's two ends flip rankings. Then `edits` cells a value. Colours, a sky and side lights.",
-        settings: SETTINGS,
-        feeds: vec![
-            (TypeId::of::<geometry::Value>(), geometry::feed::<Edited<Shape>>),
-            (TypeId::of::<materials::Value>(), materials::feed::<Shape>),
-            (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
-            (TypeId::of::<Lights>(), sky::feed::<Shape>),
-        ],
-    })
+    crate::edges::the_world::world::<Shape>(
+        "Screens: parallel walls one cell thick, normal to x, `spacing` apart in a cube of `size` cells, alternately of two materials, each pierced by a grid of square windows `window` wide between bars `bar` wide, each wall's grid shifted by a hash of it and `seed` by up to `shift` cells. Seen along x a ray passes many windows before it meets a bar: culling by the first wall fails, coarse levels are all mixed (mips and trees refine at every wall), rasters overdraw every wall and empty-space skipping gains little; at shift 0 the windows line up and far rays run free, so the knob's two ends flip rankings. Then `edits` cells a value. Colours, a sky and side lights.",
+        SETTINGS,
+    )
+}
+
+impl crate::edges::the_world::Own for Shape {
+    const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
 }

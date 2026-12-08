@@ -77,10 +77,10 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
     };
     let (sun, sky) = (ty("world.lighting.sun"), ty("world.lighting.sky"));
     let all = mr_parts::worlds();
-    let lit: Vec<_> = all.iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == sky)).collect();
+    let lit: Vec<_> = all.iter().filter(|w| w.1.member_of(sky).is_some()).collect();
     assert!(!lit.is_empty(), "no world has a sky");
     for (name, w) in &all {
-        let feeds = w.feeds.iter().any(|f| f.0 == sun);
+        let feeds = w.member_of(sun).is_some();
         assert_eq!(feeds, lit.iter().any(|l| l.0 == *name), "{name}: sunlight only with a sky");
     }
     let days = [(12.0, 45.0, 80.0), (8.5, 30.0, 172.0), (17.25, -20.0, 355.0), (2.0, 10.0, 0.0)];
@@ -93,7 +93,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
                 let i = i.unwrap_or_else(|| panic!("{name}: no {setting}"));
                 values[i] = v;
             }
-            let feed = w.feeds.iter().find(|f| f.0 == sun).unwrap().1;
+            let feed = w.member_of(sun).unwrap();
             let mut fed = feed(&values);
             assert_eq!(fed(), want, "{name} at hour {hour}, latitude {latitude}, day {day}");
             assert_eq!(fed(), want, "{name}: the same the next value");
