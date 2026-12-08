@@ -33,10 +33,10 @@ fn shade<O: Set, F: Set>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, 
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
         let g = gradient(fall, px[1], screen[1]);
-        return lit.map_or([0.0; 3], |l| l.sky.map(|c| c * g));
+        return Rgb(lit.map_or([0.0; 3], |l| l.sky.map(|c| c * g)));
     }
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>())
+    Rgb(lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>()))
 }
 
 /// The same per pixel, in WGSL.
@@ -202,9 +202,9 @@ mod tests {
             } else {
                 materials::colour(&list, material).map(|c| c * lights.side(n))
             };
-            assert_eq!(got, want, "{px:?} {material} {n:?}");
+            assert_eq!(got, Rgb(want), "{px:?} {material} {n:?}");
             if material == 0 {
-                assert_eq!(shade(0.0, px, screen, &h, &list, &f, None), lights.sky);
+                assert_eq!(shade(0.0, px, screen, &h, &list, &f, None), Rgb(lights.sky));
             }
         }
     }

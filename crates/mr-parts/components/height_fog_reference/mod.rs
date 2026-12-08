@@ -31,14 +31,14 @@ impl ray_query::Holding for Node {
         let size = io.extent;
         let out = Field::from_fn(size, io.rows, |px| {
             let i = (px[1] * size[0] + px[0]) as usize;
-            let c = colours.values.get(i).copied().unwrap_or([0.0; 3]);
+            let c = colours.values.get(i).copied().unwrap_or(Rgb([0.0; 3]));
             let h = hits.values.get(i).copied().unwrap_or(Hit::MISS);
             if h.material == 0 {
                 return c;
             }
             let d = h.part::<Direction>().map(f64::from);
             let kept = (-lights::medium::height_depth(self.knobs, f64::from(h.t), d)).exp();
-            [0, 1, 2].map(|k| (sky[k] + (f64::from(c[k]) - sky[k]) * kept) as f32)
+            Rgb([0, 1, 2].map(|k| (sky[k] + (f64::from(c[k]) - sky[k]) * kept) as f32))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

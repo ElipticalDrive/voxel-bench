@@ -31,7 +31,7 @@ fn sharpen(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         return c;
     }
     let (n, s, w, e) = (at(0, -1), at(0, 1), at(-1, 0), at(1, 0));
-    [0, 1, 2].map(|k| {
+    Rgb([0, 1, 2].map(|k| {
         let hi = c[k].max(n[k]).max(s[k]).max(w[k]).max(e[k]);
         let lo = c[k].min(n[k]).min(s[k]).min(w[k]).min(e[k]);
         if hi == lo {
@@ -41,7 +41,7 @@ fn sharpen(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         let weight = node.strength * ((sum - node.adapt * (hi - lo)) / sum);
         let d = c[k] - 0.25 * ((n[k] + s[k]) + (w[k] + e[k]));
         (c[k] + weight * d).max(lo).min(hi)
-    })
+    }))
 }
 
 const WGSL: &str = concat!(
@@ -135,10 +135,11 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, field, sharpen};
 
     /// Random colours from -1 to 3 in frames from 1x1 to 9x7.
-    fn frames() -> Vec<([u32; 2], Vec<[f32; 3]>)> {
+    fn frames() -> Vec<([u32; 2], Vec<Rgb>)> {
         let mut s = 0x1234_5678_u32;
         let mut next = || {
             s ^= s << 13;
@@ -148,7 +149,7 @@ mod tests {
         };
         let sizes = [[1, 1], [2, 1], [5, 1], [9, 7], [3, 8]];
         let mut colour = || [0, 1, 2].map(|_| next() * 4.0 - 1.0);
-        sizes.map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).collect())).to_vec()
+        sizes.map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).map(Rgb).collect())).to_vec()
     }
 
     /// `strength` 0 gives every pixel back bit for bit; the defaults change many, each channel
@@ -182,10 +183,10 @@ mod tests {
     /// neighbours held at the minimum; on black (a contrast of 1) `adapt` 1 leaves no push.
     #[test]
     fn a_dot_is_held_at_the_cross_range() {
-        let (g, b, z) = ([0.25; 3], [0.5; 3], [0.0; 3]);
+        let (g, b, z) = (Rgb([0.25; 3]), Rgb([0.5; 3]), Rgb([0.0; 3]));
         let colours = vec![g, g, g, g, b, g, g, g, g];
         let on = Node { strength: 1.0, adapt: 1.0 };
-        let got = |colours: &[[f32; 3]], i: u32| sharpen(colours, [i % 3, i / 3], [3, 3], &on);
+        let got = |colours: &[Rgb], i: u32| sharpen(colours, [i % 3, i / 3], [3, 3], &on);
         // The middle: contrast 1/3, weight 2/3, d = 1/4: above 1/2, held.
         assert_eq!(got(&colours, 4), b);
         // The north: d = 1/4 - (1/4 + 1/2 + 1/4 + 1/4) / 4 = -1/16: below 1/4, held.
@@ -200,16 +201,16 @@ mod tests {
     /// half its distance from the mean 7/16, to 11/32, inside its range; exact in f32.
     #[test]
     fn a_ramp_is_pushed_inside_its_range() {
-        let colours: Vec<[f32; 3]> = [0.25, 0.375, 0.75].map(|v| [v; 3]).to_vec();
+        let colours: Vec<Rgb> = [0.25, 0.375, 0.75].map(|v| Rgb([v; 3])).to_vec();
         let on = Node { strength: 1.0, adapt: 1.0 };
-        assert_eq!(sharpen(&colours, [1, 0], [3, 1], &on), [0.34375; 3]);
+        assert_eq!(sharpen(&colours, [1, 0], [3, 1], &on), Rgb([0.34375; 3]));
     }
 
     /// A black pixel between lit ones at `adapt` 1: its cross reaches 0 (a contrast of 1), its
     /// weight is exactly 0 and it stays black, whatever the division's rounding.
     #[test]
     fn black_between_lit_pixels_stays_black() {
-        let colours: Vec<[f32; 3]> = [0.7, 0.0, 1.3].map(|v| [v; 3]).to_vec();
+        let colours: Vec<Rgb> = [0.7, 0.0, 1.3].map(|v| Rgb([v; 3])).to_vec();
         let on = Node { strength: 4.0, adapt: 1.0 };
         assert_eq!(sharpen(&colours, [1, 0], [3, 1], &on).map(f32::to_bits), [0; 3]);
     }

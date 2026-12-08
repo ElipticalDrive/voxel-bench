@@ -52,7 +52,7 @@ fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], a: [f32; 3], n: [f32; 3], l
     let facing = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
     let direct = if facing > 0.0 && query.cast(&Ray { origin: p, dir: t }, 1000.0).is_none() { facing } else { 0.0 };
     let side = l.side(n);
-    ([0, 1, 2].map(|k| c[k] * side + c[k] * sun.strength[k] * direct), p)
+    (Rgb([0, 1, 2].map(|k| c[k] * side + c[k] * sun.strength[k] * direct)), p)
 }
 
 /// The orientation of a hit at `p` in `cell`.
@@ -104,7 +104,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     pics: Option<&pictures::Value>,
 ) -> Rgb {
     if h.material == 0 {
-        return l.sky;
+        return Rgb(l.sky);
     }
     let ray = cam.ray(px, extent);
     let n = h.part::<Orientation>();
@@ -122,10 +122,10 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
             let q = [0, 1, 2].map(|k| p[k] + d[k] * b.t);
             let m = oriented(q, b.cell);
             let at = || (ray_query::side(m), ray_query::place(&Ray { origin: p, dir: d }, b.t, b.cell, m));
-            lit(pictures::surface(list, pics, b.material, at), q, m, l, sun, query).0
+            *lit(pictures::surface(list, pics, b.material, at), q, m, l, sun, query).0
         }
     };
-    [0, 1, 2].map(|k| own[k] + c[k] * brought[k])
+    Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
 ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb;

@@ -37,13 +37,13 @@ fn blend(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         return c;
     }
     let (a, b) = if gy.abs() >= gx.abs() { (w, e) } else { (n, s) };
-    [0, 1, 2].map(|k| {
+    Rgb([0, 1, 2].map(|k| {
         let mut sum = Exact::default();
         sum.add(c[k], WHOLE - 2 * node.share);
         sum.add(a[k], node.share);
         sum.add(b[k], node.share);
         sum.mean()
-    })
+    }))
 }
 
 const WGSL: &str = concat!(
@@ -135,6 +135,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, WHOLE, blend, share};
     use crate::edges::field::{self, mean::rounded};
     use crate::same_bits::Made;
@@ -153,7 +154,8 @@ mod tests {
                 1 => [m.tie(0.0, 1.0), m.tie(0.0, 1.0), m.tie(0.0, 1.0)],
                 _ => [[0.0; 3], [0.5, 1.0, 0.25]][m.below(2) as usize],
             };
-            let colours: Vec<[f32; 3]> = (0..size[0] * size[1]).map(|_| colour(&mut m)).collect();
+            let colours: Vec<Rgb> =
+                (0..size[0] * size[1]).map(|_| Rgb(colour(&mut m))).collect();
             let on = Node { threshold: [0.0, 0.0625, 0.5][m.below(3) as usize], share: share(f64::from(m.below(11)) / 10.0) };
             let off = Node { share: 0, ..on };
             for y in 0..size[1] {
@@ -182,10 +184,10 @@ mod tests {
     /// straight runs and flat parts stay.
     #[test]
     fn a_stair_is_blended_at_its_corners() {
-        let (k, z) = ([0.5, 1.0, 0.25], [0.0; 3]);
+        let (k, z) = (Rgb([0.5, 1.0, 0.25]), Rgb([0.0; 3]));
         let colours = vec![z, z, k, k, z, k, k, k];
         let on = Node { threshold: 0.0625, share: share(0.5) };
-        let want = [z, k.map(|v| v / 4.0), k, k, z, k.map(|v| 0.75 * v), k, k];
+        let want = [z, Rgb(k.map(|v| v / 4.0)), k, k, z, Rgb(k.map(|v| 0.75 * v)), k, k];
         for (i, want) in want.iter().enumerate() {
             assert_eq!(&blend(&colours, [i as u32 % 4, i as u32 / 4], [4, 2], &on), want, "pixel {i}");
         }

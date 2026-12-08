@@ -113,7 +113,7 @@ pub fn square_mean(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb
             (0..3).for_each(|k| sum[k].add(c[k], 1));
         }
     }
-    sum.map(|s| s.mean())
+    Rgb(sum.map(|s| s.mean()))
 }
 
 /// The WGSL of [`square_mean`] over a colour field read at any index, its input port named

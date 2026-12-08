@@ -10,14 +10,15 @@ use crate::edges::ray_query::{Direction, Full, Hit};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 
-const SKY: Rgb = [0.5, 0.625, 0.75];
+const SKY: Rgb = Rgb([0.5, 0.625, 0.75]);
 
-fn case(name: &'static str, colours: Vec<Rgb>, hits: Vec<Hit<Full>>) -> Known {
+fn case(name: &'static str, colours: Vec<impl Into<Rgb>>, hits: Vec<Hit<Full>>) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
     let w = colours.len() as u32;
     let want: Value<Rgb> = Arc::new(Field { values: colours.clone() });
     let colours: Value<Rgb> = Arc::new(Field { values: colours });
     let hits: Value<Hit<Full>> = Arc::new(Field { values: hits });
-    let lights = Lights { sky: SKY, sides: [1.0; 6] };
+    let lights = Lights { sky: *SKY, sides: [1.0; 6] };
     let view = View { w, h: 1, ..View::EMPTY };
     let inputs = vec![given(colours), given(hits), given(lights), given(view)];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }

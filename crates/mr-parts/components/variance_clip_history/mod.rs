@@ -24,7 +24,7 @@ fn clip(mean: [f32; 3], sigma: [f32; 3], last: &Rgb, gamma: f32) -> Rgb {
         let u = if d == 0.0 { if v[i] == 0.0 { 0.0 } else { crate::FAR } } else { v[i].abs() / d };
         k = k.max(u);
     }
-    if k > 1.0 { [0, 1, 2].map(|i| mean[i] + v[i] / k) } else { *last }
+    if k > 1.0 { Rgb([0, 1, 2].map(|i| mean[i] + v[i] / k)) } else { *last }
 }
 
 /// The pixel `px` of a `size` frame blended with `last` clipped to its 3x3 neighbourhood.
@@ -45,7 +45,7 @@ fn clipped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32, ga
     let sigma = [0, 1, 2].map(|k| (sq[k] / 9.0 - mean[k] * mean[k]).max(0.0).sqrt());
     let h = clip(mean, sigma, last, gamma);
     let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
-    [0, 1, 2].map(|k| blend(own[k], h[k], w))
+    Rgb([0, 1, 2].map(|k| blend(own[k], h[k], w)))
 }
 
 const WGSL: &str = concat!(
@@ -139,6 +139,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::clipped;
     use crate::blend::blend;
     use crate::same_bits::{Made, same_bits};
@@ -147,30 +148,30 @@ mod tests {
     #[test]
     fn inside_the_box_is_the_blend() {
         let make = |m: &mut Made, _: usize| {
-            let cs: Vec<[f32; 3]> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).collect();
-            let mean = [0, 1, 2].map(|k| cs.iter().map(|c| c[k]).sum::<f32>() / 9.0);
+            let cs: Vec<Rgb> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).map(Rgb).collect();
+            let mean = Rgb([0, 1, 2].map(|k| cs.iter().map(|c| c[k]).sum::<f32>() / 9.0));
             (cs, mean, [0.25_f32, 0.1, 1.0, 0.0][m.below(4) as usize])
         };
-        let ours = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| clipped(cs, [1, 1], [3, 3], last, *w, 1.0).map(f32::to_bits);
-        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
+        let ours = |(cs, last, w): &(Vec<Rgb>, Rgb, f32)| clipped(cs, [1, 1], [3, 3], last, *w, 1.0).map(f32::to_bits);
+        let reference = |(cs, last, w): &(Vec<Rgb>, Rgb, f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
         same_bits(3000, 7, make, ours, reference);
     }
 
     #[test]
     fn hand_cases() {
-        let half = vec![[0.5_f32; 3]; 9];
+        let half = vec![Rgb([0.5_f32; 3]); 9];
         // sigma 0, last off the mean: clipped onto it.
-        let out = clipped(&half, [1, 1], [3, 3], &[1.0; 3], 0.25, 1.0);
-        for c in out {
+        let out = clipped(&half, [1, 1], [3, 3], &Rgb([1.0; 3]), 0.25, 1.0);
+        for c in *out {
             assert!((c - 0.5).abs() < 1e-6, "{c}");
         }
         // alternating 0 and 1 (mean 4/9 or 5/9), last the mean: kept.
-        let alt: Vec<[f32; 3]> = (0..9).map(|i| [(i % 2) as f32; 3]).collect();
+        let alt: Vec<Rgb> = (0..9).map(|i| [(i % 2) as f32; 3]).map(Rgb).collect();
         let mu = 4.0_f32 / 9.0;
-        let last = [mu; 3];
+        let last = Rgb([mu; 3]);
         let out = clipped(&alt, [1, 1], [3, 3], &last, 0.0, 1.0);
         assert_eq!(out, last);
         // a 1x1 frame: its colour nine times.
-        assert!(clipped(&[[0.5; 3]], [0, 0], [1, 1], &[1.0; 3], 0.0, 1.0)[0] > 0.499);
+        assert!(clipped(&[Rgb([0.5; 3])], [0, 0], [1, 1], &Rgb([1.0; 3]), 0.0, 1.0)[0] > 0.499);
     }
 }

@@ -8,14 +8,18 @@ use crate::edges::field;
 use crate::image::Rgb;
 use mr_core::known::Known;
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
+fn case(
+    name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, out: Vec<impl Into<Rgb>>,
+) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     field::map::case(name, View { w, h, ..View::EMPTY }, colours, out)
 }
 
 pub fn answers() -> Vec<Known> {
     let rgb = |i: u32| [i as f32, 10.0 + i as f32, 20.0 + i as f32];
-    let six: Vec<Rgb> = (0..6).map(rgb).collect();
-    let read: Vec<Rgb> = [3, 4, 5, 5, 5, 5].map(rgb).to_vec();
+    let six: Vec<Rgb> = (0..6).map(|i| Rgb(rgb(i))).collect();
+    let read: Vec<Rgb> = [3, 4, 5, 5, 5, 5].map(|i| Rgb(rgb(i))).to_vec();
     vec![
         case("one pixel", 1, 1, vec![[3.0, 0.5, 1.0]], vec![[3.0, 0.5, 1.0]]),
         case("a row", 6, 1, six.clone(), read.clone()),

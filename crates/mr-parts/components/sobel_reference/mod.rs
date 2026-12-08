@@ -38,7 +38,7 @@ impl DynNode for Node {
             let gx = column(x + 1, y) - column(x - 1, y);
             let gy = row(x, y + 1) - row(x, y - 1);
             let keep = 1.0 - s * (gx.abs() + gy.abs()).min(1.0);
-            c.map(|v| v * keep)
+            Rgb(c.map(|v| v * keep))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

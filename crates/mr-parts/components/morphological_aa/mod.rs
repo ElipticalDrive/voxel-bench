@@ -96,12 +96,12 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
             (best, whole, other) = (k, 8 * n, at(d));
         }
     }
-    [0, 1, 2].map(|i| {
+    Rgb([0, 1, 2].map(|i| {
         let mut mix = Exact::default();
         mix.add(c[i], whole - best);
         mix.add(other[i], best);
         mix.mean()
-    })
+    }))
 }
 
 const WGSL: &str = concat!(
@@ -241,6 +241,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, smooth};
     use crate::same_bits::Made;
 
@@ -259,7 +260,8 @@ mod tests {
                 1 => [m.tie(0.0, 1.0), m.tie(0.0, 1.0), m.tie(0.0, 1.0)],
                 _ => [[0.0; 3], [0.5, 1.0, 0.25]][m.below(2) as usize],
             };
-            let colours: Vec<[f32; 3]> = (0..size[0] * size[1]).map(|_| colour(&mut m)).collect();
+            let colours: Vec<Rgb> =
+                (0..size[0] * size[1]).map(|_| Rgb(colour(&mut m))).collect();
             let threshold = [0.0, 0.0625, 0.5][m.below(3) as usize];
             let offs = [Node { threshold, reach: 0 }, Node { threshold: 1e30, reach: 8 }];
             let on = Node { threshold, reach: 8 };
@@ -282,7 +284,7 @@ mod tests {
                             .then(|| colours[(q[1] * size[0] as i32 + q[0]) as usize])
                     });
                     let between = |o: [f32; 3]| (0..3).all(|i| got[i] >= c[i].min(o[i]) && got[i] <= c[i].max(o[i]));
-                    assert!(near.into_iter().any(between), "{x}, {y} of {size:?}");
+                    assert!(near.into_iter().any(|c| between(*c)), "{x}, {y} of {size:?}");
                 }
             }
         }

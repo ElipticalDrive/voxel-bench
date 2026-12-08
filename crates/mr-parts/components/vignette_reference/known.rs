@@ -9,7 +9,11 @@ use crate::edges::field::{self, Field};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
+fn case(
+    name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, out: Vec<impl Into<Rgb>>,
+) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     let colours: field::Value<Rgb> = Arc::new(Field { values: colours });
     let want: field::Value<Rgb> = Arc::new(Field { values: out });
     Known { name, frames: vec![Frame { inputs: vec![given(colours), given(View { w, h, ..View::EMPTY })], expect: vec![Some(Expect::stored(want))] }] }

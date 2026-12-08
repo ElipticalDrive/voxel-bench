@@ -55,7 +55,7 @@ fn case(name: &'static str, picked: &'static [usize]) -> Known {
     // Pixel 0: parts of 0.5, middles at z 0.25 to 3.75; those below z 2 (the first four) see
     // the sun: 1 - exp(-0.02 * 2) scattered in. Pixel 1: the whole ray: 1 - exp(-0.02 * 4).
     // Pixel 2: a miss, the sky through 128 of medium, all seen: 1 - exp(-0.02 * 128).
-    let all = [seen(surface, 4.0, 1.0 - (-0.04f64).exp()), seen(surface, 4.0, 1.0 - (-0.08f64).exp()), seen(LIGHTS.sky, 128.0, 1.0 - (-2.56f64).exp())];
+    let all = [seen(Rgb(surface), 4.0, 1.0 - (-0.04f64).exp()), seen(Rgb(surface), 4.0, 1.0 - (-0.08f64).exp()), seen(Rgb(LIGHTS.sky), 128.0, 1.0 - (-2.56f64).exp())];
     let want: Vec<[f64; 3]> = picked.iter().map(|&i| all[i]).collect();
     let expect = Expect::asked(move |got: &field::Value<Rgb>| {
         let far = |i: usize| (0..3).any(|k| (f64::from(got.values[i][k]) - want[i][k]).abs() >= 1.0e-6);

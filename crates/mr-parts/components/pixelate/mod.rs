@@ -68,6 +68,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{field, mosaic, side};
 
     /// The knob's whole part, clamped.
@@ -81,7 +82,7 @@ mod tests {
     #[test]
     fn side_1_gives_the_input_and_a_large_side_the_first_pixel() {
         let size = [7, 5];
-        let colours: Vec<[f32; 3]> = (0..35).map(|i| [i as f32, -0.0, 1.0 / (i as f32 + 1.0)]).collect();
+        let colours: Vec<Rgb> = (0..35).map(|i| [i as f32, -0.0, 1.0 / (i as f32 + 1.0)]).map(Rgb).collect();
         for i in 0..35u32 {
             let px = [i % 7, i / 7];
             let same = mosaic(&colours, px, size, 1).map(f32::to_bits);
@@ -94,7 +95,7 @@ mod tests {
     /// their top left pixel.
     #[test]
     fn partial_blocks_keep_their_top_left_pixel() {
-        let colours: Vec<[f32; 3]> = (0..15).map(|i| [i as f32; 3]).collect();
+        let colours: Vec<Rgb> = (0..15).map(|i| [i as f32; 3]).map(Rgb).collect();
         let got: Vec<f32> = (0..15u32).map(|i| mosaic(&colours, [i % 5, i / 5], [5, 3], 2)[0]).collect();
         let want = [0, 0, 2, 2, 4, 0, 0, 2, 2, 4, 10, 10, 12, 12, 14].map(|v| v as f32);
         assert_eq!(got, want);

@@ -49,7 +49,7 @@ impl DynNode for Node {
         let [r, g, b] = [(0, n), (1, 0), (2, -n)].map(moved);
         let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
             let i = (y * w + x) as usize;
-            [r[i], g[i], b[i]]
+            Rgb([r[i], g[i], b[i]])
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

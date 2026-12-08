@@ -132,6 +132,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, blur, reach};
     use crate::edges::field::{self, mean::rounded};
     use crate::edges::ray_query::{Hit, Plain};
@@ -154,7 +155,7 @@ mod tests {
                 _ => [[0.0; 3], [0.5, 1.0, 0.25]][m.below(2) as usize],
             };
             let n = (size[0] * size[1]) as usize;
-            let colours: Vec<[f32; 3]> = (0..n).map(|_| colour(&mut m)).collect();
+            let colours: Vec<Rgb> = (0..n).map(|_| colour(&mut m)).map(Rgb).collect();
             let node = Node {
                 focus: [0.0, 16.0, 3.5][m.below(3) as usize],
                 range: [8.0, 0.75, 3.0, 0.0][m.below(4) as usize],

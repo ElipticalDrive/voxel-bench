@@ -27,7 +27,7 @@ impl DynNode for Node {
         let w = io.extent[0];
         let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
             let c = colours.values[(y * w + x) as usize];
-            self.matrix.map(|q| mix(&q, &c))
+            Rgb(self.matrix.map(|q| mix(&q, &c)))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

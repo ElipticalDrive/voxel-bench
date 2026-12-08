@@ -38,7 +38,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32, pics: Option<&Pictures>,
 ) -> Rgb {
     if h.material == 0 {
-        return l.sky;
+        return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let origin = sun::point(sun::at(ray, h.t), n);

@@ -54,7 +54,7 @@ impl ray_query::Holding for Node {
                     let weights = [(v.abs(), keep), (0.0, dark)];
                     field::mean::rounded(&weights[..1 + usize::from(dark > 0)]).copysign(v)
                 };
-                values.push(c.map(rounded));
+                values.push(Rgb(c.map(rounded)));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));

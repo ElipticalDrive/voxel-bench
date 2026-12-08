@@ -44,7 +44,7 @@ impl DynNode for Node {
         let w = io.extent[0];
         let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
             let c = colours.values[(y * w + x) as usize];
-            if self.levels.is_empty() { c } else { c.map(|c| nearest(&self.levels, c)) }
+            if self.levels.is_empty() { c } else { Rgb(c.map(|c| nearest(&self.levels, c))) }
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

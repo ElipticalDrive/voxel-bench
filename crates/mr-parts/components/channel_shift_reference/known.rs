@@ -7,16 +7,20 @@ use crate::edges::field;
 use crate::image::Rgb;
 use mr_core::known::Known;
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
+fn case(
+    name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, out: Vec<impl Into<Rgb>>,
+) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     field::map::case(name, View { w, h, ..View::EMPTY }, colours, out)
 }
 
 pub fn answers() -> Vec<Known> {
     let rgb = |r: u32, g: u32, b: u32| [r as f32, g as f32, b as f32];
-    let row: Vec<Rgb> = (0..6).map(|i| rgb(i, 10 + i, 20 + i)).collect();
+    let row: Vec<Rgb> = (0..6).map(|i| Rgb(rgb(i, 10 + i, 20 + i))).collect();
     let red = [0, 0, 0, 1, 2, 3];
     let blue = [22, 23, 24, 25, 25, 25];
-    let fringed: Vec<Rgb> = (0..6).map(|i| rgb(red[i], 10 + i as u32, blue[i])).collect();
+    let fringed: Vec<Rgb> = (0..6).map(|i| Rgb(rgb(red[i], 10 + i as u32, blue[i]))).collect();
     let column = vec![rgb(1, 2, 3), rgb(4, 5, 6), rgb(7, 8, 9)];
     vec![
         case("one pixel", 1, 1, vec![[3.0, 0.5, 1.0]], vec![[3.0, 0.5, 1.0]]),

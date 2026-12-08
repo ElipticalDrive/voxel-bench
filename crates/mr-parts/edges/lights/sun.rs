@@ -43,7 +43,7 @@ pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, toward: Vec3, strength: 
     let d = toward;
     let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
     let direct = if facing > 0.0 { facing * seen() } else { 0.0 };
-    [0, 1, 2].map(|k| crate::mean::sum([c[k] * side * open, c[k] * strength[k] * direct]))
+    Rgb([0, 1, 2].map(|k| crate::mean::sum([c[k] * side * open, c[k] * strength[k] * direct])))
 }
 
 /// [`lit`] for a hit at `t` along `ray`, unoccluded: the sun's share seen from the hit point

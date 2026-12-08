@@ -54,12 +54,12 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         let p = at(i * d[0], i * d[1]);
         (0..3).for_each(|k| line[k].add(p[k], 1));
     }
-    [0, 1, 2].map(|k| {
+    Rgb([0, 1, 2].map(|k| {
         let mut mix = Exact::default();
         mix.add(c[k], WHOLE - node.share);
         mix.add(line[k].mean(), node.share);
         mix.mean()
-    })
+    }))
 }
 
 const WGSL: &str = concat!(
@@ -157,6 +157,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, WHOLE, share, smooth};
     use crate::edges::field::{self, mean::rounded};
     use crate::same_bits::Made;
@@ -176,7 +177,8 @@ mod tests {
                 1 => [m.tie(0.0, 1.0), m.tie(0.0, 1.0), m.tie(0.0, 1.0)],
                 _ => [[0.0; 3], [0.5, 1.0, 0.25]][m.below(2) as usize],
             };
-            let colours: Vec<[f32; 3]> = (0..size[0] * size[1]).map(|_| colour(&mut m)).collect();
+            let colours: Vec<Rgb> =
+                (0..size[0] * size[1]).map(|_| Rgb(colour(&mut m))).collect();
             let on = Node {
                 threshold: [0.0, 0.0625, 0.5][m.below(3) as usize],
                 reach: 1 + m.below(4),
@@ -218,10 +220,10 @@ mod tests {
     /// k throughout, and the flat parts stay.
     #[test]
     fn a_stair_is_blurred_along_its_rows_at_its_corners() {
-        let (k, z) = ([0.625, 1.25, 0.3125], [0.0; 3]);
+        let (k, z) = (Rgb([0.625, 1.25, 0.3125]), Rgb([0.0; 3]));
         let colours = vec![z, z, k, k, z, k, k, k];
         let on = Node { threshold: 0.0625, reach: 2, share: share(1.0) };
-        let want = [z, [0.25, 0.5, 0.125], k, k, z, [0.375, 0.75, 0.1875], k, k];
+        let want = [z, Rgb([0.25, 0.5, 0.125]), k, k, z, Rgb([0.375, 0.75, 0.1875]), k, k];
         for (i, want) in want.iter().enumerate() {
             assert_eq!(&smooth(&colours, [i as u32 % 4, i as u32 / 4], [4, 2], &on), want, "pixel {i}");
         }

@@ -69,6 +69,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{level, noise};
 
     /// Over 4000 pixel and colour inputs every level is floor(255 c) or one above; over a flat
@@ -87,15 +88,16 @@ mod tests {
             let px = [next() % 64, next() % 64];
             let r = next() as f32 / u32::MAX as f32;
             let c = if k % 2 == 0 { r } else { (r * 255.0).floor() / 255.0 };
-            let got = level(px, &[c, c, c]).levels()[0] as i32;
+            let got = level(px, &Rgb([c, c, c])).levels()[0] as i32;
             let base = (c * 255.0).floor() as i32;
             assert!(got == base || got == base + 1, "c {c} at {px:?}: {got} against {base}");
         }
-        assert_eq!(level([0, 0], &[0.3, 0.3, 0.3]).levels()[0], (0.3_f32 * 255.0).floor() as u8);
+        let got = level([0, 0], &Rgb([0.3, 0.3, 0.3])).levels()[0];
+        assert_eq!(got, (0.3_f32 * 255.0).floor() as u8);
         let mut sum = 0.0;
         for y in 0..64 {
             for x in 0..64 {
-                sum += level([x, y], &[0.5, 0.5, 0.5]).levels()[0] as f64;
+                sum += level([x, y], &Rgb([0.5, 0.5, 0.5])).levels()[0] as f64;
             }
         }
         assert!((sum / 4096.0 - 127.5).abs() < 0.05, "mean {}", sum / 4096.0);

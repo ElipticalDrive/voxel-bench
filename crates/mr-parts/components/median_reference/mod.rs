@@ -18,7 +18,8 @@ impl DynNode for Node {
             if !on {
                 return field::clamped_at(colours, [x, y], [0, 0], [w, h]);
             }
-            field::window::sorted(colours, [w.into(), h.into()], x.into(), y.into()).map(|v| v[4])
+            let sorted = field::window::sorted(colours, [w.into(), h.into()], x.into(), y.into());
+            Rgb(sorted.map(|v| v[4]))
         });
     }
 }

@@ -101,7 +101,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
 ) -> Rgb {
     let d = sun.toward;
     if h.material == 0 {
-        return l.sky;
+        return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     sun::shade(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, h.t, ray, l, sun.toward, sun.strength, |origin| {

@@ -5,6 +5,7 @@
 //! the type's nearest texel at the middle of each pixel ([`Pictures::texel`]). A side of none is
 //! marked by [`NONE`]: the observer sees the pictures alone, not the materials' flat colours.
 //! No materials: one row of sides of none (material 1, past the end, has none).
+use crate::image::Rgb;
 use mr_core::Vec3;
 
 use super::pictures::Pictures;
@@ -37,7 +38,7 @@ pub fn sheet(p: &Pictures) -> Image {
         let material = u16::try_from(row + 1).unwrap_or(u16::MAX);
         p.texel(material, side as usize, place).unwrap_or_else(|| mark(i, j))
     };
-    Image::of(w, h, (0..h).flat_map(|y| (0..w).map(move |x| at(x, y))))
+    Image::of(w, h, (0..h).flat_map(|y| (0..w).map(move |x| Rgb(at(x, y)))))
 }
 
 /// The pictures in their stored form as a sheet; `extent` is not theirs (they are no grid).

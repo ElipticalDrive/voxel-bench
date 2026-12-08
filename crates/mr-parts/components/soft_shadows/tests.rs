@@ -19,7 +19,7 @@ impl RayQuery<Plain> for Roof {
 }
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
-const COLOUR: Rgb = [0.5, 0.25, 1.0];
+const COLOUR: Rgb = Rgb([0.5, 0.25, 1.0]);
 
 /// The share of the sun seen at x on the ground (y = 0, facing up) under `roof`, the sun
 /// straight up, of `rays` rays at `radius`: read back from the colour.
@@ -28,7 +28,7 @@ fn seen(x: f32, roof: &Roof, radius: f32, rays: u32) -> f32 {
     let node = Node { held: 0, rays, radius, features: PhantomData };
     let h = ray_query::axis_hit(1.0, [0, -1, 0], [0, 1, 0], 1);
     let ray = Ray { origin: [x, 1.0, 0.25], dir: [0.0, -1.0, 0.0] };
-    let list = [materials::Material { colour: COLOUR }];
+    let list = [materials::Material { colour: *COLOUR }];
     let c = shade::<Full, Plain, _, ()>(&h, &ray, [3, 5], &node, &list, &LIGHTS, &sun, roof, None);
     (c[0] - COLOUR[0] * LIGHTS.sides[2]) / COLOUR[0]
 }
@@ -58,7 +58,7 @@ fn radius_0_is_one_shadow_ray() {
     let mut s = 4242u64;
     let mut next = move || mr_seeded::next(&mut s);
     let f = |w: u32| (w >> 8) as f32 / 16_777_216.0;
-    let list = [materials::Material { colour: COLOUR }, materials::Material { colour: [0.3, 0.6, 0.9] }];
+    let list = [materials::Material { colour: *COLOUR }, materials::Material { colour: [0.3, 0.6, 0.9] }];
     for i in 0..4000 {
         let d = [f(next()) * 2.0 - 1.0, f(next()) + 1.0 / 16.0, f(next()) * 2.0 - 1.0];
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -74,7 +74,7 @@ fn radius_0_is_one_shadow_ray() {
         let dir = sun.toward;
         let c = if h.material == 0 { LIGHTS.sky } else { materials::colour(&list, h.material) };
         let n = h.part::<crate::edges::ray_query::Orientation>();
-        let one = if h.material == 0 { LIGHTS.sky } else { sun::shade(c, n, h.t, &ray, &LIGHTS, sun.toward, sun.strength, |origin| if roof.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 }) };
+        let one = if h.material == 0 { LIGHTS.sky } else { *sun::shade(c, n, h.t, &ray, &LIGHTS, sun.toward, sun.strength, |origin| if roof.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 }) };
         assert_eq!(got.map(f32::to_bits), one.map(f32::to_bits), "case {i}");
     }
 }

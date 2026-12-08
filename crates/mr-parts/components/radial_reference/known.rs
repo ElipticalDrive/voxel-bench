@@ -11,12 +11,16 @@ use crate::edges::field;
 use crate::image::Rgb;
 use mr_core::known::Known;
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
+fn case(
+    name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, out: Vec<impl Into<Rgb>>,
+) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     field::map::case(name, View { w, h, ..View::EMPTY }, colours, out)
 }
 
 pub fn answers() -> Vec<Known> {
-    let row = |v: &[f32]| v.iter().map(|&v| [v; 3]).collect::<Vec<Rgb>>();
+    let row = |v: &[f32]| v.iter().map(|&v| Rgb([v; 3])).collect::<Vec<Rgb>>();
     let mut dot = vec![0.0; 17];
     dot[12] = 8.0;
     let mut smear = vec![0.0; 17];

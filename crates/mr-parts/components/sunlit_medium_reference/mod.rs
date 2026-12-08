@@ -56,7 +56,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
     h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>,
 ) -> Rgb {
     let (c, length) = if h.material == 0 {
-        (l.sky, FAR)
+        (Rgb(l.sky), FAR)
     } else {
         let n = h.part::<Orientation>();
         let seen = |origin| if query.cast(&Ray { origin, dir: sun.toward }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
@@ -68,7 +68,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
     }
     let kept = (-density * length).exp();
     let s = scattered(ray, length, density, node.steps, sun.toward, query);
-    [0, 1, 2].map(|k| (f64::from(c[k]) * kept + f64::from(sun.strength[k]) * s) as f32)
+    Rgb([0, 1, 2].map(|k| (f64::from(c[k]) * kept + f64::from(sun.strength[k]) * s) as f32))
 }
 
 /// The node: the parts its hits hold, the medium's density and the parts of a ray.

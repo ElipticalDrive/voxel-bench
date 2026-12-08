@@ -94,7 +94,7 @@ impl DynNode for Node {
         for y in io.rows[0]..io.rows[1] {
             for x in 0..w {
                 let c = self.pixel(&colours.values, &lumas, [w as i64, h as i64], x as i64, y as i64);
-                values.push(c.map(|c| c as f32));
+                values.push(Rgb(c.map(|c| c as f32)));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));

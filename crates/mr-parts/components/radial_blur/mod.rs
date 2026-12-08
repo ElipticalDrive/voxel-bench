@@ -23,7 +23,7 @@ fn blur(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: &Radial) -> Rgb {
         let v = field::clamped_at(colours, px, d.map(|d| field::radial::step(d, s, i, den)), size);
         (0..3).for_each(|k| sum[k].add(v[k], 1));
     }
-    sum.map(|s| s.mean())
+    Rgb(sum.map(|s| s.mean()))
 }
 
 const WGSL: &str = concat!(
@@ -90,28 +90,30 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Radial, blur, field};
     use crate::same_bits::{Made, same_bits};
 
     /// Random whole knobs, ties among the samples, frames from 1x1 to 40x9.
-    fn made(m: &mut Made, _: usize) -> (Radial, [u32; 2], Vec<[f32; 3]>, [u32; 2]) {
+    fn made(m: &mut Made, _: usize) -> (Radial, [u32; 2], Vec<Rgb>, [u32; 2]) {
         let size = [1 + m.below(40), 1 + m.below(9)];
         let r = Radial {
             samples: 1 + m.below(16),
             share: [0, 64, 128, 256, m.below(257)][m.below(5) as usize],
             centre: [0, 1].map(|_| [0, 32768, 65536, m.below(65537)][m.below(4) as usize]),
         };
-        let colours = (0..size[0] * size[1]).map(|_| [0, 1, 2].map(|_| m.tie(-1.0, 3.0))).collect();
+        let colours =
+            (0..size[0] * size[1]).map(|_| Rgb([0, 1, 2].map(|_| m.tie(-1.0, 3.0)))).collect();
         (r, size, colours, [m.below(size[0]), m.below(size[1])])
     }
 
     /// Bit for bit the reference: offsets in f64, indices in i64, the mean by expansions.
     #[test]
     fn it_is_its_reference_bit_for_bit() {
-        let ours = |(r, size, colours, px): &(Radial, [u32; 2], Vec<[f32; 3]>, [u32; 2])| {
+        let ours = |(r, size, colours, px): &(Radial, [u32; 2], Vec<Rgb>, [u32; 2])| {
             blur(colours, *px, *size, r).map(f32::to_bits)
         };
-        let reference = |(r, size, colours, px): &(Radial, [u32; 2], Vec<[f32; 3]>, [u32; 2])| {
+        let reference = |(r, size, colours, px): &(Radial, [u32; 2], Vec<Rgb>, [u32; 2])| {
             field::radial::reference(colours, size.map(i64::from), px[0].into(), px[1].into(), r).map(f32::to_bits)
         };
         same_bits(4000, 11, made, ours, reference);
@@ -134,8 +136,8 @@ mod tests {
     /// round(6 i / 28): 0 0 0 1 1 1 1 2), the rest not at all.
     #[test]
     fn a_dot_smears_away_from_the_centre() {
-        let mut colours = vec![[0.0; 3]; 17];
-        colours[12] = [8.0; 3];
+        let mut colours = vec![Rgb([0.0; 3]); 17];
+        colours[12] = Rgb([8.0; 3]);
         let r = Radial { samples: 8, share: 64, centre: [32768, 32768] };
         let got: Vec<f32> = (0..17).map(|x| blur(&colours, [x, 0], [17, 1], &r)[0]).collect();
         let mut want = vec![0.0; 17];

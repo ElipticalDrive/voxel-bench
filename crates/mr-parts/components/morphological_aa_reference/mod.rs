@@ -96,7 +96,8 @@ impl Node {
             }
         }
         let (k, whole, o) = chosen;
-        [0, 1, 2].map(|i| field::mean::rounded(&[(c[i], (whole - k) as i32), (o[i], k as i32)]))
+        let mixed = |i: usize| field::mean::rounded(&[(c[i], (whole - k) as i32), (o[i], k as i32)]);
+        Rgb([0, 1, 2].map(mixed))
     }
 }
 

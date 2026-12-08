@@ -6,6 +6,7 @@
 //! strength times max(0, n . toward), where a ray from the hit point towards the sun meets
 //! nothing (else 0); a miss shows the sky. What the subtype `light` says is added to that.
 use crate::edges::{camera, camera_data, field, lights, materials, ray_query, sunlight};
+use crate::image::Rgb;
 use mr_core::{EdgeOf, MetaField, NodeType};
 
 /// The subtype: how the terms are put together.
@@ -28,7 +29,7 @@ pub fn node_type() -> NodeType {
             EdgeOf::of::<camera::Value>(),
             EdgeOf::of::<ray_query::Value>(),
         ],
-        outputs: vec![EdgeOf::of::<field::Value<[f32; 3]>>()],
+        outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
         form: &[MetaField::IS_COMPARED, LIGHT],
         ..Default::default()
     }

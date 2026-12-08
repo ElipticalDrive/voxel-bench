@@ -33,7 +33,7 @@ impl DynNode for Node {
         let last: &field::Value<Rgb> = io.input(1);
         let (w, rows) = (io.extent[0], io.rows);
         let pairs = colours.rows(w, rows).iter().zip(last.rows(w, rows));
-        let out = Field { values: pairs.map(|(c, l)| [0, 1, 2].map(|i| self.channel(c[i], l[i]))).collect() };
+        let out = Field { values: pairs.map(|(c, l)| Rgb([0, 1, 2].map(|i| self.channel(c[i], l[i])))).collect() };
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }

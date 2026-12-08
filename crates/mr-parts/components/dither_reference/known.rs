@@ -8,7 +8,10 @@ use crate::edges::field;
 use crate::image::Rgb;
 use mr_core::known::Known;
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, levels: Vec<[u8; 3]>) -> Known {
+fn case(
+    name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, levels: Vec<[u8; 3]>,
+) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
     field::map::case(name, View { w, h, ..View::EMPTY }, colours, levels.into_iter().map(Rgb8::of).collect())
 }
 

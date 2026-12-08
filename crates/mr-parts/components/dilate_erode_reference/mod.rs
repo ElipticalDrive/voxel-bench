@@ -18,8 +18,8 @@ impl DynNode for Node {
         field::window::run(io, |[x, y], colours, [w, h]| {
             let sorted = field::window::sorted(colours, [w.into(), h.into()], x.into(), y.into());
             match grow {
-                g if g > 0.0 => sorted.map(|v| v[8]),
-                g if g < 0.0 => sorted.map(|v| v[0]),
+                g if g > 0.0 => Rgb(sorted.map(|v| v[8])),
+                g if g < 0.0 => Rgb(sorted.map(|v| v[0])),
                 _ => field::clamped_at(colours, [x, y], [0, 0], [w, h]),
             }
         });

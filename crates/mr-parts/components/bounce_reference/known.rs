@@ -31,15 +31,16 @@ impl RayQuery<Full> for Floor {
 
 const LIGHTS: Lights = Lights { sky: [0.5, 0.25, 0.125], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 const SUN: Sunlight = Sunlight { toward: [0.0, 0.0, -1.0], strength: [0.5, 0.25, 1.0] };
-const ONE: Rgb = [0.5, 0.25, 1.0];
+const ONE: Rgb = Rgb([0.5, 0.25, 1.0]);
 
 /// Pixel `i` looks along +z from (0.5 + i, 0.5, 0); three frames alike.
-fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<Rgb>) -> Known {
+fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb>>) -> Known {
+    let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
     let query: ray_query::Value<Full> = Arc::new(Floor);
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
-    let list: materials::Value = Arc::new(vec![Material { colour: ONE }]);
+    let list: materials::Value = Arc::new(vec![Material { colour: *ONE }]);
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     let frame = || Frame {
         inputs: vec![

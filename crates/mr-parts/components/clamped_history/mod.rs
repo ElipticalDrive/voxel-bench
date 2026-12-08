@@ -28,7 +28,7 @@ fn clamped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32) ->
         }
     }
     let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
-    [0, 1, 2].map(|k| blend(own[k], last[k].clamp(lo[k], hi[k]), w))
+    Rgb([0, 1, 2].map(|k| blend(own[k], last[k].clamp(lo[k], hi[k]), w)))
 }
 
 const WGSL: &str = concat!(
@@ -100,6 +100,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::clamped;
     use crate::blend::blend;
     use crate::same_bits::{Made, same_bits};
@@ -108,20 +109,20 @@ mod tests {
     #[test]
     fn inside_the_box_is_the_blend() {
         let make = |m: &mut Made, _: usize| {
-            let cs: Vec<[f32; 3]> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).collect();
-            let last = [0, 1, 2].map(|k| cs[m.below(9) as usize][k]);
+            let cs: Vec<Rgb> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).map(Rgb).collect();
+            let last = Rgb([0, 1, 2].map(|k| cs[m.below(9) as usize][k]));
             (cs, last, [0.25_f32, 0.1, 1.0, 0.0][m.below(4) as usize])
         };
-        let ours = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| clamped(cs, [1, 1], [3, 3], last, *w).map(f32::to_bits);
-        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
+        let ours = |(cs, last, w): &(Vec<Rgb>, Rgb, f32)| clamped(cs, [1, 1], [3, 3], last, *w).map(f32::to_bits);
+        let reference = |(cs, last, w): &(Vec<Rgb>, Rgb, f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
         same_bits(3000, 7, make, ours, reference);
     }
 
     #[test]
     fn hand_cases() {
-        let half = vec![[0.5_f32; 3]; 9];
-        assert_eq!(clamped(&half, [1, 1], [3, 3], &[1.0; 3], 0.25), [0.5; 3]);
-        assert_eq!(clamped(&[[0.5; 3]], [0, 0], [1, 1], &[1.0; 3], 0.25), [0.5; 3]);
-        assert_eq!(clamped(&[[1.0; 3]], [0, 0], [1, 1], &[0.0; 3], 0.25), [1.0; 3]);
+        let half = vec![Rgb([0.5_f32; 3]); 9];
+        assert_eq!(clamped(&half, [1, 1], [3, 3], &Rgb([1.0; 3]), 0.25), Rgb([0.5; 3]));
+        assert_eq!(clamped(&[Rgb([0.5; 3])], [0, 0], [1, 1], &Rgb([1.0; 3]), 0.25), Rgb([0.5; 3]));
+        assert_eq!(clamped(&[Rgb([1.0; 3])], [0, 0], [1, 1], &Rgb([0.0; 3]), 0.25), Rgb([1.0; 3]));
     }
 }

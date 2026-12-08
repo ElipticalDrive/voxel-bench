@@ -26,16 +26,18 @@ fn oriented(material: u16, n: [f32; 3]) -> Hit<Full> {
 }
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
-const ONE: Rgb = [0.5, 0.25, 1.0];
-const TWO: Rgb = [0.75, 0.5, 0.125];
+const ONE: Rgb = Rgb([0.5, 0.25, 1.0]);
+const TWO: Rgb = Rgb([0.75, 0.5, 0.125]);
 
-fn case(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], colours_out: Vec<Rgb>) -> Known {
+fn case(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], colours_out: Vec<impl Into<Rgb>>) -> Known {
+    let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
     pictured(name, screen, hits, colours, Pictures::default(), colours_out)
 }
 
-fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], pics: Pictures, colours_out: Vec<Rgb>) -> Known {
+fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], pics: Pictures, colours_out: Vec<impl Into<Rgb>>) -> Known {
+    let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
-    let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour }).collect());
+    let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour: *colour }).collect());
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     Known {
         name,
@@ -51,13 +53,13 @@ fn placed(material: u16, n: [i8; 3], p: [f32; 2]) -> Hit<Full> {
     hit(material, n).with::<Place>(|| p)
 }
 
-const A: Rgb = [0.5, 0.5, 0.5];
-const B: Rgb = [1.0, 0.5, 0.25];
-const C: Rgb = [0.25, 0.75, 1.0];
-const D: Rgb = [0.0, 0.0, 1.0];
+const A: Rgb = Rgb([0.5, 0.5, 0.5]);
+const B: Rgb = Rgb([1.0, 0.5, 0.25]);
+const C: Rgb = Rgb([0.25, 0.75, 1.0]);
+const D: Rgb = Rgb([0.0, 0.0, 1.0]);
 
 fn times(c: Rgb, light: f32) -> Rgb {
-    c.map(|x| x * light)
+    Rgb(c.map(|x| x * light))
 }
 
 pub fn answers() -> Vec<Known> {
@@ -79,7 +81,7 @@ pub fn answers() -> Vec<Known> {
             &[ONE, TWO],
             vec![
                 // A miss: the sky.
-                [0.1, 0.2, 0.3],
+                Rgb([0.1, 0.2, 0.3]),
                 // Material 1 facing +y: light 1.
                 ONE,
                 // Material 2 facing +x: 0.5.
@@ -124,7 +126,7 @@ pub fn answers() -> Vec<Known> {
             &[ONE, TWO],
             Pictures {
                 sides: vec![[None, None, Some(0), None, None, None]],
-                pictures: vec![Picture { size: [2, 2], texels: vec![A, B, C, D] }],
+                pictures: vec![Picture { size: [2, 2], texels: vec![*A, *B, *C, *D] }],
             },
             vec![
                 // Column 1 of row 0, light 1.

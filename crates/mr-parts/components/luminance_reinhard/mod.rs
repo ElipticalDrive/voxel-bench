@@ -18,10 +18,10 @@ fn pixel(c: &Rgb, w2: f32) -> Rgb {
     let (r, g, b) = (c[0].max(0.0), c[1].max(0.0), c[2].max(0.0));
     let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if l <= 0.0 {
-        return [0.0; 3];
+        return Rgb([0.0; 3]);
     }
     let s = l * (1.0 + l / w2) / (1.0 + l) / l;
-    [r * s, g * s, b * s]
+    Rgb([r * s, g * s, b * s])
 }
 
 const WGSL: &str = concat!(
@@ -82,6 +82,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::pixel;
 
     /// The per-channel curve of the tone type's reference, in f64 rounded once.
@@ -105,7 +106,7 @@ mod tests {
         let (mut same, n) = (0, 4000);
         for _ in 0..n {
             let c = next() * 8.0;
-            let got = pixel(&[c, c, c], 4.0);
+            let got = pixel(&Rgb([c, c, c]), 4.0);
             let want = plain(c, 2.0);
             let steps = (got[0].to_bits() as i64 - want.to_bits() as i64).abs();
             assert!(steps <= 8 && got[0] == got[1] && got[1] == got[2], "c {c}: {got:?} against {want}");
@@ -115,10 +116,10 @@ mod tests {
         assert!(same * 10 >= n, "only {same} of {n} equal");
         for _ in 0..n {
             let c = [next() * 8.0 + 0.01, next() * 8.0 + 0.01, next() * 8.0 + 0.01];
-            let o = pixel(&c, 4.0);
+            let o = pixel(&Rgb(c), 4.0);
             assert!((o[0] / o[1] / (c[0] / c[1]) - 1.0).abs() < 1e-5, "{c:?} to {o:?}");
         }
-        assert_eq!(pixel(&[1.0, 1.0, 1.0], 4.0)[0], 0.625);
-        assert_eq!(pixel(&[0.0, -1.0, 0.0], 4.0)[1], 0.0);
+        assert_eq!(pixel(&Rgb([1.0, 1.0, 1.0]), 4.0)[0], 0.625);
+        assert_eq!(pixel(&Rgb([0.0, -1.0, 0.0]), 4.0)[1], 0.0);
     }
 }

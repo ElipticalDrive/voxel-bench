@@ -34,7 +34,8 @@ impl DynNode for Node {
         let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
             let i = (y * w + x) as usize;
             let c = colours.values[i];
-            if self.steps == 0 { c } else { c.map(|c| ((c as f64 + s * plane[i]) as f32).max(0.0)) }
+            let grained = |c: f32| ((c as f64 + s * plane[i]) as f32).max(0.0);
+            if self.steps == 0 { c } else { Rgb(c.map(grained)) }
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

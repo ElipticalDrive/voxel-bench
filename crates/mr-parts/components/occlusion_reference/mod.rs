@@ -46,7 +46,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, rays: u32, pics: Option<&Pictures>,
 ) -> Rgb {
     if h.material == 0 {
-        return l.sky;
+        return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
@@ -69,7 +69,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
             .count();
         share = free as f32 / rays as f32;
     }
-    [0, 1, 2].map(|k| c[k] * side * share + c[k] * sun.strength[k] * direct)
+    Rgb([0, 1, 2].map(|k| c[k] * side * share + c[k] * sun.strength[k] * direct))
 }
 
 /// The node; its field: the parts its hits hold.

@@ -56,7 +56,7 @@ fn fog<S: Set>(node: &Node, c: Rgb, h: &Hit<S>, sky: Rgb) -> Rgb {
     if tau == 0.0 {
         return c;
     }
-    lights::medium::through([tau; 3], 1.0, c, sky)
+    Rgb(lights::medium::through([tau; 3], 1.0, *c, *sky))
 }
 
 const WGSL: &str = "
@@ -89,7 +89,7 @@ fn $self.fogged(px: vec2<u32>, screen: vec2<u32>, c: Rgb, h: $type.hits) -> Rgb 
 /// `fog` per pixel, for scalar code built together, its hits holding `S`.
 #[inline]
 pub fn fogged<S: Set>(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb, h: &Hit<S>, l: &Lights) -> Rgb {
-    fog(node, *c, h, l.sky)
+    fog(node, *c, h, Rgb(l.sky))
 }
 ray_query::holdings!(fogged<>(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb, h: &Hit<O>, l: &Lights) -> Rgb);
 
@@ -102,7 +102,7 @@ impl ray_query::Holding for Node {
         let out = Field::from_fn(size, io.rows, |px| {
             let i = (px[1] * size[0] + px[0]) as usize;
             let h = hits.values.get(i).copied().unwrap_or(Hit::MISS);
-            fog(self, colours.values.get(i).copied().unwrap_or([0.0; 3]), &h, sky)
+            fog(self, colours.values.get(i).copied().unwrap_or(Rgb([0.0; 3])), &h, Rgb(sky))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

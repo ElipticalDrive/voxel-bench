@@ -20,7 +20,7 @@ impl DynNode for Node {
         let (s, w) = (hash(self.seed), io.extent[0]);
         let out = Field::from_fn(io.extent, io.rows, |px| {
             let i = px[1] * w + px[0];
-            [0, 1, 2].map(|k| number(hash(s ^ (3 * i + k)), 0.0, 4.0, &[0.0, 1.0, 2.0]))
+            Rgb([0, 1, 2].map(|k| number(hash(s ^ (3 * i + k)), 0.0, 4.0, &[0.0, 1.0, 2.0])))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

@@ -72,7 +72,7 @@ fn posterize(c: &Rgb, levels: u32) -> Rgb {
     if levels >= MOST {
         return *c;
     }
-    c.map(|c| channel(c, levels - 1))
+    Rgb(c.map(|c| channel(c, levels - 1)))
 }
 
 /// `posterized` per pixel, for scalar code built together.
@@ -104,6 +104,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{MOST, channel, posterize};
 
     /// The nearest of the levels k / n rounded to f32, by the distances to all of them in f64
@@ -142,8 +143,8 @@ mod tests {
     /// 256 levels the input bit for bit; 2 levels black or white.
     #[test]
     fn the_upper_end_gives_the_input_back() {
-        let c = [0.3, -0.0, 7.5];
+        let c = Rgb([0.3, -0.0, 7.5]);
         assert_eq!(posterize(&c, MOST).map(f32::to_bits), c.map(f32::to_bits));
-        assert_eq!(posterize(&c, 2), [0.0, 0.0, 1.0]);
+        assert_eq!(posterize(&c, 2), Rgb([0.0, 0.0, 1.0]));
     }
 }

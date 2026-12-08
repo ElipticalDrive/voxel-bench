@@ -23,7 +23,7 @@ impl Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| c.map(|c| self.channel(c)));
+        field::map::run(io, |_, c: &Rgb| Rgb(c.map(|c| self.channel(c))));
     }
 }
 

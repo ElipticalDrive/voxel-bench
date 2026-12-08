@@ -74,7 +74,7 @@ fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], 
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], seed: u32, frame: u32, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>) -> Rgb {
     if h.material == 0 {
-        return l.sky;
+        return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
@@ -87,10 +87,10 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u3
             let p = [0, 1, 2].map(|k| origin[k] + dir[k] * b.t);
             let m = face(p, b.cell);
             let at = || (ray_query::side(m), ray_query::place(&Ray { origin, dir }, b.t, b.cell, m));
-            lit(pictures::surface(list, pics, b.material, at), p, m, l, sun, query).0
+            *lit(pictures::surface(list, pics, b.material, at), p, m, l, sun, query).0
         }
     };
-    [0, 1, 2].map(|k| own[k] + c[k] * bounced[k])
+    Rgb([0, 1, 2].map(|k| own[k] + c[k] * bounced[k]))
 }
 
 /// The node: the parts its hits hold, its seed and the frame's number (how many frames

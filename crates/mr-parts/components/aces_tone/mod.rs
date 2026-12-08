@@ -38,12 +38,12 @@ pub struct Node;
 /// `toned` per pixel, for scalar code built together.
 #[inline]
 pub fn toned(_: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    c.map(channel)
+    Rgb(c.map(channel))
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| c.map(channel));
+        field::map::run(io, |_, c: &Rgb| Rgb(c.map(channel)));
     }
 }
 

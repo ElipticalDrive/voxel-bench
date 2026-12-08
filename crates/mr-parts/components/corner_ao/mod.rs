@@ -78,7 +78,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Pictures>,
 ) -> Rgb {
     if h.material == 0 {
-        return l.sky;
+        return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
@@ -91,7 +91,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
         direct = facing;
     }
     let share = if n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
-    [0, 1, 2].map(|k| c[k] * side * share + c[k] * sun.strength[k] * direct)
+    Rgb([0, 1, 2].map(|k| c[k] * side * share + c[k] * sun.strength[k] * direct))
 }
 
 /// The same per pixel, in WGSL.
@@ -328,6 +328,6 @@ mod tests {
         let l = Lights { sky: [0.1; 3], sides: [0.5; 6] };
         let sun = Sunlight { toward: [0.0, 1.0, 0.0], strength: [1.0, 1.0, 1.0] };
         let got = shade(&hit, &ray, &list, &l, &sun, &q, None);
-        assert_eq!(got, [0.5 * 0.5 + 0.5, 0.25 * 0.5 + 0.25, 0.5 + 1.0]);
+        assert_eq!(got, Rgb([0.5 * 0.5 + 0.5, 0.25 * 0.5 + 0.25, 0.5 + 1.0]));
     }
 }

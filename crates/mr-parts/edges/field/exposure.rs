@@ -46,12 +46,12 @@ pub fn neutral(c: Rgb, exposure: f32) -> Rgb {
     let c = c.map(|v| v - offset);
     let peak = c[0].max(c[1].max(c[2]));
     if peak < 0.76 {
-        return c;
+        return Rgb(c);
     }
     let top = 1.0 - 0.0576 / (peak + 0.24 - 0.76);
     let s = top / peak;
     let g = 1.0 - 1.0 / (0.15 * (peak - top) + 1.0);
     let (keep, grey) = (1.0 - g, top * g);
     let scale = s * keep;
-    c.map(|v| v * scale + grey)
+    Rgb(c.map(|v| v * scale + grey))
 }

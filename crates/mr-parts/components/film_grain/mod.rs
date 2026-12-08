@@ -33,7 +33,7 @@ fn grain(px: [u32; 2], c: &Rgb, node: &Node, frame: u32) -> Rgb {
         return *c;
     }
     let g = offset(px, node.strength, node.seed, frame);
-    c.map(|c| (c + g).max(0.0))
+    Rgb(c.map(|c| (c + g).max(0.0)))
 }
 
 const WGSL: &str = concat!(
@@ -94,6 +94,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, grain, offset, strength};
 
     /// The strength is taken down to 4096ths within 0 ..= 1.
@@ -108,7 +109,7 @@ mod tests {
     /// another grain, and black never below 0.
     #[test]
     fn grain_is_bounded_exact_and_0_gives_the_input() {
-        let c = [0.3, -0.0, 7.5];
+        let c = Rgb([0.3, -0.0, 7.5]);
         let off = Node { strength: 0.0, seed: 3 };
         let on = Node { strength: 1.0, seed: 3 };
         let (mut sum, mut differ) = (0.0, 0);
@@ -119,7 +120,7 @@ mod tests {
                 assert!((-0.5..0.5).contains(&g), "{g}");
                 let s = strength(0.3);
                 assert_eq!(offset([x, y], s, 3, 0) as f64, s as f64 * g as f64);
-                assert!(grain([x, y], &[0.0; 3], &on, 0).iter().all(|&v| v >= 0.0));
+                assert!(grain([x, y], &Rgb([0.0; 3]), &on, 0).iter().all(|&v| v >= 0.0));
                 sum += g as f64;
                 differ += (offset([x, y], 1.0, 4, 0) != g) as u32;
             }

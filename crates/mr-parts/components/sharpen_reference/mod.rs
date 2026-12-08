@@ -32,7 +32,7 @@ impl Node {
             return c;
         }
         let near = [colour(x, y - 1), colour(x, y + 1), colour(x - 1, y), colour(x + 1, y)];
-        [0, 1, 2].map(|k| {
+        Rgb([0, 1, 2].map(|k| {
             let hi = near.iter().map(|v| v[k]).fold(c[k], f32::max);
             let lo = near.iter().map(|v| v[k]).fold(c[k], f32::min);
             if hi == lo {
@@ -42,7 +42,7 @@ impl Node {
             let weight = self.strength * ((sum - self.adapt * (hi - lo)) / sum);
             let mean = ((near[0][k] + near[1][k]) + (near[2][k] + near[3][k])) / 4.0;
             (c[k] + weight * (c[k] - mean)).clamp(lo, hi)
-        })
+        }))
     }
 }
 

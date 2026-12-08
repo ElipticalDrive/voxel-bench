@@ -33,7 +33,7 @@ fn in_the_open_the_closed_form() {
         let s = scattered(&ray, length, f64::from(density), steps, sun.toward, &Open);
         assert!((s - all).abs() < 1.0e-12, "{density} {steps}: {s} {all}");
         let c = shade::<Full, Plain, _, ()>(&h, &ray, &Node { held: 0, density: 0.0, steps, features: PhantomData }, &LIST, &LIGHTS, &sun, &Open, None);
-        let surface = if material == 0 { LIGHTS.sky } else { sun::shade(LIST[0].colour, [0.0, 1.0, 0.0], h.t, &ray, &LIGHTS, sun.toward, sun.strength, |_| 1.0) };
+        let surface = if material == 0 { LIGHTS.sky } else { *sun::shade(LIST[0].colour, [0.0, 1.0, 0.0], h.t, &ray, &LIGHTS, sun.toward, sun.strength, |_| 1.0) };
         assert_eq!(c.map(f32::to_bits), surface.map(f32::to_bits));
         let got = shade::<Full, Plain, _, ()>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &sun, &Open, None);
         for k in 0..3 {

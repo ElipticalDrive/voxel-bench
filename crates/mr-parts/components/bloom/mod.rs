@@ -32,7 +32,7 @@ fn glow(colours: &[Rgb], px: [u32; 2], size: [u32; 2], t: f32) -> Rgb {
         sum = [0, 1, 2].map(|k| sum[k] + kj * row[k]);
     }
     let c = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
-    [0, 1, 2].map(|k| c[k] + sum[k] / 256.0)
+    Rgb([0, 1, 2].map(|k| c[k] + sum[k] / 256.0))
 }
 
 const WGSL: &str = "
@@ -105,6 +105,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{KERNEL, glow};
 
     /// Over random frames from 1x1 to 9x7 (half the pixels above the threshold), every pixel
@@ -119,7 +120,7 @@ mod tests {
             s as f32 / u32::MAX as f32
         };
         for (w, h) in [(1, 1), (2, 1), (5, 1), (9, 7), (3, 8)] {
-            let colours: Vec<[f32; 3]> = (0..w * h).map(|_| [0, 1, 2].map(|_| next() * 4.0 - 1.0)).collect();
+            let colours: Vec<Rgb> = (0..w * h).map(|_| [0, 1, 2].map(|_| next() * 4.0 - 1.0)).map(Rgb).collect();
             let near = |p: i32, n: u32| p.clamp(0, n as i32 - 1) as u32;
             let bright = |x: u32, y: u32, k: usize| (colours[(y * w + x) as usize][k] as f64 - 1.0).max(0.0);
             for y in 0..h {
@@ -138,6 +139,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(glow(&[[3.0, 0.5, 1.0]], [0, 0], [1, 1], 1.0), [5.0, 0.5, 1.0]);
+        assert_eq!(glow(&[Rgb([3.0, 0.5, 1.0])], [0, 0], [1, 1], 1.0), Rgb([5.0, 0.5, 1.0]));
     }
 }

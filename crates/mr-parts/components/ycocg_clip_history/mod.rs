@@ -23,7 +23,7 @@ fn to_ycocg(c: &Rgb) -> [f32; 3] {
 /// The colour of a YCoCg.
 #[inline]
 fn from_ycocg(y: [f32; 3]) -> Rgb {
-    [y[0] + y[1] - y[2], y[0] + y[2], y[0] - y[1] - y[2]]
+    Rgb([y[0] + y[1] - y[2], y[0] + y[2], y[0] - y[1] - y[2]])
 }
 
 /// The pixel `px` of a `size` frame blended with `last` clamped into its 3x3 neighbourhood in
@@ -45,7 +45,7 @@ fn clamped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32) ->
     let y = to_ycocg(last);
     let inside = (0..3).all(|k| lo[k] <= y[k] && y[k] <= hi[k]);
     let h = if inside { *last } else { from_ycocg([0, 1, 2].map(|k| y[k].clamp(lo[k], hi[k]))) };
-    [0, 1, 2].map(|k| blend(own[k], h[k], w))
+    Rgb([0, 1, 2].map(|k| blend(own[k], h[k], w)))
 }
 
 const WGSL: &str = concat!(
@@ -126,6 +126,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{clamped, from_ycocg, to_ycocg};
     use crate::blend::blend;
     use crate::same_bits::{Made, same_bits};
@@ -134,21 +135,21 @@ mod tests {
     #[test]
     fn inside_the_box_is_the_blend() {
         let make = |m: &mut Made, _: usize| {
-            let cs: Vec<[f32; 3]> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).collect();
+            let cs: Vec<Rgb> = (0..9).map(|_| [m.tie(0.0, 2.0), m.tie(0.0, 2.0), m.tie(0.0, 2.0)]).map(Rgb).collect();
             let last = cs[m.below(9) as usize];
             (cs, last, [0.25_f32, 0.1, 1.0, 0.0][m.below(4) as usize])
         };
-        let ours = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| clamped(cs, [1, 1], [3, 3], last, *w).map(f32::to_bits);
-        let reference = |(cs, last, w): &(Vec<[f32; 3]>, [f32; 3], f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
+        let ours = |(cs, last, w): &(Vec<Rgb>, Rgb, f32)| clamped(cs, [1, 1], [3, 3], last, *w).map(f32::to_bits);
+        let reference = |(cs, last, w): &(Vec<Rgb>, Rgb, f32)| [0, 1, 2].map(|k| blend(cs[4][k], last[k], *w).to_bits());
         same_bits(3000, 7, make, ours, reference);
     }
 
     #[test]
     fn hand_cases() {
-        assert_eq!(to_ycocg(&[1.0, 0.0, 0.0]), [0.25, 0.5, -0.25]);
-        assert_eq!(from_ycocg([0.25, 0.5, -0.25]), [1.0, 0.0, 0.0]);
-        let half = vec![[0.5_f32; 3]; 9];
-        assert_eq!(clamped(&half, [1, 1], [3, 3], &[1.0, 0.0, 0.0], 0.25), [0.5; 3]);
-        assert_eq!(clamped(&[[0.5; 3]], [0, 0], [1, 1], &[1.0; 3], 0.25), [0.5; 3]);
+        assert_eq!(to_ycocg(&Rgb([1.0, 0.0, 0.0])), [0.25, 0.5, -0.25]);
+        assert_eq!(from_ycocg([0.25, 0.5, -0.25]), Rgb([1.0, 0.0, 0.0]));
+        let half = vec![Rgb([0.5_f32; 3]); 9];
+        assert_eq!(clamped(&half, [1, 1], [3, 3], &Rgb([1.0, 0.0, 0.0]), 0.25), Rgb([0.5; 3]));
+        assert_eq!(clamped(&[Rgb([0.5; 3])], [0, 0], [1, 1], &Rgb([1.0; 3]), 0.25), Rgb([0.5; 3]));
     }
 }

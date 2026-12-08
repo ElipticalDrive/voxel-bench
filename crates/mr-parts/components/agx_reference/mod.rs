@@ -36,7 +36,7 @@ fn agx(c: Rgb) -> Rgb {
         let x = (v.max(1e-10).log2().clamp(lo, hi) - lo) / (hi - lo);
         SIGMOID.iter().fold(0.0, |p, k| p * x + k)
     });
-    by(&OUTSET, s).map(|v| v.max(0.0).powf(2.2) as f32)
+    Rgb(by(&OUTSET, s).map(|v| v.max(0.0).powf(2.2) as f32))
 }
 
 impl DynNode for Node {

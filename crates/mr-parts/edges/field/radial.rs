@@ -114,5 +114,5 @@ pub fn reference(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64, r: &Radial) 
         let c = colours.get(index).copied().unwrap_or_default();
         (0..3).for_each(|k| values[k].push((c[k], 1)));
     }
-    values.map(|v| super::mean::rounded(&v))
+    Rgb(values.map(|v| super::mean::rounded(&v)))
 }

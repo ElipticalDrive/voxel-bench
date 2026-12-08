@@ -77,7 +77,7 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     }
     let o = 0.5 - d as f32 / (d1 + d2) as f32;
     let cs = at(side * across[0], side * across[1]);
-    [0, 1, 2].map(|k| c[k] + o * (cs[k] - c[k]))
+    Rgb([0, 1, 2].map(|k| c[k] + o * (cs[k] - c[k])))
 }
 
 const WGSL: &str = concat!(
@@ -212,10 +212,11 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, smooth};
 
     /// Random colours from -1 to 3 in frames from 1x1 to 9x7.
-    fn frames() -> Vec<([u32; 2], Vec<[f32; 3]>)> {
+    fn frames() -> Vec<([u32; 2], Vec<Rgb>)> {
         let mut s = 0xdead_beef_u32;
         let mut next = || {
             s ^= s << 13;
@@ -224,7 +225,7 @@ mod tests {
             s as f32 / u32::MAX as f32
         };
         let sizes = [[1, 1], [2, 1], [5, 1], [9, 7], [3, 8]];
-        sizes.map(|[w, h]| ([w, h], (0..w * h).map(|_| [0, 1, 2].map(|_| next() * 4.0 - 1.0)).collect())).to_vec()
+        sizes.map(|[w, h]| ([w, h], (0..w * h).map(|_| [0, 1, 2].map(|_| next() * 4.0 - 1.0)).map(Rgb).collect())).to_vec()
     }
 
     /// `contrast` 1 or `search` 0 gives every pixel back bit for bit; the defaults change some.
@@ -250,13 +251,13 @@ mod tests {
     /// (their nearer end 1 pixel away, the farther 3); every other pixel stays.
     #[test]
     fn a_step_is_smoothed_at_its_corners() {
-        let (k, z) = ([0.5, 1.0, 0.25], [0.0; 3]);
+        let (k, z) = (Rgb([0.5, 1.0, 0.25]), Rgb([0.0; 3]));
         let mut colours = vec![z; 6];
         colours.extend([z, z, k, k, k, z]);
         let on = Node { contrast: 0.125, floor: 0.03125, search: 8 };
         for (i, c) in colours.iter().enumerate() {
             let got = smooth(&colours, [i as u32 % 6, i as u32 / 6], [6, 2], &on);
-            let want = if i == 8 || i == 10 { [0.375, 0.75, 0.1875] } else { *c };
+            let want = if i == 8 || i == 10 { Rgb([0.375, 0.75, 0.1875]) } else { *c };
             assert_eq!(got, want, "pixel {i}");
         }
     }

@@ -25,7 +25,7 @@ fn median(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     let mut v = field::window::gather(colours, px, size);
     for (a, b) in EXCHANGES {
         let (lo, hi) = ([0, 1, 2].map(|k| v[a][k].min(v[b][k])), [0, 1, 2].map(|k| v[a][k].max(v[b][k])));
-        (v[a], v[b]) = (lo, hi);
+        (*v[a], *v[b]) = (lo, hi);
     }
     v[4]
 }
@@ -89,11 +89,12 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, field, median};
 
     /// Colours of few distinct values (many ties, both zeros among them) in frames from 1x1
     /// to 9x7.
-    fn frames() -> Vec<([u32; 2], Vec<[f32; 3]>)> {
+    fn frames() -> Vec<([u32; 2], Vec<Rgb>)> {
         let mut s = 0x9e37_79b9_u32;
         let mut next = || {
             s ^= s << 13;
@@ -103,7 +104,7 @@ mod tests {
         };
         let sizes = [[1, 1], [2, 1], [1, 3], [5, 2], [9, 7], [3, 8], [6, 6]];
         let mut colour = || [0, 1, 2].map(|_| next());
-        sizes.iter().flat_map(|&[w, h]| (0..20).map(move |_| [w, h])).map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).collect())).collect()
+        sizes.iter().flat_map(|&[w, h]| (0..20).map(move |_| [w, h])).map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).map(Rgb).collect())).collect()
     }
 
     /// Every pixel the fifth of its window's nine values sorted, by value; `off` the pixel
@@ -116,7 +117,7 @@ mod tests {
                 for x in 0..size[0] {
                     let got = median(&colours, [x, y], size, &on);
                     let sorted = field::window::sorted(&colours, size.map(i64::from), x.into(), y.into());
-                    assert_eq!(got, sorted.map(|v| v[4]), "{x}, {y} of {size:?}");
+                    assert_eq!(got, Rgb(sorted.map(|v| v[4])), "{x}, {y} of {size:?}");
                     let c = field::clamped_at(&colours, [x, y], [0, 0], size);
                     assert_eq!(median(&colours, [x, y], size, &off).map(f32::to_bits), c.map(f32::to_bits));
                 }
@@ -128,7 +129,7 @@ mod tests {
     /// stays where it is.
     #[test]
     fn a_dot_goes_and_an_edge_stays() {
-        let (z, b) = ([0.0; 3], [1.0; 3]);
+        let (z, b) = (Rgb([0.0; 3]), Rgb([1.0; 3]));
         let on = Node { on: true };
         let dot = vec![z, z, z, z, b, z, z, z, z];
         assert_eq!(median(&dot, [1, 1], [3, 3], &on), z);

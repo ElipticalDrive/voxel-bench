@@ -2,8 +2,62 @@
 //! the linear colour fields hold.
 use std::{fs, io, path::Path};
 
-/// A linear colour, nominally 0..1 per channel.
-pub type Rgb = mr_core::Vec3;
+/// A linear colour: red, green and blue in linear light, nominally 0..1 per channel but unbounded.
+/// Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(transparent)]
+pub struct Rgb(pub mr_core::Vec3);
+
+impl std::ops::Deref for Rgb {
+    type Target = mr_core::Vec3;
+    #[inline]
+    fn deref(&self) -> &mr_core::Vec3 {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Rgb {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut mr_core::Vec3 {
+        &mut self.0
+    }
+}
+
+impl From<mr_core::Vec3> for Rgb {
+    #[inline]
+    fn from(c: mr_core::Vec3) -> Rgb {
+        Rgb(c)
+    }
+}
+
+impl From<Rgb> for mr_core::Vec3 {
+    #[inline]
+    fn from(c: Rgb) -> mr_core::Vec3 {
+        c.0
+    }
+}
+
+/// Stored as the core's three numbers, in the same words and fields, measured as they are; named
+/// `Rgb` in code of every API holding words, which declares it as its form of the core's vector.
+impl mr_core::Element for Rgb {
+    const WORDS: usize = 3;
+    const TYPES: &'static [mr_core::ApiType] = &[];
+    const SHARED: Option<&'static str> = Some("Rgb");
+    const CATEGORY: mr_core::Category =
+        mr_core::Category::new("colours", "Red, green and blue in linear light, unbounded.");
+    const FIELDS: &'static [mr_core::Field] = <mr_core::Vec3 as mr_core::Element>::FIELDS;
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        self.0.write(out)
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Rgb(mr_core::Vec3::read(w))
+    }
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<mr_core::Difference>> = Some(|a, b| {
+        <mr_core::Vec3 as mr_core::Element>::MEASURE.map_or(vec![], |m| m(&a.0, &b.0))
+    });
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {

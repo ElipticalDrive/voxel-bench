@@ -83,19 +83,21 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::neutral;
 
     /// Black stays black; a very bright colour of any hue tends to white; a grey ramp rises;
     /// the WGSL literals, read as f64 and then as f32, are the f32 values Rust reads.
     #[test]
     fn black_bright_ramp_and_literals() {
-        assert_eq!(neutral([0.0; 3], 1.0), [0.0; 3]);
-        assert_eq!(neutral([-1.0, -2.0, -3.0], 1.0), [0.0; 3]);
+        assert_eq!(neutral(Rgb([0.0; 3]), 1.0), Rgb([0.0; 3]));
+        assert_eq!(neutral(Rgb([-1.0, -2.0, -3.0]), 1.0), Rgb([0.0; 3]));
         for c in [[1e4, 0.0, 0.0], [0.0, 1e4, 3.0], [1e4; 3]] {
-            let t = neutral(c, 1.0);
+            let t = neutral(Rgb(c), 1.0);
             assert!(t.iter().all(|&v| (0.999..=1.0).contains(&v)), "{c:?}: {t:?}");
         }
-        let greys: Vec<f32> = (0..4096).map(|i| neutral([i as f32 / 256.0; 3], 1.0)[1]).collect();
+        let greys: Vec<f32> =
+            (0..4096).map(|i| neutral(Rgb([i as f32 / 256.0; 3]), 1.0)[1]).collect();
         assert!(greys.windows(2).all(|w| w[0] <= w[1]), "not rising");
         for (d, s) in [(0.08, 0.08_f32), (6.25, 6.25), (0.04, 0.04), (0.76, 0.76), (0.0576, 0.0576)] {
             assert_eq!((d as f32).to_bits(), s.to_bits());

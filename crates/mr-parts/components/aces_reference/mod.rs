@@ -22,7 +22,7 @@ fn channel(c: f32) -> f32 {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| c.map(channel));
+        field::map::run(io, |_, c: &Rgb| Rgb(c.map(channel)));
     }
 }
 

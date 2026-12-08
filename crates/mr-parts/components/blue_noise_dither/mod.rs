@@ -97,6 +97,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{level, noise, RANKS};
 
     /// The table is a permutation of 0..256; every level is floor(255 c) or one above; over a
@@ -114,7 +115,7 @@ mod tests {
             let mut up = 0;
             for y in 0..16 {
                 for x in 0..16 {
-                    let got = level([x, y], &[c, c, c]).levels()[0] as i32;
+                    let got = level([x, y], &Rgb([c, c, c])).levels()[0] as i32;
                     assert!(got == k || got == k + 1, "k {k} at {x}, {y}: {got}");
                     let r = RANKS[(y * 16 + x) as usize] as f64;
                     let frac = (c as f64) * 255.0 - k as f64;

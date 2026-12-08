@@ -22,7 +22,7 @@ fn blur(colours: &[Rgb], px: [u32; 2], size: [u32; 2], s: f32) -> Rgb {
     for (c, &w) in v.iter().zip(&WEIGHTS) {
         (0..3).for_each(|k| sum[k].add(c[k], w));
     }
-    [0, 1, 2].map(|k| (1.0 - s) * v[4][k] + s * sum[k].mean())
+    Rgb([0, 1, 2].map(|k| (1.0 - s) * v[4][k] + s * sum[k].mean()))
 }
 
 const WGSL: &str = concat!(
@@ -86,6 +86,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{blur, field};
 
     /// Colours of quarters and halves in a 5x4 frame: every sum exact in any order, so the
@@ -93,13 +94,13 @@ mod tests {
     #[test]
     fn it_is_the_weighted_window_and_0_gives_the_input_back() {
         let size = [5, 4];
-        let colours: Vec<[f32; 3]> = (0..20).map(|i| [(i % 7) as f32 * 0.25, (i % 3) as f32 * 0.5, -0.0]).collect();
+        let colours: Vec<Rgb> = (0..20).map(|i| [(i % 7) as f32 * 0.25, (i % 3) as f32 * 0.5, -0.0]).map(Rgb).collect();
         for i in 0..20u32 {
             let px = [i % 5, i / 5];
             let r = field::window::rows(&colours, [5, 4], px[0].into(), px[1].into());
             let row = |k: usize, j: usize| r[j][0][k] + 2.0 * r[j][1][k] + r[j][2][k];
             let want = [0, 1, 2].map(|k| (row(k, 0) + 2.0 * row(k, 1) + row(k, 2)) / 16.0);
-            assert_eq!(blur(&colours, px, size, 1.0), want, "{px:?}");
+            assert_eq!(blur(&colours, px, size, 1.0), Rgb(want), "{px:?}");
             let same = blur(&colours, px, size, 0.0).map(f32::to_bits);
             assert_eq!(same, colours[i as usize].map(f32::to_bits));
         }
@@ -108,10 +109,10 @@ mod tests {
     /// A flat image stays flat at any strength; a dot spreads as the weights say.
     #[test]
     fn a_flat_image_stays_and_a_dot_spreads_by_the_weights() {
-        let flat = vec![[0.75; 3]; 12];
-        assert!((0..12u32).all(|i| blur(&flat, [i % 4, i / 4], [4, 3], 0.5) == [0.75; 3]));
-        let mut dot = vec![[0.0; 3]; 25];
-        dot[12] = [16.0; 3];
+        let flat = vec![Rgb([0.75; 3]); 12];
+        assert!((0..12u32).all(|i| blur(&flat, [i % 4, i / 4], [4, 3], 0.5) == Rgb([0.75; 3])));
+        let mut dot = vec![Rgb([0.0; 3]); 25];
+        dot[12] = Rgb([16.0; 3]);
         let at = |x, y| blur(&dot, [x, y], [5, 5], 1.0)[0];
         assert_eq!([at(2, 2), at(1, 2), at(1, 1), at(0, 0)], [4.0, 2.0, 1.0, 0.0]);
         assert_eq!(blur(&dot, [2, 2], [5, 5], 0.5)[0], 10.0);

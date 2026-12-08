@@ -15,8 +15,8 @@ fn morph(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     let v = field::window::gather(colours, px, size);
     match node.grow {
         0 => v[4],
-        1 => v.iter().fold(v[4], |m, c| [0, 1, 2].map(|k| m[k].max(c[k]))),
-        _ => v.iter().fold(v[4], |m, c| [0, 1, 2].map(|k| m[k].min(c[k]))),
+        1 => v.iter().fold(v[4], |m, c| Rgb([0, 1, 2].map(|k| m[k].max(c[k])))),
+        _ => v.iter().fold(v[4], |m, c| Rgb([0, 1, 2].map(|k| m[k].min(c[k])))),
     }
 }
 
@@ -75,10 +75,11 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, field, morph};
 
     /// Colours of few distinct values (many ties) in frames from 1x1 to 9x7.
-    fn frames() -> Vec<([u32; 2], Vec<[f32; 3]>)> {
+    fn frames() -> Vec<([u32; 2], Vec<Rgb>)> {
         let mut s = 0x7f4a_7c15_u32;
         let mut next = || {
             s ^= s << 13;
@@ -89,7 +90,7 @@ mod tests {
         let sizes = [[1, 1], [2, 1], [1, 3], [5, 2], [9, 7], [3, 8], [6, 6]];
         let mut colour = || [0, 1, 2].map(|_| next());
         let frames = sizes.iter().flat_map(|&[w, h]| (0..20).map(move |_| [w, h]));
-        frames.map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).collect())).collect()
+        frames.map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).map(Rgb).collect())).collect()
     }
 
     /// Dilation the last of the window's nine values sorted, erosion the first; 0 the pixel
@@ -102,8 +103,8 @@ mod tests {
                 for x in 0..size[0] {
                     let got = nodes.each_ref().map(|n| morph(&colours, [x, y], size, n));
                     let sorted = field::window::sorted(&colours, size.map(i64::from), x.into(), y.into());
-                    assert_eq!(got[0], sorted.map(|v| v[0]), "{x}, {y} of {size:?}");
-                    assert_eq!(got[2], sorted.map(|v| v[8]), "{x}, {y} of {size:?}");
+                    assert_eq!(got[0], Rgb(sorted.map(|v| v[0])), "{x}, {y} of {size:?}");
+                    assert_eq!(got[2], Rgb(sorted.map(|v| v[8])), "{x}, {y} of {size:?}");
                     let c = field::clamped_at(&colours, [x, y], [0, 0], size);
                     assert_eq!(got[1].map(f32::to_bits), c.map(f32::to_bits));
                 }
@@ -114,8 +115,8 @@ mod tests {
     /// A bright dot on black (5x5) grows to its 3x3 square; eroded, it is gone.
     #[test]
     fn a_dot_grows_to_a_square_and_erodes_away() {
-        let mut dot = vec![[0.0; 3]; 25];
-        dot[12] = [1.0; 3];
+        let mut dot = vec![Rgb([0.0; 3]); 25];
+        dot[12] = Rgb([1.0; 3]);
         let at = |grow, i: u32| morph(&dot, [i % 5, i / 5], [5, 5], &Node { grow })[0];
         let square = |i: u32| ((i % 5).abs_diff(2) <= 1 && (i / 5).abs_diff(2) <= 1) as u32 as f32;
         assert!((0..25).all(|i| at(1, i) == square(i)));

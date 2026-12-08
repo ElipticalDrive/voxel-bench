@@ -58,12 +58,12 @@ fn occluders<S: Set>(o: &Occlusion, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2
 #[inline]
 fn darken<S: Set>(o: &Occlusion, c: Rgb, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2]) -> Rgb {
     let (keep, dark) = o.weights(occluders(o, hits, px, size));
-    c.map(|v| {
+    Rgb(c.map(|v| {
         let mut a = Exact::default();
         a.add(f32::from_bits(v.to_bits() & 0x7fff_ffff), keep);
         a.add(0.0, dark);
         f32::from_bits(a.mean().to_bits() | (v.to_bits() & 0x8000_0000))
-    })
+    }))
 }
 
 const WGSL: &str = concat!(
@@ -154,6 +154,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{WGSL, darken, occluders};
     use crate::edges::field::{
         mean::rounded,
@@ -209,7 +210,7 @@ mod tests {
                     };
                     assert_eq!(got_n, want_n, "{x}, {y} of {size:?}");
                     by[(got_n.min(2)) as usize] += 1;
-                    let got = darken(&o, c, &hits, [x, y], size);
+                    let got = darken(&o, Rgb(c), &hits, [x, y], size);
                     if o.reach == 0 || o.strength == 0 || h.material == 0 {
                         assert_eq!(got.map(f32::to_bits), c.map(f32::to_bits));
                     }

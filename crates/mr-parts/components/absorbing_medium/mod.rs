@@ -28,13 +28,13 @@ use crate::image::Rgb;
 fn shade<O: Set, F: Set>(density: [f32; 3], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Pictures>) -> Rgb {
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
-        return lit.map_or([0.0; 3], |l| l.sky);
+        return Rgb(lit.map_or([0.0; 3], |l| l.sky));
     }
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
     let c = lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>());
     match lit {
-        Some(l) => lights::medium::through(density, h.t, c, l.sky),
-        None => c,
+        Some(l) => Rgb(lights::medium::through(density, h.t, c, l.sky)),
+        None => Rgb(c),
     }
 }
 
@@ -215,7 +215,7 @@ mod tests {
             }
             let h = Hit::<Full>::new(t, [0; 3], material).orientation(|| n);
             if material == 0 {
-                assert_eq!(shade(sigma, &h, &list, &f, None), lights.sky);
+                assert_eq!(shade(sigma, &h, &list, &f, None), Rgb(lights.sky));
                 continue;
             }
             let plain = materials::colour(&list, material).map(|c| c * lights.side(n));

@@ -12,7 +12,9 @@ use crate::edges::ray_query::{Full, Hit};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, t: Vec<f32>, out: Vec<Rgb>) -> Known {
+fn case(name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, t: Vec<f32>, out: Vec<impl Into<Rgb>>) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     let colours: Value<Rgb> = Arc::new(Field { values: colours });
     let hits: Value<Hit<Full>> =
         Arc::new(Field { values: t.into_iter().map(|t| Hit::new(t, [0; 3], 1).orientation(|| [0.0, 0.0, 1.0])).collect() });
@@ -27,7 +29,7 @@ pub fn answers() -> Vec<Known> {
     let (k, z, s) = ([1.125, 2.25, 0.5625], [0.0; 3], [0.125, 0.25, 0.0625]);
     let mut dot = vec![z; 25];
     dot[12] = k;
-    let patch: Vec<Rgb> = (0..25).map(|i| if (1..4).contains(&(i % 5)) && (1..4).contains(&(i / 5)) { s } else { z }).collect();
+    let patch: Vec<Rgb> = (0..25).map(|i| if (1..4).contains(&(i % 5)) && (1..4).contains(&(i / 5)) { Rgb(s) } else { Rgb(z) }).collect();
     vec![
         case("every hit at the focus", 3, 2, vec![a, b, c, c, b, a], vec![16.0; 6], vec![a, b, c, c, b, a]),
         case("a flat colour at any distance", 3, 2, vec![g; 6], vec![0.0, 16.0, 30.0, 47.5, 100.0, 1e6], vec![g; 6]),

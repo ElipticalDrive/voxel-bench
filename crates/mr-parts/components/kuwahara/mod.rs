@@ -44,7 +44,7 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb {
         let c = at(o, t);
         (0..3).for_each(|k| sum[k].add(c[k], 1));
     }
-    sum.map(|s| s.mean())
+    Rgb(sum.map(|s| s.mean()))
 }
 
 const WGSL: &str = concat!(
@@ -124,6 +124,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::smooth;
     use crate::same_bits::Made;
 
@@ -135,15 +136,15 @@ mod tests {
         let mut m = Made::new(7);
         let size = [9u32, 7];
         for round in 0..40 {
-            let colours: Vec<[f32; 3]> =
-                (0..63).map(|_| [0, 1, 2].map(|_| if m.chance(1, 3) { 0.25 } else { m.tie(0.0, 1.0) })).collect();
+            let colours: Vec<Rgb> =
+                (0..63).map(|_| [0, 1, 2].map(|_| if m.chance(1, 3) { 0.25 } else { m.tie(0.0, 1.0) })).map(Rgb).collect();
             let r = 1 + round % 4;
             for i in 0..63u32 {
                 let px = [i % 9, i / 9];
                 let same = smooth(&colours, px, size, 0).map(f32::to_bits);
                 assert_eq!(same, colours[i as usize].map(f32::to_bits));
                 let got = smooth(&colours, px, size, r);
-                let quadrant = |q: i32| -> Vec<[f32; 3]> {
+                let quadrant = |q: i32| -> Vec<Rgb> {
                     let (r, x, y) = (r as i32, px[0] as i32, px[1] as i32);
                     let (x0, y0) = (x + q % 2 * r - r, y + q / 2 * r - r);
                     (0..(r + 1) * (r + 1))
@@ -154,14 +155,14 @@ mod tests {
                         })
                         .collect()
                 };
-                let spread = |v: &[[f32; 3]]| {
+                let spread = |v: &[Rgb]| {
                     let l: Vec<f64> = v.iter().map(|&c| f64::from(crate::edges::field::level(c))).collect();
                     let mean = l.iter().sum::<f64>() / l.len() as f64;
                     l.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>()
                 };
-                let quadrants: Vec<Vec<[f32; 3]>> = (0..4).map(quadrant).collect();
+                let quadrants: Vec<Vec<Rgb>> = (0..4).map(quadrant).collect();
                 let least = quadrants.iter().map(|v| spread(v)).fold(f64::INFINITY, f64::min);
-                let near = |v: &[[f32; 3]]| {
+                let near = |v: &[Rgb]| {
                     (0..3).all(|k| {
                         let mean = v.iter().map(|c| f64::from(c[k])).sum::<f64>() / v.len() as f64;
                         (f64::from(got[k]) - mean).abs() <= 1e-6
@@ -170,7 +171,7 @@ mod tests {
                 assert!(quadrants.iter().any(|v| spread(v) <= least * (1.0 + 1e-12) + 1e-9 && near(v)), "{px:?} r {r}");
             }
         }
-        let flat = vec![[0.5f32, 0.25, 0.125]; 63];
-        assert_eq!(smooth(&flat, [4, 3], size, 3), [0.5, 0.25, 0.125]);
+        let flat = vec![Rgb([0.5f32, 0.25, 0.125]); 63];
+        assert_eq!(smooth(&flat, [4, 3], size, 3), Rgb([0.5, 0.25, 0.125]));
     }
 }

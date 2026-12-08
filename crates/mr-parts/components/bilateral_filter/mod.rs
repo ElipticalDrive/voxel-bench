@@ -40,7 +40,7 @@ fn filter(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32, f: u32) -> Rgb 
             (0..3).for_each(|i| sum[i].add(c[i], w));
         }
     }
-    sum.map(|s| s.mean())
+    Rgb(sum.map(|s| s.mean()))
 }
 
 const WGSL: &str = concat!(
@@ -116,6 +116,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{filter, field};
     use crate::same_bits::Made;
 
@@ -126,8 +127,8 @@ mod tests {
         let mut m = Made::new(5);
         let size = [9u32, 7];
         for round in 0..60u32 {
-            let colours: Vec<[f32; 3]> =
-                (0..63).map(|_| [0, 1, 2].map(|_| if m.chance(1, 3) { 0.25 } else { m.tie(0.0, 1.0) })).collect();
+            let colours: Vec<Rgb> =
+                (0..63).map(|_| [0, 1, 2].map(|_| if m.chance(1, 3) { 0.25 } else { m.tie(0.0, 1.0) })).map(Rgb).collect();
             let (r, f) = (1 + round % 4, [1, 3, 8, 40, 255][round as usize % 5]);
             for i in 0..63u32 {
                 let px = [i % 9, i / 9];
@@ -158,11 +159,13 @@ mod tests {
     /// is blurred at the largest (white at half weight).
     #[test]
     fn an_edge_stays_where_the_falloff_is_small() {
-        let flat = vec![[0.75; 3]; 12];
-        assert!((0..12u32).all(|i| filter(&flat, [i % 4, i / 4], [4, 3], 2, 8) == [0.75; 3]));
-        let edge: Vec<[f32; 3]> = (0..16).map(|i| [if i % 4 < 2 { 0.0 } else { 1.0 }; 3]).collect();
-        assert_eq!(filter(&edge, [1, 1], [4, 4], 2, 8), [0.0; 3]);
-        assert_eq!(filter(&edge, [2, 1], [4, 4], 2, 8), [1.0; 3]);
-        assert_eq!(filter(&edge, [1, 1], [4, 4], 2, 255), [0.2; 3], "weights 96 black, 24 white");
+        let flat = vec![Rgb([0.75; 3]); 12];
+        assert!((0..12u32).all(|i| filter(&flat, [i % 4, i / 4], [4, 3], 2, 8) == Rgb([0.75; 3])));
+        let edge: Vec<Rgb> =
+            (0..16).map(|i| [if i % 4 < 2 { 0.0 } else { 1.0 }; 3]).map(Rgb).collect();
+        assert_eq!(filter(&edge, [1, 1], [4, 4], 2, 8), Rgb([0.0; 3]));
+        assert_eq!(filter(&edge, [2, 1], [4, 4], 2, 8), Rgb([1.0; 3]));
+        let got = filter(&edge, [1, 1], [4, 4], 2, 255);
+        assert_eq!(got, Rgb([0.2; 3]), "weights 96 black, 24 white");
     }
 }

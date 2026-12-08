@@ -56,7 +56,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
 ) -> Rgb {
     let free = |origin: [f32; 3]| query.cast(&Ray { origin, dir: sun.toward }, sun::TMAX).is_none();
     let (c, length) = if h.material == 0 {
-        (l.sky, FAR)
+        (Rgb(l.sky), FAR)
     } else {
         let n = h.part::<Orientation>();
         let c = sun::shade(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, h.t, ray, l, sun.toward, sun.strength, |o| if free(o) { 1.0 } else { 0.0 });
@@ -73,7 +73,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
         }
     }
     let scattered = shares.sum();
-    [0, 1, 2].map(|k| crate::mean::sum([c[k] * fade, sun.strength[k] * scattered]))
+    Rgb([0, 1, 2].map(|k| crate::mean::sum([c[k] * fade, sun.strength[k] * scattered])))
 }
 
 /// The same per pixel, in WGSL: the surface as one shadow ray shows it, then the march.

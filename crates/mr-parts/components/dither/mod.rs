@@ -77,6 +77,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{bayer, level};
 
     const TABLE: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -105,7 +106,7 @@ mod tests {
                 for (x, &m) in row.iter().enumerate() {
                     let v = (c as f64).clamp(0.0, 1.0) * 255.0 + (m as f64 + 0.5) / 16.0;
                     let want = v.floor().min(255.0) as u8;
-                    let got = level([x as u32, y as u32], &[c, c, c]).levels()[0];
+                    let got = level([x as u32, y as u32], &Rgb([c, c, c])).levels()[0];
                     let near = (v - v.round()).abs() < 1e-4;
                     assert!(got == want || near && got.abs_diff(want) == 1, "c {c} M {m}: {got} against {want}");
                 }

@@ -22,11 +22,11 @@ impl DynNode for Node {
             if s == 0.0 {
                 return c;
             }
-            [0, 1, 2].map(|k| {
+            Rgb([0, 1, 2].map(|k| {
                 let row = |j: usize| f64::from(r[j][0][k]) + 2.0 * f64::from(r[j][1][k]) + f64::from(r[j][2][k]);
                 let b = ((row(0) + 2.0 * row(1) + row(2)) / 16.0) as f32;
                 (1.0 - s) * c[k] + s * b
-            })
+            }))
         });
     }
 }

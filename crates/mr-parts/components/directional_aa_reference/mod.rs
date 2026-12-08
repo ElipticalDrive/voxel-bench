@@ -53,10 +53,10 @@ impl Node {
             return c;
         };
         let q = self.q;
-        [0, 1, 2].map(|k| {
+        Rgb([0, 1, 2].map(|k| {
             let mean = field::mean::rounded(&line.iter().map(|p| (p[k], 1)).collect::<Vec<_>>());
             field::mean::rounded(&[(c[k], 16384 - q), (mean, q)])
-        })
+        }))
     }
 }
 

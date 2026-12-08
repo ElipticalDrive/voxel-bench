@@ -24,7 +24,11 @@ use crate::edges::field::{self, Field};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, out: Vec<Rgb>) -> Known {
+fn case(
+    name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, out: Vec<impl Into<Rgb>>,
+) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     field::map::case(name, View { w, h, ..View::EMPTY }, colours, out)
 }
 
@@ -41,9 +45,9 @@ pub fn answers() -> Vec<Known> {
 /// A peak whose rows' and columns' measures tie: its middle pixel stays.
 fn peak() -> Known {
     let colours: Vec<Rgb> =
-        [0.875, 0.25, 0.875, 0.5, 0.625, 0.5, 0.375, 0.25, 0.375].map(|v| [v; 3]).to_vec();
+        [0.875, 0.25, 0.875, 0.5, 0.625, 0.5, 0.375, 0.25, 0.375].map(|v| Rgb([v; 3])).to_vec();
     let middle = |out: &field::Value<Rgb>| match out.values.get(4) {
-        Some(&c) if c == [0.625; 3] => vec![],
+        Some(&c) if c == Rgb([0.625; 3]) => vec![],
         got => vec![format!("the middle pixel is {got:?}, expected [0.625; 3]")],
     };
     let input: field::Value<Rgb> = Arc::new(Field { values: colours });

@@ -32,15 +32,16 @@ impl RayQuery<Full> for Blocker {
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 const SUN: Sunlight = Sunlight { toward: [0.0, 0.0, -1.0], strength: [0.5, 0.25, 1.0] };
-const ONE: Rgb = [0.5, 0.25, 1.0];
+const ONE: Rgb = Rgb([0.5, 0.25, 1.0]);
 
 /// Pixel `i` looks along +z from (0.5 + i, 0.5, 0).
-fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<Rgb>) -> Known {
+fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb>>) -> Known {
+    let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
     let query: ray_query::Value<Full> = Arc::new(Blocker);
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
-    let list: materials::Value = Arc::new(vec![Material { colour: ONE }]);
+    let list: materials::Value = Arc::new(vec![Material { colour: *ONE }]);
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(SUN), given(cam), given(query), given(Arc::new(Pictures::default()) as pictures::Value)];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
@@ -62,7 +63,7 @@ pub fn answers() -> Vec<Known> {
         case(
             "faces turned from the sun",
             vec![ray_query::axis_hit(4.0, [0, 0, 4], [0, 1, 0], 1), ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, 1], 1), ray_query::axis_hit(4.0, [0, 0, 4], [0, 0, 0], 1)],
-            vec![ONE, [0.375, 0.1875, 0.75], ONE],
+            vec![ONE, Rgb([0.375, 0.1875, 0.75]), ONE],
         ),
     ]
 }

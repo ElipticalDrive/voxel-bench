@@ -28,7 +28,7 @@ impl DynNode for Node {
                 let u = (x as f32 * 2.0 + 1.0 - fw) / fw;
                 let v = (y as f32 * 2.0 + 1.0 - fh) / fh;
                 let k = (1.0 - self.strength * ((u * u + v * v) * 0.5)).max(0.0);
-                values.push(colours.values[(y * w + x) as usize].map(|c| c * k));
+                values.push(Rgb(colours.values[(y * w + x) as usize].map(|c| c * k)));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));

@@ -36,7 +36,7 @@ pub struct Node {
 /// `blended` per pixel, for scalar code built together.
 #[inline]
 pub fn blended(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb, last: &Rgb) -> Rgb {
-    [0, 1, 2].map(|i| blend(c[i], last[i], node.w))
+    Rgb([0, 1, 2].map(|i| blend(c[i], last[i], node.w)))
 }
 
 impl DynNode for Node {
@@ -45,7 +45,7 @@ impl DynNode for Node {
         let last: &field::Value<Rgb> = io.input(1);
         let (w, rows) = (io.extent[0], io.rows);
         let pairs = colours.rows(w, rows).iter().zip(last.rows(w, rows));
-        let out = Field { values: pairs.map(|(c, l)| [0, 1, 2].map(|i| blend(c[i], l[i], self.w))).collect() };
+        let out = Field { values: pairs.map(|(c, l)| Rgb([0, 1, 2].map(|i| blend(c[i], l[i], self.w)))).collect() };
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
@@ -73,6 +73,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, blended};
     use crate::edges::field::mean::rounded_sum;
     use crate::same_bits::{Made, same_bits};
@@ -86,7 +87,7 @@ mod tests {
             let last = if m.chance(1, 4) { c } else { [m.tie(-1.0, 2.0), m.tie(0.0, 2.0), 0.0] };
             (c, last, [0.25_f32, 0.1, 1.0, 0.0][m.below(4) as usize])
         };
-        let ours = |(c, l, w): &([f32; 3], [f32; 3], f32)| blended(&Node { w: *w }, [0; 2], [1; 2], c, l).map(f32::to_bits);
+        let ours = |(c, l, w): &([f32; 3], [f32; 3], f32)| blended(&Node { w: *w }, [0; 2], [1; 2], &Rgb(*c), &Rgb(*l)).map(f32::to_bits);
         let reference = |(c, l, w): &([f32; 3], [f32; 3], f32)| {
             [0, 1, 2].map(|k| {
                 let (c, l, w) = (f64::from(c[k]), f64::from(l[k]), f64::from(*w));
@@ -94,6 +95,6 @@ mod tests {
             })
         };
         same_bits(3000, 11, make, ours, reference);
-        assert_eq!(blended(&Node { w: 0.25 }, [0; 2], [1; 2], &[1.0, 2.0, -1.0], &[0.0; 3]), [0.25, 0.5, -0.25]);
+        assert_eq!(blended(&Node { w: 0.25 }, [0; 2], [1; 2], &Rgb([1.0, 2.0, -1.0]), &Rgb([0.0; 3])), Rgb([0.25, 0.5, -0.25]));
     }
 }

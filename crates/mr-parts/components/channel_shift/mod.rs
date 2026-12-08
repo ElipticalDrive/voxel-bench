@@ -17,7 +17,7 @@ pub const MOST: u32 = 16;
 fn fringe(colours: &[Rgb], px: [u32; 2], size: [u32; 2], n: u32) -> Rgb {
     let at = |dx: i32| field::clamped_at(colours, px, [dx, 0], size);
     let n = n as i32;
-    [at(-n)[0], at(0)[1], at(n)[2]]
+    Rgb([at(-n)[0], at(0)[1], at(n)[2]])
 }
 
 const WGSL: &str = concat!(
@@ -66,6 +66,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::fringe;
 
     /// Offset 0 the input bit for bit; offset 2 in a 6x1 row moves red right and blue left,
@@ -73,13 +74,13 @@ mod tests {
     #[test]
     fn channels_move_along_the_row_and_0_gives_the_input() {
         let colour = |i: u32| [i as f32, -0.0, 1.0 / (i as f32 + 1.0)];
-        let colours: Vec<[f32; 3]> = (0..6).map(colour).collect();
+        let colours: Vec<Rgb> = (0..6).map(colour).map(Rgb).collect();
         for x in 0..6u32 {
             let same = fringe(&colours, [x, 0], [6, 1], 0).map(f32::to_bits);
             assert_eq!(same, colours[x as usize].map(f32::to_bits));
             let got = fringe(&colours, [x, 0], [6, 1], 2);
             let (r, b) = ((x as i32 - 2).clamp(0, 5) as usize, (x + 2).min(5) as usize);
-            assert_eq!(got, [colours[r][0], colours[x as usize][1], colours[b][2]]);
+            assert_eq!(got, Rgb([colours[r][0], colours[x as usize][1], colours[b][2]]));
             assert_eq!(fringe(&colours, [0, x], [1, 6], 3), colours[x as usize]);
         }
     }

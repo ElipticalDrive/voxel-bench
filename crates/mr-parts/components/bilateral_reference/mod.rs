@@ -39,10 +39,10 @@ impl DynNode for Node {
                     (tent(dx) * tent(dy)) as i32 * HALVING.get(apart as usize).copied().unwrap_or(0)
                 })
                 .collect();
-            [0, 1, 2].map(|k| {
+            Rgb([0, 1, 2].map(|k| {
                 let v: Vec<(f32, i32)> = near.iter().zip(&weights).map(|(c, &w)| (c[k], w)).collect();
                 field::mean::rounded(&v)
-            })
+            }))
         });
     }
 }

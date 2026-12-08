@@ -20,7 +20,7 @@ struct Node {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let (e, top) = (self.exposure, self.top);
-        field::map::run(io, |_, c: &Rgb| c.map(|c| exposure::filmic_channel(c, e, top)));
+        field::map::run(io, |_, c: &Rgb| Rgb(c.map(|c| exposure::filmic_channel(c, e, top))));
     }
 }
 

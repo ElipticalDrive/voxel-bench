@@ -14,7 +14,9 @@ use crate::edges::ray_query::{Full, Hit};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 
-fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, t: Vec<f32>, out: Vec<Rgb>) -> Known {
+fn case(name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, t: Vec<f32>, out: Vec<impl Into<Rgb>>) -> Known {
+    let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
+    let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     let colours: Value<Rgb> = Arc::new(Field { values: colours });
     let hits: Value<Hit<Full>> =
         Arc::new(Field { values: t.into_iter().map(|t| Hit::new(t, [0; 3], 1).orientation(|| [0.0, 0.0, 1.0])).collect() });
@@ -25,7 +27,7 @@ fn case(name: &'static str, w: u32, h: u32, colours: Vec<Rgb>, t: Vec<f32>, out:
 
 /// White, or grey `v`.
 fn grey(v: f32) -> Rgb {
-    [v; 3]
+    Rgb([v; 3])
 }
 
 pub fn answers() -> Vec<Known> {

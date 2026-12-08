@@ -47,7 +47,7 @@ impl DynNode for Node {
                     sum = [0, 1, 2].map(|c| sum[c] + k * r[c] / 16.0);
                 }
                 let c = at(x, y);
-                values.push([0, 1, 2].map(|k| (c[k] as f64 + sum[k]) as f32));
+                values.push(Rgb([0, 1, 2].map(|k| (c[k] as f64 + sum[k]) as f32)));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));

@@ -55,7 +55,7 @@ pub struct Node {
 fn row(q: &[i32; 3], c: &Rgb) -> f32 {
     let mut a = Exact::default();
     let mut rest = MOST_WEIGHT;
-    for (&q, &c) in q.iter().zip(c) {
+    for (&q, &c) in q.iter().zip(c.iter()) {
         let x = c * SPREAD as f32;
         a.add(if q < 0 { -x } else { x }, q.abs());
         rest -= q.abs();
@@ -66,7 +66,7 @@ fn row(q: &[i32; 3], c: &Rgb) -> f32 {
 
 #[inline]
 fn grade(m: &[[i32; 3]; 3], c: &Rgb) -> Rgb {
-    m.map(|q| row(&q, c))
+    Rgb(m.map(|q| row(&q, c)))
 }
 
 /// `grade` per pixel, for scalar code built together.
@@ -104,6 +104,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::grade;
     use crate::edges::field::matrix::stated;
     use crate::edges::field::mean::rounded;
@@ -124,10 +125,11 @@ mod tests {
                 2 => [m.tie(0.0, 1.0), m.tie(0.0, 1.0), m.tie(0.0, 1.0)],
                 _ => [0, 1, 2].map(|_| f32::from_bits(m.bits() & 0x4fff_ffff)),
             };
-            let r = grade(&rest, &c);
+            let r = grade(&rest, &Rgb(c));
             assert_eq!(r.map(f32::to_bits), c.map(|v| (v + 0.0).to_bits()), "{c:?} at rest");
             let want = q.map(|row| rounded(&[(c[0], row[0]), (c[1], row[1]), (c[2], row[2]), (0.0, 2048 - row.iter().sum::<i32>())]));
-            assert_eq!(grade(&q, &c).map(f32::to_bits), want.map(f32::to_bits), "{c:?} by {q:?}");
+            let got = grade(&q, &Rgb(c));
+            assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{c:?} by {q:?}");
         }
     }
 }

@@ -87,3 +87,18 @@ fn no_refusal_names_a_rust_type() {
     let found = rust_named(&texts);
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+/// The image a shipped graph gives is shown as a field of colours: the spine's output `image`
+/// is read off the port of the node writing it.
+#[test]
+fn the_image_of_a_shipped_graph_reads_field_of_colours() {
+    let lib = mr_parts::library();
+    let spine = graphs().into_iter().find(|(at, _)| at.ends_with("/spine.graph"));
+    let (_, text) = spine.expect("spine");
+    let g = Graph::parse(&text).unwrap();
+    let (_, end) = g.outputs.iter().find(|(name, _)| name == "image").expect("an output image");
+    let node = g.nodes.iter().find(|n| n.id == end.node).expect("its writer");
+    let c = lib.component(&node.component).expect("a component of the library");
+    let port = c.outputs.iter().find(|p| p.name == end.port).expect("its port");
+    assert_eq!(port.category_name(), "field of colours");
+}

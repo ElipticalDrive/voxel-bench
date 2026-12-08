@@ -48,8 +48,8 @@ fn sigmoid(v: f32) -> f32 {
 /// The colour `c` tone mapped.
 #[inline]
 fn agx(c: Rgb) -> Rgb {
-    let s = times(&INSET, c).map(sigmoid);
-    times(&OUTSET, s).map(|v| if v > 0.0 { v.powf(2.2) } else { 0.0 })
+    let s = times(&INSET, *c).map(sigmoid);
+    Rgb(times(&OUTSET, s).map(|v| if v > 0.0 { v.powf(2.2) } else { 0.0 }))
 }
 
 const WGSL: &str = "
@@ -115,18 +115,20 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::agx;
 
     /// Black and colours below the encoding's floor give black; past its ceiling every channel
     /// gives the same white; the curve rises with the brightness of a grey.
     #[test]
     fn black_stays_and_the_bright_end_is_white() {
-        assert_eq!(agx([0.0; 3]), [0.0; 3]);
-        assert_eq!(agx([-1.0, -2.0, -3.0]), [0.0; 3]);
-        let white = agx([1e4; 3]);
-        assert_eq!(agx([1e4, 0.0, 0.0]).map(f32::to_bits), agx([0.0, 1e4, 1e4]).map(f32::to_bits));
+        assert_eq!(agx(Rgb([0.0; 3])), Rgb([0.0; 3]));
+        assert_eq!(agx(Rgb([-1.0, -2.0, -3.0])), Rgb([0.0; 3]));
+        let white = agx(Rgb([1e4; 3]));
+        let (red, cyan) = (agx(Rgb([1e4, 0.0, 0.0])), agx(Rgb([0.0, 1e4, 1e4])));
+        assert_eq!(red.map(f32::to_bits), cyan.map(f32::to_bits));
         assert!(white.iter().all(|&w| (0.99..=1.0).contains(&w)), "{white:?}");
-        let greys: Vec<f32> = (0..64).map(|i| agx([i as f32 / 8.0; 3])[1]).collect();
+        let greys: Vec<f32> = (0..64).map(|i| agx(Rgb([i as f32 / 8.0; 3]))[1]).collect();
         assert!(greys.windows(2).all(|w| w[0] <= w[1]), "{greys:?}");
     }
 }

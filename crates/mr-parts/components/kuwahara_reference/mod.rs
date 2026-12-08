@@ -79,7 +79,7 @@ impl DynNode for Node {
                     best = c;
                 }
             }
-            ch.each_ref().map(|t| (boxed(t, pw, best, side) / n as f64) as f32)
+            Rgb(ch.each_ref().map(|t| (boxed(t, pw, best, side) / n as f64) as f32))
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

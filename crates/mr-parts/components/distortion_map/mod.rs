@@ -104,6 +104,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::image::Rgb;
     use super::{Node, distort, phase, wave};
 
     /// Strength 0 the input bit for bit; the ripple keeps within the strength, reaches it at
@@ -111,7 +112,7 @@ mod tests {
     /// and column's ripple point.
     #[test]
     fn the_ripple_moves_reads_within_its_strength_and_0_gives_the_input() {
-        let colours: Vec<[f32; 3]> = (0..48).map(|i| [i as f32, -0.0, 1.0 / (i as f32 + 1.0)]).collect();
+        let colours: Vec<Rgb> = (0..48).map(|i| [i as f32, -0.0, 1.0 / (i as f32 + 1.0)]).map(Rgb).collect();
         let off = Node { strength: 0, scale: 5, phase: 7 };
         for i in 0..48u32 {
             let px = [i % 8, i / 8];

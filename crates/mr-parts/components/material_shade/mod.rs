@@ -26,10 +26,10 @@ type Features = Has<lights::Lit, Has<Textured, Nil>>;
 fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Pictures>) -> Rgb {
     let lit = f.get::<lights::Lit>();
     if h.material == 0 {
-        return lit.map_or([0.0; 3], |l| l.sky);
+        return Rgb(lit.map_or([0.0; 3], |l| l.sky));
     }
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>())
+    Rgb(lights::lit::face(pictures::surface(list, pics, h.material, at), || h.part::<Orientation>(), f.get::<lights::Lit>()))
 }
 
 /// The node, made with the features `F`; its field: the parts its hits hold.

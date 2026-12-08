@@ -48,7 +48,7 @@ pub struct Node {
 #[inline]
 pub fn vignetted(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb) -> Rgb {
     let k = scale(px, size, node.s);
-    c.map(|c| c * k)
+    Rgb(c.map(|c| c * k))
 }
 
 impl DynNode for Node {

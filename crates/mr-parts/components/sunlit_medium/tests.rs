@@ -39,7 +39,7 @@ fn case(next: &mut impl FnMut() -> u32, i: usize) -> (Sunlight, Roof, Hit<Full>,
 /// The surface as one shadow ray shows it (the sky on a miss), as `lights::sun::shade` states it.
 fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Sunlight, query: &Q) -> Rgb {
     if h.material == 0 {
-        return LIGHTS.sky;
+        return Rgb(LIGHTS.sky);
     }
     let dir = sun.toward;
     let n = h.part::<Orientation>();
@@ -78,7 +78,7 @@ fn in_the_open_the_closed_form() {
         let node = Node { held: 0, density, steps: 1 + next() % MOST, features: PhantomData };
         let got = shade::<Full, Plain, _, ()>(&h, &ray, &node, &LIST, &LIGHTS, &sun, &open, None);
         let length = if h.material == 0 { FAR } else { h.t };
-        let want = lights::medium::through([density; 3], length, one_ray(&h, &ray, &sun, &open), sun.strength);
+        let want = lights::medium::through([density; 3], length, *one_ray(&h, &ray, &sun, &open), sun.strength);
         for k in 0..3 {
             worst = worst.max((got[k] - want[k]).abs());
         }

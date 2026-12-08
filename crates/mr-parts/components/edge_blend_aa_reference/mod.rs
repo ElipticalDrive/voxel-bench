@@ -40,7 +40,7 @@ impl Node {
         }
         let (a, b) = if down >= across { (colour(x - 1, y), colour(x + 1, y)) } else { (colour(x, y - 1), colour(x, y + 1)) };
         let q = self.q;
-        [0, 1, 2].map(|k| field::mean::rounded(&[(c[k], 16384 - 2 * q), (a[k], q), (b[k], q)]))
+        Rgb([0, 1, 2].map(|k| field::mean::rounded(&[(c[k], 16384 - 2 * q), (a[k], q), (b[k], q)])))
     }
 }
 
