@@ -1,7 +1,8 @@
 //! A storage: an octree whose subtrees equal up to a mirror along x, y or z are stored once
-//! (a symmetry-aware sparse voxel DAG, Villanueva et al. 2016). The
-//! root is the smallest cube of 2^L cells a side from the bounds' lowest cell holding the bounds
-//! (spans below 2^30 cells a side are held; a cell's place in it is its offset from that cell).
+//! (a symmetry-aware sparse voxel DAG, Villanueva et al. 2016), kept by the changes as
+//! `voxel_volume::dag` keeps it, a mirror its turn. The root is a cube of 2^L cells a side
+//! from its lowest cell (its origin) holding the bounds (spans below 2^30 cells a side are
+//! held; a cell's place in it is its offset from the origin).
 //! A node is eight words, its children in order of digit (z, y, x bits): of a node of level >= 2,
 //! `((node + 1) << 3) | m` (0: an empty cube), m three mirror bits (bit a: flip axis a) taking
 //! the child's stored contents to the actual ones; of level 1, the cell's material. Of the
@@ -10,241 +11,39 @@
 //! It accepts only changes within 2^29 cells of the origin (`world_changes::NEAR_2_29`), so
 //! its spans stay below 2^30; the pool stays below 2^29 nodes (a reference holds the node plus
 //! one in 29 bits).
-use crate::edges::voxel_volume::octants::digit;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
-        self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        self, dag,
+        kept::{self, Kept, Update},
     },
     world_changes,
 };
 use mr_core::Component;
 
-/// A cell's offset and material.
-type Held = ([i32; 3], u16);
-
+/// Subtrees shared where equal up to a mirror: a turn is three mirror bits (bit a: flip axis a).
 #[derive(Clone, Default)]
-pub struct Dag {
-    /// Every non-empty cell (what the nodes are made from).
-    cells: HashMap<[i32; 3], u16>,
-    /// The bounds of the cells: lowest cell and cells a side (none: zero).
-    min: [i32; 3],
-    size: [i32; 3],
-    /// The root's level (0: no cells, no nodes).
-    levels: u32,
-    /// Eight words per node.
-    nodes: Vec<u32>,
-    /// The root node.
-    root: u32,
-}
+pub struct Mirrors;
 
-impl Dag {
-    /// The nodes made afresh from the cells.
-    fn rebuild(&mut self) {
-        let lo = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));
-        let hi = self.cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].max(b[i])));
-        let (Some(lo), Some(hi)) = (lo, hi) else {
-            (self.min, self.size, self.levels, self.nodes, self.root) = ([0; 3], [0; 3], 0, vec![], 0);
-            return;
-        };
-        self.min = lo;
-        self.size = [0, 1, 2].map(|i| hi[i] - lo[i] + 1);
-        let mut levels = 1;
-        while (0..3).any(|a| self.size[a] as i64 > 1 << levels) {
-            levels += 1;
-        }
-        self.levels = levels;
-        let cells: Vec<Held> =
-            self.cells.iter().map(|(c, &m)| ([0, 1, 2].map(|a| c[a] - lo[a]), m)).collect();
-        self.nodes = vec![];
-        let mut seen = HashMap::new();
-        self.root = (self.build(&cells, levels, &mut seen, true) >> 3) - 1;
-    }
-
-    /// The reference (`((node + 1) << 3) | m`) for the cube of `level` holding `cells`
-    /// (offsets): the node shared with every mirror-equal node of the same level, or 0 if it
-    /// holds none. The root (`top`) is stored as it is, with m = 0.
-    fn build(
-        &mut self,
-        cells: &[Held],
-        level: u32,
-        seen: &mut HashMap<(u32, [u32; 8]), u32>,
-        top: bool,
-    ) -> u32 {
-        if cells.is_empty() {
-            return 0;
-        }
-        let mut by_digit: Vec<Vec<Held>> = vec![vec![]; 8];
-        for &c in cells {
-            by_digit[digit(c.0, level)].push(c);
-        }
-        let mut words = [0u32; 8];
-        for (d, group) in by_digit.iter().enumerate() {
-            words[d] = if level == 1 {
-                group.first().map_or(0, |c| c.1 as u32)
-            } else {
-                self.build(group, level - 1, seen, false)
-            };
-        }
-        let (mut best, mut m) = (words, 0);
-        if !top {
-            for k in 1..8 {
-                let w = mirrored(&words, k, level);
-                if w < best {
-                    (best, m) = (w, k);
-                }
-            }
-        }
-        let id = *seen.entry((level, best)).or_insert_with(|| {
-            self.nodes.extend(best);
-            (self.nodes.len() / 8) as u32
-        });
-        (id << 3) | m as u32
-    }
-}
-
-/// The contents `words` of a node of `level` mirrored by `m`: the entry at digit d moves to
-/// d ^ m, and (level >= 2) each moved reference's mirror bits are xored with m.
-fn mirrored(words: &[u32; 8], m: usize, level: u32) -> [u32; 8] {
-    let mut out = [0u32; 8];
-    for d in 0..8 {
-        let w = words[d];
-        out[d ^ m] = if level >= 2 && w != 0 { w ^ m as u32 } else { w };
-    }
-    out
-}
-
-impl VoxelVolume for Dag {
-    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
-        (self.min, [0, 1, 2].map(|a| self.min[a] + self.size[a]))
-    }
-    fn material(&self, cell: [i32; 3]) -> u16 {
-        let Some(r) = voxel_volume::within(cell, self.min, self.size) else { return 0 };
-        let (mut node, mut mirror) = (self.root as usize, 0);
-        for level in (1..=self.levels).rev() {
-            let e = self.nodes[8 * node + (digit(r, level) ^ mirror)];
-            if level == 1 {
-                return e as u16;
-            }
-            if e == 0 {
-                return 0;
-            }
-            mirror ^= (e & 7) as usize;
-            node = (e >> 3) as usize - 1;
-        }
-        0
-    }
-    /// Every child the box meets that is set is empty, going down into the set ones.
-    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
-        if self.levels == 0 {
-            return true;
-        }
-        let mut stack = vec![(self.min, self.root as usize, self.levels, 0usize)];
-        while let Some((org, node, level, mirror)) = stack.pop() {
-            let side = 1i64 << (level - 1);
-            for d in 0..8 {
-                let e = self.nodes[8 * node + (d ^ mirror)];
-                if e == 0 {
-                    continue;
-                }
-                let at = [0, 1, 2].map(|a| org[a] as i64 + side * ((d >> a) & 1) as i64);
-                if (0..3).any(|a| at[a] >= hi[a] as i64 || at[a] + side <= lo[a] as i64) {
-                    continue;
-                }
-                if level == 1 {
-                    return false;
-                }
-                stack.push((
-                    at.map(|v| v as i32),
-                    (e >> 3) as usize - 1,
-                    level - 1,
-                    mirror ^ (e & 7) as usize,
-                ));
-            }
-        }
-        true
-    }
-}
-
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
-/// the root's level and the root node; the nodes.
-const WGSL: &str = concat!(
-    "
-@group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
-@group(0) @binding($bind.1) var<storage, read_write> $self.nodes: array<u32>;
-",
-    crate::edges::voxel_volume::octants::digit_wgsl!(),
-    "fn $self.volume.bounds_min() -> vec3<i32> {
-    return vec3<i32>($self.box[0], $self.box[1], $self.box[2]);
-}
-fn $self.volume.bounds_max() -> vec3<i32> {
-    return $self.volume.bounds_min() + vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
-}
-fn $self.volume.material(cell: vec3<i32>) -> u32 {
-    let r = cell - $self.volume.bounds_min();
-    let n = vec3<i32>($self.box[3], $self.box[4], $self.box[5]);
-    if (any(r < vec3<i32>(0)) || any(r >= n)) { return 0u; }
-    var node = u32($self.box[7]);
-    var mirror = 0u;
-    for (var level = u32($self.box[6]); level >= 1u; level--) {
-        let e = $self.nodes[8u * node + ($self.digit(r, level) ^ mirror)];
-        if (level == 1u) { return e; }
-        if (e == 0u) { return 0u; }
-        mirror = mirror ^ (e & 7u);
-        node = (e >> 3u) - 1u;
-    }
-    return 0u;
-}
-fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
-    let levels = u32($self.box[6]);
-    if (levels == 0u) { return true; }
-    // Each entry: the child's lowest cell, and its node and level packed (node * 32 + level).
-    var stack: array<vec4<i32>, 256>;
-    // The mirror bits accumulated down to each entry.
-    var mirrors: array<u32, 256>;
-    var sp = 1u;
-    mirrors[0] = 0u;
-    stack[0] = vec4<i32>($self.volume.bounds_min(), i32((u32($self.box[7]) << 5u) | levels));
-    while (sp > 0u) {
-        sp = sp - 1u;
-        let mir = mirrors[sp];
-        let top = stack[sp];
-        let node = u32(top.w) >> 5u;
-        let level = u32(top.w) & 31u;
-        let side = 1 << (level - 1u);
-        for (var d = 0u; d < 8u; d++) {
-            let e = $self.nodes[8u * node + (d ^ mir)];
-            if (e == 0u) { continue; }
-            let at = top.xyz + vec3<i32>(i32(d & 1u), i32((d >> 1u) & 1u), i32(d >> 2u)) * side;
-            if (any(at >= hi) || any(at + vec3<i32>(side) <= lo)) { continue; }
-            if (level == 1u) { return false; }
-            if (sp >= 256u) { return false; }
-            stack[sp] = vec4<i32>(at, i32((((e >> 3u) - 1u) << 5u) | (level - 1u)));
-            mirrors[sp] = mir ^ (e & 7u);
-            sp = sp + 1u;
-        }
-    }
-    return true;
-}
-",
-);
-impl Layout for Dag {
+impl dag::Sharing for Mirrors {
     type By = world_changes::Value;
-    fn apply(&mut self, cell: [i32; 3], material: u16) {
-        world_changes::put(&mut self.cells, cell, material);
-    }
-    fn settle(&mut self, _: &Self::By) {
-        self.rebuild();
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let s = self;
-    let mut head: Vec<u32> = [s.min, s.size].concat().into_iter().map(|v| v as u32).collect();
-        head.extend([s.levels, s.root]);
-        vec![head, s.nodes.clone()]
+    const BITS: u32 = 3;
+    /// The entry at digit d moves to d ^ m, and (level >= 2) each moved entry's mirror bits
+    /// are xored with m.
+    fn turned(words: &[u32; 8], m: u32, level: u32) -> [u32; 8] {
+        let mut out = [0u32; 8];
+        for (d, &w) in words.iter().enumerate() {
+            out[d ^ m as usize] = if level >= 2 && w != 0 { w ^ m } else { w };
+        }
+        out
     }
 }
+
+pub type Dag = dag::Dag<Mirrors>;
+
+/// The volume's functions in WGSL from the words [`Node::words`] gives.
+const WGSL: &str = dag::dag_wgsl!("3");
 
 /// The nodes and a count of the updates that changed them.
 pub type Node = Kept<Dag>;
@@ -270,12 +69,10 @@ pub fn component() -> Component {
 mod tests {
     use super::*;
 
-    /// Cells and the volume they make, as the reference holds them.
+    use crate::edges::voxel_volume::VoxelVolume;
+
     fn dag_of(cells: &[([i32; 3], u16)]) -> Dag {
-        let mut t = Dag::default();
-        t.cells.extend(cells.iter().copied());
-        t.rebuild();
-        t
+        Dag::of(cells)
     }
 
     #[test]
@@ -336,5 +133,14 @@ mod tests {
     fn it_holds_the_ends_of_its_region() {
         let ends = voxel_volume::agree::holds_the_ends_of_its_region;
         ends(&component(), world_changes::of_cells, dag_of);
+    }
+
+    /// Kept by the changes as made afresh (`dag::kept_as_made_afresh`), made afresh in at most
+    /// 15 of a round's 40 batches.
+    #[test]
+    fn kept_by_the_changes_as_made_afresh() {
+        let (made, wrote) = dag::kept_as_made_afresh::<Mirrors>(31);
+        assert!(made <= 15, "made afresh {made} times");
+        println!("made afresh at most {made} times; a change wrote at most {wrote} words");
     }
 }
