@@ -26,7 +26,7 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Triangle>, hi
 
 /// The right triangle (0,0), (4,0), (0,4) in the plane z: n = (4,0,0) x (0,4,0) = (0,0,16).
 fn flat(z: f32, material: u16) -> Triangle {
-    Triangle { corners: [[0.0, 0.0, z], [4.0, 0.0, z], [0.0, 4.0, z]], material }
+    Triangle { corners: [[0.0, 0.0, z], [4.0, 0.0, z], [0.0, 4.0, z]], material, parts: crate::edges::triangles::none() }
 }
 
 fn up(x: f32, y: f32) -> Ray {

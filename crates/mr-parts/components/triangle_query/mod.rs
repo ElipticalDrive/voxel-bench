@@ -84,7 +84,7 @@ impl Node {
     /// The stored form made that of `tris`: the triangles whose words differ from those kept
     /// rewritten in place, the words cut or extended to the new count.
     fn keep(&mut self, tris: &[Triangle]) {
-        const W: usize = Triangle::WORDS;
+        const W: usize = <Triangle>::WORDS;
         self.words.truncate(tris.len() * W);
         let mut one = Vec::with_capacity(W);
         for (k, t) in tris.iter().enumerate() {
@@ -134,9 +134,9 @@ impl DynNode for Node {
         true
     }
     fn take_words(&mut self, mut words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ Triangle::WORDS }>().0.iter().map(|w| Triangle::read(w)).collect::<Vec<_>>().into();
+        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
         self.words = std::mem::take(&mut words[0]);
-        self.words.truncate(self.tris.len() * Triangle::WORDS);
+        self.words.truncate(self.tris.len() * <Triangle>::WORDS);
         self.version += 1;
     }
 }
@@ -202,7 +202,7 @@ mod tests {
             for _ in 0..20 {
                 let old = tris.clone();
                 match r(4) {
-                    0 => (0..r(5)).for_each(|_| tris.push(Triangle { corners: [[r(9) as f32, -(r(9) as f32), 0.5]; 3], material: 1 + r(3) as u16 })),
+                    0 => (0..r(5)).for_each(|_| tris.push(Triangle { corners: [[r(9) as f32, -(r(9) as f32), 0.5]; 3], material: 1 + r(3) as u16, parts: crate::edges::triangles::none() })),
                     1 if !tris.is_empty() => {
                         let k = r(tris.len() as u32) as usize;
                         tris.remove(k);
@@ -224,7 +224,7 @@ mod tests {
                 tris.iter().for_each(|t| Triangle::write(t, &mut fresh));
                 assert_eq!(node.words, fresh, "round {round}");
                 let differing = (0..tris.len()).filter(|&k| old.get(k) != Some(&tris[k])).count();
-                assert_eq!(node.touched - before, (differing * Triangle::WORDS) as u64, "round {round}");
+                assert_eq!(node.touched - before, (differing * <Triangle>::WORDS) as u64, "round {round}");
             }
         }
     }
@@ -232,14 +232,14 @@ mod tests {
     /// A mesh differing from the last only in the sign of a zero is another: its words differ.
     #[test]
     fn a_mesh_differing_only_in_a_zeros_sign_is_taken() {
-        let one = |z: f32| -> triangles::Value { Arc::new(vec![Triangle { corners: [[0.0, 1.0, z], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], material: 1 }]) };
+        let one = |z: f32| -> triangles::Value { Arc::new(vec![Triangle { corners: [[0.0, 1.0, z], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], material: 1, parts: crate::edges::triangles::none() }]) };
         let mut node = Node::default();
         node.take(&one(0.0));
         let (version, touched) = (node.version, node.touched);
         node.take(&one(0.0));
         assert_eq!((node.version, node.touched), (version, touched));
         node.take(&one(-0.0));
-        assert_eq!((node.version, node.touched), (version + 1, touched + Triangle::WORDS as u64));
+        assert_eq!((node.version, node.touched), (version + 1, touched + <Triangle>::WORDS as u64));
         assert_eq!(node.words[2], (-0.0f32).to_bits());
     }
 }

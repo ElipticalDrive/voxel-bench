@@ -16,7 +16,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 }
 
 fn tri(a: [f32; 3], b: [f32; 3], c: [f32; 3], material: u16) -> Triangle {
-    Triangle { corners: [a, b, c], material }
+    Triangle { corners: [a, b, c], material, parts: crate::edges::triangles::none() }
 }
 
 fn frame(tris: Vec<Triangle>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {

@@ -45,6 +45,14 @@ pub const TRANSPARENCY: Feature = Feature {
     doc: "a surface letting through the share of light its material's texture describes, what lies behind seen through it; without it: every surface opaque",
 };
 
+/// Textures on meshes: each corner of a triangle holds where it lies in the world's texture map
+/// (the triangles' part `coordinates`), a feature of its own beside [`TEXTURES`]. Without it a
+/// triangle holds no coordinates.
+pub const MESH_TEXTURES: Feature = Feature {
+    name: "mesh_textures",
+    doc: "texture coordinates on the corners of triangles, into the world's one texture map; without it: triangles hold none",
+};
+
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
 pub const fn part(f: Feature) -> TypePart {

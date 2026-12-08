@@ -7,9 +7,12 @@ use std::sync::Arc;
 
 use crate::edges::{
     faces::{self, Face},
-    triangles::{self, Triangle},
+    materials::pictures::Textures,
+    ray_query,
+    triangles::{self, Coordinates, Triangle},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use crate::side::side;
+use mr_core::{Ray, Set, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// The two triangles of `face`: the square's corners p00, p10, p01, p11 (steps along the axes
 /// after the normal's, `b` then `c`, in the cell's own order), (p00, p10, p11) and (p00, p11,
@@ -28,10 +31,29 @@ pub fn triangles_of(face: &Face) -> [Triangle; 2] {
     let [p00, p10, p01, p11] = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0)];
     let m = face.material;
     if face.normal[a] > 0 {
-        [Triangle { corners: [p00, p10, p11], material: m }, Triangle { corners: [p00, p11, p01], material: m }]
+        [Triangle { corners: [p00, p10, p11], material: m, parts: crate::edges::triangles::none() }, Triangle { corners: [p00, p11, p01], material: m, parts: crate::edges::triangles::none() }]
     } else {
-        [Triangle { corners: [p00, p11, p10], material: m }, Triangle { corners: [p00, p01, p11], material: m }]
+        [Triangle { corners: [p00, p11, p10], material: m, parts: crate::edges::triangles::none() }, Triangle { corners: [p00, p01, p11], material: m, parts: crate::edges::triangles::none() }]
     }
+}
+
+/// The triangles of `face` ([`triangles_of`]) holding the parts `S`: with the coordinates, each
+/// corner's place on the face ([`ray_query::place`], the same as a hit there) taken into the
+/// rectangle of the face's mapping in `textures` (`at + place * size`, in texels); none where
+/// the face has no mapping.
+pub fn triangles_mapped<S: Set>(face: &Face, textures: &Textures) -> [Triangle<S>; 2] {
+    let n = face.normal.map(f32::from);
+    let mapping = (face.material as usize).checked_sub(1).and_then(|k| textures.faces.get(k)).and_then(|f| f[side(n)]);
+    triangles_of(face).map(|t| {
+        let tri = Triangle { corners: t.corners, material: t.material, parts: S::NONE };
+        let Some(f) = mapping else { return tri };
+        tri.with::<Coordinates>(|| {
+            t.corners.map(|p| {
+                let at = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, face.cell, n);
+                [0, 1].map(|i| f.at[i] as f32 + at[i] * f.size[i] as f32)
+            })
+        })
+    })
 }
 
 /// The triangles of the faces, as the node's own `call` and scalar code built together alike.
@@ -89,6 +111,61 @@ mod tests {
                     assert_eq!(n, normal.map(|s| f64::from(s) * 1.0), "{f:?}");
                     assert_eq!(triangles::orientation(n, true), normal.map(f32::from));
                     assert_eq!(t.material, 9);
+                }
+            }
+        }
+    }
+
+    /// A planted map of six rectangles, one per side of material 2: every face's triangles hold
+    /// at their corners the corners of their face's rectangle, each where a hit at that corner
+    /// would read it; a material without a mapping holds none; without the part the stored
+    /// words are those of the triangles as declared.
+    #[test]
+    fn a_mesh_from_faces_holds_its_faces_rectangles_at_its_corners() {
+        use crate::edges::materials::pictures::{Face as Mapping, Picture};
+        use mr_core::Element;
+        let rect = |s: u32| Mapping { id: s, at: [10 * s, s], size: [4 + s, 8] };
+        let textures = Textures {
+            map: Picture { size: [64, 16], texels: vec![[0.0; 3]; 64 * 16] },
+            faces: vec![[None; 6], std::array::from_fn(|s| Some(rect(s as u32)))],
+        };
+        for axis in 0..3 {
+            for sign in [1i8, -1] {
+                let mut normal = [0i8; 3];
+                normal[axis] = sign;
+                let s = side(normal.map(f32::from)) as u32;
+                let f = Face { cell: [2, -3, 5], normal, material: 2 };
+                let r = rect(s);
+                let (lo, hi) = (r.at.map(|v| v as f32), [r.at[0] + r.size[0], r.at[1] + r.size[1]].map(|v| v as f32));
+                let mut seen = vec![];
+                for (t, plain) in triangles_mapped::<triangles::Full>(&f, &textures).iter().zip(triangles_of(&f)) {
+                    assert_eq!((t.corners, t.material), (plain.corners, plain.material));
+                    for (p, uv) in t.corners.iter().zip(t.part::<Coordinates>()) {
+                        assert!([lo[0], hi[0]].contains(&uv[0]) && [lo[1], hi[1]].contains(&uv[1]), "{f:?} {p:?} {uv:?}");
+                        let at = ray_query::place(&Ray { origin: *p, dir: [0.0; 3] }, 0.0, f.cell, normal.map(f32::from));
+                        assert_eq!(uv, [lo[0] + at[0] * r.size[0] as f32, lo[1] + at[1] * r.size[1] as f32]);
+                        seen.push(uv.map(f32::to_bits));
+                    }
+                    let mut words = vec![];
+                    t.write(&mut words);
+                    let mut plain_words = vec![];
+                    plain.write(&mut plain_words);
+                    assert_eq!(words[..10], plain_words[..], "the part follows the words as declared");
+                    assert_eq!(words.len(), 16);
+                }
+                seen.sort();
+                seen.dedup();
+                assert_eq!(seen.len(), 4, "the four corners of the rectangle: {f:?}");
+                let none = Face { material: 1, ..f };
+                for t in triangles_mapped::<triangles::Full>(&none, &textures) {
+                    assert_eq!(t.part::<Coordinates>(), [[0.0; 2]; 3]);
+                }
+                for t in triangles_mapped::<triangles::Plain>(&f, &textures) {
+                    let mut words = vec![];
+                    t.write(&mut words);
+                    let mut plain_words = vec![];
+                    triangles_of(&f)[0].write(&mut plain_words);
+                    assert_eq!(words.len(), plain_words.len());
                 }
             }
         }

@@ -181,7 +181,7 @@ mod tests {
                         };
                         corners.push(*p);
                     }
-                    Triangle { corners: c, material: 1 + next(5) as u16 }
+                    Triangle { corners: c, material: 1 + next(5) as u16, parts: crate::edges::triangles::none() }
                 })
                 .collect();
             let set: triangles::Value = Arc::new(set);

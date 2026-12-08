@@ -207,7 +207,7 @@ impl DynNode for Node {
         true
     }
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ Triangle::WORDS }>().0.iter().map(|w| Triangle::read(w)).collect::<Vec<_>>().into();
+        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
         self.rebuild();
     }
 }
@@ -273,7 +273,7 @@ mod tests {
         for round in 0..400 {
             let mut r = |m: u32| next(&mut s) % m;
             let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
-            let mut tris: Vec<Triangle> = (0..r(60) + 1).map(|_| Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 + r(5) as u16 }).collect();
+            let mut tris: Vec<Triangle> = (0..r(60) + 1).map(|_| Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 + r(5) as u16, parts: crate::edges::triangles::none() }).collect();
             for _ in 0..r(4) {
                 let k = r(tris.len() as u32) as usize;
                 tris.push(Triangle { material: 9, ..tris[k] });

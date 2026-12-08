@@ -24,18 +24,18 @@ pub fn answers() -> Vec<Known> {
         Face { cell: [1, 2, 3], normal: [-1, 0, 0], material: 6 },
     ]);
     let want = vec![
-        Triangle { corners: [[2.0, 2.0, 3.0], [2.0, 3.0, 3.0], [2.0, 3.0, 4.0]], material: 5 },
-        Triangle { corners: [[2.0, 2.0, 3.0], [2.0, 3.0, 4.0], [2.0, 2.0, 4.0]], material: 5 },
-        Triangle { corners: [[1.0, 2.0, 3.0], [1.0, 3.0, 4.0], [1.0, 3.0, 3.0]], material: 6 },
-        Triangle { corners: [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [1.0, 3.0, 4.0]], material: 6 },
+        Triangle { corners: [[2.0, 2.0, 3.0], [2.0, 3.0, 3.0], [2.0, 3.0, 4.0]], material: 5, parts: crate::edges::triangles::none() },
+        Triangle { corners: [[2.0, 2.0, 3.0], [2.0, 3.0, 4.0], [2.0, 2.0, 4.0]], material: 5, parts: crate::edges::triangles::none() },
+        Triangle { corners: [[1.0, 2.0, 3.0], [1.0, 3.0, 4.0], [1.0, 3.0, 3.0]], material: 6, parts: crate::edges::triangles::none() },
+        Triangle { corners: [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [1.0, 3.0, 4.0]], material: 6, parts: crate::edges::triangles::none() },
     ];
     let expect = Expect::asked(move |got: &triangles::Value| {
         if **got == want { vec![] } else { vec![format!("{got:?}, expected {want:?}")] }
     });
     let up: faces::Value = Arc::new(vec![Face { cell: [0, 0, 0], normal: [0, 1, 0], material: 2 }]);
     let want_up = vec![
-        Triangle { corners: [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0]], material: 2 },
-        Triangle { corners: [[0.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]], material: 2 },
+        Triangle { corners: [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0]], material: 2, parts: crate::edges::triangles::none() },
+        Triangle { corners: [[0.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]], material: 2, parts: crate::edges::triangles::none() },
     ];
     let expect_up = Expect::asked(move |got: &triangles::Value| {
         if **got == want_up { vec![] } else { vec![format!("{got:?}, expected {want_up:?}")] }

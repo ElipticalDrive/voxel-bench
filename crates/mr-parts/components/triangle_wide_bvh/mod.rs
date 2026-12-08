@@ -177,7 +177,7 @@ impl DynNode for Node {
         true
     }
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ Triangle::WORDS }>().0.iter().map(|w| Triangle::read(w)).collect::<Vec<_>>().into();
+        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
         self.rebuild();
     }
 }
@@ -239,7 +239,7 @@ mod tests {
         for round in 0..400 {
             let mut r = |m: u32| next(&mut s) % m;
             let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
-            let mut tris: Vec<Triangle> = (0..r(60) + 1).map(|_| Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 + r(5) as u16 }).collect();
+            let mut tris: Vec<Triangle> = (0..r(60) + 1).map(|_| Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 + r(5) as u16, parts: crate::edges::triangles::none() }).collect();
             for _ in 0..r(4) {
                 let k = r(tris.len() as u32) as usize;
                 tris.push(Triangle { material: 9, ..tris[k] });
@@ -273,7 +273,7 @@ mod tests {
     fn a_triangle_listed_twice_is_hit_as_the_first() {
         let corners = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
         let mut node = Node { behind: ray_query::BEHIND, ..Node::default() };
-        node.tris = vec![Triangle { corners, material: 1 }, Triangle { corners, material: 9 }].into();
+        node.tris = vec![Triangle { corners, material: 1, parts: crate::edges::triangles::none() }, Triangle { corners, material: 9, parts: crate::edges::triangles::none() }].into();
         node.rebuild();
         let ray = Ray { origin: [0.5, 0.5, 1.0], dir: [0.0, 0.0, -1.0] };
         let hit: Hit<Full> = query(&node).cast(&ray, 100.0).unwrap();

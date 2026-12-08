@@ -225,7 +225,7 @@ impl Node {
     /// The stored form made that of `tris`: the triangles whose words differ from those kept
     /// rewritten in place, the words cut or extended to the new count.
     fn keep(&mut self, tris: &[Triangle]) {
-        const W: usize = Triangle::WORDS;
+        const W: usize = <Triangle>::WORDS;
         self.words.truncate(tris.len() * W);
         let mut one = Vec::with_capacity(W);
         for (k, t) in tris.iter().enumerate() {
@@ -268,9 +268,9 @@ impl DynNode for Node {
         true
     }
     fn take_words(&mut self, mut words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ Triangle::WORDS }>().0.iter().map(|w| Triangle::read(w)).collect::<Vec<_>>().into();
+        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
         self.words = std::mem::take(&mut words[0]);
-        self.words.truncate(self.tris.len() * Triangle::WORDS);
+        self.words.truncate(self.tris.len() * <Triangle>::WORDS);
         self.version += 1;
     }
 }
@@ -334,7 +334,7 @@ mod tests {
         for _ in 0..20000 {
             let mut r = |m: u32| next(&mut s) % m;
             let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(9) as f32 * 0.5 - 2.0);
-            let tri = Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 };
+            let tri = Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1, parts: crate::edges::triangles::none() };
             let o = point(&mut r).map(|x| x * 1.25);
             let mut d = [0, 1, 2].map(|_| r(11) as f32 * 0.5 - 2.5);
             if r(3) == 0 {
@@ -359,7 +359,7 @@ mod tests {
     /// On the edge x + y = 2 the ray from (1, 1, 1) along -z hits (edges closed), at t = 1.
     #[test]
     fn a_ray_on_an_edge_hits() {
-        let tri = Triangle { corners: [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], material: 1 };
+        let tri = Triangle { corners: [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], material: 1, parts: crate::edges::triangles::none() };
         assert_eq!(meet(&tri, [1.0, 1.0, 1.0], [0.0, 0.0, -1.0], 100.0), Some((1.0, true)));
     }
 
@@ -376,7 +376,7 @@ mod tests {
             for _ in 0..20 {
                 let old = tris.clone();
                 match r(4) {
-                    0 => (0..r(5)).for_each(|_| tris.push(Triangle { corners: [[r(9) as f32, -(r(9) as f32), 0.5]; 3], material: 1 + r(3) as u16 })),
+                    0 => (0..r(5)).for_each(|_| tris.push(Triangle { corners: [[r(9) as f32, -(r(9) as f32), 0.5]; 3], material: 1 + r(3) as u16, parts: crate::edges::triangles::none() })),
                     1 if !tris.is_empty() => {
                         let k = r(tris.len() as u32) as usize;
                         tris.remove(k);
@@ -401,7 +401,7 @@ mod tests {
                 tris.iter().for_each(|t| Triangle::write(t, &mut fresh));
                 assert_eq!(node.words, fresh, "round {round}");
                 let differing = (0..tris.len()).filter(|&k| old.get(k) != Some(&tris[k])).count();
-                assert_eq!(node.touched - before, (differing * Triangle::WORDS) as u64, "round {round}");
+                assert_eq!(node.touched - before, (differing * <Triangle>::WORDS) as u64, "round {round}");
             }
         }
     }

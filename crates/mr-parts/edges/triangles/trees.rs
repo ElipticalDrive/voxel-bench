@@ -32,7 +32,7 @@ impl Items for Value {
         words
     }
     fn read(words: &[u32]) -> Self {
-        let tris = words.as_chunks::<{ Triangle::WORDS }>().0.iter().map(|w| Triangle::read(w));
+        let tris = words.as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w));
         tris.collect::<Vec<_>>().into()
     }
     /// Up to 60 triangles on a coarse grid (shared edges, corners in planes), some listed twice.
@@ -42,7 +42,7 @@ impl Items for Value {
         let mut tris: Vec<Triangle> = (0..r(60) + 1)
             .map(|_| {
                 let corners = [point(r), point(r), point(r)];
-                Triangle { corners, material: 1 + r(5) as u16 }
+                Triangle { corners, material: 1 + r(5) as u16, parts: crate::edges::triangles::none() }
             })
             .collect();
         for _ in 0..r(4) {

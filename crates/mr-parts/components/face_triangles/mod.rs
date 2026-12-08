@@ -38,7 +38,7 @@ impl DynNode for Node {
                 if n[a] * f64::from(f.normal[a]) < 0.0 {
                     corners.swap(1, 2);
                 }
-                out.push(Triangle { corners, material: f.material });
+                out.push(Triangle { corners, material: f.material, parts: crate::edges::triangles::none() });
             }
         }
         io.put::<triangles::Value>(0, Arc::new(out));
