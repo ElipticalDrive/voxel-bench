@@ -6,17 +6,16 @@
 mod known;
 
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera_data,
-    field::{self, Field},
-    the_world::lighting::sky::{self, Lights},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Set},
+    field,
+    the_world::lighting::sky,
+    the_world::materials::{self, pictures::{Textures, Textured}},
+    ray_query::{self, Hit, Orientation, Set},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Has, Io, Nil, Out, PickParts, Read, Write};
+use mr_core::{Component, DynNode, Has, Io, Nil, PickParts};
 use crate::image::Rgb;
+use crate::nodes::shading;
 
 /// The features it supports, every one held.
 type Features = Has<sky::Lit, Has<Textured, Nil>>;
@@ -24,8 +23,7 @@ type Features = Has<sky::Lit, Has<Textured, Nil>>;
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is.
 fn colour<S: Set, F: Set>(h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
-    let surface = || pictures::surface(list, pics, h.material, at);
+    let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
     Rgb(sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
@@ -43,12 +41,7 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
-        let values = hits.rows(io.extent[0], io.rows).iter().map(|h| colour(h, list, &f, pics)).collect();
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+        shading::run::<S, F>(io, |_, h, list, f, pics| colour(h, list, f, pics))
     }
 }
 
@@ -64,29 +57,9 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
-                .reads_with(ray_query::ORIENTATION, pictures::TEXTURES)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            crate::edges::the_world::port("lights").reads("lighting.sky").only_with(sky::LIGHTING),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: shading::ports(crate::edges::the_world::port("lights").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![shading::function(vec!["scalar"])],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
