@@ -18,55 +18,14 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     ray_query::{self, Hit, Set},
-    triangles::{self, Triangle},
+    triangles::{self, reference::{self, Rules}},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Ray, Read, Write};
-
-type V = [f64; 3];
-
-fn sub(a: V, b: V) -> V {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: V, b: V) -> V {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot(a: V, b: V) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// Which of equally near triangles is hit.
-#[derive(Clone, Copy)]
-enum Overlap {
-    First,
-    Last,
-    Any,
-}
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// How corner cases are decided, and the parts its hits hold.
 pub struct Node {
-    /// Whether a triangle's edges are its own: one way, or both where free.
-    closed: &'static [bool],
-    overlap: Overlap,
-    /// Which of the distinct answers allowed.
-    rank: usize,
+    rules: Rules,
     held: u32,
-}
-
-/// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
-/// inside decided exactly ([`triangles::sides`]), the distance in `f64`.
-fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
-    let sign = triangles::within(triangles::sides(ray.origin, ray.dir, tri.corners), closed)?;
-    let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-    let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
-    let n = cross(sub(b, a), sub(c, a));
-    let towards = dot(n, d);
-    if towards == 0.0 {
-        return None;
-    }
-    let t = dot(n, sub(a, o)) / towards;
-    (0.0..=tmax).contains(&t).then_some((t, n, sign > 0))
 }
 
 /// The nearest triangle along pixel `px`'s ray, for scalar code built together (the camera
@@ -76,31 +35,11 @@ fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, b
 pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], set: &triangles::Value, cam: &C) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-    let mut answers = vec![];
-    for &closed in node.closed {
-        // The nearest, in the order listed.
-        let mut near: Vec<(f64, V, bool, u16)> = vec![];
-        for tri in set.iter() {
-            if let Some((t, n, facing)) = meet(tri, &ray, 1000.0, closed)
-                && near.first().is_none_or(|&(b, ..)| t <= b)
-            {
-                near.retain(|&(b, ..)| t == b);
-                near.push((t, n, facing, tri.material));
-            }
-        }
-        let hits: Vec<Hit<O>> = near
-            .into_iter()
-            .map(|(t, n, facing, material)| {
-                Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material).orientation(|| triangles::orientation(n, facing)).placed(&ray)
-            })
-            .collect();
-        match node.overlap {
-            Overlap::First => ray_query::allow(&mut answers, hits.first().copied()),
-            Overlap::Last => ray_query::allow(&mut answers, hits.last().copied()),
-            Overlap::Any => ray_query::allow_all(&mut answers, &hits),
-        }
-    }
-    ray_query::ranked(&answers, node.rank).flatten().unwrap_or(Hit::MISS)
+    let hit = |t, n, facing, material| {
+        let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material);
+        hit.orientation(|| triangles::orientation(n, facing)).placed(&ray)
+    };
+    reference::nearest(set, &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::MISS)
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
     set: &triangles::Value, cam: &C) -> Hit<O>);
@@ -120,20 +59,6 @@ impl DynNode for Node {
         let held = self.held;
         ray_query::run(self, held, io)
     }
-}
-
-fn node(k: &mr_core::Knobs) -> Node {
-    let closed: &[bool] = match k.get("edge") {
-        0.0 => &[true],
-        1.0 => &[false],
-        _ => &[true, false],
-    };
-    let overlap = match k.get("tie") {
-        0.0 => Overlap::First,
-        1.0 => Overlap::Last,
-        _ => Overlap::Any,
-    };
-    Node { closed, overlap, rank: k.get(ray_query::RANK.knob) as usize, held: ray_query::held_out(k, 0) }
 }
 
 pub fn component() -> Component {
@@ -179,7 +104,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest triangle along each pixel's camera ray, each tried exactly in f64.",
-            mr_core::node_maker(|k| Box::new(node(k))),
+            mr_core::node_maker(|k| Box::new(Node { rules: Rules::of(k, "tie", ray_query::RANK.knob), held: ray_query::held_out(k, 0) })),
         )
     }
 }

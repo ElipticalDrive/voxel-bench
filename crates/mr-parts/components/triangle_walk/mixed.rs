@@ -8,7 +8,7 @@ use crate::edges::{
 };
 use mr_core::{Component, DynNode, Io, Knobs, Ray};
 
-use super::{V, cross, dot, sub};
+use triangles::reference::{V, cross, dot, sub};
 
 /// Triangles met by one of two rules of their edges, closed or open, per ray.
 struct Edges(triangles::Value, Resolve);

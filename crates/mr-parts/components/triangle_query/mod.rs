@@ -34,6 +34,9 @@ const WGSL: &str = concat!(
     crate::edges::triangles::corner_wgsl!(),
     "
 ",
+    crate::edges::triangles::meet_wgsl!(),
+    "
+",
     crate::edges::triangles::hit_wgsl!(),
     "
 fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
@@ -44,12 +47,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let d = ray.dir;
     let count = $len.0 / 10u;
     for (var k = 0u; k < count; k++) {
-        let a = $self.corner(k, 0u);
-        let m = triangle_meet(a, $self.corner(k, 1u), $self.corner(k, 2u), o, d, tmax);
-        if (m.x < 0.0 || (best >= 0 && bt <= m.x)) { continue; }
-        best = i32(k);
-        bt = m.x;
-        facing = m.y > 0.0;
+        _ = triangle_offer(k, $self.meet(k, o, d, tmax), &best, &bt, &facing);
     }
     var miss: $type.query;
     if (best < 0) { return miss; }

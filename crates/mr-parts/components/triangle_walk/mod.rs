@@ -13,82 +13,20 @@ mod mixed;
 
 use crate::edges::{
     ray_query::{self, Hit, Set, RayQuery},
-    triangles::{self, Triangle},
+    triangles::{self, reference::{self, Rules}},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
-
-type V = [f64; 3];
-
-fn sub(a: V, b: V) -> V {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: V, b: V) -> V {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot(a: V, b: V) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// Which of equally near triangles is hit.
-#[derive(Clone, Copy)]
-pub enum Overlap {
-    First,
-    Last,
-    Any,
-}
-
-/// How corner cases are decided.
-#[derive(Clone, Copy)]
-pub struct Rules {
-    /// Whether a triangle's edges are its own: one way, or both where free.
-    closed: &'static [bool],
-    overlap: Overlap,
-    /// Which of the distinct answers allowed.
-    rank: usize,
-}
-
-/// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
-/// inside decided exactly ([`triangles::sides`]), the distance in `f64`.
-fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
-    let sign = triangles::within(triangles::sides(ray.origin, ray.dir, tri.corners), closed)?;
-    let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-    let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
-    let n = cross(sub(b, a), sub(c, a));
-    let towards = dot(n, d);
-    if towards == 0.0 {
-        return None;
-    }
-    let t = dot(n, sub(a, o)) / towards;
-    (0.0..=tmax).contains(&t).then_some((t, n, sign > 0))
-}
 
 pub struct Mesh(triangles::Value, Rules);
 
 impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-        let mut answers = vec![];
-        for &closed in self.1.closed {
-            // The nearest, in the order listed.
-            let mut near: Vec<(f64, V, bool, u16)> = vec![];
-            for tri in self.0.iter() {
-                if let Some((t, n, facing)) = meet(tri, ray, f64::from(tmax), closed)
-                    && near.first().is_none_or(|&(b, ..)| t <= b)
-                {
-                    near.retain(|&(b, ..)| t == b);
-                    near.push((t, n, facing, tri.material));
-                }
-            }
-            let hits: Vec<Hit<O>> = near.into_iter().map(|(t, n, facing, material)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material).orientation(|| triangles::orientation(n, facing))).collect();
-            match self.1.overlap {
-                Overlap::First => ray_query::allow(&mut answers, hits.first().copied()),
-                Overlap::Last => ray_query::allow(&mut answers, hits.last().copied()),
-                Overlap::Any => ray_query::allow_all(&mut answers, &hits),
-            }
-        }
-        ray_query::ranked(&answers, self.1.rank).flatten()
+        let hit = |t, n, facing, material| {
+            let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material);
+            hit.orientation(|| triangles::orientation(n, facing))
+        };
+        reference::nearest(&self.0, ray, f64::from(tmax), &self.1, hit, ray_query::allow_all)
     }
 }
 
@@ -106,20 +44,6 @@ impl DynNode for Node {
         let tris: &triangles::Value = io.input(0);
         ray_query::put(io, 0, self.1, query(self, tris));
     }
-}
-
-fn rules(k: &mr_core::Knobs) -> Rules {
-    let closed: &[bool] = match k.get("edge") {
-        0.0 => &[true],
-        1.0 => &[false],
-        _ => &[true, false],
-    };
-    let overlap = match k.get("overlap") {
-        0.0 => Overlap::First,
-        1.0 => Overlap::Last,
-        _ => Overlap::Any,
-    };
-    Rules { closed, overlap, rank: k.get(ray_query::RANK.knob) as usize }
 }
 
 pub fn component() -> Component {
@@ -163,7 +87,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest triangle along the ray, each tried exactly in f64.",
-            mr_core::node_maker(|k| Box::new(Node(rules(k), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(Rules::of(k, "overlap", ray_query::RANK.knob), ray_query::held_out(k, 0)))),
         )
     }
 }

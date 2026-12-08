@@ -122,11 +122,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
                 for (var j = $self.starts[j0]; j < $self.starts[j0 + 1u]; j++) {
                     let i = $self.items[j];
                     let m = $self.meet(i, o, d, limit);
-                    if (m.x >= 0.0 && (best < 0 || m.x < bt || (m.x == bt && i32(i) < best))) {
-                        best = i32(i);
-                        bt = m.x;
-                        facing = m.y > 0.0;
-                    }
+                    _ = triangle_offer(i, m, &best, &bt, &facing);
                 }
                 if ((best >= 0 && bt <= sleave) || sleave >= leave) { break; }
                 sh[sa] += select(-1, 1, d[sa] > 0.0);

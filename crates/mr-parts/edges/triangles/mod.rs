@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod exact;
 pub mod meet;
+pub mod reference;
 pub mod trees;
 
 use std::sync::Arc;
@@ -358,6 +359,17 @@ fn triangle_meet_prepared(tri: TrianglePrepared, o: vec3<f32>, d: vec3<f32>, tma
     let t = triangle_dot(e2, q) * (1.0 / det);
     if (!(t >= 0.0 && t <= tmax)) { return none; }
     return vec2<f32>(t, sign);
+}
+
+// Triangle k, met at m (triangle_meet), taken as the nearest so far if it is nearer than best
+// (-1: none yet) at bt, of equal t the first listed (tree_mesh::Nearest::offer); whether taken.
+fn triangle_offer(k: u32, m: vec2<f32>, best: ptr<function, i32>, bt: ptr<function, f32>,
+    facing: ptr<function, bool>) -> bool {
+    if (!(m.x >= 0.0 && (*best < 0 || m.x < *bt || (m.x == *bt && i32(k) < *best)))) { return false; }
+    *best = i32(k);
+    *bt = m.x;
+    *facing = m.y > 0.0;
+    return true;
 }
 ";
 

@@ -76,12 +76,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
             for (var j = first; j < first + count; j++) {
                 let k = $self.order[j];
                 let m = $self.meet(k, o, d, tmax);
-                if (m.x >= 0.0 && (best < 0 || m.x < bt || (m.x == bt && i32(k) < best))) {
-                    best = i32(k);
-                    bt = m.x;
-                    facing = m.y > 0.0;
-                    limit = min(limit, bt);
-                }
+                if (triangle_offer(k, m, &best, &bt, &facing)) { limit = min(limit, bt); }
             }
             continue;
         }

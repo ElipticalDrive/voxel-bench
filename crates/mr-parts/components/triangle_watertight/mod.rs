@@ -12,13 +12,8 @@ use crate::edges::{
     ray_query::{self, Hit, Set, RayQuery},
     triangles::{self, Triangle},
 };
+use crate::edges::triangles::meet::sub;
 use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 /// Where the ray from `o` along `d` meets `tri` within `[0, tmax]` by the watertight
 /// intersection: t, and whether from the side its normal points to.
 fn meet(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
@@ -107,10 +102,8 @@ impl<O: Set> RayQuery<O> for Mesh {
             }
         }
         best.map(|(t, tri, facing)| {
-            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material).orientation(|| {
-                let [a, b, c] = tri.corners;
-                triangles::orientation32(cross(sub(b, a), sub(c, a)), facing)
-            })
+            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material)
+                .orientation(|| tri.orientation(facing))
         })
     }
 }
@@ -123,9 +116,9 @@ const WGSL: &str = concat!(
 ",
     crate::edges::triangles::corner_wgsl!(),
     "
-fn $self.cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-}
+",
+    crate::edges::triangles::hit_wgsl!(),
+    "
 
 // Where the ray meets triangle k within [0, tmax]: (t, 1 facing or -1 not), or t < 0: missed.
 fn $self.meet(k: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32) -> vec2<f32> {
@@ -195,25 +188,11 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     let d = ray.dir;
     let count = $len.0 / 10u;
     for (var k = 0u; k < count; k++) {
-        let m = $self.meet(k, o, d, tmax);
-        if (m.x < 0.0 || (best >= 0 && bt <= m.x)) { continue; }
-        best = i32(k);
-        bt = m.x;
-        facing = m.y > 0.0;
+        _ = triangle_offer(k, $self.meet(k, o, d, tmax), &best, &bt, &facing);
     }
     var miss: $type.query;
     if (best < 0) { return miss; }
-    let k = u32(best);
-    let cell = ray_query_cell_behind(ray, bt, f32($knob.behind));
-    var h: $type.query;
-    h.t = bt; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];
-$holds query.orientation
-    let a = $self.corner(k, 0u);
-    let n = $self.cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);
-    let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);
-    h.nx = m.x; h.ny = m.y; h.nz = m.z;
-$end
-    return h;
+    return $self.hit(u32(best), ray, bt, facing, f32($knob.behind));
 }
 
 "
@@ -345,44 +324,6 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    }
-
-    /// The rounding Möller and Trumbore's `u`, `v` and `det - u - v` may carry (as triangle_query).
-    fn bounds(d: [f32; 3], e1: [f32; 3], e2: [f32; 3], s: [f32; 3]) -> [f32; 3] {
-        let abs = |v: [f32; 3]| v.map(f32::abs);
-        let perm = |a: [f32; 3], b: [f32; 3]| {
-            [a[1] * b[2] + a[2] * b[1], a[2] * b[0] + a[0] * b[2], a[0] * b[1] + a[1] * b[0]]
-        };
-        let (p, q) = (perm(abs(d), abs(e2)), perm(abs(s), abs(e1)));
-        let (u, v, det) = (dot(abs(s), p), dot(abs(d), q), dot(abs(e1), p));
-        let k = |m: f32| m * (16.0 * f32::EPSILON / 2.0) + f32::from_bits(7 << 23);
-        [k(u), k(v), k(det + u + v)]
-    }
-
-    /// triangle_query's Möller-Trumbore meeting, the reference of the edges' decisions.
-    fn meet_mt(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
-        let [a, b, c] = tri.corners;
-        let (e1, e2) = (sub(b, a), sub(c, a));
-        let p = cross(d, e2);
-        let det = dot(e1, p);
-        let s = sub(o, a);
-        let u = dot(s, p);
-        let q = cross(s, e1);
-        let v = dot(d, q);
-        let sign = match clear([u, v, det - u - v], bounds(d, e1, e2, s)) {
-            Clear::Out => return None,
-            Clear::In(sign) => sign,
-            Clear::Unsure => triangles::within(triangles::sides(o, d, tri.corners), true)?,
-        };
-        if det == 0.0 {
-            return None;
-        }
-        let t = dot(e2, q) * (1.0 / det);
-        (t >= 0.0 && t <= tmax).then_some((t, sign > 0))
-    }
-
     /// Over made triangles and rays (corners on a grid of halves, so edges, corners and planes
     /// are met), hit or not and the side agree bit for bit with Möller and Trumbore's, t within
     /// 2 ulps.
@@ -402,7 +343,7 @@ mod tests {
             if d == [0.0; 3] {
                 continue;
             }
-            let (got, want) = (meet(&tri, o, d, 1000.0), meet_mt(&tri, o, d, 1000.0));
+            let (got, want) = (meet(&tri, o, d, 1000.0), triangles::meet::meet(&tri, o, d, 1000.0));
             assert_eq!(got.is_some(), want.is_some(), "{tri:?} {o:?} {d:?}: {got:?} {want:?}");
             if let (Some((t, f)), Some((u, g))) = (got, want) {
                 assert_eq!(f, g, "{tri:?} {o:?} {d:?}");
