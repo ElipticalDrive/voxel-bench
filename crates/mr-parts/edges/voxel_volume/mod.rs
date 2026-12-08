@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Cursor, Difference, Element, Field, Number, Port, TypeFn};
+use mr_core::{ApiType, Category, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
 pub mod kept;
 pub mod octants;
@@ -238,7 +238,10 @@ pub fn open(v: &Value) -> &(dyn VoxelVolume + Send + Sync) {
 /// A port carrying a voxel volume. Its empty value: no cell (empty bounds, material 0
 /// everywhere).
 pub fn port(name: &'static str) -> Port {
-    let port = Port::of::<Value>(name).type_fn(EMPTY).type_fn(EMPTY_SIDE).type_fn(CURSOR);
+    let port = Port::of::<Value>(name).category(Category::new(
+        "voxel volumes",
+        "Which material fills any cell of the world, 0 for empty.",
+    )).type_fn(EMPTY).type_fn(EMPTY_SIDE).type_fn(CURSOR);
     port.code("scalar", concat!(module_path!(), "::{open}")).code("wgsl", 
         "// A voxel volume provides: fn $self.PORT.bounds_min() -> vec3<i32>, fn $self.PORT.bounds_max() -> vec3<i32>\n\
          // (max exclusive; empty when any max <= min), fn $self.PORT.material(cell: vec3<i32>) -> u32\n\
@@ -283,6 +286,8 @@ pub struct Sample {
 const SAMPLE_WGSL: &str = "struct VolumeSample { cx: i32, cy: i32, cz: i32, material: u32, stray: u32 }\n";
 
 impl Element for Sample {
+    const CATEGORY: Category =
+        Category::new("volume samples", "A cell of a voxel volume and the material filling it.");
     const WORDS: usize = 5;
     const FIELDS: &'static [Field] = &[
         Field { name: "cx", word: 0, number: Number::I32 },
@@ -325,6 +330,10 @@ pub struct BoxSample {
 const BOX_SAMPLE_WGSL: &str = "struct VolumeBoxSample { lx: i32, ly: i32, lz: i32, hx: i32, hy: i32, hz: i32, wrong: u32 }\n";
 
 impl Element for BoxSample {
+    const CATEGORY: Category = Category::new(
+        "volume box samples",
+        "A box of cells of a voxel volume and what it says fills it.",
+    );
     const WORDS: usize = 7;
     const FIELDS: &'static [Field] = &[
         Field { name: "lx", word: 0, number: Number::I32 },
@@ -368,6 +377,10 @@ pub struct WalkSample {
 const WALK_SAMPLE_WGSL: &str = "struct VolumeWalkSample { cx: i32, cy: i32, cz: i32, wrong: u32 }\n";
 
 impl Element for WalkSample {
+    const CATEGORY: Category = Category::new(
+        "volume walk samples",
+        "A cell met on a walk through a voxel volume and its material.",
+    );
     const WORDS: usize = 4;
     const FIELDS: &'static [Field] = &[
         Field { name: "cx", word: 0, number: Number::I32 },

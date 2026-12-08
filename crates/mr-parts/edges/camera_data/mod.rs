@@ -16,7 +16,7 @@
 //! name them), stated by knobs of the input node giving it (`input view : View lighting=1`),
 //! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
 //! ([`crate::featured::by_view`]) is made with those its view holds.
-use mr_core::{ApiType, Field, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
+use mr_core::{ApiType, Category, Field, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
 
 use crate::featured::{LIGHTING, TEXTURES, part};
 
@@ -164,7 +164,10 @@ fn variant(held: u32) -> Port {
         0 => Stored { types: TYPES, fields: FIELDS, ..Stored::new(WORDS, upload, download) },
         _ => Stored { types: NUMBERED_TYPES, fields: NUMBERED_FIELDS, ..Stored::new(WORDS + 1, upload_numbered, download) },
     };
-    Port::of::<View>("view").stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES })
+    Port::of::<View>("view").category(Category::new(
+        "camera data",
+        "Where a viewer stands, the point it looks at, the size of the output and the lens.",
+    )).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES })
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.

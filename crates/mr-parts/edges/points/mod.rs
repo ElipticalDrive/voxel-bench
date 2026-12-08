@@ -5,7 +5,7 @@
 //! be seen; a cell holds at most one point.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Field, Number, Port, Stored};
+use mr_core::{ApiType, Category, Field, Number, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -43,7 +43,10 @@ const FIELDS: &[Field] = &[
 /// [`at`] and [`len`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Point", decls: WGSL }];
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(5, upload, download) })
+    Port::of::<Value>(name).category(Category::new(
+        "points",
+        "Centres of cells of the grid, each with the cell's material and a size.",
+    )).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(5, upload, download) })
 }
 
 /// The point at index `i`.

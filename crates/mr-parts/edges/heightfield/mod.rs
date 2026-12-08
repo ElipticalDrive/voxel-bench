@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Difference, Element, Field, Number, Port};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port};
 
 /// One column: the cells `bottom..=top` at its (x, z) are solid, all of `material` (never 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +94,10 @@ pub fn open(v: &Value) -> &(dyn Heightfield + Send + Sync) {
 /// exclusive) and `fn $self.PORT.column(x: i32, z: i32) -> Column` (material 0: no column there).
 /// Its empty value: no column (empty bounds).
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{open}")).code(
+    Port::of::<Value>(name).category(Category::new(
+        "heightfields",
+        "The world as solid columns standing on a grid of cells, one material each.",
+    )).code("scalar", concat!(module_path!(), "::{open}")).code(
         "wgsl",
         "struct Column { bottom: i32, top: i32, material: u32 }\n\
          // A heightfield provides: fn $self.PORT.bounds_min() -> vec2<i32>, fn $self.PORT.bounds_max() -> vec2<i32>\n\
@@ -141,6 +144,10 @@ pub struct Sample {
 const SAMPLE_WGSL: &str = "struct ColumnSample { x: i32, z: i32, bottom: i32, top: i32, material: u32, stray: u32 }\n";
 
 impl Element for Sample {
+    const CATEGORY: Category = Category::new(
+        "column samples",
+        "A column of a heightfield: its cell, its extent and its material.",
+    );
     const WORDS: usize = 6;
     const FIELDS: &'static [Field] = &[
         Field { name: "x", word: 0, number: Number::I32 },

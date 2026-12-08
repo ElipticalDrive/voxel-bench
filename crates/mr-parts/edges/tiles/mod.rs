@@ -1,7 +1,7 @@
 //! A set of screen tiles: rectangles of pixels `[x0, x1) x [y0, y1)`, none empty.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Field, Number, Port, Stored};
+use mr_core::{ApiType, Category, Field, Number, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tile {
@@ -46,7 +46,10 @@ const FIELDS: &[Field] = &[
 /// [`at`] and [`len`] and writes it with [`collect`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
-    let port = Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len, collect}"));
+    let port = Port::of::<Value>(name).category(Category::new(
+        "tiles",
+        "Rectangles of the frame's points, none empty.",
+    )).code("scalar", concat!(module_path!(), "::{at, len, collect}"));
     port.stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
 }
 

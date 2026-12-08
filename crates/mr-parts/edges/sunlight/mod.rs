@@ -5,7 +5,7 @@
 //! no strength: no sunlight).
 pub mod day;
 
-use mr_core::{ApiType, Difference, Field, Number, Port, Stored, Value, Vec3, math::rounding_steps};
+use mr_core::{ApiType, Category, Difference, Field, Number, Port, Stored, Value, Vec3, math::rounding_steps};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sunlight {
@@ -73,5 +73,8 @@ fn measure(a: &[u32], b: &[u32]) -> Vec<Difference> {
 
 /// A port carrying sunlight: one element of six words; in WGSL a `Sunlight`.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Sunlight>(name).stored(Stored { types: TYPES, measure: Some(measure), fields: FIELDS, ..Stored::new(6, upload, download) })
+    Port::of::<Sunlight>(name).category(Category::new(
+        "sunlight",
+        "One far light: the direction toward it and its strength.",
+    )).stored(Stored { types: TYPES, measure: Some(measure), fields: FIELDS, ..Stored::new(6, upload, download) })
 }

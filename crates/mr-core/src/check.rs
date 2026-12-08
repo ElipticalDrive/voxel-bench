@@ -67,6 +67,10 @@ impl Element for Breach {
     const TYPES: &'static [ApiType] = &[];
     /// An unsigned 32-bit integer, which every API holding words has.
     const SHARED: Option<&'static str> = Some("u32");
+    const CATEGORY: crate::Category = crate::Category::new(
+        "breaches",
+        "Codes of the ways a value breaks its type's contract, none where it keeps it.",
+    );
     const FIELDS: &'static [crate::Field] = &[crate::Field { name: "breach", word: 0, number: crate::Number::U32 }];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {

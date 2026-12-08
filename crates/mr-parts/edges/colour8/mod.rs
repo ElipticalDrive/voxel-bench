@@ -1,7 +1,7 @@
 //! Colours as a display takes them: red, green and blue of 8 bits each (0 to 255 for 0 to 1),
 //! packed in one word, red in the low byte, then green, then blue; the high byte is 0. Carried
 //! as a field (one per pixel). Two differ per channel by how many levels apart.
-use mr_core::{ApiType, Difference, Element, Field, Number};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rgb8(pub u32);
@@ -24,6 +24,10 @@ impl Rgb8 {
 }
 
 impl Element for Rgb8 {
+    const CATEGORY: Category = Category::new(
+        "colours of 8 bits",
+        "Red, green and blue of 8 bits each, packed in one word.",
+    );
     const WORDS: usize = 1;
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "u32", decls: "" }];
     #[inline]

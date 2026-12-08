@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Container, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, PickParts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
+use mr_core::{ApiType, Category, Container, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, PickParts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
 
 pub use mr_core::Set;
 
@@ -535,6 +535,8 @@ fn words(held: u32) -> Words {
 }
 
 impl<S: Set> Element for Hit<S> {
+    const CATEGORY: Category =
+        Category::new("hits", "Where along a ray it met something, what and the place.");
     const WORDS: usize = 5 + S::WORDS;
     // Stated per set by its port ([`Words`]).
     const TYPES: &'static [ApiType] = &[];
@@ -976,7 +978,12 @@ impl PickParts for QueryPort {
 }
 
 fn query_variant(held: u32) -> Port {
-    pick(held, QueryPort).parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant), stated: &[] })
+    pick(held, QueryPort)
+        .category(Category::new(
+            "ray queries",
+            "Asked along a ray, answers with the first hit.",
+        ))
+        .parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant), stated: &[] })
 }
 
 /// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every

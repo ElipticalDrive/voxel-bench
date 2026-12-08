@@ -7,7 +7,7 @@ pub mod lit;
 pub mod medium;
 pub mod sun;
 
-use mr_core::{ApiType, Difference, ElementPart, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
+use mr_core::{ApiType, Category, Difference, ElementPart, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
 
 pub use crate::featured::LIGHTING;
 
@@ -108,5 +108,8 @@ fn measure(a: &[u32], b: &[u32]) -> Vec<Difference> {
 
 /// A port carrying lights and sky: one element of nine words; in WGSL a `Lights`.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Lights>(name).stored(Stored { types: TYPES, measure: Some(measure), fields: FIELDS, ..Stored::new(9, upload, download) })
+    Port::of::<Lights>(name).category(Category::new(
+        "lights",
+        "A world's sky and the light falling on a face by the direction it faces.",
+    )).stored(Stored { types: TYPES, measure: Some(measure), fields: FIELDS, ..Stored::new(9, upload, download) })
 }

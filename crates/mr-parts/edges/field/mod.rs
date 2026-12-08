@@ -18,7 +18,7 @@ pub mod window;
 use std::sync::Arc;
 
 use crate::image::{Image, Rgb};
-use mr_core::{Element, Family, Parts, Port, Stored};
+use mr_core::{Category, Element, Family, Parts, Port, Stored};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field<T> {
@@ -53,7 +53,10 @@ pub type Value<T> = Arc<Field<T>>;
 /// built together reads it with [`at`] and [`len`] and writes it with [`collect`] and
 /// [`scattered`].
 pub fn port<T: Element>(name: &'static str) -> Port {
-    Port::of::<Value<T>>(name).code("scalar", concat!(module_path!(), "::{at, len, collect, scattered}")).stored(Stored {
+    Port::of::<Value<T>>(name).category(Category::new(
+        "field",
+        "One value per cell of a grid, row by row.",
+    ).of(const { &T::CATEGORY })).code("scalar", concat!(module_path!(), "::{at, len, collect, scattered}")).stored(Stored {
         types: T::TYPES,
         shared: T::SHARED,
         measure: mr_core::measure_of::<T>(),

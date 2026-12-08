@@ -8,7 +8,7 @@ pub mod sheet;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
@@ -40,6 +40,8 @@ pub fn feed<C: Coloured>(values: &[f64]) -> crate::Feed {
 const WGSL: &str = "struct Material { r: f32, g: f32, b: f32 }\n";
 
 impl Element for Material {
+    const CATEGORY: Category =
+        Category::new("materials", "The colour of one material.");
     const WORDS: usize = 3;
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Material", decls: WGSL }];
     #[inline]
@@ -70,7 +72,10 @@ pub fn colour(list: &[Material], material: u16) -> Vec3 {
 
 /// A port carrying materials; stored, one `Material` per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).stored(Stored {
+    Port::of::<Value>(name).category(Category::new(
+        "materials",
+        "The colour of each of a world's materials.",
+    )).stored(Stored {
         types: Material::TYPES,
         measure: measure_of::<Material>(),
         fields: Material::FIELDS,

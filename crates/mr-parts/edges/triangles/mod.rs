@@ -9,7 +9,7 @@ pub mod trees;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, math::rounding_steps, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, math::rounding_steps, measure_of};
 
 /// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
 /// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
@@ -353,6 +353,8 @@ fn triangle_meet_prepared(tri: TrianglePrepared, o: vec3<f32>, d: vec3<f32>, tma
 
 
 impl Element for Triangle {
+    const CATEGORY: Category =
+        Category::new("triangles", "Three corners in world coordinates and a material.");
     const WORDS: usize = 10;
     /// Corners `ax ay az`, `bx by bz`, `cx cy cz`, and the `material`.
     const FIELDS: &'static [Field] = &[
@@ -428,7 +430,10 @@ pub const CROWDED: mr_core::Region = mr_core::Region {
 
 /// A port carrying triangles; stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).stored(Stored {
+    Port::of::<Value>(name).category(Category::new(
+        "triangles",
+        "A mesh of triangles in world coordinates, each with a material.",
+    )).stored(Stored {
         types: Triangle::TYPES,
         measure: measure_of::<Triangle>(),
         fields: Triangle::FIELDS,

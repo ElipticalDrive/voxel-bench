@@ -89,6 +89,7 @@ impl crate::Element for Vec3 {
     const WORDS: usize = 3;
     const TYPES: &'static [crate::ApiType] = &[];
     const SHARED: Option<&'static str> = Some("Vec3");
+    const CATEGORY: crate::Category = crate::Category::new("vectors", "Three numbers, x, y and z.");
     const FIELDS: &'static [crate::Field] = &[
         crate::Field { name: "x", word: 0, number: crate::Number::F32 },
         crate::Field { name: "y", word: 1, number: crate::Number::F32 },

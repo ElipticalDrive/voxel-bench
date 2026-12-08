@@ -3,7 +3,7 @@
 //! in one frame's set, so the items may be applied in any order, or all at once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Field, Number, Port, Region, Stored, Takes};
+use mr_core::{ApiType, Category, Field, Number, Port, Region, Stored, Takes};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -132,7 +132,10 @@ const FIELDS: &[Field] = &[
 /// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
-    Port::of::<Value>(name).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
+    Port::of::<Value>(name).category(Category::new(
+        "world changes",
+        "This frame's changes to the world, each one cell set to a material.",
+    )).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

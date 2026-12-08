@@ -16,7 +16,7 @@
 //! `f32` bits of red, green, blue), a picture's rows from the top, each row from the left.
 use std::sync::Arc;
 
-use mr_core::{ApiType, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
+use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
 
 use super::Material;
 
@@ -219,7 +219,10 @@ const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
 /// the graph does not use textures); stored, one word per item; its WGSL readers given
 /// `ray_query_side`.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name)
+    Port::of::<Value>(name).category(Category::new(
+        "pictures",
+        "Per material and side of a block, the picture its faces show.",
+    ))
         .stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(1, upload, download) })
         .code("wgsl", crate::side::WGSL)
         .only_with(TEXTURES)

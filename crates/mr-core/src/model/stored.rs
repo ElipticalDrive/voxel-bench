@@ -35,6 +35,9 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// The numbers the element is given by (named, each one word of its `WORDS`), declared
     /// once with the type: the stored form of every container of it carries them.
     const FIELDS: &'static [Field] = &[];
+    /// The category of information an element is, declared once with the type: a container
+    /// of it is of that category ([`crate::Category::of`]).
+    const CATEGORY: crate::Category;
 }
 
 /// One way two elements of a type differ, in the type's own measure: a kind the type names

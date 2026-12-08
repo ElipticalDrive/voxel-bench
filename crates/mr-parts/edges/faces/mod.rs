@@ -3,7 +3,7 @@
 //! world can be seen (faces hidden behind others may be included); a face appears at most once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Difference, Element, Field, Number, Port, Stored, math::rounding_steps};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, math::rounding_steps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -79,7 +79,10 @@ const FACE_FIELDS: &[Field] = &[
 /// [`at`] and [`len`] and writes it with [`collect`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len, collect}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) })
+    Port::of::<Value>(name).category(Category::new(
+        "faces",
+        "Unit squares on the cell grid, each one side of a cell, with its material.",
+    )).code("scalar", concat!(module_path!(), "::{at, len, collect}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) })
 }
 
 /// The face at index `i`.
@@ -196,6 +199,8 @@ pub fn seen_cells(cells: impl IntoIterator<Item = ([i32; 3], u16)>) -> Vec<Seen>
 const SAMPLE_WGSL: &str = "struct FaceSample { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32, copies: u32 }\n";
 
 impl Element for Sample {
+    const CATEGORY: Category =
+        Category::new("face samples", "One face of a set and how many times the set holds it.");
     const WORDS: usize = 9;
     const FIELDS: &'static [Field] = &[
         Field { name: "t", word: 0, number: Number::F32 },

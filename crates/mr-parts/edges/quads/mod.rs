@@ -7,7 +7,7 @@
 //! seen; a face is covered at most once.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Field, Number, Port, Stored};
+use mr_core::{ApiType, Category, Field, Number, Port, Stored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quad {
@@ -61,7 +61,10 @@ const FIELDS: &[Field] = &[
 /// [`at`] and [`len`].
 pub fn port(name: &'static str) -> Port {
     const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Quad", decls: WGSL }];
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(9, upload, download) })
+    Port::of::<Value>(name).category(Category::new(
+        "quads",
+        "Rectangles of unit faces in one plane, all of one material.",
+    )).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(9, upload, download) })
 }
 
 /// The quad at index `i`.

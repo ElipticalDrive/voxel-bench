@@ -4,14 +4,17 @@
 use std::sync::Arc;
 
 use mr_core::check::Breach;
-use mr_core::{Element, Port, Stored};
+use mr_core::{Category, Element, Port, Stored};
 
 /// What a list of breaches carries: one per item probed, in the items' order.
 pub type Value = Arc<Vec<Breach>>;
 
 /// A port carrying a list of breaches; stored, one word per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).stored(Stored {
+    Port::of::<Value>(name).category(Category::new(
+        "contract breaches",
+        "One code per item probed of the ways it breaks its type's contract.",
+    )).stored(Stored {
         types: Breach::TYPES,
         shared: Breach::SHARED,
         measure: mr_core::measure_of::<Breach>(),

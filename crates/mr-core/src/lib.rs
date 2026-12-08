@@ -37,7 +37,7 @@ pub use graph::Graph;
 pub use open_calls::OpenCalls;
 pub use math::{Ray, Vec3};
 pub use model::{
-    Access, ApiType, AsAny, Case, Cases, CheckedBy, Choice, Combine, Component, Container, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Func, Group, InPort, Io, NodeRef,
+    Access, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Container, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Func, Group, InPort, Io, NodeRef,
     Field, Keeps, KnobDecl, Knobs, Library, Loss, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, OutPort, Parts, Port, Rank, Read, Region, Samplings, Stored, Takes, Tested, TypeFn, TypePart, Use, Value, Within, Write,
     Variant, chosen, chosen_code, component_maker, known_maker, measure_of, node_maker, variant,
 };

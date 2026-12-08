@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left) of a frame
@@ -81,7 +81,10 @@ pub fn open(v: &Value) -> &(dyn Camera + Send + Sync) {
 /// It states no empty value: its contract gives a ray through every pixel, and no ray is the
 /// ray of no camera, so a camera is never carried late or asynchronously.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).code("scalar", concat!(module_path!(), "::{open}")).code(
+    Port::of::<Value>(name).category(Category::new(
+        "cameras",
+        "Once a frame, the ray through any point of the frame.",
+    )).code("scalar", concat!(module_path!(), "::{open}")).code(
         "wgsl",
         "// A camera provides: fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n\
          // and fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>\n",
@@ -149,6 +152,8 @@ fn between(v: &mr_core::Value, _: f64) -> bool {
 pub struct Sample(pub Ray);
 
 impl Element for Sample {
+    const CATEGORY: Category =
+        Category::new("camera rays", "One ray a camera gave: its origin and direction.");
     const WORDS: usize = 6;
     const FIELDS: &'static [Field] = &[
         Field { name: "ox", word: 0, number: Number::F32 },

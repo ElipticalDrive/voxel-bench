@@ -65,6 +65,41 @@ pub struct Port {
     /// it carries ([`Port::carries`](field@Port::carries)); a part held and not given is its
     /// type's value of none, and a reader reading it is refused ([`crate::parts`]).
     pub gives: Vec<&'static str>,
+    /// The category of information its type carries, as its edge type declares it
+    /// ([`Category`]); none: not declared.
+    pub category: Option<Category>,
+}
+
+/// The category of information an edge type carries, as the user sees it (not its Rust type):
+/// a name and one sentence saying what it is, declared once by the edge type with its port
+/// ([`Port::category`](field@Port::category)). A container type's category is of its
+/// element's ([`Category::of`]): its name is the container's, "of", and the element's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Category {
+    /// The category's own name (for a container, without its element's).
+    pub name: &'static str,
+    /// What the category is, in one sentence.
+    pub doc: &'static str,
+    /// For a container type: its element's category.
+    pub of: Option<&'static Category>,
+}
+
+impl Category {
+    /// A category named `name` saying `doc`.
+    pub const fn new(name: &'static str, doc: &'static str) -> Category {
+        Category { name, doc, of: None }
+    }
+    /// This container category holding elements of category `element`.
+    pub const fn of(self, element: &'static Category) -> Category {
+        Category { of: Some(element), ..self }
+    }
+    /// The whole name: the container's, "of", and its element's whole name.
+    pub fn named(&self) -> String {
+        match self.of {
+            Some(e) => format!("{} of {}", self.name, e.named()),
+            None => self.name.to_string(),
+        }
+    }
 }
 
 /// A feature of the rendered result (lighting, transparency, ...), declared by the library: a
@@ -114,7 +149,13 @@ impl Port {
             parts: None,
             reads: vec![],
             gives: vec![],
+            category: None,
         }
+    }
+    /// A port of a type of category `category` (for the edge type's constructor).
+    pub fn category(mut self, category: Category) -> Port {
+        self.category = Some(category);
+        self
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
     /// type's constructor).
