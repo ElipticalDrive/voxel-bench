@@ -42,7 +42,9 @@ as (e) builds it, every component checked: each record holding keys its componen
 longer gives because it is fed by other providers now (`aside`), each component whose record
 lacks keys its checks give now (`no record yet`), and each other failure of the guard, per
 component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
-binary's lines, on made lines, alone."""
+binary's lines, on made lines, alone.
+`MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
+seconds and the memory then available, so a run killed from outside names where it was."""
 import collections
 import concurrent.futures
 import os
@@ -53,6 +55,10 @@ import sys
 import time
 
 import checktimes
+
+# Each line as it is printed: through a pipe (CI's log) the totals otherwise wait in the buffer
+# until the end, and a killed run shows none of them.
+sys.stdout.reconfigure(line_buffering=True)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if {"-h", "--help"} & set(sys.argv[1:]):
@@ -104,13 +110,36 @@ SHADERS = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() /
 SHADERS = SHADERS / "mr-shaders"
 
 
+PROGRESS = os.environ.get("MR_CHECK_PROGRESS") == "1"
+BEGAN = time.monotonic()
+
+
+def memory():
+    """The memory available and the total, as `available/total MB` ('' where /proc says none)."""
+    try:
+        info = dict(line.split(":", 1) for line in open("/proc/meminfo"))
+    except OSError:
+        return ""
+    mb = lambda k: int(info[k].split()[0]) // 1024 if k in info else 0
+    return f"{mb('MemAvailable')}/{mb('MemTotal')} MB"
+
+
+def progress(text):
+    """Says `text` with the run's minutes and the memory available, under `MR_CHECK_PROGRESS`."""
+    if PROGRESS:
+        print(f"[{(time.monotonic() - BEGAN) / 60:5.1f} min, {memory()} free] {text}", flush=True)
+
+
 def cargo(args, log, env=None):
     SHADERS.mkdir(parents=True, exist_ok=True)
     cache = {"__GL_SHADER_DISK_CACHE_PATH": str(SHADERS),
              "__GL_SHADER_DISK_CACHE_SIZE": str(4 << 30)}
+    progress(f"start {log.name}")
+    began = time.monotonic()
     with open(log, "w") as f:
         s = subprocess.run(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
                            env={**cache, **os.environ, **(env or {})}).returncode
+    progress(f"end {log.name}: status {s}, {time.monotonic() - began:.0f} s")
     return s, log.read_text(errors="replace")
 
 

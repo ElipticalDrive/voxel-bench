@@ -6,11 +6,12 @@ name: check
 on:
   push:
   pull_request:
-# A newer push to the same branch cancels the run of the older one: only the newest tree's
-# verdict is wanted, and runs queued behind each other die of their length.
+# One run per branch at a time. On main a run is never cancelled, so every run gives its
+# verdict (cancelled by each newer push, most decided nothing); a newer push waits, and only
+# the newest of those waiting runs next. Elsewhere only the newest tree's verdict is wanted.
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -23,9 +24,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The GPU installed above is to be reached: a device that cannot be opened fails the
       # checks instead of leaving them unchecked.
-      - run: python3 scripts/check.py all
+      # check.py says each cargo run as it starts and ends (MR_CHECK_PROGRESS); beside it, every
+      # minute, the memory, the three largest processes and any kill by the kernel, so a run
+      # killed from outside shows where it was and what the runner held.
+      - run: |
+          (while sleep 60; do
+             echo "[watch] $(free -m | awk '/^Mem:/ {print "available " $7 " of " $2 " MB"}')," \
+               "$(df -m --output=avail . | tail -1 | tr -d ' ') MB of disk free"
+             ps -eo rss=,args= --sort=-rss | head -3 | cut -c1-150 | sed 's/^/[watch]   /'
+             sudo dmesg --level=err,warn 2>/dev/null | grep -iE 'killed process|out of memory' \
+               | tail -3 | sed 's/^/[watch] kernel: /'
+           done) &
+          python3 scripts/check.py all
         env:
           MR_REQUIRE_GPU: "1"
+          MR_CHECK_PROGRESS: "1"
+      - if: always()
+        run: free -m; df -h .; sudo dmesg | grep -iE 'killed process|out of memory|oom' | tail -20
       - if: always()
         uses: actions/upload-artifact@v7
         with:
