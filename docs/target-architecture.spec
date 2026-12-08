@@ -212,7 +212,7 @@ G6a o:11-30 must all n: InputNode | decides(Editor, "what feeds n") and all n: O
 G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file, nothing (headless), something else"
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
-G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node"
+G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node; past it, a colour is only mapped to a display's codes"
 G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
@@ -222,6 +222,10 @@ G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes t
 G8f o:12-07 never some g: Graph | alters(g, "the world") or alters(g, "the view")   -- it converts them into another form
 G8g o:12-07 must "the world is one edge, its value in three parts: geometry, materials, lighting; a graph has one world input, the world's changes arriving with it"
 G8h o:12-07 must "a node states which parts of the world it reads [T14d]; a part no node reads costs nothing; the world states what it uses of each part [F6l]"
+G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it stores and gives of its light, and the feature lighting requested with the view is what makes a node read it"
+G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no lighting part"
+G8k o:12-08 never "an edge type for lights or lighting of any kind"   -- light reaches a node only as the world edge's lighting part
+G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
 G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
               -- the program's way of talking to the renderer, in the graph's own representation
@@ -233,23 +237,24 @@ G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a tim
 G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
 G9u o:12-07 never "a world contains or offers views"
 G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
-G9z o:12-08 must "a world's sky and lights following its day are the editor setting the graph's inputs by itself, no part of the graph"
+G9z o:12-08 must "the view input describes which view inside the world is rendered; the day (hour, latitude, day of the year) describes the world to be rendered and is a knob of the world input; a world's sky and lights following it are the editor setting the graph's inputs by itself, no part of the graph"
 G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
 G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
-G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it"
+G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it, a colour on a display by the graph it chooses to map it"
 G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
 G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
-G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear fixed point, 1.0 being the full white of SDR"
+G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"
               -- a precedent: scRGB's 16-bit form; so G9e still holds
-G9n o:12-07 must "the view carries the form's knobs: the white point (a default and an offset), the headroom above white in whole bits (none: SDR), the precision in bits after the point"
+G9l o:12-08 is "values of the form below zero are colours outside the primaries, kept for the mapping to a display of wider gamut"
+G9n o:12-07 must "the view carries the form's knobs: the white point (a default and the user's offset from it), the headroom above white in whole bits (none: SDR), the precision in bits after the point"
+G9t o:12-08 default "the white point is 203 cd/m2, BT.2408's reference white"
 G9o o:12-07 must "the precision requested is met or exceeded, never missed"
 G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
 G9q o:12-07 must "light between components inside the renderer stays unbounded linear"
-G9r o:12-07 must "a mapping after the renderer, a component of its own outside the result of the renderer's graph, applies the display's curve and rounds to its codes, SDR or HDR"
-G9s o:12-07 must "a component's declared rounding loss (the largest difference it was seen at, in steps, per device) is held against the precision requested"   -- G9o is a check
-G9t o:12-07 open "whether the headroom is requested by the view or stated by the display; how a loss in steps of floating point is held against bits after the point; whether the mapping is a node of a second graph or a fixed stage; the white point's default; whether the form holds values below zero"
+G9r o:12-08 must "the mapping to a display is a node of a second graph, the display's own, outside the result of the renderer's graph, following the rules and checks of every component; it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
+G9s o:12-08 must "a component's declared rounding loss (the largest difference it was seen at, in steps of floating point, per device) is held against the precision requested by measuring the scored output's difference in the form's own steps (2^-precision) at the top of the headroom range: at most half a step"   -- G9o is a check
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
 G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
@@ -687,6 +692,7 @@ Q13 o:11-30 must all t: Technique | declares(t, region(t)) and "generators sampl
               -- a column march exact only for level cameras
 Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
 Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
+Q13d o:12-08 may  all k: Knob | "the reference follows the technique's mode of k: it declares a knob of the same name with modes(k) and computes each"
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
@@ -796,11 +802,12 @@ fn supported_set : Graph -> {Feature}
 fn left_out : Any -> {Feature}
 
 F1  o  may    all f: Feature | not universal(f)
+              -- Hdr: a headroom above none, requested like any feature [G9n]
 F2  o  must   all f: FeatureSet | keeps_supported(f)
               -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
               -- transparent meshes and voxels among them
 F2a o  accept "most likely no more features are added"       -- the set is in effect constant
-F2b o:11-30 is "animation of meshes, lighting integrated with meshes, transparent meshes, transparent voxels (conducting some amount of light), the emulation of refraction, and every other particular lighting effect are each a feature"
+F2b o:11-30 is "animation of meshes, lighting integrated with meshes, transparent meshes, transparent voxels (conducting some amount of light), the emulation of refraction, and every other particular effect of light are each a feature"
 F2c o:11-30 may all f: Feature | "f is supported by nodes of its own or within nodes"
 F2d o:12-01 is "bloom, the emulation of light's interaction with fluids (haze and fog, the cyan tint under water) and every other interaction of light with a surface are each a feature"
 F2e o:12-01 must "while the foundation is built: the mechanism of features (lighting first) and one mesh path; the other features arrive in scaling as additions of features, except a feature whose later addition would leave technical debt avoidable only by supporting it now, which is supported now"
@@ -808,6 +815,7 @@ F2f o:12-07 must "textures are a feature the bench cannot be without: every bloc
 F2g o:12-07 must "textures are two layers: one texture map per world, a single picture loaded once from an embedded file or generated, a value of the world's materials part; a block type's description holds per face ids and coordinates into the map; a shader reads a texture only through that mapping"
 F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
+F2k o:12-08 is  "textures are data as well as images: a texture of the map may describe a property of a material (the share of light it lets through) as well as an image mapped on a block's face; no separate list per material holds such a property"
 F2j o:12-07 is  "textures on meshes are a feature of their own: a triangle's corners each hold coordinates into the same texture map, a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
 F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
@@ -823,7 +831,7 @@ F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a
 F6a o:12-07 must "support is a rule of every edge: every output states the features its value uses, every input those it supports; an edge joining an output using a feature to an input not supporting it makes the graph invalid, the reason at that edge; the same at every interface"
 F6b o:12-07 must "the statement is exhaustive: an edge type defines in one place the full set of features it can hold, and every port of that type states its support for each; a node leaving one unstated is not valid"
 F6c o:12-07 is "a request is no rule of its own: the features requested are what the view fed to the graph uses, and the graph's view input must support them by the rule of every edge"
-F6d o:12-07 is "a feature is something a renderer takes as input and makes use of, or an effect it can be asked for (texturing; lighting; rendering voxels at all, definitional; shadows and ambient occlusion); the type of an edge is the category of information the user sees; a part is a sub-type of information within a type; a form is the low-level interface or data type by which a type's information is sent between nodes, one type having several (a stored form is one); a feature is requested (starting at the view), supported (stated per port) and used (what a value holds)"
+F6d o:12-07 is "a feature is something a renderer takes as input and makes use of, or an effect it can be asked for (texturing; lighting, the world's lighting part read [G8i]; rendering voxels at all, definitional; shadows and ambient occlusion); the type of an edge is the category of information the user sees; a part is a sub-type of information within a type; a form is the low-level interface or data type by which a type's information is sent between nodes, one type having several (a stored form is one); a feature is requested (starting at the view), supported (stated per port) and used (what a value holds)"
 F6e o:12-07 must "every port, input and output alike, states the features it supports and, per feature it needs, the forms it has code for in descending order of preference; the order is of the ways of sending one feature, never of the features"
 F6f o:12-07 never some n: Node | "n states or contains a conversion between forms"
               -- converters are a library of their own, inserted by the compiler; a port's support seen from outside is its statement with what the library converts to it
@@ -869,6 +877,7 @@ K5  p  must   all x | binding_test(x) => run_with_every_change(x)
 K5a p  is     binding_test([N5a]) and binding_test([T3]) and binding_test([N5b])
               -- adding a component of existing types touches only its own files; adding a new type of node or edge
               -- touches only it and the components using it; the build fails if code outside a component names it
+K5d o:12-08 may all c: Component | "c names, besides its own files, the module of each of its ports' edge types and that of its node type, for code several components of that type share"
 K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is measured")
 K5c o:12-07 must all x | binding_test(x) => judges(x, "what a part's code refers to: paths, items, identifiers")
               and not judges(x, "texts shown to people: a type's sentence, hints, labels")
@@ -876,4 +885,4 @@ K5c o:12-07 must all x | binding_test(x) => judges(x, "what a part's code refers
 K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
 
 ## Open questions
-X1  o  open   "the form of the world's lighting part (a list of point, direction and area lights, for one)"   -- [G8g]
+X1  o:12-08 open "the form of the world's lighting part: the kinds of light in its list beside direction lights (point and area lights, for one)"   -- [G8g]

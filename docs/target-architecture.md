@@ -153,7 +153,8 @@ hostile to other instruction sets or platforms without a technical reason.
   something else. The renderer is agnostic to where its inputs come from and what its outputs
   are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
 - The final frame is still the graph's business before it leaves: post-processing and
-  analysis happen inside the graph, ahead of the output node (owner, 2026-11-30).
+  analysis happen inside the graph, ahead of the output node (owner, 2026-11-30); past it, a
+  colour is only mapped to a display's codes.
 - Camera, time and the world with its changes enter through the boundary, and nothing
   reaches a node by another route. A graph cannot and should not generate its own world: the
   world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer graph
@@ -173,6 +174,12 @@ hostile to other instruction sets or platforms without a technical reason.
   states which parts it reads, as with any type's parts given on demand, and a part no node
   reads costs nothing. What the world uses of each part it states itself, by the rule of
   features.
+  Lighting is one thing (owner, 2026-12-08): the part is what the world stores and gives of
+  its light, and the feature lighting requested with the view is what makes a node read it,
+  so a world stating no lighting part supports no lit graph. Light reaches a node only as
+  this part of the world edge: there is no edge type for lights or lighting of any kind. The
+  part holds a list of lights; a sun is a direction light with an angular size in it, and
+  sunlight is no concept within the graph.
 - An input node is code outside the graph handing data in (owner, 2026-12-07): the program's
   way of talking to the renderer, in the graph's own representation. Each is typed, and its
   value is set by the caller of the renderer. Compilation may reduce the distinction to a much
@@ -195,40 +202,45 @@ hostile to other instruction sets or platforms without a technical reason.
 - A world neither contains nor offers views (owner, 2026-12-07). What restricts or prepares a
   view (only level or only orthographic views, for a component accepting no other; lights
   placed for the viewer's convenience from what is in view) is a knob of the view input, work
-  of the editor's side, never a node of the renderer. A world's sky and lights following its
-  day are the same (owner, 2026-12-08): the editor setting the graph's inputs by itself, no
-  part of the graph.
+  of the editor's side, never a node of the renderer: the view input describes which view
+  inside the world is rendered. The day (hour, latitude, day of the year) describes the world
+  to be rendered, so it is a knob of the world input (owner, 2026-12-08); a world's sky and
+  lights following it are the editor setting the graph's inputs by itself, no part of the
+  graph.
 - The size of the display output is a knob, and it belongs to the camera, being a
   description of the rendered output: it arrives with the camera data at its input node.
   Changing it may require a rebuild. The screen is no domain of the core, only a grid sized
   by that value (owner, 2026-11-30). **◇** So the core knows no image, colour or screen.
 - An output node carries any stored type (a field of colour, a field of hits, a set of
-  items); the program outside decides how to show or save it (owner, 2026-11-30).
+  items); the program outside decides how to show or save it (owner, 2026-11-30), a colour
+  on a display by the graph it chooses to map it.
 - An output is handed to its reader as words by default. A reader sharing the device the output
   lives on may ask for it where it lives (the device's buffer, laid out in its type's stored
   form), and then it is not read back; an output nobody asked for is not read (owner,
   2026-12-07).
-- Colour leaves the renderer in one form (owner, 2026-12-07): linear fixed point, 1.0 being
-  the full white of SDR. A renderer solving for more accuracy than is asked of it is slowed
-  down, and a fixed point lets free choices at compile time (smaller numbers) take the rest.
-  The form is stated by the colour type, so the core still knows no colour. A precedent is
-  scRGB's 16-bit form (linear, 1.0 at 8192: 13 bits after the point, up to about 7.5).
-  - The view carries three knobs for it: the white point (a default and an offset from it);
-    the headroom above white, in whole bits (none: SDR; h bits: up to 2^h times white); the
-    precision, in bits after the point. The precision is a request, met or exceeded, never
-    missed: a component is free to use smaller numbers wherever they still meet it, chosen at
-    compile time, so it costs nothing while running.
+- Colour leaves the renderer in one form (owner, 2026-12-07): linear signed fixed point, 1.0
+  being the full white of SDR. Values below zero are colours outside the primaries, kept for
+  the mapping to a display of wider gamut (owner, 2026-12-08). A renderer solving for more
+  accuracy than is asked of it is slowed down, and a fixed point lets free choices at compile
+  time (smaller numbers) take the rest. The form is stated by the colour type, so the core
+  still knows no colour. A precedent is scRGB's 16-bit form (linear and signed, 1.0 at 8192:
+  13 bits after the point, up to about 7.5).
+  - The view carries three knobs for it: the white point (a default of 203 cd/m², BT.2408's
+    reference white, and the user's offset from it); the headroom above white, in whole bits (none:
+    SDR; h bits: up to 2^h times white); the precision, in bits after the point. The precision is a
+    request, met or exceeded, never missed: a component is free to use smaller numbers wherever they
+    still meet it, chosen at compile time, so it costs nothing while running.
   - Light between components inside the renderer stays unbounded linear; only the colour that
     leaves takes the form.
-  - A mapping after the renderer applies the display's curve and rounds to its codes, SDR or
-    HDR. It is a component of its own, outside the result of the renderer's graph.
+  - The mapping to a display is a node of a second graph, the display's own, outside the
+    result of the renderer's graph and following the rules and checks of every component
+    (owner, 2026-12-08). It applies the display's curve, clips to the headroom the display
+    states and rounds to its codes, SDR or HDR.
   - That the precision is met is a check, not a hope: a component's declared rounding loss
-    (the largest difference it was seen at, in steps, per device) is held against the
-    requested precision.
-  - Open: whether the headroom is requested by the view or stated by the display; how a loss
-    declared in steps of floating point is held against bits after the point; whether the
-    mapping is a node of a second graph or a fixed stage; the white point's default; whether
-    the form holds values below zero (colours outside the primaries, as scRGB's does).
+    (the largest difference it was seen at, in steps of floating point, per device) is held
+    against the requested precision by measuring the scored output's difference in the
+    form's own steps (2^-precision) at the top of the headroom range: at most half a step
+    (owner, 2026-12-08).
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.
@@ -704,7 +716,9 @@ is checked at compile time.
   alias, for consistency (owner, 2026-11-28).
 - A technique states, as a fact, the region of inputs it accepts (a column march exact only
   for level cameras); generators sample inside it and the score names the region. A knob may
-  declare its distinct modes, and the check tries each (owner, 2026-11-30).
+  declare its distinct modes, and the check tries each (owner, 2026-11-30), or the reference
+  follows the technique's mode: it declares a knob of the same name with those modes and
+  computes each (owner, 2026-12-08).
   - **◇** A knob may declare its meaningful range, the lowest and highest value worth
     setting; it is not a clamp: a value outside it is still accepted and nothing is clamped.
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
@@ -857,15 +871,16 @@ is checked at compile time.
 
 ## Features
 
-- Features (lighting models, textures, meshes, levels of detail, transparency, animation,
-  world edits, debug views, HDR, post effects and later ones) need not be universal.
+- Features (lighting, textures, meshes, levels of detail, transparency, animation, world
+  edits, debug views, HDR (a headroom above none, requested like any feature), post effects
+  and later ones) need not be universal.
 - The set of features is in effect constant: the whole set supported now keeps being
   supported (the list above, with animated non-voxel instances integrated with the world,
   lighting integrated with meshes, and transparent meshes and voxels among them), and most
   likely no more will be added.
 - Animation of meshes, lighting integrated with meshes, transparent meshes and transparent
   voxels (transparent: conducting some amount of light, not necessarily all), the emulation
-  of refraction, and every other particular lighting effect are each a feature (owner,
+  of refraction, and every other particular effect of light are each a feature (owner,
   2026-11-30). So are bloom, the emulation of light's interaction with fluids (haze and fog,
   the cyan tint under water) and every other interaction of light with a surface (owner,
   2026-12-01).
@@ -876,6 +891,9 @@ is checked at compile time.
   a block type's description holds, per face, ids and coordinates into the map, and a shader
   reads a texture only through that mapping. Mip levels are levels of the map. Whether the map
   is virtual (only the parts in use held) is decided by a measurement.
+  Textures are data as well as images (owner, 2026-12-08): a texture of the map may describe a
+  property of a material (the share of light it lets through) as well as an image mapped on a
+  block's face, and no separate list per material holds such a property.
   Textures on meshes are a feature of their own (owner, 2026-12-07): a triangle's corners each
   hold coordinates into the same map, a part of the triangles type held only with that feature;
   the meshes made from blocks take them from the block type's face mapping.
@@ -920,16 +938,16 @@ is checked at compile time.
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
   nodes it feeds.
-- What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is
-  something a renderer takes as input and makes use of, or an effect it can be asked for:
-  texturing; lighting (the interaction of light with surfaces, the positions of lights, or
-  both); rendering voxels at all, a feature whose support is definitional; shadows and
-  ambient occlusion, effects with no input of their own. There is a list of them. The *type*
-  of an edge names the category of information flowing through it, and is the abstraction
-  the user sees. A *part* is one of the sub-types of information within a type. A *form* is
-  the low-level interface or data type by which a type's information is sent between two
-  nodes; one type can have several (a stored form is one). A feature is *requested* (the
-  request starts at the view), *supported* (stated per port) and *used* (what a value holds).
+- What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is something
+  a renderer takes as input and makes use of, or an effect it can be asked for: texturing; lighting
+  (the world's lighting part read: the interaction of light with surfaces, the positions of lights,
+  or both); rendering voxels at all, a feature whose support is definitional; shadows and ambient
+  occlusion, effects with no input of their own. There is a list of them. The *type* of an edge
+  names the category of information flowing through it, and is the abstraction the user sees. A
+  *part* is one of the sub-types of information within a type. A *form* is the low-level interface
+  or data type by which a type's information is sent between two nodes; one type can have several (a
+  stored form is one). A feature is *requested* (the request starts at the view), *supported*
+  (stated per port) and *used* (what a value holds).
 - Every port, input and output alike, states two things: the set of features it supports,
   and, for each feature it needs, the forms it has code for, in descending order of
   preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
@@ -993,7 +1011,9 @@ is checked at compile time.
 - **◇** Binding tests, run with every change:
   - adding a component of existing types touches only its own files;
   - adding a new type of node or edge touches only it and the components using it;
-  - the build fails if code outside a component names it;
+  - the build fails if code outside a component names it; a component names, besides its
+    own files, the module of each of its ports' edge types and that of its node type, for code
+    several components of that type share (owner, 2026-12-08);
   - with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is
     measured.
 - They judge code: what a part's code refers to (paths, items, identifiers). Texts shown to
@@ -1002,5 +1022,5 @@ is checked at compile time.
 
 ## Open questions
 
-- The form of the world's lighting part (a list of point, direction and area lights, for
-  one).
+- The form of the world's lighting part: the kinds of light in its list beside direction
+  lights (point and area lights, for one).
