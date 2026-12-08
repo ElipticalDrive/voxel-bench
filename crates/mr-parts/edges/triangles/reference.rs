@@ -104,3 +104,39 @@ pub fn nearest<H: Copy>(
     }
     answers.get(rules.rank).or(answers.last()).copied().flatten()
 }
+
+/// The texture coordinate at the point `p` of the triangle with corners `corners` holding the
+/// coordinates `at` (one per corner, in the same order), in `f64`: the corners' coordinates
+/// weighted by `p`'s barycentric weights, each corner's weight the area of the triangle `p`
+/// makes with the other two corners, signed along the triangle's normal, over the whole
+/// triangle's area. At a corner its own coordinate; on an edge the two ends' alone. A triangle
+/// of no area (normal 0) has no coordinate inside it: its first corner's is given.
+pub fn interpolated(corners: [V; 3], at: [[f64; 2]; 3], p: V) -> [f64; 2] {
+    let [a, b, c] = corners;
+    let n = cross(sub(b, a), sub(c, a));
+    let whole = dot(n, n);
+    if whole == 0.0 {
+        return at[0];
+    }
+    let w = [(b, c), (c, a), (a, b)].map(|(x, y)| dot(n, cross(sub(x, p), sub(y, p))) / whole);
+    [0, 1].map(|i| w[0] * at[0][i] + w[1] * at[1][i] + w[2] * at[2][i])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interpolated;
+
+    const CORNERS: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [4.0, 0.0, 1.0], [0.0, 2.0, 3.0]];
+    const AT: [[f64; 2]; 3] = [[8.0, 16.0], [24.0, 16.0], [8.0, 0.0]];
+
+    #[test]
+    fn the_coordinate_at_a_corner_is_its_own_and_between_corners_their_weighted_mean() {
+        for (c, at) in CORNERS.iter().zip(AT) {
+            assert_eq!(interpolated(CORNERS, AT, *c), at);
+        }
+        assert_eq!(interpolated(CORNERS, AT, [2.0, 0.0, 1.0]), [16.0, 16.0]);
+        assert_eq!(interpolated(CORNERS, AT, [1.0, 1.0, 2.0]), [12.0, 8.0]);
+        let flat = [[0.0; 3], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]];
+        assert_eq!(interpolated(flat, AT, [0.5; 3]), AT[0]);
+    }
+}

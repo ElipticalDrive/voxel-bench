@@ -865,6 +865,9 @@ is checked at compile time.
   a block type's description holds, per face, ids and coordinates into the map, and a shader
   reads a texture only through that mapping. Mip levels are levels of the map. Whether the map
   is virtual (only the parts in use held) is decided by a measurement.
+  Textures on meshes are a feature of their own (owner, 2026-12-07): a triangle's corners each
+  hold coordinates into the same map, a part of the triangles type held only with that feature;
+  the meshes made from blocks take them from the block type's face mapping.
 - While the foundation is built, the mechanism of features is built and proven (lighting
   first) with one mesh path; the other features arrive in scaling, as additions of features.
   The exception is a feature whose later addition would leave technical debt: where the debt

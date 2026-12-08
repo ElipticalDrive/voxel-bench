@@ -804,6 +804,7 @@ F2f o:12-07 must "textures are a feature the bench cannot be without: every bloc
 F2g o:12-07 must "textures are two layers: one texture map per world, a single picture loaded once from an embedded file or generated, a value of the world's materials part; a block type's description holds per face ids and coordinates into the map; a shader reads a texture only through that mapping"
 F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
+F2j o:12-07 is  "textures on meshes are a feature of their own: a triangle's corners each hold coordinates into the same texture map, a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
 F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
 F3b o  must   all x | "x is a report" => names(x, left_out(x))
