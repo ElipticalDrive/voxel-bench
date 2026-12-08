@@ -1052,7 +1052,7 @@ fn visit(
                 if port.stored.is_none() {
                     return Err(format!(
                         "mismatched types: open functions handed between programs read {}, which has no stored form to hand beside their state ({}.{name})",
-                        crate::input::type_name(lib, port), spec.id
+                        port.category_name(), spec.id
                     ));
                 }
                 if !reads.iter().any(|r| r.0 == input) {
@@ -1235,7 +1235,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let refused = if out.ty != inp.ty {
             Some(format!(
                 "mismatched types: {} carries {}, {} takes {}",
-                graph.end_said(&e.from), crate::input::type_name(lib, out), e.to, crate::input::type_name(lib, inp)
+                graph.end_said(&e.from), out.category_name(), e.to, inp.category_name()
             ))
         } else if !inp.asynchronous {
             Some(format!(
@@ -1243,7 +1243,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 e.to
             ))
         } else {
-            crate::compile::carried_late(lib, out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", graph.end_said(&e.from)))
+            crate::compile::carried_late(out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", graph.end_said(&e.from)))
         };
         match (refused, waiting(e)) {
             (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),

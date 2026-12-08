@@ -82,7 +82,7 @@ fn a_step_done_by_hand_lets_the_tour_go_on() {
     let mut e = Editor::default();
     make(&mut e, "tour");
     assert_eq!(at(&e), 0);
-    make(&mut e, "add-input v View");
+    make(&mut e, "add-input v camera data");
     assert_eq!(at(&e), 1, "an input of the type the step asks for, under a name of its own");
     make(&mut e, "add-node c pinhole_camera");
     assert_eq!(at(&e), 2);

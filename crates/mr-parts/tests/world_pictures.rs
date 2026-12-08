@@ -16,14 +16,14 @@ fn fed(world: &mr_parts::World, t: std::any::TypeId) -> Option<Vec<u32>> {
 
 /// The cells set by a world's first changes (cell, material), 0 left out.
 fn cells(world: &mr_parts::World) -> Vec<([i32; 3], u32)> {
-    let words = fed(world, ty("Arc<Vec<Change>>")).expect("changes fed");
+    let words = fed(world, ty("world changes")).expect("changes fed");
     words.chunks(4).map(|w| ([w[0] as i32, w[1] as i32, w[2] as i32], w[3])).filter(|c| c.1 != 0).collect()
 }
 
 #[test]
 fn every_world_gives_each_material_in_use_a_picture_on_a_side() {
     for (name, world) in mr_parts::worlds() {
-        let words = fed(&world, ty("Arc<Pictures>")).unwrap_or_else(|| panic!("{name}: no pictures fed"));
+        let words = fed(&world, ty("pictures")).unwrap_or_else(|| panic!("{name}: no pictures fed"));
         // The stored form: the number of materials, six sides' words per material (0: none),
         // the number of pictures.
         let m = words[0] as usize;

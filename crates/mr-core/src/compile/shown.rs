@@ -95,12 +95,12 @@ impl Program {
         &self.features
     }
 
-    /// The output nodes: name and type ([`crate::input::type_name`]).
+    /// The output nodes: name and type ([`crate::Port::category_name`]).
     pub fn outputs(&self) -> Vec<(String, String)> {
-        self.outputs.iter().map(|(name, slot)| (name.clone(), crate::input::type_name(&self.lib, &self.plan.ports[*slot]))).collect()
+        self.outputs.iter().map(|(name, slot)| (name.clone(), self.plan.ports[*slot].category_name())).collect()
     }
 
-    /// The input nodes it reads: name and type ([`crate::input::type_name`]).
+    /// The input nodes it reads: name and type ([`crate::Port::category_name`]).
     pub fn inputs(&self) -> Vec<(String, String)> {
         self.input_elements().into_iter().map(|(name, e)| (name, e.ty)).collect()
     }

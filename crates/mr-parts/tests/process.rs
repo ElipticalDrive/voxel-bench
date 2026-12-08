@@ -405,7 +405,7 @@ fn a_restarted_worker_has_its_inputs() {
     let outputs = |w: &Worker| w.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     let plain = outputs(&w);
     let mut asked = sized(&graph("spine.graph"), SCREEN);
-    asked.push((mr_testing::input_of(&graph("spine.graph"), "View").into(), InputElement::of("View", &[]), vec![1]));
+    asked.push((mr_testing::input_of(&graph("spine.graph"), "camera data").into(), InputElement::of("camera data", &[]), vec![1]));
     assert_eq!(w.shoot_with(vec![], asked, false).wait().unwrap().refused.len(), 1);
     let set = outputs(&w);
     assert_ne!(set, plain, "the inputs do not show");

@@ -399,7 +399,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
                 format!(
                     "reads the part(s) {} of {}, which `{}` does not give on demand (its port states no parts)",
                     names(port, r & !has).join(", "),
-                    crate::input::type_name(lib, port),
+                    port.category_name(),
                     e.from.node
                 ),
             ));
@@ -419,7 +419,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
                 format!(
                     "{how} the part(s) {} of {}, which `{}` does not give on demand (its port does not state it gives them)",
                     names(port, lacking).join(", "),
-                    crate::input::type_name(lib, port),
+                    port.category_name(),
                     e.from.node
                 ),
             ));

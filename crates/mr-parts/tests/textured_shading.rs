@@ -36,7 +36,7 @@ fn scene(eye: [f32; 3], at: [f32; 3], shade: Option<&str>, gpu: bool, pictures: 
     let [tx, ty, tz] = at;
     let on = if gpu { " in gpu" } else { "" };
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let pics = if pictures { "input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n" } else { "" };
+    let pics = if pictures { "input pictures : pictures\nedge pictures -> shade.pictures\n" } else { "" };
     let asked = format!(" lighting=1{}", textures(pictures, knob));
     let nodes = match shade {
         None => "node walk = brute_walk\nnode prim = pixel_rays\nnode shade = material_shade\n".to_string(),
@@ -46,8 +46,8 @@ fn scene(eye: [f32; 3], at: [f32; 3], shade: Option<&str>, gpu: bool, pictures: 
         }
     };
     format!(
-        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
+        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
+         input cells : world changes\ninput colours : materials\ninput lighting : lights\n\
          node cam = pinhole_camera\nnode store = dense_grid\n{nodes}\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
@@ -227,12 +227,12 @@ fn sunlit(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, gpu: bool, pict
     let [tx, ty, tz] = at;
     let on = if gpu { " in gpu" } else { "" };
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let pics = if pictures { "input pictures : Arc<Pictures>\nedge pictures -> shade.pictures\n" } else { "" };
+    let pics = if pictures { "input pictures : pictures\nedge pictures -> shade.pictures\n" } else { "" };
     let asked = textures(pictures, knob);
     format!(
-        "{kernel}input view : View w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
-         input sun : Sunlight dx=0 dy=0 dz=-1 r={SUN} g={SUN} b={SUN}\n\
+        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
+         input cells : world changes\ninput colours : materials\ninput lighting : lights\n\
+         input sun : sunlight dx=0 dy=0 dz=-1 r={SUN} g={SUN} b={SUN}\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
          node walk = dda{on}\nnode prim = primary{on}\nnode shade = {shade}{on} {knobs}\n\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\

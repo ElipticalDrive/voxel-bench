@@ -5,7 +5,7 @@
 //! # comment
 //! kernel k = dev
 //! kernel both = dev,dev1
-//! input view : SomeType x=1 y=2.5
+//! input view : some category x=1 y=2.5
 //! node cam = some_camera tilt=1
 //! edge view -> cam.pose
 //! node prim = primary in k
@@ -20,7 +20,8 @@
 //! ```
 //!
 //! An input node (`input NAME : TYPE [field=value]...`) is the caller's way of talking to the
-//! renderer: a value of a stored type (named as [`crate::input::type_name`] says), set by
+//! renderer: a value of a stored type, named by its category ([`crate::Port::category_name`],
+//! one or more words: those before the first `field=value`), set by
 //! whoever runs the program ([`crate::Program::set_input`]) and holding from the next frame
 //! until set again. Its one output, `NAME.value` (or just `NAME`), is bound by ordinary edges.
 //! Before it is set its value is what the text gives: the type's empty value (its stored form
@@ -299,11 +300,14 @@ impl Graph {
             }
             let words: Vec<&str> = l.split_whitespace().collect();
             match words.as_slice() {
-                ["input", name, ":", ty, rest @ ..] => g.inputs.push(InputSpec {
-                    name: name.to_string(),
-                    ty: ty.to_string(),
-                    fields: knobs(rest, line, &[])?,
-                }),
+                ["input", name, ":", rest @ ..] if rest.first().is_some_and(|w| !w.contains('=')) => {
+                    let words = rest.iter().position(|w| w.contains('=')).unwrap_or(rest.len());
+                    g.inputs.push(InputSpec {
+                        name: name.to_string(),
+                        ty: rest[..words].join(" "),
+                        fields: knobs(&rest[words..], line, &[])?,
+                    })
+                }
                 ["kernel", name, "=", devices] => g.kernels.push((
                     name.to_string(),
                     devices.split(',').map(str::to_string).collect(),

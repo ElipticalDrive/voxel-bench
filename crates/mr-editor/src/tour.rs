@@ -106,10 +106,10 @@ impl Done {
         let words: Vec<&str> = line.split_whitespace().collect();
         Ok(match words.as_slice() {
             ["node", c] => Done::Node(c.to_string()),
-            ["input", t] => Done::Input(t.to_string()),
-            ["wire", a, b] => Done::Wire(side(a)?, side(b)?),
+            ["input", t @ ..] if !t.is_empty() => Done::Input(t.join(" ")),
+            ["wire", a @ .., b] if !a.is_empty() => Done::Wire(side(&a.join(" "))?, side(b)?),
             ["output", p] => dotted(p).map(|(component, port)| Done::Output { component, port })?,
-            ["world", t] => Done::World(t.to_string()),
+            ["world", t @ ..] if !t.is_empty() => Done::World(t.join(" ")),
             ["knob", k] => dotted(k).map(|(component, knob)| Done::Knob { component, knob })?,
             ["runs"] => Done::Runs,
             ["picture"] => Done::Picture,

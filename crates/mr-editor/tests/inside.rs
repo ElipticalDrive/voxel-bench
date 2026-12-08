@@ -42,12 +42,12 @@ fn stored(words: usize, fields: &'static [Field]) -> Stored {
 }
 
 fn output(words: Vec<u32>, extent: Option<[u32; 2]>) -> Output {
-    Output { name: "o".into(), ty: "planted".into(), words: words.into(), extent, lives: None }
+    Output { name: "o".into(), ty: "planted".into(), parts: vec![], words: words.into(), extent, lives: None }
 }
 
 /// Shows `v` every way there is; the ways that do.
 fn ways(library: &Described, v: &Output) -> Vec<Look> {
-    let s = *library.value(&v.ty).unwrap_or_else(|| panic!("no stored type {}", v.ty));
+    let s = library.value(v).unwrap_or_else(|| panic!("no stored type {}", v.ty));
     let looks = [Look::Image, Look::Table].into_iter().chain(values::columns(&s).into_iter().map(|c| Look::Field(c.name)));
     let of = looks.filter(|l| values::show(v, &s, l, None, Some(SIZE)).is_ok()).collect();
     for i in [0, 1, usize::MAX] {
@@ -71,7 +71,7 @@ fn every_value_of_the_shipped_graphs_is_shown() {
     // Each stored type that a port carries: empty, and on a grid of 0 x 0.
     for (name, port) in input::stored_types(&lib) {
         for (words, extent) in [(vec![], None), (vec![], Some([0, 0])), (input::empty(&port), Some([3, 0])), (vec![7], Some([1, 1]))] {
-            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), words: words.into(), extent, lives: None }).contains(&Look::Table), "{name}");
+            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), parts: vec![], words: words.into(), extent, lives: None }).contains(&Look::Table), "{name}");
         }
     }
     let (mut seen, mut fields) = (0, 0);
@@ -92,7 +92,7 @@ fn every_value_of_the_shipped_graphs_is_shown() {
             Err(e) => panic!("{name}: {e:?}"),
         };
         for v in p.frame().unwrap_or_else(|f| panic!("{name}: {f}")) {
-            let s = *library.value(&v.ty).unwrap_or_else(|| panic!("{name}: no stored type {}", v.ty));
+            let s = library.value(&v).unwrap_or_else(|| panic!("{name}: no stored type {}", v.ty));
             let ways = ways(&library, &v);
             let usual = values::usual(&v, &s, library.shows(&v.ty));
             assert!(ways.contains(&usual), "{name}: {} ({}) is not shown as {usual}: {ways:?}", v.name, v.ty);
@@ -278,13 +278,13 @@ fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     assert!(make(&mut e, &format!("open {ROOT}/graphs/textured.graph")).is_empty());
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
-    assert!(e.library.feeding("Arc<Pictures>").iter().any(|w| w.name == feeding), "{feeding}");
+    assert!(e.library.feeding("pictures").iter().any(|w| w.name == feeding), "{feeding}");
     assert!(make(&mut e, &format!("world pictures {feeding}")).is_empty());
     assert!(make(&mut e, "show-edge pictures shade.pictures").is_empty());
     let name = e.shown().unwrap().doc.graph().edges.iter().find_map(|x| x.observe.clone()).expect("observed");
     until(&mut e, "the pictures", |e| e.compiled() && named(e, &name).is_some_and(|o| !o.words.is_empty()));
     let v = named(&e, &name).unwrap().clone();
-    let s = *e.library.value(&v.ty).unwrap();
+    let s = e.library.value(&v).unwrap();
     let look = values::usual(&v, &s, e.library.shows(&v.ty));
     assert_eq!(look, Look::Image);
     let Ok(Shown::Image(image)) = values::show(&v, &s, &look, None, Some(SIZE)) else { panic!("no image of {}", v.ty) };

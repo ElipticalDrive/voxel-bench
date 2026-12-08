@@ -397,7 +397,7 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["remove-kernel", n] => Edit::RemoveKernel { name: s(n) },
         ["rename-kernel", n, to] => Edit::RenameKernel { name: s(n), to: s(to) },
         ["devices", n, devices] => Edit::SetKernelDevices { name: s(n), devices: names(devices) },
-        ["add-input", n, ty] => Edit::AddInput { name: s(n), ty: s(ty) },
+        ["add-input", n, ty @ ..] if !ty.is_empty() => Edit::AddInput { name: s(n), ty: ty.join(" ") },
         ["remove-input", n] => Edit::RemoveInput { name: s(n) },
         ["rename-input", n, to] => Edit::RenameInput { name: s(n), to: s(to) },
         ["input-type", n, ty] => Edit::SetInputType { name: s(n), ty: s(ty) },

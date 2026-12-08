@@ -1,10 +1,10 @@
 # The heightfield march on the GPU: the march compiled into the per-pixel query there, over
 # the top surface's heightfield as words. Its reference: columns-reference.graph.
 kernel gpu = gpu
-input view : View w=320 h=200 ty=20 shift=-0.8 lighting=1
+input view : camera data w=320 h=200 ty=20 shift=-0.8 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : Arc<Vec<Change>>
+input world : world changes
 node surface = top_surface
 node walk = height_march in gpu
 node prim = primary in gpu
@@ -14,8 +14,8 @@ edge surface.heightfield -> walk.heightfield
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : Arc<Vec<Material>>
-input lighting : Lights
+input colours : materials
+input lighting : lights
 edge colours -> shade.materials
 edge lighting -> shade.lights
 edge view -> prim.view

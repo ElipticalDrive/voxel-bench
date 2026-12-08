@@ -19,9 +19,9 @@ fn scene(at: [f32; 3], z: f32, gpu: bool) -> String {
     let [tx, ty, tz] = at;
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
     format!(
-        "{kernel}input view : View w=16 h=12 x=0 y=0 z=0 tx={tx} ty={ty} tz={tz} lighting=1\n\
-         input mesh : Arc<Vec<Triangle>> ax=-400 ay=-400 az={z} bx=400 by=-400 bz={z} cx=0 cy=400 cz={z} material=2\n\
-         input colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
+        "{kernel}input view : camera data w=16 h=12 x=0 y=0 z=0 tx={tx} ty={ty} tz={tz} lighting=1\n\
+         input mesh : triangles ax=-400 ay=-400 az={z} bx=400 by=-400 bz={z} cx=0 cy=400 cz={z} material=2\n\
+         input colours : materials\ninput lighting : lights\n\
          node cam = pinhole_camera\nedge view -> cam.view\n"
     )
 }

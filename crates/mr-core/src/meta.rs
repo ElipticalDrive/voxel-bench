@@ -63,6 +63,14 @@ impl Made {
         p.ty.map(|t| self.types[t].0)
     }
 
+    /// The name the user sees for edge type `e`: the category its ports declare
+    /// ([`crate::Port::category_name`]), from the first port of a component carrying it; a type
+    /// no component carries by its Rust type's name, paths cut.
+    pub fn edge_named(&self, e: &EdgeOf) -> String {
+        let mut ports = self.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs));
+        ports.find(|p| p.ty == e.ty).map_or_else(|| crate::input::shortened(e.ty_name), crate::Port::category_name)
+    }
+
     /// The components of node type `ty`, in the library's order.
     pub fn of_type<'a>(&'a self, ty: &'a str) -> impl Iterator<Item = &'a Part> + 'a {
         self.parts.iter().filter(move |p| self.type_name(p) == Some(ty))
@@ -211,11 +219,11 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
     let mut of = vec![];
     let references: Vec<_> = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference)).map(|p| (p.name, &p.component, ())).collect();
     for d in &t.checked_by {
-        let said = format!("node type `{name}` declares it is checked by nodes taking {} and giving {}", types(&d.inputs), types(&d.outputs));
+        let said = format!("node type `{name}` declares it is checked by nodes taking {} and giving {}", types(made, &d.inputs), types(made, &d.outputs));
         if !t.inputs.is_empty() {
-            wrong.push(format!("{said}, but it takes {}: only a source's type declares that", types(&t.inputs)));
+            wrong.push(format!("{said}, but it takes {}: only a source's type declares that", types(made, &t.inputs)));
         } else if sorted(d.inputs.iter().map(|e| e.ty)) != sorted(t.outputs.iter().map(|e| e.ty)) {
-            wrong.push(format!("{said}, but its nodes give {}: what checks them takes exactly that", types(&t.outputs)));
+            wrong.push(format!("{said}, but its nodes give {}: what checks them takes exactly that", types(made, &t.outputs)));
         } else if !references.iter().any(|(_, r, _)| fits(&d.inputs, &d.outputs, r)) {
             wrong.push(format!("{said}: the library has no reference taking and giving that"));
         } else {
@@ -241,7 +249,7 @@ pub fn refused(lib: &Library) -> Vec<String> {
         for (b, u) in &types[i + 1..] {
             let same = sorted(t.inputs.iter().map(|e| e.ty)) == sorted(u.inputs.iter().map(|e| e.ty)) && sorted(t.outputs.iter().map(|e| e.ty)) == sorted(u.outputs.iter().map(|e| e.ty));
             if same {
-                out.push(format!("node types `{a}` and `{b}` both declare what nodes taking {} and giving {} are: a node type is declared in one place", self::types(&t.inputs), self::types(&t.outputs)));
+                out.push(format!("node types `{a}` and `{b}` both declare what nodes taking {} and giving {} are: a node type is declared in one place", self::types(&made, &t.inputs), self::types(&made, &t.outputs)));
             }
         }
     }
@@ -305,8 +313,8 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     match made.type_at(c).map(|t| &made.types[t]) {
         None => Some(format!(
             "component `{name}` takes {} and gives {}: no node type of the library declares nodes taking and giving that",
-            names(c.inputs.iter().map(|p| p.ty_name)),
-            names(c.outputs.iter().map(|p| p.ty_name))
+            names(c.inputs.iter().map(|p| p.category_name())),
+            names(c.outputs.iter().map(|p| p.category_name()))
         )),
         Some((t, ty)) => fit(ty, c.meta).err().map(|why| format!("component `{name}`: its metadata does not fit the form of its node type `{t}`: {why}")).or_else(|| {
             (!offers_meaning(ty)).then(|| {
@@ -368,12 +376,12 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     }
 }
 
-fn names<'a>(t: impl Iterator<Item = &'a str>) -> String {
-    let mut t: Vec<&str> = t.collect();
+fn names(t: impl Iterator<Item = String>) -> String {
+    let mut t: Vec<String> = t.collect();
     t.sort();
     if t.is_empty() { "nothing".into() } else { t.join(", ") }
 }
 
-fn types(ends: &[EdgeOf]) -> String {
-    names(ends.iter().map(|e| e.ty_name))
+fn types(made: &Made, ends: &[EdgeOf]) -> String {
+    names(ends.iter().map(|e| made.edge_named(e)))
 }

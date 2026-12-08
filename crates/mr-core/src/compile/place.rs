@@ -151,7 +151,7 @@ impl Placing<'_> {
                     if p.stored.and_then(|s| s.element(api)).is_none() {
                         self.errors.push(Invalid::unfit(
                             plan.name(n, f),
-                            format!("its output {} has no stored form in `{api}`", p.ty_name),
+                            format!("its output {} has no stored form in `{api}`", p.category_name()),
                         ));
                     }
                 }
@@ -190,7 +190,7 @@ impl Placing<'_> {
                         at,
                         format!(
                             "{} is written in {}, read in {}, and has no stored form to cross",
-                            node.decl.inputs[input].ty_name,
+                            node.decl.inputs[input].category_name(),
                             self.engines[self.exec[p][0]].on(),
                             engine.on()
                         ),

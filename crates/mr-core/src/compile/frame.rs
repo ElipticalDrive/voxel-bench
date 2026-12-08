@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 use crate::{asynchronous, model::{Access, Domain, Read}};
 use super::{ALL, Program, bind::written, failure::Failure};
 
-/// One output of a frame: the output node's name, its type ([`crate::input::type_name`]), its
+/// One output of a frame: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
 /// height. The program outside decides how to show or save it. Its words are shared with the
 /// program, which hands the same words out again while their slot is not written.
@@ -13,8 +13,11 @@ use super::{ALL, Program, bind::written, failure::Failure};
 pub struct Output {
     /// The output node's name.
     pub name: String,
-    /// Its type's name.
+    /// Its type's name ([`crate::Port::category_name`]).
     pub ty: String,
+    /// The parts of its type it holds, by name ([`crate::Port::held`]): with `ty`, what tells
+    /// its stored form ([`crate::Port::holding_parts`]).
+    pub parts: Vec<String>,
     /// Its value in its stored form.
     pub words: Arc<[u32]>,
     /// The width and height of the grid it was written over, if it was.
@@ -85,8 +88,9 @@ impl Program {
                             Some(_) => Arc::from([]),
                             None => p.output_words(slot),
                         };
-                        let ty = crate::input::type_name(&p.lib, &p.plan.ports[slot]);
-                        Output { name, ty, words, extent: p.slots[slot].extent, lives }
+                        let port = &p.plan.ports[slot];
+                        let parts = crate::parts::names(port, port.held()).into_iter().map(String::from).collect();
+                        Output { name, ty: port.category_name(), parts, words, extent: p.slots[slot].extent, lives }
                     })
                     .collect()
             })

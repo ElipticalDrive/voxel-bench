@@ -11,49 +11,19 @@ use crate::{
     graph::{Graph, INPUT_PORT, NodeSpec},
 };
 
-/// The name a type has in graph text, among the library's stored types ([`stored_types`]):
-/// its carried Rust type's name with spaces and module paths dropped (`Field<Hit>`,
-/// `Arc<Vec<Change>>`), as much of each path kept as tells it from the others
-/// (`Arc<Field<faces::Sample>>`). A type without a stored form is named likewise, its auto
-/// traits dropped (`Arc<dyn Volume>`): never in a graph's text, which has no word for it.
-pub fn type_name(lib: &Library, port: &Port) -> String {
-    let stored = stored_types(lib);
-    if let Some((name, _)) = stored.iter().find(|(_, p)| p.ty == port.ty) {
-        return name.clone();
-    }
-    let mut open: Vec<(TypeId, &'static str)> = vec![];
-    for c in lib.made().parts.iter().map(|p| &p.component) {
-        for p in c.inputs.iter().chain(&c.outputs).filter(|p| p.stored.is_none()) {
-            if !open.iter().any(|o| o.0 == p.ty) {
-                open.push((p.ty, p.ty_name));
-            }
-        }
-    }
-    let taken: Vec<String> = stored.into_iter().map(|s| s.0).collect();
-    let mut all: Vec<&'static str> = open.iter().map(|o| o.1).collect();
-    let at = open.iter().position(|o| o.0 == port.ty).unwrap_or_else(|| {
-        all.push(port.ty_name);
-        all.len() - 1
-    });
-    unique(&all, &taken).swap_remove(at)
-}
-
 /// The auto traits a type of open functions names, which tell no two apart.
 const AUTO: [&str; 5] = ["marker::Send", "marker::Sync", "marker::Unpin", "panic::unwind_safe::UnwindSafe", "panic::unwind_safe::RefUnwindSafe"];
 
 /// `ty_name` without auto traits and spaces (but after `dyn`), each path cut to its last
-/// `keep` segments.
-fn shortened(ty_name: &str, keep: usize) -> String {
+/// segment: the name of a type no category is declared of.
+pub(crate) fn shortened(ty_name: &str) -> String {
     let mut name = ty_name.to_string();
     for auto in AUTO {
         name = name.replace(&format!(" + core::{auto}"), "");
     }
     let mut out = String::new();
     let mut path = String::new();
-    let last = |p: &str| {
-        let segments: Vec<&str> = p.split("::").collect();
-        segments[segments.len().saturating_sub(keep)..].join("::")
-    };
+    let last = |p: &str| p.rsplit("::").next().unwrap_or_default().to_string();
     for c in name.chars() {
         if c.is_alphanumeric() || c == '_' || c == ':' {
             path.push(c);
@@ -68,24 +38,9 @@ fn shortened(ty_name: &str, keep: usize) -> String {
     out + &last(&path)
 }
 
-/// Each of `all` as short as tells it from the others and from `taken`.
-fn unique(all: &[&'static str], taken: &[String]) -> Vec<String> {
-    let mut keep = vec![1; all.len()];
-    loop {
-        let names: Vec<String> = all.iter().zip(&keep).map(|(n, k)| shortened(n, *k)).collect();
-        let clashes = |k: &usize| taken.contains(&names[*k]) || names.iter().filter(|n| **n == names[*k]).count() > 1;
-        let clashing: Vec<usize> = (0..all.len()).filter(clashes).collect();
-        if clashing.iter().all(|&k| keep[k] > all[k].len()) {
-            return names;
-        }
-        for k in clashing {
-            keep[k] += 1;
-        }
-    }
-}
-
-/// Every stored type the library's components carry, each once, by name ([`type_name`]), as
-/// the port of an input node of that type: the same whichever component carries it first.
+/// Every stored type the library's components carry, each once, by the name the user sees
+/// ([`Port::category_name`]), as the port of an input node of that type: the same whichever
+/// component carries it first.
 pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out: Vec<(String, Port)> = vec![];
@@ -108,13 +63,9 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
                     gives: vec![],
                     ..p.clone()
                 };
-                out.push((String::new(), port));
+                out.push((port.category_name(), port));
             }
         }
-    }
-    let names = unique(&out.iter().map(|o| o.1.ty_name).collect::<Vec<_>>(), &[]);
-    for (o, name) in out.iter_mut().zip(names) {
-        o.0 = name;
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -149,7 +100,7 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
     }
     let stored = port.stored.expect("an input's type is stored");
     if stored.fields.is_empty() {
-        return Err(format!("`{}` states no fields: its value is given only whole", shortened(port.ty_name, 1)));
+        return Err(format!("`{}` states no fields: its value is given only whole", port.category_name()));
     }
     let mut words = words.unwrap_or_else(|| empty(port));
     if words.len() < stored.words {
@@ -158,7 +109,7 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
     for (name, v) in fields {
         let f = stored.fields.iter().find(|f| f.name == name).ok_or_else(|| {
             let names: Vec<&str> = stored.fields.iter().map(|f| f.name).collect();
-            format!("`{}` has no field `{name}` (it has: {})", shortened(port.ty_name, 1), names.join(", "))
+            format!("`{}` has no field `{name}` (it has: {})", port.category_name(), names.join(", "))
         })?;
         words[f.word] = f.word_of(*v)?;
     }
@@ -166,7 +117,7 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
 }
 
 /// What a value set at an input node is made of: its type, by the name graph text gives it
-/// ([`type_name`]), and the parts of it each element holds ([`crate::Parts`]).
+/// ([`Port::category_name`]), and the parts of it each element holds ([`crate::Parts`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputElement {
     /// The type's name.

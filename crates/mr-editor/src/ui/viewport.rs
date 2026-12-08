@@ -224,10 +224,10 @@ impl Ui {
         let value = open.zip(tile.value()).and_then(|(o, name)| o.session.outputs().iter().find(|v| v.name == name).map(|v| (o, v)));
         // How it is shown, and its stored form.
         let shown = value.and_then(|(o, v)| {
-            let stored = editor.library.value(&v.ty)?;
-            let look = o.around.look(&v.name).cloned().unwrap_or_else(|| values::usual(v, stored, editor.library.shows(&v.ty)));
+            let stored = editor.library.value(v)?;
+            let look = o.around.look(&v.name).cloned().unwrap_or_else(|| values::usual(v, &stored, editor.library.shows(&v.ty)));
             let max = if let Look::Field(f) = &look { o.around.max(&v.name, f) } else { None };
-            Some((*stored, look, max))
+            Some((stored, look, max))
         });
         let tabled = shown.as_ref().is_some_and(|s| s.1 == Look::Table);
         if r.hovered() && !tabled {

@@ -82,7 +82,7 @@ pub(super) fn empty_for(m: &mut Making, slot: usize, port: &Port, beside: usize)
         return;
     }
     let decl = empty_node(port, value, m.lib);
-    let z = m.add(format!("the empty {}", port.ty_name), decl, Knobs::default(), Box::new(NotCalled), m.exec[beside].clone());
+    let z = m.add(format!("the empty {}", port.category_name()), decl, Knobs::default(), Box::new(NotCalled), m.exec[beside].clone());
     m.empty.insert(slot, z);
 }
 

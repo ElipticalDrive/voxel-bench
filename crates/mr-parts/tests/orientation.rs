@@ -31,12 +31,12 @@ const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFus
 /// b (8,-8,2), c (0,8,3): n = (b - a) x (c - a) = (16,0,4) x (8,16,5) = (-64, -48, 256); the
 /// eye's rays go along about +z, n . d > 0: they meet it from behind n, so its hits' orientation
 /// is -n / |n| = (64, 48, -256) / sqrt 71936, about (0.2386, 0.1790, -0.9545).
-const SCENE: &str = "input view : View w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
-input mesh : Arc<Vec<Triangle>> ax=-8 ay=-8 az=-2 bx=8 by=-8 bz=2 cx=0 cy=8 cz=3 material=6
+const SCENE: &str = "input view : camera data w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
+input mesh : triangles ax=-8 ay=-8 az=-2 bx=8 by=-8 bz=2 cx=0 cy=8 cz=3 material=6
 node cam = pinhole_camera
 edge view -> cam.view
-input colours : Arc<Vec<Material>>
-input lighting : Lights
+input colours : materials
+input lighting : lights
 ";
 
 /// The orientation the scene's hits give, each component rounded once to f32.
@@ -54,7 +54,7 @@ fn text(body: &str, how: How) -> String {
     let lit = body.lines().any(|l| l == "LIT");
     for line in SCENE.lines().chain(body.lines()).filter(|l| *l != "LIT") {
         let line = line.trim();
-        if lit && line.starts_with("input view : View") {
+        if lit && line.starts_with("input view : camera data") {
             out += &format!("{line} lighting=1\n");
         } else if gpu && line.starts_with("node ") && (line.ends_with("= primary") || line.ends_with("= face_shade")) {
             out += &format!("{line} in gpu\n");
@@ -167,7 +167,7 @@ fn lit_it_is_held_and_built_only_where_read() {
 /// view requesting lighting), and `lens` to `flat`, which does not (unlit: its rays and shading
 /// over a view of the same pose requesting nothing).
 const BRANCHES: &str = "LIT
-input plain : View w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
+input plain : camera data w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
 node tris = triangle_query\nnode prim = primary\nnode shade = face_shade
 node lens = triangle_query\nnode rays = primary\nnode flat = face_shade
 edge mesh -> tris.triangles\nedge mesh -> lens.triangles

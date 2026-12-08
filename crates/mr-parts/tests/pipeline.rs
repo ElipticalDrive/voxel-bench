@@ -408,7 +408,7 @@ fn the_reference_is_set_to_the_corner_cases_the_pipeline_states() {
 /// column's rays run in the faces on it, which the cells on both sides share.
 fn in_a_plane(g: &Graph) -> Graph {
     let text = g.to_string();
-    let plane = text.replace("View w=320 h=200", "View x=16 y=12 z=-10 tx=16 ty=4 tz=16 w=320 h=200");
+    let plane = text.replace("camera data w=320 h=200", "camera data x=16 y=12 z=-10 tx=16 ty=4 tz=16 w=320 h=200");
     assert_ne!(text, plane);
     Graph::parse(&plane).unwrap()
 }

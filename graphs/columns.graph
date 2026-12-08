@@ -1,10 +1,10 @@
 # A column march: the world's top surface as a heightfield, marched once per screen column,
 # then the spine's shading. The camera is level, looking down by lens shift (exact). Its
 # reference: columns-reference.graph.
-input view : View w=320 h=200 ty=20 shift=-0.8 lighting=1
+input view : camera data w=320 h=200 ty=20 shift=-0.8 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
-input world : Arc<Vec<Change>>
+input world : world changes
 node surface = top_surface
 node march = column_march
 node shade = face_shade
@@ -12,8 +12,8 @@ edge world -> surface.changes
 edge cam.camera -> march.camera
 edge surface.heightfield -> march.heightfield
 edge march.hits -> shade.hits
-input colours : Arc<Vec<Material>>
-input lighting : Lights
+input colours : materials
+input lighting : lights
 edge colours -> shade.materials
 edge lighting -> shade.lights
 edge view -> march.view

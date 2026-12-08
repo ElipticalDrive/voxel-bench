@@ -92,7 +92,7 @@ pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) ->
     Ok((element, port.holding(held)))
 }
 
-/// The input nodes among `inputs` (name, type as [`mr_core::input::type_name`] names it) whose
+/// The input nodes among `inputs` (name, type as [`mr_core::Port::category_name`] names it) whose
 /// type an edge type offers [`Dimensions`] of, with them.
 pub fn dimensioned(inputs: &[(String, String)]) -> Vec<(String, Dimensions)> {
     let lib = library();
@@ -185,12 +185,12 @@ pub struct Observer {
 /// An output of a frame as an image, if an edge type's observer shows its type and its writer
 /// wrote it over a grid (else `extent`, when given, is taken as that grid).
 pub fn show(output: &mr_core::compile::Output, extent: Option<[u32; 2]>) -> Option<image::Image> {
-    let port = mr_core::input::stored_type(&library(), &output.ty).ok()?;
+    let port = mr_core::input::stored_type(&library(), &output.ty).ok()?.holding_parts(&output.parts)?;
     let observer = observers().into_iter().find(|o| o.ty == port.ty)?;
     (observer.image)(&output.words, output.extent.or(extent)?)
 }
 
-/// Whether an observer shows values of stored type `ty` (named as [`mr_core::input::type_name`]
+/// Whether an observer shows values of stored type `ty` (named as [`mr_core::Port::category_name`]
 /// names it).
 pub fn shown(ty: &str) -> bool {
     mr_core::input::stored_type(&library(), ty).is_ok_and(|p| observers().iter().any(|o| o.ty == p.ty))

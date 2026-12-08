@@ -98,10 +98,10 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
 /// holding the orientation the shading reads; `plain` another, holding no part).
 fn shadowed(query: &str) -> Graph {
     let text = format!(
-        "input view : View w=320 h=200
+        "input view : camera data w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-input world : Arc<Vec<Change>>
+input world : world changes
 node store = dense_grid
 node walk = dda
 node plain = brute_walk
@@ -114,8 +114,8 @@ edge store.volume -> plain.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : Arc<Vec<Material>>
-input lighting : Lights
+input colours : materials
+input lighting : lights
 edge colours -> shade.materials
 edge lighting -> shade.lights
 edge sun.sun -> shade.sun

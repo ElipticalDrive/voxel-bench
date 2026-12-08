@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Library, backend::{Buf, Join, Plan}, model::{Combine, Out, Write}};
+use crate::{backend::{Buf, Join, Plan}, model::{Combine, Out, Write}};
 use super::{Program, failure::{Invalid, invalid}, order::Block};
 
 /// An edge marked `iterated`, while compiling: the input it binds (node, input) and the slot
@@ -56,7 +56,6 @@ pub(super) struct Fed {
 /// other than emitted items with a stored form, or a value read after the rounds without one,
 /// is a type mismatch.
 pub(super) fn rounds_of(
-    lib: &Library,
     plan: &Plan,
     iterated: &[Iterated],
     blocks: Vec<Block>,
@@ -82,14 +81,14 @@ pub(super) fn rounds_of(
             if !how.is_some_and(Out::emits) {
                 errors.push(invalid(
                     &it.at,
-                    format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", crate::input::type_name(lib, port)),
+                    format!("mismatched types: an iterated edge carries a set of items, and {from} ({}) is not items emitted", port.category_name()),
                 ));
             } else if how != Some(Out::Work) {
                 errors.push(invalid(
                     &it.at,
                     format!(
                         "mismatched types: an iterated edge carries work that ends when fed back, and {from} ({}) is items emitted without that statement (Out::Work)",
-                        crate::input::type_name(lib, port)
+                        port.category_name()
                     ),
                 ));
             } else if port.stored.is_none() {
@@ -97,7 +96,7 @@ pub(super) fn rounds_of(
                     &it.at,
                     format!(
                         "mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and {from} ({}) has none",
-                        crate::input::type_name(lib, port)
+                        port.category_name()
                     ),
                 ));
             }
@@ -138,7 +137,7 @@ pub(super) fn rounds_of(
                         collect.push((slot, how));
                         continue;
                     }
-                    Out::Emit | Out::Work | Out::Scatter(..) => crate::input::type_name(lib, &plan.ports[slot]),
+                    Out::Emit | Out::Work | Out::Scatter(..) => plan.ports[slot].category_name(),
                 };
                 errors.push(invalid(
                     format!("{}.{}", plan.nodes[n].id, plan.nodes[n].decl.outputs[p].name),

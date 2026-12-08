@@ -13,7 +13,7 @@
 //!
 //! The view also holds the features requested with it ([`Parts::stated`](field@Parts::stated)):
 //! [`LIGHTING`] and [`TEXTURES`] (declared once, in [`crate::featured`], where every part may
-//! name them), stated by knobs of the input node giving it (`input view : View lighting=1`),
+//! name them), stated by knobs of the input node giving it (`input view : camera data lighting=1`),
 //! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
 //! ([`crate::featured::by_view`]) is made with those its view holds.
 use mr_core::{ApiType, Category, Field, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};

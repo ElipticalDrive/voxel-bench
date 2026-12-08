@@ -5,7 +5,7 @@ use mr_parts::image::Image;
 
 /// The pictures the world of known pictures gives, as the observer of their type shows them.
 fn sheet() -> Image {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
+    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     // The world of known pictures (named by no test).
     let name = mr_testing::pictured_by_side();
     let world = mr_parts::worlds().into_iter().find(|w| w.0 == name).expect("the world").1;
@@ -68,7 +68,7 @@ fn the_sheet_of_the_world_feeding_pictures_holds_its_texels_at_their_cells() {
 
 #[test]
 fn no_pictures_are_one_row_of_sides_of_none() {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
+    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     let observer = mr_parts::observers().into_iter().find(|o| o.ty == ty).expect("an observer of pictures");
     for words in [vec![], vec![0, 0]] {
         let s = (observer.image)(&words, [1, 1]).expect("a sheet");

@@ -21,7 +21,7 @@ use mr_testing::{compiled, pictured_by_side, references_at_the_ends_of, shipped}
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
-const PICTURES: &str = "Arc<Pictures>";
+const PICTURES: &str = "pictures";
 const DEPTH: usize = 3;
 
 /// The shipped graph reading pictures whose node reading the place runs on the GPU, and that

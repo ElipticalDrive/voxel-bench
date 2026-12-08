@@ -24,8 +24,8 @@ fn graph(gpu: bool) -> String {
     let (kernel, at) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
     let corners: Vec<String> = ["a", "b", "c"].iter().zip(c).flat_map(|(n, p)| ["x", "y", "z"].iter().zip(p).map(move |(a, v)| format!("{n}{a}={v:?}"))).collect();
     format!(
-        "{kernel}input view : View w=1 h=1 x={:?} y={:?} z={:?} tx={:?} ty={:?} tz={:?}\n\
-         input mesh : Arc<Vec<Triangle>> {} material=6\n\
+        "{kernel}input view : camera data w=1 h=1 x={:?} y={:?} z={:?} tx={:?} ty={:?} tz={:?}\n\
+         input mesh : triangles {} material=6\n\
          node cam = pinhole_camera\nedge view -> cam.view\nnode tris = triangle_query\nnode prim = primary{at}\n\
          edge mesh -> tris.triangles\nedge cam.camera -> prim.camera\nedge tris.query -> prim.query\n\
          edge view -> prim.view\noutput hits = prim.hits\n",

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Library, backend::Plan, model::{Access, Read}};
+use crate::{backend::Plan, model::{Access, Read}};
 use super::{
     Call, NodeState,
     bind::output_of,
@@ -19,15 +19,15 @@ pub(super) const LATE: usize = usize::MAX;
 /// Why a late or asynchronous edge cannot carry what output `out` gives (open functions if
 /// `open`): it holds the empty value of its type in a frame with no value, so an open type
 /// states one, and any other has a stored form to make it from and to keep it in.
-pub(crate) fn carried_late(lib: &Library, out: &crate::Port, open: bool) -> Option<String> {
+pub(crate) fn carried_late(out: &crate::Port, open: bool) -> Option<String> {
     match (open, out.empty.is_some(), out.stored.is_some()) {
         (true, false, _) => Some(format!(
             "{}, open functions whose type states no empty value (what a late or asynchronous edge holds in a frame with no value)",
-            crate::input::type_name(lib, out)
+            out.category_name()
         )),
         (false, _, false) => Some(format!(
             "{}, which has neither an empty value nor a stored form (one of which a late or asynchronous edge needs)",
-            crate::input::type_name(lib, out)
+            out.category_name()
         )),
         _ => None,
     }

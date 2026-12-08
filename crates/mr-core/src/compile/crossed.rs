@@ -174,7 +174,7 @@ impl Crossing<'_, '_> {
                     if port.stored.is_none() {
                         return Err(format!(
                             "mismatched types: open functions carried across a gate read {}, which has no stored form to cross beside their state ({}.{})",
-                            crate::input::type_name(self.m.lib, port), nodes[n].id, port.name
+                            port.category_name(), nodes[n].id, port.name
                         ));
                     }
                     if !c.values.contains(&(n, input)) {

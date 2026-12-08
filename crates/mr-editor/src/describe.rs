@@ -6,6 +6,7 @@ use std::{
 
 use mr_core::{
     Component, Feature, Graph, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
+    compile::Output,
     graph::{EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
@@ -200,8 +201,6 @@ pub struct Described {
     pub features: BTreeMap<&'static str, Feature>,
     viewpoints: Vec<Viewpoint>,
     dimensions: Vec<Dimensions>,
-    /// Every stored type a program may give, by name: also those holding parts of one.
-    values: HashMap<String, Stored>,
     /// The types an observer shows, by name.
     shown: HashSet<String>,
 }
@@ -222,18 +221,6 @@ fn devices(lib: &Library) -> Vec<Device> {
         }
     }
     out
-}
-
-/// The stored form of every type a port of `lib` carries, or a variant of it holding parts.
-fn values(lib: &Library) -> HashMap<String, Stored> {
-    let types = input::stored_types(lib);
-    let variants = types.iter().flat_map(|(_, p)| {
-        let parts = p.parts.clone();
-        parts.into_iter().flat_map(|parts| (1..1u32 << parts.parts.len()).map(move |held| (parts.variant)(held)))
-    });
-    let variants = variants.map(|p| (input::type_name(lib, &p), p));
-    let all = types.iter().cloned().chain(variants);
-    all.filter_map(|(name, p)| Some((name, p.stored?))).collect()
 }
 
 /// A port of a component; `name`: its type's.
@@ -330,7 +317,7 @@ impl Described {
         let mut names: HashMap<TypeId, String> = types.iter().map(|(n, p)| (p.ty, n.clone())).collect();
         let mut about = |name: &str, c: Component| {
             let apis = lib.apis().iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
-            let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| input::type_name(lib, p)).clone())).collect();
+            let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| p.category_name()).clone())).collect();
             About {
                 doc: c.doc,
                 inputs: all(&c.inputs),
@@ -352,7 +339,7 @@ impl Described {
             WorldAbout { name, doc: w.doc, settings: w.settings, feeds, types, made: w.feeds, picture: Default::default() }
         };
         let node_type = |(name, t): &(&'static str, NodeType)| {
-            let all = |ends: &[EdgeOf]| ends.iter().map(|e| named(e.ty, e.ty_name)).collect();
+            let all = |ends: &[EdgeOf]| ends.iter().map(|e| made.edge_named(e)).collect();
             NodeTypeAbout { name, doc: t.doc, takes: all(&t.inputs), gives: all(&t.outputs), form: t.form }
         };
         let observers = mr_parts::observers();
@@ -362,7 +349,6 @@ impl Described {
             edge_types: edge_types(lib, &names),
             api_facts: lib.apis().iter().map(|(n, d)| api(n, d)).collect(),
             shown: types.iter().filter(|(_, p)| observers.iter().any(|o| o.ty == p.ty)).map(|t| t.0.clone()).collect(),
-            values: values(lib),
             types,
             apis: lib.apis().iter().map(|a| a.0).collect(),
             devices: devices(lib),
@@ -397,9 +383,9 @@ impl Described {
         self.types.iter().find(|t| t.0 == ty).map(|t| t.1.ty)
     }
 
-    /// The stored form of values of type `ty` a program gives.
-    pub fn value(&self, ty: &str) -> Option<&Stored> {
-        self.values.get(ty)
+    /// The stored form of `output`'s values: of its type holding its parts.
+    pub fn value(&self, output: &Output) -> Option<Stored> {
+        self.types.iter().find(|t| t.0 == output.ty)?.1.holding_parts(&output.parts)?.stored
     }
 
     /// Whether an observer shows values of type `ty`.

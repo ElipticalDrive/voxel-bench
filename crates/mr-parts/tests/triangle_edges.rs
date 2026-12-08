@@ -18,7 +18,7 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
     for seed in 1..=3 {
         let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
         let text = format!(
-            "{kernel}input view : View w={} h={}\nnode m = random_triangles touch=1 seed={seed}\n\
+            "{kernel}input view : camera data w={} h={}\nnode m = random_triangles touch=1 seed={seed}\n\
              node q = triangle_query\nedge m.triangles -> q.triangles\noutput m = m.triangles\n\
              node p = query_probe{on} aim=1 seed={seed}\n\
              edge q.query -> p.query\nedge view -> p.view\noutput h = p.hits\n",

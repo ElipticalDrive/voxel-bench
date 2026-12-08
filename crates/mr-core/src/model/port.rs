@@ -152,6 +152,14 @@ impl Port {
             category: None,
         }
     }
+    /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
+    /// type declaring none (only tests' own types) by its Rust type's name, paths cut.
+    pub fn category_name(&self) -> String {
+        match &self.category {
+            Some(c) => c.named(),
+            None => crate::input::shortened(self.ty_name),
+        }
+    }
     /// A port of a type of category `category` (for the edge type's constructor).
     pub fn category(mut self, category: Category) -> Port {
         self.category = Some(category);
@@ -185,13 +193,13 @@ impl Port {
         self
     }
     fn stating(&self, part: &str) {
-        let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.ty_name));
-        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.ty_name);
+        let parts = self.parts.as_ref().unwrap_or_else(|| panic!("{} states no parts", self.category_name()));
+        assert!(parts.parts.iter().any(|p| p.name == part), "{} states no part `{part}`", self.category_name());
     }
     /// Why `value`, put on this output, is none: its Rust type is not the one the port carries.
     pub(crate) fn refuses(&self, value: &Value) -> Option<String> {
         // The value's own type, not the box's.
-        ((**value).type_id() != self.ty).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.ty_name))
+        ((**value).type_id() != self.ty).then(|| format!("put a value of another type on output `{}`, which carries {}", self.name, self.category_name()))
     }
     /// This port as the variant of its type holding `held` ([`Parts::variant`]; bits past its
     /// parts ignored): its type's Rust type, stored form, declarations and functions, the
@@ -210,6 +218,19 @@ impl Port {
             empty: v.empty,
             ..self.clone()
         }
+    }
+    /// The parts this port's type holds, as bits ([`Port::holding`]): which variant of its type
+    /// its Rust type is (none stated: 0).
+    pub fn held(&self) -> u32 {
+        let Some(parts) = &self.parts else { return 0 };
+        (0..1u32 << parts.parts.len()).find(|&held| (parts.variant)(held).ty == self.ty).unwrap_or(0)
+    }
+    /// This port as the variant of its type holding the parts named `parts` (none: when its
+    /// type states no such parts).
+    pub fn holding_parts(&self, parts: &[String]) -> Option<Port> {
+        let Some(p) = &self.parts else { return parts.is_empty().then(|| self.clone()) };
+        let held = (0..1u32 << p.parts.len()).find(|&held| p.names(held) == parts)?;
+        Some(self.holding(held))
     }
     /// A port that exists only with `feature`, and with every other it says so of
     /// ([`Port::only_with`](field@Port::only_with)).
@@ -239,27 +260,27 @@ impl Port {
     }
     /// An output whose node gives the optional function `name` of its type itself.
     pub fn offers(mut self, name: &'static str) -> Port {
-        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.ty_name);
+        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.category_name());
         self.offers.push(name);
         self
     }
     /// An input whose node has code with the optional function `name` and code without
     /// ([`Use::Chooses`]).
     pub fn chooses(mut self, name: &'static str) -> Port {
-        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.ty_name);
+        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.category_name());
         self.uses.push((name, Use::Chooses));
         self
     }
     /// An input whose node needs the optional function `name` ([`Use::Requires`]).
     pub fn requires(mut self, name: &'static str) -> Port {
-        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.ty_name);
+        assert!(self.type_fn_named(name).is_some(), "{} states no optional function `{name}`", self.category_name());
         self.uses.push((name, Use::Requires));
         self
     }
     /// Values inside `region` only, when the node's knobs are set as `when` says (see
     /// [`Port::within`](field@Port::within)); the region must be of the port's type.
     pub fn within(mut self, region: Region, when: &'static [(&'static str, f64)]) -> Port {
-        assert!((region.ty)() == self.ty, "region `{}` is not of {}", region.name, self.ty_name);
+        assert!((region.ty)() == self.ty, "region `{}` is not of {}", region.name, self.category_name());
         self.within.push(Within { region, when });
         self
     }

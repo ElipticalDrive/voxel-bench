@@ -49,7 +49,7 @@ wait 1 s
 shot target/editor/k-library-component.png
 section library/components off
 filter
-section library/edge type Arc<dyn VoxelVolume> on
+section library/edge type voxel volumes on
 wait 1 s
 section library/API wgsl on
 section library/world random on

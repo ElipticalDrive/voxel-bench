@@ -385,12 +385,12 @@ fn a_restart_sets_the_inputs_again() {
         return;
     }
     let mut r = Renderer::start("inputs", make);
-    let view = mr_testing::input_of(&graph("spine.graph"), "View").to_string();
+    let view = mr_testing::input_of(&graph("spine.graph"), "camera data").to_string();
     let plain = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     let shot = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), false).wait().unwrap();
     assert_eq!(shot.refused, Vec::<String>::new());
     r.ask({ let view = view.clone(); move |p| p.set_input_field(&view, "x", 3.0) }).wait().unwrap().unwrap();
-    let refused = r.shoot_with(vec![], vec![(view.clone(), InputElement::of("View", &[]), vec![1])], false).wait().unwrap().refused;
+    let refused = r.shoot_with(vec![], vec![(view.clone(), InputElement::of("camera data", &[]), vec![1])], false).wait().unwrap().refused;
     assert_eq!(refused.len(), 1);
     let set = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     assert_ne!(set, plain, "the inputs do not show");

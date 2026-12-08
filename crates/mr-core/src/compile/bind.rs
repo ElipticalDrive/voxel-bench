@@ -82,7 +82,7 @@ fn bind_edge(
     let (out, inp) = (&m.nodes[from.0].decl.outputs[from.1], &m.nodes[to.0].decl.inputs[to.1]);
     let slot = m.nodes[from.0].slots[from.1];
     if out.ty != inp.ty {
-        let (carries, takes) = (crate::input::type_name(m.lib, out), crate::input::type_name(m.lib, inp));
+        let (carries, takes) = (out.category_name(), inp.category_name());
         errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}", graph.end_said(&edge.from), edge.to)));
         return None;
     }
@@ -102,7 +102,7 @@ fn bind_edge(
         // Bound once every edge is: an open value to the node of the source's state as it ended
         // the frame before, a stored one to a slot of its own.
         let open = open_function(&m.nodes[from.0], from.1).is_some();
-        if let Some(reason) = carried_late(m.lib, out, open) {
+        if let Some(reason) = carried_late(out, open) {
             errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", graph.end_said(&edge.from))));
         }
         if open {
@@ -237,7 +237,7 @@ pub(super) fn outputs(m: &Making, graph: &Graph, errors: &mut Vec<Invalid>) -> V
         if port.stored.is_some() {
             continue;
         }
-        let ty = crate::input::type_name(m.lib, port);
+        let ty = port.category_name();
         errors.push(invalid(e, format!("mismatched types: output `{name}` carries {ty}, which has no stored form")));
     }
     outputs
@@ -283,7 +283,7 @@ pub(super) fn observed(
         if open_function(&m.nodes[n], p).is_some() {
             open_observed.push((name.clone(), (n, p), slot));
         } else if port.stored.is_none() {
-            let ty = crate::input::type_name(m.lib, port);
+            let ty = port.category_name();
             errors.push(invalid(&at, format!("observed, and it carries {ty}, which has no stored form to hand out")));
         } else {
             outputs.push((name.clone(), slot));

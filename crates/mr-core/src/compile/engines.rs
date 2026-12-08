@@ -177,7 +177,7 @@ pub(super) fn splits(c: &crate::Component) -> Result<(), String> {
             {
                 return Err(format!(
                     "is split across devices, and its output {} has no stored form to join the shares",
-                    c.outputs[port].ty_name
+                    c.outputs[port].category_name()
                 ));
             }
         }

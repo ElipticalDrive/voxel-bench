@@ -147,7 +147,7 @@ fn choices(plan: &Plan, n: usize) -> String {
 fn port_fn(plan: &Plan, slot: usize, name: &str) -> Result<String, String> {
     let port = &plan.ports[slot];
     let code = port.code.iter().find(|(a, _)| *a == "scalar").map(|(_, c)| *c);
-    item(code, name).ok_or(format!("type `{}` states no scalar `{name}`", port.ty_name))
+    item(code, name).ok_or(format!("type `{}` states no scalar `{name}`", port.category_name()))
 }
 
 /// Whether `slot` holds a value of open functions.

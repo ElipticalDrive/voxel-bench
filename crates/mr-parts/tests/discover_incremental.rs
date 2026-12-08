@@ -138,7 +138,7 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
 /// the pole), `knobs` set.
 fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
     let text = mr_testing::graph_text(name)
-        .replace("input world : Arc<Vec<Change>>", "node world = stated_cells")
+        .replace("input world : world changes", "node world = stated_cells")
         .replace("edge world -> ", "edge world.changes -> ");
     let mut g = Graph::parse(&text).unwrap();
     let pole = [("a_x0", 0.0), ("a_y0", 0.0), ("a_z0", 0.0), ("a_x1", 1.0), ("a_y1", 12.0), ("a_z1", 1.0), ("a_material", 3.0)];

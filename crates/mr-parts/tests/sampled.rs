@@ -55,11 +55,11 @@ const LEFT_OUT: &[Held] = &[
     r#"found: refused for a reason the document does not list (a gap stated as "not yet" is a finding): n2.query: carries to a reader the part(s) direction of Arc<dyn RayQuery>, which `n3` does not give on demand (its port does not state it gives them)
 seed: 111
 sizes: i0 25x12, i2 25x12, i3 25x12; i0 12x25, i2 12x25, i3 4x13; i0 31x7, i2 31x7, i3 31x7
-input i0 : View
-input i1 : Lights
-input i2 : View
-input i3 : View
-input i4 : Arc<Vec<Change>>
+input i0 : camera data
+input i1 : lights
+input i2 : camera data
+input i3 : camera data
+input i4 : world changes
 kernel k_gpu = gpu
 node n0 = median_reference
 node n1 = height_fog_reference api scalar
@@ -85,8 +85,8 @@ const REPLAY: &[Held] = &[
     r#"found: a GPU node bound to an empty state buffer smaller than one element the shader declares
 seed: 153
 sizes: i0 13x25; i0 19x24; i0 25x8
-input i0 : View
-input i1 : Arc<Vec<Change>>
+input i0 : camera data
+input i1 : world changes
 kernel k_gpu = gpu
 node n0 = query_probe in k_gpu api wgsl seed=47341
 node n1 = hardware_cell_query api scalar
@@ -97,10 +97,10 @@ output n0_hits = n0.hits"#,
     r#"found: the same as seed 153 through another world (then the node test_world, now an input)
 seed: 205
 sizes: i1 32x3; i1 10x1; i1 5x26
-input i0 : Arc<Vec<Change>>
-input i1 : View
-input i2 : Arc<Vec<Material>>
-input i3 : Lights
+input i0 : world changes
+input i1 : camera data
+input i2 : materials
+input i3 : lights
 kernel k_gpu = gpu
 node n0 = query_probe in k_gpu api wgsl seed=61660
 node n1 = hardware_cell_query api scalar
@@ -117,9 +117,9 @@ output n0_hits = n0.hits"#,
     r#"found: a march by screen columns panicked at an output of columns without rows
 seed: 1161
 sizes: i0 7x0, i1 7x0; i0 9x16, i1 15x15; i0 5x5, i1 5x5
-input i0 : View
-input i1 : View
-input i2 : Arc<Vec<Change>>
+input i0 : camera data
+input i1 : camera data
+input i2 : world changes
 kernel k_gpu = gpu
 node n0 = column_march tilt=1
 node n1 = pinhole_camera in k_gpu api wgsl
@@ -134,10 +134,10 @@ output n0_hits = n0.hits"#,
     r#"found: a walk in WGSL over a late octree, called by rays on the cpu: 431 of 1308 hits differed fused
 seed: 5
 sizes: i0 27x11, i1 27x11, i3 27x11; i0 11x27, i1 11x27, i3 11x27; i0 2x30, i1 2x30, i3 2x30
-input i0 : View
-input i1 : View
-input i2 : Arc<Vec<Change>>
-input i3 : View
+input i0 : camera data
+input i1 : camera data
+input i2 : world changes
+input i3 : camera data
 kernel k_gpu = gpu
 node n0 = pixel_rays api scalar
 node n1 = pinhole_reference
@@ -157,10 +157,10 @@ output n4_samples = n4.samples"#,
     r#"found: runs unfused, a fused frame failed: corner_discover's built code took its query as holding the parts its hits hold, the query holding none (its writer on the GPU, the query called, not compiled in)
 seed: 37
 sizes: i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x16, i2 12x16
-input i0 : View
-input i1 : View
-input i2 : View
-input i3 : Arc<Vec<Change>>
+input i0 : camera data
+input i1 : camera data
+input i2 : camera data
+input i3 : world changes
 kernel k_gpu = gpu
 node n0 = volume_probe seed=1393
 node n1 = rope_octree api scalar
@@ -185,9 +185,9 @@ output n0_cursor = n0.cursor"#,
 const LATE_TONE: Held = r#"found: a late value not fitted to its grid, read by a writer compiled into its reader
 seed: 3557
 sizes: i0 20x24, i1 5x12, i2 9x14; i0 12x5, i1 12x5, i2 14x9; i0 5x12, i1 5x12, i2 6x6
-input i0 : View
-input i1 : View
-input i2 : View
+input i0 : camera data
+input i1 : camera data
+input i2 : camera data
 node n1 = tone_curve api scalar
 node n2 = tone_reference api scalar
 node n3 = tone_reference
@@ -460,7 +460,7 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
 /// The library's first stored type stating parts, by name.
 fn parted() -> &'static (String, Port) {
     static TYPE: OnceLock<(String, Port)> = OnceLock::new();
-    TYPE.get_or_init(|| input::stored_types(&mr_parts::library()).into_iter().find(|(_, p)| p.parts.is_some()).expect("a stored type stating parts"))
+    TYPE.get_or_init(|| input::stored_types(&mr_parts::library()).into_iter().find(|(_, p)| p.parts.as_ref().is_some_and(|q| q.stated.is_empty())).expect("a stored type stating parts, none by knobs"))
 }
 
 /// The words of a planted value of [`parted`]'s type holding `held`: three elements.

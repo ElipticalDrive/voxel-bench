@@ -367,7 +367,7 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
         Ok(outputs) => {
             m = m.u32(1).u64(outputs.len() as u64);
             for o in outputs {
-                m = m.str(&o.name).str(&o.ty).words(&o.words);
+                m = strings_out(m.str(&o.name).str(&o.ty), &o.parts).words(&o.words);
                 m = match o.extent {
                     Some([w, h]) => m.u32(1).u32(w).u32(h),
                     None => m.u32(0),
@@ -389,12 +389,12 @@ fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
         0 => Err(failure_in(m)?),
         _ => Ok((0..m.u64()?)
             .map(|_| {
-                let (name, ty, words) = (m.str()?, m.str()?, m.words()?);
+                let (name, ty, parts, words) = (m.str()?, m.str()?, list(m, In::str)?, m.words()?);
                 let extent = match m.u32()? {
                     0 => None,
                     _ => Some([m.u32()?, m.u32()?]),
                 };
-                Ok(Output { name, ty, words: words.into(), extent, lives: None })
+                Ok(Output { name, ty, parts, words: words.into(), extent, lives: None })
             })
             .collect::<io::Result<_>>()?),
     };

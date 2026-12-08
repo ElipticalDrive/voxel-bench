@@ -2,15 +2,15 @@
 new
 wait 5
 ask input 0 0
-choose View
-rename-input view view
+choose camera data
+rename-input data view
 input-field view w 320
 input-field view h 200
 ask node 250 0 from view
 choose pinhole_camera
 ask input 0 250
-choose Arc<Vec<Change>>
-rename-input change world
+choose world changes
+rename-input changes world
 ask node 250 250 from world
 choose dense_grid
 ask node 500 250 from grid.volume
@@ -23,10 +23,10 @@ ask node 1000 100 from prim.hits
 choose face_shade
 connect view shade.view
 ask input 750 350
-choose Arc<Vec<Material>>
+choose materials
 connect material shade.materials
 ask input 750 450
-choose Lights
+choose lights
 connect lights shade.lights
 ask output 1300 100
 choose shade.colour

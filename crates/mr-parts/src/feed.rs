@@ -28,7 +28,7 @@ pub struct Feeder {
 }
 
 impl Feeder {
-    /// For each of `inputs` (name, type as [`mr_core::input::type_name`] names it) whose type a
+    /// For each of `inputs` (name, type as [`mr_core::Port::category_name`] names it) whose type a
     /// world feeds, that world at its default settings; refused, naming the input and the
     /// worlds, where several feed its type: there is no default world (choose one:
     /// [`Feeder::choosing`]).

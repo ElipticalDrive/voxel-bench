@@ -865,7 +865,7 @@ pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateRe
             (None, crate::Need::Always) => {
                 let silent = c.functions.iter().any(|f| f.writes_state() && !f.reads.contains(&crate::Read::State));
                 return Ok(if silent {
-                    crate::known::StateReads::NotCovered(format!("no known answers, and no generator of the library gives its input `{}` ({})", port.name, port.ty_name))
+                    crate::known::StateReads::NotCovered(format!("no known answers, and no generator of the library gives its input `{}` ({})", port.name, port.category_name()))
                 } else {
                     crate::known::StateReads::Declared
                 });
@@ -1196,7 +1196,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
             continue;
         }
-        let (probe, pc) = probe.ok_or(format!("no probe of {}", port.ty_name))?;
+        let (probe, pc) = probe.ok_or(format!("no probe of {}", port.category_name()))?;
         let probed = pc.inputs.iter().position(|i| i.ty == port.ty).expect("found by it");
         // The probe asks inside the regions of a corner case made of what it asks.
         let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
@@ -1212,7 +1212,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
                 let Some((way, at, port)) = providers(lib, input.ty, &[], &[], place, 3, seed, cap).into_iter().next() else {
                     if input.need == Need::Always {
-                        return Err(format!("nothing provides {} to the probe {probe}", input.ty_name));
+                        return Err(format!("nothing provides {} to the probe {probe}", input.category_name()));
                     }
                     continue;
                 };
@@ -1248,7 +1248,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         if ways.is_empty() {
             if input.need == Need::Always {
                 let names: Vec<&str> = inside.iter().map(|r| r.name).collect();
-                return Err(format!("nothing provides {}{}", input.ty_name, if names.is_empty() { String::new() } else { format!(" inside {}", names.join(", ")) }));
+                return Err(format!("nothing provides {}{}", input.category_name(), if names.is_empty() { String::new() } else { format!(" inside {}", names.join(", ")) }));
             }
             continue;
         }

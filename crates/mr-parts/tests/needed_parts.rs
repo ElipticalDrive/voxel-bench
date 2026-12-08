@@ -13,8 +13,8 @@ use mr_testing::unopened;
 fn scene(gpu: bool) -> String {
     let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
     format!(
-        "{kernel}input view : View w=16 h=12 x=0 y=0 z=0 tx=0 ty=5 tz=10\n\
-         input mesh : Arc<Vec<Triangle>> ax=-400 ay=-400 az=10 bx=400 by=-400 bz=10 cx=0 cy=400 cz=10 material=2\n\
+        "{kernel}input view : camera data w=16 h=12 x=0 y=0 z=0 tx=0 ty=5 tz=10\n\
+         input mesh : triangles ax=-400 ay=-400 az=10 bx=400 by=-400 bz=10 cx=0 cy=400 cz=10 material=2\n\
          node cam = pinhole_camera\nnode tris = triangle_query\nnode prim = primary{on}\n\
          edge view -> cam.view\nedge mesh -> tris.triangles\nedge cam.camera -> prim.camera\n\
          edge tris.query -> prim.query\nedge view -> prim.view\noutput hits = prim.hits\n"

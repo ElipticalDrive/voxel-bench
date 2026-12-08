@@ -233,7 +233,7 @@ impl Program {
             .collect();
         let handles = handles(&plan, &engines, &exec, &states, &dynamic, &mut native_open, observed);
         let (full, blocks) = order(&plan, &iterated, &given_after(&plan, &crossings))?;
-        let rounds = rounds_of(lib, &plan, &iterated, blocks, &outputs)?;
+        let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
         // The slots read beside the functions' reads: what is watched, what rounds feed back.
         let kept: Vec<usize> =
             watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();

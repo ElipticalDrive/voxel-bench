@@ -75,7 +75,7 @@ pub fn tests_world() -> &'static str {
 /// list of worlds, at its default settings: the world of known pictures the tests of textures
 /// look at.
 pub fn pictured_by_side() -> &'static str {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "Arc<Pictures>").expect("pictures").ty;
+    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     let by_side = |w: &mr_parts::World| {
         let Some(feed) = w.feeds.iter().find(|f| f.0 == ty) else { return false };
         let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
@@ -254,7 +254,7 @@ pub fn input_of<'a>(g: &'a Graph, ty: &str) -> &'a str {
 
 /// The world input of a graph: the input of the type of the changes a world gives the storage.
 pub fn world(g: &Graph) -> &str {
-    input_of(g, "Arc<Vec<Change>>")
+    input_of(g, "world changes")
 }
 
 /// The edge from a port of node `from` into one of node `to` (the only one between them).

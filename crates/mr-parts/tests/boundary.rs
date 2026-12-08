@@ -245,15 +245,15 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
 fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
     let spine = graph_text("spine.graph");
-    let text = "input big : View w=40 h=30 lighting=1\ninput small : View w=16 h=8 lighting=1\n\
+    let text = "input big : camera data w=40 h=30 lighting=1\ninput small : camera data w=16 h=8 lighting=1\n\
                 node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
-                input world : Arc<Vec<Change>>\nnode store = dense_grid\n\
+                input world : world changes\nnode store = dense_grid\n\
                 node walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
                 node prim_big = primary\nnode shade_big = face_shade\nnode prim_small = primary\nnode shade_small = face_shade\n\
                 edge cam_big.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
                 edge cam_small.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
                 edge big -> prim_big.view\nedge big -> shade_big.view\nedge small -> prim_small.view\nedge small -> shade_small.view\n\
-                input colours : Arc<Vec<Material>>\ninput lighting : Lights\nedge colours -> shade_big.materials\nedge lighting -> shade_big.lights\n\
+                input colours : materials\ninput lighting : lights\nedge colours -> shade_big.materials\nedge lighting -> shade_big.lights\n\
                 edge colours -> shade_small.materials\nedge lighting -> shade_small.lights\n\
                 output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
     let mut p = mr_testing::fed(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));

@@ -6,7 +6,7 @@ use mr_testing::{as_reference, references_at_the_ends_of, shipped};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 3;
-const PICTURES: &str = "Arc<Pictures>";
+const PICTURES: &str = "pictures";
 
 #[test]
 fn graphs_reading_pictures_give_their_references_image() {

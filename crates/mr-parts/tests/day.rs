@@ -9,10 +9,10 @@ const SCREEN: [u32; 2] = [64, 40];
 /// The third frame's image of the spine shaded by shadow rays at `hour`, 45 degrees north.
 fn at(hour: f64) -> Image {
     let text = format!(
-        "input view : View w=320 h=200
+        "input view : camera data w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
-input world : Arc<Vec<Change>>
+input world : world changes
 node store = dense_grid
 node walk = dda
 node prim = primary
@@ -24,7 +24,7 @@ edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : Arc<Vec<Material>>
+input colours : materials
 edge colours -> shade.materials
 edge sky.lights -> shade.lights
 edge sun.sun -> shade.sun

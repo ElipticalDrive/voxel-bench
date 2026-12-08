@@ -27,11 +27,11 @@ enum How {
 const HOWS: [How; 3] = [How::CpuApart, How::GpuApart, How::GpuFused];
 
 /// The eye above the plane looking down at it: the lower rows meet it, the upper miss.
-const SCENE: &str = "input view : View w=16 h=12 x=0 y=4 z=-12 tx=0 ty=0 tz=0
+const SCENE: &str = "input view : camera data w=16 h=12 x=0 y=4 z=-12 tx=0 ty=0 tz=0
 node cam = pinhole_camera
 edge view -> cam.view
-input colours : Arc<Vec<Material>> r=0.5 g=0.25 b=1
-input lighting : Lights r=0.1 g=0.2 b=0.3 xp=0.5 xn=0.5 yp=0.75 yn=0.25 zp=0.5 zn=0.5
+input colours : materials r=0.5 g=0.25 b=1
+input lighting : lights r=0.1 g=0.2 b=0.3 xp=0.5 xn=0.5 yp=0.75 yn=0.25 zp=0.5 zn=0.5
 node prim = primary
 edge cam.camera -> prim.camera
 edge view -> prim.view
@@ -54,7 +54,7 @@ fn text(query: &str, lit: bool, marked: bool, how: How) -> String {
     let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
     for line in SCENE.lines().chain(body.lines()) {
         let placed = ["= primary", "= face_shade"].iter().any(|n| line.ends_with(n));
-        if lit && line.starts_with("input view : View") {
+        if lit && line.starts_with("input view : camera data") {
             out += &format!("{line} lighting=1\n");
         } else if gpu && line.starts_with("node ") && placed {
             out += &format!("{line} in gpu\n");
@@ -123,8 +123,8 @@ fn a_hit_holds_both_parts_either_or_none() {
 /// bound to a join of the plane and the triangle query (which carries the triangle query's).
 #[test]
 fn a_reader_of_the_mark_bound_to_a_query_not_giving_it_is_refused() {
-    let tris = "input mesh : Arc<Vec<Triangle>>\nnode q = triangle_query\nedge mesh -> q.triangles\n";
-    let joined = "node p = planted_plane\ninput mesh : Arc<Vec<Triangle>>\nnode t = triangle_query\nedge mesh -> t.triangles\n\
+    let tris = "input mesh : triangles\nnode q = triangle_query\nedge mesh -> q.triangles\n";
+    let joined = "node p = planted_plane\ninput mesh : triangles\nnode t = triangle_query\nedge mesh -> t.triangles\n\
                   node q = query_join\nedge p.query -> q.first\nedge t.query -> q.second\n";
     for (query, how, from) in [(tris, "reads", "`q`"), (joined, "carries to a reader", "`t`")] {
         let Some(made) = compiled(&text(query, true, true, How::CpuApart)) else { continue };

@@ -9,7 +9,7 @@
 use mr_testing::exact::{compare, met};
 use mr_testing::unopened;
 use mr_parts::{Fed, image::Image};
-use mr_core::{Graph, InputElement, Program, Ray};
+use mr_core::{Graph, Program, Ray};
 
 const SCREEN: [u32; 2] = [160, 100];
 /// The material of the test's meshes, which the world (materials 1 to 5) never has.
@@ -71,7 +71,8 @@ fn around(centre: [f32; 3], r: f32) -> Vec<u32> {
 /// t, cell, normal, material).
 fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
     if let Some(m) = mesh {
-        p.set_input("mesh", &InputElement::of("Arc<Vec<Triangle>>", &[]), m.to_vec()).unwrap();
+        let element = p.input_element("mesh").unwrap().clone();
+        p.set_input("mesh", &element, m.to_vec()).unwrap();
     }
     mr_parts::set_size(p, SCREEN).unwrap();
     let out = p.frame().unwrap_or_else(|e| panic!("{e:?}"));
@@ -205,7 +206,7 @@ fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_d
     let _keep = mr_core::Keep::new();
     let text = |gpu: bool, seed: u32| {
         let on = if gpu { " in gpu" } else { "" };
-        let mut t = if gpu { "kernel gpu = gpu\n" } else { "" }.to_string() + "input view : View w=64 h=64\n";
+        let mut t = if gpu { "kernel gpu = gpu\n" } else { "" }.to_string() + "input view : camera data w=64 h=64\n";
         for k in 0..2 {
             t += &format!("node m{k} = random_triangles touch=1 range=2 seed={}\nnode q{k} = triangle_query\n", seed + 100 * k);
             t += &format!("edge m{k}.triangles -> q{k}.triangles\noutput m{k} = m{k}.triangles\n");

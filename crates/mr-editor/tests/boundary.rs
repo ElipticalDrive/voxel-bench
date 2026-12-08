@@ -388,8 +388,8 @@ fn features_are_rows_of_outputs() {
 
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through
 /// a spine of its own into an output of its own.
-const TWO_VIEWS: &str = "input near : View w=64 h=40 lighting=1\ninput far : View w=64 h=40 lighting=0\n\
-     input world : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
+const TWO_VIEWS: &str = "input near : camera data w=64 h=40 lighting=1\ninput far : camera data w=64 h=40 lighting=0\n\
+     input world : world changes\ninput colours : materials\ninput lighting : lights\n\
      node store = dense_grid\nnode walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
      node cam_n = pinhole_camera\nnode prim_n = primary\nnode shade_n = face_shade\n\
      edge near -> cam_n.view\nedge cam_n.camera -> prim_n.camera\nedge walk.query -> prim_n.query\n\
@@ -428,8 +428,8 @@ fn each_output_shows_the_features_of_its_own_view() {
     e.push(flat.set(Some(1.0)));
     assert!(e.frame().is_empty());
     let text = open(&e).doc.text();
-    assert!(text.contains("input far : View w=64 h=40 lighting=1\n"), "{text}");
-    assert!(text.contains("input near : View w=64 h=40 lighting=1\n"), "{text}");
+    assert!(text.contains("input far : camera data w=64 h=40 lighting=1\n"), "{text}");
+    assert!(text.contains("input near : camera data w=64 h=40 lighting=1\n"), "{text}");
     until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| f.left_out.is_empty())));
     assert_eq!(row(&lines(&e, "flat"), "lighting").value, 1.0);
     assert!(!says(&lines(&e, "flat"), "left out: lighting"), "{:?}", lines(&e, "flat"));
@@ -712,16 +712,16 @@ fn a_check_names_the_corner_cases_the_reference_is_set_to() {
 /// The world of known pictures, among those the editor offers for pictures.
 fn textured(e: &Editor) -> &'static str {
     let one = mr_testing::pictured_by_side();
-    assert!(e.library.feeding("Arc<Pictures>").iter().any(|w| w.name == one), "{one}");
+    assert!(e.library.feeding("pictures").iter().any(|w| w.name == one), "{one}");
     one
 }
 
 /// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
 /// the world of known pictures.
 fn pictured() -> Editor {
-    let text = "input view : View w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5 lighting=1 textures=1\n\
-         input cells : Arc<Vec<Change>>\ninput colours : Arc<Vec<Material>>\ninput lighting : Lights\n\
-         input pictures : Arc<Pictures>\n\
+    let text = "input view : camera data w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5 lighting=1 textures=1\n\
+         input cells : world changes\ninput colours : materials\ninput lighting : lights\n\
+         input pictures : pictures\n\
          node cam = pinhole_camera\nnode store = dense_grid\nnode walk = dda\nnode prim = primary\nnode shade = face_shade\n\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\

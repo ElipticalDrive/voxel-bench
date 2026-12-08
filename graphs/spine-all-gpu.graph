@@ -1,9 +1,9 @@
 # The whole spine in one GPU kernel: the world the caller gives stored, walked and shaded on the device.
 kernel gpu = gpu
-input view : View w=320 h=200 lighting=1
+input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_camera in gpu
 edge view -> cam.view
-input world : Arc<Vec<Change>>
+input world : world changes
 node store = dense_grid in gpu
 node walk = dda in gpu
 node prim = primary in gpu
@@ -13,8 +13,8 @@ edge store.volume -> walk.volume
 edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
-input colours : Arc<Vec<Material>>
-input lighting : Lights
+input colours : materials
+input lighting : lights
 edge colours -> shade.materials
 edge lighting -> shade.lights
 edge view -> prim.view
