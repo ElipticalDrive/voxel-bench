@@ -154,6 +154,22 @@ impl Checked {
     }
 }
 
+/// `words` (a value made of `from`) as a value made of `to`: of the same type, `to` holding
+/// fewer of its parts, those it holds kept and the others left out. None where nothing is to be
+/// left out, or `to` holds a part `from` does not (no value of it can be made from `words`).
+fn as_held(from: &InputElement, to: &InputElement, words: &[u32]) -> Option<Vec<u32>> {
+    let within = to.parts.iter().all(|p| from.parts.contains(p));
+    if from.ty != to.ty || !within || to.parts.len() == from.parts.len() {
+        return None;
+    }
+    let port = mr_core::input::stored_type(&crate::library(), &from.ty).ok()?;
+    let parts = port.parts.as_ref()?;
+    let bits = |e: &InputElement| parts.bits(e.parts.iter().map(String::as_str));
+    let stored = |e: &InputElement| port.holding(bits(e)).stored;
+    let (read, written) = (stored(from)?, stored(to)?);
+    Some((written.upload)(&(read.download)(words, None)))
+}
+
 impl Check {
     /// The reference compiled for a pipeline of `graph`: unfused with the real library, each of
     /// its input nodes given the value `graph` gives the input node of the same name and type,
@@ -232,10 +248,16 @@ impl Check {
         self.reference.frame().map(drop)
     }
 
-    /// The reference given the values `given`, those of inputs it has not passed over.
+    /// The reference given the values `given`, those of inputs it has not passed over, each
+    /// made of what the reference's input holds where it holds fewer parts ([`as_held`]).
     fn give(&mut self, given: Vec<InputValue>) -> Result<(), Failure> {
         for (name, element, words) in given {
-            if self.reference.input_element(&name).is_ok() {
+            if let Ok(held) = self.reference.input_element(&name) {
+                let held = held.clone();
+                let (element, words) = match as_held(&element, &held, &words) {
+                    Some(words) => (held, words),
+                    None => (element, words),
+                };
                 let set = self.reference.set_input(&name, &element, words);
                 crate::feed::taken(set, &self.reference)?;
             }
