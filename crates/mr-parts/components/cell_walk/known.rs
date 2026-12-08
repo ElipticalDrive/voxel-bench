@@ -1,7 +1,8 @@
 //! Known answers, derived by hand. A cell `[x, y, z]` is the box `x..x+1, y..y+1, z..z+1`; an
 //! axis-aligned ray of unit direction meets a box face at `t = |plane - origin|` along that
 //! axis, and the hit's normal points back against the ray on that axis. A change of material
-//! 0 empties its cell; cells not changed keep their material from frame to frame.
+//! 0 empties its cell; cells not changed keep their material from frame to frame. Its query
+//! gives where the ray leaves the cell met: each hit's far side ([`ray_query::exiting`]).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -17,7 +18,7 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 
 fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {
     let changes: geometry::Value = Arc::new(changes.into_iter().map(|(cell, material)| Change { cell, material }).collect());
-    Frame { inputs: vec![given(changes)], expect: vec![Some(ray_query::answers(asked))] }
+    Frame { inputs: vec![given(changes)], expect: vec![Some(ray_query::answers(ray_query::exiting(asked)))] }
 }
 
 pub fn answers() -> Vec<Known> {

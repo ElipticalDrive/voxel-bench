@@ -60,7 +60,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::EXIT)],
         knobs: Rules::knobs(),
         functions: vec![
             FnDecl {
@@ -84,7 +84,7 @@ pub fn component() -> Component {
         cases: Rules::cases(),
         ..Component::new(
             "Reference: the nearest box of the changed world's cells along the ray.",
-            mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k).exits(), ray_query::held_out(k, 0)))),
         )
     }
 }

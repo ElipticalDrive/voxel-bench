@@ -34,6 +34,8 @@ pub const ORIENTATION: &str = "orientation";
 pub const PLACE: &str = "place";
 /// The part of a hit given on demand: the direction of the ray it was met along ([`Direction`]).
 pub const DIRECTION: &str = "direction";
+/// The part of a hit given on demand: where the ray leaves what it hit ([`Exit`]).
+pub const EXIT: &str = "exit";
 /// The parts whoever casts the rays gives itself ([`Hit::placed`], [`placed_wgsl`]), never asked
 /// of the query it casts them into.
 pub const CAST: [&str; 2] = [PLACE, DIRECTION];
@@ -65,6 +67,34 @@ impl ElementPart for Orientation {
     /// differences, rounded up to whole steps).
     fn differ(a: &[f32; 3], b: &[f32; 3]) -> Option<Difference> {
         (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| Difference { kind: ORIENTATION, steps: Some(math::unit_steps(a, b).max(1)) })
+    }
+}
+
+/// Where the ray leaves what it hit, as a part of hits: the distance along the ray, in units of
+/// its direction, at which it comes out of the thing met (a cell's far side; a thing of no
+/// thickness, its `t`). A query repeated from there meets what lies behind it.
+pub struct Exit;
+
+impl ElementPart for Exit {
+    const PART: TypePart = TypePart {
+        name: EXIT,
+        doc: "the distance along the ray at which it leaves what it hit (a cell's far side, a thing of no thickness its t); 0 on a miss",
+        needs: &[],
+    };
+    type Value = f32;
+    const NONE: f32 = 0.0;
+    const FIELDS: &'static [(&'static str, Number)] = &[("exit", Number::F32)];
+    #[inline]
+    fn write(v: &f32, out: &mut Vec<u32>) {
+        out.push(v.to_bits());
+    }
+    #[inline]
+    fn read(w: &[u32]) -> f32 {
+        f32::from_bits(w[0])
+    }
+    /// In rounding steps of the larger of the two.
+    fn differ(a: &f32, b: &f32) -> Option<Difference> {
+        (a.to_bits() != b.to_bits()).then(|| Difference { kind: EXIT, steps: Some(rounding_steps(*a, *b).max(1)) })
     }
 }
 
@@ -160,7 +190,8 @@ macro_rules! declared {
             [
                 ($crate::edges::ray_query::Orientation, "orientation", Orientation),
                 ($crate::edges::ray_query::Direction, "direction", Direction),
-                ($crate::edges::ray_query::Place, "place", Place)
+                ($crate::edges::ray_query::Place, "place", Place),
+                ($crate::edges::ray_query::Exit, "exit", Exit)
             ] $(, $a)*
         }
     };
@@ -174,7 +205,8 @@ macro_rules! declared {
                 ($crate::edges::ray_query::Orientation, "orientation", Orientation),
                 ($crate::edges::ray_query::planted::Mark, "mark", Mark),
                 ($crate::edges::ray_query::Direction, "direction", Direction),
-                ($crate::edges::ray_query::Place, "place", Place)
+                ($crate::edges::ray_query::Place, "place", Place),
+                ($crate::edges::ray_query::Exit, "exit", Exit)
             ] $(, $a)*
         }
     };
@@ -1082,11 +1114,14 @@ pub struct Rules {
     /// corner case `crossing`; its free mode `any` is what rounded distances decide.
     pub crossing: [usize; 3],
     pub tie: Tie,
+    /// Whether the hits are given where the ray leaves the cell met ([`Exit`]): only by a walk
+    /// whose query gives that part, so every other one holds its value of none.
+    pub exit: bool,
 }
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::Held }
+        Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::Held, exit: false }
     }
 }
 
@@ -1147,10 +1182,16 @@ impl Allowed {
                     1.0 => vec![Tie::First],
                     _ => vec![Tie::Held],
                 };
-                rules.extend(ties.into_iter().map(|tie| Rules { contact, crossing, tie }));
+                rules.extend(ties.into_iter().map(|tie| Rules { contact, crossing, tie, exit: false }));
             }
         }
         Allowed { rules, tied, rank: k.get(RANK.knob) as usize }
+    }
+    /// As it is, its hits given where the ray leaves the cell met ([`Rules::exit`]): for a walk
+    /// whose query gives [`EXIT`].
+    pub fn exits(mut self) -> Allowed {
+        self.rules.iter_mut().for_each(|r| r.exit = true);
+        self
     }
 }
 
@@ -1195,7 +1236,7 @@ impl Rules {
 pub fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
     match rules.contact {
         Contact::Touch => touched_cell(cells, ray, tmax, rules),
-        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing),
+        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing, rules.exit),
     }
 }
 
@@ -1223,7 +1264,7 @@ fn touchable(cells: &[Cell], ray: &Ray, tmax: f32) -> Vec<Cell> {
 }
 
 /// Every cell closed ([`Contact::Touch`], [`Tie::First`]).
-const CLOSED: Rules = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First };
+const CLOSED: Rules = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First, exit: false };
 
 /// A world's cells as listed, binned once into nested boxes (each half of its parent's cells,
 /// split at the median along its longest side) so that a ray looks only into the boxes it
@@ -1386,6 +1427,8 @@ fn touched<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> impl I
 /// The cell `(cell, material)` met as a closed box ([`Contact::Touch`]), if it is.
 fn touch<O: Set>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
+    // Where the ray leaves the cell, however far ([`Exit`]).
+    let mut out = f32::INFINITY;
     for a in rules.crossing {
         let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
         if d == 0.0 {
@@ -1400,14 +1443,18 @@ fn touch<O: Set>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules) -> 
             (t0, axis) = (near, Some(a));
         }
         t1 = t1.min(far);
+        out = out.min(far);
     }
-    (t0 <= t1).then(|| Hit::new(t0, cell, material).orientation(|| face(axis, ray.dir)))
+    (t0 <= t1).then(|| {
+        let hit = Hit::new(t0, cell, material).orientation(|| face(axis, ray.dir));
+        if rules.exit { hit.with::<Exit>(|| out) } else { hit }
+    })
 }
 
 /// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), faces met
 /// at once crossed in the order `crossing`, each cell tested on its own: the distances at which
 /// the ray enters and leaves each axis's slab of it.
-fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3]) -> Option<Hit<O>> {
+fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3], exits: bool) -> Option<Hit<O>> {
     // The best so far, ordered by (t in, t out, axes entered at t in).
     let mut best: Option<(Hit<O>, f32, usize)> = None;
     'cells: for &(cell, material) in cells {
@@ -1449,7 +1496,8 @@ fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossin
         if best.as_ref().is_some_and(|(b, out, n)| (b.t, *out, *n) <= key) {
             continue;
         }
-        best = Some((Hit::new(t, cell, material).orientation(|| face(axis, ray.dir)), t_out, entering.len()));
+        let hit = Hit::new(t, cell, material).orientation(|| face(axis, ray.dir));
+        best = Some((if exits { hit.with::<Exit>(|| t_out) } else { hit }, t_out, entering.len()));
     }
     best.map(|(h, ..)| h)
 }
@@ -1457,6 +1505,24 @@ fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossin
 
 /// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none),
 /// its orientation too (known answers are run on whole values).
+/// `asked`, each hit expected given where its ray leaves the cell expected (its box's far side
+/// along the ray, [`Exit`]): the answers of a query giving [`EXIT`], worked from the cells.
+pub fn exiting(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Vec<(Ray, f32, Option<Hit<Full>>)> {
+    let far = |ray: &Ray, cell: [i32; 3]| {
+        (0..3).filter(|&a| ray.dir[a] != 0.0).fold(f32::INFINITY, |m, a| {
+            let side = cell[a] as f32 + if ray.dir[a] > 0.0 { 1.0 } else { 0.0 };
+            m.min((side - ray.origin[a]) / ray.dir[a])
+        })
+    };
+    asked.into_iter().map(|(ray, tmax, hit)| (ray, tmax, hit.map(|h| { let cell = h.cell; h.with::<Exit>(|| far(&ray, cell)) }))).collect()
+}
+
+/// The answers of a query whose output `port` declares: `asked` as [`exiting`] where it gives
+/// [`EXIT`], else as they are.
+pub fn declared_answers(port: &Port, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
+    answers(if port.gives.contains(&EXIT) { exiting(asked) } else { asked })
+}
+
 pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
     mr_core::known::Expect::asked(move |q: &Value<Full>| {
         asked
@@ -1605,7 +1671,7 @@ pub mod worked {
                     set(&mut c, "contact", way.value);
                     set(&mut c, d.knob, m.value);
                     for (cells, asked) in decided(d.knob, m.name, way.name) {
-                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(answers(asked))] }];
+                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(declared_answers(&c.outputs[0], asked))] }];
                         run(&c, &Known { name: m.name, frames }).unwrap_or_else(|e| panic!("{} {} ({}), {cells:?}: {e}", d.knob, m.name, way.name));
                     }
                 }
@@ -1621,6 +1687,22 @@ mod tests {
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();
         nearest_cell_in::<Full>(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }).map(|h| (h.cell, h.t, h.part::<Orientation>().map(|c| c as i8)))
+    }
+
+    /// A hit's exit is where the ray leaves the cell met, by both contacts; the query repeated
+    /// from just past it (a closed box still touches the ray at its far side) meets the cell
+    /// behind, not the one left.
+    #[test]
+    fn a_hit_s_exit_is_the_far_side_and_a_query_from_it_meets_what_lies_behind() {
+        let cells: Vec<([i32; 3], u16)> = vec![([2, 0, 0], 1), ([5, 0, 0], 2)];
+        let dir = [1.0, 0.0, 0.0];
+        for contact in [Contact::Touch, Contact::Step] {
+            let rules = Rules { contact, exit: true, ..Rules::default() };
+            let first = nearest_cell_in::<Full>(&cells, &Ray { origin: [0.0, 0.5, 0.5], dir }, 1000.0, rules).expect("met");
+            assert_eq!((first.cell, first.t, first.part::<Exit>()), ([2, 0, 0], 2.0, 3.0), "{contact:?}");
+            let behind = nearest_cell_in::<Full>(&cells, &Ray { origin: [3.25, 0.5, 0.5], dir }, 1000.0, rules).expect("met behind");
+            assert_eq!((behind.cell, behind.t, behind.part::<Exit>()), ([5, 0, 0], 1.75, 2.75), "{contact:?}");
+        }
     }
 
     /// Every way to decide answers alike from the cells the ray touches as from all: the same
@@ -1642,7 +1724,7 @@ mod tests {
         let mut ways = vec![];
         for contact in [Contact::Touch, Contact::Step] {
             for crossing in CROSSINGS {
-                ways.extend([Tie::Held, Tie::First].map(|tie| Rules { contact, crossing, tie }));
+                ways.extend([Tie::Held, Tie::First].map(|tie| Rules { contact, crossing, tie, exit: false }));
             }
         }
         let (mut met, mut missed) = (0, 0);

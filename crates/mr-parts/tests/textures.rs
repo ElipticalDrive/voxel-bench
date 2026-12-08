@@ -46,8 +46,8 @@ fn rays(reference: bool) -> &'static str {
     }
 }
 
-/// The hits per pixel (the output asks every part: t, cell, the orientation first, the place
-/// last, the material after it); `None` where the device does not open.
+/// The hits per pixel (the output asks every part: t, cell, the orientation first, then the
+/// place, the exit, the material last); `None` where the device does not open.
 fn hits(text: &str) -> Option<Vec<Vec<u32>>> {
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let mut p = match Program::compile(&g, &mr_parts::library()) {
@@ -71,7 +71,7 @@ fn orientation(h: &[u32]) -> [f32; 3] {
 }
 
 fn place(h: &[u32]) -> [f32; 2] {
-    [h[h.len() - 3], h[h.len() - 2]].map(f32::from_bits)
+    [h[h.len() - 4], h[h.len() - 3]].map(f32::from_bits)
 }
 
 fn at(hits: &[Vec<u32>], x: u32, y: u32) -> &[u32] {

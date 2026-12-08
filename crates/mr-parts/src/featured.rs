@@ -37,6 +37,14 @@ pub const TEXTURES: Feature = Feature {
     doc: "a picture on the faces of blocks, the texel at the place hit in place of the material's flat colour; without it: flat colours",
 };
 
+/// Transparency: a material letting through a share of the light, described by a texture of the
+/// world's map used as data; what lies behind seen through it. Without it every surface is
+/// opaque.
+pub const TRANSPARENCY: Feature = Feature {
+    name: "transparency",
+    doc: "a surface letting through the share of light its material's texture describes, what lies behind seen through it; without it: every surface opaque",
+};
+
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
 pub const fn part(f: Feature) -> TypePart {
