@@ -110,7 +110,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The pipes as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Pipes: hollow square tubes with walls one cell thick along x, y and z on a grid of `pitch` cells, inner side `bore`, in a cube of `size` cells; where tubes meet the junction is open inside, the rest empty. Not a height field: a viewpoint inside a tube sees long empty runs along it and a wall at once across it; thin walls a tree must refine along their whole length with both sides empty; distance fields small everywhere inside. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -119,5 +119,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

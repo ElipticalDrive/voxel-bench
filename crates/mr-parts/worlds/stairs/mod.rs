@@ -100,7 +100,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The stairs as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Stairs: a diagonal staircase height field of `size` by `size` columns, the height rising one cell every `run` cells along x and every `slant` cells along z (0 = off), wrapping after `rise` steps; integer arithmetic alone. One surface a column (best case for columns and height mips) while every step is a silhouette and its faces long thin strips: a test bed for antialiasing along near-horizontal and near-vertical edges at a stated pitch, kind to runs along one axis and unkind along the other. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -109,5 +109,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

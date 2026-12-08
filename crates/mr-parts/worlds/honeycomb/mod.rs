@@ -99,6 +99,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
         let hex = at(1, 4, 64) & !1;
@@ -151,7 +153,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The honeycomb as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Honeycomb: thin walls `thickness` across between hexagonal rooms `hex` cells apart in the x-z plane, running the whole height of a cube of `size` cells, with a floor every `storey` cells open in one room of four by a hash of the room, the storey and `seed`. Two of the three wall directions run at 60 degrees to the axes, stair-stepped in every cell: greedy boxes, runs and axis-aligned merging gain almost nothing while the solid share stays small; a ray meets a wall after a short known distance in every horizontal direction and runs free vertically through the open floors. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -160,5 +162,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

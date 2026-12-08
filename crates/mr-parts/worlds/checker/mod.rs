@@ -23,6 +23,8 @@ struct Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         Shape { size: (values[0] as i32).max(1) }
     }
@@ -72,7 +74,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The checkerboard as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A cube of size cells, every cell whose coordinates add up to an even number set (materials 3 and 4); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -81,5 +83,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

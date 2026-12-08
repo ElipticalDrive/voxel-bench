@@ -43,6 +43,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let extent = (values[0] as i32).max(8);
         let normal = [values[1], values[2], values[3]].map(|v| (v as i32).clamp(-4, 4));
@@ -102,7 +104,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The slanted sheets as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Slanted sheets: cells full where (nx x + ny y + nz z) mod `spacing` is under `thickness`, parallel planes at an oblique integer normal, by integer arithmetic alone, three materials in turn; then `edits` cells a value. Stresses axis-aligned runs and boxes (no run longer than a few cells) while a ray along the sheets passes long empty slits. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -111,5 +113,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

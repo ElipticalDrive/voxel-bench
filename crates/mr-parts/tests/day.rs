@@ -1,6 +1,7 @@
 //! A day's light in a frame: the spine shaded by shadow rays under the sun and sky of the
 //! generators of an hour (`day_sunlight`, `day_lights`) renders, and two hours give different
-//! images.
+//! images. A world with a sky (one feeding lights and sky) feeds the sunlight of the same
+//! generator at its settings of the same names.
 use mr_core::{Graph, Program};
 use mr_parts::image::Image;
 
@@ -53,4 +54,49 @@ fn two_hours_of_a_day_give_two_images() {
     let changed = morning.rgb.iter().zip(&noon.rgb).filter(|(a, b)| a != b).count();
     eprintln!("changed {changed}/{} between hour 8.5 and noon", morning.rgb.len());
     assert!(changed > 0, "two hours give the same image");
+}
+
+/// The stored sunlight the generator gives at `hour`, `latitude`, `day`.
+fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
+    let node = format!("node sun = day_sunlight hour={hour} latitude={latitude} day={day}");
+    let g = Graph::parse(&format!("{node}\noutput sun = sun.sun\n")).unwrap();
+    let p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let out = mr_testing::frame_stored(&mut mr_testing::fed(p), [8, 8]).unwrap();
+    out[0].1.to_vec()
+}
+
+#[test]
+fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    // The types as the graph lit by the world's sun takes them.
+    let g = mr_testing::graph("spine-sunlit-medium.graph");
+    let ty = |input: &str| {
+        let shown = &g.inputs.iter().find(|i| i.name == input).expect("an input").ty;
+        mr_core::input::stored_type(&lib, shown).expect("a stored type").ty
+    };
+    let (sun, sky) = (ty("sun"), ty("lighting"));
+    let all = mr_parts::worlds();
+    let lit: Vec<_> = all.iter().filter(|w| w.1.feeds.iter().any(|f| f.0 == sky)).collect();
+    assert!(!lit.is_empty(), "no world has a sky");
+    for (name, w) in &all {
+        let feeds = w.feeds.iter().any(|f| f.0 == sun);
+        assert_eq!(feeds, lit.iter().any(|l| l.0 == *name), "{name}: sunlight only with a sky");
+    }
+    let days = [(12.0, 45.0, 80.0), (8.5, 30.0, 172.0), (17.25, -20.0, 355.0), (2.0, 10.0, 0.0)];
+    for (hour, latitude, day) in days {
+        let want = generated(hour, latitude, day);
+        for (name, w) in &lit {
+            let mut values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+            for (setting, v) in [("hour", hour), ("latitude", latitude), ("day", day)] {
+                let i = w.settings.iter().position(|s| s.0 == setting);
+                let i = i.unwrap_or_else(|| panic!("{name}: no {setting}"));
+                values[i] = v;
+            }
+            let feed = w.feeds.iter().find(|f| f.0 == sun).unwrap().1;
+            let mut fed = feed(&values);
+            assert_eq!(fed(), want, "{name} at hour {hour}, latitude {latitude}, day {day}");
+            assert_eq!(fed(), want, "{name}: the same the next value");
+        }
+    }
 }

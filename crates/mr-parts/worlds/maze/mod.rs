@@ -147,7 +147,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The maze as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A maze: a block of corridors `width` wide between walls `wall` thick, `size` by `size` maze cells a storey, `storeys` storeys, a binary-tree maze (each cell opens north or west by one hashed bit: a perfect maze, every cell asked alone) closed by an outer wall; then `edits` cells a value. From inside nearly everything is hidden behind the nearest wall (best for first-hit and occlusion, worst for what draws every face) with long axis-aligned runs and large boxes. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -156,5 +156,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

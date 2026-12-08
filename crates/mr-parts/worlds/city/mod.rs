@@ -53,6 +53,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let extent = (values[0] as i32).max(8);
         let block = (values[1] as i32).clamp(2, extent);
@@ -115,7 +117,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The city as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A city of boxes: an extent x extent ground cut by streets street wide every block cells, each lot an open court (a court share) or one solid box low to high tall (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -124,5 +126,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

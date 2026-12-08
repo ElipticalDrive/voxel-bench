@@ -92,6 +92,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
         let block = at(1, 4, 64);
@@ -144,7 +146,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The foam as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Foam: the walls between Voronoi chambers in a cube of `size` cells, one point a block of `block` cells placed by a hash of the block and `seed`, a cell solid when its Manhattan distances to its nearest and second nearest points differ by at most `thickness`, coloured by its nearest point. Irregular: closed chambers of every size and wall direction, no period shorter than the world, so instancing, DAG merging and palettes find nothing equal, while occlusion is total after one or two walls. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -153,5 +155,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

@@ -103,6 +103,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let split = (values[1] as i32).clamp(3, 5);
         let cell = (values[2] as i32).clamp(1, 8);
@@ -153,7 +155,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The sponge as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A sponge: a block hollowed at every scale (the Menger rule generalised: each level cuts a cell into split^3 and removes those on fewer than two faces' rims), `levels` deep, its deepest blocks `cell` wide, a `skip` share of the holes filled again by seed. Long straight tunnels of every width, little to skip by coarse levels, extreme surface (materials 1-3); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -162,5 +164,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

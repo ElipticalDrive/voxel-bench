@@ -1,0 +1,26 @@
+# The spine shaded under the world's sun through a thin medium: light shafts by sunlit_medium,
+# its shadow rays cast through the same walk, the sun and sky the world's.
+input view : camera data w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : world changes
+node store = dense_grid
+node walk = dda
+node prim = primary
+node shade = sunlit_medium
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+input colours : materials
+input lighting : lights
+input sun : sunlight
+edge colours -> shade.materials
+edge lighting -> shade.lights
+edge sun -> shade.sun
+edge cam.camera -> shade.camera
+edge walk.query -> shade.query
+edge view -> prim.view
+edge view -> shade.view
+output image = shade.colour

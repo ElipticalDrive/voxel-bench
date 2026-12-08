@@ -59,6 +59,9 @@ pub trait Built: Send + 'static {
 /// A world whose edits' number and seed are its last two settings, the seed shaping the whole
 /// world too: what [`Edited`] needs of it to be [`Built`].
 pub trait Seeded: Send + 'static {
+    /// How many settings are the world's own, `edits` and `seed` the last two of them (settings
+    /// every world with a sky has follow them).
+    const SETTINGS: usize;
     /// The world of the settings' values.
     fn of(values: &[f64]) -> Self;
     /// Every full cell of the world of `seed`, as changes from an empty world.
@@ -67,7 +70,8 @@ pub trait Seeded: Send + 'static {
     fn cube(&self) -> (i32, i32);
 }
 
-/// A [`Seeded`] world with its seed and its edits' number, the last setting and the one before.
+/// A [`Seeded`] world with its seed and its edits' number, its last own setting and the one
+/// before.
 pub struct Edited<S> {
     world: S,
     seed: u32,
@@ -76,7 +80,7 @@ pub struct Edited<S> {
 
 impl<S: Seeded> Built for Edited<S> {
     fn of(values: &[f64]) -> Self {
-        let n = values.len();
+        let n = S::SETTINGS;
         let (seed, edits) = (values[n - 1] as u32, values[n - 2].max(0.0) as u32);
         Edited { world: S::of(values), seed, edits }
     }

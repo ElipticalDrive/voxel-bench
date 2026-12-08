@@ -194,6 +194,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let extent = (values[0] as i32).max(16);
         let most = (extent / 5).pow(2).min(64);
@@ -255,7 +257,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The islands as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Islands in a void: `islands` small dense islands (balls small to large in radius, cut flat on top, their surface as rough as `roughness` asks: grass, earth, stone) floating far apart at places and heights by seed, a `bridges` share of neighbouring pairs joined by planks one or two cells thick (materials 1-4); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -264,5 +266,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

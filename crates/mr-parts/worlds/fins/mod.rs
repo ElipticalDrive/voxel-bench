@@ -108,7 +108,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The fins as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Fins: parallel walls one cell thick, all normal to x, `gap` empty cells apart, `height` high and `size` long in a block `size` along x and z, alternately of two materials; each wall cell open by a hash of it and `seed` with the share `holes`. Rays along the walls travel far and rays across stop at once; with holes the walls leak, so how stepping ranks against tree techniques turns with the view direction and the share. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -117,5 +117,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

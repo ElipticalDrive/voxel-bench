@@ -35,6 +35,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let size = (values[0] as i32).max(4);
         Shape { size, spacing: (values[1] as i32).max(2), height: (values[2] as i32).clamp(2, size - 1) }
@@ -88,7 +90,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The towers as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A floor of size x size cells with towers one cell across, spacing apart, up to height tall (materials 1-3); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -97,5 +99,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

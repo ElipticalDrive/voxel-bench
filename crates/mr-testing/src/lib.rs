@@ -51,8 +51,16 @@ pub fn graph(name: &str) -> Graph {
 
 /// The settings by which the tests know their world, in its order, with their defaults: they
 /// name no world (no part is named outside itself), and a program feeds no world unless one is
-/// chosen where several could feed an input.
-pub const TEST_WORLD_SETTINGS: [(&str, f64); 3] = [("size", 32.0), ("edits", 0.0), ("seed", 0.0)];
+/// chosen where several could feed an input. Its sky gives it a sun: the hour, latitude and day
+/// after its own.
+pub const TEST_WORLD_SETTINGS: [(&str, f64); 6] = [
+    ("size", 32.0),
+    ("edits", 0.0),
+    ("seed", 0.0),
+    ("hour", 12.0),
+    ("latitude", 45.0),
+    ("day", 80.0),
+];
 
 /// The name of the world the tests feed: the one of `all` whose settings and their defaults are
 /// [`TEST_WORLD_SETTINGS`].
@@ -618,6 +626,20 @@ pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u
 
 /// As [`as_the_reference`], checked against the reference graph `reference`.
 pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
+    as_reference_within(name, reference, world, settings, s, frames, 0)
+}
+
+/// As [`as_reference`], every element of every frame equal to the reference's or differing by
+/// at most `steps` rounding steps (for a graph whose technique loses by rounding).
+pub fn as_reference_within(
+    name: &str,
+    reference: &Graph,
+    world: &str,
+    settings: &[(&str, f64)],
+    s: [u32; 2],
+    frames: usize,
+    steps: u64,
+) -> Option<Result<(), String>> {
     let g = graph(name);
     let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let program = match compiled(&g, &mr_parts::library(), options)? {
@@ -637,7 +659,10 @@ pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&st
             c.frame().map_err(|f| f.to_string())?;
         }
         let check = c.check().ok_or(format!("{name}: not checked: {:?}", c.not_checked))?;
-        let equal = check.frames == frames && check.compared.iter().all(|o| o.total > 0 && o.equal == o.total);
+        let near = |o: &mr_core::check::Compared| {
+            o.equal == o.total || o.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= steps))
+        };
+        let equal = check.frames == frames && check.compared.iter().all(|o| o.total > 0 && near(o));
         equal.then_some(()).ok_or(check.said())
     };
     Some(run())

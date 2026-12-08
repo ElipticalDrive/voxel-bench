@@ -100,7 +100,7 @@ fn changes(values: &[f64]) -> crate::Feed {
 
 /// The test world as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A floor of size x size cells, three pillars, a ball and an overhang (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -109,5 +109,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Look>),
             (TypeId::of::<Lights>(), lights::feed::<Look>),
         ],
-    }
+    })
 }

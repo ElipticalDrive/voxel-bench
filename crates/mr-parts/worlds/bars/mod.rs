@@ -115,7 +115,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The bars as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Parallel bars, the test bed of antialiasing: a floor of `size` by `size` cells one thick (material 1) carrying bars `tall` high and `width` wide every `pitch` cells along x, running the whole length along z; `turn` shears them one cell along x per `turn` cells along z (0 = aligned with the grid); every bar material 2, with `alternate` every other one material 3 (stripes); integer arithmetic alone. Stresses bars shrinking under a pixel with distance (moire and flicker in every technique at one sample a pixel: the measure for fxaa, the temporal family and supersampling), long shallow stair-step edges, and with width 1 the thinnest possible features for a walk. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -124,5 +124,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

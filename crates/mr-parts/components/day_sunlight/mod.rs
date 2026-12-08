@@ -11,16 +11,8 @@
 //! across it. The takers are safe with it: its strength is 0 there, so the direct term
 //! (strength times n . toward times the share seen) is 0 whatever the direction, and a shadow
 //! ray cast along it is an ordinary ray upwards.
-use crate::edges::sunlight::{self, Sunlight, day::{self, Day}};
+use crate::edges::sunlight::{self, Sunlight, day::{self, Day, sunlight as sun}};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, Out, Write};
-
-/// The sunlight of `d`.
-pub fn sun(d: &Day) -> Sunlight {
-    let [x, s, z] = d.sun();
-    let colour = day::blend([1.0, 0.5, 0.2], [1.0; 3], day::smooth(0.0, 0.5, s));
-    let strength = colour.map(|c| c * day::smooth(0.0, 0.1, s));
-    Sunlight { toward: sunlight::unit(day::narrow([x, s.abs(), z])), strength: day::narrow(strength) }
-}
 
 struct Node(Day);
 

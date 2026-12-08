@@ -29,6 +29,8 @@ struct Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         Shape { size: (values[0] as i32).max(1) }
     }
@@ -93,7 +95,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The row of textured blocks as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A row of size blocks along x, materials 1 to 3 in turn: one picture on every side, different pictures per side, none; then `edits` cells a value. Colours, pictures, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -102,5 +104,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<pictures::Value>(), pictures::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

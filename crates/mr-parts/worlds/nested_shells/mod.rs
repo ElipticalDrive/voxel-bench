@@ -88,6 +88,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let radius = (values[0] as i32).max(4);
         let thickness = (values[2] as i32).clamp(1, radius / 2);
@@ -159,7 +161,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The nested shells as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Nested shells: `shells` hollow spheres thickness thick, evenly spaced out to radius and centred on cell (8, 8, 8) (materials 1-5 inside out), each with `windows` round windows `window` cells across along directions shared between shells by seed, so some line up; then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -168,5 +170,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

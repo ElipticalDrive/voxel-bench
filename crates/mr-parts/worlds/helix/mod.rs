@@ -97,6 +97,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let at = |i: usize, lo: i32, hi: i32| (values[i] as i32).clamp(lo, hi);
         let spacing = at(1, 4, 64);
@@ -163,7 +165,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The helix as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Helix: spiral stairs, one around each of a grid of pillars `spacing` apart in a cube of `size` cells, `width` cells wide, climbing one cell a step and `storey` steps a turn along square rings, each stair's starting step and its turning by a hash of its pillar and `seed`. Large axis-aligned boxes and runs gain little (one short span a storey in every column, boxes one step across); faces of all six directions in every view, long free rays between the pillars. Then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -172,5 +174,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

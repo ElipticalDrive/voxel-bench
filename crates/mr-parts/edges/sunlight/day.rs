@@ -9,6 +9,11 @@
 //! north = cos p sin d - sin p cos d cos h,
 //! a unit vector by construction (a rotation of the celestial pole's frame); its `up` is the
 //! sine of the sun's elevation.
+use std::any::TypeId;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+use super::Sunlight;
 use mr_core::{KnobDecl, Knobs, Vec3};
 
 /// The knobs of a day's light: the hour, the latitude, the day of the year.
@@ -67,4 +72,44 @@ pub fn blend(a: [f64; 3], b: [f64; 3], w: f64) -> [f64; 3] {
 /// `c` as f32.
 pub fn narrow(c: [f64; 3]) -> Vec3 {
     c.map(|x| x as f32)
+}
+
+/// The sunlight of `d`, s the sine of the sun's elevation: towards the sun mirrored in the
+/// horizon plane (up taken as |s|: a unit vector never down, continuous over the horizon), its
+/// strength smooth(0, 0.1, s) times (1, 0.5, 0.2) turning white by smooth(0, 0.5, s).
+pub fn sunlight(d: &Day) -> Sunlight {
+    let [x, s, z] = d.sun();
+    let colour = blend([1.0, 0.5, 0.2], [1.0; 3], smooth(0.0, 0.5, s));
+    let strength = colour.map(|c| c * smooth(0.0, 0.1, s));
+    Sunlight { toward: super::unit(narrow([x, s.abs(), z])), strength: narrow(strength) }
+}
+
+/// A world's setting: name, default, what it is.
+type Setting = (&'static str, f64, &'static str);
+
+/// `world` with its sun, for a world with a sky: the settings of [`knobs`] after its own and a
+/// feed of [`Sunlight`], the [`sunlight`] of those settings, the same each value.
+pub fn sunlit(mut world: crate::World) -> crate::World {
+    world.settings = with_day(world.settings);
+    world.feeds.push((TypeId::of::<Sunlight>(), feed));
+    world
+}
+
+/// `own` and then the settings of [`knobs`], made once for each `own` (the worlds are listed
+/// anew each time they are asked for).
+fn with_day(own: &'static [Setting]) -> &'static [Setting] {
+    static MADE: OnceLock<Mutex<HashMap<usize, &'static [Setting]>>> = OnceLock::new();
+    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    made.entry(own.as_ptr() as usize).or_insert_with(|| {
+        let day = knobs().into_iter().map(|k| (k.name, k.default, k.doc));
+        Box::leak(own.iter().copied().chain(day).collect())
+    })
+}
+
+/// The sunlight of a world's settings' values, the same each value: the last three are those
+/// of [`knobs`] (as [`sunlit`] places them).
+fn feed(values: &[f64]) -> crate::Feed {
+    let [hour, latitude, day] = values[values.len() - 3..] else { unreachable!("three settings") };
+    let words = sunlight(&Day { hour, latitude, day }).words();
+    Box::new(move || words.clone())
 }

@@ -45,6 +45,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         Shape { size: (values[0] as i32).max(2), scale: (values[1] as i32).max(2), open: values[2] }
     }
@@ -98,7 +100,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The caves as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A solid cube of size cells carved by a value noise scale cells across where it falls below open (materials 1-3); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -107,5 +109,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

@@ -73,6 +73,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let extent = (values[0] as i32).max(8);
         let cell = (values[1] as i32).clamp(2, extent);
@@ -130,7 +132,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The needles as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "Needles on a floor: thin columns one cell wide, `low` to `high` cells tall, one in each of a `density` share of the grid's squares (`cell` cells a side) by a hash of the square and the seed, a different tip; then `edits` cells a value. Stresses rays passing many thin objects closely, the hard case for empty-space skipping. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -139,5 +141,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

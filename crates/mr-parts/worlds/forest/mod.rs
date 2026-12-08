@@ -109,6 +109,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let extent = (values[0] as i32).max(8);
         let trees = if values[1].is_nan() { 0.0 } else { values[1] };
@@ -189,7 +191,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The forest as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A forest: rolling ground (grass, soil), about `trees` trees per 100 columns, each a trunk one cell thin low to high tall and a ball of leaves canopy in radius with a `leaves` share filled, the rest holes (materials 1-5); then `edits` cells a value. Colours, a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -198,5 +200,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }

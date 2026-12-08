@@ -80,6 +80,8 @@ impl Shape {
 }
 
 impl Seeded for Shape {
+    const SETTINGS: usize = SETTINGS.len();
+
     fn of(values: &[f64]) -> Shape {
         let extent = (values[0] as i32).max(8);
         let period = (values[1] as i32).clamp(4, 4 * extent);
@@ -134,7 +136,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 
 /// The gyroid as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
-    crate::World {
+    crate::edges::sunlight::day::sunlit(crate::World {
         doc: "A gyroid wall: cells full where |sin x cos y + sin y cos z + sin z cos x| of the cell's centre is under `thickness`, `period` cells to a repeat, by integer arithmetic alone (the same on every machine); then `edits` cells a value. A curved wall with no axis-aligned face and no large empty or full box anywhere: the hard case for runs, greedy boxes and trees (surface everywhere), easy for nothing. Colours (a material for each side of the wall), a sky and side lights.",
         settings: SETTINGS,
         feeds: vec![
@@ -143,5 +145,5 @@ pub fn world() -> crate::World {
             (TypeId::of::<materials::pictures::Value>(), materials::patterned::feed::<Shape>),
             (TypeId::of::<Lights>(), lights::feed::<Shape>),
         ],
-    }
+    })
 }
