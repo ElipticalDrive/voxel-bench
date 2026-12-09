@@ -1,45 +1,42 @@
-//! The reference of shading with sunlight from the sun's disc (subtype `light` `soft`), checking
-//! rounding only: as `sky::sun::shade` states it, the sun seen from the hit point being the
-//! share of `rays` shadow rays meeting nothing up to t = 1000: ray i towards d + radius (x u + y v),
-//! d the sun's direction, (x, y) the pixel's place i on the unit disc (`sky::sun::place` over
-//! 2048), the vectors (u, v) across d by Duff et al. and the direction computed in f64, rounded to
-//! f32 only as the ray is cast; the share k / rays in f64, rounded to f32. Radius 0: one ray along
-//! d. It takes the technique's own places, so its score shows f32 rounding alone, nothing of the
-//! sampling error: that the places sample the disc rightly is shown against [`seen_fraction`],
-//! the seen fraction of the disc itself (its unit tests).
+//! The reference of shading with the world's lights across their extent (subtype `light`
+//! `soft`), checking rounding only: as `sky::sun::shade` states it, a light seen from the hit
+//! point being the share of `rays` shadow rays meeting nothing before it (`lights::reach`): ray
+//! i towards d + x u + y v, d the light's direction and (u, v) its `lights::extent`, (x, y) the
+//! pixel's place i on the unit disc (`sky::sun::place` over 2048), the direction computed in
+//! f64, rounded to f32 only as the ray is cast; the share k / rays in f64, rounded to f32. A
+//! light of no extent: one ray along d. It takes the technique's own places, so its score shows
+//! f32 rounding alone, nothing of the sampling error: that the places sample the disc rightly is
+//! shown against [`seen_fraction`], the seen fraction of the disc itself (its unit tests).
 mod known;
 
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
-    camera_data,
-    field::{self, Field},
+    camera::Camera,
+    field::self,
     the_world::lighting::sky::{self, sun, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
+    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
+use crate::nodes::sunlit_shading::{self, Inputs};
 
 /// The most rays per hit.
 const MOST: u32 = 16;
-/// The largest radius.
-const WIDEST: f32 = 1.0;
+/// Direction `(x, y)` (on the unit disc or square) across `light` seen from `origin`, in f64:
+/// d + x u + y v, d its direction and (u, v) its extent (`lights::toward`, `lights::extent`).
+fn towards(light: &Light, origin: [f32; 3], x: f64, y: f64) -> [f32; 3] {
+    let d = lights::toward(light, origin).map(f64::from);
+    let (u, v) = lights::extent(light, origin);
+    [0, 1, 2].map(|k| (d[k] + (x * f64::from(u[k]) + y * f64::from(v[k]))) as f32)
+}
 
-/// Direction `(x, y)` (on the unit disc) of the disc of `radius` about unit vector `d`, in f64:
-/// u = (1 + s x^2 a, s b, -s x), v = (b, s + y^2 a, -y) with s the sign of d's z (1 at 0),
-/// a = -1 / (s + z), b = x y a.
-fn towards(d: [f32; 3], radius: f32, x: f64, y: f64) -> [f32; 3] {
-    let [dx, dy, dz] = d.map(f64::from);
-    let s = if dz >= 0.0 { 1.0 } else { -1.0 };
-    let a = -1.0 / (s + dz);
-    let b = dx * dy * a;
-    let (u, v) = ([1.0 + s * dx * dx * a, s * b, -s * dx], [b, s + dy * dy * a, -dy]);
-    let r = f64::from(radius);
-    [0, 1, 2].map(|k| ([dx, dy, dz][k] + r * (x * u[k] + y * v[k])) as f32)
+/// Whether `light` has no extent seen from `origin` (one ray along its direction shows it).
+fn narrow(light: &Light, origin: [f32; 3]) -> bool {
+    let (u, v) = lights::extent(light, origin);
+    u.iter().chain(&v).all(|&c| c == 0.0)
 }
 
 /// Rings of the quadrature of [`seen_fraction`].
@@ -47,8 +44,8 @@ pub const RINGS: u32 = 32;
 /// Spokes of the quadrature of [`seen_fraction`].
 pub const SPOKES: u32 = 128;
 
-/// The fraction of the disc of `radius` about unit vector `d` (directions d + radius (x u + y v),
-/// (x, y) on the unit disc) seen from `origin`, its rays meeting nothing of `query` up to t =
+/// The fraction of `light`'s disc (directions d + x u + y v of [`towards`], (x, y) on the unit
+/// disc) seen from `origin`, its rays meeting nothing of `query` up to t =
 /// 1000, independent of any technique's places: an equal-area quadrature of the disc in f64, one
 /// ray at the middle of each of [`RINGS`] x [`SPOKES`] cells (ring j between radii sqrt(j / R)
 /// and sqrt((j + 1) / R), spoke k between angles 2 pi k / S and 2 pi (k + 1) / S; the ray at
@@ -58,36 +55,39 @@ pub const SPOKES: u32 = 128;
 /// one, at most 2 R + S / 2 + 2 cells, within (2 R + S / 2 + 2) / (R S) = 130 / 4096 (0.032) of
 /// the true fraction per straight edge of the outline crossing the disc. Radius 0: one ray along
 /// d.
-pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], d: [f32; 3], radius: f32) -> f64 {
-    if radius == 0.0 {
-        return if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
+pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
+    if narrow(light, origin) {
+        return f64::from(sunlit_shading::shadow(query, origin, light, lights::toward(light, origin)));
     }
+    let reach = lights::reach(light, origin);
     let mut free = 0u32;
     for j in 0..RINGS {
         let r = ((f64::from(j) + 0.5) / f64::from(RINGS)).sqrt();
         for k in 0..SPOKES {
             let a = std::f64::consts::TAU * (f64::from(k) + 0.5) / f64::from(SPOKES);
-            let dir = towards(d, radius, r * a.cos(), r * a.sin());
-            free += u32::from(query.cast(&Ray { origin, dir }, sun::TMAX).is_none());
+            let dir = towards(light, origin, r * a.cos(), r * a.sin());
+            free += u32::from(query.cast(&Ray { origin, dir }, reach).is_none());
         }
     }
     f64::from(free) / f64::from(RINGS * SPOKES)
 }
 
-/// The share of `rays` rays from `origin` towards the disc of `radius` about `d` meeting nothing
+/// The share of `rays` rays from `origin` towards `light`'s disc meeting nothing
 /// of `query`, ray i at `place(i)` (on the unit disc in units of 1 / `sky::sun::HALF`), its
-/// direction in f64 ([`towards`]), the share in f64; radius 0: one ray along d.
-fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], d: [f32; 3], radius: f32, rays: u32, place: impl Fn(u32) -> [i32; 2]) -> f64 {
-    let rays = if radius == 0.0 { 1 } else { rays };
+/// direction in f64 ([`towards`]), the share in f64; no extent: one ray along d.
+fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, rays: u32, place: impl Fn(u32) -> [i32; 2]) -> f64 {
+    let one = narrow(light, origin);
+    let rays = if one { 1 } else { rays };
+    let reach = lights::reach(light, origin);
     let free = (0..rays)
         .filter(|&i| {
-            let dir = if radius == 0.0 {
-                d
+            let dir = if one {
+                lights::toward(light, origin)
             } else {
                 let [a, b] = place(i);
-                towards(d, radius, f64::from(a) / f64::from(sun::HALF), f64::from(b) / f64::from(sun::HALF))
+                towards(light, origin, f64::from(a) / f64::from(sun::HALF), f64::from(b) / f64::from(sun::HALF))
             };
-            query.cast(&Ray { origin, dir }, sun::TMAX).is_none()
+            query.cast(&Ray { origin, dir }, reach).is_none()
         })
         .count();
     free as f64 / f64::from(rays)
@@ -99,21 +99,18 @@ fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], d: [f32
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
     h: &Hit<S>, ray: &Ray, px: [u32; 2], node: &Node<F>, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
-    let d = sun.toward;
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
-    sun::shade(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, h.t, ray, l, sun.toward, sun.strength, |origin| {
-        sampled(query, origin, d, node.radius, node.rays, |i| sun::place(px, i)) as f32
-    })
+    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, |i| sun::place(px, i)) as f32)
 }
 
-/// The node: the parts its hits hold, its rays per hit and the disc's radius.
+/// The node: the parts its hits hold and its rays per hit and light.
 pub struct Node<F> {
     held: u32,
     rays: u32,
-    radius: f32,
     features: PhantomData<F>,
 }
 
@@ -150,19 +147,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let ls: &lights::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-        let (extent, rows) = (io.extent, io.rows);
-        let row = hits.rows(extent[0], rows);
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
         let node = &*self;
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), px, node, list, &l, ls, &*query, pics));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, node, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
@@ -172,50 +158,24 @@ struct Make(Node<()>);
 impl PickParts for Make {
     type Out = Box<dyn DynNode>;
     fn make<F: Set>(self) -> Box<dyn DynNode> {
-        let Node { held, rays, radius, .. } = self.0;
-        Box::new(Node::<F> { held, rays, radius, features: PhantomData })
+        let Node { held, rays, .. } = self.0;
+        Box::new(Node::<F> { held, rays, features: PhantomData })
     }
 }
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            sky::lit::port("sky"),
-            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::the_world::lighting::sky::knobs::SUN_DISC.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-                Read::Input { input: 5, how: Access::Calls },
-                Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.to_vec(),
+        functions: vec![sunlit_shading::function(vec!["scalar"])],
         code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]))],
         meta: &[("is", "reference"), ("light", "soft")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: rounding only (the technique's own places); the material's colour times the side's light, plus times the sun's strength, n . toward and the share of shadow rays towards places on the sun's disc meeting nothing; sky on a miss.",
+            "Reference: rounding only (the technique's own places); the material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                let radius = (k.get("radius") as f32).clamp(0.0, WIDEST);
-                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), radius, features: PhantomData }))
+                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: PhantomData }))
             }),
         )
     })

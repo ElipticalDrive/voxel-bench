@@ -14,8 +14,8 @@ edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
 edge world -> shade.materials
+edge world -> shade.sky
 edge world -> shade.lights
-edge world -> shade.sun
 edge cam.camera -> shade.camera
 edge walk.query -> shade.query
 edge view -> prim.view

@@ -10,25 +10,21 @@
 mod known;
 
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
-    camera_data,
-    field::{self, Field},
+    camera::Camera,
+    field::self,
     the_world::lighting::sky::Lights,
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
+    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
+use crate::nodes::sunlit_shading::{self, Inputs};
 
 /// How far the hit point is moved off the face, along its orientation.
 const OFFSET: f32 = 1.0 / 1024.0;
-/// How far a shadow ray goes.
-const TMAX: f32 = 1000.0;
-
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read).
 #[allow(clippy::too_many_arguments)]
@@ -41,16 +37,8 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
     let side = l.side(n);
-    let d = sun.toward;
-    let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-    let mut direct = 0.0;
-    if facing > 0.0 {
-        let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
-        if query.cast(&Ray { origin, dir: d }, TMAX).is_none() {
-            direct = facing;
-        }
-    }
-    Rgb([0, 1, 2].map(|k| c[k] * side + c[k] * sun.strength[k] * direct))
+    let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
+    sunlit_shading::added([0, 1, 2].map(|k| c[k] * side), c, n, origin, ls, query)
 }
 
 /// The node; its field: the parts its hits hold.
@@ -89,18 +77,7 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let ls: &lights::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-        let (extent, rows) = (io.extent, io.rows);
-        let row = hits.rows(extent[0], rows);
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), list, &l, ls, &*query, pics));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
@@ -116,34 +93,9 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            crate::edges::the_world::port("sky").reads("lighting.sky"),
-            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-                Read::Input { input: 5, how: Access::Calls },
-                Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![sunlit_shading::function(vec!["scalar"])],
         code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]))],
         meta: &[("is", "reference"), ("light", "shadowed")],
         known: mr_core::known_maker(known::answers),

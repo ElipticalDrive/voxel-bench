@@ -58,7 +58,7 @@ pub fn ports(hits: Port, sky: Port) -> Vec<Port> {
         camera_data::port("view"),
         the_world::port("materials").reads("materials.colours"),
         sky,
-        the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
+        lights::reading("lights"),
         camera::port("camera"),
         ray_query::port("query"),
         the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
@@ -124,4 +124,22 @@ pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, 
     let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * w + px[0] as usize];
     let out = Field::from_fn(extent, rows, |px| shade(px, at(px), &cam.ray(px, extent), &inputs));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
+}
+
+/// The plain sum of the terms, each step an f32 one, in this order: `ambient` (per colour
+/// component), then per light of `list` in its order facing `n` (n . d above 0, d its
+/// direction from `origin`) and seen by one shadow ray ([`shadow`]) the colour `c` times its
+/// strength at `origin` times n . d. For the shaders and references stating the sum so.
+#[inline]
+pub fn added<I: Set, Q: RayQuery<I> + ?Sized>(ambient: [f32; 3], c: [f32; 3], n: [f32; 3], origin: [f32; 3], list: &[Light], query: &Q) -> Rgb {
+    let mut out = ambient;
+    for light in list {
+        let d = lights::toward(light, origin);
+        let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+        if facing > 0.0 && shadow(query, origin, light, d) == 1.0 {
+            let s = lights::strength(light, origin);
+            (0..3).for_each(|k| out[k] += c[k] * s[k] * facing);
+        }
+    }
+    Rgb(out)
 }

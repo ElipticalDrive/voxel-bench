@@ -183,7 +183,7 @@ struct Sunlit {
     agrees: bool,
 }
 
-/// Every technique of the library with a sun and pictures among its inputs, and the reference
+/// Every technique of the library with a list of lights and pictures among its inputs, and the reference
 /// of its kind of light (meta `light`).
 fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
     let lib = mr_parts::library();
@@ -192,7 +192,7 @@ fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
     let has = |c: &mr_core::Component, port: &str| c.inputs.iter().any(|p| p.name == port);
     let mut out = vec![];
     for (name, c) in &all {
-        if meta(c, "is") != Some("technique") || !has(c, "sun") || !has(c, "pictures") {
+        if meta(c, "is") != Some("technique") || !has(c, "sky") || !has(c, "lights") || !has(c, "pictures") {
             continue;
         }
         let light = meta(c, "light").unwrap_or_else(|| panic!("{name}: lit by the sun, no meta `light`"));
@@ -216,10 +216,10 @@ fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
     out
 }
 
-/// The sun's strength in each colour, shining towards -z.
+/// The one light's strength in each colour, a direction light shining towards -z.
 const SUN: f32 = 0.4;
 
-/// The world's inputs, a sun towards -z of strength [`SUN`] and the shading by `shade` with
+/// The world's inputs, one direction light towards -z of strength [`SUN`] and the shading by `shade` with
 /// `knobs`, on the GPU where `gpu`, pictures fed when `pictures`, the eye at `eye` looking at
 /// `at`; the view requesting textures where pictures are fed and `knob` is not ` textures=0`.
 fn sunlit(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, gpu: bool, pictures: bool, knob: &str) -> String {
@@ -231,13 +231,13 @@ fn sunlit(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, gpu: bool, pict
     let asked = textures(pictures, knob);
     format!(
         "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : world lighting.sun.dx=0 lighting.sun.dy=0 lighting.sun.dz=-1 lighting.sun.r={SUN} lighting.sun.g={SUN} lighting.sun.b={SUN}\n\
+         input cells : world lighting.lights.kind=1 lighting.lights.x=0 lighting.lights.y=0 lighting.lights.z=-1 lighting.lights.r={SUN} lighting.lights.g={SUN} lighting.lights.b={SUN}\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
          node walk = dda{on}\nnode prim = primary{on}\nnode shade = {shade}{on} {knobs}\n\
          edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
          edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
-         edge cells -> shade.sun\nedge cam.camera -> shade.camera\nedge walk.query -> shade.query\n\
+         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.sky\n\
+         edge cells -> shade.lights\nedge cam.camera -> shade.camera\nedge walk.query -> shade.query\n\
          edge view -> shade.view\n{pics}output image = shade.colour\n"
     )
 }

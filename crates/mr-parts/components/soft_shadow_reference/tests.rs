@@ -1,4 +1,5 @@
 use super::*;
+use crate::edges::ray_query::Plain;
 
 /// A roof: the plane y = 1 where x is at least `edge` (every z), met within tmax. Seen from the
 /// origin with the sun straight up (u = +x, v = -z), it blocks the disc of radius r where its x
@@ -20,6 +21,11 @@ impl RayQuery<Plain> for Roof {
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
 const RADIUS: f32 = 0.0625;
+
+/// A direction light straight up whose disc has radius `r` at distance 1.
+fn light(r: f32) -> Light {
+    Light::direction(UP, [1.0; 3], 2.0 * r.atan())
+}
 /// [`seen_fraction`]'s bound per straight edge of the outline: (2 R + S / 2 + 2) / (R S).
 const BOUND: f64 = (2 * RINGS + SPOKES / 2 + 2) as f64 / (RINGS * SPOKES) as f64;
 
@@ -33,17 +39,17 @@ fn seen_beyond(e: f64) -> f64 {
 /// centre 1/2, and at edges anywhere across it the analytic fraction, each within the bound.
 #[test]
 fn the_true_fraction_knows_its_answers() {
-    assert_eq!(seen_fraction(&Roof { edge: 1.0e9 }, [0.0; 3], UP, RADIUS), 1.0);
-    assert_eq!(seen_fraction(&Roof { edge: -1.0e9 }, [0.0; 3], UP, RADIUS), 0.0);
-    let half = seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], UP, RADIUS);
+    assert_eq!(seen_fraction(&Roof { edge: 1.0e9 }, [0.0; 3], &light(RADIUS)), 1.0);
+    assert_eq!(seen_fraction(&Roof { edge: -1.0e9 }, [0.0; 3], &light(RADIUS)), 0.0);
+    let half = seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], &light(RADIUS));
     assert!((half - 0.5).abs() <= BOUND, "through the centre: {half}");
     for i in -20..=20 {
         let e = f64::from(i) / 16.0;
-        let got = seen_fraction(&Roof { edge: (e * f64::from(RADIUS)) as f32 }, [0.0; 3], UP, RADIUS);
+        let got = seen_fraction(&Roof { edge: (e * f64::from(RADIUS)) as f32 }, [0.0; 3], &light(RADIUS));
         assert!((got - seen_beyond(e)).abs() <= BOUND, "edge at {e}: {got} against {}", seen_beyond(e));
     }
-    assert_eq!(seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], UP, 0.0), 0.0);
-    assert_eq!(seen_fraction(&Roof { edge: 1.0e-3 }, [0.0; 3], UP, 0.0), 1.0);
+    assert_eq!(seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], &light(0.0)), 0.0);
+    assert_eq!(seen_fraction(&Roof { edge: 1.0e-3 }, [0.0; 3], &light(0.0)), 1.0);
 }
 
 /// The places' share against the true fraction over 4096 pixels at a roof's edge half the
@@ -56,10 +62,10 @@ fn the_true_fraction_knows_its_answers() {
 fn places_drawn_wrongly_are_caught_against_the_true_fraction() {
     let (rays, m) = (8u32, 4096u32);
     let roof = Roof { edge: RADIUS * 0.5 };
-    let truth = seen_fraction(&roof, [0.0; 3], UP, RADIUS);
+    let truth = seen_fraction(&roof, [0.0; 3], &light(RADIUS));
     let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + BOUND;
     let mean = |place: &dyn Fn([u32; 2], u32) -> [i32; 2]| {
-        let sum: f64 = (0..m).map(|i| sampled(&roof, [0.0; 3], UP, RADIUS, rays, |k| place([i % 64, i / 64], k))).sum();
+        let sum: f64 = (0..m).map(|i| sampled(&roof, [0.0; 3], &light(RADIUS), rays, |k| place([i % 64, i / 64], k))).sum();
         sum / f64::from(m)
     };
     let right = mean(&sun::place);

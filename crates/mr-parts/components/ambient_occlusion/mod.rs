@@ -9,19 +9,18 @@
 //! read as one of plain hits) and built together by its element function (per holding of its
 //! hits and of its query); WGSL calling the query as primary rays do.
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
-    camera_data,
-    field::{self, Field},
+    camera::Camera,
+    field::self,
     the_world::lighting::sky::{self, sun, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
+    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
+use crate::nodes::sunlit_shading::{self, Inputs};
 
 /// How far an occlusion ray goes, in units of its direction (a cube's diagonal, length sqrt 3).
 const REACH: f32 = 2.0;
@@ -53,8 +52,8 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
             .count();
         share = free as f32 / rays as f32;
     }
-    let d = sun.toward;
-    sun::lit(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, l, share, d, sun.strength, || if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
+    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    sun::lit(c, n, l, share, ls, origin, |li, d| sunlit_shading::shadow(query, origin, li, d))
 }
 
 /// The same per pixel, in WGSL: the side's light times the share of free occlusion rays, the
@@ -124,18 +123,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let ls: &lights::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-        let (extent, rows, rays) = (io.extent, io.rows, self.1);
-        let row = hits.rows(extent[0], rows);
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), list, &l, ls, &*query, rays, pics));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        let rays = self.1;
+        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, rays, i.pics));
     }
 }
 
@@ -151,35 +140,10 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            sky::lit::port("sky"),
-            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::OCCLUSION_RAYS.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-                Read::Input { input: 5, how: Access::Calls },
-                Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),

@@ -52,13 +52,13 @@ pub struct Light {
 
 impl Light {
     /// A direction light toward unit `d`.
-    pub fn direction(d: Vec3, strength: Vec3, size: f32) -> Light {
-        Light { kind: Kind::Direction, at: d, strength, size, ..Light::default() }
+    pub const fn direction(d: Vec3, strength: Vec3, size: f32) -> Light {
+        Light { kind: Kind::Direction, at: d, strength, size, u: [0.0; 3], v: [0.0; 3] }
     }
 
     /// A point light at `at`.
-    pub fn point(at: Vec3, strength: Vec3) -> Light {
-        Light { kind: Kind::Point, at, strength, ..Light::default() }
+    pub const fn point(at: Vec3, strength: Vec3) -> Light {
+        Light { kind: Kind::Point, at, strength, size: 0.0, u: [0.0; 3], v: [0.0; 3] }
     }
 }
 
@@ -182,7 +182,7 @@ fn light_extent(l: Light, p: vec3<f32>) -> array<vec3<f32>, 2> {
 ";
 
 impl Element for Light {
-    const CATEGORY: Category = Category::new("lights", "One light: its kind, place or direction, strength and extent.");
+    const CATEGORY: Category = Category::new("light list", "One light: its kind, place or direction, strength and extent.");
     const WORDS: usize = 14;
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Light", decls: DECL }];
     #[inline]
@@ -256,9 +256,15 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
 /// A port carrying lights; stored, one `Light` per item, declaring [`WGSL`].
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name)
-        .category(Category::new("lights", "A world's lights: points, directions and areas."))
+        .category(Category::new("light list", "A world's lights: points, directions and areas."))
         .stored(Stored { types: Light::TYPES, measure: measure_of::<Light>(), fields: Light::FIELDS, ..Stored::new(Light::WORDS, upload, download) })
         .code("wgsl", WGSL)
+}
+
+/// A port of a shader reading the world's lights (`lighting.lights`) and drawing on the
+/// functions of a light in WGSL: declaring [`WGSL`].
+pub fn reading(name: &'static str) -> Port {
+    crate::edges::the_world::port(name).reads("lighting.lights").code("wgsl", WGSL)
 }
 
 #[cfg(test)]

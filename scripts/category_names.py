@@ -36,7 +36,7 @@ OLD = {
     'Lights': 'world',
     'Arc<Pictures>': 'world',
     'Arc<Field<[f32;3]>>': 'field of vectors',
-    'Sunlight': 'world',
+    'Arc<Vec<Light>>': 'world',
     'Arc<dyn Camera>': 'cameras',
     'Arc<dyn RayQuery>': 'ray queries',
     'Arc<dyn RayQuery<Has<Orientation,Not<Mark,Not<Direction,Not<Place,Nil>>>>>>': 'ray queries',

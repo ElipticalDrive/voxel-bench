@@ -26,8 +26,8 @@ edge cam.camera -> prim.camera
 edge walk.query -> prim.query
 edge prim.hits -> shade.hits
 edge world -> shade.materials
-edge sky.lights -> shade.lights
-edge sun.sun -> shade.sun
+edge sky.lights -> shade.sky
+edge sun.lights -> shade.lights
 edge cam.camera -> shade.camera
 edge walk.query -> shade.query
 edge view -> prim.view
@@ -58,7 +58,7 @@ fn two_hours_of_a_day_give_two_images() {
 /// The stored sunlight the generator gives at `hour`, `latitude`, `day`.
 fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
     let node = format!("node sun = day_sunlight hour={hour} latitude={latitude} day={day}");
-    let g = Graph::parse(&format!("{node}\noutput sun = sun.sun\n")).unwrap();
+    let g = Graph::parse(&format!("{node}\noutput sun = sun.lights\n")).unwrap();
     let p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
     let out = mr_testing::frame_stored(&mut mr_testing::fed(p), [8, 8]).unwrap();
     out[0].1.to_vec()
@@ -75,7 +75,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
         let shown = &shown.unwrap_or_else(|| panic!("{input}: {inputs:?}")).1;
         mr_core::input::stored_type(&lib, shown).expect("a stored type").ty
     };
-    let (sun, sky) = (ty("world.lighting.sun"), ty("world.lighting.sky"));
+    let (sun, sky) = (ty("world.lighting.lights"), ty("world.lighting.sky"));
     let all = mr_parts::worlds();
     let lit: Vec<_> = all.iter().filter(|w| w.1.member_of(sky).is_some()).collect();
     assert!(!lit.is_empty(), "no world has a sky");

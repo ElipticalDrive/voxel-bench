@@ -12,7 +12,7 @@ use crate::edges::{
     the_world::lighting::sky::Lights,
     the_world::materials::{self, Material, pictures::{self, Textures}},
     ray_query::{self, Full, Hit, RayQuery},
-    the_world::lighting::sunlight::Sunlight,
+    the_world::lighting::lights::{self, Light},
 };
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Ray;
@@ -30,7 +30,7 @@ impl RayQuery<Full> for Wall {
 }
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
-const SUN: Sunlight = Sunlight { toward: [0.0, 0.0, -1.0], strength: [0.5, 0.25, 1.0] };
+const SUN: Light = Light::direction([0.0, 0.0, -1.0], [0.5, 0.25, 1.0], 0.0);
 const ONE: Rgb = Rgb([0.5, 0.25, 1.0]);
 
 /// Pixel `i` looks along +z from (0.5 + i, 0.5, 0).
@@ -42,7 +42,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let list: materials::Value = Arc::new(vec![Material { colour: *ONE }]);
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
-    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(SUN), given(cam), given(query), given(Arc::new(Textures::default()) as pictures::Value)];
+    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![SUN]) as lights::Value), given(cam), given(query), given(Arc::new(Textures::default()) as pictures::Value)];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
 

@@ -1,7 +1,7 @@
 //! Shading with sunlight, one shadow ray and one diffuse bounce per hit (subtype `light`
 //! `bounced`): a miss shows the sky; a hit's colour is the material's colour times the light on
-//! the face's side, plus the material's colour times the sun's strength times n . toward where
-//! that is above 0 and a ray from the hit point towards the sun meets nothing up to t = 1000,
+//! the face's side, plus per light the material's colour times its strength times n . toward where
+//! that is above 0 and a ray from the hit point towards it meets nothing before it,
 //! plus the material's colour times the shaded colour of what a bounce ray meets: the sky on a
 //! miss, else the same ambient and direct terms of the hit it meets. The bounce ray leaves the
 //! hit point along a direction drawn per pixel and frame from `seed` (each component in [-1, 1),
@@ -14,19 +14,18 @@
 //! the texel at the place on the side hit where it has a picture there, for the bounce ray's
 //! hit too (its place: where the bounce ray meets the face given it, `ray_query::place`).
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
-    camera_data,
-    field::{self, Field},
+    camera::Camera,
+    field::self,
     the_world::lighting::sky::{sun, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
+    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
+use crate::nodes::sunlit_shading::{self, Inputs};
 use crate::random::hash;
 
 /// How far a bounce ray goes, in units of its direction.
@@ -64,9 +63,7 @@ fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 /// oriented `n`, its point moved off the face, and that point.
 fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], query: &Q) -> (Rgb, [f32; 3]) {
     let origin = sun::point(at, n);
-    let d = sun.toward;
-    let seen = || if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
-    (sun::lit(c, n, l, 1.0, d, sun.strength, seen), origin)
+    (sun::lit(c, n, l, 1.0, ls, origin, |li, d| sunlit_shading::shadow(query, origin, li, d)), origin)
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
@@ -145,19 +142,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let ls: &lights::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| io.input::<pictures::Value>(7));
-        let (extent, rows) = (io.extent, io.rows);
-        let row = hits.rows(extent[0], rows);
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
         let (seed, frame) = (self.seed, self.frame);
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), px, seed, frame, list, &l, ls, &*query, pics.map(|p| &**p)));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, seed, frame, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
@@ -174,18 +160,7 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            crate::edges::the_world::port("sky").reads("lighting.sky"),
-            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::BOUNCES.to_vec(),
         functions: vec![
@@ -196,21 +171,10 @@ pub fn component() -> Component {
                 apis: vec!["scalar"],
                 ..FnDecl::new("advance", Domain::Once)
             },
-            FnDecl {
-                reads: vec![
-                    Read::State,
-                    Read::Input { input: 0, how: Access::AtOwn },
-                    Read::Input { input: 2, how: Access::AtAny },
-                    Read::Input { input: 3, how: Access::AtAny },
-                    Read::Input { input: 4, how: Access::AtAny },
-                    Read::Input { input: 5, how: Access::Calls },
-                    Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-                ],
-                writes: vec![Write::Output { port: 0, how: Out::One }],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+            {
+                let mut colour = sunlit_shading::function(vec!["scalar"]);
+                colour.reads.insert(0, Read::State);
+                colour
             },
         ],
         code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]))],

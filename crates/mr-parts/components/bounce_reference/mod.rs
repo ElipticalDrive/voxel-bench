@@ -22,15 +22,15 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
-    camera_data,
     field::{self, Field},
     the_world::lighting::sky::Lights,
     the_world::materials::{self, pictures::{self, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
+use crate::nodes::sunlit_shading;
 use crate::random::hash;
 
 /// The direction drawn for pixel `px` in frame `frame`: s = hash(seed ^ hash(x ^ hash(y ^
@@ -48,11 +48,8 @@ pub fn drawn(seed: u32, px: [u32; 2], frame: u32) -> [f32; 3] {
 /// The lit colour of material `m` at `a` oriented `n`, and the point moved off the face.
 fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], a: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], query: &Q) -> (Rgb, [f32; 3]) {
     let p = [a[0] + n[0] / 1024.0, a[1] + n[1] / 1024.0, a[2] + n[2] / 1024.0];
-    let t = sun.toward;
-    let facing = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
-    let direct = if facing > 0.0 && query.cast(&Ray { origin: p, dir: t }, 1000.0).is_none() { facing } else { 0.0 };
     let side = l.side(n);
-    (Rgb([0, 1, 2].map(|k| c[k] * side + c[k] * sun.strength[k] * direct)), p)
+    (sunlit_shading::added([0, 1, 2].map(|k| c[k] * side), c, n, p, ls, query), p)
 }
 
 /// The orientation of a hit at `p` in `cell`.
@@ -177,37 +174,15 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            crate::edges::the_world::port("sky").reads("lighting.sky"),
-            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::BOUNCES.to_vec(),
         functions: vec![
             FnDecl { reads: vec![Read::State], writes: vec![Write::State], pure: true, apis: vec!["scalar"], ..FnDecl::new("advance", Domain::Once) },
-            FnDecl {
-                reads: vec![
-                    Read::State,
-                    Read::Input { input: 0, how: Access::AtOwn },
-                    Read::Input { input: 2, how: Access::AtAny },
-                    Read::Input { input: 3, how: Access::AtAny },
-                    Read::Input { input: 4, how: Access::AtAny },
-                    Read::Input { input: 5, how: Access::Calls },
-                    Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-                ],
-                writes: vec![Write::Output { port: 0, how: Out::One }],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+            {
+                let mut colour = sunlit_shading::function(vec!["scalar"]);
+                colour.reads.insert(0, Read::State);
+                colour
             },
         ],
         code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]))],

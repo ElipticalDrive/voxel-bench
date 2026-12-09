@@ -1,11 +1,11 @@
 //! The reference of shading with sunlight seen through a uniform medium lit by the sun (subtype
 //! `light` `medium`), its own march in f64: the surface's colour c as `sky::sun::shade`
 //! states it with one shadow ray (the sky on a miss); L the hit's t, or 128 on a miss; the pixel
-//! c exp(-density L) plus the sun's strength times the sum, over the parts i of `steps` equal
-//! parts of the ray whose middle sees the sun, of exp(-density L i / steps) - exp(-density L
+//! c exp(-density L) plus, per light, its strength (at the ray's middle, L / 2) times the sum,
+//! over the parts i of `steps` equal parts of the ray whose middle sees the light, of exp(-density L i / steps) - exp(-density L
 //! (i + 1) / steps), every term in f64, rounded to f32 once at the end. A part's middle, the
 //! ray at L (i + 1/2) / steps, is computed in f64 and rounded to f32 as its shadow ray is cast
-//! (one ray towards the sun meeting nothing up to t = 1000). It takes the technique's own parts,
+//! (one ray towards the light meeting nothing before it). It takes the technique's own parts,
 //! so its score shows rounding (and a shadow ray's start rounded otherwise flipping where it
 //! grazes an edge), nothing of the march's sampling: that the in-scattered light sums to the
 //! closed form 1 - exp(-density L) where the whole ray sees the sun is its unit test's.
@@ -14,19 +14,18 @@ mod known;
 mod tests;
 
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
-    camera_data,
-    field::{self, Field},
+    camera::Camera,
+    field::self,
     the_world::lighting::sky::{sun, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
+    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
+use crate::nodes::sunlit_shading::{self, Inputs};
 
 /// How far the medium reaches along a ray meeting nothing.
 const FAR: f64 = 128.0;
@@ -34,16 +33,16 @@ const FAR: f64 = 128.0;
 const MOST: u32 = 32;
 
 /// The share of the light scattered into `ray` of length `length` through a medium of
-/// `density`, by the parts of `steps` whose middle sees the sun along `toward`, in f64.
+/// `density`, by the parts of `steps` whose middle sees `light` by one shadow ray, in f64.
 #[allow(clippy::too_many_arguments)]
-fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, length: f64, density: f64, steps: u32, toward: [f32; 3], query: &Q) -> f64 {
+fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, length: f64, density: f64, steps: u32, light: &Light, query: &Q) -> f64 {
     let n = f64::from(steps);
     let left = |s: f64| (-density * length * s / n).exp();
     (0..steps)
         .filter(|&i| {
             let m = length * (f64::from(i) + 0.5) / n;
             let origin = [0, 1, 2].map(|k| (f64::from(ray.origin[k]) + f64::from(ray.dir[k]) * m) as f32);
-            query.cast(&Ray { origin, dir: toward }, sun::TMAX).is_none()
+            sunlit_shading::shadow(query, origin, light, lights::toward(light, origin)) == 1.0
         })
         .map(|i| left(f64::from(i)) - left(f64::from(i + 1)))
         .sum()
@@ -59,16 +58,22 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
         (Rgb(l.sky), FAR)
     } else {
         let n = h.part::<Orientation>();
-        let seen = |origin| if query.cast(&Ray { origin, dir: sun.toward }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
-        (sun::shade(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, h.t, ray, l, sun.toward, sun.strength, seen), f64::from(h.t))
+        let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+        (sun::shade(c, n, h.t, ray, l, ls, |o, li, d| sunlit_shading::shadow(query, o, li, d)), f64::from(h.t))
     };
     let density = f64::from(node.density);
     if density == 0.0 {
         return c;
     }
     let kept = (-density * length).exp();
-    let s = scattered(ray, length, density, node.steps, sun.toward, query);
-    Rgb([0, 1, 2].map(|k| (f64::from(c[k]) * kept + f64::from(sun.strength[k]) * s) as f32))
+    let middle = [0, 1, 2].map(|k| (f64::from(ray.origin[k]) + f64::from(ray.dir[k]) * length * 0.5) as f32);
+    let mut out = c.map(|ck| f64::from(ck) * kept);
+    for li in ls {
+        let s = scattered(ray, length, density, node.steps, li, query);
+        let strength = lights::strength(li, middle);
+        (0..3).for_each(|k| out[k] += f64::from(strength[k]) * s);
+    }
+    Rgb(out.map(|x| x as f32))
 }
 
 /// The node: the parts its hits hold, the medium's density and the parts of a ray.
@@ -112,19 +117,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let ls: &lights::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-        let (extent, rows) = (io.extent, io.rows);
-        let row = hits.rows(extent[0], rows);
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
         let node = &*self;
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), node, list, &l, ls, &*query, pics));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, node, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
@@ -141,35 +135,10 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            crate::edges::the_world::port("sky").reads("lighting.sky"),
-            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-                Read::Input { input: 5, how: Access::Calls },
-                Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        functions: vec![sunlit_shading::function(vec!["scalar"])],
         code: vec![
                         ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),
         ],

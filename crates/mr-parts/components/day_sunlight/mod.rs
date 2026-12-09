@@ -11,7 +11,9 @@
 //! across it. The takers are safe with it: its strength is 0 there, so the direct term
 //! (strength times n . toward times the share seen) is 0 whatever the direction, and a shadow
 //! ray cast along it is an ordinary ray upwards.
-use crate::edges::the_world::lighting::sunlight::{Sunlight, day::{self, Day, sunlight as sun}};
+use std::sync::Arc;
+
+use crate::edges::the_world::lighting::lights::{self, day::{self, Day}};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, Out, Write};
 
 struct Node(Day, f32);
@@ -80,7 +82,7 @@ mod tests {
             for l in -18..=18 {
                 for h in 0..=96 {
                     let d = Day { hour: f64::from(h) / 4.0, latitude: f64::from(l) * 5.0, day };
-                    let s = sun(&d);
+                    let s = day::sun_light(&d, 0.0);
                     let len = s.at.iter().map(|c| c * c).sum::<f32>().sqrt();
                     assert!((len - 1.0).abs() < 1e-6, "{d:?}: length {len}");
                     assert!(s.at[1] >= 0.0 && s.strength.iter().all(|c| (0.0..=1.0).contains(c)), "{d:?}: {s:?}");

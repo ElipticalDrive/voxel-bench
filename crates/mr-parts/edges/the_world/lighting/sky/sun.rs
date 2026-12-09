@@ -1,13 +1,14 @@
-//! Shading lit by the sun, written once for the shaders of its family: a hit's colour is the
-//! material's colour times the light on the face's side times the share of that light reaching
-//! the hit (1 where nothing occludes it), plus the material's colour times the sun's strength
-//! times n . toward times the share of the sun seen from the hit point, where n . toward is
-//! above 0 ([`lit`], [`shade`], each step an f32 one, the last sum the correctly rounded one
-//! of `crate::mean`, which no compiler fuses with its products); the same in WGSL
-//! ([`shade_wgsl!`], with `crate::mean`'s WGSL),
-//! and the share seen by one shadow ray in WGSL ([`shadow_wgsl!`]). The hit point: the ray at
+//! Shading lit by the world's lights, written once for the shaders of its family: a hit's
+//! colour is the material's colour times the sky's light on the face's side times the share of
+//! that light reaching the hit (1 where nothing occludes it), plus per light of the list the
+//! material's colour times the light's strength at the hit point times n . d times the share of
+//! the light seen from there, where n . d is above 0 (d the direction toward the light: the
+//! functions of `lights`); each step an f32 one, the terms summed exactly and rounded once by
+//! `crate::mean::Exact`, so in any order and with no compiler fusing a product into the sum
+//! ([`lit`], [`shade`]); the same in WGSL ([`shade_wgsl!`], with `crate::mean`'s WGSL), and a
+//! light's share seen by one shadow ray in WGSL ([`shadow_wgsl!`]). The hit point: the ray at
 //! the hit's `t` ([`at`]), plus the orientation times [`OFFSET`] ([`point`]). And the places on
-//! the sun's disc its rays are cast towards, drawn per pixel ([`place`], [`basis`]).
+//! a light's extent its rays are cast towards, drawn per pixel ([`place`]).
 use mr_core::{Ray, Vec3};
 
 use super::Lights;
@@ -17,7 +18,7 @@ use crate::random::hash;
 
 /// How far the hit point is moved off the face, along its orientation.
 pub const OFFSET: f32 = 1.0 / 1024.0;
-/// How far a shadow ray goes.
+/// How far a shadow ray towards a direction light goes.
 pub const TMAX: f32 = lights::FAR;
 
 /// The point `t` along `ray`, each step an f32 one.

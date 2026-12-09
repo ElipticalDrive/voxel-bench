@@ -85,15 +85,16 @@ pub fn graph(name: &str) -> Graph {
 
 /// The settings by which the tests know their world, in its order, with their defaults: they
 /// name no world (no part is named outside itself), and a program feeds no world unless one is
-/// chosen where several could feed an input. Its sky gives it a sun: the hour, latitude and day
+/// chosen where several could feed an input. Its sky gives it a sun: the hour, latitude, day and the sun's angular size
 /// after its own.
-pub const TEST_WORLD_SETTINGS: [(&str, f64); 6] = [
+pub const TEST_WORLD_SETTINGS: [(&str, f64); 7] = [
     ("size", 32.0),
     ("edits", 0.0),
     ("seed", 0.0),
     ("hour", 12.0),
     ("latitude", 45.0),
     ("day", 80.0),
+    ("sun_size", 0.0),
 ];
 
 /// The name of the world the tests feed: the one of `all` whose settings and their defaults are

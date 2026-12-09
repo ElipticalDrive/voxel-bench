@@ -14,8 +14,8 @@ edge cells.query -> rays.query
 edge view -> rays.view
 edge rays.hits -> shade.hits
 edge world -> shade.materials
+edge world -> shade.sky
 edge world -> shade.lights
-edge world -> shade.sun
 edge cam.camera -> shade.camera
 edge cells.query -> shade.query
 edge view -> shade.view
