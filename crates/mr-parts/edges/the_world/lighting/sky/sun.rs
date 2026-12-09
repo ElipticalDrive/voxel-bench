@@ -100,25 +100,24 @@ $with textures
 $else
     let c = vec3<f32>(m.r, m.g, m.b);
 $end
-    var er: array<i32, 21>;
-    var eg: array<i32, 21>;
-    var eb: array<i32, 21>;
-    $self.exact_add(&er, c.x * side * open, 1);
-    $self.exact_add(&eg, c.y * side * open, 1);
-    $self.exact_add(&eb, c.z * side * open, 1);
-    for (var i = 0u; i < $count.", $lights, "; i++) {
-        let li = $any.", $lights, "(i);
-        let d = light_toward(li, origin);
-        let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-        if (facing > 0.0) {
-            let direct = facing * $self.seen(px, origin, li, d);
-            let s = light_strength(li, origin);
-            $self.exact_add(&er, c.x * s.x * direct, 1);
-            $self.exact_add(&eg, c.y * s.y * direct, 1);
-            $self.exact_add(&eb, c.z * s.z * direct, 1);
+    // One channel after another: three exact sums live at once came out 1-2 steps high on
+    // some pixels on the GPU (NVIDIA, as pointers or by value; the CPU equal).
+    var out = vec3<f32>(0.0);
+    for (var k = 0; k < 3; k++) {
+        var e: array<i32, 21>;
+        $self.exact_add(&e, c[k] * side * open, 1);
+        for (var i = 0u; i < $count.", $lights, "; i++) {
+            let li = $any.", $lights, "(i);
+            let d = light_toward(li, origin);
+            let facing = n.x * d.x + n.y * d.y + n.z * d.z;
+            if (facing > 0.0) {
+                let direct = facing * $self.seen(px, origin, li, d);
+                $self.exact_add(&e, c[k] * light_strength(li, origin)[k] * direct, 1);
+            }
         }
+        out[k] = $self.exact_sum(&e);
     }
-    return Rgb($self.exact_sum(&er), $self.exact_sum(&eg), $self.exact_sum(&eb));
+    return Rgb(out.x, out.y, out.z);
 }
 "
         )
