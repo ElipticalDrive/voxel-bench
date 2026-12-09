@@ -994,6 +994,9 @@ is checked at compile time.
 - The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
   the functions and outputs that exist only with it (proposal accepted by the owner,
   2026-11-30).
+  - A port that reads a part only with a feature, where its providers give that part on
+    demand, declares that feature as well, as a port existing only with it does (owner,
+    2026-12-09).
 
 ## The editor
 
