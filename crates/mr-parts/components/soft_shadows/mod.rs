@@ -67,23 +67,24 @@ const WGSL: &str = concat!(
     pictures::texel_wgsl!(),
     "$end\n",
     sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
-    sky::sun::shadow_wgsl!("query"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
 
+// A light of no extent: one ray along d (one cast site only: a second one beside the loop's
+// kept the GPU from ending).
 fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
     let e = light_extent(l, origin);
     let u = e[0];
     let v = e[1];
-    if (all(u == vec3<f32>(0.0)) && all(v == vec3<f32>(0.0))) { return $self.shadow(origin, l, d); }
+    let none = all(u == vec3<f32>(0.0)) && all(v == vec3<f32>(0.0));
     let reach = light_reach(l, origin);
-    let rays = clamp(u32($knob.rays), 1u, 16u);
+    let rays = select(clamp(u32($knob.rays), 1u, 16u), 1u, none);
     var free = 0;
     for (var i = 0u; i < rays; i++) {
         let p = $self.place(px, i);
         let x = f32(p.x) * (1.0 / 2048.0);
         let y = f32(p.y) * (1.0 / 2048.0);
-        let dir = d + (x * u + y * v);
+        let dir = select(d + (x * u + y * v), d, none);
         let q = $query.cast(Ray(origin, dir), reach);
         if (q.material == 0u) { free += 1; }
     }

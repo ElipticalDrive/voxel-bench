@@ -188,7 +188,7 @@ impl PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::medium::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![FnDecl { name: "shafts", ..sunlit_shading::function(vec!["scalar", "wgsl"]) }],
