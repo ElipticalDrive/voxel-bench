@@ -143,15 +143,21 @@ pub fn basis(d: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 /// What WGSL code sees of a light.
 const DECL: &str = "struct Light { kind: u32, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, size: f32, ux: f32, uy: f32, uz: f32, vx: f32, vy: f32, vz: f32 }\n";
 
-/// The same as [`toward`], [`reach`], [`strength`] and [`extent`] (`light_u`, `light_v`) in
-/// WGSL, each step as there; declared by every port of lights.
-pub const WGSL: &str = "
+/// The same as [`toward`], [`reach`], [`strength`] and [`extent`] in WGSL, each step as there,
+/// its roots and quotients correctly rounded as Rust's are (`light_root`, `light_divide`:
+/// [`crate::divide`]'s; WGSL's own `sqrt` and `/` are not exact); declared by every port of
+/// lights.
+pub const WGSL: &str = concat!(
+    crate::divide::divide_wgsl!("light_"),
+    crate::divide::root_wgsl!("light_"),
+    "
+fn light_over(v: vec3<f32>, d: f32) -> vec3<f32> { return vec3<f32>(light_divide(v.x, d), light_divide(v.y, d), light_divide(v.z, d)); }
 fn light_offset(l: Light, p: vec3<f32>) -> vec3<f32> { return vec3<f32>(l.x - p.x, l.y - p.y, l.z - p.z); }
-fn light_length(o: vec3<f32>) -> f32 { return sqrt(o.x * o.x + o.y * o.y + o.z * o.z); }
+fn light_length(o: vec3<f32>) -> f32 { return light_root(o.x * o.x + o.y * o.y + o.z * o.z); }
 fn light_toward(l: Light, p: vec3<f32>) -> vec3<f32> {
     if (l.kind == 1u) { return vec3<f32>(l.x, l.y, l.z); }
     let o = light_offset(l, p);
-    return o / light_length(o);
+    return light_over(o, light_length(o));
 }
 fn light_reach(l: Light, p: vec3<f32>) -> f32 {
     if (l.kind == 1u) { return 1000.0; }
@@ -161,11 +167,11 @@ fn light_strength(l: Light, p: vec3<f32>) -> vec3<f32> {
     let s = vec3<f32>(l.r, l.g, l.b);
     if (l.kind == 1u) { return s; }
     let len = light_length(light_offset(l, p));
-    return s / (len * len);
+    return light_over(s, len * len);
 }
 fn light_basis(d: vec3<f32>) -> array<vec3<f32>, 2> {
     let sg = select(-1.0, 1.0, d.z >= 0.0);
-    let a = -1.0 / (sg + d.z);
+    let a = light_divide(-1.0, sg + d.z);
     let b = d.x * d.y * a;
     return array<vec3<f32>, 2>(vec3<f32>(1.0 + sg * d.x * d.x * a, sg * b, -sg * d.x), vec3<f32>(b, sg + d.y * d.y * a, -d.y));
 }
@@ -177,9 +183,10 @@ fn light_extent(l: Light, p: vec3<f32>) -> array<vec3<f32>, 2> {
     }
     if (l.kind == 0u) { return array<vec3<f32>, 2>(vec3<f32>(0.0), vec3<f32>(0.0)); }
     let len = light_length(light_offset(l, p));
-    return array<vec3<f32>, 2>(vec3<f32>(l.ux, l.uy, l.uz) / len, vec3<f32>(l.vx, l.vy, l.vz) / len);
+    return array<vec3<f32>, 2>(light_over(vec3<f32>(l.ux, l.uy, l.uz), len), light_over(vec3<f32>(l.vx, l.vy, l.vz), len));
 }
-";
+"
+);
 
 impl Element for Light {
     const CATEGORY: Category = Category::new("light list", "One light: its kind, place or direction, strength and extent.");
