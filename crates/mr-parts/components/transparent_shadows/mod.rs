@@ -53,12 +53,10 @@ impl PickParts for Make {
 type Features = mr_core::Has<crate::edges::the_world::materials::pictures::Textured, mr_core::Has<sunlit_shading::Transparent, mr_core::Nil>>;
 
 pub fn component() -> Component {
-    let mut inputs = sunlit_shading::ports(sunlit_shading::hits_through(), sky::lit::port("sky"));
-    inputs.push(sunlit_shading::behind());
     crate::featured::by_view(Component {
-        inputs,
+        inputs: sunlit_shading::ports_through(sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        functions: vec![sunlit_shading::function_of(vec!["scalar"], true)],
+        functions: vec![sunlit_shading::function(vec!["scalar"])],
         meta: &[("is", "technique"), ("light", "transparent")],
         ..Component::new(
             "Shadow rays' shading front to back through surfaces letting through the share of light their material's texture `transmission` describes, the query asked again behind each; opaque without transparency.",

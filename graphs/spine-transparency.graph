@@ -19,6 +19,5 @@ edge world -> shade.lights
 edge world -> shade.pictures
 edge cam.camera -> shade.camera
 edge cells.query -> shade.query
-edge cells.query -> shade.behind
 edge view -> shade.view
 output image = shade.colour

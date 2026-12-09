@@ -74,12 +74,10 @@ type Features = mr_core::Has<Textured, mr_core::Has<Transparent, mr_core::Nil>>;
 
 pub fn component() -> Component {
     let sky = crate::edges::the_world::port("sky").reads("lighting.sky");
-    let mut inputs = sunlit_shading::ports(sunlit_shading::hits_through(), sky);
-    inputs.push(sunlit_shading::behind());
     crate::featured::by_view(Component {
-        inputs,
+        inputs: sunlit_shading::ports_through(sky),
         outputs: vec![field::port::<Rgb>("colour")],
-        functions: vec![sunlit_shading::function_of(vec!["scalar"], true)],
+        functions: vec![sunlit_shading::function(vec!["scalar"])],
         meta: &[("is", "reference"), ("light", "transparent")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
