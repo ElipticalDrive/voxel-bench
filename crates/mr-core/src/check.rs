@@ -745,12 +745,36 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
 /// The scores in the library's order, as checked one after the other: the components are
 /// checked at once on [`each_at_once`]'s threads.
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
-    let _keep = crate::Keep::new();
+    let span = std::env::var("MR_CHECK_SPAN").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let _keep = (span == 0).then(crate::Keep::new);
     let made = lib.made();
     let (covered, uncovered): (Vec<_>, Vec<_>) =
         made.parts.iter().filter(|p| checked_by_all(&made, p)).partition(|p| !references_in(&made, &p.component).is_empty());
-    let scores = each_at_once(&covered, |p| check(lib, p.name, sampling)).into_iter().flatten().collect();
+    let mut scores = vec![];
+    for some in covered.chunks(if span == 0 { covered.len().max(1) } else { span }) {
+        scores.extend(each_at_once(some, |p| check(lib, p.name, sampling)).into_iter().flatten());
+        if span != 0 {
+            give_back_freed();
+        }
+    }
     (scores, uncovered.iter().map(|p| p.name).collect())
+}
+
+/// Gives the memory freed in the process back to the system. Under `MR_CHECK_SPAN=N`
+/// [`check_all`] checks N components at a time, its devices closed between them, and calls
+/// this: a software GPU driver (Mesa's lavapipe, CI's) holds host memory per device that only
+/// closing the device frees, and glibc's allocator keeps what was freed (devices kept: 4 GB
+/// resident after 32 components and growing to 15 GB; closed every 4 but not trimmed: 3.8 GB
+/// after 35; both: 1 GB after 43). Unset (a real GPU), the devices stay open throughout.
+fn give_back_freed() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc's malloc_trim takes a size and touches only the allocator's own state.
+        unsafe { malloc_trim(0) };
+    }
 }
 
 /// `f` of each of `items`, in their order, computed at once on as many threads as the machine
