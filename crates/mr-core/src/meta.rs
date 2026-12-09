@@ -260,9 +260,9 @@ pub fn refused(lib: &Library) -> Vec<String> {
 
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
 /// type, its metadata does not fit its type's form, its type's form offers no value carrying a
-/// meaning ([`offers_meaning`]), it reads a part only with a feature none of its ports exists
-/// only with, no reference of its type states its subtype ([`subtype`]), it
-/// names an API wrongly ([`api_misfit`]), or its type declares a check that is none.
+/// meaning ([`offers_meaning`]), it reads a part only with a feature none of its ports declares
+/// ([`Port::features`](crate::Port::features)), no reference of its type states its subtype
+/// ([`subtype`]), it names an API wrongly ([`api_misfit`]), or its type declares a check that is none.
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
     misfit(&made, lib.apis(), name, c).or_else(|| {
@@ -275,7 +275,7 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// Why component `name` (`c`) does not fit the library's node types (its type found, its
 /// metadata not fitting the form, or the form offering no value carrying a meaning), or a region it states names
 /// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), or
-/// it reads a part only with a feature none of its ports exists only with, or it names an API
+/// it reads a part only with a feature none of its ports declares, or it names an API
 /// wrongly ([`api_misfit`]), if so.
 fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
     api_misfit(apis, name, c).or_else(|| misfit_in_type(made, name, c))
@@ -368,7 +368,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             c.inputs.iter().find_map(|p| {
                 let (part, f) = p.reads.iter().find_map(|(part, f)| f.filter(|f| !own(f.name)).map(|f| (part, f)))?;
                 Some(format!(
-                    "component `{name}` of node type `{t}`: its input `{}` reads the part `{part}` only with `{}`, a feature none of its ports exists only with",
+                    "component `{name}` of node type `{t}`: its input `{}` reads the part `{part}` only with `{}`, a feature none of its ports declares",
                     p.name, f.name
                 ))
             })
