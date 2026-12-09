@@ -160,7 +160,10 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),
         ],
         meta: &[("is", "technique"), ("light", "soft")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
+        // Rounding: exact on the CPU; on a GPU the hit point rounds otherwise (the camera's ray
+        // and the query's t by another formula), which a point light's inverse-square term
+        // amplifies: 105 steps seen (light_mix, NVIDIA), a direction light's term exact.
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 105)]),
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
