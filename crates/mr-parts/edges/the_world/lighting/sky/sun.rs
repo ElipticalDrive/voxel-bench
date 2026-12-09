@@ -11,13 +11,14 @@
 use mr_core::{Ray, Vec3};
 
 use super::Lights;
+use crate::edges::the_world::lighting::lights::{self, Light};
 use crate::image::Rgb;
 use crate::random::hash;
 
 /// How far the hit point is moved off the face, along its orientation.
 pub const OFFSET: f32 = 1.0 / 1024.0;
 /// How far a shadow ray goes.
-pub const TMAX: f32 = 1000.0;
+pub const TMAX: f32 = lights::FAR;
 
 /// The point `t` along `ray`, each step an f32 one.
 #[inline]
@@ -31,68 +32,92 @@ pub fn point(at: [f32; 3], n: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|k| at[k] + n[k] * OFFSET)
 }
 
-/// The colour of a hit of colour `c` oriented `n`, under lights `l` of which the share `open`
-/// of the side's light reaches it (1 where nothing occludes it) and the sun towards `toward` of
-/// `strength`: c side open + c strength direct, direct n . toward times the sun's share seen
-/// `seen()` (0 to 1), asked only where n . toward is above 0; the two terms summed by
-/// `crate::mean::sum`.
+/// The colour of a hit of colour `c` oriented `n` at point `p`, under the sky's light `l` of
+/// which the share `open` of the side's light reaches it (1 where nothing occludes it) and
+/// `lights`: c side open plus, per light, c times its [`lights::strength`] at `p` times
+/// n . d times its share seen `seen(light, d)` (0 to 1), d its [`lights::toward`] from `p`,
+/// asked only where n . d is above 0; all terms summed exactly and rounded once
+/// ([`crate::mean::Exact`]: in any order, so a light facing away adds nothing).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, toward: Vec3, strength: Vec3, seen: impl FnOnce() -> f32) -> Rgb {
+pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32; 3], mut seen: impl FnMut(&Light, Vec3) -> f32) -> Rgb {
     let side = l.side(n);
-    let d = toward;
-    let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-    let direct = if facing > 0.0 { facing * seen() } else { 0.0 };
-    Rgb([0, 1, 2].map(|k| crate::mean::sum([c[k] * side * open, c[k] * strength[k] * direct])))
+    let mut sums = [crate::mean::Exact::default(); 3];
+    (0..3).for_each(|k| sums[k].add(c[k] * side * open, 1));
+    for light in list {
+        let d = lights::toward(light, p);
+        let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+        if facing > 0.0 {
+            let direct = facing * seen(light, d);
+            let s = lights::strength(light, p);
+            (0..3).for_each(|k| sums[k].add(c[k] * s[k] * direct, 1));
+        }
+    }
+    Rgb(sums.map(|e| e.sum()))
 }
 
-/// [`lit`] for a hit at `t` along `ray`, unoccluded: the sun's share seen from the hit point
-/// `seen(point)`.
+/// [`lit`] for a hit at `t` along `ray`, unoccluded, from its hit point: a light's share seen
+/// `seen(point, light, d)`.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, toward: Vec3, strength: Vec3, seen: impl FnOnce([f32; 3]) -> f32) -> Rgb {
+pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light], mut seen: impl FnMut([f32; 3], &Light, Vec3) -> f32) -> Rgb {
     let origin = point(at(ray, t), n);
-    lit(c, n, l, 1.0, toward, strength, || seen(origin))
+    lit(c, n, l, 1.0, list, origin, |light, d| seen(origin, light, d))
 }
 
 /// The same as [`lit`] per pixel in WGSL, for a node of the family whose input ports are
-/// named `$hits` (hits holding their orientation), `$materials`, `$lights`, `$sun` and
-/// `$camera`: `fn $self.colour(px, screen, h) -> Rgb`, the sky on a miss, black without
-/// materials; the hit point from the camera's ray at the hit's `t`. It calls the node's own
+/// named `$hits` (hits holding their orientation), `$materials`, `$sky` (the sky's light),
+/// `$lights` (the list of lights, declaring `lights::WGSL`) and `$camera`:
+/// `fn $self.colour(px, screen, h) -> Rgb`, the sky on a miss, black without materials; the
+/// hit point from the camera's ray at the hit's `t`. It calls the node's own
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the
-/// side's light) and `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32`
-/// (the sun's share seen, asked only where n . d is above 0). It holds `crate::mean`'s WGSL
-/// (the two terms summed by `$self.exact_sum2`). With the feature `textures` (pictures on the
-/// node's port `pictures`, its hits holding their place) the material's colour is the texel at
-/// the place on the side hit by the node's own `$self.texel(m, side, place, c)` (the pictures'
-/// shared WGSL, which the node holds inside `$with textures`).
+/// side's light) and
+/// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32` (a light's
+/// share seen, asked only where n . d is above 0). It holds `crate::mean`'s WGSL (the terms
+/// summed by `$self.exact_add`, `$self.exact_sum`). With the feature `textures` (pictures on
+/// the node's port `pictures`, its hits holding their place) the material's colour is the
+/// texel at the place on the side hit by the node's own `$self.texel(m, side, place, c)` (the
+/// pictures' shared WGSL, which the node holds inside `$with textures`).
 macro_rules! shade_wgsl {
-    ($hits:literal, $materials:literal, $lights:literal, $sun:literal, $camera:literal) => {
+    ($hits:literal, $materials:literal, $sky:literal, $lights:literal, $camera:literal) => {
         concat!(
             crate::mean::exact_wgsl!(),
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
-    let l = $any.", $lights, "(0u);
+    let l = $any.", $sky, "(0u);
     if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
     let count = $count.", $materials, ";
     if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
     let m = $any.", $materials, "(min(h.material - 1u, count - 1u));
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let side = lights_side(l, n);
-    let s = $any.", $sun, "(0u);
-    let d = vec3<f32>(s.dx, s.dy, s.dz);
     let r = $", $camera, ".ray(px, screen);
     let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
     let open = $self.open(px, origin, n);
-    let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-    var direct = 0.0;
-    if (facing > 0.0) { direct = facing * $self.seen(px, origin, d); }
 $with textures
     let c = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
-    return Rgb($self.exact_sum2(c.x * side * open, c.x * s.r * direct), $self.exact_sum2(c.y * side * open, c.y * s.g * direct), $self.exact_sum2(c.z * side * open, c.z * s.b * direct));
 $else
-    return Rgb($self.exact_sum2(m.r * side * open, m.r * s.r * direct), $self.exact_sum2(m.g * side * open, m.g * s.g * direct), $self.exact_sum2(m.b * side * open, m.b * s.b * direct));
+    let c = vec3<f32>(m.r, m.g, m.b);
 $end
+    var er: array<i32, 21>;
+    var eg: array<i32, 21>;
+    var eb: array<i32, 21>;
+    $self.exact_add(&er, c.x * side * open, 1);
+    $self.exact_add(&eg, c.y * side * open, 1);
+    $self.exact_add(&eb, c.z * side * open, 1);
+    for (var i = 0u; i < $count.", $lights, "; i++) {
+        let li = $any.", $lights, "(i);
+        let d = light_toward(li, origin);
+        let facing = n.x * d.x + n.y * d.y + n.z * d.z;
+        if (facing > 0.0) {
+            let direct = facing * $self.seen(px, origin, li, d);
+            let s = light_strength(li, origin);
+            $self.exact_add(&er, c.x * s.x * direct, 1);
+            $self.exact_add(&eg, c.y * s.y * direct, 1);
+            $self.exact_add(&eb, c.z * s.z * direct, 1);
+        }
+    }
+    return Rgb($self.exact_sum(&er), $self.exact_sum(&eg), $self.exact_sum(&eb));
 }
 "
         )
@@ -100,14 +125,14 @@ $end
 }
 pub(crate) use shade_wgsl;
 
-/// The sun seen from `origin` by one shadow ray along `d` of the query on the node's port
-/// named `$query`, in WGSL: 1 where it meets nothing up to [`TMAX`], else 0;
-/// `fn $self.shadow(origin: vec3<f32>, d: vec3<f32>) -> f32`.
+/// A light's share seen from `origin` by one shadow ray along `d` of the query on the node's
+/// port named `$query`, in WGSL: 1 where it meets nothing up to the light's reach, else 0;
+/// `fn $self.shadow(origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32`.
 macro_rules! shadow_wgsl {
     ($query:literal) => {
         concat!(
-            "fn $self.shadow(origin: vec3<f32>, d: vec3<f32>) -> f32 {
-    let q = $", $query, ".cast(Ray(origin, d), 1000.0);
+            "fn $self.shadow(origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
+    let q = $", $query, ".cast(Ray(origin, d), light_reach(l, origin));
     return select(0.0, 1.0, q.material == 0u);
 }
 "
@@ -157,14 +182,3 @@ fn $self.place(px: vec2<u32>, i: u32) -> vec2<i32> {
     };
 }
 pub(crate) use place_wgsl;
-
-/// Two unit vectors across unit vector `d` and each other (Duff et al., 2017): with s = 1 where
-/// d's z is at least 0, else -1, a = -1 / (s + z) and b = x y a, u = (1 + s x^2 a, s b, -s x)
-/// and v = (b, s + y^2 a, -y), each step an f32 one in that order.
-pub fn basis(d: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let [x, y, z] = d;
-    let s = if z >= 0.0 { 1.0 } else { -1.0 };
-    let a = -1.0 / (s + z);
-    let b = x * y * a;
-    ([1.0 + s * x * x * a, s * b, -s * x], [b, s + y * y * a, -y])
-}

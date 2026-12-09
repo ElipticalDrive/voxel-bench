@@ -1,8 +1,11 @@
-//! A generator of sunlight for the checks of components: each frame a random direction in the
+//! A generator of lights for the checks of components: each frame one direction light of
+//! angular size 0, toward a random direction in the
 //! upper half of space (+y up: y from 1/16 to 1, x and z from -1 to 1, the vector then scaled to
 //! length 1) and a random strength per colour component from 0 to 1, each number drawn as
 //! [`crate::random`] says (now and then exactly 0 or 1 for the strength). `seed` chooses them.
-use crate::edges::the_world::lighting::sunlight::{self, Sunlight};
+use std::sync::Arc;
+
+use crate::edges::the_world::lighting::lights::{self, Light};
 use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -17,14 +20,14 @@ impl DynNode for Node {
         let r = |i: u32, lo: f32, specials: &[f32]| number(hash(s ^ i), lo, 1.0, specials);
         self.frame += 1;
         let d = [r(0, -1.0, &[]), r(1, 1.0 / 16.0, &[]), r(2, -1.0, &[])];
-        let toward = sunlight::unit(d);
-        io.put::<Sunlight>(0, Sunlight { toward, strength: [3, 4, 5].map(|i| r(i, 0.0, &[0.0, 1.0])) });
+        let light = Light::direction(lights::unit(d), [3, 4, 5].map(|i| r(i, 0.0, &[0.0, 1.0])), 0.0);
+        io.put::<lights::Value>(0, Arc::new(vec![light]));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![crate::edges::the_world::port("sun").gives("lighting.sun")],
+        outputs: vec![crate::edges::the_world::port("lights").gives("lighting.lights")],
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which sunlight", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],

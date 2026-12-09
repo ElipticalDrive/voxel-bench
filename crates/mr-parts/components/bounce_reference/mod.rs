@@ -27,7 +27,7 @@ use crate::edges::{
     the_world::lighting::sky::Lights,
     the_world::materials::{self, pictures::{self, Textured}},
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    the_world::lighting::sunlight::Sunlight,
+    the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
 use crate::image::Rgb;
@@ -46,7 +46,7 @@ pub fn drawn(seed: u32, px: [u32; 2], frame: u32) -> [f32; 3] {
 }
 
 /// The lit colour of material `m` at `a` oriented `n`, and the point moved off the face.
-fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], a: [f32; 3], n: [f32; 3], l: &Lights, sun: &Sunlight, query: &Q) -> (Rgb, [f32; 3]) {
+fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], a: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], query: &Q) -> (Rgb, [f32; 3]) {
     let p = [a[0] + n[0] / 1024.0, a[1] + n[1] / 1024.0, a[2] + n[2] / 1024.0];
     let t = sun.toward;
     let facing = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
@@ -97,7 +97,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     h: &Hit<O>,
     list: &materials::Value,
     l: &Lights,
-    sun: &Sunlight,
+    ls: &lights::Value,
     cam: &C,
     query: &Q,
     _: F,
@@ -111,7 +111,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     let a = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t);
     let pics = pics.map(|p| &**p);
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
-    let (own, p) = lit(c, a, n, l, sun, query);
+    let (own, p) = lit(c, a, n, l, ls, query);
     let mut d = drawn(node.seed, px, node.frame);
     if n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < 0.0 {
         d = d.map(|v| -v);
@@ -122,13 +122,13 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
             let q = [0, 1, 2].map(|k| p[k] + d[k] * b.t);
             let m = oriented(q, b.cell);
             let at = || (ray_query::side(m), ray_query::place(&Ray { origin: p, dir: d }, b.t, b.cell, m));
-            *lit(pictures::surface(list, pics, b.material, at), q, m, l, sun, query).0
+            *lit(pictures::surface(list, pics, b.material, at), q, m, l, ls, query).0
         }
     };
     Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
 ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
-    h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb;
+    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>]);
 
 impl<F: Set> DynNode for Node<F> {
@@ -147,7 +147,7 @@ impl<F: Set> ray_query::Holding for Node<F> {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
         let l: Lights = *io.input::<Lights>(3);
-        let sun: Sunlight = *io.input::<Sunlight>(4);
+        let ls: &lights::Value = io.input(4);
         let cam: &camera::Value = io.input(5);
         let query = ray_query::input::<Plain>(io, 6);
         let pics = mr_core::holds::<F, Textured>().then(|| io.input::<pictures::Value>(7));
@@ -157,7 +157,7 @@ impl<F: Set> ray_query::Holding for Node<F> {
         for y in rows[0]..rows[1] {
             for x in 0..extent[0] {
                 let h = &row[(y - rows[0]) as usize * extent[0] as usize + x as usize];
-                values.push(colour(self, [x, y], extent, h, list, &l, &sun, &**cam, &*query, F::NONE, pics));
+                values.push(colour(self, [x, y], extent, h, list, &l, ls, &**cam, &*query, F::NONE, pics));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -183,8 +183,8 @@ pub fn component() -> Component {
                 .reads_with(ray_query::PLACE, pictures::TEXTURES),
             camera_data::port("view"),
             crate::edges::the_world::port("materials").reads("materials.colours"),
-            crate::edges::the_world::port("lights").reads("lighting.sky"),
-            crate::edges::the_world::port("sun").reads("lighting.sun"),
+            crate::edges::the_world::port("sky").reads("lighting.sky"),
+            crate::edges::the_world::port("lights").reads("lighting.lights").code("wgsl", lights::WGSL),
             camera::port("camera"),
             ray_query::port("query"),
             crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),

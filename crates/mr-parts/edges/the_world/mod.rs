@@ -2,7 +2,7 @@
 //! held as a value of its own ([`mr_core::Parts::members`]) and given only where a node reads
 //! it: `geometry` (this frame's changes to the cells, [`geometry`]), `materials` (the colours
 //! of the materials, and their pictures where textures are read: [`materials`]) and `lighting`
-//! (the sky and its light, and the sun: [`lighting`]). A node reads a part as `PART`, a part of
+//! (the sky and its light, and its lights: [`lighting`]). A node reads a part as `PART`, a part of
 //! a part as `PART.SUB` ([`Port::reads`]).
 pub mod geometry;
 pub mod lighting;
@@ -16,7 +16,7 @@ pub struct World;
 const PARTS: &[TypePart] = &[
     TypePart { name: "geometry", doc: "this frame's changes to the cells, the whole world first", needs: &[] },
     TypePart { name: "materials", doc: "the materials' colours, and their pictures", needs: &[] },
-    TypePart { name: "lighting", doc: "the sky and its light, and the sun", needs: &[] },
+    TypePart { name: "lighting", doc: "the sky and its light, and the lights", needs: &[] },
 ];
 
 fn variant(held: u32) -> Port {
@@ -54,9 +54,9 @@ pub fn feed<W: Own>(path: &str) -> Option<crate::NewFeed> {
 }
 
 /// The world stating `W` of its own, the settings `settings` and the doc `doc`: its settings
-/// followed by its day's ([`lighting::sunlight::day::knobs`]), its value of this type.
+/// followed by its day's ([`lighting::lights::day::knobs`]), its value of this type.
 pub fn world<W: Own>(doc: &'static str, settings: &'static [(&'static str, f64, &'static str)]) -> crate::World {
-    crate::World { doc, settings: lighting::sunlight::day::with_day(settings), port, feed: feed::<W> }
+    crate::World { doc, settings: lighting::lights::day::with_day(settings), port, feed: feed::<W> }
 }
 
 /// Textures are shown as a sheet of the materials' faces ([`materials::sheet`]).

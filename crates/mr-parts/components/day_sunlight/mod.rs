@@ -1,5 +1,5 @@
-//! The sun of an hour of a day, the same each frame: its direction by the plain solar-position
-//! rule of [`crate::edges::the_world::lighting::sunlight::day`] (knobs `hour`, `latitude`, `day`; +x east, +y up,
+//! The sun of an hour of a day as the one light of a list, a direction light of the angular size `sun_size` (radians, 0: hard shadows), the same each frame: its direction by the plain solar-position
+//! rule of [`crate::edges::the_world::lighting::lights::day`] (knobs `hour`, `latitude`, `day`; +x east, +y up,
 //! +z south). With s the sine of its elevation, its strength is smooth(0, 0.1, s) times the
 //! colour (1, 0.5, 0.2) turning white (1, 1, 1) by smooth(0, 0.5, s) (smooth: the smooth step
 //! of `day::smooth`): 0 at and below the horizon, rising to full and white by an elevation of
@@ -14,18 +14,18 @@
 use crate::edges::the_world::lighting::sunlight::{Sunlight, day::{self, Day, sunlight as sun}};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, Out, Write};
 
-struct Node(Day);
+struct Node(Day, f32);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        io.put::<Sunlight>(0, sun(&self.0));
+        io.put::<lights::Value>(0, Arc::new(vec![day::sun_light(&self.0, self.1)]));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![crate::edges::the_world::port("sun").gives("lighting.sun")],
-        knobs: day::knobs(),
+        outputs: vec![crate::edges::the_world::port("lights").gives("lighting.lights")],
+        knobs: day::knobs().into_iter().chain([day::size_knob()]).collect(),
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
@@ -35,7 +35,7 @@ pub fn component() -> Component {
         meta: &[("is", "generator")],
         ..Component::new(
             "The sun at an hour of a day and a latitude, by the solar-position rule: its strength 0 below the horizon, reddish while low.",
-            mr_core::node_maker(|k| Box::new(Node(Day::of(k)))),
+            mr_core::node_maker(|k| Box::new(Node(Day::of(k), k.get("sun_size") as f32))),
         )
     }
 }
@@ -44,8 +44,8 @@ pub fn component() -> Component {
 mod tests {
     use super::*;
 
-    fn at(hour: f64, latitude: f64) -> Sunlight {
-        sun(&Day { hour, latitude, day: 80.0 })
+    fn at(hour: f64, latitude: f64) -> lights::Light {
+        day::sun_light(&Day { hour, latitude, day: 80.0 }, 0.0)
     }
 
     fn near(a: [f32; 3], b: [f32; 3]) -> bool {
@@ -55,23 +55,23 @@ mod tests {
     #[test]
     fn known_answers() {
         let noon = at(12.0, 0.0);
-        assert!(near(noon.toward, [0.0, 1.0, 0.0]), "noon at the equator: the zenith, {noon:?}");
+        assert!(near(noon.at, [0.0, 1.0, 0.0]), "noon at the equator: the zenith, {noon:?}");
         assert_eq!(noon.strength, [1.0; 3]);
-        assert!(near(at(6.0, 0.0).toward, [1.0, 0.0, 0.0]), "hour 6: the horizon east");
-        assert!(near(at(18.0, 0.0).toward, [-1.0, 0.0, 0.0]), "hour 18: the horizon west");
+        assert!(near(at(6.0, 0.0).at, [1.0, 0.0, 0.0]), "hour 6: the horizon east");
+        assert!(near(at(18.0, 0.0).at, [-1.0, 0.0, 0.0]), "hour 18: the horizon west");
         for latitude in [0.0, 45.0, -60.0] {
             let night = at(0.0, latitude);
             assert_eq!(night.strength, [0.0; 3], "midnight at {latitude}");
-            assert!(night.toward[1] >= 0.0 && night.toward.iter().all(|c| c.is_finite()));
+            assert!(night.at[1] >= 0.0 && night.at.iter().all(|c| c.is_finite()));
         }
-        assert!(near(at(0.0, 0.0).toward, [0.0, 1.0, 0.0]), "the nadir hands over the zenith");
+        assert!(near(at(0.0, 0.0).at, [0.0, 1.0, 0.0]), "the nadir hands over the zenith");
         for h in 0..=48 {
             let pole = at(f64::from(h) / 2.0, 90.0);
-            assert!(pole.toward[1].abs() < 1e-6, "latitude 90, hour {}: on the horizon", f64::from(h) / 2.0);
+            assert!(pole.at[1].abs() < 1e-6, "latitude 90, hour {}: on the horizon", f64::from(h) / 2.0);
         }
         // At 45 degrees north the noon sun stands 45 degrees up in the south.
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        assert!(near(at(12.0, 45.0).toward, [0.0, s, s]));
+        assert!(near(at(12.0, 45.0).at, [0.0, s, s]));
     }
 
     #[test]
@@ -81,9 +81,9 @@ mod tests {
                 for h in 0..=96 {
                     let d = Day { hour: f64::from(h) / 4.0, latitude: f64::from(l) * 5.0, day };
                     let s = sun(&d);
-                    let len = s.toward.iter().map(|c| c * c).sum::<f32>().sqrt();
+                    let len = s.at.iter().map(|c| c * c).sum::<f32>().sqrt();
                     assert!((len - 1.0).abs() < 1e-6, "{d:?}: length {len}");
-                    assert!(s.toward[1] >= 0.0 && s.strength.iter().all(|c| (0.0..=1.0).contains(c)), "{d:?}: {s:?}");
+                    assert!(s.at[1] >= 0.0 && s.strength.iter().all(|c| (0.0..=1.0).contains(c)), "{d:?}: {s:?}");
                 }
             }
         }
@@ -98,7 +98,7 @@ mod tests {
         for i in -99..=100 {
             let now = at(6.0 + f64::from(i) * step, 0.0);
             for k in 0..3 {
-                assert!((now.toward[k] - last.toward[k]).abs() < 1e-3, "direction jumps at {i}");
+                assert!((now.at[k] - last.at[k]).abs() < 1e-3, "direction jumps at {i}");
                 assert!((now.strength[k] - last.strength[k]).abs() < 1e-3, "strength jumps at {i}");
             }
             last = now;

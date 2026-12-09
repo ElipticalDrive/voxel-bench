@@ -13,6 +13,8 @@
 //! `t` = [`reach`] in units of that direction; the light's direct term applies where it meets
 //! nothing before. A direction light's extent is 0 at angular size 0, so every such ray is
 //! `toward` itself: the hard shadow exactly.
+pub mod day;
+
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};

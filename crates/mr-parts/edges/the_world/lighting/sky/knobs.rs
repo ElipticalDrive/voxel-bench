@@ -13,19 +13,12 @@ pub const OCCLUSION_RAYS: [KnobDecl; 1] = [
     },
 ];
 
-/// The knobs of shadows of a sun disc.
-pub const SUN_DISC: [KnobDecl; 2] = [
-    KnobDecl {
-        name: "radius",
-        default: 0.0625,
-        doc: "the sun disc's radius at distance 1 across its direction, 0 to 1 (its angular radius atan of it); 0 one ray, the hard shadow",
-        modes: &[],
-        range: Some((0.0, 1.0)),
-    },
+/// The knobs of soft shadows: rays towards places across each light's extent.
+pub const SOFT_SHADOWS: [KnobDecl; 1] = [
     KnobDecl {
         name: "rays",
         default: 8.0,
-        doc: "how many shadow rays per hit towards places on the disc, 1 to 16 (whole)",
+        doc: "how many shadow rays per hit and light towards places across the light's extent, 1 to 16 (whole); a light of no extent takes one",
         modes: &[],
         range: Some((1.0, 16.0)),
     },

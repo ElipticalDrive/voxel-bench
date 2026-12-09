@@ -1,62 +1,64 @@
-//! Shading with sunlight from the sun's disc (subtype `light` `soft`): as `sky::sun::shade`
-//! states it, the sun seen from the hit point being the share of `rays` shadow rays meeting
-//! nothing up to t = 1000 in units of their direction: ray i towards d + radius (x u + y v),
-//! d the sun's direction, (u, v) its `sky::sun::basis`, (x, y) the pixel's place i on the
-//! unit disc (`sky::sun::place`, divided by 2048), each step an f32 one; the share k / rays
-//! correctly rounded (in WGSL by `field::map::quotient_wgsl!`). Radius 0: one ray along d, the
-//! shading of one shadow ray bit for bit. Scalar by its node object (its query read as one of
-//! plain hits) and built together by its element function (per holding of its hits and of its
-//! query); WGSL calling the query as primary rays do.
+//! Shading with the world's lights across their extent (subtype `light` `soft`): as
+//! `sky::sun::shade` states it, a light seen from the hit point being the share of `rays`
+//! shadow rays meeting nothing before the light (`lights::reach`, in units of their direction):
+//! ray i towards d + x u + y v, d the light's direction, (u, v) its `lights::extent` (a
+//! direction light's disc of its angular size, an area's edges), (x, y) the pixel's place i on
+//! the unit disc (`sky::sun::place`, divided by 2048), each step an f32 one; the share k / rays
+//! correctly rounded (in WGSL by `field::map::quotient_wgsl!`). A light of no extent (angular
+//! size 0, a point): one ray along d, the shading of one shadow ray bit for bit. Scalar by its
+//! node object (its query read as one of plain hits) and built together by its element function
+//! (per holding of its hits and of its query); WGSL calling the query as primary rays do.
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
-    camera_data,
-    field::{self, Field},
-    the_world::lighting::sky::{self, sun, Lights},
+    camera::Camera,
+    field,
+    the_world::lighting::{lights::{self, Light}, sky::{self, sun, Lights}},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
-    the_world::lighting::sunlight::Sunlight,
+    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Ray, Read, Write};
+use crate::nodes::sunlit_shading::{self, Inputs};
+use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
 
 /// The most rays per hit.
 const MOST: u32 = 16;
-/// The largest radius.
-const WIDEST: f32 = 1.0;
+
+/// The share of `light` seen from `origin` along `d` at pixel `px` by `rays` rays across its
+/// extent, by a query of hits holding `I`.
+fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32) -> f32 {
+    let (u, v) = lights::extent(light, origin);
+    if u.iter().chain(&v).all(|&c| c == 0.0) {
+        return sunlit_shading::shadow(query, origin, light, d);
+    }
+    let reach = lights::reach(light, origin);
+    let free = (0..rays)
+        .filter(|&i| {
+            let [a, b] = sun::place(px, i);
+            let (x, y) = (a as f32 * (1.0 / sun::HALF as f32), b as f32 * (1.0 / sun::HALF as f32));
+            let dir = [0, 1, 2].map(|k| d[k] + (x * u[k] + y * v[k]));
+            query.cast(&Ray { origin, dir }, reach).is_none()
+        })
+        .count();
+    free as f32 / rays as f32
+}
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, by a query of hits holding `I` (none
 /// of its parts read).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], node: &Node<F>, list: &[materials::Material], l: &Lights, sun: &Sunlight, query: &Q, pics: Option<&Textures>,
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
-    let d = sun.toward;
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
-    sun::shade(pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>())), n, h.t, ray, l, d, sun.strength, |origin| {
-        if node.radius == 0.0 {
-            return if query.cast(&Ray { origin, dir: d }, sun::TMAX).is_none() { 1.0 } else { 0.0 };
-        }
-        let (u, v) = sun::basis(d);
-        let free = (0..node.rays)
-            .filter(|&i| {
-                let [a, b] = sun::place(px, i);
-                let (x, y) = (a as f32 * (1.0 / sun::HALF as f32), b as f32 * (1.0 / sun::HALF as f32));
-                let dir = [0, 1, 2].map(|k| d[k] + node.radius * (x * u[k] + y * v[k]));
-                query.cast(&Ray { origin, dir }, sun::TMAX).is_none()
-            })
-            .count();
-        free as f32 / node.rays as f32
-    })
+    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, o, li, d, px, rays))
 }
 
-/// The same per pixel, in WGSL: the side's light unoccluded, the sun seen by the share of free
-/// rays towards places on its disc.
+/// The same per pixel, in WGSL: the side's light unoccluded, each light seen by the share of
+/// free rays towards places across its extent.
 const WGSL: &str = concat!(
     crate::random::hash_wgsl!(),
     sky::sun::place_wgsl!(),
@@ -64,27 +66,25 @@ const WGSL: &str = concat!(
     "\n$with textures\n",
     pictures::texel_wgsl!(),
     "$end\n",
-    sky::sun::shade_wgsl!("hits", "materials", "lights", "sun", "camera"),
+    sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
     sky::sun::shadow_wgsl!("query"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
 
-fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32 {
-    let radius = clamp(f32($knob.radius), 0.0, 1.0);
-    if (radius == 0.0) { return $self.shadow(origin, d); }
+fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
+    let e = light_extent(l, origin);
+    let u = e[0];
+    let v = e[1];
+    if (all(u == vec3<f32>(0.0)) && all(v == vec3<f32>(0.0))) { return $self.shadow(origin, l, d); }
+    let reach = light_reach(l, origin);
     let rays = clamp(u32($knob.rays), 1u, 16u);
-    let sg = select(-1.0, 1.0, d.z >= 0.0);
-    let a = -1.0 / (sg + d.z);
-    let b = d.x * d.y * a;
-    let u = vec3<f32>(1.0 + sg * d.x * d.x * a, sg * b, -sg * d.x);
-    let v = vec3<f32>(b, sg + d.y * d.y * a, -d.y);
     var free = 0;
     for (var i = 0u; i < rays; i++) {
         let p = $self.place(px, i);
         let x = f32(p.x) * (1.0 / 2048.0);
         let y = f32(p.y) * (1.0 / 2048.0);
-        let dir = d + radius * (x * u + y * v);
-        let q = $query.cast(Ray(origin, dir), 1000.0);
+        let dir = d + (x * u + y * v);
+        let q = $query.cast(Ray(origin, dir), reach);
         if (q.material == 0u) { free += 1; }
     }
     return $self.quotient(free, i32(rays));
@@ -92,11 +92,10 @@ fn $self.seen(px: vec2<u32>, origin: vec3<f32>, d: vec3<f32>) -> f32 {
 "
 );
 
-/// The node: the parts its hits hold, its rays per hit and the disc's radius.
+/// The node: the parts its hits hold and its rays per hit and light.
 pub struct Node<F> {
     held: u32,
     rays: u32,
-    radius: f32,
     features: PhantomData<F>,
 }
 
@@ -112,16 +111,16 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     h: &Hit<O>,
     list: &materials::Value,
     l: &Lights,
-    sun: &Sunlight,
+    ls: &lights::Value,
     cam: &C,
     query: &Q,
     _: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade(h, &cam.ray(px, extent), px, node, list, l, sun, query, pics.map(|p| &**p))
+    shade(h, &cam.ray(px, extent), px, node.rays, list, l, ls, query, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
-    h: &Hit<O>, list: &materials::Value, l: &Lights, sun: &Sunlight, cam: &C, query: &Q) -> Rgb;
+    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>]);
 
 impl<F: Set> DynNode for Node<F> {
@@ -133,19 +132,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let sun: Sunlight = *io.input::<Sunlight>(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-        let (extent, rows) = (io.extent, io.rows);
-        let row = hits.rows(extent[0], rows);
-        let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * extent[0] as usize + px[0] as usize];
-        let node = &*self;
-        let out = Field::from_fn(extent, rows, |px| shade(at(px), &cam.ray(px, extent), px, node, list, &l, &sun, &*query, pics));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        let rays = self.rays;
+        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
@@ -155,42 +143,17 @@ struct Make(Node<()>);
 impl PickParts for Make {
     type Out = Box<dyn DynNode>;
     fn make<F: Set>(self) -> Box<dyn DynNode> {
-        let Node { held, rays, radius, .. } = self.0;
-        Box::new(Node::<F> { held, rays, radius, features: PhantomData })
+        let Node { held, rays, .. } = self.0;
+        Box::new(Node::<F> { held, rays, features: PhantomData })
     }
 }
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: vec![
-            field::parted::<ray_query::Hits>("hits")
-                .reads(ray_query::ORIENTATION)
-                .reads_with(ray_query::PLACE, pictures::TEXTURES),
-            camera_data::port("view"),
-            crate::edges::the_world::port("materials").reads("materials.colours"),
-            sky::lit::port("lights"),
-            crate::edges::the_world::port("sun").reads("lighting.sun"),
-            camera::port("camera"),
-            ray_query::port("query"),
-            crate::edges::the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        ],
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::the_world::lighting::sky::knobs::SUN_DISC.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![
-                Read::Input { input: 0, how: Access::AtOwn },
-                Read::Input { input: 2, how: Access::AtAny },
-                Read::Input { input: 3, how: Access::AtAny },
-                Read::Input { input: 4, how: Access::AtAny },
-                Read::Input { input: 5, how: Access::Calls },
-                Read::Input { input: 6, how: Access::Calls },
-                Read::Input { input: 7, how: Access::AtAny },
-            ],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
-        }],
+        knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.to_vec(),
+        functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),
@@ -198,10 +161,9 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("light", "soft")],
         loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
-            "The material's colour times the side's light, plus times the sun's strength, n . toward and the share of shadow rays towards places on the sun's disc meeting nothing; sky on a miss.",
+            "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                let radius = (k.get("radius") as f32).clamp(0.0, WIDEST);
-                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), radius, features: PhantomData }))
+                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: PhantomData }))
             }),
         )
     })

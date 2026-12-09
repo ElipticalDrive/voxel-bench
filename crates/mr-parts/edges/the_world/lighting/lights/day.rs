@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::Sunlight;
+use super::Light;
 use mr_core::{KnobDecl, Knobs, Vec3};
 
 /// The knobs of a day's light: the hour, the latitude, the day of the year.
@@ -73,34 +73,42 @@ pub fn narrow(c: [f64; 3]) -> Vec3 {
     c.map(|x| x as f32)
 }
 
-/// The sunlight of `d`, s the sine of the sun's elevation: towards the sun mirrored in the
-/// horizon plane (up taken as |s|: a unit vector never down, continuous over the horizon), its
-/// strength smooth(0, 0.1, s) times (1, 0.5, 0.2) turning white by smooth(0, 0.5, s).
-pub fn sunlight(d: &Day) -> Sunlight {
+/// The sun of `d` as a direction light of angular size `size` (radians), s the sine of the
+/// sun's elevation: towards the sun mirrored in the horizon plane (up taken as |s|: a unit
+/// vector never down, continuous over the horizon), its strength smooth(0, 0.1, s) times
+/// (1, 0.5, 0.2) turning white by smooth(0, 0.5, s).
+pub fn sun_light(d: &Day, size: f32) -> Light {
     let [x, s, z] = d.sun();
     let colour = blend([1.0, 0.5, 0.2], [1.0; 3], smooth(0.0, 0.5, s));
     let strength = colour.map(|c| c * smooth(0.0, 0.1, s));
-    Sunlight { toward: super::unit(narrow([x, s.abs(), z])), strength: narrow(strength) }
+    Light::direction(super::unit(narrow([x, s.abs(), z])), narrow(strength), size)
+}
+
+/// The knob of the sun's angular size, radians (0: a point, the hard shadow exactly).
+pub fn size_knob() -> KnobDecl {
+    KnobDecl { name: "sun_size", default: 0.0, doc: "the sun's angular size, radians (0: hard shadows)", range: Some((0.0, 1.5)), ..Default::default() }
 }
 
 /// A world's setting: name, default, what it is.
 type Setting = (&'static str, f64, &'static str);
 
-/// `own` and then the settings of [`knobs`], made once for each `own` (the worlds are listed
+/// `own` and then the settings of [`knobs`] and [`size_knob`], made once for each `own` (the worlds are listed
 /// anew each time they are asked for).
 pub(crate) fn with_day(own: &'static [Setting]) -> &'static [Setting] {
     static MADE: OnceLock<Mutex<HashMap<usize, &'static [Setting]>>> = OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     made.entry(own.as_ptr() as usize).or_insert_with(|| {
-        let day = knobs().into_iter().map(|k| (k.name, k.default, k.doc));
+        let day = knobs().into_iter().chain([size_knob()]).map(|k| (k.name, k.default, k.doc));
         Box::leak(own.iter().copied().chain(day).collect())
     })
 }
 
-/// The sunlight of a world's settings' values, the same each value: the last three are those
-/// of [`knobs`] (as [`crate::edges::the_world::world`] places them).
+/// The lights of a world's settings' values, the same each value: the sun of [`sun_light`] alone,
+/// by the last four settings, those of [`knobs`] and [`size_knob`] (as
+/// [`crate::edges::the_world::world`] places them).
 pub fn feed(values: &[f64]) -> crate::Feed {
-    let [hour, latitude, day] = values[values.len() - 3..] else { unreachable!("three settings") };
-    let words = sunlight(&Day { hour, latitude, day }).words();
+    let [hour, latitude, day, size] = values[values.len() - 4..] else { unreachable!("four settings") };
+    let mut words = vec![];
+    mr_core::Element::write(&sun_light(&Day { hour, latitude, day }, size as f32), &mut words);
     Box::new(move || words.clone())
 }
