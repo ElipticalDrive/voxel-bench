@@ -11,7 +11,8 @@
 //! from rounding steps, how many of each and how far), never pass or fail, no tolerance. A reference is first
 //! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
 //! untrusted, and nothing is scored against it. Every combination of the modes its knobs declare
-//! is checked ([`crate::KnobDecl::modes`]), each input sampled inside the regions it accepts in
+//! is checked ([`crate::KnobDecl::modes`]), a reference's knob of the same name declaring a
+//! mode of the same name set to it, each input sampled inside the regions it accepts in
 //! that mode ([`crate::Port::within`]) by providers stating they stay inside them; alike with
 //! and without each feature its ports exist only with ([`crate::features`]: without it, mode
 //! `without`, every output of the graph supporting it leaves it out). A node
@@ -1156,6 +1157,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let refs: Vec<String> = (0..setup.ranks).map(ref_id).collect();
     for (k, id) in refs.iter().enumerate() {
         let mut n = node(id, reference, r, None, None, seed);
+        n.knobs.extend(followed(r, modes));
         n.knobs.extend(setup.setting.iter().map(|(knob, v)| (knob.to_string(), *v)));
         n.knobs.extend(setup.rank.map(|rank| (rank.knob.to_string(), k as f64)));
         base.nodes.push(n);
@@ -1398,6 +1400,7 @@ fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, pl
             g.nodes.push(node("c", name, c, ck, ca, seed));
             g.nodes[0].knobs.extend(knob_modes(c, modes));
             g.nodes.push(node("r", reference, r, rk, ra, 0));
+            g.nodes[1].knobs.extend(followed(r, modes));
             for (o, port) in c.outputs.iter().enumerate() {
                 g.edges.push(edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
             }
@@ -1568,6 +1571,13 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
 /// The knob settings among `modes` (the others are features left out).
 fn knob_modes(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
     modes.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)).map(|(k, m)| (k.to_string(), m.value)).collect()
+}
+
+/// The knobs of reference `r` following the technique's `modes`: each knob of the same name
+/// declaring a mode of the same name, set to that mode.
+fn followed(r: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
+    let mode = |k: &str, m: &str| r.knobs.iter().filter(|d| d.name == k).flat_map(|d| d.modes).find(|o| o.name == m).map(|o| (k.to_string(), o.value));
+    modes.iter().filter_map(|(k, m)| mode(k, m.name)).collect()
 }
 
 /// `g` with every feature `c` takes from an input stating it

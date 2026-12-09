@@ -1,6 +1,6 @@
 //! The knobs a filter over a field and its reference both state, written once for both: each
 //! set's knobs, defaults and ranges are the same words for the technique and its reference.
-use mr_core::KnobDecl;
+use mr_core::{KnobDecl, Mode};
 
 /// The knobs of an edge-keeping blur.
 pub const BILATERAL: [KnobDecl; 2] = [
@@ -184,7 +184,7 @@ pub const MEDIAN: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a blend along runs of edges.
-pub const RUNS: [KnobDecl; 2] = [
+pub const RUNS: [KnobDecl; 3] = [
     KnobDecl {
         name: "threshold",
         default: 0.0625,
@@ -198,6 +198,13 @@ pub const RUNS: [KnobDecl; 2] = [
         doc: "the search's reach r, 0 to 8 (its whole part, clamped): an edge's run is searched up to r pixels each way; an end not found within r has no shape (0: the input)",
         modes: &[],
         range: Some((0.0, 8.0)),
+    },
+    KnobDecl {
+        name: "blend",
+        default: 0.0,
+        doc: "0 (side) mixes a pixel with its neighbour across the side of the largest coverage, 1 (full) with every covered neighbour, each weighted by its coverage",
+        modes: &[Mode { value: 0.0, name: "side" }, Mode { value: 1.0, name: "full" }],
+        range: None,
     },
 ];
 

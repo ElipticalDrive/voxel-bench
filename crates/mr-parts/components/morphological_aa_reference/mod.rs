@@ -15,7 +15,10 @@
 //! whole numbers over their own 8 n; the first in the order above on a tie) gives the output:
 //! per channel the mean of the pixel weighted 8 n - k and its neighbour across weighted k,
 //! exact by f64 expansions and rounded once ([`field::mean::rounded`]); no area: the pixel
-//! weighted 8 alone. Equal to the technique on every value.
+//! weighted 8 alone. With `blend` full every side's area, times 4096, is rounded in f64 to a
+//! whole weight w, and the output is the mean of the pixel weighted 4096 - Σ w (0 where Σ w
+//! passes 4096) and each neighbour across a side of an area weighted its w, exact by f64
+//! expansions and rounded once. Equal to the technique on every value.
 mod known;
 
 use std::sync::Arc;
@@ -31,6 +34,8 @@ struct Node {
     threshold: f32,
     /// How far the runs are walked each way.
     reach: i64,
+    /// The knob `blend` in its mode full.
+    full: bool,
 }
 
 /// The area above 0 of the straight piece from `(x0, y0)` to `(x1, y1)` (x0 < x1) within
@@ -60,6 +65,8 @@ impl Node {
         let edge = |p: [i64; 2], q: [i64; 2]| inside(p) && inside(q) && field::across(colour(p), colour(q), self.threshold);
         let c = colour([x, y]);
         let mut chosen = (0i64, 8i64, c);
+        // The full blend's parts: each covered side's neighbour and its area in 4096ths.
+        let mut parts: Vec<(Rgb, i32)> = vec![];
         for [dx, dy] in [[-1i64, 0], [1, 0], [0, -1], [0, 1]] {
             let ours = |j: i64| [x + j * dy.abs(), y + j * dx.abs()];
             let theirs = |j: i64| [ours(j)[0] + dx, ours(j)[1] + dy];
@@ -94,6 +101,16 @@ impl Node {
             if k * chosen.1 > chosen.0 * whole {
                 chosen = (k, whole, colour(theirs(0)));
             }
+            parts.push((colour(theirs(0)), (area * 4096.0).round() as i32));
+        }
+        if self.full {
+            let sum: i32 = parts.iter().map(|p| p.1).sum();
+            let mixed = |i: usize| {
+                let own = std::iter::once((c[i], 4096.max(sum) - sum));
+                let values: Vec<(f32, i32)> = own.chain(parts.iter().map(|p| (p.0[i], p.1))).collect();
+                field::mean::rounded(&values)
+            };
+            return Rgb([0, 1, 2].map(mixed));
         }
         let (k, whole, o) = chosen;
         let mixed = |i: usize| field::mean::rounded(&[(c[i], (whole - k) as i32), (o[i], k as i32)]);
@@ -133,7 +150,7 @@ pub fn component() -> Component {
             "Reference: morphological antialiasing on one image, each edge's line drawn from its run's end shapes and its area integrated in f64, the mix exact and rounded once.",
             mr_core::node_maker(|k| {
                 let reach = i64::from(field::window::whole(k.get("reach"), 0, 8));
-                Box::new(Node { threshold: k.get("threshold") as f32, reach })
+                Box::new(Node { threshold: k.get("threshold") as f32, reach, full: k.get("blend") != 0.0 })
             }),
         )
     }

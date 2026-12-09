@@ -15,11 +15,22 @@
 //! the pixel's side over the pixel's own length is k / (8 n), k whole: over half lengths
 //! A = 2 i, B = min(2 i + 2, n) the half towards the middle gives (B - A)(2 n - A - B) where
 //! B > A, the whole line 2 (2 n - 2 i - 1), each end measured from itself (i, or n - 1 - i from
-//! the far end). The side of the largest coverage (k / 8 n compared exactly; the first in the
-//! order above on a tie) gives the output, per channel the exact mean of the pixel weighted
-//! 8 n - k and its neighbour across that side weighted k ([`field::mean::Exact`] and its WGSL),
-//! rounded once to the nearest f32, ties to even; with no coverage the pixel weighted 8 alone.
-//! So the same words in scalar code and in WGSL. A straight edge has no coverage: its run ends
+//! the far end). With `blend` side (the default) the side of the largest coverage (k / 8 n
+//! compared exactly; the first in the order above on a tie) gives the output, per channel the
+//! exact mean of the pixel weighted 8 n - k and its neighbour across that side weighted k
+//! ([`field::mean::Exact`] and its WGSL), rounded once to the nearest f32, ties to even; with
+//! no coverage the pixel weighted 8 alone. With `blend` full (Reshetov's blend over every
+//! covered side) each side's coverage becomes a whole weight w in 4096ths, 512 k / n rounded to
+//! the nearest (never halfway for n up to 17), and the output is the exact mean of the four
+//! neighbours weighted w each and the pixel weighted 4096 - Σ w, rounded once; where Σ w passes
+//! 4096 the pixel is weighted 0 and the neighbours' weights are taken over Σ w (so scaled down
+//! to sum to the whole, exactly; the pixel never gets a negative weight). Each weight differs
+//! from the real coverage by at most 1/8192 where Σ w <= 4096; where Σ w passes it (as at the
+//! end of a line one pixel wide: two sides near 1/2 and the end's 1/4) Reshetov's real blend
+//! would weight the pixel below 0, and each weight differs from its coverage over the
+//! coverages' sum by less than 1/4096 (at most 1.78/8192 over all sets of four coverages a run
+//! gives, the most at a side of 64/136 beside others of weights 2197). So the same words in
+//! scalar code and in WGSL. A straight edge has no coverage: its run ends
 //! where no edge crosses it, so its line lies on the edge itself. `reach` 0 (no end is ever
 //! found) or a `threshold` at or past every luma difference gives the input back bit for bit
 //! through the same arithmetic, but for -0 (an exact 0 is +0) and channels not finite (outside
@@ -53,6 +64,16 @@ fn part(i: i32, n: i32, far: bool) -> i32 {
     }
 }
 
+/// The whole weight of a pixel in the full blend.
+const WHOLE: i32 = 4096;
+
+/// The coverage k / (8 n) as a weight in [`WHOLE`]ths, rounded to the nearest (512 k / n is
+/// never halfway between two whole numbers for n up to 17).
+#[inline]
+fn share(k: i32, n: i32) -> i32 {
+    (1024 * k + n) / (2 * n)
+}
+
 /// The output at pixel `px` of `colours`, a frame `size` large, with the knobs of `node`.
 #[inline]
 fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
@@ -65,7 +86,8 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     let r = node.reach as i32;
     let c = at([0, 0]);
     let (mut best, mut whole, mut other) = (0, 8, c);
-    for d in SIDES {
+    let mut weights = [0; 4];
+    for (q, d) in SIDES.into_iter().enumerate() {
         let t = [d[1].abs(), d[0].abs()];
         let p = |j: i32, s: i32| [j * t[0] + s * d[0], j * t[1] + s * d[1]];
         let run = |j: i32| edge(p(j, 0), p(j, 1));
@@ -95,11 +117,23 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
         if k * whole > best * 8 * n {
             (best, whole, other) = (k, 8 * n, at(d));
         }
+        weights[q] = share(k, n);
     }
+    if !node.full {
+        return Rgb([0, 1, 2].map(|i| {
+            let mut mix = Exact::default();
+            mix.add(c[i], whole - best);
+            mix.add(other[i], best);
+            mix.mean()
+        }));
+    }
+    let sum: i32 = weights.iter().sum();
     Rgb([0, 1, 2].map(|i| {
         let mut mix = Exact::default();
-        mix.add(c[i], whole - best);
-        mix.add(other[i], best);
+        mix.add(c[i], WHOLE.max(sum) - sum);
+        for (d, w) in SIDES.into_iter().zip(weights) {
+            mix.add(at(d)[i], w);
+        }
         mix.mean()
     }))
 }
@@ -153,12 +187,17 @@ fn $self.end(px: vec2<u32>, d: vec2<i32>, t: vec2<i32>, w: i32, r: i32, screen: 
     return vec2<i32>(m, h);
 }
 
+fn $self.share(k: i32, n: i32) -> i32 {
+    return (1024 * k + n) / (2 * n);
+}
+
 fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let c = $self.at(px, 0, 0, screen);
     let r = i32(clamp(floor(f32($knob.reach)), 0.0, 8.0));
     var best = 0;
     var whole = 8;
     var other = c;
+    var weights = array<i32, 4>(0, 0, 0, 0);
     var sides = array<vec2<i32>, 4>(vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1));
     for (var q = 0; q < 4; q++) {
         let d = sides[q];
@@ -181,12 +220,23 @@ fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
             whole = 8 * n;
             other = $self.at(px, d.x, d.y, screen);
         }
+        weights[q] = $self.share(k, n);
     }
+    let full = f32($knob.blend) != 0.0;
+    let sum = weights[0] + weights[1] + weights[2] + weights[3];
     var o = vec3<f32>(0.0);
     for (var i = 0; i < 3; i++) {
         var mix: array<i32, 21>;
-        $self.exact_add(&mix, c[i], whole - best);
-        $self.exact_add(&mix, other[i], best);
+        if full {
+            $self.exact_add(&mix, c[i], max(4096, sum) - sum);
+            for (var q = 0; q < 4; q++) {
+                let d = sides[q];
+                $self.exact_add(&mix, $self.at(px, d.x, d.y, screen)[i], weights[q]);
+            }
+        } else {
+            $self.exact_add(&mix, c[i], whole - best);
+            $self.exact_add(&mix, other[i], best);
+        }
         o[i] = $self.exact_mean(&mix);
     }
     return Rgb(o.x, o.y, o.z);
@@ -199,6 +249,8 @@ pub struct Node {
     threshold: f32,
     /// The search's reach r, from the knob `reach`.
     reach: u32,
+    /// The knob `blend` in its mode full: every covered side mixed in.
+    full: bool,
 }
 
 /// `smooth` per pixel, for scalar code built together.
@@ -231,9 +283,9 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "morphological")],
         ..Component::new(
-            "Morphological antialiasing: luma edges, their runs and end shapes (L, Z, U) searched up to reach, each pixel mixed with its neighbour across the side of the largest coverage by the shape's line, exactly.",
+            "Morphological antialiasing: luma edges, their runs and end shapes (L, Z, U) searched up to reach, each pixel mixed with its neighbour across the side of the largest coverage by the shape's line (blend side) or with every covered neighbour (blend full), exactly.",
             mr_core::node_maker(|k| {
-                Box::new(Node { threshold: k.get("threshold") as f32, reach: field::window::whole(k.get("reach"), 0, MOST) })
+                Box::new(Node { threshold: k.get("threshold") as f32, reach: field::window::whole(k.get("reach"), 0, MOST), full: k.get("blend") != 0.0 })
             }),
         )
     }
@@ -263,8 +315,8 @@ mod tests {
             let colours: Vec<Rgb> =
                 (0..size[0] * size[1]).map(|_| Rgb(colour(&mut m))).collect();
             let threshold = [0.0, 0.0625, 0.5][m.below(3) as usize];
-            let offs = [Node { threshold, reach: 0 }, Node { threshold: 1e30, reach: 8 }];
-            let on = Node { threshold, reach: 8 };
+            let offs = [Node { threshold, reach: 0, full: false }, Node { threshold: 1e30, reach: 8, full: false }];
+            let on = Node { threshold, reach: 8, full: false };
             for y in 0..size[1] {
                 for x in 0..size[0] {
                     let i = (y * size[0] + x) as usize;
@@ -289,5 +341,36 @@ mod tests {
             }
         }
         assert!(changed > 500, "{changed} changed");
+    }
+
+    /// The end pixel of a line one pixel wide and 8 long, in the full blend: its sides above and
+    /// below covered 28 / 64 each (1792 of 4096), its end cap 2 / 8 (1024); their sum 4608
+    /// passes the whole pixel, so the three neighbours are mixed in those weights over 4608
+    /// and the pixel itself not at all.
+    #[test]
+    fn an_over_full_pixel_is_mixed_from_its_neighbours_alone() {
+        let size = [12, 7];
+        let (line, above, below, beside) = ([1.0; 3], [0.03, 0.0, 0.0], [0.0, 0.0, 0.03], [0.0; 3]);
+        let colours: Vec<Rgb> = (0..size[0] * size[1])
+            .map(|i| {
+                let (x, y) = (i % size[0], i / size[0]);
+                Rgb(match y {
+                    0..=2 => above,
+                    3 if (2..=9).contains(&x) => line,
+                    3 => beside,
+                    _ => below,
+                })
+            })
+            .collect();
+        let full = Node { threshold: 0.0625, reach: 8, full: true };
+        let got = smooth(&colours, [2, 3], size, &full);
+        let want = [0, 1, 2].map(|i| {
+            crate::mean::rounded(&[(line[i], 0), (beside[i], 1024), (above[i], 1792), (below[i], 1792)])
+        });
+        assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits));
+        assert_eq!([super::share(28, 8), super::share(2, 1)], [1792, 1024]);
+        let side = smooth(&colours, [2, 3], size, &Node { full: false, ..full });
+        let want = [0, 1, 2].map(|i| crate::mean::rounded(&[(line[i], 36), (above[i], 28)]));
+        assert_eq!(side.map(f32::to_bits), want.map(f32::to_bits));
     }
 }
