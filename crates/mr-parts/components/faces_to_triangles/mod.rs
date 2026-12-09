@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use crate::edges::{
     faces::{self, Face},
-    materials::pictures::Textures,
+    the_world::{self, materials::pictures::{self, Textures}},
     ray_query,
     triangles::{self, Coordinates, Triangle},
 };
 use crate::side::side;
-use mr_core::{Ray, Set, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{PickParts, Ray, Set, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// The two triangles of `face`: the square's corners p00, p10, p01, p11 (steps along the axes
 /// after the normal's, `b` then `c`, in the cell's own order), (p00, p10, p11) and (p00, p11,
@@ -62,20 +62,42 @@ pub fn triangles(set: &faces::Value) -> Vec<Triangle> {
     set.iter().flat_map(triangles_of).collect()
 }
 
-struct Node;
+/// The triangles of the faces holding the parts set in `held` ([`triangles_mapped`]).
+struct Mapped<'a, 'b>(&'a faces::Value, &'a Textures, &'a mut Io<'b>);
+
+impl PickParts for Mapped<'_, '_> {
+    type Out = ();
+    fn make<S: Set>(self) {
+        let out: Vec<Triangle<S>> = self.0.iter().flat_map(|f| triangles_mapped::<S>(f, self.1)).collect();
+        self.2.put::<triangles::Value<S>>(0, Arc::new(out));
+    }
+}
+
+/// `held`: the parts its triangles hold; `textured`: made with textures (the input `pictures`).
+struct Node {
+    held: u32,
+    textured: bool,
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let set: &faces::Value = io.input(0);
-        let out = triangles(set);
-        io.put::<triangles::Value>(0, Arc::new(out));
+        let set: faces::Value = io.input::<faces::Value>(0).clone();
+        if self.held == 0 {
+            io.put::<triangles::Value>(0, Arc::new(triangles(&set)));
+            return;
+        }
+        let pics = if self.textured { io.input::<pictures::Value>(1).clone() } else { Default::default() };
+        triangles::pick(self.held, Mapped(&set, &pics, io));
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![faces::port("faces")],
-        outputs: vec![triangles::port("triangles")],
+        inputs: vec![
+            faces::port("faces"),
+            the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
+        ],
+        outputs: vec![triangles::port("triangles").gives(triangles::COORDINATES)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
@@ -86,7 +108,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         ..Component::new(
             "Two triangles to each face, wound to face as it does.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0), textured: k.with(crate::featured::TEXTURES.name) })),
         )
     }
 }
@@ -122,12 +144,13 @@ mod tests {
     /// words are those of the triangles as declared.
     #[test]
     fn a_mesh_from_faces_holds_its_faces_rectangles_at_its_corners() {
-        use crate::edges::materials::pictures::{Face as Mapping, Picture};
+        use crate::edges::the_world::materials::pictures::{Face as Mapping, Picture};
         use mr_core::Element;
         let rect = |s: u32| Mapping { id: s, at: [10 * s, s], size: [4 + s, 8] };
         let textures = Textures {
             map: Picture { size: [64, 16], texels: vec![[0.0; 3]; 64 * 16] },
             faces: vec![[None; 6], std::array::from_fn(|s| Some(rect(s as u32)))],
+            data: vec![],
         };
         for axis in 0..3 {
             for sign in [1i8, -1] {

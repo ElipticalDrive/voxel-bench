@@ -18,6 +18,9 @@ impl Items for Value {
     fn meet(&self, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
         meet(&self[i as usize], o, d, tmax)
     }
+    fn input(io: &mr_core::Io, i: usize) -> Self {
+        super::input(io, i)
+    }
     fn material(&self, i: u32) -> u16 {
         self[i as usize].material
     }

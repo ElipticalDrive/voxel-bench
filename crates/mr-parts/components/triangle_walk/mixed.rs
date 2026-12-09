@@ -50,7 +50,7 @@ struct Node(Resolve, u32);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let tris: &triangles::Value = io.input(0);
+        let tris = &triangles::input(io, 0);
         ray_query::put(io, 0, self.1, Edges(tris.clone(), self.0));
     }
 }

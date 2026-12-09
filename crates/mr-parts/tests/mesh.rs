@@ -208,7 +208,7 @@ fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_d
         let on = if gpu { " in gpu" } else { "" };
         let mut t = if gpu { "kernel gpu = gpu\n" } else { "" }.to_string() + "input view : camera data w=64 h=64\n";
         for k in 0..2 {
-            t += &format!("node m{k} = random_triangles touch=1 range=2 seed={}\nnode q{k} = triangle_query\n", seed + 100 * k);
+            t += &format!("node m{k} = random_triangles count=24 touch=1 range=2 seed={}\nnode q{k} = triangle_query\n", seed + 100 * k);
             t += &format!("edge m{k}.triangles -> q{k}.triangles\noutput m{k} = m{k}.triangles\n");
         }
         t += &format!("node j = query_join{on}\nedge q0.query -> j.first\nedge q1.query -> j.second\n");
@@ -226,7 +226,10 @@ fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_d
         let run = |gpu| {
             let out = program(&text(gpu, seed))?.frame().unwrap_or_else(|e| panic!("{e:?}"));
             let words = |n: &str| out.iter().find(|o| o.name == n).unwrap().words.clone();
-            let meshes = ["m0", "m1"].map(|n| words(n).as_chunks::<10>().0.to_vec());
+            // An output holds every part its producer gives: the corners and material lead each
+            // of its 24 triangles.
+                        let lead = |c: &[u32]| <[u32; 10]>::try_from(&c[..10]).unwrap();
+            let meshes = ["m0", "m1"].map(|n| words(n).chunks_exact(words(n).len() / 24).map(lead).collect::<Vec<_>>());
             Some((meshes, ["h0", "h1", "h2"].map(|n| mr_testing::hits8(&words(n), 64 * 64))))
         };
         let (meshes, cpu) = run(false).unwrap();

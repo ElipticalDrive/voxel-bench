@@ -33,7 +33,7 @@ pub fn hit<I: Items, O: Set>(
 impl<I: Items, T: Walk> DynNode for Node<I, T> {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.update(io.input::<I>(0));
+            self.update(&I::input(io, 0));
         } else {
             put(io, 0, self.held, self.query());
         }

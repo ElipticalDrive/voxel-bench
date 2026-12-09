@@ -6,19 +6,24 @@
 //! triangle, so a list in another order differs everywhere it differs.
 mod known;
 
-use std::sync::Arc;
 
 use crate::edges::{
-    faces,
+    faces, ray_query,
+    the_world::{self, materials::pictures},
     triangles::{self, Triangle},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use crate::side::side;
+use mr_core::{Ray, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-struct Node;
+/// `held`: the parts its triangles hold; `textured`: made with textures (the input `pictures`).
+struct Node {
+    held: u32,
+    textured: bool,
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let set: &faces::Value = io.input(0);
+        let set: faces::Value = io.input::<faces::Value>(0).clone();
         let mut out = vec![];
         for f in set.iter() {
             let a = f.axis();
@@ -41,14 +46,29 @@ impl DynNode for Node {
                 out.push(Triangle { corners, material: f.material, parts: crate::edges::triangles::none() });
             }
         }
-        io.put::<triangles::Value>(0, Arc::new(out));
+        // With the coordinates: each corner's place on the face (as a hit there has it) taken
+        // into the rectangle of the face's mapping, in f64.
+        let pics: pictures::Value = if self.textured { io.input::<pictures::Value>(1).clone() } else { Default::default() };
+        let coordinates = |k: usize, t: &Triangle| {
+            let f = &set[k / 2];
+            let n = f.normal.map(f32::from);
+            let m = (f.material as usize).checked_sub(1).and_then(|i| pics.faces.get(i)).and_then(|s| s[side(n)])?;
+            Some(t.corners.map(|p| {
+                let at = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, f.cell, n);
+                [0, 1].map(|i| (f64::from(m.at[i]) + f64::from(at[i]) * f64::from(m.size[i])) as f32)
+            }))
+        };
+        triangles::give(io, 0, self.held, out, coordinates);
     }
 }
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![faces::port("faces")],
-        outputs: vec![triangles::port("triangles")],
+        inputs: vec![
+            faces::port("faces"),
+            the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
+        ],
+        outputs: vec![triangles::port("triangles").gives(triangles::COORDINATES)],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
@@ -60,7 +80,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: two triangles to each face, the winding tried and turned by the cross product.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0), textured: k.with(crate::featured::TEXTURES.name) })),
         )
     }
 }

@@ -92,7 +92,7 @@ ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u
 impl ray_query::Holding for Node {
     fn run<O: Set>(&mut self, io: &mut Io) {
         let cam: &camera::Value = io.input(1);
-        let tris: &triangles::Value = io.input(0);
+        let tris = &triangles::input(io, 0);
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
         let (values, near) = ray_query::nearest_wins::<O, _>(size, tris.iter(), |i, count, tri, landed| {

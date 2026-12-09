@@ -10,7 +10,7 @@ pub mod trees;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Has, Nil, Not, Number, PickParts, Port, Set, Stored, TypePart, math::rounding_steps, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Has, Nil, Not, Number, Parts, PickParts, Port, Set, Stored, TypePart, math::rounding_steps, measure_of};
 
 /// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
 /// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
@@ -578,14 +578,20 @@ impl PickParts for TrianglesPort {
     }
 }
 
-/// The port of the triangles holding the parts set in `held`: what its type states as
-/// [`mr_core::Parts::variant`] once every producer of triangles gives its parts on demand (a value asked
-/// for a part is of the type holding it, so until then the port states none).
+/// The port of the triangles holding the parts set in `held` ([`mr_core::Parts::variant`]): its
+/// producers give the parts on demand, a value asked for a part of the type holding it.
 fn variant(held: u32) -> Port {
-    pick(held, TrianglesPort).category(Category::new(
-        "triangles",
-        "A mesh of triangles in world coordinates, each with a material.",
-    ))
+    pick(held, TrianglesPort)
+        .category(Category::new(
+            "triangles",
+            "A mesh of triangles in world coordinates, each with a material.",
+        ))
+        .parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: false })
+}
+
+/// The bits of the parts the value on output `output` holds, as its node's knobs say.
+pub fn held_out(k: &mr_core::Knobs, output: usize) -> u32 {
+    PARTS.iter().enumerate().filter(|(_, p)| k.output_holds(output, p.name)).fold(0, |m, (b, _)| m | 1 << b)
 }
 
 /// A port carrying triangles (as declared: holding no part); stored, one `Triangle` per item.
@@ -604,4 +610,58 @@ fn upload<S: Set>(v: &mr_core::Value) -> Vec<u32> {
 fn download<S: Set>(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     let tris = words.chunks_exact(Triangle::<S>::WORDS).map(Triangle::<S>::read).collect();
     Box::new(Arc::new(tris) as Value<S>)
+}
+
+/// Writes `plain` to output `output` of `io` holding the parts set in `held`: with the
+/// coordinates, triangle `k`'s from `coordinates(k, triangle)` (none: all zero).
+pub fn give(io: &mut mr_core::Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) {
+    if held == 0 {
+        io.put::<Value>(output, Arc::new(plain));
+        return;
+    }
+    pick(held, Give(io, output, plain, coordinates));
+}
+
+/// [`give`] with the set held.
+struct Give<'a, 'b, F>(&'a mut mr_core::Io<'b>, usize, Vec<Triangle>, F);
+
+impl<F: Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>> PickParts for Give<'_, '_, F> {
+    type Out = ();
+    fn make<S: Set>(self) {
+        let Give(io, output, plain, coordinates) = self;
+        let out: Vec<Triangle<S>> = plain
+            .iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let held = Triangle { corners: t.corners, material: t.material, parts: S::NONE };
+                match coordinates(k, t) {
+                    Some(c) => held.with::<Coordinates>(|| c),
+                    None => held,
+                }
+            })
+            .collect();
+        io.put::<Value<S>>(output, Arc::new(out));
+    }
+}
+
+/// The triangles on input `i` of `io` as declared, holding no part: as given where they hold
+/// none, else each narrowed to its corners and material (a reader not reading a part another
+/// reader of the same value asks for).
+pub fn input(io: &mr_core::Io, i: usize) -> Value {
+    let v = io.value(i).unwrap_or_else(|| panic!("input {i} has no value this frame"));
+    if let Some(t) = v.downcast_ref::<Value>() {
+        return t.clone();
+    }
+    pick((1 << PARTS.len()) - 1, Narrow(&**v)).unwrap_or_else(|| panic!("input {i} is no triangles"))
+}
+
+/// [`input`] for the wider set held.
+struct Narrow<'a>(&'a (dyn std::any::Any + Send + Sync));
+
+impl PickParts for Narrow<'_> {
+    type Out = Option<Value>;
+    fn make<S: Set>(self) -> Option<Value> {
+        let w = self.0.downcast_ref::<Value<S>>()?;
+        Some(Arc::new(w.iter().map(|t| Triangle { corners: t.corners, material: t.material, parts: Plain::NONE }).collect()))
+    }
 }

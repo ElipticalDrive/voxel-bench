@@ -46,7 +46,7 @@ ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2]
 
 impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let set: &triangles::Value = io.input(0);
+        let set = &triangles::input(io, 0);
         let cam: &camera::Value = io.input(1);
         let screen = io.extent;
         let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, set, &**cam));

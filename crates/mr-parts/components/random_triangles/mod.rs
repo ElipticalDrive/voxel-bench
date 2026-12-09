@@ -9,13 +9,14 @@
 //! the first, one in four lying on the first instead; with `touch` 2 the squares are of 1, 2 or 4
 //! cells a side and start within 2 cells of the origin ([`triangles::CROWDED`]). `seed` chooses all of it; each frame's mesh
 //! is new.
-use std::sync::Arc;
 
 use crate::edges::triangles::{self, Triangle};
 use crate::random::{self, hash};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
 struct Node {
+    /// The parts its triangles hold.
+    held: u32,
     seed: u32,
     count: u32,
     range: u32,
@@ -77,15 +78,20 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let tris = (0..self.count).map(|k| if self.touch != 0 { self.touching(k) } else { self.triangle(k) }).collect();
+        // With the coordinates, each corner somewhere in a map of 64 by 64 texels.
+        let at = |k: usize, c: u32| {
+            let r = self.random(16 * k as u32 + 11 + c);
+            [(r % 64) as f32, (r >> 8 & 63) as f32]
+        };
+        triangles::give(io, 0, self.held, tris, |k, _| Some([0, 1, 2].map(|c| at(k, c))));
         self.frame += 1;
-        io.put::<triangles::Value>(0, Arc::new(tris));
     }
 }
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
-        outputs: vec![triangles::port("triangles").within(triangles::TOUCHING, &[("touch", 1.0)]).within(triangles::CROWDED, &[("touch", 2.0)])],
+        outputs: vec![triangles::port("triangles").gives(triangles::COORDINATES).within(triangles::TOUCHING, &[("touch", 1.0)]).within(triangles::CROWDED, &[("touch", 2.0)])],
         knobs: vec![
             knob("seed", 1.0, "which sample"),
             knob("count", 24.0, "triangles a frame"),
@@ -102,7 +108,7 @@ pub fn component() -> Component {
         meta: &[("is", "generator")],
         ..Component::new(
             "Random meshes, for the checks of components.",
-            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, touch: k.get("touch") as u32, frame: 0 })),
+            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, touch: k.get("touch") as u32, frame: 0, held: triangles::held_out(k, 0) })),
         )
     }
 }

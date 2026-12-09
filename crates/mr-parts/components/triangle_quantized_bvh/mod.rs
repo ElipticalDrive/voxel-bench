@@ -145,7 +145,7 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let tris: &triangles::Value = io.input(0);
+            let tris = &triangles::input(io, 0);
             if **tris != *self.tris || self.version == 0 {
                 self.tris = tris.clone();
                 self.rebuild();

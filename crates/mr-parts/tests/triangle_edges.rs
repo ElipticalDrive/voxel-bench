@@ -18,7 +18,7 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
     for seed in 1..=3 {
         let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
         let text = format!(
-            "{kernel}input view : camera data w={} h={}\nnode m = random_triangles touch=1 seed={seed}\n\
+            "{kernel}input view : camera data w={} h={}\nnode m = random_triangles count=24 touch=1 seed={seed}\n\
              node q = triangle_query\nedge m.triangles -> q.triangles\noutput m = m.triangles\n\
              node p = query_probe{on} aim=1 seed={seed}\n\
              edge q.query -> p.query\nedge view -> p.view\noutput h = p.hits\n",
@@ -31,7 +31,10 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
             let frame = mr_testing::outputs_at(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}"));
             let words = |n: &str| frame.iter().find(|o| o.name == n).unwrap().words.clone();
             let (mesh, hits) = (words("m"), words("h"));
-            out.push((seed, mesh.as_chunks::<10>().0.to_vec(), mr_testing::hits8(&hits, (SIZE[0] * SIZE[1]) as usize)));
+            // An output holds every part its producer gives: the corners and material lead each
+            // of its 24 triangles.
+                        let mesh = mesh.chunks_exact(mesh.len() / 24).map(|c| <[u32; 10]>::try_from(&c[..10]).unwrap()).collect();
+            out.push((seed, mesh, mr_testing::hits8(&hits, (SIZE[0] * SIZE[1]) as usize)));
         }
     }
     Some(out)

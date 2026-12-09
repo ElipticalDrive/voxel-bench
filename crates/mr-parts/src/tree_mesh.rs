@@ -23,6 +23,11 @@ pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
     fn material(&self, i: u32) -> u16;
     /// The orientation of item `i`, met on the side `facing`.
     fn orientation(&self, i: u32, facing: bool) -> [f32; 3];
+    /// The items on input `i` of `io` (the type's own reading of it, where a value may hold
+    /// parts the query does not read).
+    fn input(io: &mr_core::Io, i: usize) -> Self {
+        io.input::<Self>(i).clone()
+    }
     /// Their stored form, and back.
     fn words(&self) -> Vec<u32>;
     fn read(words: &[u32]) -> Self;
