@@ -17,11 +17,11 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Plain, RayQuery, Set},
+    ray_query::{self, Exit, Full, Hit, Plain, RayQuery, Set},
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, pictures::{self, Textures, Textured}}},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Domain, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, Write};
+use mr_core::{Access, Domain, ElementPart, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
 
 /// The subtype: how the terms are put together.
 const LIGHT: MetaField = MetaField {
@@ -73,6 +73,11 @@ pub fn hits() -> Port {
 
 /// The function `colour` over the view's pixels, reading [`ports`], in `apis`.
 pub fn function(apis: Vec<&'static str>) -> FnDecl {
+    function_of(apis, false)
+}
+
+/// [`function`], reading the query `behind` too where `transparent` ([`behind`]).
+pub fn function_of(apis: Vec<&'static str>, transparent: bool) -> FnDecl {
     FnDecl {
         reads: vec![
             Read::Input { input: 0, how: Access::AtOwn },
@@ -82,7 +87,10 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
             Read::Input { input: 5, how: Access::Calls },
             Read::Input { input: 6, how: Access::Calls },
             Read::Input { input: 7, how: Access::AtAny },
-        ],
+        ]
+        .into_iter()
+        .chain(transparent.then_some(Read::Input { input: 8, how: Access::Calls }))
+        .collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis,
@@ -97,6 +105,43 @@ pub fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], ligh
     if query.cast(&Ray { origin, dir: d }, lights::reach(light, origin)).is_none() { 1.0 } else { 0.0 }
 }
 
+/// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
+/// read): a miss shows the sky; each light seen wholly where one ray towards it meets nothing
+/// (`sky::sun::shade`); with `pics`, the surface's colour by them.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn shadowed<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+) -> Rgb {
+    if h.material == 0 {
+        return Rgb(l.sky);
+    }
+    let n = h.part::<ray_query::Orientation>();
+    let at = || (ray_query::side(n), h.part::<ray_query::Place>());
+    sky::sun::shade(pictures::surface(list, pics, h.material, at), n, h.t, ray, l, ls, |o, li, d| shadow(query, o, li, d))
+}
+
+/// How far the references move the hit point off the face, along its orientation.
+pub const OFFSET: f32 = 1.0 / 1024.0;
+
+/// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
+/// read), as plainly as it is stated: a miss shows the sky; the surface's colour (by `pics` where
+/// given) times the side's light, plus [`added`]'s direct terms from the hit point (the ray at
+/// `t` moved [`OFFSET`] along the orientation, each step an f32 one). For the references.
+#[allow(clippy::too_many_arguments)]
+pub fn shadowed_plainly<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+) -> Rgb {
+    if h.material == 0 {
+        return Rgb(l.sky);
+    }
+    let n = h.part::<ray_query::Orientation>();
+    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<ray_query::Place>()));
+    let side = l.side(n);
+    let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
+    added([0, 1, 2].map(|k| c[k] * side), c, n, origin, ls, query)
+}
+
 /// What a node of this type reads for a pixel besides its hit.
 pub struct Inputs<'a> {
     pub list: &'a [materials::Material],
@@ -104,6 +149,8 @@ pub struct Inputs<'a> {
     pub lights: &'a [Light],
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
     pub pics: Option<&'a Textures>,
+    /// The query repeated behind a surface letting light through: only with transparency.
+    pub behind: Option<&'a (dyn RayQuery<ray_query::Exiting> + Send + Sync)>,
 }
 
 /// Runs a node's rows with hits holding `S`, made with the features `F`: `shade(px, hit, ray,
@@ -117,7 +164,8 @@ pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, 
     let cam: &camera::Value = io.input(5);
     let query = ray_query::input::<Plain>(io, 6);
     let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-    let inputs = Inputs { list, sky, lights, query: &*query, pics };
+    let behind = mr_core::holds::<F, Transparent>().then(|| ray_query::input::<ray_query::Exiting>(io, 8));
+    let inputs = Inputs { list, sky, lights, query: &*query, pics, behind: behind.as_deref() };
     let (extent, rows) = (io.extent, io.rows);
     let row = hits.rows(extent[0], rows);
     let w = extent[0] as usize;
@@ -143,4 +191,100 @@ pub fn added<I: Set, Q: RayQuery<I> + ?Sized>(ambient: [f32; 3], c: [f32; 3], n:
         }
     }
     Rgb(sums.map(|e| e.sum()))
+}
+
+pub use crate::edges::the_world::materials::pictures::TRANSMISSION;
+
+/// [`crate::featured::TRANSPARENCY`] as a member of the set of features a node is made with.
+pub struct Transparent;
+
+impl ElementPart for Transparent {
+    const PART: TypePart = crate::featured::part(crate::featured::TRANSPARENCY);
+    type Value = ();
+    const NONE: () = ();
+}
+
+/// The hits a transparent component reads: as [`hits`], and with transparency where the ray
+/// leaves what it hit.
+pub fn hits_through() -> Port {
+    hits().reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY)
+}
+
+/// The query a transparent component repeats behind a surface letting light through, existing
+/// only with transparency: its hits holding their orientation and where the ray leaves them, so
+/// a walk giving no exit cannot feed it.
+pub fn behind() -> Port {
+    ray_query::port("behind")
+        .reads(ray_query::ORIENTATION)
+        .reads(ray_query::EXIT)
+        .only_with(crate::featured::TRANSPARENCY)
+        .optional()
+}
+
+/// How far a query behind a surface reaches, in units of the ray's direction.
+pub const BEHIND: f32 = 1000.0;
+
+/// The share of light `material` (not 0) lets through on `side` at `place`: the texel of
+/// [`TRANSMISSION`], each component kept within 0 to 1; none (all 0) without textures or where
+/// the world maps no such texture there.
+#[inline]
+pub fn transmission(pics: Option<&Textures>, material: u16, side: usize, place: [f32; 2]) -> [f32; 3] {
+    pics.and_then(|p| p.datum(TRANSMISSION, material, side, place)).map_or([0.0; 3], |c| c.map(|x| x.clamp(0.0, 1.0)))
+}
+
+/// The share hit `h` (met along `ray`) lets through ([`transmission`] at its side and place);
+/// none on a miss.
+#[inline]
+pub fn share(h: &Hit<Full>, pics: Option<&Textures>) -> [f32; 3] {
+    if h.material == 0 {
+        return [0.0; 3];
+    }
+    let n = h.part::<ray_query::Orientation>();
+    transmission(pics, h.material, ray_query::side(n), h.part::<ray_query::Place>())
+}
+
+/// The ray past hit `h` of `ray`: from where `ray` leaves what it hit plus `offset`, in the same
+/// direction.
+#[inline]
+pub fn past(h: &Hit<Full>, ray: &Ray, offset: f32) -> Ray {
+    let t = h.part::<Exit>() + offset;
+    Ray { origin: [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t), dir: ray.dir }
+}
+
+/// The hit of `query` along `ray` up to [`BEHIND`], holding every part: those it gives, and the
+/// place its caster gives ([`Hit::placed`]); a miss where it meets nothing.
+#[inline]
+pub fn behind_hit<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> Hit<Full> {
+    query.cast(ray, BEHIND).map_or(Hit::MISS, |b| b.to::<Full>().placed(ray))
+}
+
+/// Front to back along the camera's ray: the colour `shade(hit, ray)` gives each surface met
+/// (the sky on a miss), each weighted by the share of light let through by the surfaces before
+/// it and by the share it does not let through itself ([`share`]), the query `behind` repeated
+/// from just past each surface letting light through (`offset` past where the ray leaves it),
+/// until a surface lets nothing through, the sky, or `layers` surfaces were met; the light let
+/// through the last of those is lost. Each step an f32 one. Without `behind` (transparency
+/// off): `shade(h, ray)` alone.
+#[allow(clippy::too_many_arguments)]
+pub fn through<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+    h: &Hit<S>, ray: &Ray, behind: Option<&Q>, pics: Option<&Textures>, offset: f32, layers: u32,
+    shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
+) -> Rgb {
+    let (mut h, mut ray) = (h.to::<Full>(), *ray);
+    let Some(query) = behind else { return shade(&h, &ray) };
+    let (mut out, mut left) = ([0.0f32; 3], [1.0f32; 3]);
+    for _ in 0..layers {
+        let c = shade(&h, &ray);
+        let s = share(&h, pics);
+        (0..3).for_each(|k| {
+            out[k] += left[k] * (1.0 - s[k]) * c[k];
+            left[k] *= s[k];
+        });
+        if h.material == 0 || left == [0.0; 3] {
+            break;
+        }
+        ray = past(&h, &ray, offset);
+        h = behind_hit(query, &ray);
+    }
+    Rgb(out)
 }

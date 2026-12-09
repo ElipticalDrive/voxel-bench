@@ -246,6 +246,16 @@ pub type Full = declared!(every, Has);
 /// No part held: a hit as declared.
 pub type Plain = declared!(every, Not);
 
+/// Hits holding their orientation and where the ray leaves what it hit: what a query repeated
+/// behind a surface is read as.
+#[cfg(not(feature = "planted"))]
+pub type Exiting = mr_core::Has<Orientation, mr_core::Not<Direction, mr_core::Not<Place, mr_core::Has<Exit, mr_core::Nil>>>>;
+/// Hits holding their orientation and where the ray leaves what it hit: what a query repeated
+/// behind a surface is read as.
+#[cfg(feature = "planted")]
+pub type Exiting =
+    mr_core::Has<Orientation, mr_core::Not<planted::Mark, mr_core::Not<Direction, mr_core::Not<Place, mr_core::Has<Exit, mr_core::Nil>>>>>;
+
 /// Where a ray first meets the world; `S`: the parts it holds ([`Set`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit<S = Plain> {

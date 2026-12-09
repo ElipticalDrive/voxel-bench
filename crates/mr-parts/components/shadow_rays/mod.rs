@@ -12,27 +12,20 @@ use std::marker::PhantomData;
 use crate::edges::{
     camera::Camera,
     field,
-    the_world::lighting::{lights, sky::{self, sun, Lights}},
+    the_world::lighting::{lights, sky::{self, Lights}},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
+    ray_query::{self, Hit, RayQuery, Set},
 };
 use crate::nodes::sunlit_shading::{self, Inputs};
 use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
 
-/// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
-/// read): each light seen wholly where one ray towards it meets nothing; with `pics`, the
-/// surface's colour by them.
+/// The colour of hit `h`, met along `ray` ([`sunlit_shading::shadowed`]).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[lights::Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
-    if h.material == 0 {
-        return Rgb(l.sky);
-    }
-    let n = h.part::<Orientation>();
-    let at = || (ray_query::side(n), h.part::<Place>());
-    sun::shade(pictures::surface(list, pics, h.material, at), n, h.t, ray, l, ls, |o, li, d| sunlit_shading::shadow(query, o, li, d))
+    sunlit_shading::shadowed(h, ray, list, l, ls, query, pics)
 }
 
 /// The same per pixel, in WGSL: the side's light unoccluded, each light seen by one ray.

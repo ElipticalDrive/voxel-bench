@@ -38,6 +38,11 @@ mod tests;
 
 pub use crate::featured::TEXTURES;
 
+/// The name of the texture used as data ([`Textures::datum`]) that describes the share of light
+/// a material lets through on a face: red, green and blue each the share of that colour, kept
+/// within 0 to 1 by its readers; a face it maps no texture on lets nothing through.
+pub const TRANSMISSION: &str = "transmission";
+
 /// [`TEXTURES`] as a member of the set of features a node is made with (`crate::featured`):
 /// the textures are passed beside the set, by reference.
 pub struct Textured;

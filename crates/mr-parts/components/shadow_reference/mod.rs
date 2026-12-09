@@ -16,29 +16,19 @@ use crate::edges::{
     field::self,
     the_world::lighting::sky::Lights,
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
+    ray_query::{self, Hit, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Component, DynNode, Io, PickParts, Ray};
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs};
 
-/// How far the hit point is moved off the face, along its orientation.
-const OFFSET: f32 = 1.0 / 1024.0;
-/// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
-/// read).
+/// The colour of hit `h`, met along `ray` ([`sunlit_shading::shadowed_plainly`]).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
-    if h.material == 0 {
-        return Rgb(l.sky);
-    }
-    let n = h.part::<Orientation>();
-    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
-    let side = l.side(n);
-    let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
-    sunlit_shading::added([0, 1, 2].map(|k| c[k] * side), c, n, origin, ls, query)
+    sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, pics)
 }
 
 /// The node; its field: the parts its hits hold.
