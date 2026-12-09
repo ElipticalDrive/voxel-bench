@@ -104,15 +104,16 @@ impl ElementPart for Exit {
 /// The weights of a triangle's corners where the ray met it, and the triangle, as a part of hits:
 /// `[w1, w2]` the weights of its second and third corner (the first's `1 - w1 - w2`), the point
 /// met in the triangle's plane as the corners weighted so (its barycentric coordinates, as
-/// [`crate::edges::triangles::reference::weights`] defines them), and the triangle's index in
-/// the list met. Given by queries over triangles alone (a hit on anything else gives none), so
+/// [`crate::edges::triangles::reference::weights`] defines them), and the triangle's id: its index
+/// in the list met plus one, 0 where no triangle was met (so a field joining hits on blocks and
+/// on triangles tells them apart without a further part). Given by queries over triangles alone (a hit on anything else gives none), so
 /// a reader finds a place in what the triangle holds per corner without asking who made it.
 pub struct Weights;
 
 impl ElementPart for Weights {
     const PART: TypePart = TypePart {
         name: WEIGHTS,
-        doc: "the weights of the second and third corner of the triangle met at the point met (the first's 1 - w1 - w2) and the triangle's index in its list; all zero where no triangle was met",
+        doc: "the weights of the second and third corner of the triangle met at the point met (the first's 1 - w1 - w2) and the triangle's id, its index in its list plus one; all zero (id 0) where no triangle was met",
         needs: &[],
     };
     type Value = ([f32; 2], u32);

@@ -44,8 +44,8 @@ pub(crate) use meet_wgsl;
 /// facing, behind) -> $type.query`, the distance `t`, the cell `behind` past it, the material
 /// and, where asked for, the unit normal turned towards the side the ray came from (`facing`:
 /// it met the side the corners' normal points to; [`orientation32`]) and the corners' weights
-/// with the triangle's index ([`weights`], `triangle_weights`). Needs `triangle_cross` and the
-/// list's tenth word per triangle as the material.
+/// with the triangle's id, its index plus one ([`weights`], `triangle_weights`). Needs
+/// `triangle_cross` and the list's tenth word per triangle as the material.
 macro_rules! hit_wgsl {
     () => {
         concat!(
@@ -61,7 +61,7 @@ macro_rules! hit_wgsl {
             "$end\n",
             "$holds query.weights\n",
             "    let w = triangle_weights($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), ray.origin, ray.dir);\n",
-            "    h.w1 = w.x; h.w2 = w.y; h.id = k;\n",
+            "    h.w1 = w.x; h.w2 = w.y; h.id = k + 1u;\n",
             "$end\n",
             "    return h;\n",
             "}\n"
@@ -175,6 +175,15 @@ pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
     let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     let s = if facing { l } else { -l };
     n.map(|c| c / s)
+}
+
+/// The place in the texture map of a hit on a triangle whose corners lie at `at` in it
+/// ([`Coordinates`]), from the hit's weights `w` of corners b and c ([`weights`]): the corners'
+/// coordinates weighted, `a + w1 (b - a) + w2 (c - a)`, in `f32`; what
+/// [`reference::interpolated`] gives of the point met, rounded.
+pub fn mapped(at: [[f32; 2]; 3], w: [f32; 2]) -> [f32; 2] {
+    let [a, b, c] = at;
+    [0, 1].map(|i| a[i] + w[0] * (b[i] - a[i]) + w[1] * (c[i] - a[i]))
 }
 
 /// The weights of corners b and c of the triangle `corners` where the ray from `o` along `d`

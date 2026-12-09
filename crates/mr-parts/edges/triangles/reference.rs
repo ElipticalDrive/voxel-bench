@@ -134,11 +134,11 @@ pub fn weights(corners: [V; 3], p: V) -> [f64; 3] {
 
 /// The hit's part [`crate::edges::ray_query::Weights`] on triangle `tri`, listed `i`th, met at
 /// `t` along the ray from `o` along `d`: the [`weights`] of its second and third corner at the
-/// point met, rounded, and `i`.
+/// point met, rounded, and its id `i + 1` (0 is no triangle).
 pub fn weights_of<S>(tri: &Triangle<S>, i: u32, o: V, d: V, t: f64) -> ([f32; 2], u32) {
     let p = [0, 1, 2].map(|k| o[k] + d[k] * t);
     let w = weights(tri.corners.map(|c| c.map(f64::from)), p);
-    ([w[1] as f32, w[2] as f32], i)
+    ([w[1] as f32, w[2] as f32], i + 1)
 }
 
 #[cfg(test)]
@@ -157,5 +157,54 @@ mod tests {
         assert_eq!(interpolated(CORNERS, AT, [1.0, 1.0, 2.0]), [12.0, 8.0]);
         let flat = [[0.0; 3], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]];
         assert_eq!(interpolated(flat, AT, [0.5; 3]), AT[0]);
+    }
+
+    /// The hit's weights in `f32` (`triangles::weights`, Möller and Trumbore's) against the
+    /// definition in `f64` ([`super::weights`] of the point met): the same where the numbers are
+    /// whole quarters, within a few rounding steps of `f32` on a slanted triangle met slanting.
+    #[test]
+    fn the_weights_of_a_hit_are_those_the_definition_gives_of_the_point_met() {
+        use super::super::weights as weights32;
+        let up = [0.0, 0.0, 1.0];
+        let corners32 = CORNERS.map(|c| c.map(|x| x as f32));
+        // Up through (1, 0.5): in the plane z = 1 + y (corner c at (0, 2, 3)), weights
+        // [1 / 4, 1 / 4]: a + (b - a) / 4 + (c - a) / 4 = (1, 0.5, 1.5).
+        let p = [1.0, 0.5, 1.5];
+        let w = super::weights(CORNERS, p);
+        assert_eq!(w, [0.5, 0.25, 0.25]);
+        assert_eq!(weights32(corners32, [1.0, 0.5, 0.0], up), [0.25, 0.25]);
+        // Each corner weighs itself alone.
+        for (k, c) in CORNERS.iter().enumerate() {
+            let w = super::weights(CORNERS, *c);
+            assert_eq!(w, [0, 1, 2].map(|j| if j == k { 1.0 } else { 0.0 }));
+        }
+        let slanted = [[5.0, 0.0, 0.0], [5.0, 4.0, 1.0], [6.0, 0.0, 4.0]];
+        for (o, d) in [([0.0, 1.0, 1.25], [1.0, 0.0, 0.0]), ([0.1, 0.3, 0.7], [1.0, 0.13, 0.21])] {
+            let w32 = weights32(slanted, o, d);
+            let (o64, d64) = (o.map(f64::from), d.map(f64::from));
+            let s64 = slanted.map(|c| c.map(f64::from));
+            let n = super::cross(super::sub(s64[1], s64[0]), super::sub(s64[2], s64[0]));
+            let t = super::dot(n, super::sub(s64[0], o64)) / super::dot(n, d64);
+            let w = super::weights(s64, [0, 1, 2].map(|k| o64[k] + d64[k] * t));
+            for k in 0..2 {
+                assert!((f64::from(w32[k]) - w[k + 1]).abs() < 1e-6, "{o:?} {d:?}: {w32:?} against {w:?}");
+            }
+        }
+        // A ray in the plane: none.
+        assert_eq!(weights32(corners32, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), [0.0, 0.0]);
+    }
+
+    /// The place in the map from a hit's weights (`triangles::mapped`) against the definition
+    /// ([`interpolated`] of the point met): the same at the corners, an edge's middle and the
+    /// point weighing a quarter each of b and c, whose numbers are whole quarters.
+    #[test]
+    fn the_place_in_the_map_from_the_weights_is_the_interpolated_coordinate() {
+        let at32 = AT.map(|c| c.map(|x| x as f32));
+        let points = [([0.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0], [4.0, 0.0, 1.0]), ([0.0, 1.0], [0.0, 2.0, 3.0]),
+            ([0.5, 0.0], [2.0, 0.0, 1.0]), ([0.25, 0.25], [1.0, 0.5, 1.5])];
+        for (w, p) in points {
+            let want = interpolated(CORNERS, AT, p).map(|x| x as f32);
+            assert_eq!(super::super::mapped(at32, w), want, "{w:?}");
+        }
     }
 }
