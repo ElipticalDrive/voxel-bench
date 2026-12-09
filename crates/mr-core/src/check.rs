@@ -5,7 +5,8 @@
 //! compiler puts it or at the component's placement) make the inputs, which the component and
 //! the reference both read; each stored output of the two is compared
 //! element by element, and each open output (or stored one whose type has a probe) is first
-//! turned into stored values by a probe of its type, placed with the node it probes. The result is a degree of ideal-ness: the share
+//! turned into stored values by a probe of its type, placed with the node it probes; a part on
+//! demand the reference gives and the component does not is asked of neither. The result is a degree of ideal-ness: the share
 //! of elements equal over sampled seeds and frames and, for the others, their differences in
 //! the type's own measure ([`crate::Element::MEASURE`]: kinds such as a wrong cell told apart
 //! from rounding steps, how many of each and how far), never pass or fail, no tolerance. A reference is first
@@ -1156,6 +1157,17 @@ fn fed_output(port: &str) -> String {
     format!("{port}~fed")
 }
 
+/// The parts on demand reference output `theirs` gives itself that the checked output `ours`
+/// neither gives nor may carry from an input of its (`inputs`) whose type states a part of that
+/// name: a part on demand is asked only where a consumer wants it, and the check wants of a
+/// reference no more than the technique answers.
+fn unasked(ours: &crate::Port, inputs: &[crate::Port], theirs: &crate::Port) -> Vec<&'static str> {
+    let carried = |q: &str| {
+        ours.carries.iter().filter_map(|c| inputs.iter().find(|i| i.name == *c)).any(|i| i.parts.as_ref().is_some_and(|t| t.parts.iter().any(|p| p.name == q)))
+    };
+    theirs.gives.iter().copied().filter(|q| !ours.gives.contains(q) && !carried(q)).collect()
+}
+
 /// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
 /// rank) at `place` for one seed, in the order to try; outputs named `PORT` and
 /// `PORT~reference` (`PORT~reference~K` for rank `K`). With `whole` the node is placed there;
@@ -1209,6 +1221,10 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             continue;
         }
         let ro = r.outputs[rk].name;
+        // Parts on demand the reference gives that the checked output does not are never asked
+        // of either ([`unasked`]): only what both give is compared.
+        let unasked = unasked(port, &c.inputs, &r.outputs[rk]);
+        let parts = |p: &crate::Port| parts(p).into_iter().filter(|q| !unasked.contains(q)).collect::<Vec<_>>();
         // A probe of the type: one input of it; its other inputs fed by providers.
         let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.typed() == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
         if port.stored.is_some() && probe.is_none() {
@@ -1217,6 +1233,9 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             for (k, id) in refs.iter().enumerate() {
                 base.outputs.push((ref_output(port.name, k), End { node: id.clone(), port: ro.into() }));
                 names.push((ref_output(port.name, k), parts(&r.outputs[rk])));
+            }
+            if !unasked.is_empty() {
+                base.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
             }
             shown.push((o, names));
             alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
@@ -1250,6 +1269,9 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
                 names.push((shown.clone(), parts(out)));
                 base.outputs.push((shown, End { node: id.clone(), port: out.name.into() }));
             }
+        }
+        if !unasked.is_empty() {
+            base.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
         }
         shown.push((o, names));
     }
@@ -1377,6 +1399,7 @@ impl Candidates {
         let mut g = self.graph(k);
         for (o, out) in leave {
             for (name, parts) in self.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n) {
+                g.asked.retain(|(n, _)| n != name);
                 g.asked.push((name.clone(), parts.iter().filter(|p| !out.contains(p)).map(|p| p.to_string()).collect()));
             }
         }
