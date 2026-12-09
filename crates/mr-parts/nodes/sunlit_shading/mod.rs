@@ -126,20 +126,21 @@ pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, 
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 
-/// The plain sum of the terms, each step an f32 one, in this order: `ambient` (per colour
-/// component), then per light of `list` in its order facing `n` (n . d above 0, d its
+/// The sum of the terms, each an f32 product, summed exactly and rounded once
+/// ([`crate::mean::Exact`], as `sky::sun::lit`): `ambient` (per colour component), then per light of `list` in its order facing `n` (n . d above 0, d its
 /// direction from `origin`) and seen by one shadow ray ([`shadow`]) the colour `c` times its
 /// strength at `origin` times n . d. For the shaders and references stating the sum so.
 #[inline]
 pub fn added<I: Set, Q: RayQuery<I> + ?Sized>(ambient: [f32; 3], c: [f32; 3], n: [f32; 3], origin: [f32; 3], list: &[Light], query: &Q) -> Rgb {
-    let mut out = ambient;
+    let mut sums = [crate::mean::Exact::default(); 3];
+    (0..3).for_each(|k| sums[k].add(ambient[k], 1));
     for light in list {
         let d = lights::toward(light, origin);
         let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
         if facing > 0.0 && shadow(query, origin, light, d) == 1.0 {
             let s = lights::strength(light, origin);
-            (0..3).for_each(|k| out[k] += c[k] * s[k] * facing);
+            (0..3).for_each(|k| sums[k].add(c[k] * s[k] * facing, 1));
         }
     }
-    Rgb(out)
+    Rgb(sums.map(|e| e.sum()))
 }
