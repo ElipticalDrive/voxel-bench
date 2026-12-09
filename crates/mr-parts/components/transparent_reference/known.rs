@@ -1,8 +1,9 @@
 //! Known answers, derived by hand from a look given here (not any world's): no light but the
 //! sky's, its colour (0.125, 0.25, 0.5) and the -z side's light 0.375; materials 1 and 2 white,
-//! material 2 letting through (0.5, 0.25, 0.75) on every side (a texture of one texel named
-//! `transmission`), material 1 nothing; a query behind meeting nothing. Factors are powers of
-//! two and their sums, so every step is exact.
+//! 3 of colour (0.5, 1, 0.5), 4 of colour (1, 0.5, 0.25); material 2 letting through
+//! (0.5, 0.25, 0.75) on every side, material 3 (0.25, 0.5, 0.5) (textures of one texel named
+//! `transmission`), materials 1 and 4 nothing; a query behind meeting the planes a case lists.
+//! Factors are powers of two and their sums, so every step is exact.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -18,27 +19,32 @@ use crate::nodes::sunlit_shading::TRANSMISSION;
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Ray;
 
-/// Meets nothing.
-struct Nothing;
+/// Meets the first of its hits (stated for rays along +z from z = 0) lying ahead of a ray along
+/// +z, its distance and exit taken from the ray's origin; nothing past the last.
+struct Planes(Vec<Hit<Full>>);
 
-impl RayQuery<Full> for Nothing {
-    fn cast(&self, _: &Ray, _: f32) -> Option<Hit<Full>> {
-        None
+impl RayQuery<Full> for Planes {
+    fn cast(&self, ray: &Ray, _: f32) -> Option<Hit<Full>> {
+        let z = ray.origin[2];
+        let h = self.0.iter().find(|h| h.t > z)?;
+        Some(Hit { t: h.t - z, ..*h }.with::<Exit>(|| h.part::<Exit>() - z))
     }
 }
 
 const LIGHTS: Lights = Lights { sky: [0.125, 0.25, 0.5], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 
 /// Pixel `i` looks along +z from (0.5 + i, 0.5, 0).
-fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<Rgb>) -> Known {
+/// Behind each surface the query meets `planes`.
+fn case(name: &'static str, hits: Vec<Hit<Full>>, planes: Vec<Hit<Full>>, colours_out: Vec<Rgb>) -> Known {
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
-    let query: ray_query::Value<Full> = Arc::new(Nothing);
+    let query: ray_query::Value<Full> = Arc::new(Planes(planes));
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
-    let list: materials::Value = Arc::new(vec![Material { colour: [1.0; 3] }, Material { colour: [1.0; 3] }]);
-    let share = Picture { size: [1, 1], texels: vec![[0.5, 0.25, 0.75]] };
-    let data: &[[Option<u32>; 6]] = &[[None; 6], [Some(0); 6]];
-    let pics: pictures::Value = Arc::new(Textures::packed_with(&[share], &[[None; 6], [None; 6]], &[(TRANSMISSION, data)]));
+    let colours = [[1.0; 3], [1.0; 3], [0.5, 1.0, 0.5], [1.0, 0.5, 0.25]];
+    let list: materials::Value = Arc::new(colours.map(|colour| Material { colour }).to_vec());
+    let shares = [[0.5, 0.25, 0.75], [0.25, 0.5, 0.5]].map(|t| Picture { size: [1, 1], texels: vec![t] });
+    let data: &[[Option<u32>; 6]] = &[[None; 6], [Some(0); 6], [Some(1); 6], [None; 6]];
+    let pics: pictures::Value = Arc::new(Textures::packed_with(&shares, &[[None; 6]; 4], &[(TRANSMISSION, data)]));
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     let inputs = vec![
         given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![]) as lights::Value),
@@ -52,9 +58,26 @@ pub fn answers() -> Vec<Known> {
     let solid = ray_query::axis_hit(1.0, [1, 0, 1], [0, 0, -1], 1);
     // Pixel 0: the pane, white times 0.375 times the share it keeps, plus the sky behind times
     // the share it lets through. Pixel 1: the solid block, white times 0.375. Pixel 2: the sky.
-    vec![case(
+    let first = case(
         "a pane before the sky, a solid face, the sky",
         vec![pane, solid, Hit::MISS],
+        vec![],
         vec![Rgb([0.25, 0.34375, 0.46875]), Rgb([0.375; 3]), Rgb([0.125, 0.25, 0.5])],
-    )]
+    );
+    // Pane 2 (z 1 to 2), pane 3 (z 3 to 4), solid 4 (z 5). Shaded: 0.375 times each colour,
+    // so pane 2 (0.375, 0.375, 0.375), pane 3 (0.1875, 0.375, 0.1875), the solid
+    // (0.375, 0.1875, 0.09375). Back to front, colour times the share kept plus what lies
+    // behind times the share let through: pane 3 (0.1875 * 0.75 + 0.375 * 0.25,
+    // 0.375 * 0.5 + 0.1875 * 0.5, 0.1875 * 0.5 + 0.09375 * 0.5) = (0.234375, 0.28125, 0.140625);
+    // pane 2 (0.375 * 0.5 + 0.234375 * 0.5, 0.375 * 0.75 + 0.28125 * 0.25,
+    // 0.375 * 0.25 + 0.140625 * 0.75) = (0.3046875, 0.3515625, 0.19921875).
+    let back = ray_query::axis_hit(3.0, [0, 0, 3], [0, 0, -1], 3).with::<Exit>(|| 4.0);
+    let wall = ray_query::axis_hit(5.0, [0, 0, 5], [0, 0, -1], 4).with::<Exit>(|| 6.0);
+    let second = case(
+        "two panes of different shares before a coloured solid face",
+        vec![pane],
+        vec![pane, back, wall],
+        vec![Rgb([0.3046875, 0.3515625, 0.19921875])],
+    );
+    vec![first, second]
 }
