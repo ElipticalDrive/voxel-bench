@@ -212,7 +212,10 @@ G6a o:11-30 must all n: InputNode | decides(Editor, "what feeds n") and all n: O
 G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file, nothing (headless), something else"
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
-G7  o:11-30 must "post-processing and analysis happen inside the graph, ahead of the output node; past it, a colour is only mapped to a display's codes"
+G7  o:11-30 must "analysis happens inside the graph, ahead of the output node"
+G7a o:12-09 never "post-processing is part of the renderer's graph"   -- replaces post-processing inside the graph of 2026-11-30; so the graph is the same whatever post-processing follows it
+G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
+G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
 G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
@@ -242,18 +245,18 @@ G9c o:11-30 must "the size of the display output is a knob belonging to the came
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
 G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
-G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it, a colour on a display by the graph it chooses to map it"
+G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it, a colour on a display by its own mapping (owner, 2026-12-08)"
 G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
 G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
 G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"
               -- a precedent: scRGB's 16-bit form; so G9e still holds
 G9l o:12-08 is "values of the form below zero are colours outside the primaries, kept for the mapping to a display of wider gamut"
-G9n o:12-07 must "the view carries the form's knobs: the white point (a default and the user's offset from it), the headroom above white in whole bits (none: SDR), the precision in bits after the point"
+G9n o:12-07 must "the view carries the form's knobs: the white point (a default and the user's offset from it), the headroom above white in whole bits (none: SDR), the precision in bits after the point"   -- the headroom and the precision need recompilation [F6p]
 G9t o:12-08 default "the white point is 203 cd/m2, BT.2408's reference white"
 G9o o:12-07 must "the precision requested is met or exceeded, never missed"
 G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
-G9q o:12-07 must "light between components inside the renderer stays unbounded linear"
-G9r o:12-08 must "the mapping to a display is a node of a second graph, the display's own, outside the result of the renderer's graph, following the rules and checks of every component; it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
+G9q o:12-08 must "light becomes the form inside the graph, as part of the shading and lighting; the form is the working data wherever it is pertinent, and the common form of the colour the graph gives out"
+G9r o:12-08 must "there is one graph in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the graph: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
 G9s o:12-08 must "a component's declared rounding loss (the largest difference it was seen at, in steps of floating point, per device) is held against the precision requested by measuring the scored output's difference in the form's own steps (2^-precision) at the top of the headroom range: at most half a step"   -- G9o is a check
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
@@ -717,7 +720,8 @@ Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only
 Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
 Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
-Q17b o:12-01 must "a pipeline with post-processing is checked against a reference graph stating the same post-processing in reference components, named by the user for that pipeline; the default reference stays the plain one, and a pipeline differing from it everywhere scores low, as measured"
+Q17b o:12-09 must "a pipeline is checked at its graph's output nodes; the post effects the program runs after it [G7c] are no part of that check, each being checked against its own reference"   -- replaces the reference graph stating a pipeline's post-processing of 2026-12-01
+Q17d o:12-01 must "the reference renderer stays the plain one; a pipeline differing from it everywhere scores low, as measured"
 Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
@@ -795,7 +799,7 @@ I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limi
 
 ## Features
 sort Feature
-enum FeatureSet = Lighting | Textures | MeshesFeature | LevelsOfDetail | Transparency | Animation | WorldEdits | DebugViews | Hdr | PostEffects
+enum FeatureSet = Lighting | Textures | MeshesFeature | LevelsOfDetail | Transparency | Animation | WorldEdits | DebugViews | Hdr
 rel universal(Feature), keeps_supported(Feature), asked_for(Graph, Feature)
 rel built(Feature, Graph), bound_in(Feature, Graph), branched_on(Feature, Graph)
 rel stated_by_user(Any), exists_only_with(Any, Feature)
@@ -804,6 +808,7 @@ fn left_out : Any -> {Feature}
 
 F1  o  may    all f: Feature | not universal(f)
               -- Hdr: a headroom above none, requested like any feature [G9n]
+F1a o:12-09 is "post effects are no feature of a renderer: library components the program runs after its graph [G7c], kept supported as such"
 F2  o  must   all f: FeatureSet | keeps_supported(f)
               -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
               -- transparent meshes and voxels among them
@@ -832,6 +837,9 @@ F5b o:11-30 must "the features supported are inferred from the graph, traced thr
 F5c o:12-07 never some n: Node, f: Feature | "the compiler makes n twice for f"
               -- replaces the copies of 2026-12-01: a feature wanted both ways is two view inputs, the nodes after each written in the graph; so no node is refused for holding state
 F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a view input of g"
+F6n o:12-08 is "a knob may need recompilation, a different kind of knob and no less a knob: changing it is complete only once every node whose code it changes is recompiled"
+F6o o:12-08 is "a feature supported or requested is a knob needing recompilation [F6n], boolean in most cases rather than generic"
+F6p o:12-08 is "the headroom and the precision are knobs of the view needing recompilation [F6n]: a change of either is complete only once every node whose code it changes is recompiled"
 F6a o:12-07 must "support is a rule of every edge: every output states the features its value uses, every input those it supports; an edge joining an output using a feature to an input not supporting it makes the graph invalid, the reason at that edge; the same at every interface"
 F6b o:12-07 must "the statement is exhaustive: an edge type defines in one place the full set of features it can hold, and every port of that type states its support for each; a node leaving one unstated is not valid"
 F6c o:12-07 is "a request is no rule of its own: the features requested are what the view fed to the graph uses, and the graph's view input must support them by the rule of every edge"

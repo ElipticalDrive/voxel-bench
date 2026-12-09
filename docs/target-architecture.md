@@ -152,9 +152,14 @@ hostile to other instruction sets or platforms without a technical reason.
   one display or to several (the first by default), to a file, to nothing (headless) or to
   something else. The renderer is agnostic to where its inputs come from and what its outputs
   are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
-- The final frame is still the graph's business before it leaves: post-processing and
-  analysis happen inside the graph, ahead of the output node (owner, 2026-11-30); past it, a
-  colour is only mapped to a display's codes.
+- Analysis happens inside the graph, ahead of the output node (owner, 2026-11-30).
+- Post-processing is no part of the renderer's graph (owner, 2026-12-09, replacing
+  post-processing inside the graph of 2026-11-30), so the graph is the same whatever
+  post-processing follows it. Every post effect (tone curves, depth of field, anti-aliasing,
+  history clamps, sharpening and the like) is a library component, checked against its
+  reference as every component is; the program runs them after the graph, in the order the
+  user chose, on what the graph gives out at its output nodes (colour, hits, distances).
+  History is the post effects' own state, not the graph's.
 - Camera, time and the world with its changes enter through the boundary, and nothing
   reaches a node by another route. A graph cannot and should not generate its own world: the
   world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer graph
@@ -213,7 +218,7 @@ hostile to other instruction sets or platforms without a technical reason.
   by that value (owner, 2026-11-30). **◇** So the core knows no image, colour or screen.
 - An output node carries any stored type (a field of colour, a field of hits, a set of
   items); the program outside decides how to show or save it (owner, 2026-11-30), a colour
-  on a display by the graph it chooses to map it.
+  on a display by its own mapping (owner, 2026-12-08).
 - An output is handed to its reader as words by default. A reader sharing the device the output
   lives on may ask for it where it lives (the device's buffer, laid out in its type's stored
   form), and then it is not read back; an output nobody asked for is not read (owner,
@@ -230,12 +235,16 @@ hostile to other instruction sets or platforms without a technical reason.
     SDR; h bits: up to 2^h times white); the precision, in bits after the point. The precision is a
     request, met or exceeded, never missed: a component is free to use smaller numbers wherever they
     still meet it, chosen at compile time, so it costs nothing while running.
-  - Light between components inside the renderer stays unbounded linear; only the colour that
-    leaves takes the form.
-  - The mapping to a display is a node of a second graph, the display's own, outside the
-    result of the renderer's graph and following the rules and checks of every component
-    (owner, 2026-12-08). It applies the display's curve, clips to the headroom the display
-    states and rounds to its codes, SDR or HDR.
+  - The headroom and the precision are knobs of the view needing recompilation (owner,
+    2026-12-08): a change of either is complete only once every node whose code it changes is
+    recompiled (see [Features](#features) on such knobs).
+  - Light becomes the form inside the graph, as part of the shading and lighting (owner,
+    2026-12-08): the form is the working data wherever it is pertinent, and the common form of
+    the colour the graph gives out.
+  - There is one graph in a renderer, agnostic to what its outputs go to (owner, 2026-12-08).
+    The mapping to a display is done by the program (the editor) after the graph: it applies
+    the display's curve, clips to the headroom the display states and rounds to its codes, SDR
+    or HDR (owner, 2026-12-08).
   - That the precision is met is a check, not a hope: a component's declared rounding loss
     (the largest difference it was seen at, in steps of floating point, per device) is held
     against the requested precision by measuring the scored output's difference in the
@@ -779,10 +788,11 @@ is checked at compile time.
   a model of the speed, timing and consistency requested.
 - The reference renderer is a graph like any other, made of CPU scalar reference components,
   trusted through tests on small worlds with known answers.
-- A pipeline with post-processing is checked against a reference graph that states the same
-  post-processing in reference components, named by the user for that pipeline. The default
-  reference stays the plain one; a pipeline that differs from it everywhere scores low, as
-  measured (owner, 2026-12-01).
+- A pipeline is checked at its graph's output nodes; the post effects the program runs after
+  it are no part of that check, each being checked against its own reference (owner,
+  2026-12-09, replacing the reference graph stating a pipeline's post-processing of
+  2026-12-01). The reference renderer stays the plain one; a pipeline that differs from it
+  everywhere scores low, as measured (owner, 2026-12-01).
 - The check sets the reference renderer to the corner-case policy the pipeline's techniques
   state: for each case on whose mode the pipeline's nodes that state one agree, every knob
   of that case the reference graph's nodes declare is set to that mode. Where they disagree
@@ -875,8 +885,10 @@ is checked at compile time.
 ## Features
 
 - Features (lighting, textures, meshes, levels of detail, transparency, animation, world
-  edits, debug views, HDR (a headroom above none, requested like any feature), post effects
-  and later ones) need not be universal.
+  edits, debug views, HDR (a headroom above none, requested like any feature) and later ones)
+  need not be universal. Post effects are no feature of a renderer (owner, 2026-12-09): they
+  are library components the program runs after its graph (see [The graph](#the-graph), the
+  boundary), and they keep being supported as such.
 - The set of features is in effect constant: the whole set supported now keeps being
   supported (the list above, with animated non-voxel instances integrated with the world,
   lighting integrated with meshes, and transparent meshes and voxels among them), and most
@@ -932,6 +944,10 @@ is checked at compile time.
   (stated by the owner as probable): they are stated with the view, and the view's edge
   carries them from there to every node that needs to know something about the view, and to
   everything in the editor that needs to know which features are requested.
+  - A knob may need recompilation, a different kind of knob and no less a knob (owner,
+    2026-12-08): changing it is complete only once every node whose code it changes is
+    recompiled. A feature supported or requested is such a knob, boolean in most cases
+    rather than generic (owner, 2026-12-08).
   - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
     see [The graph](#the-graph), the boundary.
 - Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted): every
