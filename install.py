@@ -412,7 +412,19 @@ def clear_sources():
 def build(m):
     cargo = tool("cargo")
     env = dict(os.environ, PATH=f"{cargo.parent}{os.pathsep}{os.environ.get('PATH', '')}")
+    # The build's expected time, from the times of its earlier runs kept under SRC/target
+    # (scripts/checktimes.py of the sources; older sources lack it: nothing said).
+    sys.path.insert(0, str(SRC / "scripts"))
+    try:
+        import checktimes
+    except ImportError:
+        checktimes = None
+    finally:
+        sys.path.remove(str(SRC / "scripts"))
+    began = checktimes.ahead("install build", say) if checktimes else None
     rc = run(cargo, "build", "--release", "--locked", cwd=SRC, env=env, check=False)
+    if checktimes:
+        checktimes.behind("install build", began, rc == 0)
     if rc:
         if WINDOWS:
             pick, missing, broken = vs_state()
