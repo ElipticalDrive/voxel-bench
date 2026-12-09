@@ -73,29 +73,29 @@ impl Rules {
 /// The answer of rank `rules.rank` (the last where there are fewer) of the distinct answers the
 /// `rules` allow along `ray` within `[0, tmax]` over triangles `set`: per rule of the edges, the
 /// equally nearest triangles, each made a hit by `hit` (t, the normal, whether met from the side
-/// it points to, the material), those the rule of overlaps keeps added to the answers by `allow`
+/// it points to, its index in `set`), those the rule of overlaps keeps added to the answers by `allow`
 /// (none: a miss).
 pub fn nearest<H: Copy>(
     set: &Value,
     ray: &Ray,
     tmax: f64,
     rules: &Rules,
-    hit: impl Fn(f64, V, bool, u16) -> H,
+    hit: impl Fn(f64, V, bool, u32) -> H,
     allow: impl Fn(&mut Vec<Option<H>>, &[H]),
 ) -> Option<H> {
     let mut answers = vec![];
     for &closed in rules.closed {
         // The nearest, in the order listed.
-        let mut near: Vec<(f64, V, bool, u16)> = vec![];
-        for tri in set.iter() {
+        let mut near: Vec<(f64, V, bool, u32)> = vec![];
+        for (i, tri) in (0u32..).zip(set.iter()) {
             if let Some((t, n, facing)) = meet(tri, ray, tmax, closed)
                 && near.first().is_none_or(|&(b, ..)| t <= b)
             {
                 near.retain(|&(b, ..)| t == b);
-                near.push((t, n, facing, tri.material));
+                near.push((t, n, facing, i));
             }
         }
-        let hits: Vec<H> = near.into_iter().map(|(t, n, f, m)| hit(t, n, f, m)).collect();
+        let hits: Vec<H> = near.into_iter().map(|(t, n, f, i)| hit(t, n, f, i)).collect();
         match rules.overlap {
             Overlap::First => allow(&mut answers, &hits[..hits.len().min(1)]),
             Overlap::Last => allow(&mut answers, &hits[hits.len().saturating_sub(1)..]),
@@ -112,14 +112,33 @@ pub fn nearest<H: Copy>(
 /// triangle's area. At a corner its own coordinate; on an edge the two ends' alone. A triangle
 /// of no area (normal 0) has no coordinate inside it: its first corner's is given.
 pub fn interpolated(corners: [V; 3], at: [[f64; 2]; 3], p: V) -> [f64; 2] {
+    let w = weights(corners, p);
+    [0, 1].map(|i| w[0] * at[0][i] + w[1] * at[1][i] + w[2] * at[2][i])
+}
+
+/// The barycentric weights of the point `p` in the triangle with corners `corners`, in `f64`,
+/// as [`interpolated`] weighs the corners: each corner's the area of the triangle `p` makes with
+/// the other two, signed along the triangle's normal, over the whole triangle's area; a
+/// triangle of no area weighs its first corner alone. A point off the plane weighs as its
+/// projection onto it. The hit's part [`crate::edges::ray_query::Weights`] holds the second and
+/// third.
+pub fn weights(corners: [V; 3], p: V) -> [f64; 3] {
     let [a, b, c] = corners;
     let n = cross(sub(b, a), sub(c, a));
     let whole = dot(n, n);
     if whole == 0.0 {
-        return at[0];
+        return [1.0, 0.0, 0.0];
     }
-    let w = [(b, c), (c, a), (a, b)].map(|(x, y)| dot(n, cross(sub(x, p), sub(y, p))) / whole);
-    [0, 1].map(|i| w[0] * at[0][i] + w[1] * at[1][i] + w[2] * at[2][i])
+    [(b, c), (c, a), (a, b)].map(|(x, y)| dot(n, cross(sub(x, p), sub(y, p))) / whole)
+}
+
+/// The hit's part [`crate::edges::ray_query::Weights`] on triangle `tri`, listed `i`th, met at
+/// `t` along the ray from `o` along `d`: the [`weights`] of its second and third corner at the
+/// point met, rounded, and `i`.
+pub fn weights_of<S>(tri: &Triangle<S>, i: u32, o: V, d: V, t: f64) -> ([f32; 2], u32) {
+    let p = [0, 1, 2].map(|k| o[k] + d[k] * t);
+    let w = weights(tri.corners.map(|c| c.map(f64::from)), p);
+    ([w[1] as f32, w[2] as f32], i)
 }
 
 #[cfg(test)]

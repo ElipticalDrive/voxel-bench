@@ -35,9 +35,11 @@ pub struct Node {
 pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], set: &triangles::Value, cam: &C) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-    let hit = |t, n, facing, material| {
-        let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material);
-        hit.orientation(|| triangles::orientation(n, facing)).placed(&ray)
+    let hit = |t, n, facing, i| {
+        let tri = &set[i as usize];
+        let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), tri.material);
+        let hit = hit.orientation(|| triangles::orientation(n, facing)).placed(&ray);
+        hit.with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t))
     };
     reference::nearest(set, &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::MISS)
 }
@@ -64,7 +66,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION)],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION).gives(ray_query::WEIGHTS)],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",

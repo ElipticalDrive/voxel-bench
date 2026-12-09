@@ -2,7 +2,7 @@
 //! whose tree a rule builds: its hits, its node's calls and the component, given the items'
 //! port, the family's code and the rule. A hit names the cell just behind its point along the
 //! ray (how far, the knob `behind`), and where asked the item's orientation.
-use super::{BEHIND, Hit, ORIENTATION, RayQuery, Set, cell_behind, held_out, port, put};
+use super::{BEHIND, Hit, ORIENTATION, RayQuery, Set, WEIGHTS, Weights, cell_behind, held_out, port, put};
 use crate::tree_mesh::{Items, Mesh, Node, Rule, Walk};
 use mr_core::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Port, Ray, Read, Write,
@@ -15,7 +15,7 @@ impl<I: Items, T: Walk, O: Set> RayQuery<O> for Mesh<I, T> {
 }
 
 /// The hit of a ray on the item of `items` met (t, its index, the side; [`Nearest`]): its cell
-/// `behind` past it, its material and, where asked, its orientation.
+/// `behind` past it, its material and, where asked, its orientation and the item's weights.
 ///
 /// [`Nearest`]: crate::tree_mesh::Nearest
 #[inline]
@@ -27,7 +27,8 @@ pub fn hit<I: Items, O: Set>(
 ) -> Option<Hit<O>> {
     let (t, i, facing) = met?;
     let hit = Hit::new(t, cell_behind(ray, t, behind), items.material(i));
-    Some(hit.orientation(|| items.orientation(i, facing)))
+    let hit = hit.orientation(|| items.orientation(i, facing));
+    Some(hit.with::<Weights>(|| items.weights(i, ray.origin, ray.dir)))
 }
 
 impl<I: Items, T: Walk> DynNode for Node<I, T> {
@@ -73,7 +74,7 @@ pub fn component<I: Items, T: Walk>(
     };
     Component {
         inputs: vec![items],
-        outputs: vec![port("query").gives(ORIENTATION)],
+        outputs: vec![port("query").gives(ORIENTATION).gives(WEIGHTS)],
         knobs: std::iter::once(behind).chain(rule.knobs).collect(),
         functions: vec![
             FnDecl {

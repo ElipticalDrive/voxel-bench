@@ -23,6 +23,9 @@ pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
     fn material(&self, i: u32) -> u16;
     /// The orientation of item `i`, met on the side `facing`.
     fn orientation(&self, i: u32, facing: bool) -> [f32; 3];
+    /// What a hit on item `i` along the ray from `o` along `d` holds of the place met in it
+    /// ([`crate::edges::ray_query::Weights`]): the weights of its corners and its index.
+    fn weights(&self, i: u32, o: [f32; 3], d: [f32; 3]) -> ([f32; 2], u32);
     /// The items on input `i` of `io` (the type's own reading of it, where a value may hold
     /// parts the query does not read).
     fn input(io: &mr_core::Io, i: usize) -> Self {
