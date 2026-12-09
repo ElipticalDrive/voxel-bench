@@ -891,15 +891,23 @@ is checked at compile time.
   have a texture, a picture on its faces in place of one flat colour (owner, 2026-12-07).
   Textures are two layers (owner, 2026-12-07): one texture map per world, a single picture
   loaded once from an embedded file or generated, is a value of the world's materials part;
-  a block type's description holds, per face, ids and coordinates into the map, and a shader
-  reads a texture only through that mapping. Mip levels are levels of the map. Whether the map
+  a block type's description holds, per face, ids into the map and, as a feature, the
+  coordinates of the face's corners in it (owner, 2026-12-08), and a shader reads a texture
+  only through that mapping. A face stating no coordinates is the unit square over its
+  picture, its corners at 0,0 1,0 1,1 and 0,1. Mip levels are levels of the map. Whether the map
   is virtual (only the parts in use held) is decided by a measurement.
   Textures are data as well as images (owner, 2026-12-08): a texture of the map may describe a
   property of a material (the share of light it lets through) as well as an image mapped on a
   block's face, and no separate list per material holds such a property.
-  Textures on meshes are a feature of their own (owner, 2026-12-07): a triangle's corners each
-  hold coordinates into the same map, a part of the triangles type held only with that feature;
-  the meshes made from blocks take them from the block type's face mapping.
+  Every mesh states coordinates into the same map for each corner of its triangles, never
+  optional (owner, 2026-12-08). Textures on meshes are a feature of their own (owner,
+  2026-12-07): the coordinates are a part of the triangles type held only with that feature;
+  the meshes made from blocks take them from the block type's face mapping. So a hit, on a
+  block or on a mesh, always has a place in the texture map.
+  Textures requested are met wherever the graph can do them (owner, 2026-12-08): a world
+  stating no textures does not lack them but counts as one whose every texture is its
+  material's plain colour, and is rendered with plain colours. Only a graph that cannot do
+  textures makes the request invalid.
 - While the foundation is built, the mechanism of features is built and proven (lighting
   first) with one mesh path; the other features arrive in scaling, as additions of features.
   The exception is a feature whose later addition would leave technical debt: where the debt
