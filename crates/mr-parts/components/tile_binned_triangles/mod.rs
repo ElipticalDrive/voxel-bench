@@ -93,7 +93,7 @@ impl ray_query::Holding for Node {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let set: triangles::Value = io.input::<triangles::Value>(0).clone();
+            let set: triangles::Value = triangles::input(io, 0);
             let cam: camera::Value = io.input::<camera::Value>(1).clone();
             let view = *io.input::<View>(2);
             bin(self, &set, &*cam, &view);

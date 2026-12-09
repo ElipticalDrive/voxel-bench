@@ -271,10 +271,13 @@ fn side(o: [f32; 3], d: [f32; 3], x: [f32; 3], y: [f32; 3]) -> i32 {
 /// -> vec2<f32>`: (t, 1 facing or -1 not), or t < 0: missed; in two parts `triangle_prepare(a, b,
 /// c) -> TrianglePrepared` and `triangle_meet_prepared(tri, o, d, tmax)`, [`meet::prepare`] and
 /// [`meet::meet_prepared`]; with `triangle_cross`, `triangle_dot`).
-const WGSL: &str = "struct Triangle {
+const STRUCT: &str = "struct Triangle {
     ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32, material: u32
 }
+";
 
+/// The functions of [`STRUCT`]'s doc, the same for every set of parts held (the port's code).
+const WGSL: &str = "
 fn triangle_parts(x: f32) -> vec3<i32> {
     let b = bitcast<u32>(x);
     let e = i32((b >> 23u) & 255u);
@@ -465,7 +468,7 @@ impl<S: Set> Element for Triangle<S> {
         Field { name: "cz", word: 8, number: Number::F32 },
         Field { name: "material", word: 9, number: Number::U32 },
     ] };
-    const TYPES: &'static [ApiType] = if S::BITS != 0 { &[] } else { &[ApiType { api: "wgsl", name: "Triangle", decls: WGSL }] };
+    const TYPES: &'static [ApiType] = if S::BITS != 0 { &[] } else { &[ApiType { api: "wgsl", name: "Triangle", decls: STRUCT }] };
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.corners.iter().flatten().map(|c| c.to_bits()));
@@ -554,9 +557,7 @@ fn words<S: Set>() -> Words {
             Number::U32 => "u32",
         };
         let members: Vec<String> = fields.iter().map(|f| format!("{}: {}", f.name, wgsl(f.number))).collect();
-        // The functions of the triangles as declared, after their struct.
-        let functions = &WGSL[WGSL.find("}\n").expect("the struct") + 2..];
-        let decls = format!("struct {name} {{\n    {}\n}}\n{functions}", members.join(", "));
+        let decls = format!("struct {name} {{\n    {}\n}}\n", members.join(", "));
         let types = vec![ApiType { api: "wgsl", name, decls: Box::leak(decls.into_boxed_str()) }];
         Words { fields: Box::leak(fields.into_boxed_slice()), types: Box::leak(types.into_boxed_slice()) }
     })
@@ -569,7 +570,7 @@ impl PickParts for TrianglesPort {
     type Out = Port;
     fn make<S: Set>(self) -> Port {
         let w = words::<S>();
-        Port::of::<Value<S>>("").stored(Stored {
+        Port::of::<Value<S>>("").code("wgsl", WGSL).stored(Stored {
             types: w.types,
             measure: measure_of::<Triangle<S>>(),
             fields: w.fields,

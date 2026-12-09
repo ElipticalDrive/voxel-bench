@@ -15,10 +15,9 @@ use crate::edges::{
 use crate::side::side;
 use mr_core::{Ray, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// `held`: the parts its triangles hold; `textured`: made with textures (the input `pictures`).
+/// `held`: the parts its triangles hold.
 struct Node {
     held: u32,
-    textured: bool,
 }
 
 impl DynNode for Node {
@@ -48,7 +47,9 @@ impl DynNode for Node {
         }
         // With the coordinates: each corner's place on the face (as a hit there has it) taken
         // into the rectangle of the face's mapping, in f64.
-        let pics: pictures::Value = if self.textured { io.input::<pictures::Value>(1).clone() } else { Default::default() };
+        // The pictures where given (an optional input) and the coordinates are held.
+        let given = (self.held != 0).then(|| io.value(1)).flatten();
+        let pics: pictures::Value = given.and_then(|v| v.downcast_ref::<pictures::Value>()).cloned().unwrap_or_default();
         let coordinates = |k: usize, t: &Triangle| {
             let f = &set[k / 2];
             let n = f.normal.map(f32::from);
@@ -80,7 +81,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: two triangles to each face, the winding tried and turned by the cross product.",
-            mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0), textured: k.with(crate::featured::TEXTURES.name) })),
+            mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0) })),
         )
     }
 }
