@@ -1,6 +1,7 @@
 //! The world's lighting, a part of the world ([`super`]) whose own parts are members: `sky`
 //! (the sky's colour and its light on a face by the side it faces, [`sky`]) and `sun` (one far
 //! light, [`sunlight`]).
+pub mod lights;
 pub mod sky;
 pub mod sunlight;
 

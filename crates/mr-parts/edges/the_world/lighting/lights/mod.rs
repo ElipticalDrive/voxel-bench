@@ -1,0 +1,288 @@
+//! A world's lights, as the world ideally looks, once a frame: a list of any number of lights,
+//! each of a kind ([`Kind`]): a point light (a place and its strength), a direction light (the
+//! unit direction toward it, the same from every point, its strength and its angular size: the
+//! angle its disc spans, 0 a point at infinity) and an area light (a parallelogram: its centre,
+//! the two half-edges from it, and its strength). A strength is a factor per colour component
+//! of a face's colour where the light falls square on (1: the colour as it is); a point's and
+//! an area's are those at distance 1, falling off with the square of the distance.
+//!
+//! What every reader needs of a light seen from a shaded point is stated once here, the same
+//! in Rust and WGSL ([`toward`], [`reach`], [`strength`], [`extent`]; WGSL [`WGSL`]): a shadow
+//! ray towards the light goes along `toward + x u + y v`, (u, v) the light's [`extent`] and
+//! (x, y) a place on the unit disc or square (0, 0: its centre), and meets the light at
+//! `t` = [`reach`] in units of that direction; the light's direct term applies where it meets
+//! nothing before. A direction light's extent is 0 at angular size 0, so every such ray is
+//! `toward` itself: the hard shadow exactly.
+use std::sync::Arc;
+
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+
+/// How far a shadow ray towards a direction light goes, in units of its direction.
+pub const FAR: f32 = 1000.0;
+
+/// A light's kind, its first word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Kind {
+    /// At `at`, shining every way.
+    #[default]
+    Point = 0,
+    /// Toward `at` (a unit direction) from everywhere, its disc `size` radians across.
+    Direction = 1,
+    /// The parallelogram `at + x u + y v`, x and y from -1 to 1.
+    Area = 2,
+}
+
+/// One light: what [`Kind`] says of `at`, `u` and `v`, its strength and angular size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Light {
+    pub kind: Kind,
+    /// A point's place, a direction light's unit direction toward it, an area's centre.
+    pub at: Vec3,
+    /// Its strength per colour component (r, g, b).
+    pub strength: Vec3,
+    /// A direction light's angular size in radians (others: 0).
+    pub size: f32,
+    /// An area's two half-edges (others: 0).
+    pub u: Vec3,
+    pub v: Vec3,
+}
+
+impl Light {
+    /// A direction light toward unit `d`.
+    pub fn direction(d: Vec3, strength: Vec3, size: f32) -> Light {
+        Light { kind: Kind::Direction, at: d, strength, size, ..Light::default() }
+    }
+
+    /// A point light at `at`.
+    pub fn point(at: Vec3, strength: Vec3) -> Light {
+        Light { kind: Kind::Point, at, strength, ..Light::default() }
+    }
+}
+
+/// What a lights edge carries.
+pub type Value = Arc<Vec<Light>>;
+
+/// `d` scaled to length 1 (each step an f32 one: the root of the sum of squares, then a
+/// quotient per component).
+pub fn unit(d: Vec3) -> Vec3 {
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    d.map(|c| c / len)
+}
+
+/// From `p` to the light's `at` and its length, each step an f32 one.
+fn offset(l: &Light, p: [f32; 3]) -> (Vec3, f32) {
+    let o = [0, 1, 2].map(|k| l.at[k] - p[k]);
+    (o, (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt())
+}
+
+/// The unit direction from `p` toward the light (an area's centre).
+pub fn toward(l: &Light, p: [f32; 3]) -> Vec3 {
+    match l.kind {
+        Kind::Direction => l.at,
+        _ => {
+            let (o, len) = offset(l, p);
+            o.map(|c| c / len)
+        }
+    }
+}
+
+/// Where a shadow ray from `p` along `toward` (plus the extent) meets the light, in units of
+/// its direction: [`FAR`] for a direction light, else the distance to it.
+pub fn reach(l: &Light, p: [f32; 3]) -> f32 {
+    match l.kind {
+        Kind::Direction => FAR,
+        _ => offset(l, p).1,
+    }
+}
+
+/// The light's strength at `p`: a direction light's own, else its own over the squared distance.
+pub fn strength(l: &Light, p: [f32; 3]) -> Vec3 {
+    match l.kind {
+        Kind::Direction => l.strength,
+        _ => {
+            let (_, len) = offset(l, p);
+            let sq = len * len;
+            l.strength.map(|c| c / sq)
+        }
+    }
+}
+
+/// The light as seen from `p`, in units of the direction toward it: the two vectors (u, v) a
+/// shadow ray's direction `toward + x u + y v` spans it by. A direction light: tan(size / 2)
+/// times [`basis`] of its direction (a disc for (x, y) on the unit disc); a point: zero; an
+/// area: its half-edges over the distance.
+pub fn extent(l: &Light, p: [f32; 3]) -> (Vec3, Vec3) {
+    match l.kind {
+        Kind::Direction => {
+            let r = (l.size * 0.5).tan();
+            let (u, v) = basis(l.at);
+            (u.map(|c| c * r), v.map(|c| c * r))
+        }
+        Kind::Point => ([0.0; 3], [0.0; 3]),
+        Kind::Area => {
+            let len = offset(l, p).1;
+            (l.u.map(|c| c / len), l.v.map(|c| c / len))
+        }
+    }
+}
+
+/// Two unit vectors across unit vector `d` and each other (Duff et al., 2017): with s = 1 where
+/// d's z is at least 0, else -1, a = -1 / (s + z) and b = x y a, u = (1 + s x^2 a, s b, -s x)
+/// and v = (b, s + y^2 a, -y), each step an f32 one in that order.
+pub fn basis(d: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let [x, y, z] = d;
+    let s = if z >= 0.0 { 1.0 } else { -1.0 };
+    let a = -1.0 / (s + z);
+    let b = x * y * a;
+    ([1.0 + s * x * x * a, s * b, -s * x], [b, s + y * y * a, -y])
+}
+
+/// What WGSL code sees of a light.
+const DECL: &str = "struct Light { kind: u32, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, size: f32, ux: f32, uy: f32, uz: f32, vx: f32, vy: f32, vz: f32 }\n";
+
+/// The same as [`toward`], [`reach`], [`strength`] and [`extent`] (`light_u`, `light_v`) in
+/// WGSL, each step as there; declared by every port of lights.
+pub const WGSL: &str = "
+fn light_offset(l: Light, p: vec3<f32>) -> vec3<f32> { return vec3<f32>(l.x - p.x, l.y - p.y, l.z - p.z); }
+fn light_length(o: vec3<f32>) -> f32 { return sqrt(o.x * o.x + o.y * o.y + o.z * o.z); }
+fn light_toward(l: Light, p: vec3<f32>) -> vec3<f32> {
+    if (l.kind == 1u) { return vec3<f32>(l.x, l.y, l.z); }
+    let o = light_offset(l, p);
+    return o / light_length(o);
+}
+fn light_reach(l: Light, p: vec3<f32>) -> f32 {
+    if (l.kind == 1u) { return 1000.0; }
+    return light_length(light_offset(l, p));
+}
+fn light_strength(l: Light, p: vec3<f32>) -> vec3<f32> {
+    let s = vec3<f32>(l.r, l.g, l.b);
+    if (l.kind == 1u) { return s; }
+    let len = light_length(light_offset(l, p));
+    return s / (len * len);
+}
+fn light_basis(d: vec3<f32>) -> array<vec3<f32>, 2> {
+    let sg = select(-1.0, 1.0, d.z >= 0.0);
+    let a = -1.0 / (sg + d.z);
+    let b = d.x * d.y * a;
+    return array<vec3<f32>, 2>(vec3<f32>(1.0 + sg * d.x * d.x * a, sg * b, -sg * d.x), vec3<f32>(b, sg + d.y * d.y * a, -d.y));
+}
+fn light_extent(l: Light, p: vec3<f32>) -> array<vec3<f32>, 2> {
+    if (l.kind == 1u) {
+        let r = tan(l.size * 0.5);
+        let e = light_basis(vec3<f32>(l.x, l.y, l.z));
+        return array<vec3<f32>, 2>(e[0] * r, e[1] * r);
+    }
+    if (l.kind == 0u) { return array<vec3<f32>, 2>(vec3<f32>(0.0), vec3<f32>(0.0)); }
+    let len = light_length(light_offset(l, p));
+    return array<vec3<f32>, 2>(vec3<f32>(l.ux, l.uy, l.uz) / len, vec3<f32>(l.vx, l.vy, l.vz) / len);
+}
+";
+
+impl Element for Light {
+    const CATEGORY: Category = Category::new("lights", "One light: its kind, place or direction, strength and extent.");
+    const WORDS: usize = 14;
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Light", decls: DECL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.push(self.kind as u32);
+        let fs = self.at.iter().chain(&self.strength).chain([&self.size]).chain(&self.u).chain(&self.v);
+        out.extend(fs.map(|f| f.to_bits()));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        let f = |i: usize| f32::from_bits(w[i]);
+        let v = |i: usize| [f(i), f(i + 1), f(i + 2)];
+        let kind = match w[0] {
+            1 => Kind::Direction,
+            2 => Kind::Area,
+            _ => Kind::Point,
+        };
+        Light { kind, at: v(1), strength: v(4), size: f(7), u: v(8), v: v(11) }
+    }
+    const FIELDS: &'static [Field] = &[
+        Field { name: "kind", word: 0, number: Number::U32 },
+        Field { name: "x", word: 1, number: Number::F32 },
+        Field { name: "y", word: 2, number: Number::F32 },
+        Field { name: "z", word: 3, number: Number::F32 },
+        Field { name: "r", word: 4, number: Number::F32 },
+        Field { name: "g", word: 5, number: Number::F32 },
+        Field { name: "b", word: 6, number: Number::F32 },
+        Field { name: "size", word: 7, number: Number::F32 },
+        Field { name: "ux", word: 8, number: Number::F32 },
+        Field { name: "uy", word: 9, number: Number::F32 },
+        Field { name: "uz", word: 10, number: Number::F32 },
+        Field { name: "vx", word: 11, number: Number::F32 },
+        Field { name: "vy", word: 12, number: Number::F32 },
+        Field { name: "vz", word: 13, number: Number::F32 },
+    ];
+    /// Per word, its rounding steps (kinds: the kind, the place or direction, the strength,
+    /// the extent).
+    const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
+        let (mut x, mut y) = (vec![], vec![]);
+        a.write(&mut x);
+        b.write(&mut y);
+        (0..Self::WORDS)
+            .filter(|&i| x[i] != y[i])
+            .map(|i| match i {
+                0 => Difference { kind: "kind", steps: None },
+                _ => {
+                    let kind = match i {
+                        1..=3 => "place",
+                        4..=6 => "strength",
+                        _ => "extent",
+                    };
+                    let steps = mr_core::math::rounding_steps(f32::from_bits(x[i]), f32::from_bits(y[i]));
+                    Difference { kind, steps: Some(steps) }
+                }
+            })
+            .collect()
+    });
+}
+
+fn upload(v: &mr_core::Value) -> Vec<u32> {
+    let mut out = vec![];
+    v.downcast_ref::<Value>().expect("lights").iter().for_each(|l| l.write(&mut out));
+    out
+}
+
+fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+    let list = words.as_chunks::<{ Light::WORDS }>().0.iter().map(|w| Light::read(w)).collect();
+    Box::new(Arc::new(list) as Value)
+}
+
+/// A port carrying lights; stored, one `Light` per item, declaring [`WGSL`].
+pub fn port(name: &'static str) -> Port {
+    Port::of::<Value>(name)
+        .category(Category::new("lights", "A world's lights: points, directions and areas."))
+        .stored(Stored { types: Light::TYPES, measure: measure_of::<Light>(), fields: Light::FIELDS, ..Stored::new(Light::WORDS, upload, download) })
+        .code("wgsl", WGSL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_light_is_read_back_from_its_stored_form() {
+        let l = Light { kind: Kind::Area, at: [1.0, 2.0, 3.0], strength: [0.5, 0.25, 1.0], size: 0.0, u: [1.0, 0.0, 0.0], v: [0.0, 0.0, 2.0] };
+        let mut w = vec![];
+        l.write(&mut w);
+        assert_eq!((w.len(), Light::read(&w)), (Light::WORDS, l));
+    }
+
+    #[test]
+    fn each_kind_states_its_direction_reach_strength_and_extent_from_a_point() {
+        let p = [1.0, 0.0, 0.0];
+        let d = Light::direction([0.0, 1.0, 0.0], [0.5; 3], 0.0);
+        assert_eq!((toward(&d, p), reach(&d, p), strength(&d, p), extent(&d, p)), ([0.0, 1.0, 0.0], FAR, [0.5; 3], ([0.0; 3], [0.0; 3])));
+        let s = Light::point([1.0, 2.0, 0.0], [4.0; 3]);
+        assert_eq!((toward(&s, p), reach(&s, p), strength(&s, p), extent(&s, p)), ([0.0, 1.0, 0.0], 2.0, [1.0; 3], ([0.0; 3], [0.0; 3])));
+        let a = Light { kind: Kind::Area, u: [0.5, 0.0, 0.0], v: [0.0, 0.0, 1.0], ..s };
+        assert_eq!(extent(&a, p), ([0.25, 0.0, 0.0], [0.0, 0.0, 0.5]));
+        let wide = Light { size: 0.5, ..d };
+        let (u, v) = extent(&wide, p);
+        let r = 0.25f32.tan();
+        assert_eq!((u, v), (basis(d.at).0.map(|c| c * r), basis(d.at).1.map(|c| c * r)));
+    }
+}
