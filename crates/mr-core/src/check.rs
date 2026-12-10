@@ -1878,7 +1878,7 @@ fn sampled_by_every(lib: &Library, (way, id, _): &Way) -> Option<&'static str> {
 /// its key is the one a component testing no choice has, and a choice answered alike in every
 /// variant run (such as of a part a test's own library adds, never read) changes no key.
 fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -> Vec<String> {
-    use crate::Choice::{InputHolds, Offered, OutputHolds};
+    use crate::Choice::{InputHolds, Offered, OutputHolds, Recompiled};
     let input = |i: usize| c.inputs.get(i).map_or("?", |p| p.name);
     choices
         .iter()
@@ -1887,6 +1887,7 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
             Offered(i, name) => format!("{} offers no {name}", input(*i)),
             InputHolds(i, part) => format!("{} holds no {part}", input(*i)),
             OutputHolds(o, part) => format!("{} gives no {part}", c.outputs.get(*o).map_or("?", |p| p.name)),
+            Recompiled(knob) => format!("no knob {knob} reaches it"),
         })
         .collect()
 }

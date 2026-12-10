@@ -91,10 +91,12 @@ pub struct Stored {
 }
 
 /// A knob of an input node of a stored type, stated once by the type (`input NAME : TYPE
-/// KNOB=V`): no part of the value the node hands in, read only by the node's code outside the
-/// graph, never received by the graph's nodes. At a value other than its default the node hands
-/// on every value it is given as `apply` makes it, its value in the graph text and those its
-/// caller sets alike; at its default, as given.
+/// KNOB=V`): no part of the value the node hands in. A knob that does not recompile is read only
+/// by the node's code outside the graph, never received by the graph's nodes: at a value other
+/// than its default the node hands on every value it is given as `apply` makes it, its value in
+/// the graph text and those its caller sets alike; at its default, as given. A knob that
+/// recompiles ([`InputKnob::recompiles`]) changes no value: its value is known when the graph
+/// is compiled to every node its value reaches ([`crate::Knobs::recompiled`]).
 #[derive(Clone, Copy, Debug)]
 pub struct InputKnob {
     /// The knob's name.
@@ -106,6 +108,10 @@ pub struct InputKnob {
     /// Makes one element in its stored form what the node hands on at the knob's value `v`, in
     /// place; one already so made is unchanged.
     pub apply: fn(element: &mut [u32], v: f64),
+    /// Whether it is a knob needing recompilation: its value reaches, at compile time, every
+    /// node fed the value through the edges of its type, and a change of it is complete only
+    /// once every node whose code asked it is compiled again ([`crate::Program::incomplete`]).
+    pub recompiles: bool,
 }
 
 /// One number of a stored type's element, named for text (an input node's value given in the

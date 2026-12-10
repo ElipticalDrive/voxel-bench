@@ -41,12 +41,16 @@ use crate::{Component, Invalid, Knobs, Library, Parts, Port};
 
 /// What one node's ports hold: per input and per output (by name), the bits of the parts held
 /// ([`crate::Parts::bits`]); a port not listed holds none.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Held {
     /// Per input, its name and the bits of the parts its value holds.
     pub inputs: Vec<(&'static str, u32)>,
     /// Per output, its name and the bits of the parts its value holds.
     pub outputs: Vec<(&'static str, u32)>,
+    /// The knobs needing recompilation ([`crate::InputKnob::recompiles`]) whose values reach
+    /// its inputs from the input nodes stating them, through the edges and the nodes passing a
+    /// value of their type on: each name once, with its value.
+    pub knobs: Vec<(&'static str, f64)>,
 }
 
 impl Held {
@@ -88,6 +92,7 @@ pub fn knobs(mut knobs: Knobs, decl: &Component, held: &Held) -> Knobs {
     knobs.members_in = crate::members::indices(&decl.inputs, |p| held.input(p));
     knobs.members_in.retain(|m| crate::members::asked(&decl.outputs, &decl.inputs[m.0], m.1));
     knobs.members_out = crate::members::indices(&decl.outputs, |p| held.output(p));
+    knobs.recompiling = held.knobs.clone();
     knobs
 }
 
@@ -267,6 +272,69 @@ impl<'g> Table<'g> {
         }
         out.retain(|_, b| *b != 0);
         (out, errors)
+    }
+}
+
+/// Knobs needing recompilation with their values, by name.
+type Values = Vec<(&'static str, f64)>;
+
+impl Table<'_> {
+    /// The knobs needing recompilation ([`crate::InputKnob::recompiles`]) of each input node,
+    /// carried forward as [`Table::stated`] carries features: per node, each knob reaching its
+    /// inputs once with its value; and the refusals of a node two values of one knob reach (a
+    /// node is made one way).
+    fn recompiling(&self) -> (HashMap<usize, Values>, Vec<Invalid>) {
+        let own = |p: &Port, name: &str| p.stored.is_some_and(|s| s.input_knobs.iter().any(|k| k.recompiles && k.name == name));
+        let (edges, carried) = (self.edges(), self.carried());
+        let first = self.graph.nodes.len();
+        let mut out: HashMap<At, Values> = HashMap::new();
+        for (k, spec) in self.graph.inputs.iter().enumerate() {
+            let Some(port) = self.ports[first + k].as_ref().map(|p| &p.1[0]) else { continue };
+            let said: Values = crate::input::knobs(port, &spec.fields).into_iter().filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name, v)).collect();
+            if !said.is_empty() {
+                out.insert((first + k, 0), said);
+            }
+        }
+        // Each node a knob reaches with two values, and the values.
+        let mut twice: Vec<(usize, &'static str, f64, f64)> = vec![];
+        let add = |to: &mut Values, from: &Values, port: Option<&Port>, n: usize, twice: &mut Vec<_>| {
+            for &(k, v) in from.iter().filter(|(k, _)| port.is_none_or(|p| own(p, k))) {
+                match to.iter().find(|(m, _)| *m == k) {
+                    Some(&(_, w)) if w != v => twice.push((n, k, w, v)),
+                    Some(_) => {}
+                    None => to.push((k, v)),
+                }
+            }
+        };
+        let mut held_in: HashMap<At, Values> = HashMap::new();
+        loop {
+            let before = (held_in.clone(), out.clone());
+            for &(o, i) in &edges {
+                let from = out.get(&o).cloned().unwrap_or_default();
+                add(held_in.entry(i).or_default(), &from, Some(self.in_port(i)), i.0, &mut twice);
+            }
+            for &(o, i) in &carried {
+                let from = held_in.get(&i).cloned().unwrap_or_default();
+                add(out.entry(o).or_default(), &from, Some(self.out_port(o)), o.0, &mut twice);
+            }
+            if (held_in.clone(), out.clone()) == before {
+                break;
+            }
+        }
+        let mut per_node: HashMap<usize, Values> = HashMap::new();
+        for ((n, _), values) in held_in.into_iter().filter(|((n, _), v)| *n < first && !v.is_empty()) {
+            add(per_node.entry(n).or_default(), &values, None, n, &mut twice);
+        }
+        for v in per_node.values_mut() {
+            v.sort_by(|a, b| a.0.cmp(b.0));
+        }
+        twice.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        twice.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
+        let errors = twice
+            .into_iter()
+            .map(|(n, k, w, v)| invalid(self.ids[n], format!("two values of the knob `{k}` reach it, {w} and {v}; a node is made one way")))
+            .collect();
+        (per_node, errors)
     }
 }
 
@@ -450,6 +518,11 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
                 ),
             ));
         }
+    }
+    let (knobs, refused) = t.recompiling();
+    errors.extend(refused);
+    for (n, k) in knobs {
+        held[n].knobs = k;
     }
     for h in &mut held {
         h.inputs.sort();

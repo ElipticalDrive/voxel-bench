@@ -83,7 +83,11 @@ pub struct Knobs {
     pub members_in: Vec<(usize, &'static str, usize)>,
     /// As [`Knobs::members_in`], per output.
     pub members_out: Vec<(usize, &'static str, usize)>,
-    /// What its code asked of it by [`Knobs::offered`], [`Knobs::input_holds`] and
+    /// The knobs needing recompilation ([`crate::InputKnob::recompiles`]) whose values reach
+    /// its inputs, each name once with its value, as traced from the input nodes
+    /// ([`crate::parts::Held::knobs`]).
+    pub recompiling: Vec<(&'static str, f64)>,
+    /// What its code asked of it by [`Knobs::offered`], [`Knobs::recompiled`], [`Knobs::input_holds`] and
     /// [`Knobs::output_holds`] (shared by its clones): the choices its code makes, each a
     /// variant a check compares ([`Knobs::choices`]).
     pub tested: Tested,
@@ -98,6 +102,9 @@ pub enum Choice {
     InputHolds(usize, String),
     /// Whether the value on the output (index) holds the part named.
     OutputHolds(usize, String),
+    /// The value of the knob needing recompilation named ([`Knobs::recompiled`]); answered
+    /// yes where one reaches the node.
+    Recompiled(String),
 }
 
 /// The choices a node's code asked of its knobs, each once, as one record its knobs' clones
@@ -115,6 +122,19 @@ impl Tested {
 }
 
 impl Knobs {
+    /// The value of the knob needing recompilation `name` reaching the node's inputs
+    /// ([`Knobs::recompiling`]); none where none reaches it. A node object chooses its code by
+    /// it when it is made: asking it makes the node one a change of the knob recompiles.
+    pub fn recompiled(&self, name: &str) -> Option<f64> {
+        self.tested.add(Choice::Recompiled(name.into()));
+        self.recompiling.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
+    }
+    /// The values of the knobs needing recompilation its code asked ([`Knobs::recompiled`]).
+    pub fn asked_recompiling(&self) -> Vec<(&'static str, f64)> {
+        let list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let asked = |n: &str| list.iter().any(|c| matches!(c, Choice::Recompiled(m) if m == n));
+        self.recompiling.iter().copied().filter(|(n, _)| asked(n)).collect()
+    }
     /// Whether the value on input `input` holds the part `part` of its type.
     pub fn input_holds(&self, input: usize, part: &str) -> bool {
         self.tested.add(Choice::InputHolds(input, part.into()));
@@ -154,6 +174,7 @@ impl Knobs {
             Choice::Offered(i, n) => self.offered.iter().any(|&(j, m)| j == *i && m == n),
             Choice::InputHolds(i, p) => self.held_in.iter().any(|&(j, m)| j == *i && m == p),
             Choice::OutputHolds(o, p) => self.held_out.iter().any(|&(j, m)| j == *o && m == p),
+            Choice::Recompiled(n) => self.recompiling.iter().any(|(m, _)| m == n),
         };
         list.into_iter()
             .map(|c| {

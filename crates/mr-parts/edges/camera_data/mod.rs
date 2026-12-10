@@ -172,8 +172,41 @@ fn variant(held: u32) -> Port {
 }
 
 /// The knobs of an input node of camera data (`input view : camera data level=1`): `level`
-/// lets a component accepting only level views be used on any view through it.
-const KNOBS: &[InputKnob] = &[LEVEL];
+/// lets a component accepting only level views be used on any view through it; `headroom` and
+/// `precision` state the form of the colour the graph gives out and need recompilation;
+/// `white` is the user's offset from the default white point, read by the program's mapping.
+const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE];
+
+/// The headroom of the colour form above full white, in whole bits; 0 (none): SDR.
+pub const HEADROOM: InputKnob = InputKnob {
+    name: "headroom",
+    default: 0.0,
+    doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
+    apply: |_, _| {},
+    recompiles: true,
+};
+
+/// The precision of the colour form, in bits after the point: met or exceeded, never missed.
+pub const PRECISION: InputKnob = InputKnob {
+    name: "precision",
+    default: 8.0,
+    doc: "The bits after the point the colour given out holds at least.",
+    apply: |_, _| {},
+    recompiles: true,
+};
+
+/// The white point's offset from its default, [`WHITE_POINT`], in cd/m2: it scales nothing in
+/// the graph; the program's mapping to a display reads it.
+pub const WHITE: InputKnob = InputKnob {
+    name: "white",
+    default: 0.0,
+    doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
+    apply: |_, _| {},
+    recompiles: false,
+};
+
+/// The default white point, in cd/m2: BT.2408's reference white.
+pub const WHITE_POINT: f64 = 203.0;
 
 /// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up
 /// or down moved into the lens shift (the point looked at stays in the middle of the output of
@@ -190,6 +223,7 @@ pub const LEVEL: InputKnob = InputKnob {
         let bits = |f: f32| f.to_bits();
         [words[3], words[4], words[5], words[9]] = [bits(l.target[0]), bits(l.target[1]), bits(l.target[2]), bits(l.shift)];
     },
+    recompiles: false,
 };
 
 /// `v` made level ([`LEVEL`]).

@@ -38,6 +38,18 @@ impl Program {
         all
     }
 
+    /// The nodes a change of the knob needing recompilation `knob` ([`crate::InputKnob`]) to
+    /// `value` leaves stale: those whose code asked it ([`crate::Knobs::recompiled`]) and was
+    /// made at another value. The change is complete only once each is compiled again; none:
+    /// it is complete.
+    pub fn incomplete(&self, knob: &str, value: f64) -> Vec<String> {
+        let stale = |k: &crate::Knobs| k.asked_recompiling().iter().any(|&(n, v)| n == knob && v != value);
+        let mut ids: Vec<String> = self.plan.nodes.iter().filter(|n| stale(&n.knobs)).map(|n| n.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// The names of the devices the program opened back ends on, where a device has a name of
     /// its own (`Backend::device_name`), each once, in the order opened.
     pub fn device_names(&self) -> Vec<String> {

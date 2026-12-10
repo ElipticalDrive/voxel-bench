@@ -155,7 +155,7 @@ pub fn knobs(port: &Port, fields: &[(String, f64)]) -> Vec<(crate::InputKnob, f6
 /// element made by every knob not at its default ([`crate::InputKnob::apply`]).
 pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u32>) -> Vec<u32> {
     let n = port.stored.expect("an input's type is stored").words;
-    for (k, v) in knobs.iter().filter(|(k, v)| *v != k.default) {
+    for (k, v) in knobs.iter().filter(|(k, v)| !k.recompiles && *v != k.default) {
         words.chunks_mut(n).for_each(|e| (k.apply)(e, *v));
     }
     words
