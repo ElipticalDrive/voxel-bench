@@ -173,7 +173,8 @@ fn as_held(from: &InputElement, to: &InputElement, words: &[u32]) -> Option<Vec<
 impl Check {
     /// The reference compiled for a pipeline of `graph`: unfused with the real library, each of
     /// its input nodes given the value `graph` gives the input node of the same name and type,
-    /// the corner cases set as the pipeline's nodes state them (`stated`).
+    /// the corner cases set as the pipeline's nodes state them (`stated`). A refusal at one of
+    /// its input nodes names it as one.
     fn reference(graph: &Graph, stated: &[Stated], reference: &Graph) -> Result<(Program, Adopted), String> {
         let lib = crate::library();
         let (mut reference, cases) = mr_core::check::adopt(&lib, stated, reference);
@@ -183,8 +184,14 @@ impl Check {
             }
         }
         let options = Options { fuse: false, ..Options::default() };
+        // A refusal at an input node (a feature the pipeline's value requests that none of the
+        // reference's readers supports) is at the ends, and said so.
+        let at = |e: &mr_core::Invalid| match reference.inputs.iter().any(|i| i.name == e.at) {
+            true => format!("input node `{}`: {}", e.at, e.reason),
+            false => e.to_string(),
+        };
         let program = Program::compile_with(&reference, &lib, options).map_err(|errs| {
-            let errs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
+            let errs: Vec<String> = errs.iter().map(at).collect();
             format!("the reference graph is invalid: {}", errs.join("; "))
         })?;
         Ok((program, cases))
