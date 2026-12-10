@@ -160,6 +160,14 @@ hostile to other instruction sets or platforms without a technical reason.
   reference as every component is; the program runs them after the graph, in the order the
   user chose, on what the graph gives out at its output nodes (colour, hits, distances).
   History is the post effects' own state, not the graph's.
+- Post-processing refines the constructed image and is no part of generating it (anti-aliasing,
+  tone mapping, motion blur and the like). Compositing constructs the frame, so it is rendering,
+  inside the graph. A post effect needs either the present frame's outputs alone or also
+  information over time: temporal refinement is post-processing, its history held as below
+  (owner, 2026-12-09).
+- **◇** The same aim reached by taking more samples while the image is made (several rays per
+  pixel, rays through a lens, rays spread over the frame's time) is generating, so a component
+  of the graph; reached by working on the finished image, it is a post effect.
 - A post effect is a component under the same rules as any other (typed inputs, devices,
   knobs, a reference), only run by the program instead of the graph (owner, 2026-12-09).
 - The chain of post effects (which ones, in what order, their knobs) is a setting of the

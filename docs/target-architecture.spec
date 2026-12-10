@@ -216,6 +216,10 @@ G7  o:11-30 must "analysis happens inside the graph, ahead of the output node"
 G7a o:12-09 never "post-processing is part of the renderer's graph"   -- replaces post-processing inside the graph of 2026-11-30; so the graph is the same whatever post-processing follows it
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
 G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
+G7q o:12-09 is "post-processing refines the constructed image and is no part of generating it (anti-aliasing, tone mapping, motion blur and the like)"
+G7r o:12-09 must "compositing constructs the frame, so it is rendering, inside the graph"
+G7s o:12-09 is "a post effect needs either the present frame's outputs alone or also information over time; temporal refinement is post-processing, its history held as [G7l] states"
+G7t p must "the same aim reached by taking more samples while the image is made (several rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a component of the graph; reached by working on the finished image, it is a post effect"
 G7i o:12-09 must "a post effect is a component under the same rules as any other (typed inputs, devices, knobs, a reference), only run by the program instead of the graph"
 G7j o:12-09 must "the chain of post effects (which ones, in what order, their knobs) is a setting of the program (the editor), outside the renderer"
 G7k o:12-09 never "a graph file or a format of the renderer holds the chain of post effects"   -- the program may keep it with its own local state
