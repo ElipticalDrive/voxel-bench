@@ -231,8 +231,20 @@ impl Port {
     /// the members it reads exist only with ([`Port::members_with`]) and those it reads a part
     /// given on demand only with ([`Port::read_with`]): each declares its feature.
     pub fn features(&self) -> Vec<Feature> {
+        let mut out = self.exists_with();
+        for f in self.read_with() {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
+    }
+    /// The features it exists only with ([`Port::only_with`](field@Port::only_with)) and those
+    /// the members it reads exist only with ([`Port::members_with`]): an input so declaring a
+    /// feature must be fed for its node to support it ([`crate::features::supported_by`]).
+    pub fn exists_with(&self) -> Vec<Feature> {
         let mut out = self.only_with.clone();
-        for f in self.reads.iter().flat_map(|(p, _)| self.members_with(p)).chain(self.read_with()) {
+        for f in self.reads.iter().flat_map(|(p, _)| self.members_with(p)) {
             if !out.contains(&f) {
                 out.push(f);
             }

@@ -1801,3 +1801,28 @@ fn a_part_read_with_a_feature_declares_it() {
     let said = said(stated);
     assert!(said.len() == 1 && said[0].contains("`planted`") && said[0].contains(&why), "{said:?}");
 }
+
+/// A feature an input declares by reading a part given on demand only with it is supported by
+/// an output written from that input only where every input of its node existing only with the
+/// feature is fed: an optional one left unbound leaves the feature unsupported, bound gives it.
+/// A feature nothing existing only with it needs (here the read's feature planted as one no port
+/// exists only with) is supported by the read alone.
+#[test]
+fn a_feature_read_with_is_supported_only_where_what_exists_with_it_is_fed() {
+    use mr_core::features::supported_by;
+    let lib = mr_parts::library();
+    // A component, an output, the input reading a part on demand with a feature, the feature.
+    let found = lib.components().iter().map(|(_, c)| c()).find_map(|c| {
+        let (i, f) = c.inputs.iter().enumerate().find_map(|(i, input)| {
+            let needed = |f: &Feature| c.inputs.iter().any(|o| o.need == mr_core::Need::Optional && o.exists_with().contains(f));
+            input.read_with().into_iter().find(needed).filter(|_| input.need != mr_core::Need::Optional).map(|f| (i, f))
+        })?;
+        let p = (0..c.outputs.len()).find(|&p| c.functions.iter().any(|g| g.writes_output(p) && g.reads_input(i)))?;
+        Some((c, p, i, f))
+    });
+    let (mut c, p, i, f) = found.expect("a part read on demand with a feature an optional input exists only with");
+    assert!(!supported_by(&c, p, |_| false).contains(f.name), "{}: its optional input unbound", f.name);
+    assert!(supported_by(&c, p, |_| true).contains(f.name), "{}: every input bound", f.name);
+    c.inputs[i].reads.iter_mut().filter(|(_, g)| *g == Some(f)).for_each(|(_, g)| *g = Some(SHINE));
+    assert!(supported_by(&c, p, |_| false).contains(SHINE.name), "a feature nothing exists only with");
+}
