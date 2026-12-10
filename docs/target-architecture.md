@@ -160,10 +160,25 @@ hostile to other instruction sets or platforms without a technical reason.
   reference as every component is; the program runs them after the graph, in the order the
   user chose, on what the graph gives out at its output nodes (colour, hits, distances).
   History is the post effects' own state, not the graph's.
+- A post effect is a component under the same rules as any other (typed inputs, devices,
+  knobs, a reference), only run by the program instead of the graph (owner, 2026-12-09).
+- The chain of post effects (which ones, in what order, their knobs) is a setting of the
+  program (the editor), outside the renderer: no graph file and no format of the renderer
+  holds it, and the program may keep it with its own local state (owner, 2026-12-09).
+- A temporal post effect's history is held by the program, one per post effect, and restarted
+  when the view or the world jumps (owner, 2026-12-09).
 - An output node is named for what it gives (colour, distance, the hit), never for a post
   effect that reads it: no graph is made for a post-processing technique, and one graph serves
-  every chain of post effects (owner, 2026-12-09). **◇** A post effect reading something no
-  output node gives is refused by the program, naming what is missing.
+  every chain of post effects (owner, 2026-12-09).
+- A graph may hold output nodes nobody reads. Such an output, and whatever only it needs, is
+  inactive: not compiled in, costing nothing. So turning a post effect on or off changes no
+  graph file; it is settled at compile, as a requested feature is (owner, 2026-12-09).
+- Where a post effect needs an output the graph lacks, the editor finds the edge by its type,
+  as inputs are matched to worlds: where one edge could give it, the editor offers to add the
+  output (a general output, named for what it gives, kept from then on); where several could,
+  it names them and the user picks; where none can, the post effect is refused, naming what is
+  missing. Nothing edits a graph silently (owner, 2026-12-09, replacing the refusal of every
+  post effect whose input no output node gives).
 - The renderer only renders (owner, 2026-12-09). The program that uses it talks to it through
   the input nodes and receives its results through the output nodes; the renderer does no
   post-processing, generates nothing and requests no loading.
@@ -807,7 +822,9 @@ is checked at compile time.
   it are no part of that check, each being checked against its own reference (owner,
   2026-12-09, replacing the reference graph stating a pipeline's post-processing of
   2026-12-01). The reference renderer stays the plain one; a pipeline that differs from it
-  everywhere scores low, as measured (owner, 2026-12-01).
+  everywhere scores low, as measured (owner, 2026-12-01). There is no score of a whole chain
+  of post effects, and no reference graph is named for a pipeline for their sake (owner,
+  2026-12-09).
 - The check sets the reference renderer to the corner-case policy the pipeline's techniques
   state: for each case on whose mode the pipeline's nodes that state one agree, every knob
   of that case the reference graph's nodes declare is set to that mode. Where they disagree

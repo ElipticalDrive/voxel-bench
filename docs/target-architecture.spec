@@ -216,8 +216,14 @@ G7  o:11-30 must "analysis happens inside the graph, ahead of the output node"
 G7a o:12-09 never "post-processing is part of the renderer's graph"   -- replaces post-processing inside the graph of 2026-11-30; so the graph is the same whatever post-processing follows it
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
 G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
+G7i o:12-09 must "a post effect is a component under the same rules as any other (typed inputs, devices, knobs, a reference), only run by the program instead of the graph"
+G7j o:12-09 must "the chain of post effects (which ones, in what order, their knobs) is a setting of the program (the editor), outside the renderer"
+G7k o:12-09 never "a graph file or a format of the renderer holds the chain of post effects"   -- the program may keep it with its own local state
+G7l o:12-09 must "a temporal post effect's history is held by the program, one per post effect, and restarted when the view or the world jumps"
 G7d o:12-09 must "an output node is named for what it gives (colour, distance, the hit), never for a post effect that reads it; no graph is made for a post-processing technique, one graph serves every chain of post effects"
-G7e p must "a post effect reading something no output node gives is refused by the program, naming what is missing"
+G7e o:12-09 may "a graph holds output nodes nobody reads; such an output, and whatever only it needs, is inactive: not compiled in, costing nothing; turning a post effect on or off changes no graph file, it is settled at compile as a requested feature is"   -- replaces the proposal refusing every post effect whose input no output node gives
+G7m o:12-09 must "where a post effect needs an output the graph lacks, the editor finds the edge by its type, as inputs are matched to worlds [G8e]: one candidate, it offers to add the output (a general output named for what it gives, kept from then on); several, it names them and the user picks; none, the post effect is refused, naming what is missing"
+G7n o:12-09 never "a graph is edited silently"
 G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; the renderer does no post-processing, generates nothing and requests no loading"
 G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the graph"
 G7h o:12-09 never "the graph chooses when a part of a world is loaded"   -- at most it gives out, at an output node, information the decision uses
@@ -728,6 +734,7 @@ Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
 Q17b o:12-09 must "a pipeline is checked at its graph's output nodes; the post effects the program runs after it [G7c] are no part of that check, each being checked against its own reference"   -- replaces the reference graph stating a pipeline's post-processing of 2026-12-01
 Q17d o:12-01 must "the reference renderer stays the plain one; a pipeline differing from it everywhere scores low, as measured"
+Q17e o:12-09 never "a whole chain of post effects is scored, or a reference graph is named for a pipeline for the sake of its post effects"
 Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
