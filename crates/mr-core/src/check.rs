@@ -748,27 +748,37 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
 /// The scores in the library's order, as checked one after the other: the components are
 /// checked at once on [`each_at_once`]'s threads.
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
-    let span = std::env::var("MR_CHECK_SPAN").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-    let _keep = (span == 0).then(crate::Keep::new);
     let made = lib.made();
     let (covered, uncovered): (Vec<_>, Vec<_>) =
         made.parts.iter().filter(|p| checked_by_all(&made, p)).partition(|p| !references_in(&made, &p.component).is_empty());
-    let mut scores = vec![];
-    for some in covered.chunks(if span == 0 { covered.len().max(1) } else { span }) {
-        scores.extend(each_at_once(some, |p| check(lib, p.name, sampling)).into_iter().flatten());
-        if span != 0 {
-            give_back_freed();
-        }
-    }
+    let each = |p: &&crate::meta::Part| check(lib, p.name, sampling);
+    let scores = in_spans(&covered, |some| each_at_once(some, each)).into_iter().flatten().collect();
     (scores, uncovered.iter().map(|p| p.name).collect())
 }
 
-/// Gives the memory freed in the process back to the system. Under `MR_CHECK_SPAN=N`
-/// [`check_all`] checks N components at a time, its devices closed between them, and calls
-/// this: a software GPU driver (Mesa's lavapipe, CI's) holds host memory per device that only
-/// closing the device frees, and glibc's allocator keeps what was freed (devices kept: 4 GB
-/// resident after 32 components and growing to 15 GB; closed every 4 but not trimmed: 3.8 GB
-/// after 35; both: 1 GB after 43). Unset (a real GPU), the devices stay open throughout.
+/// `f` of `items` in spans, their results in order, the devices programs open kept open
+/// ([`crate::Keep`]) through each span. Under `MR_CHECK_SPAN=N` a span is N items, the devices
+/// closed after each and the memory freed given back to the system: a software GPU driver
+/// (Mesa's lavapipe, CI's) holds host memory per device that only closing the device frees, and
+/// glibc's allocator keeps what was freed ([`check_all`] on lavapipe: devices kept, 4 GB
+/// resident after 32 components and growing to 15 GB; closed every 4 but not trimmed, 3.8 GB
+/// after 35; both, 1 GB after 43). Unset (a real GPU), all of them are one span.
+pub fn in_spans<T, R>(items: &[T], mut f: impl FnMut(&[T]) -> Vec<R>) -> Vec<R> {
+    let span = std::env::var("MR_CHECK_SPAN").ok().and_then(|n| n.parse().ok()).filter(|&n: &usize| n > 0);
+    let mut out = vec![];
+    for some in items.chunks(span.unwrap_or(items.len()).max(1)) {
+        let keep = crate::Keep::new();
+        out.extend(f(some));
+        drop(keep);
+        if span.is_some() {
+            give_back_freed();
+        }
+    }
+    out
+}
+
+/// Gives the memory freed in the process back to the system (glibc: `malloc_trim`), for
+/// [`in_spans`].
 fn give_back_freed() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {

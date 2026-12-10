@@ -1041,8 +1041,6 @@ fn otherwise(name: &'static str, case: &'static str, mode: &'static str) -> Comp
 /// as it states it.
 #[test]
 fn every_decided_case_the_library_states_is_exercised() {
-    // Its many programs find the devices open.
-    let _keep = mr_core::Keep::new();
     // Finds the APIs.
     let _ = library();
     let lib = mr_parts::library();
@@ -1077,14 +1075,16 @@ fn every_decided_case_the_library_states_is_exercised() {
             }
         }
     }
-    let checked = mr_core::check::each_at_once(&jobs, |&(name, otherwise_as)| match otherwise_as {
+    let each = |&(name, otherwise_as): &(&'static str, Option<(&'static str, &'static str)>)| match otherwise_as {
         Some((case, mode)) => {
             let mut planted = lib.clone();
             planted.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || otherwise(name, case, mode));
             equal(&planted, name)
         }
         None => equal(&lib, name),
-    });
+    };
+    // Its many programs find the devices open, a span at a time.
+    let checked = mr_core::check::in_spans(&jobs, |some| mr_core::check::each_at_once(some, each));
     let equal_of = |job| &checked[jobs.iter().position(|j| *j == job).expect("checked")];
     let mut tried = 0;
     for (name, c, _) in meanings {

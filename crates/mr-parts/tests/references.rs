@@ -607,23 +607,27 @@ fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) 
 
 /// Where each of `on_both` (as [`stored_on_both`] gives them) differs on a GPU API from
 /// natively, frame by frame, in its type's measure (skipped, saying so, where the GPU cannot
-/// be opened).
+/// be opened); worked through in [`mr_core::check::in_spans`].
 fn stored_differing(lib: &Library, on_both: Vec<(&'static str, &'static str, Vec<&'static str>)>) -> Vec<String> {
+    mr_core::check::in_spans(&on_both, |some| some.iter().flat_map(|(generator, port, apis)| differing_on(lib, generator, port, apis)).collect())
+}
+
+/// Where `generator`'s stored output `port` differs in each of `apis` from natively, for
+/// [`stored_differing`].
+fn differing_on(lib: &Library, generator: &str, port: &str, apis: &[&str]) -> Vec<String> {
     let mut out = vec![];
-    for (generator, port, apis) in on_both {
-        let native = stored_frames(lib, generator, port, None).expect("natively");
-        for api in apis {
-            let Some(gpu) = stored_frames(lib, generator, port, Some(api)) else {
-                eprintln!("SKIPPED: {generator} on the GPU");
-                continue;
-            };
-            for (f, ((x, stored), (y, _))) in native.iter().zip(&gpu).enumerate() {
-                let mut compared = mr_core::check::Compared::new(port, stored);
-                compared.add(x, y);
-                let differing: usize = compared.kinds.iter().map(|k| k.count).sum();
-                if x.len() != y.len() || differing > 0 {
-                    out.push(format!("{generator}.{port} in {api}, frame {f}: {differing} elements differ from natively ({} against {} words)", y.len(), x.len()));
-                }
+    let native = stored_frames(lib, generator, port, None).expect("natively");
+    for api in apis {
+        let Some(gpu) = stored_frames(lib, generator, port, Some(api)) else {
+            eprintln!("SKIPPED: {generator} on the GPU");
+            continue;
+        };
+        for (f, ((x, stored), (y, _))) in native.iter().zip(&gpu).enumerate() {
+            let mut compared = mr_core::check::Compared::new(port, stored);
+            compared.add(x, y);
+            let differing: usize = compared.kinds.iter().map(|k| k.count).sum();
+            if x.len() != y.len() || differing > 0 {
+                out.push(format!("{generator}.{port} in {api}, frame {f}: {differing} elements differ from natively ({} against {} words)", y.len(), x.len()));
             }
         }
     }
@@ -2377,14 +2381,15 @@ fn values_made_for_a_case_meet_it() {
             }
         }
     }
-    let checked = mr_core::check::each_at_once(&jobs, |&(name, set_as)| match set_as {
+    let each = |&(name, set_as): &(&'static str, SetAs)| match set_as {
         Some((knob, mode, said)) => {
             let mut with = lib.clone();
             with.components_mut().push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
             check(&with, "set", &sampling)
         }
         None => check(&lib, name, &sampling),
-    });
+    };
+    let checked = mr_core::check::in_spans(&jobs, |some| mr_core::check::each_at_once(some, each));
     let scores_of = |job| checked[jobs.iter().position(|j| *j == job).expect("checked")].clone();
     let (mut tried, mut met_only_there, mut stated) = (0, 0, 0);
     for name in references(&lib) {
