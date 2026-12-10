@@ -46,9 +46,19 @@ fn rays(reference: bool) -> &'static str {
     }
 }
 
-/// The hits per pixel (the output asks every part: t, cell, the orientation first, then the
-/// place, the exit, the material last); `None` where the device does not open.
-fn hits(text: &str) -> Option<Vec<Vec<u32>>> {
+/// One pixel's hit: its words and the fields its stored form declares ([`mr_core::Field`]), so
+/// a part is read by its name wherever the parts held put it.
+struct Pixel(Vec<u32>, &'static [mr_core::Field]);
+
+impl std::ops::Deref for Pixel {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        &self.0
+    }
+}
+
+/// The hits per pixel (the output asks every part); `None` where the device does not open.
+fn hits(text: &str) -> Option<Vec<Pixel>> {
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let mut p = match Program::compile(&g, &mr_parts::library()) {
         Ok(p) => p,
@@ -56,25 +66,30 @@ fn hits(text: &str) -> Option<Vec<Vec<u32>>> {
         Err(e) => panic!("{e:?}\n{text}"),
     };
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
-    let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    let words = f.into_iter().find(|o| o.name == "hits").expect("hits").words.to_vec();
+    let f = p.frame_stored().unwrap_or_else(|e| panic!("{e}"));
+    let (_, words, stored) = f.into_iter().find(|o| o.0 == "hits").expect("hits");
     let pixels = (SIDE * SIDE) as usize;
-    Some(words.chunks(words.len() / pixels).map(<[u32]>::to_vec).collect())
+    Some(words.chunks(words.len() / pixels).map(|w| Pixel(w.to_vec(), stored.fields)).collect())
 }
 
-fn material(h: &[u32]) -> u32 {
-    h[h.len() - 1]
+/// The word of field `name` of hit `h`.
+fn field(h: &Pixel, name: &str) -> u32 {
+    h.0[h.1.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no field {name}")).word]
 }
 
-fn orientation(h: &[u32]) -> [f32; 3] {
-    [h[4], h[5], h[6]].map(f32::from_bits)
+fn material(h: &Pixel) -> u32 {
+    field(h, "material")
 }
 
-fn place(h: &[u32]) -> [f32; 2] {
-    [h[h.len() - 4], h[h.len() - 3]].map(f32::from_bits)
+fn orientation(h: &Pixel) -> [f32; 3] {
+    ["nx", "ny", "nz"].map(|n| f32::from_bits(field(h, n)))
 }
 
-fn at(hits: &[Vec<u32>], x: u32, y: u32) -> &[u32] {
+fn place(h: &Pixel) -> [f32; 2] {
+    ["u", "v"].map(|n| f32::from_bits(field(h, n)))
+}
+
+fn at(hits: &[Pixel], x: u32, y: u32) -> &Pixel {
     &hits[(y * SIDE + x) as usize]
 }
 
@@ -82,7 +97,7 @@ fn at(hits: &[Vec<u32>], x: u32, y: u32) -> &[u32] {
 /// the middle pixel's place is `want`, u grows to the right and v downwards, a miss holds no
 /// place, and every way gives the same places within rounding.
 fn seen(eye: [f32; 3], look: [f32; 3], n: [f32; 3], want: [f32; 2]) {
-    let mut ways: Vec<(&str, Vec<Vec<u32>>)> = vec![];
+    let mut ways: Vec<(&str, Vec<Pixel>)> = vec![];
     for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
         match hits(&scene(eye, look, rays(reference), gpu)) {
             Some(h) => ways.push((name, h)),
