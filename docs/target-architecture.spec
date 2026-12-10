@@ -683,8 +683,9 @@ Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): 
 Q9c p  must "a node whose type only its own technique has is checked the same way: its reference is the simplest node of that type; what the rounds leave when run to the end is compared; corner cases by the stated policy [Q15] and by the component's other implementations against its CPU one"
 Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
               -- hand-checked tiny worlds with known answers
-Q11 p  must   "the generator makes inputs of the type's edge types, runs both nodes and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
+Q11 p  must   "generators make values of the type's edge types for the input nodes of a graph holding both nodes, which runs and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
               -- worlds and their changes, cameras, rays, frame sizes
+Q11g o:12-09 must all n: Node | "component(n) is no generator" and "a generator feeds an input node from outside, reading only other generators' values"   -- it may be compiled and run together with the graph it feeds, on any device
 Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against its type's reference" and not fails(c)
               -- a top surface filling overhangs, a coarser level of detail
 Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, fails"

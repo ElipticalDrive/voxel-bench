@@ -23,6 +23,8 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 
+use crate::feed::Fed;
+
 use crate::{
     ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -1406,6 +1408,12 @@ impl Candidates {
         g
     }
 
+    /// [`Candidates::graph_leaving`] as compiled and run for checked node `c` (with `modes`):
+    /// the graph of input nodes and the generators feeding them ([`Fed::of`]).
+    fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Fed {
+        Fed::of(lib, left_out(lib, c, modes, self.graph_leaving(k, leave)))
+    }
+
     /// The `k`-th graph.
     fn graph(&self, k: usize) -> Graph {
         let (s, picks) = self.locate(k);
@@ -1742,7 +1750,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         if !tried.insert((k, leave.to_vec())) {
             return None;
         }
-        match Program::compile_with(&left_out(lib, c, modes, candidates.graph_leaving(k, leave)), lib, options) {
+        match Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options) {
             Ok(p) => Some(p),
             Err(e) => {
                 refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")));
@@ -1929,10 +1937,11 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         if way.k >= candidates.len() {
             return Err(refused(&[]));
         }
-        let g = &left_out(lib, c, modes, candidates.graph_leaving(way.k, &way.leave));
+        let fed = candidates.fed_leaving(lib, c, modes, way.k, &way.leave);
+        let g = &fed.joined();
         let mut p = match way.program.take() {
             Some(p) => p,
-            None => Program::compile_with(g, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]))?,
+            None => Program::compile_fed(&fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]))?,
         };
         // Providers' ids start with their input's prefix, `i`.
         ideal.fed = g

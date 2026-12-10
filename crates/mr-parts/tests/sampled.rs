@@ -25,6 +25,7 @@
 use std::collections::BTreeMap;
 
 use mr_core::check::Compared;
+use mr_core::feed::Fed;
 use mr_core::sample::{Feeds, sample, sizes};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Meaning, MetaField,
@@ -761,6 +762,25 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
     let out = p.component.outputs[0].name;
     let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
     assert_eq!(generator_nodes(&planted), [format!("n0 = {}", p.name)]);
+}
+
+/// A graph a generator feeds holds an input node where the generator was: each generator of the
+/// library planted alone is taken out into the feed ([`Fed::of`]), the graph left with no
+/// generator node, and joined again it is the graph planted.
+#[test]
+fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let generators: Vec<_> = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).collect();
+    assert!(generators.len() > 1);
+    for p in generators {
+        let out = p.component.outputs[0].name;
+        let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
+        let fed = Fed::of(&lib, planted.clone());
+        assert!(generator_nodes(&fed.graph).is_empty(), "{}: {:?}", p.name, fed.graph.nodes);
+        assert_eq!(fed.graph.inputs.len(), 1, "{}", p.name);
+        assert_eq!(fed.joined(), planted, "{}", p.name);
+    }
 }
 
 /// An entry of [`LEFT_OUT`] leaves its seed out while the seed draws its graph, and is a finding
