@@ -128,14 +128,15 @@ impl ElementPart for Weights {
     fn read(w: &[u32]) -> ([f32; 2], u32) {
         ([f32::from_bits(w[0]), f32::from_bits(w[1])], w[2])
     }
-    /// The weights in steps of [`math::UNIT_STEP`] (absolute: each is at most 1 inside the
-    /// triangle), another triangle a difference of no measure.
+    /// The weights in rounding steps, as the hit's `t` (the most of the two). Another triangle
+    /// met is no difference of its own: it follows `t`'s ties, as a wrong cell does (triangles met
+    /// at one `t` in one cell are a tie the hit's `t` and cell judge, a wrong one differs there).
     fn differ(a: &([f32; 2], u32), b: &([f32; 2], u32)) -> Option<Difference> {
         if a.1 != b.1 {
-            return Some(Difference { kind: WEIGHTS, steps: None });
+            return None;
         }
-        let (a3, b3) = ([a.0[0], a.0[1], 0.0], [b.0[0], b.0[1], 0.0]);
-        (a.0.map(f32::to_bits) != b.0.map(f32::to_bits)).then(|| Difference { kind: WEIGHTS, steps: Some(math::unit_steps(&a3, &b3).max(1)) })
+        let steps = rounding_steps(a.0[0], b.0[0]).max(rounding_steps(a.0[1], b.0[1]));
+        (steps > 0).then_some(Difference { kind: WEIGHTS, steps: Some(steps) })
     }
 }
 
