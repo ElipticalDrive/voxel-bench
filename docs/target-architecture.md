@@ -708,9 +708,12 @@ is checked at compile time.
   2026-11-30).
 - A reference node is trusted through hand-checked tiny worlds with known answers, before
   anything is scored against it (owner, 2026-11-30).
-- **◇** The generator makes inputs of the type's edge types (worlds and their changes, cameras,
-  rays, frame sizes), runs both nodes, and compares their outputs: stored values element by
-  element, open functions by calling both with generated arguments. A component that is lossy
+- **◇** Generators make the values of the type's edge types (worlds and their changes, cameras,
+  rays, frame sizes) for the input nodes of a graph holding both nodes. A generator is no node
+  of any graph: it feeds an input node from outside, reading only other generators' values,
+  though it may be compiled and run together with the graph it feeds, on any device (owner,
+  2026-12-08 and 2026-12-09). The outputs are compared: stored values element by element,
+  open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
   its type's reference instead of failing someone else's.
 - A component whose loss is rounding states, per device, the largest difference it was seen

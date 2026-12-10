@@ -10,6 +10,7 @@ pub mod sample;
 pub mod compile;
 pub mod cores;
 pub mod features;
+pub mod feed;
 pub mod fuzz;
 pub mod gate;
 pub mod graph;

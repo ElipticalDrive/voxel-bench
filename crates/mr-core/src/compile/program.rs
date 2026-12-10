@@ -77,6 +77,12 @@ impl Program {
         Program::compile_from(graph, lib, options, None)
     }
 
+    /// A graph fed from outside ([`crate::feed::Fed`]): it and the generators feeding its input
+    /// nodes compiled as one, so they may run together on any device.
+    pub fn compile_fed(fed: &crate::feed::Fed, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
+        Program::compile_with(&fed.joined(), lib, options)
+    }
+
     /// [`Program::compile_with`]; given a running program of the same graph but for what is
     /// observed (`old`), the new one is compiled on its engines and takes over what runs:
     /// its node objects (their state), its slots (late values among them), its producers.
