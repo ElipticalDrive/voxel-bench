@@ -286,6 +286,9 @@ hostile to other instruction sets or platforms without a technical reason.
     SDR; h bits: up to 2^h times white); the precision, in bits after the point. The precision is a
     request, met or exceeded, never missed: a component is free to use smaller numbers wherever they
     still meet it, chosen at compile time, so it costs nothing while running.
+  - The precision is 8 bits after the point unless the user chose otherwise, a floor a carrier
+    may exceed (working data holds more); the final rounding to a display's codes is the mapping
+    to the display's, not the form's (owner, 2026-12-10).
   - The headroom and the precision are knobs of the view needing recompilation (owner,
     2026-12-08): a change of either is complete only once every node whose code it changes is
     recompiled (see [Features](#features) on such knobs).

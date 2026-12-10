@@ -1187,7 +1187,10 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("readback") => readback::run(&args[1..])?,
         Some("yardstick") if args.len() >= 2 => {
-            use mr_yardsticks::{GpuSpine, Grid, Pose, cpu_frame, image};
+            use mr_yardsticks::{GpuSpine, Grid, Pose, cpu_frame};
+            let image = |c: &[[f32; 3]]| {
+                mr_parts::image::Image::of(c.len() as u32, 1, c.iter().map(|&c| mr_parts::image::Rgb(c)))
+            };
             let (s, n) = (size(args.get(2))?.unwrap_or([320, 200]), frames(args.get(3))?);
             let s = mr_yardsticks::Screen { w: s[0], h: s[1] };
             let mut size = 32;

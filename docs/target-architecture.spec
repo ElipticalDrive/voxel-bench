@@ -275,6 +275,7 @@ G9n o:12-07 must "the view carries the form's knobs: the white point (a default 
 G9t o:12-08 default "the white point is 203 cd/m2, BT.2408's reference white"
 G9o o:12-07 must "the precision requested is met or exceeded, never missed"
 G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
+G7y o:12-10 default "the precision is 8 bits after the point, a floor a carrier may exceed; the final rounding to a display's codes is the mapping to the display's, not the form's"   -- working data holds more [G9o]
 G9q o:12-08 must "light becomes the form inside the graph, as part of the shading and lighting; the form is the working data wherever it is pertinent, and the common form of the colour the graph gives out"
 G9r o:12-08 must "there is one graph in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the graph: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
 G7o o:12-09 must "the mapping to a display only converts to the display's codes (its curve, the clip to its headroom, the rounding) and does no tone mapping; a tone curve is a post effect [G7b], working in the common form of the colour [G9q]; the resampling to the display's resolution [G7u] stands before it"

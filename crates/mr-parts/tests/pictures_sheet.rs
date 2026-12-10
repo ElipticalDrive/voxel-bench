@@ -17,7 +17,7 @@ fn sheet() -> Image {
 }
 
 fn byte(c: [f32; 3]) -> [u8; 3] {
-    c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+    mr_parts::display::Display::SDR.rgb8(mr_parts::display::WHITE_POINT, c)
 }
 
 fn at(image: &Image, x: u32, y: u32) -> [u8; 3] {

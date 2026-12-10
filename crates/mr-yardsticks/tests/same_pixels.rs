@@ -3,7 +3,8 @@
 use mr_testing::graph;
 
 use mr_core::Program;
-use mr_yardsticks::{GpuSpine, Grid, Pose, Screen, cpu_frame, image};
+use mr_parts::image::{Image, Rgb};
+use mr_yardsticks::{GpuSpine, Grid, Pose, Screen, cpu_frame};
 
 const TMAX: f32 = 1000.0;
 
@@ -17,6 +18,11 @@ fn graph_image(name: &str, size: i32, screen: Screen) -> Vec<[u8; 3]> {
     p.frame().unwrap();
     let out = p.frame().unwrap().into_iter().find(|o| o.name == "image").unwrap();
     mr_parts::show(&out, None).expect("shown").rgb
+}
+
+/// The 8-bit pixels of a frame of colours, row by row, as the program shows them.
+fn image(colours: &[[f32; 3]]) -> Vec<[u8; 3]> {
+    Image::of(colours.len() as u32, 1, colours.iter().map(|&c| Rgb(c))).rgb
 }
 
 /// The share of pixels equal.

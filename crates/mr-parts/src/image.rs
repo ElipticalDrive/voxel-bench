@@ -2,6 +2,8 @@
 //! the linear colour fields hold.
 use std::{fs, io, path::Path};
 
+use crate::display::Display;
+
 /// A linear colour: red, green and blue in linear light, nominally 0..1 per channel but unbounded.
 /// Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -67,10 +69,11 @@ pub struct Image {
 }
 
 impl Image {
-    /// Of linear colours, row by row, each channel clamped to 0..1 and rounded to 8 bits.
+    /// Of linear colours, row by row, as the program's display shows them: each through the one
+    /// mapping to a display, [`Display::SDR`] at the default white point.
     pub fn of(w: u32, h: u32, colours: impl Iterator<Item = Rgb>) -> Image {
-        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        Image { w, h, rgb: colours.map(|c| [byte(c[0]), byte(c[1]), byte(c[2])]).collect() }
+        let white = crate::display::WHITE_POINT;
+        Image { w, h, rgb: colours.map(|c| Display::SDR.rgb8(white, c.0)).collect() }
     }
 
     /// Saves as binary PPM.

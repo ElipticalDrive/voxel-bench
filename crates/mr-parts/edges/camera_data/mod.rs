@@ -195,7 +195,7 @@ pub const PRECISION: InputKnob = InputKnob {
     recompiles: true,
 };
 
-/// The white point's offset from its default, [`WHITE_POINT`], in cd/m2: it scales nothing in
+/// The white point's offset from its default, [`WHITE_POINT`](crate::display::WHITE_POINT), in cd/m2: it scales nothing in
 /// the graph; the program's mapping to a display reads it.
 pub const WHITE: InputKnob = InputKnob {
     name: "white",
@@ -204,9 +204,6 @@ pub const WHITE: InputKnob = InputKnob {
     apply: |_, _| {},
     recompiles: false,
 };
-
-/// The default white point, in cd/m2: BT.2408's reference white.
-pub const WHITE_POINT: f64 = 203.0;
 
 /// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up
 /// or down moved into the lens shift (the point looked at stays in the middle of the output of

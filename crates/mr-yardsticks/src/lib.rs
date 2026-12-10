@@ -144,13 +144,6 @@ impl Grid {
     }
 }
 
-/// The 8-bit pixels of a frame of colours, row by row, rounded as the bench shows a field of
-/// colours.
-pub fn image(colours: &[Rgb]) -> Vec<[u8; 3]> {
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    colours.iter().map(|c| c.map(byte)).collect()
-}
-
 /// One frame by hand on the CPU: one thread, one loop over the pixels.
 pub fn cpu_frame(grid: &Grid, pose: Pose, screen: Screen, tmax: f32, out: &mut Vec<Rgb>) {
     let cam = Cam::of(pose);
