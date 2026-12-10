@@ -194,9 +194,11 @@ impl Port {
     pub fn reads(self, part: &'static str) -> Port {
         self.reads_part(part, None)
     }
-    /// An input whose node reads the part `part` of its type only with its feature `feature`, one
-    /// a port of it exists only with ([`Port::only_with`](field@Port::only_with)): another is
-    /// refused ([`crate::meta::refused`]).
+    /// An input whose node reads the part `part` of its type only with its feature `feature`. A
+    /// part its providers give on demand so read declares the feature ([`Port::features`]); a
+    /// part its input nodes state, only with a feature a port of it exists only with
+    /// ([`Port::only_with`](field@Port::only_with)): another is refused
+    /// ([`crate::meta::refused`]).
     pub fn reads_with(self, part: &'static str, feature: Feature) -> Port {
         self.reads_part(part, Some(feature))
     }
@@ -225,9 +227,22 @@ impl Port {
         out.extend(sub.map_or(vec![], |s| m.members_with(s)));
         out
     }
-    /// The features it exists only with ([`Port::only_with`](field@Port::only_with)) and those
-    /// the members it reads exist only with ([`Port::members_with`]).
+    /// The features it exists only with ([`Port::only_with`](field@Port::only_with)), those
+    /// the members it reads exist only with ([`Port::members_with`]) and those it reads a part
+    /// given on demand only with ([`Port::read_with`]): each declares its feature.
     pub fn features(&self) -> Vec<Feature> {
+        let mut out = self.exists_with();
+        for f in self.read_with() {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
+    }
+    /// The features it exists only with ([`Port::only_with`](field@Port::only_with)) and those
+    /// the members it reads exist only with ([`Port::members_with`]): an input so declaring a
+    /// feature must be fed for its node to support it ([`crate::features::supported_by`]).
+    pub fn exists_with(&self) -> Vec<Feature> {
         let mut out = self.only_with.clone();
         for f in self.reads.iter().flat_map(|(p, _)| self.members_with(p)) {
             if !out.contains(&f) {
@@ -236,9 +251,16 @@ impl Port {
         }
         out
     }
-    /// Every feature it or a member of it, to any depth, exists only with.
+    /// The features it reads a part only with, of the parts its providers give on demand (not
+    /// those its input nodes state, [`Parts::stated`](field@Parts::stated)).
+    pub fn read_with(&self) -> Vec<Feature> {
+        let stated = self.parts.as_ref().map_or(&[][..], |p| p.stated);
+        let on_demand = |part: &str| !stated.contains(&part.split('.').next().unwrap_or(part));
+        self.reads.iter().filter(|(p, _)| on_demand(p)).filter_map(|(_, f)| *f).collect()
+    }
+    /// Every feature it or a member of it, to any depth, declares ([`Port::features`]).
     pub fn all_features(&self) -> Vec<Feature> {
-        let mut out = self.only_with.clone();
+        let mut out = self.features();
         let n = self.parts.as_ref().filter(|p| p.members).map_or(0, |p| p.parts.len());
         for f in (0..n).flat_map(|k| self.member(k).all_features()) {
             if !out.contains(&f) {

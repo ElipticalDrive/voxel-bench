@@ -857,6 +857,7 @@ F6m o:12-07 is "stored forms that are types of their own today (an octree, a gri
 F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
 F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
               -- a fact on the functions and outputs that exist only with it
+F7b o:12-09 must "a port reading a part only with a feature, where its providers give that part on demand, declares that feature, as a port existing only with it does"
 
 ## The editor
 rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(Any)

@@ -73,11 +73,6 @@ pub fn hits() -> Port {
 
 /// The function `colour` over the view's pixels, reading [`ports`], in `apis`.
 pub fn function(apis: Vec<&'static str>) -> FnDecl {
-    function_of(apis, false)
-}
-
-/// [`function`], reading the query `behind` too where `transparent` ([`behind`]).
-pub fn function_of(apis: Vec<&'static str>, transparent: bool) -> FnDecl {
     FnDecl {
         reads: vec![
             Read::Input { input: 0, how: Access::AtOwn },
@@ -87,10 +82,7 @@ pub fn function_of(apis: Vec<&'static str>, transparent: bool) -> FnDecl {
             Read::Input { input: 5, how: Access::Calls },
             Read::Input { input: 6, how: Access::Calls },
             Read::Input { input: 7, how: Access::AtAny },
-        ]
-        .into_iter()
-        .chain(transparent.then_some(Read::Input { input: 8, how: Access::Calls }))
-        .collect(),
+        ],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis,
@@ -149,7 +141,8 @@ pub struct Inputs<'a> {
     pub lights: &'a [Light],
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
     pub pics: Option<&'a Textures>,
-    /// The query repeated behind a surface letting light through: only with transparency.
+    /// The query `query` read as one whose hits hold their orientation and where the ray leaves
+    /// them, to ask again behind a surface letting light through: only with transparency.
     pub behind: Option<&'a (dyn RayQuery<ray_query::Exiting> + Send + Sync)>,
 }
 
@@ -164,7 +157,7 @@ pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, 
     let cam: &camera::Value = io.input(5);
     let query = ray_query::input::<Plain>(io, 6);
     let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-    let behind = mr_core::holds::<F, Transparent>().then(|| ray_query::input::<ray_query::Exiting>(io, 8));
+    let behind = mr_core::holds::<F, Transparent>().then(|| ray_query::input::<ray_query::Exiting>(io, 6));
     let inputs = Inputs { list, sky, lights, query: &*query, pics, behind: behind.as_deref() };
     let (extent, rows) = (io.extent, io.rows);
     let row = hits.rows(extent[0], rows);
@@ -210,15 +203,16 @@ pub fn hits_through() -> Port {
     hits().reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY)
 }
 
-/// The query a transparent component repeats behind a surface letting light through, existing
-/// only with transparency: its hits holding their orientation and where the ray leaves them, so
-/// a walk giving no exit cannot feed it.
-pub fn behind() -> Port {
-    ray_query::port("behind")
-        .reads(ray_query::ORIENTATION)
-        .reads(ray_query::EXIT)
-        .only_with(crate::featured::TRANSPARENCY)
-        .optional()
+/// The inputs of a transparent component: [`ports`] with [`hits_through`], its query read as
+/// one whose hits hold their orientation and where the ray leaves them with transparency, to
+/// ask again behind a surface letting light through (so a walk giving no exit cannot feed it
+/// there); shadow rays read none of its parts.
+pub fn ports_through(sky: Port) -> Vec<Port> {
+    let mut inputs = ports(hits_through(), sky);
+    inputs[6] = ray_query::port("query")
+        .reads_with(ray_query::ORIENTATION, crate::featured::TRANSPARENCY)
+        .reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY);
+    inputs
 }
 
 /// How far a query behind a surface reaches, in units of the ray's direction.

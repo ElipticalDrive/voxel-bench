@@ -8,9 +8,10 @@
 //! ([`Port::carries`]), whatever they are.
 //!
 //! An output port supports a feature when it exists only with it, when a function writing it
-//! reads an input that exists only with it (an optional one only where it is bound: left
-//! unconnected, the graph does not use the feature), or when it carries an input whose bound value
-//! supports it: as if the type of the value it gives held a flag per feature. An output node
+//! reads an input that declares it ([`Port::features`]: exists only with it, or reads a part
+//! given on demand only with it; an optional one only where it is bound: left unconnected, the
+//! graph does not use the feature) while no optional input of its node existing only with it is
+//! left unbound ([`supported_by`]), or when it carries an input whose bound value supports it: as if the type of the value it gives held a flag per feature. An output node
 //! supports what the port it shows supports; two outputs of one graph may support different
 //! sets.
 //!
@@ -68,6 +69,23 @@ pub fn named<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
 
 type PortAt = (usize, usize);
 
+/// The features output `p` of component `c` supports by itself, its inputs bound where `bound`
+/// says (by name): those it exists only with, and those the inputs a function writing it reads
+/// declare ([`Port::features`]; an optional one only where it is bound), but none for which an
+/// input existing only with it ([`Port::exists_with`]) is optional and not bound: a feature is
+/// supported only where everything existing only with it is fed.
+pub fn supported_by(c: &Component, p: usize, bound: impl Fn(&str) -> bool) -> BTreeSet<&'static str> {
+    let fed = |input: &Port| input.need != Need::Optional || bound(input.name);
+    let unfed: BTreeSet<&'static str> =
+        c.inputs.iter().filter(|i| !fed(i)).flat_map(|i| i.exists_with()).map(|f| f.name).collect();
+    let mut own: BTreeSet<&'static str> = c.outputs[p].only_with.iter().map(|f| f.name).collect();
+    for f in c.functions.iter().filter(|f| f.writes_output(p)) {
+        let read = c.inputs.iter().enumerate().filter(|&(i, input)| f.reads_input(i) && fed(input));
+        own.extend(read.flat_map(|(_, i)| i.features()).map(|f| f.name).filter(|f| !unfed.contains(f)));
+    }
+    own
+}
+
 /// Per (node, output) of `graph`, the features it supports (see the module's text).
 fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTreeSet<&'static str>> {
     let port_at = |e: &End| -> Option<PortAt> {
@@ -81,18 +99,7 @@ fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTree
     for (n, c) in comps.iter().enumerate() {
         let Some(c) = c else { continue };
         for (p, out) in c.outputs.iter().enumerate() {
-            let mut own: BTreeSet<&'static str> = out.only_with.iter().map(|f| f.name).collect();
-            for f in c.functions.iter().filter(|f| f.writes_output(p)) {
-                own.extend(
-                    c.inputs
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, input)| f.reads_input(i) && (input.need != Need::Optional || bound(n, input.name)))
-                        .flat_map(|(_, i)| i.features())
-                        .map(|f| f.name),
-                );
-            }
-            supports.insert((n, p), own);
+            supports.insert((n, p), supported_by(c, p, |input| bound(n, input)));
             let sources = out
                 .carries
                 .iter()

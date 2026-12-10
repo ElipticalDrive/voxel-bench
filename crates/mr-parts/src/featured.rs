@@ -201,10 +201,10 @@ pub(crate) use featured_end;
 
 /// `c` taking its features from its view: each input of a type whose input nodes state
 /// features ([`mr_core::Parts::stated`](field@mr_core::Parts::stated), the view's) reads every
-/// one of them that a port of `c` exists only with, so `c` is made with those its view holds
-/// (`mr_core::features`), none where it holds none. Nothing of its work reads the view for it.
+/// one of them that a port of `c` declares ([`mr_core::Port::features`]), so `c` is made with
+/// those its view holds (`mr_core::features`), none where it holds none. Nothing of its work reads the view for it.
 pub fn by_view(mut c: mr_core::Component) -> mr_core::Component {
-    let own: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(|p| &p.only_with).map(|f| f.name).collect();
+    let own: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(mr_core::Port::features).map(|f| f.name).collect();
     for input in &mut c.inputs {
         let stated = input.parts.as_ref().map_or(&[][..], |p| p.stated);
         for &name in stated.iter().filter(|n| own.contains(n)) {

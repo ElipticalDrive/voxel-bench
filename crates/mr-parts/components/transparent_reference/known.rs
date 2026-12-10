@@ -48,7 +48,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, planes: Vec<Hit<Full>>, colour
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     let inputs = vec![
         given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![]) as lights::Value),
-        given(cam), given(query.clone()), given(pics), given(query),
+        given(cam), given(query), given(pics),
     ];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
