@@ -59,6 +59,22 @@ fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<In
     MadeAgain { arriving, crossings, shadow }
 }
 
+/// A generator ([`crate::Meaning::Generator`]) is no node of a graph: it feeds an input node from
+/// outside ([`crate::feed::Fed`]). Each node of one in `graph` refused.
+fn no_generator(graph: &Graph, lib: &Library) -> Result<(), Vec<Invalid>> {
+    let made = lib.made();
+    let refused: Vec<Invalid> = graph
+        .nodes
+        .iter()
+        .filter(|n| made.part(&n.component).is_some_and(|p| p.meaning == Some(crate::Meaning::Generator)))
+        .map(|n| {
+            let why = format!("`{}` is a generator: it belongs outside the graph, feeding an input node", n.component);
+            Invalid::new(&n.id, why)
+        })
+        .collect();
+    if refused.is_empty() { Ok(()) } else { Err(refused) }
+}
+
 impl Program {
     /// Checks `graph` and prepares it to run on the devices the library's APIs reach on this
     /// host, with the default [`Options`]. Every problem found is returned, each on the node or
@@ -74,13 +90,15 @@ impl Program {
         lib: &Library,
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
+        no_generator(graph, lib)?;
         Program::compile_from(graph, lib, options, None)
     }
 
     /// A graph fed from outside ([`crate::feed::Fed`]): it and the generators feeding its input
     /// nodes compiled as one, so they may run together on any device.
     pub fn compile_fed(fed: &crate::feed::Fed, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
-        Program::compile_with(&fed.joined(), lib, options)
+        no_generator(&fed.graph, lib)?;
+        Program::compile_from(&fed.joined(), lib, options, None)
     }
 
     /// [`Program::compile_with`]; given a running program of the same graph but for what is

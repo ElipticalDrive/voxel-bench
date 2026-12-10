@@ -986,7 +986,7 @@ fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
 fn adopted(pipeline: &str, reference: &str) -> (Vec<Stated>, Vec<mr_core::Knob>, Vec<String>) {
     let lib = library();
     let parse = |t: &str| mr_core::Graph::parse(t).unwrap();
-    let program = mr_core::Program::compile(&parse(pipeline), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let program = mr_testing::compile_feeding(&parse(pipeline), &lib, Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let (set, did) = adopt(&lib, &program.stated(), &parse(reference));
     let knobs = set.nodes.iter().flat_map(|n| n.knobs.iter().map(|(k, v)| (n.id.clone(), k.clone(), *v))).collect();
     (program.stated(), knobs, did.lines())

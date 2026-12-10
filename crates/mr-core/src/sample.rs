@@ -418,16 +418,16 @@ impl Feeds {
                 .iter()
                 .find_map(|(n, c, m)| (*m == Some(Meaning::Generator) && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
                 .ok_or(format!("no generator gives `{ty}`"))?;
-            let mut made = Graph::default();
-            made.nodes.push(node("g", name, c, None, None, seed as u32));
-            made.outputs.push(("value".into(), End { node: "g".into(), port: out.name.into() }));
+            let mut made = crate::feed::Fed::new(Graph::default());
+            made.node(node("g", name, c, None, None, seed as u32), true);
+            made.output(lib, "value".into(), End { node: "g".into(), port: out.name.into() });
             // Of a member it gives, that member is asked holding the input's parts.
             let asked = match out.standing().and(out.gives.first()) {
                 Some(path) => std::iter::once(path.to_string()).chain(element.parts.iter().map(|p| format!("{path}.{p}"))).collect(),
                 None => element.parts.clone(),
             };
-            made.asked.push(("value".into(), asked));
-            let run = Program::compile(&made, lib).map_err(|e| format!("{input}: {e:?}"))?;
+            made.graph.asked.push(("value".into(), asked));
+            let run = Program::compile_fed(&made, lib, crate::Options::default()).map_err(|e| format!("{input}: {e:?}"))?;
             runs.push((input, element, run));
         }
         Ok(Feeds { runs })

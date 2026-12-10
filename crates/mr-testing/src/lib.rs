@@ -715,3 +715,28 @@ pub fn worlds_chosen(g: &Graph) -> Vec<(String, String)> {
     let fed = feeder(&mr_parts::inputs_of(g));
     g.inputs.iter().filter(|i| fed.feeds(&i.name)).map(|i| (i.name.clone(), tests_world().to_string())).collect()
 }
+
+/// `graph`, written with the generators feeding it among its nodes, as the graph and the
+/// generators feeding its input nodes from outside: each node of a generator
+/// ([`mr_core::Meaning::Generator`]) goes into the feed, an edge from one to the graph comes in by
+/// an input node. Compiled by [`Program::compile_fed`] it runs as written.
+pub fn feeding(lib: &Library, graph: &Graph) -> mr_core::feed::Fed {
+    let made = lib.made();
+    let generator = |n: &mr_core::graph::NodeSpec| made.part(&n.component).is_some_and(|p| p.meaning == Some(mr_core::Meaning::Generator));
+    let mut fed = mr_core::feed::Fed::new(Graph { nodes: vec![], edges: vec![], outputs: vec![], ..graph.clone() });
+    for n in &graph.nodes {
+        fed.node(n.clone(), generator(n));
+    }
+    for e in &graph.edges {
+        fed.edge(lib, e.clone());
+    }
+    for (name, end) in &graph.outputs {
+        fed.output(lib, name.clone(), end.clone());
+    }
+    fed
+}
+
+/// [`feeding`] compiled with `options`.
+pub fn compile_feeding(graph: &Graph, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
+    Program::compile_fed(&feeding(lib, graph), lib, options)
+}

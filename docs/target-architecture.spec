@@ -734,7 +734,7 @@ Q20 o  must   judged_per_circumstance(Renderer)              -- judging one once
 Q21 o  must   sampled(Graph)                                  -- not every graph can be verified by enumeration
 
 ## Validity and failure
-enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle | SelfReference
+enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle | SelfReference | GeneratorNode
 rel compiles(Graph), executes(Graph), intended_image(Graph), not_yet(Any), gap_in_system(Any)
 rel lives_on(Any), compiled_anew(Program), restart_offered(Program)
 fn reason : Any -> Any
@@ -752,7 +752,10 @@ L3b o  must   all n: Node, x | uses(n, x) and not offers(kernel(n), x) => not va
 L3c o:12-01 must "a connection may be invalid for a technical reason; the refusal says plainly that the action is invalid and states the technical reason; no message misleads about why"
 L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
               -- the only reasons: mismatched types, a node missing an input it needs, no implementation for a node's
-              -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it, a self-reference
+              -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it, a self-reference,
+              -- a generator as a node
+L4c o:12-08 must all g: Graph, n: Node | "component(n) is a generator" => GeneratorNode in invalid(g) and shows(System, reason(n))
+              -- by its meaning alone; the reason names the node and says it belongs outside the graph, feeding an input node
 L4b o:12-01 must "late edges whose open functions call each other in a cycle are a self-reference error, of its own kind, not a type mismatch: each call around the cycle asks for a frame further back, without end"
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")

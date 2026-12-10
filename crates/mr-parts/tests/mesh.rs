@@ -9,7 +9,7 @@
 use mr_testing::exact::{compare, met};
 use mr_testing::unopened;
 use mr_parts::{Fed, image::Image};
-use mr_core::{Graph, Program, Ray};
+use mr_core::{Graph, Ray};
 
 const SCREEN: [u32; 2] = [160, 100];
 /// The material of the test's meshes, which the world (materials 1 to 5) never has.
@@ -36,7 +36,7 @@ fn graph(name: &str, gpu: bool) -> Graph {
 
 /// The program of `g`, or `None` where its devices cannot be opened. Its world input, if any, fed the test world.
 fn program(g: &Graph) -> Option<Fed> {
-    match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
+    match mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");

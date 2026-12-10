@@ -731,8 +731,9 @@ fn generator_nodes(g: &Graph) -> Vec<String> {
     g.nodes.iter().filter(|n| generator(&n.component)).map(|n| format!("{} = {}", n.id, n.component)).collect()
 }
 
-/// No graph under `graphs/`, no graph held here and no graph of the seeds sampled by default
-/// has a generator node; a graph with one is told by [`generator_nodes`].
+/// No graph under `graphs/`, no graph held here, no graph of the seeds sampled by default and no
+/// graph a check builds has a generator node; a graph with one is told by [`generator_nodes`]
+/// and refused by the compiler.
 #[test]
 fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
     let lib = mr_parts::library();
@@ -762,6 +763,19 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
     let out = p.component.outputs[0].name;
     let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
     assert_eq!(generator_nodes(&planted), [format!("n0 = {}", p.name)]);
+    // Compiled, it is refused, the refusal naming the node and saying where it belongs.
+    let refused = mr_core::Program::compile(&planted, &lib).err().expect("refused");
+    assert!(refused.iter().any(|e| e.at == "n0" && e.reason.contains("belongs outside the graph, feeding an input")), "{refused:?}");
+    // Every graph a check builds is compiled so: a check of every component, a refusal of a
+    // generator node in any graph it tried its failure, says none.
+    let sampling = mr_core::check::Sampling { seeds: vec![1], frames: 1, ways: 1 };
+    let (scores, _) = mr_core::check::check_all(&lib, &sampling);
+    assert!(!scores.is_empty());
+    let said: Vec<String> = scores
+        .iter()
+        .filter_map(|s| s.outcome.as_ref().err().filter(|u| u.why.contains("belongs outside the graph")).map(|u| format!("{}: {}", s.component, u.why)))
+        .collect();
+    assert!(said.is_empty(), "checks building a generator node:\n{}", said.join("\n"));
 }
 
 /// A graph a generator feeds holds an input node where the generator was: each generator of the

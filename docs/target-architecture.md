@@ -833,8 +833,11 @@ is checked at compile time.
   its own kind, not a type mismatch (owner, 2026-12-01).
 - **◇** The only reasons for invalidity: mismatched types, a node missing an input it needs,
   no implementation for a node's kernel devices and API, a feature its kernel does not offer,
-  a cycle with no timing to break it, and a self-reference. A component cannot refuse a named partner, a
-  pairing, a position or a count.
+  a cycle with no timing to break it, a self-reference, and a generator as a node. A component cannot
+  refuse a named partner, a pairing, a position or a count.
+- A graph naming a generator as one of its nodes is invalid, by the generator's meaning alone:
+  the refusal names the node and says it belongs outside the graph, feeding an input node
+  (owner, 2026-12-08).
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.
 - A node may refuse an input outside the region it states, while running: the refusal is a

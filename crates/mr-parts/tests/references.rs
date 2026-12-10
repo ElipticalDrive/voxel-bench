@@ -514,7 +514,7 @@ fn probed(
     );
     text += &fed(lib, "p", probe, Some(at));
     text += &format!("output out = p.{}\n", probe.outputs[0].name);
-    let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), lib) {
+    let mut p = match mr_testing::compile_feeding(&mr_core::Graph::parse(&text).unwrap(), lib, Default::default()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
@@ -596,7 +596,7 @@ fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) 
         None => format!("node g = {generator}\n{fed}output out = g.{port}\n"),
         Some(api) => format!("kernel k = gpu\nnode g = {generator} in k api {api}\n{fed}output out = g.{port}\n"),
     };
-    let mut p = match mr_core::Program::compile(&Graph::parse(&text).unwrap(), lib) {
+    let mut p = match mr_testing::compile_feeding(&Graph::parse(&text).unwrap(), lib, Default::default()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
@@ -682,7 +682,7 @@ fn probed_inside(probe: (&str, &Component), feeds: &[(&str, &str, String)], kern
         text += &format!("node g{i} = {generator} {knobs}\nedge g{i}.{port} -> p.{}\n", c.inputs[i].name);
     }
     text += &format!("output out = p.{}\n", c.outputs[0].name);
-    let mut p = match mr_core::Program::compile(&mr_core::Graph::parse(&text).unwrap(), &mr_parts::library()) {
+    let mut p = match mr_testing::compile_feeding(&mr_core::Graph::parse(&text).unwrap(), &mr_parts::library(), Default::default()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
@@ -1368,7 +1368,7 @@ type Frames = Vec<Vec<Vec<u32>>>;
 /// what the code needs.
 fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last: &Last) -> Option<(mr_core::Program, Frames)> {
     last.store(false, Ordering::SeqCst);
-    let mut p = match mr_core::Program::compile_with(graph, lib, options) {
+    let mut p = match mr_testing::compile_feeding(graph, lib, options) {
         Ok(p) => p,
         Err(e) if mr_core::compile::unreachable(&e) => {
             eprintln!("SKIPPED: {said}: {e:?}");
@@ -1711,7 +1711,7 @@ fn a_planted_region_is_respected() {
         let first = |p: &mr_core::Port| {
             let stored = p.stored_form()?;
             let text = format!("node g = {n}\noutput out = g.{}\n", p.name);
-            let mut program = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).ok()?;
+            let mut program = mr_testing::compile_feeding(&Graph::parse(&text).unwrap(), &lib, Default::default()).ok()?;
             Some((stored.download)(&program.frame().unwrap_or_else(|f| panic!("{text}{f}")).remove(0).words, None))
         };
         c.outputs.iter().flat_map(|p| {
