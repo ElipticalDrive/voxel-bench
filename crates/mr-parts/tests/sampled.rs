@@ -765,8 +765,8 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
 }
 
 /// A graph a generator feeds holds an input node where the generator was: each generator of the
-/// library planted alone is taken out into the feed ([`Fed::of`]), the graph left with no
-/// generator node, and joined again it is the graph planted.
+/// library added to a feed ([`Fed::node`]) and shown by a graph output ([`Fed::output`]) leaves
+/// the graph no generator node, and joined again it is the graph planted.
 #[test]
 fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
     let lib = mr_parts::library();
@@ -776,7 +776,9 @@ fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
     for p in generators {
         let out = p.component.outputs[0].name;
         let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
-        let fed = Fed::of(&lib, planted.clone());
+        let mut fed = Fed::new(Graph::default());
+        fed.node(planted.nodes[0].clone(), true);
+        fed.output(&lib, "o".into(), planted.outputs[0].1.clone());
         assert!(generator_nodes(&fed.graph).is_empty(), "{}: {:?}", p.name, fed.graph.nodes);
         assert_eq!(fed.graph.inputs.len(), 1, "{}", p.name);
         assert_eq!(fed.joined(), planted, "{}", p.name);
