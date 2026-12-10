@@ -272,6 +272,8 @@ hostile to other instruction sets or platforms without a technical reason.
     The mapping to a display is done by the program (the editor) after the graph: it applies
     the display's curve, clips to the headroom the display states and rounds to its codes, SDR
     or HDR (owner, 2026-12-08).
+  - The mapping to a display only converts to the display's codes and does no tone mapping: a
+    tone curve is a post effect, working in the common form of the colour (owner, 2026-12-09).
   - That the precision is met is a check, not a hope: a component's declared rounding loss
     (the largest difference it was seen at, in steps of floating point, per device) is held
     against the requested precision by measuring the scored output's difference in the

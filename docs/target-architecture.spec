@@ -268,6 +268,7 @@ G9o o:12-07 must "the precision requested is met or exceeded, never missed"
 G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
 G9q o:12-08 must "light becomes the form inside the graph, as part of the shading and lighting; the form is the working data wherever it is pertinent, and the common form of the colour the graph gives out"
 G9r o:12-08 must "there is one graph in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the graph: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
+G7o o:12-09 must "the mapping to a display only converts to the display's codes (its curve, the clip to its headroom, the rounding) and does no tone mapping; a tone curve is a post effect [G7b], working in the common form of the colour [G9q]"
 G9s o:12-08 must "a component's declared rounding loss (the largest difference it was seen at, in steps of floating point, per device) is held against the precision requested by measuring the scored output's difference in the form's own steps (2^-precision) at the top of the headroom range: at most half a step"   -- G9o is a check
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
