@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""How long each test binary takes, kept run by run, so that a check growing slow is seen the
-run it happens and not when somebody wonders where an hour went.
+"""How long each test binary and each long wait (a stage of `check.py`, the installer's build)
+takes, kept run by run, so that a check growing slow is seen the run it happens and not when
+somebody wonders where an hour went, and a wait expected to pass THRESHOLD seconds is said
+before it, with its expected time.
 
-`check.py` calls `note` for every test binary it ran and prints what `slow` returns. Alone:
+`check.py` calls `note` for every test binary it ran and prints what `slow` returns; around a
+wait, `ahead` (prints what `expected` says) and `behind` (notes the run). Alone:
 
-    scripts/checktimes.py            every binary: runs, first, usual, last (the slowest first)
-    scripts/checktimes.py NAME       the runs of one binary, newest last
+    scripts/checktimes.py            every binary and wait: runs, first, usual, last (the slowest first)
+    scripts/checktimes.py NAME       the runs of one, newest last
+    scripts/checktimes.py --self-test  the estimate on made histories
 
 The history is `target/check-times.tsv` (this machine's; a line per binary per run: time, name,
 seconds, status, the tests libtest reported as running for over 60 seconds). No history (a
@@ -27,6 +31,8 @@ NOTICE = 120
 GROWN = 1.5
 USUAL = 5
 LONG = 600
+# A wait whose usual time passes THRESHOLD seconds is said before it, with that time.
+THRESHOLD = 30
 
 
 def over_a_minute(text):
@@ -72,18 +78,81 @@ def slow(name, seconds, before, long):
     return f"{name}: {seconds:.0f} s ({was}){tests}"
 
 
+def span(seconds):
+    """`seconds` as said to a person: `40 s`, `3 min 5 s`."""
+    m, s = divmod(round(seconds), 60)
+    return f"{m} min {s} s" if m else f"{s} s"
+
+
+def expected(name, history):
+    """The line said before the wait `name` given its history: its usual time when that passes
+    THRESHOLD, that no estimate exists without a passing run, else None."""
+    ok = [s for _, s, status, _ in history if status == "ok"][-USUAL:]
+    if not ok:
+        return f"{name}: no estimate of its time yet (no earlier run)"
+    u = usual(history)
+    if u <= THRESHOLD:
+        return None
+    return f"{name}: expected to take about {span(u)} (the median of its last {f'{len(ok)} runs' if len(ok) > 1 else 'run'})"
+
+
+def ahead(name, say=print, path=None):
+    """Before the wait `name`: says what `expected` gives; returns the start for `behind`."""
+    if line := expected(name, runs(path).get(name, [])):
+        say(line)
+    return time.monotonic()
+
+
+def behind(name, began, ok, path=None):
+    """After the wait `name` begun at `began` (from `ahead`): notes it, passing or not."""
+    note(name, time.monotonic() - began, ok, "", path)
+
+
+def self_test():
+    """The estimate on made histories: none, short, long, failed runs left out, the last USUAL."""
+    run = lambda s, status="ok": ("t", float(s), status, [])
+    cases = [
+        ([], "w: no estimate of its time yet (no earlier run)"),
+        ([run(100, "failed")], "w: no estimate of its time yet (no earlier run)"),
+        ([run(10), run(20), run(29)], None),
+        ([run(30)], None),
+        ([run(31)], "w: expected to take about 31 s (the median of its last run)"),
+        ([run(40), run(500, "failed"), run(200), run(60)],
+         "w: expected to take about 1 min 0 s (the median of its last 3 runs)"),
+        ([run(1000)] + [run(45)] * 5, "w: expected to take about 45 s (the median of its last 5 runs)"),
+    ]
+    bad = [(h, want, got) for h, want in cases if (got := expected("w", h)) != want]
+    for h, want, got in bad:
+        print(f"FAILED: {[x[1] for x in h]}: wanted {want!r}, got {got!r}")
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = pathlib.Path(d) / "times.tsv"
+        said = []
+        behind("w", ahead("w", said.append, path) - 50, True, path)
+        ahead("w", said.append, path)
+        want = ["w: no estimate of its time yet (no earlier run)",
+                "w: expected to take about 50 s (the median of its last run)"]
+        if said != want:
+            bad.append(said)
+            print(f"FAILED: ahead and behind said {said}, wanted {want}")
+    print(f"checktimes --self-test: {'ok' if not bad else 'FAILED'} ({len(cases) + 1} cases)")
+    return int(bool(bad))
+
+
 def table(history):
     rows = []
     for name, h in history.items():
         u = usual(h[:-1]) if len(h) > 1 else None
         rows.append((h[-1][1], name, len(h), h[0][1], u, h[-1][3]))
-    lines = [f"{'binary':<28}{'runs':>5}{'first':>8}{'usual':>8}{'last':>8}  over 60 s in the last run"]
+    lines = [f"{'binary or wait':<28}{'runs':>5}{'first':>8}{'usual':>8}{'last':>8}  over 60 s in the last run"]
     for last, name, n, first, u, long in sorted(rows, reverse=True):
         lines.append(f"{name:<28}{n:>5}{first:>8.0f}{(f'{u:.0f}' if u is not None else '-'):>8}{last:>8.0f}  {' '.join(long)}")
     return "\n".join(lines)
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        sys.exit(self_test())
     h = runs()
     if len(sys.argv) > 1:
         for when, s, status, long in h.get(sys.argv[1], []):

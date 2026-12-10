@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
 A test binary far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
+Before each step (and each stage of `component`) whose usual time passes 30 s, one line says its
+expected time (the median of its last passing runs); before one not run yet, that no estimate
+exists yet.
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
   scripts/check.py one NAME
@@ -470,15 +473,23 @@ def component(name, record):
         sys.exit(f"component {name}: no crates/mr-parts/components/{name}/mod.rs")
     stages = []
     began = [time.monotonic()]
+    at = [""]
 
-    def stage(label, failed):
+    def begin(label):
+        """Before a stage: its expected time said where it passes the threshold (checktimes)."""
+        at[0] = label
+        began[0] = checktimes.ahead(f"component {name} {label}")
+
+    def stage(failed):
+        label = at[0]
         now = time.monotonic()
         stages.append(f"{label} {now - began[0]:.0f} s")
-        began[0] = now
+        checktimes.behind(f"component {name} {label}", began[0], not failed)
         if failed:
             print(f"component {name}: FAILED at {label} (stages: {', '.join(stages)})")
             sys.exit(1)
 
+    begin("(0) clippy")
     # (0) Clippy, with the whole run's arguments (one cache for both): a lint in its directory
     # fails; one elsewhere is said (a crate failing before mr-parts would hide its lints).
     s, t = cargo(["clippy", "--workspace", "--all-targets", "--message-format=short", "--", "-D", "warnings"],
@@ -494,40 +505,48 @@ def component(name, record):
               " not its finding, but a crate failing before mr-parts hides its lints")
         for l in lints[:5]:
             print(" " + l)
-    stage("(0) clippy", bool(mine))
+    stage(bool(mine))
+    begin("build")
     s, t = cargo(["test", "-q", *flags, "--no-run"], logs / "test-build.log")
-    stage("build", compiled("build", s, t))
+    stage(compiled("build", s, t))
+    begin("(a) unit tests")
     # (a) Its own unit tests, by their module path in the library's tests.
     s, t = cargo(["test", "-q", *flags, "--lib", "--", f"components::{name}::"], logs / "test-component-unit.log")
     ran = sum(int(m[1]) + int(m[2]) for m in re.finditer(r"test result: \w+\. (\d+) passed; (\d+) failed", t))
-    stage("(a) unit tests", tests(f"(a) {name}: its unit tests", s, t))
+    stage(tests(f"(a) {name}: its unit tests", s, t))
     if not ran:
         print(f" {name}: no unit test of its own: write one first (known answers on made inputs with"
               " ties; a technique's scalar code also against its type's reference, `crate::same_bits`):"
               " seconds, where (d) takes minutes")
+    begin("(b) rules")
     env = {"MR_CHECK_COMPONENT": name}
     s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact", "--nocapture",
                   "its_directory_keeps_the_naming_rule", "the_library_takes_it"], logs / "test-component-rules.log", env)
-    stage("(b) rules", tests(f"(b) {name}: binding and metadata rules", s, t))
+    stage(tests(f"(b) {name}: binding and metadata rules", s, t))
+    begin("(c) wgsl")
     s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact",
                   "its_wgsl_is_well_formed"], logs / "test-component-wgsl.log", env)
-    stage("(c) wgsl", tests(f"(c) {name}: its WGSL", s, t))
-    stage("(d) one", one(name, rebuild=False, quiet=True))
+    stage(tests(f"(c) {name}: its WGSL", s, t))
+    begin("(d) one")
+    stage(one(name, rebuild=False, quiet=True))
+    begin("(f) shipped graphs")
     s, t = cargo(["test", "-q", *flags, "--test", "swaps", "--", "--ignored", "--exact", "--nocapture",
                   "one_component_stands_in_its_place"], logs / "test-component-swaps.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(f) {name}: {m[0].removeprefix('one component: ')}")
     if s:
         panicked(t)
-    stage("(f) shipped graphs", tests(f"(f) {name}: in the shipped graphs of its type", s, t))
+    stage(tests(f"(f) {name}: in the shipped graphs of its type", s, t))
+    begin("(g) sampled graphs")
     s, t = cargo(["test", "-q", *flags, "--test", "sampled", "--", "--ignored", "--exact", "--nocapture",
                   "sampled_graphs_drawing_one_component"], logs / "test-component-sampled.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(g) {name}: {m[0].removeprefix('one component: ')}")
     if s:
         panicked(t)
-    stage("(g) sampled graphs", tests(f"(g) {name}: in sampled graphs", s, t))
-    stage("rebuild", planted())
+    stage(tests(f"(g) {name}: in sampled graphs", s, t))
+    begin("rebuild")
+    stage(planted())
     if not record:
         print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
         return 0
@@ -536,11 +555,12 @@ def component(name, record):
     binary = ROOT / "target/verify/multirenderer"
     path = ROOT / "records/node-scores" / f"{name}.txt"
     before = recorded(path)
+    begin("(e) records")
     r = subprocess.run([str(binary), "scores", "record", name], cwd=ROOT, capture_output=True, text=True)
     (logs / "scores-record.log").write_text(r.stdout + r.stderr)
     if r.returncode != 0:
         print(f"(e) {name}: scores record FAILED\n" + "\n".join((r.stdout + r.stderr).splitlines()[-20:]))
-    stage("(e) records", r.returncode != 0)
+    stage(r.returncode != 0)
     for line in (l for l in r.stdout.splitlines() if ": not recorded: " in l):
         print(f"(e) {line}")
     after = recorded(path)
@@ -554,14 +574,27 @@ def component(name, record):
     return 0
 
 
+def waited(name, run):
+    """Runs the wait `name` (`run()` gives its exit status), its expected time said before it
+    where that passes the threshold, its time kept after (scripts/checktimes.py)."""
+    began = checktimes.ahead(f"check {name}")
+    r = run()
+    checktimes.behind(f"check {name}", began, not r)
+    return r
+
+
 rc = 0
 if what[0] == "one":
-    sys.exit(int(one(what[1])))
+    sys.exit(waited(" ".join(what), lambda: int(one(what[1]))))
 if what[0] == "component":
     sys.exit(component(what[1], "--no-record" not in what))
 if what[0] == "records":
-    sys.exit(scan_self_check() if what[1:] else records_scan())
-for w in what:
+    sys.exit(scan_self_check() if what[1:] else waited("records", records_scan))
+
+
+def step(w):
+    """One step of the run; its exit status (0 passed)."""
+    rc = 0
     if w == "spec":
         r = subprocess.run([sys.executable, str(ROOT / "scripts/spec.py")], cwd=ROOT)
         rc |= r.returncode != 0
@@ -584,4 +617,10 @@ for w in what:
     else:
         print(f"unknown: {w}")
         rc = 2
+    return rc
+
+
+for w in what:
+    # A test run of named files is its own wait, by the names in the order given.
+    rc |= waited(" ".join([w, *files]) if w == "test" else w, lambda: step(w)) if w in STEPS else step(w)
 sys.exit(rc)
