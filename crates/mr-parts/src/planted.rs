@@ -1001,7 +1001,12 @@ pub mod sight {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
-    use mr_core::{ApiType, Parts, Port, Stored, TypePart, Value};
+    use mr_core::{ApiType, InputKnob, Parts, Port, Stored, TypePart, Value};
+
+    /// A knob of the view needing recompilation: it changes no value, the nodes asking it
+    /// ([`mr_core::Knobs::recompiled`]) are made by it.
+    pub const PRECISION: InputKnob =
+        InputKnob { name: "precision", default: 8.0, doc: "planted", apply: |_, _| {}, recompiles: true };
 
     /// A view holding the stated parts whose bits are `B`.
     #[derive(Clone, Copy, Debug, Default)]
@@ -1029,7 +1034,11 @@ pub mod sight {
     /// The port of `Vec<Sight<B>>`, stored for the API `words`.
     pub fn sight_of<const B: u32>(words: &'static str) -> Port {
         Port::of::<Vec<Sight<B>>>("")
-            .stored(Stored { types: types(words), ..Stored::new(1, sight_upload::<B>, sight_download::<B>) })
+            .stored(Stored {
+                types: types(words),
+                input_knobs: &[PRECISION],
+                ..Stored::new(1, sight_upload::<B>, sight_download::<B>)
+            })
     }
 
     /// The port of the type holding the parts whose bits are `held`, stored for the API `words`.
@@ -1047,5 +1056,56 @@ pub mod sight {
     /// A port named `name` of the view as declared (holding none), stored for the API `words`.
     pub fn sight(name: &'static str, words: &'static str) -> Port {
         Port { name, ..sight_variant(words, 0) }
+    }
+}
+
+/// A node over the frame whose code asks the knob needing recompilation `precision`
+/// ([`mr_core::Knobs::recompiled`]): its value at every index is the knob's value its view
+/// brings, chosen when the node is made; its scalar code names it `Asked::<$knob.precision>`.
+pub mod asked {
+    use mr_core::{DynNode, Io, Knobs};
+
+    /// The node, made with the knob's value.
+    pub struct Asker(pub u32);
+
+    /// The code of one value of the knob.
+    pub struct Asked<const P: u32>;
+
+    pub const CODE: &str = concat!(module_path!(), "::{Asked::<$knob.precision>::asked}");
+
+    impl<const P: u32> Asked<P> {
+        #[inline]
+        pub fn asked(_: &Asker, _: [u32; 2], _: [u32; 2]) -> u32 {
+            P
+        }
+    }
+
+    impl DynNode for Asker {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let (w, rows) = (io.extent[0], io.rows);
+            io.put(0, vec![self.0; ((rows[1] - rows[0]) * w) as usize]);
+        }
+    }
+
+    /// A node over the frame adding 5 to its input `x` (its third), asking no knob.
+    pub struct Plain;
+
+    pub const PLAIN: &str = concat!(module_path!(), "::{plain}");
+
+    #[inline]
+    pub fn plain(_: &Plain, _: [u32; 2], _: [u32; 2], x: &u32) -> u32 {
+        x + 5
+    }
+
+    impl DynNode for Plain {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let x: Vec<u32> = io.input::<Vec<u32>>(2).iter().map(|x| x + 5).collect();
+            io.put(0, x);
+        }
+    }
+
+    /// Its node, made with the value of `precision` reaching it (0 where none does).
+    pub fn new(k: &Knobs) -> Box<dyn DynNode> {
+        Box::new(Asker(k.recompiled("precision").unwrap_or(0.0) as u32))
     }
 }

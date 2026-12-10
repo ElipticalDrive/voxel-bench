@@ -27,7 +27,9 @@
 //! - `$len.K`: the number of words in the node's `K`-th words (as `u32`), as the system knows
 //!   them: never read a count from a binding's size (`arrayLength`), since a buffer may be
 //!   larger than what it holds (an empty value is bound as one element);
-//! - `$knob.NAME`: the knob's value, as a float literal;
+//! - `$knob.NAME`: the knob's value: of a knob needing recompilation reaching the node, written in
+//!   as its lines are chosen ([`mr_core::chosen`], a whole value without a point); of a knob of
+//!   the node's own, as a float literal;
 //! - `$type.PORT`: the WGSL type of the element of its input or output `PORT` (by its stored
 //!   form), as the value there holds it: for a type stating parts given on demand
 //!   ([`mr_core::Parts`]), the type holding the parts that value holds;
@@ -679,7 +681,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             Some(i) => node.knobs.input_holds(i, part),
             None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
         };
-        let src = chosen(src, offered, |f| node.knobs.with(f), holds).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        let src = chosen(src, offered, |f| node.knobs.with(f), holds, |k| node.knobs.recompiled(k)).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
         // The element of port `name` in WGSL (its stored form's, or that its open functions
         // answer with), and its fields.
         let port = |name: &str| node.decl.inputs.iter().chain(&node.decl.outputs).find(|p| p.name == name);

@@ -51,20 +51,24 @@ pub enum Use {
 /// `$else` (or `$end`) when `offered(INPUT, NAME)` and those after `$else` up to `$end`
 /// otherwise (choices nest); the marking lines and the code not chosen are left out. A line
 /// `$with FEATURE` chooses alike by whether the node is made with that feature: every feature
-/// here (see [`chosen`] for a node's).
+/// here (see [`chosen`] for a node's). No knob needing recompilation reaches it.
 pub fn chosen_code(src: &str, offered: impl Fn(&str, &str) -> bool) -> Result<String, String> {
-    chosen(src, offered, |_| true, |_, _| false)
+    chosen(src, offered, |_| true, |_, _| false, |_| None)
 }
 
 /// [`chosen_code`], a line `$with FEATURE` choosing by `with(FEATURE)`: whether the node is
 /// made with it ([`Knobs::with`]); a line `$holds PORT.PART` by `holds(PORT, PART)`: whether
 /// the value on its input or output `PORT` holds the part `PART` of its type
-/// ([`Knobs::input_holds`], [`Knobs::output_holds`]).
+/// ([`Knobs::input_holds`], [`Knobs::output_holds`]). In the lines kept, each `$knob.NAME`
+/// where `knob(NAME)` is a value is replaced by it: the value of the knob needing recompilation
+/// `NAME` reaching the node ([`Knobs::recompiled`]), written as a number (a whole one without a
+/// point); one of another name is left for the API (a knob of the node's own).
 pub fn chosen(
     src: &str,
     offered: impl Fn(&str, &str) -> bool,
     with: impl Fn(&str) -> bool,
     holds: impl Fn(&str, &str) -> bool,
+    knob: impl Fn(&str) -> Option<f64>,
 ) -> Result<String, String> {
     let mut out = String::with_capacity(src.len());
     // Per open choice: whether its condition held, whether in its `$else` part.
@@ -89,12 +93,33 @@ pub fn chosen(
         } else if t == "$end" {
             open.pop().ok_or("`$end` without `$if`")?;
         } else if open.iter().all(|&(held, other)| held != other) {
-            out.push_str(line);
+            out.push_str(&valued(line, &knob)?);
             out.push('\n');
         }
     }
     if !open.is_empty() {
         return Err("`$if` without `$end`".into());
     }
+    Ok(out)
+}
+
+/// `line` with each `$knob.NAME` replaced by the value `knob(NAME)` where it is one ([`chosen`]).
+fn valued(line: &str, knob: &impl Fn(&str) -> Option<f64>) -> Result<String, String> {
+    const MARK: &str = "$knob.";
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(MARK) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + MARK.len()..];
+        let end = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len());
+        let name = &after[..end];
+        match knob(name) {
+            Some(v) if v.fract() == 0.0 && v.abs() < 1e15 => out.push_str(&format!("{}", v as i64)),
+            Some(v) => out.push_str(&format!("{v:?}")),
+            None => out.push_str(&rest[at..at + MARK.len() + end]),
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
     Ok(out)
 }

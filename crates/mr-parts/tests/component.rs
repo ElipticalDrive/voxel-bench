@@ -208,7 +208,7 @@ fn lint(code: &str) -> Vec<String> {
     }
     // Every combination is resolved by one function; all on and all off cover the nesting.
     for on in [true, false] {
-        match mr_core::chosen(code, |_, _| on, |_| on, |_, _| on) {
+        match mr_core::chosen(code, |_, _| on, |_| on, |_, _| on, |_| Some(1.0)) {
             Err(e) => out.push(format!("directives: {e}")),
             Ok(resolved) => {
                 if let Some(e) = syntax_error(&resolved) {
@@ -357,7 +357,7 @@ const KEYWORDS: &[&str] = &[
 fn top_level(code: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for on in [true, false] {
-        let Ok(resolved) = mr_core::chosen(code, |_, _| on, |_| on, |_, _| on) else { continue };
+        let Ok(resolved) = mr_core::chosen(code, |_, _| on, |_| on, |_, _| on, |_| Some(1.0)) else { continue };
         // Comments, what braces hold and `var`'s address space dropped.
         let mut plain = String::new();
         let mut depth = 0i64;

@@ -110,7 +110,8 @@ fn item(code: Option<&str>, name: &str) -> Option<String> {
 }
 
 /// The element function of function `f` of node `n` (its code's lines chosen by the features
-/// the node is made with: `$with FEATURE`, `$else`, `$end`, see [`mr_core::chosen`]).
+/// the node is made with: `$with FEATURE`, `$else`, `$end`; `$knob.NAME` the value of a knob
+/// needing recompilation reaching it, as in `NAME::<$knob.NAME>::f`; see [`mr_core::chosen`]).
 fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
     let node = &plan.nodes[n];
     let name = node.decl.functions[f].name;
@@ -122,7 +123,7 @@ fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
         let i = node.decl.inputs.iter().position(|p| p.name == input);
         i.is_some_and(|i| node.knobs.offered(i, name))
     };
-    let chosen = |c| mr_core::chosen(c, offered, |x| node.knobs.with(x), holds);
+    let chosen = |c| mr_core::chosen(c, offered, |x| node.knobs.with(x), holds, |k| node.knobs.recompiled(k));
     let code = node.decl.code("scalar").map(chosen).transpose()?;
     let code = code.as_deref().map(str::trim);
     item(code, name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
