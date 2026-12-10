@@ -173,6 +173,9 @@ hostile to other instruction sets or platforms without a technical reason.
 - A graph may hold output nodes nobody reads. Such an output, and whatever only it needs, is
   inactive: not compiled in, costing nothing. So turning a post effect on or off changes no
   graph file; it is settled at compile, as a requested feature is (owner, 2026-12-09).
+  The check of a graph's validity made before compilation covers the whole graph, the outputs
+  nobody reads and what only they need included; an inactive output that passes it is taken
+  as valid, and nothing is compiled for it (owner, 2026-12-09).
 - Where a post effect needs an output the graph lacks, the editor finds the edge by its type,
   as inputs are matched to worlds: where one edge could give it, the editor offers to add the
   output (a general output, named for what it gives, kept from then on); where several could,
