@@ -2,7 +2,7 @@
 //! generators of an hour (`day_sunlight`, `day_lights`) renders, and two hours give different
 //! images. A world with a sky (one feeding lights and sky) feeds the sunlight of the same
 //! generator at its settings of the same names.
-use mr_core::{Graph, Program};
+use mr_core::Graph;
 use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [64, 40];
@@ -36,7 +36,7 @@ output image = shade.colour
 "
     );
     let g = Graph::parse(&text).unwrap();
-    let mut p = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
     mr_parts::set_size(&mut p, SCREEN).unwrap();
     p.frame().unwrap();
     p.frame().unwrap();
@@ -59,7 +59,7 @@ fn two_hours_of_a_day_give_two_images() {
 fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
     let node = format!("node sun = day_sunlight hour={hour} latitude={latitude} day={day}");
     let g = Graph::parse(&format!("{node}\noutput sun = sun.lights\n")).unwrap();
-    let p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let p = mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let out = mr_testing::frame_stored(&mut mr_testing::fed(p), [8, 8]).unwrap();
     out[0].1.to_vec()
 }

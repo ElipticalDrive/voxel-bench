@@ -25,7 +25,10 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
             SIZE[0], SIZE[1]
         );
         let g = Graph::parse(&text).unwrap();
-        let p = mr_testing::compiled(&g, &mr_parts::library(), Default::default())?;
+        let p = match mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()) {
+            Err(e) if mr_testing::unopened(&e) => return None,
+            made => made,
+        };
         let mut p = mr_testing::fed(p.unwrap_or_else(|e| panic!("{e:?}")));
         for _ in 0..4 {
             let frame = mr_testing::outputs_at(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}"));

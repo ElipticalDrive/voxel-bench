@@ -6,7 +6,7 @@
 use mr_testing::{Framed, graph, outputs_at, unopened};
 
 use mr_parts::{Fed, image::Image};
-use mr_core::{Graph, Program};
+use mr_core::Graph;
 
 const SCREEN: [u32; 2] = [160, 100];
 
@@ -32,7 +32,7 @@ struct Frame {
 }
 
 fn program(g: &Graph, world: &[(&str, f64)]) -> Option<Fed> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
+    let mut p = match mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");

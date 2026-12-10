@@ -1002,6 +1002,8 @@ type Way = (Fed, String, &'static str);
 /// each left to the compiler, then at `place`; a provider's inputs provided the same way (so a
 /// chain can sit wholly at `place`, as when a consumer there calls its input's open functions,
 /// which call theirs). Ways of different providers alternate, so a cap keeps every provider.
+/// `for_generator`: the value feeds a generator, which reads only generators, so only generators
+/// provide it (and their inputs in turn).
 #[allow(clippy::too_many_arguments)]
 fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, for_generator: bool) -> Vec<Way> {
     ways_of(lib, &lib.made().parts, ty, inside, made, place, depth, seed, cap, for_generator, &mut HashMap::new())
