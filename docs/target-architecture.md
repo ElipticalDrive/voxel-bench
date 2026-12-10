@@ -160,6 +160,18 @@ hostile to other instruction sets or platforms without a technical reason.
   reference as every component is; the program runs them after the graph, in the order the
   user chose, on what the graph gives out at its output nodes (colour, hits, distances).
   History is the post effects' own state, not the graph's.
+- An output node is named for what it gives (colour, distance, the hit), never for a post
+  effect that reads it: no graph is made for a post-processing technique, and one graph serves
+  every chain of post effects (owner, 2026-12-09). **◇** A post effect reading something no
+  output node gives is refused by the program, naming what is missing.
+- The renderer only renders (owner, 2026-12-09). The program that uses it talks to it through
+  the input nodes and receives its results through the output nodes; the renderer does no
+  post-processing, generates nothing and requests no loading.
+- The world's input only provides information: it states what exists and selects nothing for
+  a view (owner, 2026-12-09). Choosing what matters for a view (which lights reach a pixel,
+  how much detail) is rendering, done by components in the graph. When a part of a world is
+  loaded is never chosen by the graph: at most it gives out, at an output node, information
+  the decision uses.
 - Camera, time and the world with its changes enter through the boundary, and nothing
   reaches a node by another route. A graph cannot and should not generate its own world: the
   world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer graph

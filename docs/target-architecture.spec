@@ -216,6 +216,11 @@ G7  o:11-30 must "analysis happens inside the graph, ahead of the output node"
 G7a o:12-09 never "post-processing is part of the renderer's graph"   -- replaces post-processing inside the graph of 2026-11-30; so the graph is the same whatever post-processing follows it
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
 G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
+G7d o:12-09 must "an output node is named for what it gives (colour, distance, the hit), never for a post effect that reads it; no graph is made for a post-processing technique, one graph serves every chain of post effects"
+G7e p must "a post effect reading something no output node gives is refused by the program, naming what is missing"
+G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; the renderer does no post-processing, generates nothing and requests no loading"
+G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the graph"
+G7h o:12-09 never "the graph chooses when a part of a world is loaded"   -- at most it gives out, at an output node, information the decision uses
 G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
