@@ -219,7 +219,11 @@ G7c o:12-09 must "the program runs the post effects after the graph, in the orde
 G7q o:12-09 is "post-processing refines the constructed image and is no part of generating it (anti-aliasing, tone mapping, motion blur and the like)"
 G7r o:12-09 must "compositing constructs the frame, so it is rendering, inside the graph"
 G7s o:12-09 is "a post effect needs either the present frame's outputs alone or also information over time; temporal refinement is post-processing, its history held as [G7l] states"
-G7t p must "the same aim reached by taking more samples while the image is made (several rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a component of the graph; reached by working on the finished image, it is a post effect"
+G7t o:12-09 must "the same aim reached by taking more samples while the image is made (multisampling: several rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a component of the graph; reached by working on the finished image, it is a post effect"
+G7u o:12-09 must "one post-processing step is always there: bringing the renderer's output to the display's resolution by resampling; a graph may give an image of another resolution or sample count, and that step brings it to the display's; the resolve of a multisampled image is this step"
+G7v p is "the resampling step is a post effect like any (a checked library component, exchangeable), the one that cannot be absent"
+G7w o:12-09 may "what is compiled merges across the divisions the description states (graph, post effect, mapping to a display), whichever is faster, as long as it is functionally identical"   -- they are of the description, as the lines between nodes are [P5]
+G7x p must "that the merged form is functionally identical is shown as fusing is: the merged form against the divided one; the checking of a graph stays at its outputs in the divided form"
 G7i o:12-09 must "a post effect is a component under the same rules as any other (typed inputs, devices, knobs, a reference), only run by the program instead of the graph"
 G7j o:12-09 must "the chain of post effects (which ones, in what order, their knobs) is a setting of the program (the editor), outside the renderer"
 G7k o:12-09 never "a graph file or a format of the renderer holds the chain of post effects"   -- the program may keep it with its own local state
@@ -273,7 +277,7 @@ G9o o:12-07 must "the precision requested is met or exceeded, never missed"
 G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
 G9q o:12-08 must "light becomes the form inside the graph, as part of the shading and lighting; the form is the working data wherever it is pertinent, and the common form of the colour the graph gives out"
 G9r o:12-08 must "there is one graph in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the graph: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
-G7o o:12-09 must "the mapping to a display only converts to the display's codes (its curve, the clip to its headroom, the rounding) and does no tone mapping; a tone curve is a post effect [G7b], working in the common form of the colour [G9q]"
+G7o o:12-09 must "the mapping to a display only converts to the display's codes (its curve, the clip to its headroom, the rounding) and does no tone mapping; a tone curve is a post effect [G7b], working in the common form of the colour [G9q]; the resampling to the display's resolution [G7u] stands before it"
 G9s o:12-08 must "a component's declared rounding loss (the largest difference it was seen at, in steps of floating point, per device) is held against the precision requested by measuring the scored output's difference in the form's own steps (2^-precision) at the top of the headroom range: at most half a step"   -- G9o is a check
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))

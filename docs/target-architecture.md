@@ -165,9 +165,22 @@ hostile to other instruction sets or platforms without a technical reason.
   inside the graph. A post effect needs either the present frame's outputs alone or also
   information over time: temporal refinement is post-processing, its history held as below
   (owner, 2026-12-09).
-- **◇** The same aim reached by taking more samples while the image is made (several rays per
-  pixel, rays through a lens, rays spread over the frame's time) is generating, so a component
-  of the graph; reached by working on the finished image, it is a post effect.
+- The same aim reached by taking more samples while the image is made (multisampling: several
+  rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a
+  component of the graph; reached by working on the finished image, it is a post effect (owner,
+  2026-12-09).
+- One post-processing step is always there: bringing the renderer's output to the display's
+  resolution by resampling. So a graph may give an image of another resolution or sample count,
+  and that step brings it to the display's; the resolve of a multisampled image is this step
+  (owner, 2026-12-09).
+- **◇** The resampling step is a post effect like any (a checked library component,
+  exchangeable), the one that cannot be absent.
+- The divisions the description states (graph, post effect, mapping to a display) are of the
+  description, as the lines between nodes are ([Philosophy](#philosophy), boundaries are
+  abstract): what is compiled may merge across them, whichever is faster, as long as it is
+  functionally identical (owner, 2026-12-09).
+- **◇** That it is functionally identical is shown as fusing is: the merged form against the
+  divided one; the checking of a graph stays at its outputs in the divided form.
 - A post effect is a component under the same rules as any other (typed inputs, devices,
   knobs, a reference), only run by the program instead of the graph (owner, 2026-12-09).
 - The chain of post effects (which ones, in what order, their knobs) is a setting of the
@@ -285,6 +298,7 @@ hostile to other instruction sets or platforms without a technical reason.
     or HDR (owner, 2026-12-08).
   - The mapping to a display only converts to the display's codes and does no tone mapping: a
     tone curve is a post effect, working in the common form of the colour (owner, 2026-12-09).
+    The resampling to the display's resolution stands before it (owner, 2026-12-09).
   - That the precision is met is a check, not a hope: a component's declared rounding loss
     (the largest difference it was seen at, in steps of floating point, per device) is held
     against the requested precision by measuring the scored output's difference in the
