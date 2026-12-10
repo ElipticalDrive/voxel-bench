@@ -736,7 +736,9 @@ Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
 Q17b o:12-09 must "a pipeline is checked at its graph's output nodes; the post effects the program runs after it [G7c] are no part of that check, each being checked against its own reference"   -- replaces the reference graph stating a pipeline's post-processing of 2026-12-01
 Q17d o:12-01 must "the reference renderer stays the plain one; a pipeline differing from it everywhere scores low, as measured"
-Q17e o:12-09 never "a whole chain of post effects is scored, or a reference graph is named for a pipeline for the sake of its post effects"
+Q17e o:12-09 never "checking a graph includes post effects, states a bound for a chain of them, or names a reference graph for a pipeline for their sake"
+Q17f o:12-09 accept "a post effect may enlarge what the graph's stated loss allows; it is left to be judged"
+Q17g o:12-09 may "the user describes a test of a whole system, a graph with post effects run on its outputs, as a kind of its own that is not the checking of a graph"
 Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")

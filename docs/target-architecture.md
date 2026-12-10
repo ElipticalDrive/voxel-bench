@@ -827,9 +827,12 @@ is checked at compile time.
   it are no part of that check, each being checked against its own reference (owner,
   2026-12-09, replacing the reference graph stating a pipeline's post-processing of
   2026-12-01). The reference renderer stays the plain one; a pipeline that differs from it
-  everywhere scores low, as measured (owner, 2026-12-01). There is no score of a whole chain
-  of post effects, and no reference graph is named for a pipeline for their sake (owner,
-  2026-12-09).
+  everywhere scores low, as measured (owner, 2026-12-01). Checking a graph never includes post
+  effects and states no bound for a chain of them: a post effect may enlarge what the graph's
+  stated loss allows, a cost accepted and left to be judged; no reference graph is named for a
+  pipeline for their sake. A test of a whole system, a graph with post effects run on its
+  outputs, may be described by the user, as a kind of its own that is not the checking of a
+  graph (owner, 2026-12-09).
 - The check sets the reference renderer to the corner-case policy the pipeline's techniques
   state: for each case on whose mode the pipeline's nodes that state one agree, every knob
   of that case the reference graph's nodes declare is set to that mode. Where they disagree
