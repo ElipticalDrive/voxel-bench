@@ -113,7 +113,7 @@ pub struct Weights;
 impl ElementPart for Weights {
     const PART: TypePart = TypePart {
         name: WEIGHTS,
-        doc: "the weights of the second and third corner of the triangle met at the point met (the first's 1 - w1 - w2) and the triangle's id, its index in its list plus one; all zero (id 0) where no triangle was met",
+        doc: "the weights of the second and third corner of the triangle met at the point met (the first's 1 - w1 - w2) and the triangle's id, its index in its list plus one; all zero (id 0) where no triangle was met; the weights compared in steps of 2^-24, as the place",
         needs: &[],
     };
     type Value = ([f32; 2], u32);
@@ -128,15 +128,16 @@ impl ElementPart for Weights {
     fn read(w: &[u32]) -> ([f32; 2], u32) {
         ([f32::from_bits(w[0]), f32::from_bits(w[1])], w[2])
     }
-    /// The weights in rounding steps, as the hit's `t` (the most of the two). Another triangle
-    /// met is no difference of its own: it follows `t`'s ties, as a wrong cell does (triangles met
-    /// at one `t` in one cell are a tie the hit's `t` and cell judge, a wrong one differs there).
+    /// In steps of [`math::UNIT_STEP`], as the place ([`pair_steps`]): the weights are sums of
+    /// products of the size of 1 rounded in its steps, so a weight near 0 (a point near an edge)
+    /// counts by 1, not by its own finer steps. Another triangle met is no difference of its own:
+    /// it follows `t`'s ties, as a wrong cell does (triangles met at one `t` in one cell are a tie
+    /// the hit's `t` and cell judge, a wrong one differs there).
     fn differ(a: &([f32; 2], u32), b: &([f32; 2], u32)) -> Option<Difference> {
         if a.1 != b.1 {
             return None;
         }
-        let steps = rounding_steps(a.0[0], b.0[0]).max(rounding_steps(a.0[1], b.0[1]));
-        (steps > 0).then_some(Difference { kind: WEIGHTS, steps: Some(steps) })
+        pair_steps(a.0, b.0).map(|steps| Difference { kind: WEIGHTS, steps: Some(steps) })
     }
 }
 
@@ -164,9 +165,15 @@ impl ElementPart for Place {
     }
     /// In steps of [`math::UNIT_STEP`], as the orientation.
     fn differ(a: &[f32; 2], b: &[f32; 2]) -> Option<Difference> {
-        let (a3, b3) = ([a[0], a[1], 0.0], [b[0], b[1], 0.0]);
-        (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| Difference { kind: PLACE, steps: Some(math::unit_steps(&a3, &b3).max(1)) })
+        pair_steps(*a, *b).map(|steps| Difference { kind: PLACE, steps: Some(steps) })
     }
+}
+
+/// How far apart two pairs of numbers of the size of 1 are, in steps of [`math::UNIT_STEP`] (at
+/// least 1 where they differ at all); none where they are the same.
+fn pair_steps(a: [f32; 2], b: [f32; 2]) -> Option<u64> {
+    let (a3, b3) = ([a[0], a[1], 0.0], [b[0], b[1], 0.0]);
+    (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| math::unit_steps(&a3, &b3).max(1))
 }
 
 /// The ray's direction, as a part of hits: the direction of the ray the hit was met along, as
