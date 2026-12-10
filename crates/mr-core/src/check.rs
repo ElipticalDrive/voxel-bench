@@ -993,7 +993,7 @@ pub fn unplaced(lib: &Library, c: &Component) -> String {
 }
 
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
-type Way = (Graph, String, &'static str);
+type Way = (Fed, String, &'static str);
 
 /// Every way of providing `ty` inside each of `inside` to a node at `place`, what its providers
 /// are fed inside the regions of their types among `made`, at most `depth` nodes deep, in the
@@ -1003,8 +1003,14 @@ type Way = (Graph, String, &'static str);
 /// chain can sit wholly at `place`, as when a consumer there calls its input's open functions,
 /// which call theirs). Ways of different providers alternate, so a cap keeps every provider.
 #[allow(clippy::too_many_arguments)]
-fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize) -> Vec<Way> {
-    ways_of(lib, &lib.made().parts, ty, inside, made, place, depth, seed, cap, &mut HashMap::new())
+fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, for_generator: bool) -> Vec<Way> {
+    ways_of(lib, &lib.made().parts, ty, inside, made, place, depth, seed, cap, for_generator, &mut HashMap::new())
+}
+
+/// Whether component `name` is a generator: fed only by generators, feeding a graph from outside
+/// ([`Fed`]).
+fn generator(lib: &Library, name: &str) -> bool {
+    lib.made().part(name).is_some_and(|p| p.meaning == Some(Meaning::Generator))
 }
 
 /// The regions among `made` of values `c` itself neither takes nor gives: of what its inputs are
@@ -1015,7 +1021,7 @@ fn deep(c: &Component, made: &[Region]) -> Vec<Region> {
 
 /// Whether the way holds a value of each type `made` has regions of: then they lie inside.
 fn makes(lib: &Library, way: &Way, made: &[Region]) -> bool {
-    made.iter().all(|m| way.0.nodes.iter().any(|n| lib.made().part(&n.component).is_some_and(|p| p.component.outputs.iter().any(|o| o.typed() == (m.ty)()))))
+    made.iter().all(|m| way.0.joined().nodes.iter().any(|n| lib.made().part(&n.component).is_some_and(|p| p.component.outputs.iter().any(|o| o.typed() == (m.ty)()))))
 }
 
 /// The knobs a provider's output `port` is set with to stay inside each of `inside` (their
@@ -1039,18 +1045,20 @@ pub(crate) fn staying(port: &crate::Port, inside: &[Region]) -> Option<Vec<(Stri
 /// `known` (a provider's own inputs sampled inside the regions of their type among `made`, else
 /// anywhere).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize), Vec<Way>>) -> Vec<Way> {
+fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, for_generator: bool, known: &mut HashMap<(TypeId, Vec<(&'static str, Option<u64>)>, usize, bool), Vec<Way>>) -> Vec<Way> {
     if depth == 0 {
         return vec![];
     }
     let number = |r: &Region| if let Takes::Number(n) = r.takes { Some(n.to_bits()) } else { None };
-    let key = (ty, inside.iter().map(|r| (r.name, number(r))).collect::<Vec<_>>(), depth);
+    let key = (ty, inside.iter().map(|r| (r.name, number(r))).collect::<Vec<_>>(), depth, for_generator);
     if let Some(ways) = known.get(&key) {
         return ways.clone();
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let mut per: Vec<Vec<Way>> = vec![];
-    for meaning in [Meaning::Generator, Meaning::Reference, Meaning::Compared] {
+    // A generator reads only generators.
+    let meanings: &[Meaning] = if for_generator { &[Meaning::Generator] } else { &[Meaning::Generator, Meaning::Reference, Meaning::Compared] };
+    for &meaning in meanings {
         for crate::meta::Part { name, component: c, meaning: m, .. } in parts {
             if *m != Some(meaning) {
                 continue;
@@ -1060,14 +1068,15 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
             // At `place` only where it has code there: else no way, refused whatever the device.
             let at_place = lib.has_code(c, place.api).then_some((kernel, Some(place.api)));
             for (k, api) in [(None, None)].into_iter().chain(at_place) {
-                let mut base = Graph::default();
-                base.nodes.push(node("p", name, c, k, api, seed));
-                base.nodes[0].knobs.extend(stay.iter().cloned());
+                let mut base = Fed::new(Graph::default());
+                let mut n = node("p", name, c, k, api, seed);
+                n.knobs.extend(stay.iter().cloned());
+                base.node(n, meaning == Meaning::Generator);
                 let mut all = vec![base];
                 let mut fed = true;
                 for (i, input) in c.inputs.iter().enumerate() {
                     let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.typed()).copied().collect();
-                    let ways = ways_of(lib, parts, input.typed(), &within, made, place, depth - 1, seed, cap, known);
+                    let ways = ways_of(lib, parts, input.typed(), &within, made, place, depth - 1, seed, cap, for_generator || meaning == Meaning::Generator, known);
                     if ways.is_empty() {
                         if input.need == Need::Always {
                             fed = false;
@@ -1082,8 +1091,8 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
                                 break 'all;
                             }
                             let mut g = g.clone();
-                            let from = splice(&mut g, way, &format!("i{i}w{w}_"), id);
-                            g.edges.push(edge((&from, port), ("p", input.name)));
+                            let from = g.splice(lib, way, &format!("i{i}w{w}_"), id);
+                            g.edge(lib, edge((&from, port), ("p", input.name)));
                             next.push(g);
                         }
                     }
@@ -1109,23 +1118,6 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
     }
     known.insert(key, out.clone());
     out
-}
-
-/// Copies `way`'s nodes and edges into `g`, their ids prefixed; gives the id of its node `id`.
-fn splice(g: &mut Graph, way: &Graph, prefix: &str, id: &str) -> String {
-    let renamed = |s: &str| format!("{prefix}{s}");
-    for n in &way.nodes {
-        let mut n = n.clone();
-        n.id = renamed(&n.id);
-        g.nodes.push(n);
-    }
-    for e in &way.edges {
-        let mut e = e.clone();
-        e.from.node = renamed(&e.from.node);
-        e.to.node = renamed(&e.to.node);
-        g.edges.push(e);
-    }
-    renamed(id)
 }
 
 /// How a check sets its reference and what it makes: the reference's knob settings and rank
@@ -1178,27 +1170,24 @@ fn unasked(ours: &crate::Port, inputs: &[crate::Port], theirs: &crate::Port) -> 
 #[allow(clippy::too_many_arguments)]
 fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
-        let sets = contract_graphs(name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
+        let sets = contract_graphs(lib, name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
         return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
-    let mut base = Graph::default();
+    let mut base = Fed::new(Graph::default());
     if let Some((k, d)) = &place.kernel {
-        base.kernels.push((k.clone(), vec![d.clone()]));
+        base.graph.kernels.push((k.clone(), vec![d.clone()]));
     }
-    if whole {
-        base.nodes.push(node("c", name, c, kernel, Some(place.api), seed));
-    } else {
-        base.nodes.push(node("c", name, c, None, None, seed));
-    }
-    base.nodes[0].knobs.extend(knob_modes(c, modes));
+    let mut n = if whole { node("c", name, c, kernel, Some(place.api), seed) } else { node("c", name, c, None, None, seed) };
+    n.knobs.extend(knob_modes(c, modes));
+    base.node(n, generator(lib, name));
     let refs: Vec<String> = (0..setup.ranks).map(ref_id).collect();
     for (k, id) in refs.iter().enumerate() {
         let mut n = node(id, reference, r, None, None, seed);
         n.knobs.extend(followed(r, modes));
         n.knobs.extend(setup.setting.iter().map(|(knob, v)| (knob.to_string(), *v)));
         n.knobs.extend(setup.rank.map(|rank| (rank.knob.to_string(), k as f64)));
-        base.nodes.push(n);
+        base.node(n, generator(lib, reference));
     }
     // Each node's own iterated edges closed: run to the end of the rounds, what they leave is
     // compared; the outputs fed back are each round's work, the node's own choice, not compared.
@@ -1208,7 +1197,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         for &(o, i) in pairs {
             let mut e = edge((who, n.outputs[o].name), (who, n.inputs[i].name));
             e.iterated = true;
-            base.edges.push(e);
+            base.edge(lib, e);
         }
     }
     // Outputs: through a probe of their type at each node where the library has one (open
@@ -1230,14 +1219,14 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         // A probe of the type: one input of it; its other inputs fed by providers.
         let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.typed() == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
         if port.stored.is_some() && probe.is_none() {
-            base.outputs.push((port.name.into(), End { node: "c".into(), port: port.name.into() }));
+            base.output(lib, port.name.into(), End { node: "c".into(), port: port.name.into() });
             let mut names = vec![(port.name.to_string(), parts(port))];
             for (k, id) in refs.iter().enumerate() {
-                base.outputs.push((ref_output(port.name, k), End { node: id.clone(), port: ro.into() }));
+                base.output(lib, ref_output(port.name, k), End { node: id.clone(), port: ro.into() });
                 names.push((ref_output(port.name, k), parts(&r.outputs[rk])));
             }
             if !unasked.is_empty() {
-                base.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
+                base.graph.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
             }
             shown.push((o, names));
             alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
@@ -1253,27 +1242,28 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         for (k, (who, from, kernel, api)) in whos.enumerate() {
             let who = who.as_str();
             let id = format!("probe_{who}_{o}");
-            base.nodes.push(node(&id, probe, &pc, kernel, api, seed));
-            base.nodes.last_mut().expect("pushed").knobs.extend(stay.iter().cloned());
-            base.edges.push(edge((who, from), (&id, pc.inputs[probed].name)));
+            let mut n = node(&id, probe, &pc, kernel, api, seed);
+            n.knobs.extend(stay.iter().cloned());
+            base.node(n, generator(lib, probe));
+            base.edge(lib, edge((who, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
-                let Some((way, at, port)) = providers(lib, input.typed(), &[], &[], place, 3, seed, cap).into_iter().next() else {
+                let Some((way, at, port)) = providers(lib, input.typed(), &[], &[], place, 3, seed, cap, generator(lib, probe)).into_iter().next() else {
                     if input.need == Need::Always {
                         return Err(format!("nothing provides {} to the probe {probe}", input.category_name()));
                     }
                     continue;
                 };
-                let from = splice(&mut base, &way, &format!("q{o}{who}_{i}_"), &at);
-                base.edges.push(edge((&from, port), (&id, input.name)));
+                let from = base.splice(lib, &way, &format!("q{o}{who}_{i}_"), &at);
+                base.edge(lib, edge((&from, port), (&id, input.name)));
             }
             for out in &pc.outputs {
                 let shown = if k == 0 { format!("{}.{}", port.name, out.name) } else { ref_output(&format!("{}.{}", port.name, out.name), k - 1) };
                 names.push((shown.clone(), parts(out)));
-                base.outputs.push((shown, End { node: id.clone(), port: out.name.into() }));
+                base.output(lib, shown, End { node: id.clone(), port: out.name.into() });
             }
         }
         if !unasked.is_empty() {
-            base.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
+            base.graph.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
         }
         shown.push((o, names));
     }
@@ -1290,7 +1280,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
         let like = c.inputs[..i].iter().filter(|p| p.typed() == input.typed()).count() as u32;
-        let mut ways = providers(lib, input.typed(), &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
+        let mut ways = providers(lib, input.typed(), &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap, generator(lib, name));
         // An input made from none of it is sampled as usual.
         if ways.iter().any(|w| makes(lib, w, &deep)) {
             ways.retain(|w| makes(lib, w, &deep));
@@ -1324,7 +1314,7 @@ struct Feed {
 /// of ways of feeding several inputs is too many to hold): per base graph, each combination of
 /// its feeds' ways, the last feed's way changing fastest.
 struct Candidates {
-    sets: Vec<(Graph, Vec<Feed>)>,
+    sets: Vec<(Fed, Vec<Feed>)>,
     /// Per output of the checked node shown by graph outputs (its index), those outputs
     /// (theirs and the reference's, directly or through a probe), each with the parts its
     /// type states, by name.
@@ -1397,39 +1387,41 @@ impl Candidates {
 
     /// The `k`-th graph, its outputs showing each output of the checked node listed in `leave`
     /// asking every part but those listed with it (none listed: every part).
-    fn graph_leaving(&self, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Graph {
-        let mut g = self.graph(k);
+    fn graph_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Fed {
+        let mut g = self.graph(lib, k);
         for (o, out) in leave {
             for (name, parts) in self.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n) {
-                g.asked.retain(|(n, _)| n != name);
-                g.asked.push((name.clone(), parts.iter().filter(|p| !out.contains(p)).map(|p| p.to_string()).collect()));
+                g.graph.asked.retain(|(n, _)| n != name);
+                g.graph.asked.push((name.clone(), parts.iter().filter(|p| !out.contains(p)).map(|p| p.to_string()).collect()));
             }
         }
         g
     }
 
     /// [`Candidates::graph_leaving`] as compiled and run for checked node `c` (with `modes`):
-    /// the graph of input nodes and the generators feeding them ([`Fed::of`]).
+    /// its graph's inputs requested what `c` reads of them ([`left_out`]).
     fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Fed {
-        Fed::of(lib, left_out(lib, c, modes, self.graph_leaving(k, leave)))
+        let mut fed = self.graph_leaving(lib, k, leave);
+        fed.graph = left_out(lib, c, modes, fed.graph);
+        fed
     }
 
     /// The `k`-th graph.
-    fn graph(&self, k: usize) -> Graph {
+    fn graph(&self, lib: &Library, k: usize) -> Fed {
         let (s, picks) = self.locate(k);
         let (base, feeds) = &self.sets[s];
         let mut g = base.clone();
         for (feed, &w) in feeds.iter().zip(&picks) {
             let (way, id, port) = &feed.ways[w];
-            let from = splice(&mut g, way, &format!("i{}w{w}_", feed.input), id);
-            g.edges.push(edge((&from, port), ("c", feed.c)));
+            let from = g.splice(lib, way, &format!("i{}w{w}_", feed.input), id);
+            g.edge(lib, edge((&from, port), ("c", feed.c)));
             if self.alike.iter().any(|&(_, i)| i == feed.c) {
                 // Asking no part of its own: the feed holds what the nodes read, as without it.
-                g.outputs.push((fed_output(feed.c), End { node: from.clone(), port: port.to_string() }));
-                g.asked.push((fed_output(feed.c), vec![]));
+                g.output(lib, fed_output(feed.c), End { node: from.clone(), port: port.to_string() });
+                g.graph.asked.push((fed_output(feed.c), vec![]));
             }
             for id in &feed.refs {
-                g.edges.push(edge((&from, port), (id, feed.r)));
+                g.edge(lib, edge((&from, port), (id, feed.r)));
             }
         }
         g
@@ -1442,25 +1434,27 @@ impl Candidates {
 /// compiler puts it; without, only `r` is placed there (so open functions run there). A source
 /// declaring a knob `seed` (a generator) is set to `seed`, as where it feeds another's check.
 #[allow(clippy::too_many_arguments)]
-fn contract_graphs(name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Graph> {
+fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Fed> {
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
     let at = (kernel, Some(place.api));
     let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
     ways.into_iter()
         .map(|((ck, ca), (rk, ra))| {
-            let mut g = Graph::default();
+            let mut g = Fed::new(Graph::default());
             if let Some((k, d)) = &place.kernel {
-                g.kernels.push((k.clone(), vec![d.clone()]));
+                g.graph.kernels.push((k.clone(), vec![d.clone()]));
             }
-            g.nodes.push(node("c", name, c, ck, ca, seed));
-            g.nodes[0].knobs.extend(knob_modes(c, modes));
-            g.nodes.push(node("r", reference, r, rk, ra, 0));
-            g.nodes[1].knobs.extend(followed(r, modes));
+            let mut n = node("c", name, c, ck, ca, seed);
+            n.knobs.extend(knob_modes(c, modes));
+            g.node(n, generator(lib, name));
+            let mut n = node("r", reference, r, rk, ra, 0);
+            n.knobs.extend(followed(r, modes));
+            g.node(n, generator(lib, reference));
             for (o, port) in c.outputs.iter().enumerate() {
-                g.edges.push(edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
+                g.edge(lib, edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
             }
             for port in &r.outputs {
-                g.outputs.push((port.name.into(), End { node: "r".into(), port: port.name.into() }));
+                g.output(lib, port.name.into(), End { node: "r".into(), port: port.name.into() });
             }
             g
         })
@@ -1559,7 +1553,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 // Those of what an input is made from, at each input made from it.
                 let deep = deep(&c, &made);
                 for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
-                    let ways = providers(lib, p.typed(), &[], &deep, place, 3, 0, sampling.ways);
+                    let ways = providers(lib, p.typed(), &[], &deep, place, 3, 0, sampling.ways, generator(lib, name));
                     if ways.iter().any(|w| makes(lib, w, &deep)) {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
@@ -1859,7 +1853,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
 ///
 /// [`MetaField::SAMPLES`]: crate::MetaField::SAMPLES
 fn sampled_by_every(lib: &Library, (way, id, _): &Way) -> Option<&'static str> {
-    let n = way.nodes.iter().find(|n| n.id == *id)?;
+    let n = way.generators.iter().map(|(_, n)| n).chain(&way.graph.nodes).find(|n| n.id == *id)?;
     let made = lib.made();
     let part = made.part(&n.component)?;
     (part.meaning == Some(Meaning::Generator) && part.component.meta.contains(&("samples", "every"))).then_some(part.name)

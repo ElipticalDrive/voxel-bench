@@ -1,13 +1,11 @@
-//! Feeding a graph from outside. A generator ([`Meaning::Generator`]) makes values for the input
+//! Feeding a graph from outside. A generator ([`crate::Meaning::Generator`]) makes values for the input
 //! nodes of a graph; it is no node of the graph it feeds. A [`Fed`] is a graph whose sources are
 //! input nodes, with the generators feeding them, generators reading only generators: what is
 //! shown and counted is the graph; what is compiled and run is the two joined
 //! ([`Fed::joined`]), so a generator may run where the graph does, on any device.
 
-use std::collections::HashSet;
-
 use crate::graph::{EdgeSpec, End, Graph, INPUT_PORT, InputSpec, NodeSpec};
-use crate::{Library, Meaning};
+use crate::Library;
 
 /// A graph and the generators feeding its input nodes.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,52 +21,78 @@ pub struct Fed {
 }
 
 impl Fed {
-    /// `graph` with each node of a generator reading only generators taken out into the feed:
-    /// each of its outputs the rest reads becomes an input node `NODE_PORT` of the output's type.
-    /// A generator reading anything else stays a node (no graph should hold one).
-    pub fn of(lib: &Library, graph: Graph) -> Fed {
-        let made = lib.made();
-        let generator = |n: &NodeSpec| made.part(&n.component).is_some_and(|p| p.meaning == Some(Meaning::Generator));
-        let mut lifted: HashSet<String> = graph.nodes.iter().filter(|n| generator(n)).map(|n| n.id.clone()).collect();
-        loop {
-            let reads_other = |id: &String| graph.edges.iter().any(|e| e.to.node == *id && !lifted.contains(&e.from.node));
-            let keep: HashSet<String> = lifted.iter().filter(|id| !reads_other(id)).cloned().collect();
-            if keep.len() == lifted.len() {
-                break;
-            }
-            lifted = keep;
+    /// `graph`, nothing feeding it from outside yet.
+    pub fn new(graph: Graph) -> Fed {
+        Fed { graph, generators: vec![], between: vec![], feeds: vec![] }
+    }
+
+    /// Whether node `id` is a generator feeding the graph.
+    pub fn is_generator(&self, id: &str) -> bool {
+        self.generators.iter().any(|(_, n)| n.id == id)
+    }
+
+    /// Adds node `n`: into the feed where it is a `generator`, else into the graph; either way
+    /// last among the joined graph's nodes.
+    pub fn node(&mut self, n: NodeSpec, generator: bool) {
+        if generator {
+            self.generators.push((self.graph.nodes.len() + self.generators.len(), n));
+        } else {
+            self.graph.nodes.push(n);
         }
-        let mut fed = Fed { graph: Graph { nodes: vec![], edges: vec![], ..graph.clone() }, generators: vec![], between: vec![], feeds: vec![] };
-        for (i, n) in graph.nodes.into_iter().enumerate() {
-            if lifted.contains(&n.id) { fed.generators.push((i, n)) } else { fed.graph.nodes.push(n) }
-        }
-        let input = |fed: &mut Fed, from: &End| -> End {
-            let name = format!("{}_{}", from.node, from.port);
-            if !fed.feeds.iter().any(|(n, _)| *n == name) {
-                let component = &fed.generators.iter().find(|(_, n)| n.id == from.node).expect("lifted").1.component;
-                let ty = made.part(component).and_then(|p| p.component.outputs.iter().find(|o| o.name == from.port)).map_or("", |o| o.ty_name);
-                fed.graph.inputs.push(InputSpec { name: name.clone(), ty: ty.into(), fields: vec![] });
-                fed.feeds.push((name.clone(), from.clone()));
+    }
+
+    /// Adds edge `e`, last among the joined graph's edges: between generators in the feed; from a
+    /// generator to a node of the graph from the input node the generator's output feeds
+    /// ([`Fed::input`]). A generator reads only generators: an edge from the graph to one is a
+    /// fault of the caller.
+    pub fn edge(&mut self, lib: &Library, mut e: EdgeSpec) {
+        match (self.is_generator(&e.from.node), self.is_generator(&e.to.node)) {
+            (true, true) => self.between.push((self.graph.edges.len() + self.between.len(), e)),
+            (true, false) => {
+                e.from = self.input(lib, &e.from);
+                self.graph.edges.push(e);
             }
-            End { node: name, port: INPUT_PORT.into() }
-        };
-        for (i, mut e) in graph.edges.into_iter().enumerate() {
-            match (lifted.contains(&e.from.node), lifted.contains(&e.to.node)) {
-                (true, true) => fed.between.push((i, e)),
-                (true, false) => {
-                    e.from = input(&mut fed, &e.from);
-                    fed.graph.edges.push(e);
-                }
-                _ => fed.graph.edges.push(e),
-            }
+            (false, true) => panic!("generator `{}` reads `{}`: a generator reads only generators", e.to.node, e.from.node),
+            (false, false) => self.graph.edges.push(e),
         }
-        for k in 0..fed.graph.outputs.len() {
-            if lifted.contains(&fed.graph.outputs[k].1.node) {
-                let from = fed.graph.outputs[k].1.clone();
-                fed.graph.outputs[k].1 = input(&mut fed, &from);
-            }
+    }
+
+    /// Adds graph output `name` showing `end`, a generator's output by the input node it feeds.
+    pub fn output(&mut self, lib: &Library, name: String, end: End) {
+        let end = if self.is_generator(&end.node) { self.input(lib, &end) } else { end };
+        self.graph.outputs.push((name, end));
+    }
+
+    /// The end of the input node `NODE_PORT` generator output `from` feeds, of the output's type;
+    /// added where not yet.
+    fn input(&mut self, lib: &Library, from: &End) -> End {
+        let name = format!("{}_{}", from.node, from.port);
+        if !self.feeds.iter().any(|(n, _)| *n == name) {
+            let component = &self.generators.iter().find(|(_, n)| n.id == from.node).expect("a generator").1.component;
+            let made = lib.made();
+            let ty = made.part(component).and_then(|p| p.component.outputs.iter().find(|o| o.name == from.port)).map_or("", |o| o.ty_name);
+            self.graph.inputs.push(InputSpec { name: name.clone(), ty: ty.into(), fields: vec![] });
+            self.feeds.push((name.clone(), from.clone()));
         }
-        fed
+        End { node: name, port: INPUT_PORT.into() }
+    }
+
+    /// Copies `way`'s nodes and edges (as joined) into this, their ids prefixed with `prefix`,
+    /// each generator staying one; gives the id of its node `id`.
+    pub fn splice(&mut self, lib: &Library, way: &Fed, prefix: &str, id: &str) -> String {
+        let renamed = |s: &str| format!("{prefix}{s}");
+        let joined = way.joined();
+        for n in &joined.nodes {
+            let generator = way.is_generator(&n.id);
+            self.node(NodeSpec { id: renamed(&n.id), ..n.clone() }, generator);
+        }
+        for e in &joined.edges {
+            let mut e = e.clone();
+            e.from.node = renamed(&e.from.node);
+            e.to.node = renamed(&e.to.node);
+            self.edge(lib, e);
+        }
+        renamed(id)
     }
 
     /// The graph and its generators as one, as compiled and run: each input node fed so gone,
