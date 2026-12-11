@@ -1249,7 +1249,9 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let mut shown: Vec<(usize, Shown)> = vec![];
     let mut alike = vec![];
     let parts = |p: &crate::Port| p.parts.as_ref().map_or(vec![], |t| t.parts.iter().map(|q| q.name).collect::<Vec<_>>());
-    for (o, port) in c.outputs.iter().enumerate() {
+    // A truth the checked component gives (a reference checked against itself) is no output
+    // of its type: nothing pairs with it.
+    for (o, port) in c.outputs.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
         let rk = paired(&c.outputs, o, &r.outputs);
         if ci.iter().any(|&(k, _)| k == o) || ri.iter().any(|&(k, _)| k == rk) {
             continue;
@@ -1497,7 +1499,7 @@ fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r:
             let mut n = node("r", reference, r, rk, ra, 0);
             n.knobs.extend(followed(r, modes));
             g.node(n, generator(lib, reference));
-            for (o, port) in c.outputs.iter().enumerate() {
+            for (o, port) in c.outputs.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
                 g.edge(lib, edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
             }
             for port in &r.outputs {
