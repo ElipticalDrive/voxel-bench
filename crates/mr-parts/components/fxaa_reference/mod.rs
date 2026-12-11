@@ -44,18 +44,21 @@ impl Node {
         // minus the columns' (across the three rows), as one sum over the nine lumas with their
         // combined coefficients (0 or a power of two) in one order, so that where the two are
         // equal in real numbers it is exactly 0: m a peak over both pairs and all four outer
-        // lines bending upward make every coefficient 0.
+        // lines bending upward make every coefficient 0. Each second difference's sign and the
+        // sum are decided exactly (field::sum_at_least_zero), so a tie of real numbers (a corner
+        // of two flat colours) falls along the rows, as in the component.
         let (nw, n, ne) = (l(x - 1, y - 1), l(x, y - 1), l(x + 1, y - 1));
         let (w, m, e) = (l(x - 1, y), l(x, y), l(x + 1, y));
         let (sw, s, se) = (l(x - 1, y + 1), l(x, y + 1), l(x + 1, y + 1));
-        let sign = |v: f64| if v >= 0.0 { 1.0 } else { -1.0 };
-        let (a1, a2) = (sign(nw + sw - 2.0 * w), sign(n + s - 2.0 * m));
-        let (a3, b1) = (sign(ne + se - 2.0 * e), sign(nw + ne - 2.0 * n));
-        let (b2, b3) = (sign(w + e - 2.0 * m), sign(sw + se - 2.0 * s));
-        let rows_less_columns = (a1 - b1) * nw + (a3 - b1) * ne + (a1 - b3) * sw + (a3 - b3) * se
-            + 2.0 * (a2 + b1) * n + 2.0 * (a2 + b3) * s - 2.0 * (a1 + b2) * w - 2.0 * (a3 + b2) * e
-            + 4.0 * (b2 - a2) * m;
-        let ((ax, ay), (cx, cy)) = if rows_less_columns >= 0.0 { ((1, 0), (0, 1)) } else { ((0, 1), (1, 0)) };
+        let sign = |t: [f64; 3]| if field::sum_at_least_zero(t) { 1.0 } else { -1.0 };
+        let (a1, a2) = (sign([nw, sw, -2.0 * w]), sign([n, s, -2.0 * m]));
+        let (a3, b1) = (sign([ne, se, -2.0 * e]), sign([nw, ne, -2.0 * n]));
+        let (b2, b3) = (sign([w, e, -2.0 * m]), sign([sw, se, -2.0 * s]));
+        let rows = field::sum_at_least_zero([
+            (a1 - b1) * nw, (a3 - b1) * ne, (a1 - b3) * sw, (a3 - b3) * se, 2.0 * (a2 + b1) * n,
+            2.0 * (a2 + b3) * s, -2.0 * (a1 + b2) * w, -2.0 * (a3 + b2) * e, 4.0 * (b2 - a2) * m,
+        ]);
+        let ((ax, ay), (cx, cy)) = if rows { ((1, 0), (0, 1)) } else { ((0, 1), (1, 0)) };
         let (g1, g2) = (l(x - cx, y - cy) - m, l(x + cx, y + cy) - m);
         let side = if g1.abs() >= g2.abs() { -1 } else { 1 };
         let (sx, sy) = (side * cx, side * cy);

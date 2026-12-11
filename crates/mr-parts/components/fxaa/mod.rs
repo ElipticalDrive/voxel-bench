@@ -13,11 +13,12 @@
 //! 0 gives the input back exactly. One function per pixel reading the 3x3 window and the
 //! search's (`Access::AtAny`), all in f32; it differs from its f64 reference by rounding steps
 //! (a few units in the last place). The rows' measure less the columns' is one sum over the nine
-//! lumas whose terms are exact (coefficients 0 or powers of two, in the reference's order), so
-//! where the two tie in real numbers (a peak over both pairs whose window's outer lines all
-//! bend upward: every coefficient 0) it is exactly 0 here, in the WGSL and in the reference
-//! alike, and the edge runs along the rows; a rounding can still turn a comparison whose
-//! operands differ by a unit in the last place.
+//! lumas whose terms are exact (coefficients 0 or powers of two, in the reference's order); it
+//! and the six second differences giving its coefficients' signs are decided exactly
+//! ([`field::sum_at_least_zero`]), so where two of them tie in real numbers of the lumas (a
+//! corner of two flat colours: the rows' and the columns' measures equal) the edge runs along
+//! the rows here, in the WGSL and in the reference alike. Lumas of equal colours are equal on
+//! both sides; lumas that tie only in real numbers of different colours may still fall apart.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -44,16 +45,18 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     }
     let (nw, ne, sw, se) = (l(-1, -1), l(1, -1), l(-1, 1), l(1, 1));
     // The rows' measure minus the columns', as one sum whose terms are exact (coefficients 0
-    // or powers of two), so that a tie in real numbers is exactly 0 (the reference's order).
-    let sign = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
-    let (a1, a2, a3) = (sign(nw + sw - 2.0 * w), sign(n + s - 2.0 * m), sign(ne + se - 2.0 * e));
-    let (b1, b2, b3) = (sign(nw + ne - 2.0 * n), sign(w + e - 2.0 * m), sign(sw + se - 2.0 * s));
-    let rows_less_columns = (a1 - b1) * nw + (a3 - b1) * ne + (a1 - b3) * sw + (a3 - b3) * se
-        + 2.0 * (a2 + b1) * n + 2.0 * (a2 + b3) * s - 2.0 * (a1 + b2) * w - 2.0 * (a3 + b2) * e
-        + 4.0 * (b2 - a2) * m;
+    // or powers of two), each sign and the sum decided exactly (the reference's form), so that
+    // a tie in real numbers of these lumas falls the same way here and there.
+    let sign = |t: [f32; 3]| if field::sum_at_least_zero(t) { 1.0 } else { -1.0 };
+    let (a1, a2, a3) = (sign([nw, sw, -2.0 * w]), sign([n, s, -2.0 * m]), sign([ne, se, -2.0 * e]));
+    let (b1, b2, b3) = (sign([nw, ne, -2.0 * n]), sign([w, e, -2.0 * m]), sign([sw, se, -2.0 * s]));
+    let rows = field::sum_at_least_zero([
+        (a1 - b1) * nw, (a3 - b1) * ne, (a1 - b3) * sw, (a3 - b3) * se, 2.0 * (a2 + b1) * n,
+        2.0 * (a2 + b3) * s, -2.0 * (a1 + b2) * w, -2.0 * (a3 + b2) * e, 4.0 * (b2 - a2) * m,
+    ]);
     // Along the edge, and across it toward its side.
     let (along, across, l1, l2) =
-        if rows_less_columns >= 0.0 { ([1, 0], [0, 1], n, s) } else { ([0, 1], [1, 0], w, e) };
+        if rows { ([1, 0], [0, 1], n, s) } else { ([0, 1], [1, 0], w, e) };
     let (g1, g2) = (l1 - m, l2 - m);
     let (side, lside) = if g1.abs() >= g2.abs() { (-1, l1) } else { (1, l2) };
     let step = 0.25 * g1.abs().max(g2.abs());
@@ -83,6 +86,7 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
 const WGSL: &str = concat!(
     "\n",
     field::luma_wgsl!("colour"),
+    field::sum_at_least_zero_wgsl!(),
     "fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let search = i32(clamp($knob.search, 0.0, 64.0));
     let c = $self.at(px, 0, 0, screen);
@@ -100,20 +104,21 @@ const WGSL: &str = concat!(
     let ne = $self.luma(px, 1, -1, screen);
     let sw = $self.luma(px, -1, 1, screen);
     let se = $self.luma(px, 1, 1, screen);
-    let a1 = select(-1.0, 1.0, nw + sw - 2.0 * w >= 0.0);
-    let a2 = select(-1.0, 1.0, n + s - 2.0 * m >= 0.0);
-    let a3 = select(-1.0, 1.0, ne + se - 2.0 * e >= 0.0);
-    let b1 = select(-1.0, 1.0, nw + ne - 2.0 * n >= 0.0);
-    let b2 = select(-1.0, 1.0, w + e - 2.0 * m >= 0.0);
-    let b3 = select(-1.0, 1.0, sw + se - 2.0 * s >= 0.0);
-    let rows_less_columns = (a1 - b1) * nw + (a3 - b1) * ne + (a1 - b3) * sw + (a3 - b3) * se
-        + 2.0 * (a2 + b1) * n + 2.0 * (a2 + b3) * s - 2.0 * (a1 + b2) * w - 2.0 * (a3 + b2) * e
-        + 4.0 * (b2 - a2) * m;
+    let z = 0.0;
+    let a1 = select(-1.0, 1.0, $self.sum_at_least_zero(array(nw, sw, -2.0 * w, z, z, z, z, z, z)));
+    let a2 = select(-1.0, 1.0, $self.sum_at_least_zero(array(n, s, -2.0 * m, z, z, z, z, z, z)));
+    let a3 = select(-1.0, 1.0, $self.sum_at_least_zero(array(ne, se, -2.0 * e, z, z, z, z, z, z)));
+    let b1 = select(-1.0, 1.0, $self.sum_at_least_zero(array(nw, ne, -2.0 * n, z, z, z, z, z, z)));
+    let b2 = select(-1.0, 1.0, $self.sum_at_least_zero(array(w, e, -2.0 * m, z, z, z, z, z, z)));
+    let b3 = select(-1.0, 1.0, $self.sum_at_least_zero(array(sw, se, -2.0 * s, z, z, z, z, z, z)));
+    let rows = $self.sum_at_least_zero(array((a1 - b1) * nw, (a3 - b1) * ne, (a1 - b3) * sw,
+        (a3 - b3) * se, 2.0 * (a2 + b1) * n, 2.0 * (a2 + b3) * s, -2.0 * (a1 + b2) * w,
+        -2.0 * (a3 + b2) * e, 4.0 * (b2 - a2) * m));
     var along = vec2<i32>(0, 1);
     var across = vec2<i32>(1, 0);
     var l1 = w;
     var l2 = e;
-    if rows_less_columns >= 0.0 {
+    if rows {
         along = vec2<i32>(1, 0);
         across = vec2<i32>(0, 1);
         l1 = n;

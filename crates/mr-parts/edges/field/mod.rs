@@ -113,6 +113,55 @@ macro_rules! clamped_wgsl {
 }
 pub(crate) use clamped_wgsl;
 
+/// Whether the sum of `terms` is at least 0, decided exactly (no rounding can turn it): each
+/// term is added into an expansion of floats by error-free sums (Shewchuk's grow-expansion),
+/// whose largest nonzero part has the sum's sign. Where the terms cancel in real numbers it is
+/// exactly 0, so two sides working in different precisions agree on every tie of their own
+/// values (fxaa and its reference, which compare second differences this way). Overflow aside.
+pub fn sum_at_least_zero<T, const N: usize>(terms: [T; N]) -> bool
+where
+    T: Copy + Default + PartialOrd + std::ops::Add<Output = T> + std::ops::Sub<Output = T>,
+{
+    let mut parts = [T::default(); N];
+    for (n, t) in terms.into_iter().enumerate() {
+        let mut q = t;
+        for p in &mut parts[..n] {
+            let s = q + *p;
+            let b = s - q;
+            *p = (q - (s - b)) + (*p - b);
+            q = s;
+        }
+        parts[n] = q;
+    }
+    let zero = T::default();
+    parts.iter().rev().find(|p| **p != zero).is_none_or(|p| *p >= zero)
+}
+
+/// The WGSL of [`sum_at_least_zero`] for nine terms: `$self.sum_at_least_zero(terms)`.
+macro_rules! sum_at_least_zero_wgsl {
+    () => {
+        "fn $self.sum_at_least_zero(terms: array<f32, 9>) -> bool {
+    var parts = array<f32, 9>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for (var n = 0; n < 9; n++) {
+        var q = terms[n];
+        for (var k = 0; k < n; k++) {
+            let s = q + parts[k];
+            let b = s - q;
+            parts[k] = (q - (s - b)) + (parts[k] - b);
+            q = s;
+        }
+        parts[n] = q;
+    }
+    for (var k = 8; k >= 0; k--) {
+        if parts[k] != 0.0 { return parts[k] > 0.0; }
+    }
+    return true;
+}
+"
+    };
+}
+pub(crate) use sum_at_least_zero_wgsl;
+
 /// The family's luma weights of red, green and blue.
 pub const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
 
