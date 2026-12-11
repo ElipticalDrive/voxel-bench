@@ -1,11 +1,11 @@
-# The reference of spine-mesh.graph: the walk, the triangle query, the join, primary rays and
-# shading replaced by reference components.
+# The reference of spine-mesh.graph: every node a reference component (the camera, the cell
+# map and its brute walk, the triangle walk, the join, the pixel rays, the shading).
 input view : camera data w=320 h=200 lighting=1
 input mesh : triangles ax=6 ay=1 az=6 bx=14 by=9 bz=4 cx=4 cy=7 cz=14 material=6
-node cam = pinhole_camera
+node cam = pinhole_reference
 edge view -> cam.view
 input world : world
-node store = dense_grid
+node store = cell_map
 node walk = brute_walk
 node tris = triangle_walk
 node join = nearest_of

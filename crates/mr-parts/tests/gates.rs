@@ -21,9 +21,9 @@
 //! again), the relays counting drops. Every edge of spine.graph gated at loss 0.3, in its frame
 //! and late, the world's asynchronous edge of spine-async.graph too, runs or fails contained;
 //! the iterated edge of discover.graph resending gives its plain frames. Every edge carrying
-//! open functions of spine, spine-gpu, spine-all-gpu and spine-mesh-reference gated (latency 0
+//! open functions of spine, spine-gpu, spine-all-gpu and spine-mesh gated (latency 0
 //! and 5 ms): the state they run over crosses (the relay passes bytes), with the stored value
-//! they read where they read one (the triangles of spine-mesh-reference), and the frames are
+//! they read where they read one (the triangles of spine-mesh), and the frames are
 //! the plain ones; late, the
 //! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. A problem
 //! of a gated edge names the edge, quoting names as given. Values set on an input led through a
@@ -693,7 +693,7 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut crossed = 0;
-    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh-reference.graph"] {
+    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh.graph"] {
         let g = graph(name);
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
@@ -769,7 +769,7 @@ fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut crossed = 0;
-    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh-reference.graph"] {
+    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh.graph"] {
         let g = graph(name);
         if compile(&g, &lib).is_none() {
             eprintln!("SKIPPED: {name}");
