@@ -2,7 +2,7 @@
 use crate::ui::tip::Tip;
 use egui::{Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
-use super::{RED, knobs};
+use super::knobs;
 use crate::{
     boundary::Line,
     command::{Ask, Command},
@@ -80,10 +80,13 @@ pub fn flow(ui: &mut Ui, id: Id, line: &Line) -> Vec<Command> {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height * scale), Sense::hover());
     let did = at(ui, rect, id, line, scale, None);
     let refused = if let Line::Row(row) = line { &row.refused[..] } else { &[] };
-    for r in refused.iter().chain(&did.bad) {
+    // Why the value is refused in red; why what is typed is no value, in red on black.
+    let mark = crate::explain::look(crate::explain::Key::RowRefused);
+    for (r, typed) in refused.iter().map(|r| (r, false)).chain(did.bad.iter().map(|r| (r, true))) {
+        let words = RichText::new(r).color(mark.words);
         ui.horizontal(|ui| {
             ui.add_space(MARK);
-            ui.add(egui::Label::new(RichText::new(r).color(RED)).wrap());
+            ui.add(egui::Label::new(if typed { words.background_color(mark.fill) } else { words }).wrap());
         });
     }
     did.commands

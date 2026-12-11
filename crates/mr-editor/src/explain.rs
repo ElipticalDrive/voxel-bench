@@ -143,6 +143,8 @@ const BACK: Color32 = Color32::from_gray(22);
 const WHITE: Color32 = Color32::WHITE;
 const RING: Look = Look { line: RED, width: 1.8, words: RED, fill: BACK, ..Look::NONE };
 const WIRE: Look = Look { width: 2.0, ..Look::NONE };
+/// How much wider than a selected wire its halo is.
+pub const HALO: f32 = 4.0;
 const WEAK: Color32 = Color32::from_gray(160);
 /// A chip over a node's top edge, edged in its words' colour (its box is the background).
 const ABOVE: Look = Look { width: 1.0, ..Look::NONE };
@@ -172,7 +174,7 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Late, mark: "a dashed wire", means: said(format!("`{}`", Timing::Late.word())), sample: Sample::Wire(Timing::Late), look: WIRE },
     Mark { key: Key::Async, mark: "a dotted wire", means: said(format!("`{}`", Timing::Async.word())), sample: Sample::Wire(Timing::Async), look: WIRE },
     Mark { key: Key::Wrong, mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong, look: Look { line: RED, words: RED, ..WIRE } },
-    Mark { key: Key::Selected, mark: "a thick white-haloed wire", means: "selected", sample: Sample::Selected, look: Look { line: WHITE, width: 3.0, ..Look::NONE } },
+    Mark { key: Key::Selected, mark: "a thick wire in its type's colour in a white halo", means: "selected", sample: Sample::Selected, look: Look { line: WHITE.gamma_multiply(0.45), width: 3.0 + HALO, ..Look::NONE } },
     Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: said(format!("how it came out compiled (hover: the program's reason). {}", OUTCOME.all().map(|w| format!("`{w}`: {}.", OUTCOME_SAID.of(w).unwrap_or_default())).join(" "))), sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
     Mark { key: Key::Fusion, mark: said(format!("`{}`, `{}`", fusion_word(true), fusion_word(false))), means: "the user's own fusion mark", sample: Sample::Badge(said(format!("{} · {}", fusion_word(true), fusion_word(false)))), look: BADGE },
     Mark { key: Key::Gates, mark: concat!("`", glyph!(gates), " N`"), means: "N gates on the edge", sample: Sample::Badge(concat!(glyph!(gates), " 2")), look: BADGE },
@@ -186,15 +188,15 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Lasso, mark: "a faint white box dragged on the background", means: "let go, it selects the nodes it touches and the wires within it", sample: Sample::Node, look: Look { line: WHITE, width: 1.0, fill: Color32::from_rgba_premultiplied(12, 12, 12, 12), ..Look::NONE } },
     Mark { key: Key::FailedNode, mark: "a dark red node, its header redder", means: "the running program failed in it (its failure inside in white)", sample: Sample::Node, look: Look { fill: Color32::from_rgb(96, 24, 22), head: Color32::from_rgb(122, 30, 27), ..Look::NONE } },
     Mark { key: Key::Dropped, mark: "a node dimmed by half", means: "it is left out when compiled: an input nothing reads", sample: Sample::Node, look: Look { fill: Color32::from_rgba_premultiplied(11, 11, 11, 128), ..Look::NONE } },
-    Mark { key: Key::Building, mark: concat!("`", glyph!(building), "` in green over a node's top"), means: "code of it is being built", sample: Sample::Above(glyph!(building)), look: Look { line: GREEN, words: GREEN, ..ABOVE } },
-    Mark { key: Key::Rounds, mark: concat!("`", glyph!(rounds), " ×K` in orange over a node's top"), means: "the last frame ran it K rounds", sample: Sample::Above(concat!(glyph!(rounds), " ×3")), look: Look { line: ORANGE, words: ORANGE, ..ABOVE } },
-    Mark { key: Key::Unchanged, mark: concat!("`", glyph!(unchanged), "` in grey over a node's top, the node dimmed"), means: "the last frame ran nothing of it", sample: Sample::Above(glyph!(unchanged)), look: Look { line: Color32::from_gray(150), words: Color32::from_gray(150), fill: Color32::from_rgba_premultiplied(7, 7, 7, 77), ..ABOVE } },
+    Mark { key: Key::Building, mark: concat!("`", glyph!(building), "` in green over a node's top, edged in green at 0.6"), means: "code of it is being built", sample: Sample::Above(glyph!(building)), look: Look { line: GREEN.gamma_multiply(0.6), words: GREEN, ..ABOVE } },
+    Mark { key: Key::Rounds, mark: concat!("`", glyph!(rounds), " ×K` in orange over a node's top, edged in orange at 0.6"), means: "the last frame ran it K rounds", sample: Sample::Above(concat!(glyph!(rounds), " ×3")), look: Look { line: ORANGE.gamma_multiply(0.6), words: ORANGE, ..ABOVE } },
+    Mark { key: Key::Unchanged, mark: concat!("`", glyph!(unchanged), "` in grey over a node's top, edged in grey at 0.6, the node dimmed"), means: "the last frame ran nothing of it", sample: Sample::Above(glyph!(unchanged)), look: Look { line: Color32::from_gray(150).gamma_multiply(0.6), words: Color32::from_gray(150), fill: Color32::from_rgba_premultiplied(7, 7, 7, 77), ..ABOVE } },
     Mark { key: Key::Kernel, mark: "a chip at the right of a node's header in its kernel's colour", means: "the kernel it runs (click: choose another)", sample: Sample::Chip("KERNEL"), look: HEADER_CHIP },
     Mark { key: Key::Chip, mark: "grey chips beside it", means: "the API and the devices it runs on (click: choose), or `reference`", sample: Sample::Chip("on 0"), look: Look { line: WEAK, words: WEAK, ..HEADER_CHIP } },
     Mark { key: Key::Unfitting, mark: "a port's name in dark grey and its dot dimmed while a wire is dragged", means: "the dragged wire cannot be bound there", sample: Sample::Port, look: Look { words: Color32::from_gray(80), ..Look::NONE } },
     Mark { key: Key::Dragged, mark: "a wire from a port to the pointer in its type's colour, a dot at its end", means: "a wire being dragged", sample: Sample::Untyped, look: Look { width: 2.5, ..Look::NONE } },
-    Mark { key: Key::DropSaid, mark: "grey words beside a dragged wire's end", means: "what letting go there does", sample: Sample::Beside("bind"), look: Look { line: WEAK, words: WEAK, ..BESIDE } },
-    Mark { key: Key::DropRefused, mark: "red words beside a dragged wire's end", means: "why it cannot be let go on that port", sample: Sample::Beside("why not"), look: Look { line: RED, words: RED, ..BESIDE } },
+    Mark { key: Key::DropSaid, mark: "grey words beside a dragged wire's end, edged in grey at 0.6", means: "what letting go there does", sample: Sample::Beside("bind"), look: Look { line: WEAK.gamma_multiply(0.6), words: WEAK, ..BESIDE } },
+    Mark { key: Key::DropRefused, mark: "red words beside a dragged wire's end, edged in red at 0.6", means: "why it cannot be let go on that port", sample: Sample::Beside("why not"), look: Look { line: RED.gamma_multiply(0.6), words: RED, ..BESIDE } },
     Mark { key: Key::RowRefused, mark: "a knob's or a field's value in red, red text under its row, on black under what is typed", means: "its value is refused, the text says why; on black, why what is typed is not a value", sample: Sample::Words("refused"), look: Look { words: RED, fill: Color32::BLACK, ..Look::NONE } },
     Mark { key: Key::Nowhere, mark: "red text under the canvas's top edge", means: "a reason that names nothing drawn", sample: Sample::Words("reason"), look: Look { words: RED, ..Look::NONE } },
 ]);

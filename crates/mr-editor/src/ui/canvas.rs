@@ -727,7 +727,7 @@ impl Canvas {
             let l = look(Key::Building);
             let g = painter.layout_no_wrap(BUILDING.into(), frame.font(CHIP * Form::at(z).scale()), l.words);
             let chip = Rect::from_center_size(Pos2::new(r.right_top().x - PAD * z - g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
-            painter.rect(chip, 3.0 * z, BACK, Stroke::new(l.width, l.line.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(l.width, l.line), StrokeKind::Inside);
             painter.galley(chip.center() - g.size() / 2.0, g, l.words);
         }
         let ran = match &node.item {
@@ -746,7 +746,7 @@ impl Canvas {
         if let Some((text, l)) = said {
             let g = painter.layout_no_wrap(text, frame.font(CHIP * Form::at(z).scale()), l.words);
             let chip = Rect::from_center_size(Pos2::new(r.min.x + PAD * z + g.size().x / 2.0, r.min.y - 1.0), g.size() + Vec2::new(8.0, 0.0) * z);
-            painter.rect(chip, 3.0 * z, BACK, Stroke::new(l.width, l.line.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.rect(chip, 3.0 * z, BACK, Stroke::new(l.width, l.line), StrokeKind::Inside);
             painter.galley(chip.center() - g.size() / 2.0, g, l.words);
         }
         if let Some(c) = cost {
@@ -925,7 +925,7 @@ impl Canvas {
             let size = g.size() + Vec2::new(10.0, 6.0);
             let right = Rect::from_min_size(to + Vec2::new(16.0, 8.0), size);
             let at = if right.max.x <= frame.rect.max.x { right } else { Rect::from_min_size(to + Vec2::new(-16.0 - size.x, 8.0), size) };
-            painter.rect(at, 4.0, l.fill, Stroke::new(l.width, l.line.gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.rect(at, 4.0, l.fill, Stroke::new(l.width, l.line), StrokeKind::Inside);
             painter.galley(at.min + Vec2::new(5.0, 3.0), g, l.words);
         }
     }
@@ -1210,9 +1210,9 @@ fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright
         Timing::Async => Key::Async,
     };
     let selected = look(Key::Selected);
-    let wide = if picked || bright { selected.width } else { look(timing).width } * z;
+    let wide = if picked || bright { selected.width - crate::explain::HALO } else { look(timing).width } * z;
     if picked {
-        painter.add(Shape::line(path.to_vec(), Stroke::new(wide + 4.0, selected.line.gamma_multiply(0.45))));
+        painter.add(Shape::line(path.to_vec(), Stroke::new(wide + crate::explain::HALO, selected.line)));
     }
     // A line of the background's colour under it: crossing wires are told apart.
     painter.add(Shape::line(path.to_vec(), Stroke::new(wide + 2.5 * z, BACK.gamma_multiply(if picked { 0.0 } else { 0.85 }))));
@@ -1310,7 +1310,7 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
                 Sample::Chip(_) if l.words == Color32::TRANSPARENT => (l.fill, kernel_colour(words)),
                 _ => (l.fill, l.words),
             };
-            let edge = if matches!(mark.sample, Sample::Chip(_)) { colour } else { colour.gamma_multiply(0.6) };
+            let edge = if matches!(mark.sample, Sample::Chip(_)) { colour } else { l.line };
             let g = painter.layout_no_wrap(words.to_string(), font, colour);
             let b = Rect::from_center_size(r.center(), g.size() + Vec2::new(8.0, 2.0));
             painter.rect(b, 3.0, fill, Stroke::new(l.width, edge), StrokeKind::Inside);
@@ -1321,6 +1321,8 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
             painter.text(r.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, "port", font, l.words);
         }
         Sample::Words(words) => {
+            let g = painter.layout_no_wrap(words.to_string(), font.clone(), l.words);
+            painter.rect_filled(Rect::from_center_size(r.center(), g.size()).expand(2.0), 2.0, l.fill);
             painter.text(r.center(), Align2::CENTER_CENTER, words, font, l.words);
         }
         Sample::Badge(words) => {

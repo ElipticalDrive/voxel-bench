@@ -1754,13 +1754,10 @@ fn every_mark_is_painted_as_its_row_says() {
     for m in MARKS.iter() {
         assert!(shown.contains(&m.key), "{:?} is painted by no scene", m.key);
     }
-    // Rows whose look the draw list of the scene does not show: the edge of the words beside a
-    // dragged wire and of the chips saying building, rounds or unchanged over a node is drawn at
-    // 0.6 of the row's colour, a selected wire's white is a halo of 0.45 alpha around a wire in
-    // its type's colour (docs/editor.md states none of these in numbers), an asynchronous wire's
-    // dots are filled circles of 1.5 times the row's width, no stroke of it (seen only while
-    // another wire crossed its box): the test fails when one is mended, so that the entry goes.
-    let disputed = [Mark::DropRefused, Mark::DropSaid, Mark::Async, Mark::Selected, Mark::Building, Mark::Rounds, Mark::Unchanged];
+    // Rows whose look the draw list of the scene does not show: an asynchronous wire's dots are
+    // filled circles of 1.5 times the row's width, no stroke of it (seen only while another wire
+    // crossed its box): the test fails when it is mended, so that the entry goes.
+    let disputed = [Mark::Async];
     let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
     assert_eq!(keys, disputed, "{problems:#?}");
 }

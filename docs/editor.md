@@ -259,7 +259,7 @@ the canvas, the legend and this document read one table of marks.
 | a dashed wire | `late` |
 | a dotted wire | `async` |
 | a red wire with the reason beside it | a reason names the edge |
-| a thick white-haloed wire | selected |
+| a thick wire in its type's colour in a white halo | selected |
 | `fused`, `stored`, `compiled in`, `called` | how it came out compiled (hover: the program's reason). `fused`: the reader computes the value in place, its writer's code compiled into its own; the value is still stored for any other reader, and a writer whose every read is fused is not run. `stored`: the writer's value is written to a buffer and the reader reads it from there; the program's reason says why it is not fused. `compiled in`: the value is an open function (only called, never stored, such as one asked along a ray), and its code is compiled into its caller's, running where the caller runs. `called`: the value is an open function, and its caller calls it through the value while the program runs, its code not compiled into the caller's. |
 | `fuse`, `apart` | the user's own fusion mark |
 | `⛩ N` | N gates on the edge |
@@ -273,15 +273,15 @@ the canvas, the legend and this document read one table of marks.
 | a faint white box dragged on the background | let go, it selects the nodes it touches and the wires within it |
 | a dark red node, its header redder | the running program failed in it (its failure inside in white) |
 | a node dimmed by half | it is left out when compiled: an input nothing reads |
-| `◔ building` in green over a node's top | code of it is being built |
-| `↻ ×K` in orange over a node's top | the last frame ran it K rounds |
-| `◌ unchanged` in grey over a node's top, the node dimmed | the last frame ran nothing of it |
+| `◔ building` in green over a node's top, edged in green at 0.6 | code of it is being built |
+| `↻ ×K` in orange over a node's top, edged in orange at 0.6 | the last frame ran it K rounds |
+| `◌ unchanged` in grey over a node's top, edged in grey at 0.6, the node dimmed | the last frame ran nothing of it |
 | a chip at the right of a node's header in its kernel's colour | the kernel it runs (click: choose another) |
 | grey chips beside it | the API and the devices it runs on (click: choose), or `reference` |
 | a port's name in dark grey and its dot dimmed while a wire is dragged | the dragged wire cannot be bound there |
 | a wire from a port to the pointer in its type's colour, a dot at its end | a wire being dragged |
-| grey words beside a dragged wire's end | what letting go there does |
-| red words beside a dragged wire's end | why it cannot be let go on that port |
+| grey words beside a dragged wire's end, edged in grey at 0.6 | what letting go there does |
+| red words beside a dragged wire's end, edged in red at 0.6 | why it cannot be let go on that port |
 | a knob's or a field's value in red, red text under its row, on black under what is typed | its value is refused, the text says why; on black, why what is typed is not a value |
 | red text under the canvas's top edge | a reason that names nothing drawn |
 
