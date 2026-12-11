@@ -1,9 +1,9 @@
-//! Shipped graphs checked against the shipped reference graph with their ends, where the plain
-//! reference renderer's are not theirs, as a user names one: on each world feeding pictures,
+//! Shipped graphs checked against their reference graph by declared facts
+//! (`mr_testing::reference_of`), where the plain reference renderer's ends are not theirs: on each world feeding pictures,
 //! each graph reading pictures (on the CPU and on the GPU) gives every frame the image of the
 //! reference graph reading pictures, every pixel within the rounding bound its components state
 //! for their devices (`mr_testing::rounding_bound`; none stated: exact), with the check on.
-use mr_testing::{as_reference, references_at_the_ends_of, shipped};
+use mr_testing::{as_reference, reference_of, shipped};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 3;
@@ -24,20 +24,21 @@ fn graphs_reading_pictures_give_their_references_image() {
     let mut ran = 0;
     let mut failed = vec![];
     for ((name, g), world) in pipelines.iter().flat_map(|p| worlds.iter().map(move |w| (p, *w))) {
-        let references = references_at_the_ends_of(g);
-        if references.is_empty() {
-            failed.push(format!("{name} on {world}: no shipped reference graph has its ends"));
-        }
+        let (r_name, r) = match reference_of(name, g) {
+            Ok(r) => r,
+            Err(e) => {
+                failed.push(format!("{e} (on {world})"));
+                continue;
+            }
+        };
         let device = if on_gpu(g) { "gpu" } else { "cpu" };
-        for (r_name, r) in references {
-            match as_reference(name, &r, world, &[], SIZE, FRAMES) {
-                None => eprintln!("SKIPPED: {name}: its devices cannot be opened here"),
-                Some(Ok(())) => ran += 1,
-                Some(Err(e)) => {
-                    let head = e.lines().next().unwrap_or_default().to_string();
-                    eprintln!("{name} against {r_name} on {world} ({device}): {e}");
-                    failed.push(format!("{name} against {r_name} on {world} ({device}): {head}"));
-                }
+        match as_reference(name, &r, world, &[], SIZE, FRAMES) {
+            None => eprintln!("SKIPPED: {name}: its devices cannot be opened here"),
+            Some(Ok(())) => ran += 1,
+            Some(Err(e)) => {
+                let head = e.lines().next().unwrap_or_default().to_string();
+                eprintln!("{name} against {r_name} on {world} ({device}): {e}");
+                failed.push(format!("{name} against {r_name} on {world} ({device}): {head}"));
             }
         }
     }

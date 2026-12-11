@@ -104,12 +104,11 @@ fn every_graph_with_the_same_ends_is_checked() {
             assert!(!matches!(beside, Ok(Ok(()))), "{name}: unchecked, but checked beside");
             println!("{name}: {why}");
             unchecked_n += 1;
-            // Checked against each shipped reference graph with its ends, as a user names one.
-            for (r_name, r) in mr_testing::references_at_the_ends_of(&g) {
-                let c = checked_against(&g, &lib, Some(&r)).unwrap();
-                assert!(c.not_checked.is_none(), "{name}: unchecked against {r_name}, whose ends it has: {:?}", c.not_checked);
-                own_n += usize::from(runs_checked(&format!("{name} against {r_name}"), &g, c, &r).is_some());
-            }
+            // Checked against its reference graph by declared facts, as a user names one.
+            let (r_name, r) = mr_testing::reference_of(&name, &g).unwrap_or_else(|e| panic!("{e}"));
+            let c = checked_against(&g, &lib, Some(&r)).unwrap();
+            assert!(c.not_checked.is_none(), "{name}: unchecked against {r_name}, whose ends it has: {:?}", c.not_checked);
+            own_n += usize::from(runs_checked(&format!("{name} against {r_name}"), &g, c, &r).is_some());
             continue;
         }
         let Some(equal) = runs_checked(&name, &g, c, &reference()) else { continue };
@@ -387,19 +386,20 @@ fn a_scatters_tie_is_adopted_by_the_reference() {
 }
 
 /// The plain reference renderer has no mesh: it decides none of the cases a pipeline with one
-/// states, and reads not its input. Checked against the reference graph named for it, every
-/// case the pipeline's nodes state is one that graph decides, set on it or left free, and the
+/// states, and reads not its input. Checked against its reference graph by declared facts
+/// ([`mr_testing::reference_of`]), every case the pipeline's nodes state is one that graph decides, set on it or left free, and the
 /// result is clean.
 #[test]
-fn a_mesh_pipelines_cases_are_decided_by_the_reference_named_for_it() {
+fn a_mesh_pipelines_cases_are_decided_by_its_reference_graph() {
     let lib = mr_parts::library();
-    for (name, named) in [("mesh.graph", "mesh-reference.graph"), ("spine-mesh.graph", "spine-mesh-reference.graph")] {
+    for name in ["mesh.graph", "spine-mesh.graph"] {
         let g = graph(name);
+        let (_, named) = mr_testing::reference_of(name, &g).unwrap_or_else(|e| panic!("{e}"));
         let stated = compiled(&g, &lib).unwrap().stated();
         assert!(checked(&g, &lib, true).unwrap().not_checked.is_some_and(|why| why.contains("node `mesh")), "{name}");
         let plain = mr_core::check::adopt(&lib, &stated, &reference()).1;
         assert!(!plain.undeclared.is_empty(), "{name}: {plain}");
-        let mut c = Checked::new(mr_testing::fed(compiled(&g, &lib).unwrap()), &g, Some(&graph(named)));
+        let mut c = Checked::new(mr_testing::fed(compiled(&g, &lib).unwrap()), &g, Some(&named));
         c.set_size(SIZE).unwrap();
         for _ in 0..FRAMES {
             c.frame().unwrap_or_else(|e| panic!("{name}: {e:?}"));

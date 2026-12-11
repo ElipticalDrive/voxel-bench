@@ -17,7 +17,7 @@ use std::any::TypeId;
 use mr_core::compile::{Output, StoredOutput};
 use mr_core::graph::EdgeSpec;
 use mr_core::{Component, Graph, Library, Meaning, Options};
-use mr_testing::{compiled, pictured_by_side, references_at_the_ends_of, shipped};
+use mr_testing::{compiled, pictured_by_side, reference_of, shipped};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
@@ -255,8 +255,7 @@ fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
     let lib = mr_parts::library();
     let world = pictured_by_side();
     let (base, each) = graphs(&lib);
-    let references = references_at_the_ends_of(&base.graph);
-    assert!(!references.is_empty(), "{}: no shipped reference graph has its ends", base.name);
+    let references = [reference_of(&base.name, &base.graph).unwrap_or_else(|e| panic!("{e}"))];
     let references: Vec<_> = references.iter().map(|(n, r)| (n, with_hits(&lib, r, base.hits, &base.shown))).collect();
     let (mut said, mut ran, mut failed) = (vec![], 0, vec![]);
     for (name, g) in each {

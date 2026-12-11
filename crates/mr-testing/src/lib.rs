@@ -46,10 +46,43 @@ pub fn reads_part(lib: &Library, g: &Graph, part: &str) -> bool {
     })
 }
 
+/// The shipped reference graph the graph `name`, `g`, is checked against, by declared facts,
+/// never by name: among the reference graphs with its ends ([`references_at_the_ends_of`]), the
+/// one holding, for each node of `g` whose references ([`mr_core::check::references_of`], or
+/// its own component) some of those graphs hold, one of them; of several, those with the
+/// fewest nodes answering to none of `g`'s (so where its techniques have no reference graph
+/// of their own, the plain one). None or several left: an error naming `name` and the
+/// candidates.
+pub fn reference_of(name: &str, g: &Graph) -> Result<(String, Graph), String> {
+    let lib = mr_parts::library();
+    let at_the_ends = references_at_the_ends_of(g);
+    let answers = |n: &mr_core::graph::NodeSpec| -> Vec<String> {
+        let mut r: Vec<String> = lib.component(&n.component).map(|c| mr_core::check::references_of(&lib, &c)).unwrap_or_default().into_iter().map(String::from).collect();
+        r.push(n.component.clone());
+        r
+    };
+    let holds = |r: &Graph, names: &[String]| r.nodes.iter().any(|m| names.contains(&m.component));
+    let own: Vec<Vec<String>> = g.nodes.iter().map(answers).filter(|a| at_the_ends.iter().any(|(_, r)| holds(r, a))).collect();
+    let ends: Vec<String> = at_the_ends.iter().map(|r| r.0.clone()).collect();
+    let all: Vec<String> = g.nodes.iter().flat_map(answers).collect();
+    let extra = |r: &Graph| r.nodes.iter().filter(|m| !all.contains(&m.component)).count();
+    let mut found: Vec<(String, Graph)> = at_the_ends.into_iter().filter(|(_, r)| own.iter().all(|a| holds(r, a))).collect();
+    let least = found.iter().map(|r| extra(&r.1)).min().unwrap_or(0);
+    found.retain(|r| extra(&r.1) == least);
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 if ends.is_empty() => Err(format!("{name}: no shipped reference graph has its ends")),
+        n => {
+            let by_facts: Vec<&String> = found.iter().map(|r| &r.0).collect();
+            Err(format!("{name}: {n} reference graphs hold its techniques' references {by_facts:?}, among those with its ends {ends:?}"))
+        }
+    }
+}
+
 /// The shipped reference graphs whose input and output nodes have the names (and the inputs
 /// the types, and the types of the ports they feed: of a type of members, the members read)
-/// of `g`'s: those a pipeline of `g` may be checked against, as a user names one.
-pub fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
+/// of `g`'s: those [`reference_of`] chooses among.
+fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
     let lib = mr_parts::library();
     let ends = |g: &Graph| {
         let fed = |i: &mr_core::graph::InputSpec| {
