@@ -776,6 +776,10 @@ is checked at compile time.
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).
+- A reference may state, beside the contract a component is held to (its own steps, each
+  rounded as the component's arithmetic rounds), the truth it approximates (the same worked
+  without that rounding); the component's record also says the largest distance from the
+  truth, which never fails a check by itself and may not grow (owner, 2026-12-10).
 - **◇** A function run once a frame may state that the state it writes only chooses among
   samplings the checks hold equally good (a frame counter choosing a jitter, or the phase of a
   checkerboard): losing an update of it samples a frame otherwise, not worse, so no check
