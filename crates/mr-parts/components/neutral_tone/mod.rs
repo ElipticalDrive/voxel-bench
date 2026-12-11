@@ -8,8 +8,8 @@
 //! c (1 - g) + new peak g. In f32 in this order, each product, sum and quotient one correctly
 //! rounded operation (the sums by `exact_sum2` and the quotients by `divide` in WGSL, which no
 //! compiler fuses or reorders) and the branches comparisons of those same values, so scalar
-//! code and WGSL give the same words, those of the reference (`field::exposure::neutral`, the
-//! arithmetic the mapper promises). No product has three factors: a GPU compiler took
+//! code and WGSL give the same words, those of its reference's f32 contract (here in
+//! `field::exposure::neutral`, the arithmetic the mapper promises). No product has three factors: a GPU compiler took
 //! (6.25 x) x as 6.25 (x x) (an offset one step off on NVIDIA), so the order is written as the
 //! compilers keep it, 6.25 (x x), and the scale new peak / peak times 1 - g taken once.
 use crate::edges::field::exposure::neutral;

@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-vignette vs vignette_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	vignetted	12276/12276	changed=12264/12276 of colour
-vignette vs vignette_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	vignetted	12276/12276	changed=12236/12276 of colour
-vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	vignetted	12276/12276	changed=12264/12276 of colour
-vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	vignetted	12276/12276	changed=12236/12276 of colour
+vignette vs vignette_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	vignetted	12276/12276	truth=5012 largest 1 by 0,5012	changed=12264/12276 of colour
+vignette vs vignette_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	vignetted	12276/12276	truth=5360 largest 1 by 0,5360	changed=12236/12276 of colour
+vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	vignetted	12276/12276	truth=5012 largest 1 by 0,5012	changed=12264/12276 of colour
+vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	vignetted	12276/12276	truth=5360 largest 1 by 0,5360	changed=12236/12276 of colour

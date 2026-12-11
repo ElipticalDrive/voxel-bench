@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	5008/12276	x=3272 largest 2 by 0,3232,40	z=3228 largest 2 by 0,3160,68	y=3116 largest 2 by 0,3048,68	changed=12276/12276 of colour
-tone_curve vs tone_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	2676/12276	x=4652 largest 3 by 0,4404,248	y=4716 largest 3 by 0,4440,276	z=5072 largest 2 by 0,4740,332	changed=12248/12276 of colour
-tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	5008/12276	x=3272 largest 2 by 0,3232,40	z=3228 largest 2 by 0,3160,68	y=3116 largest 2 by 0,3048,68	changed=12276/12276 of colour
-tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	2676/12276	x=4652 largest 3 by 0,4404,248	y=4716 largest 3 by 0,4440,276	z=5072 largest 2 by 0,4740,332	changed=12248/12276 of colour
+tone_curve vs tone_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12276/12276	truth=7268 largest 2 by 0,7092,176	changed=12276/12276 of colour
+tone_curve vs tone_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	truth=9600 largest 3 by 0,8756,844	changed=12248/12276 of colour
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	12276/12276	truth=7268 largest 2 by 0,7092,176	changed=12276/12276 of colour
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	truth=9600 largest 3 by 0,8756,844	changed=12248/12276 of colour

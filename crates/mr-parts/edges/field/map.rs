@@ -40,6 +40,33 @@ pub fn run<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2]
     io.put::<Value<B>>(0, Arc::new(out));
 }
 
+/// `map` (a [`function`]) also writing its node's output 1, the truth of output 0
+/// ([`mr_core::Port::truth_of`]).
+pub fn with_truth(map: FnDecl) -> FnDecl {
+    let mut writes = map.writes;
+    writes.push(Write::Output { port: 1, how: Out::One });
+    FnDecl { writes, ..map }
+}
+
+/// A map's run giving a truth beside its output ([`with_truth`]): outputs 0 and 1 the fields of
+/// the two values `f` gives of each pixel and its value of the field at input 0.
+pub fn run_with_truth<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> (B, B)) {
+    let (extent, rows) = (io.extent, io.rows);
+    let input: &Value<A> = io.input(0);
+    let row = input.rows(extent[0], rows);
+    let w = extent[0] as usize;
+    let (mut contract, mut truth) = (vec![], vec![]);
+    for y in rows[0]..rows[1] {
+        for x in 0..extent[0] {
+            let (a, b) = f([x, y], &row[(y - rows[0]) as usize * w + x as usize]);
+            contract.push(a);
+            truth.push(b);
+        }
+    }
+    io.put::<Value<B>>(0, Arc::new(Field { values: contract }));
+    io.put::<Value<B>>(1, Arc::new(Field { values: truth }));
+}
+
 /// A known answer of a map: with `grid` the value of input 1, the values `input` give `want`,
 /// each given as anything that converts into the field's element (`case::<A, B, _>`).
 pub fn case<A: Any + Send + Sync, B: Any + Send + Sync, G: Any + Send + Sync>(

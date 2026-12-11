@@ -2,8 +2,8 @@
 //! as 0) mapped to `c (1 + c / w²) / (1 + c)`, `w` the knob `white`: 0 stays 0, `w` becomes 1,
 //! brighter ones go above 1 ever more slowly. Only additions, products and quotients of f32,
 //! in this order, each correctly rounded (the WGSL divides by `field::divide`, its own division
-//! being up to 2.5 units in the last place off): every API gives the same words, a few
-//! rounding steps from the reference's once-rounded f64.
+//! being up to 2.5 units in the last place off): every API gives the same words, those of the
+//! reference's f32 contract, a few rounding steps from its truth in f64.
 use crate::edges::{
     camera_data,
     field,
@@ -56,7 +56,6 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", camera_data::pixels)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 3)]),
         ..Component::new(
             "A tone curve: each channel c >= 0 to c (1 + c / white²) / (1 + c); white becomes 1.",
             mr_core::node_maker(|k| {

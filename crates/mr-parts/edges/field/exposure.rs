@@ -36,7 +36,7 @@ pub fn filmic_channel(c: f32, exposure: f32, top: f32) -> f32 {
 
 /// The Khronos PBR Neutral tone mapper over the colour `c` (negative channels taken as 0) times
 /// `exposure`, in f32 in this order, each product, sum and quotient one correctly rounded
-/// operation: what the technique computes and its reference states. No product of three
+/// operation: what the technique computes (its reference states it on its own). No product of three
 /// factors (a GPU compiler may regroup one): 6.25 (x x), and the scale taken once.
 #[inline]
 pub fn neutral(c: Rgb, exposure: f32) -> Rgb {

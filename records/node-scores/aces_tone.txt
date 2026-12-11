@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-aces_tone vs aces_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12276/12276	changed=12276/12276 of colour
-aces_tone vs aces_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	changed=12248/12276 of colour
-aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	12276/12276	changed=12276/12276 of colour
-aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	changed=12248/12276 of colour
+aces_tone vs aces_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12276/12276	truth=11616 largest 4 by 0,8416,3188,12	changed=12276/12276 of colour
+aces_tone vs aces_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	truth=10248 largest 4 by 0,8072,2164,12	changed=12248/12276 of colour
+aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	12276/12276	truth=11616 largest 4 by 0,8416,3188,12	changed=12276/12276 of colour
+aces_tone vs aces_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	truth=10248 largest 4 by 0,8072,2164,12	changed=12248/12276 of colour

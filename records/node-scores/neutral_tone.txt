@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-neutral_tone vs neutral_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12276/12276	changed=12172/12276 of colour
-neutral_tone vs neutral_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	changed=10276/12276 of colour
-neutral_tone vs neutral_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	12276/12276	changed=12172/12276 of colour
-neutral_tone vs neutral_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	changed=10276/12276 of colour
+neutral_tone vs neutral_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	toned	12276/12276	truth=10068 largest 1547 by 0,7320,2076,364,244,28,20,12,0,0,0,4	changed=12172/12276 of colour
+neutral_tone vs neutral_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	truth=8808 largest 744091204 by 0,3556,2244,1292,564,488,292,144,84,48,36,24,16,4,0,8,0,0,0,4,0,0,0,0,0,0,0,0,0,0,4	changed=10276/12276 of colour
+neutral_tone vs neutral_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	toned	12276/12276	truth=10068 largest 1547 by 0,7320,2076,364,244,28,20,12,0,0,0,4	changed=12172/12276 of colour
+neutral_tone vs neutral_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	toned	12276/12276	truth=8808 largest 744091204 by 0,3556,2244,1292,564,488,292,144,84,48,36,24,16,4,0,8,0,0,0,4,0,0,0,0,0,0,0,0,0,0,4	changed=10276/12276 of colour
