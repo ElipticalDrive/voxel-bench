@@ -40,6 +40,12 @@ pub fn whole(n: f64, lo: u32, hi: u32) -> u32 {
     ((n as f32).floor().clamp(lo as f32, hi as f32) as u32).max(lo)
 }
 
+/// The eight directions of a knob in eighth turns, clockwise from the upper left, as the offset
+/// of the pixel ahead: upper left, up, upper right, right, lower right, down, lower left, left.
+/// The WGSL of a technique spells them as its own arrays.
+pub const DIRECTIONS: [[i32; 2]; 8] =
+    [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+
 /// The nine values of the window around `px` in a frame `size` large, row by row from the top
 /// left, each by [`super::clamped_at`]. The scalar side of [`window_wgsl!`].
 #[inline]

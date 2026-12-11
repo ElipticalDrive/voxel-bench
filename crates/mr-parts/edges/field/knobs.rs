@@ -241,6 +241,24 @@ pub const LEVELS: [KnobDecl; 1] = [
     },
 ];
 
+/// The knobs of an emboss.
+pub const EMBOSS: [KnobDecl; 2] = [
+    KnobDecl {
+        name: "strength",
+        default: 256.0,
+        doc: "the weight of the difference of the two neighbours in 256ths, 0 to 1024 (its whole part, clamped): 256 the difference itself, 0 the grey alone",
+        modes: &[],
+        range: Some((0.0, 1024.0)),
+    },
+    KnobDecl {
+        name: "direction",
+        default: 0.0,
+        doc: "the neighbour taken less the one opposite, in eighth turns clockwise from the upper left, 0 to 7 (its whole part, clamped): 0 upper left less lower right, 2 upper right, 4 lower right, 6 lower left",
+        modes: &[],
+        range: Some((0.0, 7.0)),
+    },
+];
+
 /// The knobs of a sharpening.
 pub const SHARPENING: [KnobDecl; 2] = [
     KnobDecl {

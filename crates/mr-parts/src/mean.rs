@@ -86,7 +86,12 @@ impl Exact {
         self.quotient(1)
     }
 
-    /// The sum over `d` (1 or more), rounded to the nearest f32, ties to even.
+    /// The sum over `d` (1 or more), rounded to the nearest f32, ties to even: a sum of values
+    /// of whole weights taken as a share of `d` (the weights' own sum not counted).
+    pub fn over(&self, d: u32) -> f32 {
+        self.quotient(d)
+    }
+
     fn quotient(&self, d: u32) -> f32 {
         let mut q = [0u32; LIMBS];
         let mut carry = 0i32;
