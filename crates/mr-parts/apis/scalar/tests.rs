@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 /// natively built reader of a called query holding fewer parts than its hits). Of every
 /// component whose code of this API has a `$holds` line: each part of each such input and output is
 /// asked about, but one whose holding changes nothing the build names (the type's Rust type and
-/// its code of this API the same with the part as without).
+/// its code of this API the same with the part as without) and one its port neither reads nor
+/// gives (a port holds only parts its node reads or gives, or carries on).
 #[test]
 fn code_chosen_by_holdings_asks_every_port_holding_parts() {
     let lib = crate::library();
@@ -30,9 +31,13 @@ fn code_chosen_by_holdings_asks_every_port_holding_parts() {
                     let v = p.holding(held);
                     (v.ty, v.code.into_iter().find(|(api, _)| *api == "scalar"))
                 };
+                // A port holds only the parts its node reads or gives (or, carrying, what comes in).
+                let held = |t: &str| {
+                    !p.carries.is_empty() || p.gives.contains(&t) || p.reads.iter().any(|r| r.0 == t)
+                };
                 let parts = p.parts.iter().flat_map(|ps| ps.parts.iter().enumerate());
                 let changing = parts.filter(|&(i, _)| named(1 << i) != named(0)).map(|(_, t)| t);
-                for part in changing.filter(|t| !stated.contains(&t.name)) {
+                for part in changing.filter(|t| !stated.contains(&t.name) && held(t.name)) {
                     if !asked.contains(&(p.name, part.name)) {
                         found.push(format!("{name}: no `$holds {}.{}` in its scalar code", p.name, part.name));
                     }
