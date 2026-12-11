@@ -734,12 +734,12 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
 /// rays' hits.
 /// What the program around `g` says: the tests' world feeds its inputs.
 fn chosen(g: &Graph) -> Around {
-    Around { worlds: mr_testing::worlds_chosen(g), ..Around::default() }
+    Around { world: mr_testing::worlds_chosen(g).first().map(|c| c.1.clone()), ..Around::default() }
 }
 
 /// The editor's lines choosing the tests' world for the inputs of the shipped graph `name`.
 fn world_lines(name: &str) -> String {
-    mr_testing::worlds_chosen(&graph(name)).iter().map(|(i, w)| format!("world {i} {w}\n")).collect()
+    mr_testing::worlds_chosen(&graph(name)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect()
 }
 
 fn spine_ids() -> (String, String, String, String) {
@@ -1387,7 +1387,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     // The forms read back.
     let mut around = Around::default();
     let changes = [
-        "lock i x", "world i some_world", "setting some_world size 0.1", "goes o file /some where/o.ppm", "goes p nowhere", "goes q view",
+        "lock i x", "world some_world", "setting some_world size 0.1", "goes o file /some where/o.ppm", "goes p nowhere", "goes q view",
         "isolate process", "option fuse 0", "option swap_checks 3", "check off", "reference /some where/r.graph",
     ];
     for c in changes {
@@ -2320,9 +2320,11 @@ fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds
     app.editor.push(Command::Choose(w.into()));
     app.editor.frame();
     assert!(app.editor.asked.is_none());
-    let chosen = &app.editor.shown().unwrap().around.worlds;
+    let open = app.editor.shown().unwrap();
+    assert_eq!(open.around.world.as_deref(), Some(w));
     for i in &inputs {
-        assert!(chosen.contains(&(i.clone(), w.to_string())), "{i}: {chosen:?}");
+        let spec = open.doc.graph().inputs.iter().find(|s| s.name == *i).unwrap();
+        assert_eq!(open.around.world(&app.editor.library, spec).map(|f| f.name), Some(w), "{i}");
     }
 }
 

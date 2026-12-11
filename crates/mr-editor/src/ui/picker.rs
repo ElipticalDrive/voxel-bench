@@ -99,7 +99,6 @@ fn title(choice: &Choice) -> String {
         Choice::Devices { id } => format!("the devices of {id}"),
         Choice::KernelDevices { name } => format!("the devices of kernel {name}"),
         Choice::NewKernel { name } => format!("the device of the new kernel {name}"),
-        Choice::World { input } => format!("the world feeding {input}"),
         Choice::Worlds => "the world feeding every input it can".into(),
         Choice::Goes { output } => format!("{output} goes to"),
         Choice::Reference => "the graph frames are checked against".into(),

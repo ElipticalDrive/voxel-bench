@@ -256,7 +256,7 @@ impl Canvas {
             Some((_, Ask { asked: Asked::Menu(of), at: None, .. })) => Some(of.clone()),
             Some((_, Ask { asked: Asked::Pick(choice), at: None, .. })) => match choice {
                 Choice::Component { id } | Choice::Kernel { id } | Choice::Api { id } | Choice::Devices { id } => Some(Of::Item(Item::Node(id.clone()))),
-                Choice::World { input: name } | Choice::InputType { name } => Some(Of::Item(Item::Input(name.clone()))),
+                Choice::InputType { name } => Some(Of::Item(Item::Input(name.clone()))),
                 Choice::Goes { output: name } | Choice::OutputFrom { name } => Some(Of::Item(Item::Output(name.clone()))),
                 _ => None,
             },

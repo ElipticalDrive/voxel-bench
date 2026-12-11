@@ -121,7 +121,7 @@ impl Hand {
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join(graph);
         fs::copy(format!("{ROOT}/graphs/{graph}"), &file).unwrap();
-        let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().map(|(i, w)| format!("world {i} {w}\n")).collect();
+        let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
         let steps = script::parse(&format!("check off\n{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)));
         let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };

@@ -94,8 +94,6 @@ pub enum Command {
     Restart(Which),
     /// A change of how a graph is fed, run and checked, and where its outputs go.
     Around(Which, Change),
-    /// One world feeds every input of a graph it can feed.
-    Worlds(Which, String),
     /// Writes an output of the frame shown to its file.
     WriteOne(Which, String),
     /// Checks the frame shown against the reference renderer.
@@ -452,7 +450,6 @@ pub const ASKS: &[(&str, &str, &str)] = &[
     ("file", "", "a graph file to open"),
     ("file-beside", "", "a graph file to open beside the shown one"),
     ("copy", "", "a graph to copy into the shown one"),
-    ("world", "INPUT", "the world an input of a world's type holds"),
     ("worlds", "", "a world to see"),
     ("goes", "OUTPUT", "where an output goes"),
     ("reference", "", "a reference to compare with"),
@@ -503,7 +500,6 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["file"] => Choice::File { beside: false },
         ["file-beside"] => Choice::File { beside: true },
         ["copy"] => Choice::Copy,
-        ["world", n] => Choice::World { input: s(n) },
         ["worlds"] => Choice::Worlds,
         ["goes", n] => Choice::Goes { output: named(n) },
         ["reference"] => Choice::Reference,
@@ -565,7 +561,6 @@ impl Command {
             ["pause"] => Command::Pause(true),
             ["run"] => Command::Pause(false),
             ["hold", w] => Command::Hold(on_off(w)?),
-            ["worlds", world] => Command::Worlds(Which::Shown, world.to_string()),
             ["show", p] => Command::Show(pane(p)?),
             ["front", p] => Command::Front(pane(p)?),
             ["dock", p, to] => {

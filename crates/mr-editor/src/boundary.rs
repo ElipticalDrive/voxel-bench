@@ -65,8 +65,8 @@ impl By {
 pub struct Around {
     /// The fields typed though something drives them: input, field.
     pub typed: Vec<(String, String)>,
-    /// The worlds chosen: input, world.
-    pub worlds: Vec<(String, String)>,
+    /// The world chosen: it feeds every input of the graph it can.
+    pub world: Option<String>,
     /// The worlds' settings: world, setting, value.
     pub settings: Vec<(String, String, f64)>,
     /// Where outputs go, where that is said.
@@ -88,7 +88,7 @@ pub struct Around {
 
 impl Default for Around {
     fn default() -> Around {
-        Around { typed: vec![], worlds: vec![], settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], process: false, options: Options::default(), check: true, reference: None }
+        Around { typed: vec![], world: None, settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], process: false, options: Options::default(), check: true, reference: None }
     }
 }
 
@@ -99,7 +99,8 @@ pub enum Change {
     Lock { input: String, field: String, value: Option<f64> },
     /// A field is what drives it.
     Drive { input: String, field: String },
-    World { input: String, world: String },
+    /// The one world: it feeds every input of the graph it can.
+    World(String),
     /// `None`: its default.
     Setting { world: String, setting: String, value: Option<f64> },
     Goes { output: String, to: Sink },
@@ -152,7 +153,7 @@ impl Change {
             ["lock", input, field] => Change::Lock { input: s(input), field: s(field), value: None },
             ["lock", input, field, v] => Change::Lock { input: s(input), field: s(field), value: Some(given(v)?) },
             ["drive", input, field] => Change::Drive { input: s(input), field: s(field) },
-            ["world", input, world] => Change::World { input: s(input), world: s(world) },
+            ["world", world] => Change::World(s(world)),
             ["setting", world, setting, v] => Change::Setting { world: s(world), setting: s(setting), value: number(v)? },
             ["goes", output, _, ..] => Change::Goes { output: o(output), to: parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))? },
             ["show-as", output, "-"] => Change::Look { output: o(output), look: None },
@@ -189,10 +190,10 @@ impl Change {
                 let driver = library.driver(&input(name)?.ty, field);
                 driver.map(drop).ok_or(format!("nothing drives field `{field}` of input node `{name}`"))
             }
-            Change::World { input: name, world } => {
-                let feeding = library.feeding(&input(name)?.ty);
-                let all = || names(feeding.iter().map(|w| w.name).collect());
-                feeding.iter().find(|w| w.name == world).map(drop).ok_or_else(|| format!("no world `{world}` feeds input node `{name}` (these do: {})", all()))
+            Change::World(world) => {
+                let all = feeders(graph, library);
+                let these = || names(all.iter().map(|(w, _)| w.name).collect());
+                all.iter().find(|(w, _)| w.name == world).map(drop).ok_or_else(|| format!("no world `{world}` feeds an input of this graph (these do: {})", these()))
             }
             Change::Setting { world, setting, .. } => {
                 let all = || names(library.worlds.iter().map(|w| w.name).collect());
@@ -216,20 +217,6 @@ impl Change {
 }
 
 impl Around {
-    /// Makes `change` on `graph`: a world chosen for one input is chosen too for every other
-    /// input of the graph it feeds that has no world chosen (one world, one set of settings).
-    pub fn choose(&mut self, change: &Change, graph: &Graph, library: &Described) {
-        self.take(change);
-        if let Change::World { world, .. } = change {
-            for i in &graph.inputs {
-                let feeds = library.feeding(&i.ty).iter().any(|w| w.name == world);
-                if feeds && !self.worlds.iter().any(|w| w.0 == i.name) {
-                    self.worlds.push((i.name.clone(), world.clone()));
-                }
-            }
-        }
-    }
-
     /// Makes `change`.
     pub fn take(&mut self, change: &Change) {
         match change.clone() {
@@ -240,10 +227,7 @@ impl Around {
                 }
             }
             Change::Drive { input, field } => self.typed.retain(|t| (&t.0, &t.1) != (&input, &field)),
-            Change::World { input, world } => {
-                self.worlds.retain(|w| w.0 != input);
-                self.worlds.push((input, world));
-            }
+            Change::World(world) => self.world = Some(world),
             Change::Setting { world, setting, value } => {
                 self.settings.retain(|s| (&s.0, &s.1) != (&world, &setting));
                 self.settings.extend(value.map(|v| (world, setting, v)));
@@ -282,7 +266,7 @@ impl Around {
     /// is not among them.
     pub fn lines(&self) -> Vec<String> {
         let mut out: Vec<String> = self.typed.iter().map(|(i, f)| format!("lock {i} {f}")).collect();
-        out.extend(self.worlds.iter().map(|(i, w)| format!("world {i} {w}")));
+        out.extend(self.world.iter().map(|w| format!("world {w}")));
         out.extend(self.settings.iter().map(|(w, s, v)| format!("setting {w} {s} {v}")));
         out.extend(self.sinks.iter().map(|(o, to)| format!("goes {} {}", command::word(o), sink(to))));
         out.extend(self.looks.iter().map(|(o, l)| format!("show-as {} {l}", command::word(o))));
@@ -308,11 +292,8 @@ impl Around {
         match (from, to) {
             (Item::Input(a), Item::Input(b)) => {
                 let typed: Vec<_> = self.typed.iter().filter(|t| t.0 == *a).map(|t| (b.clone(), t.1.clone())).collect();
-                let worlds: Vec<_> = self.worlds.iter().filter(|w| w.0 == *a).map(|w| (b.clone(), w.1.clone())).collect();
                 self.typed.retain(|t| t.0 != *b);
-                self.worlds.retain(|w| w.0 != *b);
                 self.typed.extend(typed);
-                self.worlds.extend(worlds);
             }
             (Item::Output(a), Item::Output(b)) => {
                 let sinks: Vec<_> = self.sinks.iter().filter(|s| s.0 == *a).map(|s| (b.clone(), s.1.clone())).collect();
@@ -335,7 +316,7 @@ impl Around {
     /// Whether running its graph otherwise than `other` says takes another program: its worlds
     /// start from a state of nothing.
     pub fn anew(&self, other: &Around) -> bool {
-        (self.process, &self.options, &self.worlds, &self.settings) != (other.process, &other.options, &other.worlds, &other.settings)
+        (self.process, &self.options, &self.world, &self.settings) != (other.process, &other.options, &other.world, &other.settings)
     }
 
     /// Who sets `field` of input `i`.
@@ -350,8 +331,7 @@ impl Around {
     /// several could and none is chosen (there is no default world).
     pub fn world<'a>(&self, library: &'a Described, i: &InputSpec) -> Option<&'a WorldAbout> {
         let feeding = library.feeding(&i.ty);
-        let named = self.worlds.iter().find(|w| w.0 == i.name);
-        let chosen = feeding.iter().find(|w| named.is_some_and(|n| n.1 == w.name));
+        let chosen = feeding.iter().find(|w| self.world.as_deref() == Some(w.name));
         chosen.copied().or_else(|| (feeding.len() == 1).then(|| feeding[0]))
     }
 
@@ -520,7 +500,7 @@ pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> 
         out.push(Line::Said("not read: dropped when compiled".into()));
     }
     if let Some(world) = o.around.world(library, i) {
-        out.push(Line::Pick { text: format!("world: {}", world.name), choice: Choice::World { input: i.name.clone() } });
+        out.push(Line::Pick { text: format!("world: {}", world.name), choice: Choice::Worlds });
         let same: Vec<_> = graph.inputs.iter().filter(|j| o.around.world(library, j).is_some_and(|w| w.name == world.name)).collect();
         let first = same.iter().find(|j| is_read(graph, &j.name)).or(same.first());
         if first.is_some_and(|f| f.name != i.name) {
@@ -537,7 +517,7 @@ pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> 
     }
     if !library.feeding(&i.ty).is_empty() {
         // Several worlds could feed it and none is chosen: there is no default world.
-        out.push(Line::Pick { text: "world: none chosen".into(), choice: Choice::World { input: i.name.clone() } });
+        out.push(Line::Pick { text: "world: none chosen".into(), choice: Choice::Worlds });
         out.push(Line::Said("several worlds could feed it: choose one".into()));
         return out;
     }
@@ -622,7 +602,7 @@ pub fn summary(lines: &[Line]) -> String {
             Line::Said(_) if world => {}
             Line::Said(t) if !matches!(t.split_once(": "), Some((_, "not supported here"))) => out.push(t.clone()),
             Line::Pick { text, choice } => {
-                world |= matches!(choice, Choice::World { .. });
+                world |= matches!(choice, Choice::Worlds);
                 out.push(text.clone());
             }
             _ => {}
@@ -691,20 +671,12 @@ pub fn feeders<'a>(graph: &Graph, library: &'a Described) -> Vec<(&'a WorldAbout
     library.worlds.iter().map(|w| (w, fed(w))).filter(|(_, inputs)| !inputs.is_empty()).collect()
 }
 
-/// The changes that make `world` feed every input of `graph` it can; refused if it feeds none.
-pub fn everywhere(graph: &Graph, library: &Described, world: &str) -> Result<Vec<Change>, String> {
-    let all = feeders(graph, library);
-    let Some((_, inputs)) = all.iter().find(|(w, _)| w.name == world) else {
-        let these = all.iter().map(|(w, _)| w.name).collect::<Vec<_>>().join(", ");
-        return Err(format!("no world `{world}` feeds an input of this graph (these do: {these})"));
-    };
-    Ok(inputs.iter().map(|i| Change::World { input: i.clone(), world: world.into() }).collect())
-}
-
 /// The feeder of the worlds `around` says for the inputs `graph` reads.
 fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
     let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| graph.inputs.iter().any(|g| mr_parts::feed::is(&i.0, &g.name) && is_read(graph, &g.name))).collect();
-    let mut feeder = Feeder::choosing(&inputs, &around.worlds)?;
+    // The world chosen is named for every input: where it feeds none, the input's own is taken.
+    let chosen: Vec<_> = around.world.iter().flat_map(|w| graph.inputs.iter().map(|i| (i.name.clone(), w.clone()))).collect();
+    let mut feeder = Feeder::choosing(&inputs, &chosen)?;
     for (world, setting, value) in &around.settings {
         let Some((input, _)) = inputs.iter().find(|i| feeder.world(&i.0) == Some(world)) else { continue };
         feeder.set(input, setting, *value)?;

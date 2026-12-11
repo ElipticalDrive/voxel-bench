@@ -60,7 +60,7 @@ fn ways(library: &Described, v: &Output) -> Vec<Look> {
 
 /// The editor's lines choosing the tests' world for the inputs of graph `g`.
 fn world_lines(g: &mr_core::Graph) -> Vec<String> {
-    mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
+    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
 }
 #[test]
 fn every_value_of_the_shipped_graphs_is_shown() {
@@ -287,7 +287,7 @@ fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
     assert!(e.library.feeding("pictures").iter().any(|w| w.name == feeding), "{feeding}");
-    assert!(make(&mut e, &format!("world world {feeding}")).is_empty());
+    assert!(make(&mut e, &format!("world {feeding}")).is_empty());
     assert!(make(&mut e, "show-edge world shade.pictures").is_empty());
     let name = e.shown().unwrap().doc.graph().edges.iter().find_map(|x| x.observe.clone()).expect("observed");
     // The world's edge is observed as each member held: the pictures among them.

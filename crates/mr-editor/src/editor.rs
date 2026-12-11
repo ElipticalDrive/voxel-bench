@@ -674,7 +674,7 @@ impl Editor {
             self.graphs[at].doc.edit(&edit)?;
         }
         let open = &mut self.graphs[at];
-        open.around.choose(&change, open.doc.graph(), &self.library);
+        open.around.take(&change);
         Ok(())
     }
 
@@ -811,12 +811,6 @@ impl Editor {
             Command::Around(which, change) => {
                 let at = self.find(&which)?;
                 self.around(at, &change)?;
-            }
-            Command::Worlds(which, world) => {
-                let at = self.find(&which)?;
-                for change in boundary::everywhere(self.graphs[at].doc.graph(), &self.library, &world)? {
-                    self.around(at, &change)?;
-                }
             }
             Command::WriteOne(which, output) => {
                 // Written on a thread; said once written, refused as a command is if it is not.

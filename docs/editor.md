@@ -403,13 +403,13 @@ of a field says who sets it:
 
 A click on the mark switches between what drives the field and 🔒; the field then holds the
 value it had. At a first open, viewpoint fields are flown and size fields follow the view.
-An input that a world feeds shows `world: NAME` (a picker of the worlds that feed its type), the
+An input that a world feeds shows `world: NAME` (the one world; choosing on it opens the 🌍 picker), the
 world's settings as rows and `paused` (P in the View holds every world's values); one world
 feeds every input of the types it offers, and the others say `fed by the same world`. An input
 nothing feeds, with no fields, says `empty value`; one the graph does not read says `not read:
 dropped when compiled` and is dim.
-The toolbar's 🌍 button names the worlds chosen and opens the worlds' picker (so does Ctrl+W):
-each world that feeds an input of the shown graph, ✔ beside those chosen, with its description and, at its right, a picture of it where a type it
+The toolbar's 🌍 button names the world chosen and opens the worlds' picker (so does Ctrl+W):
+each world that feeds an input of the shown graph, ✔ beside the one chosen, with its description and, at its right, a picture of it where a type it
 feeds is one an edge type shows (its first value at its settings' defaults, made at the first
 asking and kept; no type a world feeds is shown yet, so no world has one). Chips of the inputs each feeds, typing, the arrows and Enter as in the
 Open picker; hovering a world shows its card: its description, the inputs it feeds, each setting
@@ -544,7 +544,7 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | Ctrl+Z | undo | `undo` |
 | Ctrl+Shift+Z, Ctrl+Y | redo | `redo` |
 | F5 | restart the shown graph's renderer | `restart` |
-| Ctrl+W | pick the world feeding the shown graph's inputs | `worlds` |
+| Ctrl+W | pick the world feeding the shown graph's inputs | `world` |
 | Ctrl+P | pause every renderer (no frames, edits wait), or run it again | `pause`, `run` |
 | F11 | the active pane (pressed in last) fullscreen, or not | `fullscreen` |
 | Ctrl+Plus, Ctrl+Equals | a larger interface | `scale` |
@@ -786,8 +786,7 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `output-from` | `OUTPUT A.out` | what an output node shows |
 | `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
-| `world` | `INPUT WORLD` | which world feeds an input |
-| `worlds` | `WORLD` | one world feeds every input of the graph it can feed |
+| `world` | `WORLD` | the one world: it feeds every input of the graph it can feed |
 | `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
 | `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
 | `show-as` | `OUTPUT HOW or -` | image, by FIELD, table or `-` (as its type is): how a value is shown |

@@ -40,7 +40,7 @@ fn open(e: &Editor) -> &Open {
 
 /// The editor's lines choosing the tests' world for the inputs of graph `g`.
 fn world_lines(g: &mr_core::Graph) -> Vec<String> {
-    mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
+    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
 }
 
 fn editor(name: &str, more: &[&str]) -> Editor {

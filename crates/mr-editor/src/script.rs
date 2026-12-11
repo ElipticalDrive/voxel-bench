@@ -75,7 +75,7 @@
 //! ask file filter some
 //! ask file-beside
 //! ask copy
-//! ask world i
+//! ask worlds
 //! ask goes o
 //! ask reference filter some
 //! choose some_component
@@ -143,8 +143,7 @@
 //! lock i x
 //! lock i x 3.5
 //! drive i x
-//! world i some_world
-//! worlds some_world
+//! world some_world
 //! setting some_world size 64
 //! setting some_world size -
 //! goes o view
@@ -214,7 +213,7 @@
 //! node at a place, bound by a wire from an output or into an input; of another component of a
 //! node; of a new input node's type or one's there; of what a new output node or one there
 //! shows; of a node's kernel, API or devices; of a kernel's devices, or the first of a new
-//! kernel; of a graph file; of the world feeding an input; of where an output goes; of the reference
+//! kernel; of a graph file; of the one world; of where an output goes; of the reference
 //! graph. `choose` picks one of its entries by its key (its name; `-`: none
 //! stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes either. `connect` binds
 //! as a wire dropped on an input does (what is bound there gives way); `rewire` takes an edge
@@ -224,7 +223,7 @@
 //!
 //! `lock` makes a field of an input node the value typed (the one it has, or the one given), kept
 //! in the graph's text, `drive` what drives it again (the pose flown, the size of the view);
-//! `world` says which world feeds an input, `setting` sets one of a world's settings. `goes` says
+//! `world` says the one world, feeding every input it can, `setting` sets one of a world's settings. `goes` says
 //! where an output goes, `write` whether its file is written every frame, `write-one` writes the
 //! frame shown. `show-as` says how an output or observed edge is shown in the view (`-`: as its
 //! type is), `max` the largest value of a field's ramp (`-`: the 99th percentile of each frame's
@@ -353,8 +352,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("output-from", "OUTPUT A.out", "what an output node shows"),
     ("lock", "INPUT FIELD [VALUE]", "make a field the value typed (the one it has, or the one given)"),
     ("drive", "INPUT FIELD", "what drives a field again (the pose flown, the size of the view)"),
-    ("world", "INPUT WORLD", "which world feeds an input"),
-    ("worlds", "WORLD", "one world feeds every input of the graph it can feed"),
+    ("world", "WORLD", "the one world: it feeds every input of the graph it can feed"),
     ("setting", "WORLD NAME VALUE or -", "set one of a world's settings"),
     ("goes", "OUTPUT WHERE", "where an output goes: view, nowhere or file PATH"),
     ("show-as", "OUTPUT HOW or -", "image, by FIELD, table or `-` (as its type is): how a value is shown"),

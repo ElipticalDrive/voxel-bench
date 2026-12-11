@@ -12,6 +12,7 @@ use mr_core::{Graph, Options, Program, Status, Unmade, worker};
 use mr_editor::{
     boundary::{self, Around, By, Checked, Line, Outside, Row, Sets},
     choose,
+    choose::Choice,
     command::{Ask, Asked, Command},
     doc::Item,
     editor::{Editor, Open},
@@ -45,7 +46,7 @@ fn child() {
 
 /// The editor's lines choosing the tests' world for the inputs of graph `g`.
 fn world_lines(g: &mr_core::Graph) -> Vec<String> {
-    mr_testing::worlds_chosen(g).iter().map(|(i, w)| format!("world {i} {w}")).collect()
+    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
 }
 
 /// An editor on a new graph of `text`, no world chosen.
@@ -187,7 +188,7 @@ fn fields_are_driven_until_typed() {
     // Renamed, it keeps who sets it.
     make(&mut e, &["rename-input view eye"]);
     assert_eq!(row(&lines(&e, "eye"), "x").by, Some(By::Typed));
-    for no in ["lock eye nothing", "lock nothing x", "drive eye fov", "world eye test_world", "goes nothing view"] {
+    for no in ["lock eye nothing", "lock nothing x", "drive eye fov", "goes nothing view"] {
         assert!(!refused(&mut e, no).is_empty());
     }
 }
@@ -199,30 +200,38 @@ fn two_worlds() -> String {
     text.replace("input world : world\n", "input world : world\ninput sky : world\n")
 }
 
-/// With several worlds and none chosen, each input a world could feed offers the choice; a world
-/// chosen for one input feeds every input of the graph it feeds that has none chosen; one chosen
-/// after for one of them changes that one only; the graph runs.
+/// The world feeding each input of `e`'s shown graph, by input, sorted.
+fn fed(e: &Editor) -> Vec<(String, String)> {
+    let o = open(e);
+    let mut all: Vec<_> = o.doc.graph().inputs.iter().filter_map(|i| Some((i.name.clone(), o.around.world(&e.library, i)?.name.to_string()))).collect();
+    all.sort();
+    all
+}
+
+/// With several worlds and none chosen, each input a world could feed says so on its world line,
+/// which opens the one world chooser; a world picked there feeds every input it can, the second
+/// saying it is fed by the same world; another picked after replaces it for all; the graph runs.
 #[test]
-fn a_world_chosen_for_one_input_feeds_the_others_it_can() {
+fn each_inputs_world_line_picks_the_one_world_for_every_input() {
     let mut e = unchosen(&two_worlds());
     let tests = mr_testing::tests_world();
     let other = e.library.worlds.iter().map(|w| w.name).find(|w| *w != tests).expect("several worlds");
     for i in ["world", "sky"] {
         assert!(says(&lines(&e, i), "world: none chosen"), "{i}: {:?}", lines(&e, i));
+        let picks: Vec<_> = lines(&e, i).into_iter().filter_map(|l| if let Line::Pick { choice, .. } = l { Some(choice) } else { None }).collect();
+        assert_eq!(picks, [Choice::Worlds], "{i}");
     }
-    let chosen = |e: &Editor| {
-        let mut all = open(e).around.worlds.clone();
-        all.sort();
-        all
-    };
     let these = |w: [&str; 2]| ["sky", "world"].into_iter().zip(w).map(|(i, w)| (i.to_string(), w.to_string())).collect::<Vec<_>>();
-    // Chosen for one input: the other takes it (its settings held on the first, `world`).
-    make(&mut e, &[&format!("world sky {other}")]);
-    assert_eq!(chosen(&e), these([other, other]));
+    // Picked on `sky`'s line: both take it (its settings held on the first, `world`).
+    e.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
+    e.push(Command::Choose(other.into()));
+    assert!(e.frame().is_empty() && e.asked.is_none());
+    assert_eq!(open(&e).around.world.as_deref(), Some(other));
+    assert_eq!(fed(&e), these([other, other]));
     assert!(says(&lines(&e, "sky"), &format!("world: {other}")) && says(&lines(&e, "sky"), "fed by the same world"), "{:?}", lines(&e, "sky"));
-    // Another for one of them: the one chosen keeps its own.
-    make(&mut e, &[&format!("world world {tests}")]);
-    assert_eq!(chosen(&e), these([other, tests]));
+    // Another: it feeds both.
+    make(&mut e, &[&format!("world {tests}")]);
+    assert_eq!(fed(&e), these([tests, tests]));
     settled(&mut e, SIZE);
 }
 
@@ -241,16 +250,14 @@ fn the_world_chooser_feeds_every_world_input_of_a_graph() {
         assert_eq!(offered, feeding, "{input}");
     }
     let other = listed.iter().map(|(w, _)| w.name).find(|w| *w != tests).expect("another world");
-    make(&mut e, &[&format!("worlds {other}")]);
-    let mut chosen = open(&e).around.worlds.clone();
-    chosen.sort();
+    make(&mut e, &[&format!("world {other}")]);
     let want = [("sky", other), ("world", other)].map(|(i, w)| (i.to_string(), w.to_string()));
-    assert_eq!(chosen, want.to_vec());
+    assert_eq!(fed(&e), want.to_vec());
     settled(&mut e, SIZE);
 }
 
 /// The toolbar's world menu: it lists every world feeding an input of the graph with the inputs
-/// it feeds; one picked feeds every input it can, those chosen before included; a world that
+/// it feeds; one picked feeds every input it can, replacing the one chosen before; a world that
 /// feeds none is refused, naming those that do; the graph runs.
 #[test]
 fn one_world_picked_feeds_every_input_it_can() {
@@ -260,19 +267,14 @@ fn one_world_picked_feeds_every_input_it_can() {
     let feeding = |i: &str| e.library.feeding(&open(&e).doc.graph().inputs.iter().find(|n| n.name == i).unwrap().ty).len();
     assert_eq!(listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == "world")).count(), feeding("world"));
     let other = listed.iter().map(|(w, _)| w.name).find(|w| *w != tests).expect("several worlds");
-    let chosen = |e: &Editor| {
-        let mut all = open(e).around.worlds.clone();
-        all.sort();
-        all
-    };
     let all = |w: &str| ["world"].map(|i| (i.to_string(), w.to_string())).to_vec();
-    make(&mut e, &[&format!("world world {tests}"), &format!("worlds {other}")]);
-    assert_eq!(chosen(&e), all(other));
-    let said = refused(&mut e, "worlds no_such_world");
+    make(&mut e, &[&format!("world {tests}"), &format!("world {other}")]);
+    assert_eq!(fed(&e), all(other));
+    let said = refused(&mut e, "world no_such_world");
     assert!(said.contains("no world `no_such_world`") && said.contains(other), "{said}");
-    assert_eq!(chosen(&e), all(other));
-    make(&mut e, &[&format!("worlds {tests}")]);
-    assert_eq!(chosen(&e), all(tests));
+    assert_eq!(fed(&e), all(other));
+    make(&mut e, &[&format!("world {tests}")]);
+    assert_eq!(fed(&e), all(tests));
     settled(&mut e, SIZE);
 }
 
@@ -294,10 +296,9 @@ fn one_world_feeds_its_inputs() {
     e.push(Command::Ask(Ask::pick(choice.clone(), None)));
     e.push(Command::Choose(world.name.into()));
     assert!(e.frame().is_empty() && e.asked.is_none());
-    let (mut chosen, mut all) = (open(&e).around.worlds.clone(), mr_testing::worlds_chosen(&graph("spine.graph")));
-    chosen.sort();
+    let mut all = mr_testing::worlds_chosen(&graph("spine.graph"));
     all.sort();
-    assert_eq!(chosen, all);
+    assert_eq!(fed(&e), all);
     settled(&mut e, SIZE);
     // A setting changed: another world, the whole of it given again; and back.
     let set = format!("setting {} size", world.name);
@@ -327,7 +328,7 @@ fn one_world_feeds_its_inputs() {
         assert_eq!(settled(&mut e, SIZE), held);
     }
     assert!(refused(&mut e, &format!("setting {} nothing 1", world.name)).contains("has no setting"));
-    assert!(refused(&mut e, "world world nothing").contains("no world"));
+    assert!(refused(&mut e, "world nothing").contains("no world"));
     assert!(refused(&mut e, "setting nothing size 1").contains("no world"));
 }
 
@@ -725,7 +726,7 @@ fn pictured() -> Editor {
          edge view -> shade.view\nedge cells -> shade.pictures\noutput image = shade.colour\n";
     let mut e = unchosen(text);
     let world = textured(&e);
-    make(&mut e, &[&format!("worlds {world}")]);
+    make(&mut e, &[&format!("world {world}")]);
     e
 }
 

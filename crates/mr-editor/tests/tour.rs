@@ -46,7 +46,7 @@ fn every_step_of_the_shipped_tour_parses_and_names_what_the_library_has() {
         let words = tour::words(&s.say, &e.library);
         assert!(!words.contains('{'), "step {}: {words}", n + 1);
         for line in &s.lines {
-            if let Some(w) = line.strip_prefix("worlds ") {
+            if let Some(w) = line.strip_prefix("world ") {
                 assert!(e.library.worlds.iter().any(|x| x.name == w), "step {}: {line}", n + 1);
             }
         }

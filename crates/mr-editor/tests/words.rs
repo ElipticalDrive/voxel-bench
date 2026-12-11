@@ -31,7 +31,7 @@ fn a_compiled_wire_is_explained_with_its_words_meaning() {
     let mut e = Editor::default();
     let worlds = mr_testing::worlds_chosen(&mr_testing::graph(name));
     let lines = [format!("open {ROOT}/graphs/{name}"), "check off".into()].into_iter();
-    for l in lines.chain(worlds.iter().map(|(i, w)| format!("world {i} {w}"))) {
+    for l in lines.chain(worlds.iter().take(1).map(|(_, w)| format!("world {w}"))) {
         e.push(Command::parse(&l).unwrap());
         assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
     }

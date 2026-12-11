@@ -110,7 +110,7 @@ gestures! {
     UNDO: Window [By::Key(COMMAND, Key::Z)] "undo" => "undo";
     REDO: Window [By::Key(COMMAND.plus(SHIFT), Key::Z), By::Key(COMMAND, Key::Y)] "redo" => "redo";
     RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown graph's renderer" => "restart";
-    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown graph's inputs" => "worlds";
+    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown graph's inputs" => "world";
     PAUSE: Window [By::Key(COMMAND, Key::P)] "pause every renderer (no frames, edits wait), or run it again" => "pause", "run";
     FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the active pane (pressed in last) fullscreen, or not" => "fullscreen";
     LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface" => "scale";
