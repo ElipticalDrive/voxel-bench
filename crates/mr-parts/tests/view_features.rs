@@ -351,6 +351,9 @@ fn a_view_requesting_what_no_reader_supports_is_refused() {
         edge v -> t.a\nedge v -> t.b\noutput t = t.out\n";
     let e = refused(body);
     assert!(e.contains("v: requests `gleam`, which none of its readers supports"), "{e}");
+    let g = Graph::parse(body).unwrap();
+    let all = Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused");
+    assert!(all.iter().all(|i| i.unfit), "the wiring does not fit, not a fault: {e}");
     let bad = refused("node z = size\nnode n = vglint\ninput v : Vec<Sight<0>> shine=2\nedge v -> n.view\n");
     assert!(bad.contains("knob `shine` requests a feature, 1 (requested) or 0, not 2"), "{bad}");
 }

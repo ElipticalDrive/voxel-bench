@@ -243,7 +243,7 @@ impl<'g> Table<'g> {
             let at = (first + k, 0);
             let lacking = out.get(&at).copied().unwrap_or(0) & !read_out.get(&at).copied().unwrap_or(0);
             if lacking != 0 {
-                errors.push(invalid(
+                errors.push(Invalid::unfit(
                     &spec.name,
                     format!(
                         "requests {}, which none of its readers supports (none reads it, itself or through the nodes passing the value on)",
@@ -488,7 +488,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             && r & !has != 0
             && typed(&e)
         {
-            errors.push(invalid(
+            errors.push(Invalid::unfit(
                 &e.to,
                 format!(
                     "reads the part(s) {} of {}, which `{}` does not give on demand (its port states no parts)",
@@ -508,7 +508,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             let (port, read) = (in_port(i), reads.get(&i).copied().unwrap_or(0) & lacking != 0);
             let e = graph.edges.iter().find(|e| output_at(&e.from) == Some(o) && input_at(&e.to) == Some(i)).expect("an edge");
             let how = if read { "reads" } else { "carries to a reader" };
-            errors.push(invalid(
+            errors.push(Invalid::unfit(
                 &e.to,
                 format!(
                     "{how} the part(s) {} of {}, which `{}` does not give on demand (its port does not state it gives them)",

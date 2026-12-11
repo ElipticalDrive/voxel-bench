@@ -1731,6 +1731,25 @@ fn a_provider_split_over_two_devices_joins_the_element_held() {
     }
 }
 
+/// A reader of a part bound to a node whose port states no part (`give` with its output
+/// holding none): refused as not fitting (the wiring asks what the giver does not offer), not
+/// as a fault.
+#[test]
+fn a_part_not_given_on_demand_is_refused_as_unfit() {
+    let seen = Arc::<Seen>::default();
+    let mut lib = library(&seen);
+    let c = seen.counts.clone();
+    lib.components_mut().push((
+        "bare",
+        mr_core::component_maker(move || Component { outputs: vec![one("out")], ..give(c.clone()) }),
+    ));
+    let g = Graph::parse("node z = size\nnode b = bare\nnode s = sum\nedge z.size -> b.size\nedge z.size -> s.size\nedge b.out -> s.x\noutput s = s.out\n").unwrap();
+    let e = Program::compile_with(&g, &lib, Options::default()).err().expect("refused");
+    let said = e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
+    assert!(said.contains("does not give on demand"), "{said}");
+    assert!(e.iter().all(|i| i.unfit), "{said}");
+}
+
 /// A reader of a part bound to a node of no known component: refused for the component, not
 /// for a part nobody gives.
 #[test]
