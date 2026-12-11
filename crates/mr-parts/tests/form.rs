@@ -6,16 +6,21 @@ use mr_core::{Graph, Options, Program};
 
 const SIZE: [u32; 2] = [64, 40];
 
-/// The shipped graph `name` with its view's headroom set to `headroom`.
+/// The shipped graph `name` with its view's headroom set to `headroom`; a name ending in `+gpu`:
+/// the graph before it with its walk, primary rays and shading on the GPU.
 fn at(name: &str, headroom: u32) -> Graph {
-    let text = mr_testing::graph_text(&format!("{name}.graph"));
-    let text: String = text
-        .lines()
-        .map(|l| match l.starts_with("input view : camera data") {
-            true => format!("{l} headroom={headroom}\n"),
-            false => format!("{l}\n"),
-        })
-        .collect();
+    let (file, gpu) = name.strip_suffix("+gpu").map_or((name, false), |f| (f, true));
+    let text = mr_testing::graph_text(&format!("{file}.graph"));
+    let moved = |l: &str| gpu && ["node walk ", "node prim ", "node shade "].iter().any(|n| l.starts_with(n));
+    let text: String = (if gpu { "kernel gpu = gpu\n" } else { "" }).to_string()
+        + &text
+            .lines()
+            .map(|l| match l.starts_with("input view : camera data") {
+                true => format!("{l} headroom={headroom}\n"),
+                false if moved(l) => format!("{l} in gpu\n"),
+                false => format!("{l}\n"),
+            })
+            .collect::<String>();
     Graph::parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
@@ -58,6 +63,17 @@ fn a_shipped_graph_gives_its_colour_clipped_at_its_headroom() {
     eprintln!("spine: largest channel at headroom 2: {top}");
     if let Some(top) = clipped_at_the_headroom("spine-gpu") {
         eprintln!("spine-gpu: largest channel at headroom 2: {top}");
+    }
+}
+
+/// The sunlit writers too: spine-shadow-rays, its light reaching above 1, clipped at headroom 0
+/// and not at 2, on the CPU and the GPU.
+#[test]
+fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
+    let top = clipped_at_the_headroom("spine-shadow-rays").expect("the CPU");
+    assert!(top > 1.0, "spine-shadow-rays: nothing above 1 at headroom 2 ({top})");
+    if let Some(top) = clipped_at_the_headroom("spine-shadow-rays+gpu") {
+        assert!(top > 1.0, "spine-shadow-rays on the GPU: nothing above 1 at headroom 2 ({top})");
     }
 }
 
