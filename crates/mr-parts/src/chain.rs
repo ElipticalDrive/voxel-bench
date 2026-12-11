@@ -14,7 +14,7 @@
 //! The library holds no resampling component yet, so nothing stands there.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
-use mr_core::{Graph, Library, Options, Program};
+use mr_core::{Component, Graph, Library, Options, Port, Program};
 
 /// The place of the step bringing the chain's output to the display's resolution, the last of
 /// every chain: none while the library holds no resampling component.
@@ -31,6 +31,16 @@ impl Effect {
     /// The component `component` at its knobs' defaults but `knobs`.
     pub fn new(component: &str, knobs: &[(&str, f64)]) -> Effect {
         Effect { component: component.into(), knobs: knobs.iter().map(|(k, v)| (k.to_string(), *v)).collect() }
+    }
+}
+
+/// The output of `c` a chain takes as the effect's: its one output carrying an input, a
+/// reference's truth of an output left out; `None` where it has none or several.
+pub fn carried(c: &Component) -> Option<&Port> {
+    let carrying: Vec<_> = c.outputs.iter().filter(|o| !o.carries.is_empty() && o.truth_of.is_none()).collect();
+    match carrying[..] {
+        [out] => Some(out),
+        _ => None,
     }
 }
 
@@ -105,9 +115,7 @@ impl Chain {
             let id = effect_id(k);
             let knobs: String = effect.knobs.iter().map(|(n, v)| format!(" {n}={v}")).collect();
             text += &format!("node {id} = {}{knobs}\n", effect.component);
-            // A reference's truth of an output is no value of the chain.
-            let carrying: Vec<_> = c.outputs.iter().filter(|o| !o.carries.is_empty() && o.truth_of.is_none()).collect();
-            let [out] = carrying[..] else {
+            let Some(out) = carried(&c) else {
                 return Err(format!("`{}` gives no one output carrying an input", effect.component));
             };
             let refined = out.carries[0];

@@ -39,6 +39,7 @@ place: the centre, a group of tabs, or a window of its own.
 | View | the right dock, upper | what the open graphs give, flown through |
 | Inspector | the right dock, lower | what is selected, in full |
 | Knobs | the right dock, lower | every knob of the shown graph, by node, with a filter |
+| Post effects | the right dock, lower | the chain of post effects run after the graphs, with their knobs: the editor's setting |
 | Status | the right dock, lower | how every open graph runs: speed, placement, builds, checks |
 | Keys | the right dock, lower | every key and mouse gesture |
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
@@ -645,6 +646,14 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | left click | a node's or edge's name, a line of the log naming one: select it on the canvas | `pick` |
 | left drag | a component of the library: onto the canvas, a node of it there | `add-at` |
 
+## Post effects
+
+The chain of post effects (which ones, in what order, their knobs) is a setting of the editor,
+not of a graph. The Post effects pane lists it in order: per effect its component, buttons moving
+it earlier or later and removing it, and its knobs as rows like every other knob's. `add an
+effect` offers the components refining a value of a type the shown graph's outputs give (the
+type its output carrying an input is of).
+
 ## Preferences and what is kept
 
 ⚙ in the toolbar opens the preferences: what the kept files hold that the user sets. The
@@ -652,7 +661,8 @@ interface scale (also Ctrl+Plus, Ctrl+Minus, Ctrl+0) and, apart from it, the tex
 styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the frame cap and the
 rate wanted, each turned on (at 60 and 30 at first) or off; the hint line, on at first (kept
 with the session as `hints off` when turned off); open graphs as text, off at first (kept as
-`open-as-text on`; the text's `all notes` is kept as `notes all`).
+`open-as-text on`; the text's `all notes` is kept as `notes all`). The chain of post effects is
+kept with the session, a line `effect NAME KNOB=VALUE ...` per effect in order; no graph holds it.
 
 What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set, else
 `multirenderer/` in `$XDG_CONFIG_HOME` (or `$HOME/.config`), on Windows in `%APPDATA%`.
@@ -718,6 +728,10 @@ port (a bare name is an input node); a node's or a kernel's devices are comma-se
 | `notes` | `all/first` | the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
+| `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run after the graphs (the editor's setting) |
+| `chain-remove` | `N` | the chain's Nth post effect taken out (from 0) |
+| `chain-move` | `N N` | the chain's post effect at the first place moved to the second |
+| `chain-knob` | `N NAME VALUE` | a knob of the chain's Nth post effect set (`-`: back at its default) |
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |
 | `pick-also` | `ITEM` | select another beside what is selected |
 | `delete` |  | remove what is selected |

@@ -25,6 +25,7 @@ macro_rules! glyph {
 
 pub mod boundary;
 pub mod catalogue;
+pub mod chain;
 pub mod choose;
 pub mod command;
 pub mod describe;

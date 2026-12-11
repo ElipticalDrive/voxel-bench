@@ -65,6 +65,16 @@ pub static PANES: &[About] = &[
         draw: |u, e, ui| u.settings.draw(e, ui),
     },
     About {
+        pane: Pane("chain"),
+        icon: "⛓",
+        title: "Post effects",
+        doc: "the chain of post effects run after the graphs, with their knobs: the editor's setting",
+        home: Place::Group(Group::RightLower),
+        bare: false,
+        window: [520.0, 760.0],
+        draw: |u, e, ui| u.chain.draw(e, ui),
+    },
+    About {
         pane: Pane("status"),
         icon: "📈",
         title: "Status",

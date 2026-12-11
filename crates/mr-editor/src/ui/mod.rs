@@ -6,6 +6,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use egui::{Color32, Panel, RichText, TextEdit};
 
 pub mod canvas;
+mod chain;
 mod dock;
 mod inspector;
 pub mod keys;
@@ -50,6 +51,7 @@ pub struct Ui {
     canvas: canvas::Canvas,
     inspector: inspector::Inspector,
     settings: settings::Settings,
+    chain: chain::Chain,
     picker: picker::Picker,
     library: library::Library,
     menu: menu::Menu,

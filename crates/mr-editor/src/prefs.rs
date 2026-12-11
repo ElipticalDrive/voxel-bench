@@ -216,6 +216,8 @@ pub struct Kept {
     pub as_text: bool,
     /// The text form's notes saying all the canvas shows.
     pub notes_all: bool,
+    /// The chain of post effects ([`crate::chain`]).
+    pub chain: Vec<crate::chain::Effect>,
 }
 
 impl Kept {
@@ -233,6 +235,7 @@ impl Kept {
             hints_off: !editor.hints,
             as_text: editor.open_as_text,
             notes_all: editor.notes_all,
+            chain: editor.chain.clone(),
         }
     }
 
@@ -261,6 +264,7 @@ impl Kept {
         if self.notes_all {
             out += "notes all\n";
         }
+        out += &crate::chain::lines(&self.chain);
         out + &self.graphs.iter().map(Was::lines).collect::<String>()
     }
 
@@ -277,7 +281,12 @@ impl Kept {
                 was.line(line)?;
                 continue;
             }
-            match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if let Some(effect) = crate::chain::line(&words)? {
+                k.chain.push(effect);
+                continue;
+            }
+            match words.as_slice() {
                 ["pose", x, y, z, yaw, pitch] => {
                     k.pose = Some(Pose { eye: [number(x)?, number(y)?, number(z)?], yaw: number(yaw)?, pitch: number(pitch)? });
                 }
@@ -392,6 +401,7 @@ impl Store {
         editor.picker_sort = kept.sort;
         editor.hints = !kept.hints_off;
         (editor.open_as_text, editor.notes_all) = (kept.as_text, kept.notes_all);
+        editor.chain.clone_from(&kept.chain);
         let mut graphs = kept.graphs;
         if paths.is_empty() {
             editor.pose = kept.pose;

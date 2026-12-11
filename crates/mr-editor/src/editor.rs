@@ -154,6 +154,8 @@ pub struct Editor {
     /// The text form's notes say all the canvas shows of each line, not only what is wrong and
     /// how the edges came out.
     pub notes_all: bool,
+    /// The chain of post effects run after the graphs: the editor's own setting, no graph's.
+    pub chain: Vec<crate::chain::Effect>,
     /// What the editor has to say at its start.
     pub notice: Option<String>,
     pub log: Vec<Line>,
@@ -234,6 +236,7 @@ impl Default for Editor {
             hints: true,
             open_as_text: false,
             notes_all: false,
+            chain: vec![],
             notice: None,
             log: vec![],
             said: 0,
@@ -860,6 +863,7 @@ impl Editor {
             Command::Hints(on) => self.hints = on,
             Command::OpenAsText(on) => self.open_as_text = on,
             Command::Notes(all) => self.notes_all = all,
+            Command::Chain(change) => crate::chain::apply(&mut self.chain, &change, &mr_parts::library())?,
             Command::AsText(which, on) => {
                 let at = self.find(&which)?;
                 self.graphs[at].as_text = on;

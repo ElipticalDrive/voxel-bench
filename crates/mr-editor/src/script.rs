@@ -37,6 +37,10 @@
 //! form graph
 //! open-as-text on
 //! notes all
+//! chain-add a_component
+//! chain-knob 0 a_knob 0.5
+//! chain-move 0 0
+//! chain-remove 0
 //! preferences on
 //! heard
 //! pick node n
@@ -284,6 +288,10 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("notes", "all/first", "the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
+    ("chain-add", "NAME", "the component NAME at the end of the chain of post effects run after the graphs (the editor's setting)"),
+    ("chain-remove", "N", "the chain's Nth post effect taken out (from 0)"),
+    ("chain-move", "N N", "the chain's post effect at the first place moved to the second"),
+    ("chain-knob", "N NAME VALUE", "a knob of the chain's Nth post effect set (`-`: back at its default)"),
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of GRAPH` shows that graph"),
     ("pick-also", "ITEM", "select another beside what is selected"),
     ("delete", "", "remove what is selected"),

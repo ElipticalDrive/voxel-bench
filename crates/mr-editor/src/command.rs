@@ -211,6 +211,8 @@ pub enum Command {
     /// The text form's notes saying all the canvas shows (true), or only what is wrong and how
     /// the edges came out.
     Notes(bool),
+    /// A change of the chain of post effects.
+    Chain(crate::chain::Change),
     /// A tour: started, its step done for the user, gone back, left.
     Tour(crate::tour::Touring),
 }
@@ -534,6 +536,9 @@ impl Command {
         }
         if let Some(c) = Change::parse(&words, rest)? {
             return Ok(Command::Around(Which::Shown, c));
+        }
+        if let Some(c) = crate::chain::Change::parse(&words)? {
+            return Ok(Command::Chain(c));
         }
         Ok(match words.as_slice() {
             ["undo"] => Command::Undo,

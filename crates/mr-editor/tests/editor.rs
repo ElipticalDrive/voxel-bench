@@ -1403,7 +1403,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
-    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, notes_all: true };
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, notes_all: true, chain: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])] };
     assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
     // The directory is where the variable says.
     let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
@@ -2566,4 +2566,31 @@ fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
         assert!(!f.doc.is_empty(), "{}: no hint", k.name);
         assert_eq!((f.value, f.default, f.doc), (k.default, Some(k.default), k.doc), "{}", k.name);
     }
+}
+
+#[test]
+fn the_chain_is_the_editors_setting_changed_by_commands() {
+    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let lib = mr_parts::library();
+    let all = mr_editor::chain::carriers(&lib);
+    let offered = mr_editor::chain::offered(&all, app.editor.shown().unwrap().doc.graph(), &lib);
+    // Some effect with a knob, and another.
+    let knobbed = offered.iter().find(|(n, _)| lib.component(n).is_some_and(|c| !c.knobs.is_empty())).expect("an effect with knobs").0;
+    let other = offered.iter().find(|(n, _)| *n != knobbed).expect("a second effect").0;
+    let knob = lib.component(knobbed).unwrap().knobs[0].name;
+    let graph = app.editor.shown().unwrap().doc.text();
+    let run = |app: &mut App, lines: &[String]| -> Vec<String> {
+        lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
+        app.editor.frame()
+    };
+    run(&mut app, &[format!("chain-add {knobbed}"), format!("chain-add {other}"), format!("chain-knob 0 {knob} 0.25"), "chain-move 0 1".into()]);
+    let effects = |app: &App| app.editor.chain.iter().map(|e| (e.component.clone(), e.knobs.clone())).collect::<Vec<_>>();
+    assert_eq!(effects(&app), [(other.to_string(), vec![]), (knobbed.to_string(), vec![(knob.to_string(), 0.25)])]);
+    // Refused changes leave it as it was; no graph holds it.
+    run(&mut app, &["chain-remove 2".into(), "chain-move 0 5".into(), "chain-add no_such_component".into()]);
+    assert_eq!(effects(&app).len(), 2);
+    assert_eq!(app.editor.shown().unwrap().doc.text(), graph);
+    run(&mut app, &[format!("chain-knob 1 {knob} -"), "chain-remove 0".into()]);
+    assert_eq!(effects(&app), [(knobbed.to_string(), vec![])]);
+    assert!(Command::parse("chain-knob 0 k nan").is_err() && Command::parse("chain-move x 0").is_err());
 }

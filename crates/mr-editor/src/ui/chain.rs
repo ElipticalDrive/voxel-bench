@@ -1,0 +1,71 @@
+//! The chain of post effects, as the editor holds it ([`crate::chain`]): its effects in order,
+//! each with its knobs drawn by the rows every knob has ([`super::inspector::rows`]), buttons
+//! moving and removing it, and the components the chain may take after the shown graph to add.
+//! A change is a [`Command::Chain`], as a script's.
+use egui::{ComboBox, RichText, ScrollArea, Ui};
+use mr_core::Library;
+
+use super::{inspector::rows, tip::Tip};
+use crate::{
+    chain::{Change, carriers, offered},
+    command::Command,
+    editor::Editor,
+};
+
+#[derive(Default)]
+pub struct Chain {
+    /// The library and every component a chain may hold, made at the first draw.
+    known: Option<(Library, Vec<(&'static str, String)>)>,
+}
+
+impl Chain {
+    pub fn draw(&mut self, editor: &mut Editor, ui: &mut Ui) {
+        let (lib, all) = self.known.get_or_insert_with(|| {
+            let lib = mr_parts::library();
+            let all = carriers(&lib);
+            (lib, all)
+        });
+        let mut changes = vec![];
+        ui.weak("Run after the graphs, in this order: the editor's setting, no graph's.");
+        let fits = editor.shown().map_or(vec![], |o| offered(all, o.doc.graph(), lib));
+        ui.horizontal(|ui| {
+            ComboBox::from_id_salt("chain add").selected_text("add an effect").show_ui(ui, |ui| {
+                if fits.is_empty() {
+                    ui.weak("No component refines what the shown graph gives.");
+                }
+                for (name, ty) in &fits {
+                    if ui.selectable_label(false, *name).tip(format!("refines a `{ty}`")).clicked() {
+                        changes.push(Change::Add(name.to_string()));
+                    }
+                }
+            });
+        });
+        let last = editor.chain.len().saturating_sub(1);
+        ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {
+            if editor.chain.is_empty() {
+                ui.weak("The chain holds no effect: the graphs' outputs are shown as they are.");
+            }
+            for (at, effect) in editor.chain.iter().enumerate() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{at}. {}", effect.component)).strong());
+                    if ui.add_enabled(at > 0, egui::Button::new("⏶")).tip("earlier").clicked() {
+                        changes.push(Change::Move(at, at - 1));
+                    }
+                    if ui.add_enabled(at < last, egui::Button::new("⏷")).tip("later").clicked() {
+                        changes.push(Change::Move(at, at + 1));
+                    }
+                    if ui.button("✖").tip("remove").clicked() {
+                        changes.push(Change::Remove(at));
+                    }
+                });
+                let declared = editor.library.component(&effect.component).map_or(vec![], |c| c.knobs.clone());
+                let id = ui.id().with(("chain", at, &effect.component));
+                if let Some((knob, value)) = rows(ui, id, &declared, &effect.knobs, &[], &|_| true) {
+                    changes.push(Change::Knob(at, knob, value));
+                }
+            }
+        });
+        changes.into_iter().for_each(|c| editor.push(Command::Chain(c)));
+    }
+}
