@@ -5,9 +5,9 @@
 //! RGB box; last frame's colour, if its YCoCg lies outside the box on any of the three, is
 //! clamped there and taken back to RGB, else kept unchanged (no round trip). Then each channel
 //! goes to `h + w (c - h)` with `h` the history and `w` the knob `weight`, rounded once
-//! ([`crate::blend::blend`]). Lossy by design: equal to the reference's blend where the
-//! history lies inside the box. Reads the colours at any index (`Access::AtAny`); the late edge
-//! gives `last` (a grid of black in the first frame).
+//! ([`crate::blend::blend`]). Its reference is ycocg_clip_reference (subtype `rejection`
+//! `ycocg_clip`), worked in f64; the sums here round in f32. Reads the colours at any index
+//! (`Access::AtAny`); the late edge gives `last` (a grid of black in the first frame).
 
 use crate::blend::blend;
 use crate::edges::{camera_data, field};
@@ -115,10 +115,10 @@ pub fn component() -> Component {
             ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
-        meta: &[("is", "technique"), ("rejection", "none")],
-            loss: mr_core::Loss::Design,
-            ..Component::new(
-            "Temporal accumulation with the history clamped in YCoCg: last frame's colour clamped into the 3x3 range of the colours' YCoCg, blended in by weight (lossy: the reference does not clamp).",
+        meta: &[("is", "technique"), ("rejection", "ycocg_clip")],
+        loss: mr_core::Loss::Rounding(&[("cpu", 288), ("gpu", 288)]),
+        ..Component::new(
+            "Temporal accumulation with the history clamped in YCoCg: last frame's colour clamped into the 3x3 range of the colours' YCoCg, blended in by weight.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32 })),
         )
     }
