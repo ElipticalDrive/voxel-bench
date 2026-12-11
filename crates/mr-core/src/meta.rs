@@ -22,10 +22,11 @@ pub(crate) fn taken(p: &crate::Port) -> bool {
     p.only_with.is_empty() || p.need != Need::Optional
 }
 
-/// Whether `c` takes and gives the edge types of a node type (its inputs [`taken`]).
+/// Whether `c` takes and gives the edge types of a node type (its inputs [`taken`], its outputs
+/// but those giving another's truth, [`crate::Port::truth_of`](field@crate::Port::truth_of)).
 fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
     let taken = c.inputs.iter().filter(|p| taken(p));
-    sorted(inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.typed())) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().map(|p| p.typed()))
+    sorted(inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.typed())) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().filter(|p| p.truth_of.is_none()).map(|p| p.typed()))
 }
 
 /// The library's declarations, each made once ([`Library::made`]).

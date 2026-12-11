@@ -40,12 +40,14 @@
 //! more, where a kind without steps (a wrong cell) is further off than any number of steps (a
 //! share each, of all elements compared). So an element going from a wrong cell to one
 //! rounding step off is better, from one step to three is worse; between kinds without steps
-//! no order is made.
+//! no order is made. The kind `truth` ([`crate::check::TRUTH`]: the distance from the truth a
+//! reference gives beside its contract) is judged by its largest steps alone, and is never a
+//! loss beyond a stated bound.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::check::{Ideal, Score};
+use crate::check::{Ideal, Score, TRUTH};
 
 /// Where the record of node scores lives, from the repository's root: a directory holding a
 /// file per component.
@@ -81,9 +83,11 @@ pub struct Kind {
 
 impl Output {
     /// How many elements are at least `2^(k-1)` steps off (`k` from 1), or of a kind without
-    /// steps.
+    /// steps; the distance from the truth ([`TRUTH`]) not among them (it is judged by its
+    /// largest steps alone).
     fn off(&self, k: usize) -> usize {
-        self.kinds.iter().map(|d| d.steps.as_ref().map_or(d.count, |(_, by)| by.iter().skip(k).sum())).sum()
+        let contract = self.kinds.iter().filter(|d| d.name != TRUTH);
+        contract.map(|d| d.steps.as_ref().map_or(d.count, |(_, by)| by.iter().skip(k).sum())).sum()
     }
 
     /// The largest `k` worth asking [`Output::off`] about.
@@ -643,7 +647,7 @@ pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
     let far: Vec<String> = ideal
         .outputs
         .iter()
-        .flat_map(|o| o.kinds.iter().filter_map(move |k| Some((&o.output, k.name, k.largest?))))
+        .flat_map(|o| o.kinds.iter().filter(|k| k.name != TRUTH).filter_map(move |k| Some((&o.output, k.name, k.largest?))))
         .filter(|(_, _, largest)| *largest > bound.unwrap_or(0))
         .map(|(output, kind, largest)| format!("{output} `{kind}` largest {largest} steps"))
         .collect();
@@ -765,5 +769,21 @@ mod tests {
         assert!(matches!(&v, Verdict::Worse(why) if why.contains("2 elements compared, was 4")), "{v:?}");
         assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
         assert_eq!(judge(Some(&out(4, 4)), &out(8, 8)), Verdict::Equal);
+    }
+
+    /// The distance from the truth is judged by its largest steps alone: farther is worse,
+    /// nearer better, and its elements are never counted as off from the contract.
+    #[test]
+    fn the_truth_is_judged_by_its_largest_steps() {
+        let out = |largest: u64, count| {
+            let mut by = vec![0; (u64::BITS - largest.leading_zeros()) as usize + 1];
+            *by.last_mut().unwrap() = count;
+            let truth = Kind { name: crate::check::TRUTH.into(), count, steps: Some((largest, by)) };
+            vec![Output { name: "out".into(), equal: 4, total: 4, kinds: vec![truth], changed: vec![] }]
+        };
+        assert_eq!(judge(Some(&out(2, 1)), &out(2, 4)), Verdict::Equal);
+        assert!(matches!(&judge(Some(&out(2, 4)), &out(3, 4)), Verdict::Worse(why) if why.contains("`truth` largest 3 steps, was 2")));
+        assert!(matches!(judge(Some(&out(2, 4)), &out(1, 4)), Verdict::Better(_)));
+        assert_eq!(out(5, 4)[0].off(1), 0);
     }
 }

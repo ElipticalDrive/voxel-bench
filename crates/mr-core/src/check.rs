@@ -193,7 +193,7 @@ impl Ideal {
     /// say: how many differ otherwise than in steps, then the steps the others differ by, each
     /// counted by its number of significant bits (1 step 1, 2 to 3 steps 2, and so on).
     pub fn distance(&self) -> (usize, usize) {
-        let kinds = || self.outputs.iter().flat_map(|o| &o.kinds);
+        let kinds = || self.outputs.iter().flat_map(|o| o.kinds.iter().filter(|k| k.name != TRUTH));
         let otherwise = kinds().filter(|k| k.largest.is_none()).map(|k| k.count).sum();
         let steps = kinds().flat_map(|k| k.steps.iter().enumerate()).map(|(bits, n)| bits * n).sum();
         (otherwise, steps)
@@ -213,6 +213,12 @@ pub const NO_SCORE: &str = "no score: no element compared";
 
 /// The kind of difference of an element one side has and the other has not.
 pub const MISSING: &str = "missing";
+
+/// The kind of difference from the truth a reference gives beside its contract
+/// ([`crate::Port::truth_of`](field@crate::Port::truth_of)): elements differing from it, the
+/// largest distance in steps. It is no difference from the contract: never counted against the
+/// equal elements, held to no stated loss, guarded as recorded like any kind.
+pub const TRUTH: &str = "truth";
 
 /// How one output's elements compared with the reference's, over every seed and frame: how
 /// many are equal, and the others' differences in the measure its type states. Elements whose
@@ -342,6 +348,24 @@ impl Compared {
         first
     }
 
+    /// Scores one frame's elements, `ours`, against the truth the reference gives, `truth`
+    /// ([`TRUTH`]): an element differing in the type's measure (or in a word, a type stating
+    /// none) counts once, by its largest steps where every difference is in steps.
+    pub fn add_truth(&mut self, ours: &[u32], truth: &[u32]) {
+        for (x, y) in ours.chunks(self.words).zip(truth.chunks(self.words)) {
+            let differences = match self.measure {
+                _ if x == y => continue,
+                Some(m) => m(x, y),
+                None => vec![Difference { kind: TRUTH, steps: None }],
+            };
+            if differences.is_empty() {
+                continue;
+            }
+            let steps = differences.iter().map(|d| d.steps).collect::<Option<Vec<_>>>().and_then(|s| s.into_iter().max());
+            self.note(Difference { kind: TRUTH, steps });
+        }
+    }
+
     fn note(&mut self, d: Difference) {
         let k = match self.kinds.iter().position(|k| k.name == d.kind) {
             Some(k) => k,
@@ -452,7 +476,8 @@ fn sorted(ports: &[crate::Port]) -> Vec<TypeId> {
 /// each sorted.
 fn kind(c: &Component) -> (Vec<TypeId>, Vec<TypeId>) {
     let inputs: Vec<crate::Port> = c.inputs.iter().filter(|p| crate::meta::taken(p)).cloned().collect();
-    (sorted(&inputs), sorted(&c.outputs))
+    let outputs: Vec<crate::Port> = c.outputs.iter().filter(|p| p.truth_of.is_none()).cloned().collect();
+    (sorted(&inputs), sorted(&outputs))
 }
 
 /// Whether reference `r` of `c` probes the contract of a source's outputs: `c` has no inputs
@@ -464,8 +489,9 @@ fn probes_contract(c: &Component, r: &Component) -> bool {
 /// The port of `to` that pairs with port `i` of `from`: the k-th of its type in both.
 fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
     let ty = from[i].typed();
-    let k = from[..i].iter().filter(|p| p.typed() == ty).count();
-    to.iter().enumerate().filter(|(_, p)| p.typed() == ty).nth(k).expect("same type, same ports").0
+    let alike = |p: &crate::Port| p.typed() == ty && p.truth_of.is_none();
+    let k = from[..i].iter().filter(|p| alike(p)).count();
+    to.iter().enumerate().filter(|(_, p)| alike(p)).nth(k).expect("same type, same ports").0
 }
 
 /// The iterated edges `c`'s type lets it close on itself, as (output, input) pairs: an output one
@@ -1158,6 +1184,11 @@ fn alike_inputs<'a>(port: &'a crate::Port, inputs: &'a [crate::Port]) -> impl It
     inputs.iter().filter(|i| i.typed() == port.ty).map(|i| i.name)
 }
 
+/// The name of the graph output showing the truth the reference gives of output `port`.
+fn truth_output(port: &str) -> String {
+    format!("{port}~truth")
+}
+
 /// The name of the graph output showing what input `port` of the checked node was fed.
 fn fed_output(port: &str) -> String {
     format!("{port}~fed")
@@ -1236,6 +1267,10 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             for (k, id) in refs.iter().enumerate() {
                 base.output(lib, ref_output(port.name, k), End { node: id.clone(), port: ro.into() });
                 names.push((ref_output(port.name, k), parts(&r.outputs[rk])));
+            }
+            if let (Some(truth), Some(id)) = (r.outputs.iter().find(|t| t.truth_of == Some(ro)), refs.first()) {
+                base.output(lib, truth_output(port.name), End { node: id.clone(), port: truth.name.into() });
+                names.push((truth_output(port.name), parts(truth)));
             }
             if !unasked.is_empty() {
                 base.graph.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
@@ -2015,6 +2050,9 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                 }
                 ideal.equal += c.equal - equal;
                 ideal.total += c.total - total;
+                if let Some((_, truth, _)) = outputs.iter().find(|(n, ..)| *n == truth_output(out)) {
+                    c.add_truth(words, truth);
+                }
             }
             let words = |name: &str| outputs.iter().find(|(n, ..)| n == name).map(|(_, w, _)| &w[..]);
             for &(out, input) in &candidates.alike {

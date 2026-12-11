@@ -68,6 +68,11 @@ pub struct Port {
     /// The category of information its type carries, as its edge type declares it
     /// ([`Category`]); none: not declared.
     pub category: Option<Category>,
+    /// For an output of a reference: the output (by name) of the same type whose truth it
+    /// gives: what that output's contract approximates, worked without the contract's rounding.
+    /// It is no part of the node's type; a component compared with the reference is held to
+    /// the contract and scored against the truth beside it ([`crate::check::TRUTH`]).
+    pub truth_of: Option<&'static str>,
 }
 
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
@@ -169,6 +174,7 @@ impl Port {
             reads: vec![],
             gives: vec![],
             category: None,
+            truth_of: None,
         }
     }
     /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
@@ -207,6 +213,11 @@ impl Port {
         // A part held in a member existing only with a feature is read only with it.
         let feature = feature.or_else(|| self.members_with(part).first().copied());
         self.reads.push((part, feature));
+        self
+    }
+    /// An output of a reference giving the truth of its output `output` ([`Port::truth_of`](field@Port::truth_of)).
+    pub fn truth_of(mut self, output: &'static str) -> Port {
+        self.truth_of = Some(output);
         self
     }
     /// An output whose node gives the part `part` of its type on demand.

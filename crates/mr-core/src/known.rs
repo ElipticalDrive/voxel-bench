@@ -125,19 +125,23 @@ pub fn whole(c: &Component) -> Component {
 /// node failed, else nothing.
 pub fn run(c: &Component, known: &Known) -> Result<(), String> {
     let declared = (c.inputs.len(), c.outputs.len());
+    // A frame may leave out the outputs giving another's truth ([`crate::Port::truth_of`](field@crate::Port::truth_of)):
+    // its expectations are then of the others, in their order.
+    let contract: Vec<usize> = (0..c.outputs.len()).filter(|&p| c.outputs[p].truth_of.is_none()).collect();
     let (c, knobs) = &whole_made(c);
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
     for (k, frame) in known.frames.iter().enumerate() {
         let at = |what: String| format!("{}, frame {k}: {what}", known.name);
-        if (frame.inputs.len(), frame.expect.len()) != declared {
+        let ports: Vec<usize> = if frame.expect.len() == contract.len() { contract.clone() } else { (0..declared.1).collect() };
+        if frame.inputs.len() != declared.0 || frame.expect.len() != ports.len() {
             return Err(at(format!("{} inputs and {} outputs given, the node has {} and {}", frame.inputs.len(), frame.expect.len(), declared.0, declared.1)));
         }
         let given: Vec<Option<&Value>> = frame.inputs.iter().map(Option::as_ref).collect();
         let inputs = spread(c, knobs, &given);
         let outputs = call_all(c, &mut *node, &order, &inputs).map_err(at)?;
-        for (p, expect) in frame.expect.iter().enumerate() {
+        for (&p, expect) in ports.iter().zip(&frame.expect) {
             let Some(expect) = expect else { continue };
             let port = &c.outputs[p];
             let Some(got) = &outputs[p] else { return Err(at(format!("output `{}` was not written", port.name))) };
