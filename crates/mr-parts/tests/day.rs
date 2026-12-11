@@ -113,3 +113,29 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
         }
     }
 }
+
+/// The world input's knob `hour` moves the sun of a world with one: fed at two hours, its
+/// light's two directions (words 1 to 3) differ, each that of the generator's sunlight at that
+/// hour (the solar-position rule, `Day::sun`); a world with no sun (its lights a point light
+/// alone, kind 0) is fed unchanged by the knob.
+#[test]
+fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-sunlit-medium.graph"));
+    let shown = &inputs.iter().find(|i| i.0 == "world.lighting.lights").expect("its lights").1;
+    let lights = mr_core::input::stored_type(&lib, shown).expect("a stored type");
+    let (n, all) = (lights.stored.expect("stored").words, mr_parts::worlds());
+    let (name, w) = all.iter().find(|w| w.1.member_of(lights.ty).is_some()).expect("a world with a sun");
+    let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+    let fed = w.member_of(lights.ty).unwrap()(&values)();
+    let at = |hour: f64| at_the_day(w, n, fed.clone(), &[("hour", hour)])[1..4].to_vec();
+    let (morning, afternoon) = (at(9.0), at(15.0));
+    assert_ne!(morning, afternoon, "{name}: two hours, one direction");
+    for (hour, got) in [(9.0, morning), (15.0, afternoon)] {
+        assert_eq!(got, generated(hour, 45.0, 80.0)[1..4], "{name} at hour {hour}");
+    }
+    let mut point = vec![0u32; n];
+    point[1..7].copy_from_slice(&[1.0f32, 2.0, 3.0, 0.5, 0.5, 0.5].map(f32::to_bits));
+    assert_eq!(at_the_day(w, n, point.clone(), &[("hour", 9.0)]), point, "a point light moved by the day");
+}

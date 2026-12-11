@@ -2547,3 +2547,21 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
     }
     assert!(knobs.iter().all(|k| fields.iter().any(|f| f.name == *k)));
 }
+
+/// The world input lists the day as its knobs (`hour`, `latitude`, `day`), each its default
+/// where unsaid, with the knob's own sentence as its hint.
+#[test]
+fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
+    let library = Described::new(&mr_parts::library());
+    let g = graph("spine-sunlit-medium.graph");
+    let world = g.inputs.iter().find(|i| i.ty == "world").unwrap();
+    let fields = library.fields(world);
+    let port = (mr_parts::worlds()[0].1.port)("world");
+    let declared: Vec<_> = mr_core::input::declared(&port).collect();
+    assert_eq!(declared.iter().map(|k| k.name).collect::<Vec<_>>(), ["hour", "latitude", "day"]);
+    for k in declared {
+        let f = fields.iter().find(|f| f.name == k.name).unwrap_or_else(|| panic!("no knob {}", k.name));
+        assert!(!f.doc.is_empty(), "{}: no hint", k.name);
+        assert_eq!((f.value, f.default, f.doc), (k.default, Some(k.default), k.doc), "{}", k.name);
+    }
+}
