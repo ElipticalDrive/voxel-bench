@@ -24,7 +24,7 @@ fn variant(held: u32) -> Port {
 
 /// The lighting as the world's member: a type of members.
 pub fn members() -> Port {
-    variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true })
+    variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] })
 }
 
 /// The lighting of a world stating `W` of its own, as its members' values: its sky

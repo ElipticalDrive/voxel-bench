@@ -632,7 +632,7 @@ fn variant(held: u32) -> Port {
             "triangles",
             "A mesh of triangles in world coordinates, each with a material.",
         ))
-        .parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: false })
+        .parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: false, input_knobs: &[] })
 }
 
 /// The bits of the parts the value on output `output` holds, as its node's knobs say.

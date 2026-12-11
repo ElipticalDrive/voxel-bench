@@ -28,7 +28,7 @@ fn variant(held: u32) -> Port {
 
 /// The materials as the world's member: a type of members, `colours` and `pictures`.
 pub fn members() -> Port {
-    variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true })
+    variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

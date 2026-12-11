@@ -71,7 +71,7 @@ impl Fed {
             let component = &self.generators.iter().find(|(_, n)| n.id == from.node).expect("a generator").1.component;
             let made = lib.made();
             let ty = made.part(component).and_then(|p| p.component.outputs.iter().find(|o| o.name == from.port)).map_or("", |o| o.ty_name);
-            self.graph.inputs.push(InputSpec { name: name.clone(), ty: ty.into(), fields: vec![] });
+            self.graph.inputs.push(InputSpec { name: name.clone(), ty: ty.into(), fields: vec![], knobs: vec![] });
             self.feeds.push((name.clone(), from.clone()));
         }
         End { node: name, port: INPUT_PORT.into() }

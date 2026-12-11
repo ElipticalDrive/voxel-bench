@@ -127,7 +127,7 @@ fn one_variant(held: u32) -> Port {
         0 => grid::<One<()>>(&T0, "One0", ONE0, p::one0::CODE),
         _ => grid::<One<W>>(&T1, "One1", ONE1, p::one1::CODE),
     };
-    port.parts(Parts { parts: ONE_PARTS, variant: mr_core::variant(one_variant), stated: &[], members: false })
+    port.parts(Parts { parts: ONE_PARTS, variant: mr_core::variant(one_variant), stated: &[], members: false, input_knobs: &[] })
 }
 
 /// A port of `One` (as declared: holding no part).
@@ -143,7 +143,7 @@ fn two_variant(held: u32) -> Port {
         2 => grid::<Two<(), W>>(&T[2], "Two2", "struct Two2 { v: u32, b: u32 }", p::two2::CODE),
         _ => grid::<Two<W, W>>(&T[3], "Two3", "struct Two3 { v: u32, a: u32, b: u32 }", p::two3::CODE),
     };
-    port.parts(Parts { parts: TWO_PARTS, variant: mr_core::variant(two_variant), stated: &[], members: false })
+    port.parts(Parts { parts: TWO_PARTS, variant: mr_core::variant(two_variant), stated: &[], members: false, input_knobs: &[] })
 }
 
 fn two(name: &'static str) -> Port {
@@ -165,7 +165,7 @@ fn look_variant(held: u32) -> Port {
             offers: &[],
         }),
     };
-    port.parts(Parts { parts: ONE_PARTS, variant: mr_core::variant(look_variant), stated: &[], members: false })
+    port.parts(Parts { parts: ONE_PARTS, variant: mr_core::variant(look_variant), stated: &[], members: false, input_knobs: &[] })
 }
 
 fn look(name: &'static str) -> Port {

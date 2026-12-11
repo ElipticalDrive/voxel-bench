@@ -272,7 +272,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
                 // ([`Feeds`]).
                 if let Some(out) = c.outputs.iter().find(|o| o.ty == ty && carried(o)).filter(|_| generator(part)) {
                     let name = format!("i{}", g.inputs.len());
-                    g.inputs.push(InputSpec { name: name.clone(), ty: out.category_name(), fields: vec![] });
+                    g.inputs.push(InputSpec { name: name.clone(), ty: out.category_name(), fields: vec![], knobs: vec![] });
                     input_types.push(ty);
                     g.edges.push(from_input(&mut rng, &name, &format!("n{k}"), parts[made[k].part].1.inputs[i].name, takes_async, late));
                     continue;

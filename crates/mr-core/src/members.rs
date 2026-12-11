@@ -235,6 +235,9 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
         match input_port(&spec.name) {
             Some(p) => {
                 any = true;
+                // Its knobs, those its parts state and those handed to it, go to the members
+                // they act on.
+                let knobs: Vec<_> = spec.knobs.iter().copied().chain(crate::input::knobs(&p, &spec.fields)).collect();
                 for (k, part) in held(&p, graph.held(&spec.name).output(INPUT_PORT)) {
                     let m = p.member(k);
                     // A field `PART.FIELD` goes to the member `PART` as `FIELD`; a plain one to
@@ -248,7 +251,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
                             None => (!f.contains('.') && (m.has_members() || own.iter().any(|x| x.name == f))).then(|| (f.clone(), *v)),
                         })
                         .collect();
-                    g.inputs.push(InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields });
+                    let knobs = crate::input::of_member(&knobs, part);
+                    g.inputs.push(InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs });
                 }
             }
             None => g.inputs.push(spec.clone()),

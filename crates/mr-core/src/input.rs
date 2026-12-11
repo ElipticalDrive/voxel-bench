@@ -116,8 +116,7 @@ pub fn empty(port: &Port) -> Vec<u32> {
 /// input node ([`crate::InputKnob`]).
 pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)]) -> Result<Option<Vec<u32>>, String> {
     let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
-    let knobs = port.stored.map_or(&[][..], |s| s.input_knobs);
-    let knob = |n: &str| stated.contains(&n) || knobs.iter().any(|k| k.name == n);
+    let knob = |n: &str| stated.contains(&n) || declared(port).any(|k| k.name == n);
     let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !knob(n)).collect();
     if fields.is_empty() {
         return Ok(words);
@@ -148,17 +147,41 @@ pub fn knobs(port: &Port, fields: &[(String, f64)]) -> Vec<(crate::InputKnob, f6
     let said = |k: &crate::InputKnob| {
         fields.iter().rev().find(|(n, _)| n == k.name).map_or(k.default, |f| f.1)
     };
-    port.stored.map_or(&[][..], |s| s.input_knobs).iter().map(|k| (*k, said(k))).collect()
+    declared(port).map(|k| (*k, said(k))).collect()
 }
 
-/// `words` (whole elements of `port`'s type) as an input node of the `knobs` hands them on: each
-/// element made by every knob not at its default ([`crate::InputKnob::apply`]).
+/// The knobs an input node of `port`'s type holds: those its stored form states, then those
+/// its parts state ([`crate::Parts::input_knobs`]).
+pub fn declared(port: &Port) -> impl Iterator<Item = &'static crate::InputKnob> {
+    let stored = port.stored.map_or(&[][..], |s| s.input_knobs);
+    stored.iter().chain(port.parts.as_ref().map_or(&[][..], |p| p.input_knobs))
+}
+
+/// `words` (whole elements of `port`'s type) as an input node of the `knobs` hands them on: when
+/// any of them is off its default, each element made by every knob acting on the type's own
+/// elements, each seeing the values of all ([`crate::InputKnob::apply`]).
 pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u32>) -> Vec<u32> {
     let n = port.stored.expect("an input's type is stored").words;
-    for (k, v) in knobs.iter().filter(|(k, v)| !k.recompiles && *v != k.default) {
-        words.chunks_mut(n).for_each(|e| (k.apply)(e, *v));
+    if knobs.iter().all(|(k, v)| *v == k.default) {
+        return words;
+    }
+    let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.name, *v)).collect();
+    for (k, _) in knobs.iter().filter(|(k, _)| !k.recompiles && k.member.is_empty()) {
+        words.chunks_mut(n).for_each(|e| (k.apply)(e, &values));
     }
     words
+}
+
+/// The knobs of `knobs` acting on the member `part` or its members, each with its path from
+/// that member ([`crate::InputKnob::member`]): what an input node of a type of members hands
+/// to its member input node `part`.
+pub(crate) fn of_member(knobs: &[(crate::InputKnob, f64)], part: &str) -> Vec<(crate::InputKnob, f64)> {
+    let within = |m: &'static str| match m.strip_prefix(part) {
+        Some("") => Some(""),
+        Some(rest) => rest.strip_prefix('.'),
+        None => None,
+    };
+    knobs.iter().filter_map(|(k, v)| Some((crate::InputKnob { member: within(k.member)?, ..*k }, *v))).collect()
 }
 
 /// What a value set at an input node is made of: its type, by the name graph text gives it
@@ -275,7 +298,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
             let held = graph.held(&spec.name).output(INPUT_PORT);
             let element = InputElement::given(&spec.ty, &port, held);
             let port = port.holding(held);
-            let knobs = knobs(&port, &spec.fields);
+            let knobs: Vec<_> = spec.knobs.iter().copied().chain(knobs(&port, &spec.fields)).collect();
             let given = with_fields(&port, None, &spec.fields)?;
             let given = match knobs.iter().all(|(k, v)| *v == k.default) {
                 true => given,

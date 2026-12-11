@@ -75,7 +75,7 @@ impl mr_core::Container for Fields {
 }
 
 fn parted_variant<F: Family>(held: u32) -> Port {
-    F::port::<Fields>(held).parts(Parts { parts: F::PARTS, variant: mr_core::variant(parted_variant::<F>), stated: &[], members: false })
+    F::port::<Fields>(held).parts(Parts { parts: F::PARTS, variant: mr_core::variant(parted_variant::<F>), stated: &[], members: false, input_knobs: &[] })
 }
 
 /// A port carrying fields of the elements of family `F` (as declared: holding no part): each

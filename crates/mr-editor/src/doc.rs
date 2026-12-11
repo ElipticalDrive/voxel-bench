@@ -505,7 +505,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
 
         Edit::AddInput { name, ty } => {
             free(g, name)?;
-            g.inputs.push(InputSpec { name: name.clone(), ty: ty.clone(), fields: vec![] });
+            g.inputs.push(InputSpec { name: name.clone(), ty: ty.clone(), fields: vec![], knobs: vec![] });
         }
         Edit::RemoveInput { name } => {
             input(g, name)?;

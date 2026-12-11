@@ -55,7 +55,7 @@ fn variant(held: u32) -> Port {
 }
 
 fn pair(name: &'static str) -> Port {
-    Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: crate::variant(variant), stated: &[], members: true })
+    Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: crate::variant(variant), stated: &[], members: true, input_knobs: &[] })
 }
 
 /// Reads the member `part` of its pair, and adds 100.
@@ -305,15 +305,32 @@ fn inner_variant(held: u32) -> Port {
 
 fn nest_variant(held: u32) -> Port {
     match held {
-        1 => inner_variant(0).parts(Parts { parts: INNER, variant: crate::variant(inner_variant), stated: &[], members: true }),
-        2 => plain_variant(0).parts(Parts { parts: PLAIN, variant: crate::variant(plain_variant), stated: &[], members: false }),
+        1 => inner_variant(0).parts(Parts { parts: INNER, variant: crate::variant(inner_variant), stated: &[], members: true, input_knobs: &[] }),
+        2 => plain_variant(0).parts(Parts { parts: PLAIN, variant: crate::variant(plain_variant), stated: &[], members: false, input_knobs: &[] }),
         _ => Port::of::<Nest>("").category(Category::new("nest", "a member of members and a member with a part")),
     }
 }
 
 fn nest(name: &'static str) -> Port {
-    Port { name, ..nest_variant(0) }.parts(Parts { parts: NEST, variant: crate::variant(nest_variant), stated: &[], members: true })
+    Port { name, ..nest_variant(0) }.parts(Parts { parts: NEST, variant: crate::variant(nest_variant), stated: &[], members: true, input_knobs: NEST_KNOBS })
 }
+
+/// The knobs of a nest's input node, acting on its member of a member `inner.u`: `set` makes it
+/// `set` + 10 `also`, seeing both; `also` alone does nothing of its own.
+const NEST_KNOBS: &[crate::InputKnob] = &[
+    crate::InputKnob {
+        name: "set",
+        default: 0.0,
+        doc: "u made this plus ten times `also`",
+        apply: |w, knobs| {
+            let of = |name: &str| knobs.iter().find(|k| k.0 == name).map_or(0.0, |k| k.1);
+            w[0] = (of("set") + 10.0 * of("also")) as u32;
+        },
+        member: "inner.u",
+        recompiles: false,
+    },
+    crate::InputKnob { name: "also", default: 0.0, doc: "read by `set`", apply: |_, _| {}, member: "inner.u", recompiles: false },
+];
 
 /// Reads one value (`U`, `V`, `Plain` as their word, `PlainExtra` as ten times the word and
 /// its extra), and adds 100.
@@ -436,4 +453,25 @@ fn a_member_with_a_part_on_demand_holds_it_only_where_it_is_read() {
 fn a_part_of_a_member_nobody_reads_is_neither_given_nor_fed() {
     let edge = vec!["g.out -> r.n".to_string()];
     assert_eq!(given_and_shown("read_u"), (1, 103, edge), "u alone, on one edge: neither v nor plain is given");
+}
+
+#[test]
+fn knobs_a_type_of_members_states_act_on_the_member_they_name_seeing_every_knob_of_the_node() {
+    let set = |p: &mut Program| p.set_input("n.inner.u", &InputElement::of("nest inner u", &[]), vec![7]).unwrap();
+    let shown_with = |knobs: &str| {
+        let text = format!("input n : nest{knobs}\nnode r = read_u\nedge n -> r.n\noutput shown = r.out\n");
+        let mut p = Program::compile(&Graph::parse(&text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.inputs(), [("n.inner.u".to_string(), "nest inner u".to_string())]);
+        let given = shown(&mut p, "r");
+        set(&mut p);
+        (given, shown(&mut p, "r"))
+    };
+    assert_eq!(shown_with(""), (100, 107), "at their defaults, as given");
+    assert_eq!(shown_with(" also=2"), (120, 120), "`set` runs at its default, `also` being off its own");
+    assert_eq!(shown_with(" set=3 also=2"), (123, 123));
+    // A knob reaches no member but the one it names.
+    let text = "input n : nest set=3\nnode r = read_plain\nedge n -> r.n\noutput shown = r.out\n";
+    let mut p = Program::compile(&Graph::parse(text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    p.set_input("n.plain", &InputElement::of("nest plain", &[]), vec![6]).unwrap();
+    assert_eq!(shown(&mut p, "r"), 106);
 }

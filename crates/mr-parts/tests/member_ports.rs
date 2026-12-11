@@ -46,13 +46,13 @@ fn inner_variant(held: u32) -> Port {
 fn nest_variant(held: u32) -> Port {
     match held {
         1 => Port::of::<A>("").category(Category::new("nest a", "values by index")),
-        2 => inner_variant(0).parts(Parts { parts: INNER, variant: mr_core::variant(inner_variant), stated: &[], members: true }),
+        2 => inner_variant(0).parts(Parts { parts: INNER, variant: mr_core::variant(inner_variant), stated: &[], members: true, input_knobs: &[] }),
         _ => Port::of::<Nest>("").category(Category::new("nest", "a member and a member of members")),
     }
 }
 
 fn nest(name: &'static str) -> Port {
-    Port { name, ..nest_variant(0) }.parts(Parts { parts: NEST, variant: mr_core::variant(nest_variant), stated: &[], members: true })
+    Port { name, ..nest_variant(0) }.parts(Parts { parts: NEST, variant: mr_core::variant(nest_variant), stated: &[], members: true, input_knobs: &[] })
 }
 
 fn upload(v: &Value) -> Vec<u32> {

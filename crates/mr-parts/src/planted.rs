@@ -1006,7 +1006,7 @@ pub mod sight {
     /// A knob of the view needing recompilation: it changes no value, the nodes asking it
     /// ([`mr_core::Knobs::recompiled`]) are made by it.
     pub const PRECISION: InputKnob =
-        InputKnob { name: "precision", default: 8.0, doc: "planted", apply: |_, _| {}, recompiles: true };
+        InputKnob { name: "precision", default: 8.0, doc: "planted", apply: |_, _| {}, member: "", recompiles: true };
 
     /// A view holding the stated parts whose bits are `B`.
     #[derive(Clone, Copy, Debug, Default)]
@@ -1050,7 +1050,7 @@ pub mod sight {
             _ => sight_of::<3>(words),
         };
         let variant = mr_core::variant(move |held| sight_variant(words, held));
-        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"], members: false })
+        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"], members: false, input_knobs: &[] })
     }
 
     /// A port named `name` of the view as declared (holding none), stored for the API `words`.

@@ -168,7 +168,7 @@ fn variant(held: u32) -> Port {
     Port::of::<View>("view").category(Category::new(
         "camera data",
         "Where a viewer stands, the point it looks at, the size of the output and the lens.",
-    )).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES, members: false })
+    )).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES, members: false, input_knobs: &[] })
 }
 
 /// The knobs of an input node of camera data (`input view : camera data level=1`): `level`
@@ -183,6 +183,7 @@ pub const HEADROOM: InputKnob = InputKnob {
     default: 0.0,
     doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
     apply: |_, _| {},
+    member: "",
     recompiles: true,
 };
 
@@ -192,6 +193,7 @@ pub const PRECISION: InputKnob = InputKnob {
     default: 8.0,
     doc: "The bits after the point the colour given out holds at least.",
     apply: |_, _| {},
+    member: "",
     recompiles: true,
 };
 
@@ -202,6 +204,7 @@ pub const WHITE: InputKnob = InputKnob {
     default: 0.0,
     doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
     apply: |_, _| {},
+    member: "",
     recompiles: false,
 };
 
@@ -214,12 +217,16 @@ pub const LEVEL: InputKnob = InputKnob {
     name: "level",
     default: 0.0,
     doc: "At 1, makes every view level: the eye's height kept, looking up or down by lens shift only.",
-    apply: |words, _| {
+    apply: |words, knobs| {
+        if knobs.iter().all(|&(n, v)| n != "level" || v == 0.0) {
+            return;
+        }
         let v = View::of(words);
         let l = level(&v);
         let bits = |f: f32| f.to_bits();
         [words[3], words[4], words[5], words[9]] = [bits(l.target[0]), bits(l.target[1]), bits(l.target[2]), bits(l.shift)];
     },
+    member: "",
     recompiles: false,
 };
 

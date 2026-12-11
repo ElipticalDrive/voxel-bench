@@ -105,13 +105,25 @@ pub struct InputKnob {
     pub default: f64,
     /// What it does, in one sentence (the knob's hint).
     pub doc: &'static str,
-    /// Makes one element in its stored form what the node hands on at the knob's value `v`, in
-    /// place; one already so made is unchanged.
-    pub apply: fn(element: &mut [u32], v: f64),
+    /// Makes one element in its stored form what the node hands on at the values `knobs` of
+    /// every knob of its node (each by name), in place; one already so made is unchanged. It runs
+    /// when any of them is off its default, so it reads its own value to know whether to act.
+    pub apply: fn(element: &mut [u32], knobs: &[(&str, f64)]),
+    /// The member it acts on, by its path (`PART.SUB`), for a knob a type of members states
+    /// ([`crate::Parts::input_knobs`]): `apply` is given that member's elements. Empty: the
+    /// type's own elements.
+    pub member: &'static str,
     /// Whether it is a knob needing recompilation: its value reaches, at compile time, every
     /// node fed the value through the edges of its type, and a change of it is complete only
     /// once every node whose code asked it is compiled again ([`crate::Program::incomplete`]).
     pub recompiles: bool,
+}
+
+impl PartialEq for InputKnob {
+    /// The same knob: all but `apply`, which a name and a member tell apart.
+    fn eq(&self, o: &InputKnob) -> bool {
+        (self.name, self.default, self.doc, self.member, self.recompiles) == (o.name, o.default, o.doc, o.member, o.recompiles)
+    }
 }
 
 /// One number of a stored type's element, named for text (an input node's value given in the

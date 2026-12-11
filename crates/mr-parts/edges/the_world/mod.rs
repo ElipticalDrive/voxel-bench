@@ -34,7 +34,7 @@ fn variant(held: u32) -> Port {
 /// A port carrying the world, holding the parts its node reads ([`Port::reads`]) or gives
 /// ([`Port::gives`]).
 pub fn port(name: &'static str) -> Port {
-    Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true })
+    Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] })
 }
 
 /// What a world states of its own: its geometry, its colours ([`materials::Coloured`]), its

@@ -37,6 +37,10 @@ pub struct Parts {
     /// alone ([`crate::members`]). A node reading a part is given only that member, and a member
     /// no node reads is neither fed, stored nor bound.
     pub members: bool,
+    /// The knobs an input node of the type holds besides its value, each acting on the member
+    /// its path names ([`crate::InputKnob::member`]); a type of members states them here, having
+    /// no stored form. Empty: none.
+    pub input_knobs: &'static [crate::InputKnob],
 }
 
 /// Gives a type's port holding the parts whose bits are set ([`Parts::variant`]).

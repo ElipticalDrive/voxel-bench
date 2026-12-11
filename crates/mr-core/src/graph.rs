@@ -180,6 +180,10 @@ pub struct InputSpec {
     pub ty: String,
     /// The fields the value is given with, by name.
     pub fields: Vec<(String, f64)>,
+    /// The knobs, with their values, handed to it as a member of an input node of a type of
+    /// members stating them ([`crate::Parts::input_knobs`]), their paths taken from where it is
+    /// ([`crate::InputKnob::member`]); empty in graph text.
+    pub knobs: Vec<(crate::InputKnob, f64)>,
 }
 
 /// The name of an input node's one output.
@@ -306,6 +310,7 @@ impl Graph {
                         name: name.to_string(),
                         ty: rest[..words].join(" "),
                         fields: knobs(&rest[words..], line, &[])?,
+                        knobs: vec![],
                     })
                 }
                 ["kernel", name, "=", devices] => g.kernels.push((

@@ -519,7 +519,7 @@ impl Described {
                 out.push(FieldAbout { name: name.into(), value: given(name).unwrap_or(0.0), default: Some(0.0), doc: "" });
             }
             // The input node's knobs, no part of its value: their defaults where unsaid.
-            for k in port.stored.map_or(&[][..], |s| s.input_knobs) {
+            for k in input::declared(port) {
                 let value = given(k.name).unwrap_or(k.default);
                 out.push(FieldAbout { name: k.name.into(), value, default: Some(k.default), doc: k.doc });
             }
