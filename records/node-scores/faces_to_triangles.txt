@@ -1,3 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-faces_to_triangles vs face_triangles (scalar on cpu; fed by face_list, random_changes)	triangles	114464/114464
+faces_to_triangles vs face_triangles (scalar on cpu; fed by face_list, random_changes, random_pictures)	triangles	114464/114464
+faces_to_triangles vs face_triangles (scalar on cpu; textures without; fed by face_list, random_changes, random_pictures)	triangles	114464/114464
+faces_to_triangles vs face_triangles (scalar on cpu; textures without; triangles gives no coordinates; fed by face_list, random_changes, random_pictures)	triangles	114464/114464
+faces_to_triangles vs face_triangles (scalar on cpu; triangles gives no coordinates; fed by face_list, random_changes, random_pictures)	triangles	114464/114464
