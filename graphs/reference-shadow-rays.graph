@@ -1,0 +1,22 @@
+# The reference renderer under the world's lights with shadows: the reference renderer's camera,
+# cells and rays, shaded by the reference of shadow rays. What a pipeline shading by shadow rays
+# is checked against.
+input view : camera data w=320 h=200
+node cam = pinhole_reference
+edge view -> cam.view
+input world : world
+node cells = cell_walk
+node rays = pixel_rays
+node shade = shadow_reference
+edge world -> cells.changes
+edge cam.camera -> rays.camera
+edge cells.query -> rays.query
+edge view -> rays.view
+edge rays.hits -> shade.hits
+edge world -> shade.materials
+edge world -> shade.sky
+edge world -> shade.lights
+edge cam.camera -> shade.camera
+edge cells.query -> shade.query
+edge view -> shade.view
+output image = shade.colour

@@ -1,0 +1,23 @@
+# The spine shaded under the world's lights by shadow rays: each light's ray from the hit point
+# through the same walk, the sky the world's.
+input view : camera data w=320 h=200
+node cam = pinhole_camera
+edge view -> cam.view
+input world : world
+node store = dense_grid
+node walk = dda
+node prim = primary
+node shade = shadow_rays
+edge world -> store.changes
+edge store.volume -> walk.volume
+edge cam.camera -> prim.camera
+edge walk.query -> prim.query
+edge prim.hits -> shade.hits
+edge world -> shade.materials
+edge world -> shade.sky
+edge world -> shade.lights
+edge cam.camera -> shade.camera
+edge walk.query -> shade.query
+edge view -> prim.view
+edge view -> shade.view
+output image = shade.colour
