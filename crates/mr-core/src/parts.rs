@@ -328,7 +328,11 @@ impl Table<'_> {
         for v in per_node.values_mut() {
             v.sort_by(|a, b| a.0.cmp(b.0));
         }
-        twice.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        // The smaller value first, whichever was met first: the refusal reads the same each time.
+        for t in &mut twice {
+            (t.2, t.3) = (t.2.min(t.3), t.2.max(t.3));
+        }
+        twice.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)).then(a.3.total_cmp(&b.3)));
         twice.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
         let errors = twice
             .into_iter()
