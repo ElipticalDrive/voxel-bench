@@ -207,13 +207,21 @@ fn late_edges_from_one_output_each_carry_its_value() {
     }
 }
 
-/// A value carried late into a writer compiled into its reader (spine-colour-matrix.graph's
-/// shown node and a second of its component behind it, reading it fused): frame by frame, as the size changes (to no pixels and
+/// spine.graph with the library's grading technique behind its output.
+fn spine_graded() -> String {
+    let lib = mr_parts::library();
+    let graded = |c: &mr_core::Component| c.meta.contains(&("is", "technique")) && c.meta.contains(&("effect", "grading"));
+    let name = lib.components().iter().map(|(n, _)| *n).find(|n| lib.component(n).is_some_and(|c| graded(&c))).unwrap();
+    mr_testing::behind_the_output(&graph_text("spine.graph"), name)
+}
+
+/// A value carried late into a writer compiled into its reader (the spine with a grading node
+/// shown and a second of its component behind it, reading it fused): frame by frame, as the size changes (to no pixels and
 /// back), what the graph shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot be
 /// opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
-    let text = graph_text("spine-colour-matrix.graph");
+    let text = spine_graded();
     let one = Graph::parse(&text).unwrap();
     let (post_id, component) = (mr_testing::shown(&one).id.as_str(), mr_testing::shown(&one).component.as_str());
     let out = one.outputs[0].1.to_string();
