@@ -68,3 +68,25 @@ fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     assert!(p.incomplete("headroom", 0.0).is_empty());
     assert!(p.incomplete("precision", 12.0).is_empty(), "nothing asks the precision");
 }
+
+#[test]
+fn the_colour_is_made_in_the_form_of_the_headroom_its_code_is_compiled_for() {
+    use mr_parts::image::{by_headroom, AtHeadroom, Rgb, HIGHEST};
+    let c = [-0.5, 3.0, 20.0];
+    assert_eq!(*Rgb::at::<0>(c), [-0.5, 1.0, 1.0]);
+    assert_eq!(*Rgb::at::<2>(c), [-0.5, 3.0, 4.0]);
+    struct Top;
+    impl AtHeadroom for Top {
+        type Out = f32;
+        fn make<const H: u32>(self) -> f32 {
+            Rgb::at::<H>([f32::MAX; 3])[0]
+        }
+    }
+    let at = |h: f64| {
+        let k = mr_core::Knobs { recompiling: vec![("headroom", h)], ..Default::default() };
+        by_headroom(&k, Top)
+    };
+    assert_eq!(by_headroom(&mr_core::Knobs::default(), Top), 1.0, "none reaching it: 0");
+    assert_eq!(at(2.0), 4.0);
+    assert_eq!(at(9.0), (1u32 << HIGHEST) as f32, "above the highest: the highest");
+}
