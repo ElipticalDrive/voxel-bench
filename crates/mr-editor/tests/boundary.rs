@@ -226,28 +226,25 @@ fn a_world_chosen_for_one_input_feeds_the_others_it_can() {
     settled(&mut e, SIZE);
 }
 
-/// The toolbar's inputs menu: every input some world feeds, each with exactly the worlds feeding
-/// it; a world picked for one input (the sky) feeds that input alone, the other keeping its
-/// own; the graph runs with its inputs from two worlds.
+/// The toolbar's one world chooser on a graph of two world inputs: each input some world feeds
+/// is listed with exactly the worlds feeding it; one picked feeds both inputs; the graph runs.
 #[test]
-fn a_world_picked_for_one_input_feeds_that_input_alone() {
+fn the_world_chooser_feeds_every_world_input_of_a_graph() {
     let mut e = editor(&two_worlds());
     let tests = mr_testing::tests_world();
     let graph = open(&e).doc.graph().clone();
-    let listed = boundary::sources(&graph, &e.library);
-    let mut names: Vec<_> = listed.iter().map(|(i, _)| i.as_str()).collect();
-    names.sort();
-    assert_eq!(names, ["sky", "world"]);
-    for (input, worlds) in &listed {
-        let ty = &graph.inputs.iter().find(|i| &i.name == input).unwrap().ty;
+    let listed = boundary::feeders(&graph, &e.library);
+    for input in ["sky", "world"] {
+        let ty = &graph.inputs.iter().find(|i| i.name == input).unwrap().ty;
         let feeding: Vec<_> = e.library.feeding(ty).iter().map(|w| w.name).collect();
-        assert_eq!(worlds.iter().map(|w| w.name).collect::<Vec<_>>(), feeding, "{input}");
+        let offered: Vec<_> = listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == input)).map(|(w, _)| w.name).collect();
+        assert_eq!(offered, feeding, "{input}");
     }
-    let other = listed[0].1.iter().map(|w| w.name).find(|w| *w != tests).expect("another world");
-    make(&mut e, &[&format!("world sky {other}")]);
+    let other = listed.iter().map(|(w, _)| w.name).find(|w| *w != tests).expect("another world");
+    make(&mut e, &[&format!("worlds {other}")]);
     let mut chosen = open(&e).around.worlds.clone();
     chosen.sort();
-    let want = [("sky", other), ("world", tests)].map(|(i, w)| (i.to_string(), w.to_string()));
+    let want = [("sky", other), ("world", other)].map(|(i, w)| (i.to_string(), w.to_string()));
     assert_eq!(chosen, want.to_vec());
     settled(&mut e, SIZE);
 }
@@ -728,10 +725,7 @@ fn pictured() -> Editor {
          edge view -> shade.view\nedge cells -> shade.pictures\noutput image = shade.colour\n";
     let mut e = unchosen(text);
     let world = textured(&e);
-    let inputs: Vec<String> = boundary::sources(open(&e).doc.graph(), &e.library).into_iter().map(|(i, _)| i).collect();
-    for i in inputs {
-        make(&mut e, &[&format!("world {i} {world}")]);
-    }
+    make(&mut e, &[&format!("worlds {world}")]);
     e
 }
 
@@ -739,10 +733,10 @@ fn pictured() -> Editor {
 fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     let mut e = pictured();
     // The world is listed for the pictures, its knobs shown.
-    let sources = boundary::sources(open(&e).doc.graph(), &e.library);
-    assert!(sources.iter().any(|(i, w)| i == "cells" && w.iter().any(|w| w.name == textured(&e))), "{:?}", sources.iter().map(|s| &s.0).collect::<Vec<_>>());
+    let feeders = boundary::feeders(open(&e).doc.graph(), &e.library);
+    let inputs: Vec<String> = feeders.iter().find(|(w, _)| w.name == textured(&e)).map(|(_, i)| i.clone()).unwrap_or_default();
+    assert!(inputs.iter().any(|i| i == "cells"), "{inputs:?}");
     // One of its inputs holds its settings, the others say they are fed by the same world.
-    let inputs: Vec<String> = sources.iter().map(|s| s.0.clone()).collect();
     let rows = |i: &String| lines(&e, i).into_iter().filter_map(|l| if let Line::Row(r) = l { Some(r) } else { None }).collect::<Vec<_>>();
     let held: Vec<Vec<Row>> = inputs.iter().map(rows).filter(|r| r.iter().any(|r| r.name == "size")).collect();
     assert_eq!(held.len(), 1, "{inputs:?}");

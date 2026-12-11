@@ -691,13 +691,6 @@ pub fn feeders<'a>(graph: &Graph, library: &'a Described) -> Vec<(&'a WorldAbout
     library.worlds.iter().map(|w| (w, fed(w))).filter(|(_, inputs)| !inputs.is_empty()).collect()
 }
 
-/// Per input of `graph` some world feeds, its name and the worlds feeding it: the sources an
-/// input can be fed from, whatever the input is (the world, its lighting, its materials).
-pub fn sources<'a>(graph: &Graph, library: &'a Described) -> Vec<(String, Vec<&'a WorldAbout>)> {
-    let fed = graph.inputs.iter().map(|i| (i.name.clone(), library.feeding(&i.ty)));
-    fed.filter(|(_, worlds)| !worlds.is_empty()).collect()
-}
-
 /// The changes that make `world` feed every input of `graph` it can; refused if it feeds none.
 pub fn everywhere(graph: &Graph, library: &Described, world: &str) -> Result<Vec<Change>, String> {
     let all = feeders(graph, library);

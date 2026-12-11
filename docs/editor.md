@@ -408,15 +408,13 @@ world's settings as rows and `paused` (P in the View holds every world's values)
 feeds every input of the types it offers, and the others say `fed by the same world`. An input
 nothing feeds, with no fields, says `empty value`; one the graph does not read says `not read:
 dropped when compiled` and is dim.
-The toolbar's 🌍 button names the worlds chosen and opens the worlds' picker (so do Ctrl+W
-and `🌍 a world for all…` atop the 📥 menu): each world that feeds an input of the shown graph,
-✔ beside those chosen, with its description and, at its right, a picture of it where a type it
+The toolbar's 🌍 button names the worlds chosen and opens the worlds' picker (so does Ctrl+W):
+each world that feeds an input of the shown graph, ✔ beside those chosen, with its description and, at its right, a picture of it where a type it
 feeds is one an edge type shows (its first value at its settings' defaults, made at the first
 asking and kept; no type a world feeds is shown yet, so no world has one). Chips of the inputs each feeds, typing, the arrows and Enter as in the
 Open picker; hovering a world shows its card: its description, the inputs it feeds, each setting
 with its default and what it is, its picture larger. Picking one makes it feed every input it
-can. The 📥 inputs menu beside it lists each input some world feeds (`lighting ← WORLD`), each
-with the worlds that feed it: one click makes that world feed that input alone.
+can: one world for the whole graph.
 
 **An output node** shows its name, its type, where it goes (`to view`, `to file PATH`, `to
 nowhere`: a picker; `view` where a tile can show the value), and its features as rows, one
