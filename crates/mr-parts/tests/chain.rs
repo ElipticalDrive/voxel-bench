@@ -11,10 +11,44 @@ use mr_testing::{compiled, graph, outputs_at};
 const SIZE: [u32; 2] = [64, 40];
 
 /// The view `g` is given at [`SIZE`].
+/// The view `g` is given at [`SIZE`], as the program holds it: holding every part its type gives
+/// on demand (the frame's number, 1, among them), which the chain drops where no effect reads
+/// it.
 fn view(g: &Graph) -> (String, InputElement, Vec<u32>) {
     let mut sized = mr_parts::sized(g, SIZE).unwrap();
     assert_eq!(sized.len(), 1, "one view");
-    sized.remove(0)
+    let (name, element, _) = sized.remove(0);
+    let port = mr_core::input::stored_type(&mr_parts::library(), &element.ty).unwrap();
+    let all = port.parts.as_ref().map_or(0, |p| (1 << p.parts.len()) - 1);
+    let whole = port.holding(all);
+    let spec = g.inputs.iter().find(|i| i.name == name).unwrap();
+    let mut fields = spec.fields.clone();
+    fields.extend([("w".into(), SIZE[0] as f64), ("h".into(), SIZE[1] as f64), ("frame".into(), 1.0)]);
+    let fields: Vec<_> = fields.into_iter().filter(|(f, _)| whole.stored.unwrap().fields.iter().any(|x| x.name == f)).collect();
+    let words = mr_core::input::with_fields(&whole, None, &fields).unwrap().unwrap();
+    (name, InputElement::given(&element.ty, &port, all), words)
+}
+
+/// `g` giving besides its outputs the first node output of each type it gives none of (named
+/// `NODE_PORT`), as an output named for what it gives is added for a post effect needing it.
+fn giving_more(g: &Graph) -> Graph {
+    let lib = mr_parts::library();
+    let ty = |node: &str, port: &str| {
+        let n = g.nodes.iter().find(|n| n.id == node).unwrap();
+        lib.component(&n.component).unwrap().outputs.iter().find(|o| o.name == port).unwrap().category_name()
+    };
+    let mut text = g.to_string();
+    let mut given: Vec<String> = g.outputs.iter().map(|(_, e)| ty(&e.node, &e.port)).collect();
+    for n in &g.nodes {
+        for o in &lib.component(&n.component).unwrap().outputs {
+            let t = o.category_name();
+            if o.stored.is_some() && !given.contains(&t) {
+                text += &format!("output {}_{} = {}.{}\n", n.id, o.name, n.id, o.name);
+                given.push(t);
+            }
+        }
+    }
+    Graph::parse_in(&text, &lib).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// One frame of `g`'s outputs at [`SIZE`]; `None` where its devices cannot be opened here.
@@ -80,28 +114,33 @@ fn given_type(g: &Graph) -> String {
 }
 
 /// The post effects refining what `g` gives at its first output (one output carrying an input
-/// of that output's type) and reading nothing but that and the view, with a reference.
+/// of that output's type) and reading nothing but what its outputs give and the view, with a
+/// reference.
 fn fed_effects(g: &Graph) -> Vec<(&'static str, Component)> {
     let lib = mr_parts::library();
     let (shown, viewed) = (given_type(g), view(g).1.ty);
+    let types: Vec<String> = (0..g.outputs.len()).map(|k| {
+        let e = &g.outputs[k].1;
+        let n = g.nodes.iter().find(|n| n.id == e.node).unwrap();
+        lib.component(&n.component).unwrap().outputs.iter().find(|o| o.name == e.port).unwrap().category_name()
+    }).chain([viewed]).collect();
     let reference = |c: &Component| mr_core::meta::meaning(&lib, c) == Some(mr_core::Meaning::Reference);
     let refining = |c: &Component| c.outputs.len() == 1 && !c.outputs[0].carries.is_empty() && c.outputs[0].category_name() == shown;
-    let fed = |c: &Component| c.inputs.iter().all(|i| [&shown, &viewed].contains(&&i.category_name()));
+    let fed = |c: &Component| c.inputs.iter().all(|i| types.contains(&i.category_name()));
     lib.components().iter().map(|(n, _)| *n).filter_map(|n| Some((n, lib.component(n)?)))
         .filter(|(_, c)| refining(c) && fed(c) && !reference(c) && mr_core::check::has_reference(&lib, c)).collect()
 }
 
 /// `effect` at `knobs` run by a chain on `given`, the outputs of `g`, for two frames, with the
-/// view as the chain reads it (the parts its effects read); and the rounding bound its chain's
+/// view as the program holds it ([`view`]); and the rounding bound its chain's
 /// components state.
 fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> Result<(Vec<Vec<u32>>, u64), String> {
     let lib = mr_parts::library();
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(effect, knobs)]);
+    let seen = view(g);
     let mut all: Vec<InputElement> = given.iter().map(|o| InputElement { ty: o.ty.clone(), parts: o.parts.clone() }).collect();
-    all.push(view(g).1);
-    let made = chain.graph(&all)?;
-    let bound = mr_testing::rounding_bound(&lib, &made);
-    let seen = mr_parts::sized(&made, SIZE)?.remove(0);
+    all.push(seen.1.clone());
+    let bound = mr_testing::rounding_bound(&lib, &chain.graph(&all)?);
     let frames = (0..2).map(|_| chain.frame(given, &seen).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
     Ok((frames, bound))
 }
@@ -110,7 +149,7 @@ fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> 
 /// runs by a chain on the spine's outputs, two frames, each as large as what it refines.
 #[test]
 fn each_post_effect_runs_after_the_spine() {
-    let g = graph("spine.graph");
+    let g = giving_more(&graph("spine.graph"));
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
     assert!(!effects.is_empty(), "no post effect fed by the spine");
@@ -120,7 +159,8 @@ fn each_post_effect_runs_after_the_spine() {
     }
 }
 
-/// Every post effect refining what the spine gives, run by a chain on the spine's outputs, gives
+/// Every post effect refining what the spine gives (it giving besides an output of each type
+/// its nodes give, its hits among them), run by a chain on the spine's outputs, gives
 /// what each reference judging it gives run so at its policy's setting (shared knobs at their
 /// defaults on both, as the component checks have them), within the rounding bound its chain
 /// states; one lossy by design ([`mr_core::Loss::Design`]) is held to no bound by its checks,
@@ -128,11 +168,14 @@ fn each_post_effect_runs_after_the_spine() {
 #[test]
 fn each_post_effect_by_the_chain_is_its_reference() {
     let lib = mr_parts::library();
-    let g = graph("spine.graph");
+    let g = giving_more(&graph("spine.graph"));
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
     let bounded: Vec<_> = effects.iter().filter(|(_, c)| !matches!(c.loss, mr_core::Loss::Design)).collect();
     assert!(!bounded.is_empty(), "no post effect held to a bound");
+    // The spine giving more than its colour, effects reading what besides are compared too.
+    let besides = |c: &Component| c.inputs.iter().filter(|i| i.ty != c.outputs[0].ty && i.category_name() != view(&g).1.ty).count();
+    assert!(bounded.iter().any(|(_, c)| besides(c) > 0), "no effect reading more than its colour and the view");
     let mut differ = vec![];
     for (name, c) in bounded {
         let (mine, bound) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));

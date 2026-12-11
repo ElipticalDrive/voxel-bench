@@ -145,7 +145,8 @@ impl Chain {
     }
 
     /// The chain run once on `outputs` (a graph's after a frame) and `view` (the view's input
-    /// value, as the graph was given it): the last effect's output. The program is made at the
+    /// value as the program holds it): the last effect's output. Each is taken as the parts its
+    /// effects read, those besides dropped where it enters ([`mr_core::input::narrowed`]). The program is made at the
     /// first frame and anew when the types given change (its histories then start again).
     pub fn frame(&mut self, outputs: &[Output], view: &(String, InputElement, Vec<u32>)) -> Result<Output, String> {
         let mut given: Vec<Given> = outputs

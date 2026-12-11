@@ -107,8 +107,10 @@ impl Program {
 
     /// Sets input node `name`'s value (in its type's stored form), made of `element`, from the
     /// next frame on, until set again. Unlike a knob it remakes no node and builds nothing.
-    /// Refused, with nothing changed, when there is no such input (one nothing reads is
-    /// dropped), when it holds another element than `element` ([`Program::input_element`]),
+    /// A value holding parts besides those its readers read is taken without them
+    /// ([`crate::input::narrowed`]). Refused, with nothing changed, when there is no such input
+    /// (one nothing reads is dropped), when it holds another element than `element` (but for
+    /// such parts besides, [`Program::input_element`]),
     /// when the words are not whole elements, or when the program has failed.
     pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
         let words: Arc<[u32]> = words.into();
@@ -123,6 +125,13 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
+        // A value holding parts besides those its readers read: those dropped where it enters.
+        let narrow = self.input_element(name)?.clone();
+        let mine = !self.producers.iter().any(|p| p.has(name));
+        let (element, words) = match narrow.within(element) && mine {
+            true => (&narrow, crate::input::narrowed(&self.giver(name)?.port, element, &words)?.into()),
+            false => (element, words),
+        };
         if let Some(why) = self.input_element(name)?.refuses(name, element) {
             return Err(why);
         }
