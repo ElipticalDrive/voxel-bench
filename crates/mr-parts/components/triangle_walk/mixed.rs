@@ -17,8 +17,8 @@ impl Edges {
     /// The nearest triangle (of equal ones the first) met by `ray`, its edges its own if `closed`.
     fn nearest<O: Set>(&self, ray: &Ray, tmax: f32, closed: bool) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-        let mut best: Option<(f64, V, bool, u16)> = None;
-        for tri in self.0.iter() {
+        let mut best: Option<(f64, V, bool, u16, usize)> = None;
+        for (i, tri) in self.0.iter().enumerate() {
             let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
             let n = cross(sub(b, a), sub(c, a));
             let towards = dot(n, d);
@@ -32,10 +32,13 @@ impl Edges {
                 side > 0.0 || (closed && side == 0.0)
             };
             if [(a, b), (b, c), (c, a)].into_iter().all(inside) {
-                best = Some((t, n, towards < 0.0, tri.material));
+                best = Some((t, n, towards < 0.0, tri.material, i));
             }
         }
-        best.map(|(t, n, facing, m)| Hit::new(t as f32, ray_query::cell_behind64(o, d, t), m).orientation(|| triangles::orientation(n, facing)))
+        best.map(|(t, n, facing, m, i)| {
+            let weights = || triangles::reference::weights_of(&self.0[i], i as u32, o, d, t);
+            Hit::new(t as f32, ray_query::cell_behind64(o, d, t), m).orientation(|| triangles::orientation(n, facing)).with::<ray_query::Weights>(weights)
+        })
     }
 }
 

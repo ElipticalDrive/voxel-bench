@@ -114,6 +114,12 @@ fn through(map: &Picture, faces: &[[Option<Face>; 6]], material: u16, side: usiz
     }
     let x = f.at[0].saturating_add(((place[0] * w as f32) as u32).min(w - 1));
     let y = f.at[1].saturating_add(((place[1] * h as f32) as u32).min(h - 1));
+    read(map, [x, y])
+}
+
+/// The texel `[x, y]` of the map (from its top left), `None` outside it: the one read of the
+/// map every mapping ends in (in WGSL `$self.map_texel`, [`texel_wgsl`]).
+fn read(map: &Picture, [x, y]: [u32; 2]) -> Option<Vec3> {
     let [mw, mh] = map.size;
     if x >= mw || y >= mh {
         return None;
@@ -308,7 +314,9 @@ pub(crate) use picture_file;
 
 /// The same as [`Textures::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
 /// textures`), its textures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
-/// of material `m` on `side` at `place` through its mapping, or `c` where it has no texture there.
+/// of material `m` on `side` at `place` through its mapping, or `c` where it has no texture there;
+/// `$self.map_texel(x, y, c)` the texel `[x, y]` of the map, `c` outside it (the one read of the
+/// map, which the mapping ends in).
 macro_rules! texel_wgsl {
     () => {
         "fn $self.texel(m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
@@ -322,7 +330,10 @@ macro_rules! texel_wgsl {
     if (w == 0u || h == 0u) { return c; }
     let x = $any.pictures(f + 1u).w + min(u32(place.x * f32(w)), w - 1u);
     let y = $any.pictures(f + 2u).w + min(u32(place.y * f32(h)), h - 1u);
-    let map = 1u + 30u * count;
+    return $self.map_texel(x, y, c);
+}
+fn $self.map_texel(x: u32, y: u32, c: vec3<f32>) -> vec3<f32> {
+    let map = 1u + 30u * $any.pictures(0u).w;
     let mw = $any.pictures(map).w;
     if (x >= mw || y >= $any.pictures(map + 1u).w) { return c; }
     let t = map + 2u + 3u * (y * mw + x);

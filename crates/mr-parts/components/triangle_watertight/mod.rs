@@ -92,18 +92,19 @@ pub struct Mesh(triangles::Value, f32);
 impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin, ray.dir);
-        // The nearest so far: t, the triangle, the side met.
-        let mut best: Option<(f32, &Triangle, bool)> = None;
-        for tri in self.0.iter() {
+        // The nearest so far: t, the triangle, the side met, its index.
+        let mut best: Option<(f32, &Triangle, bool, u32)> = None;
+        for (i, tri) in (0u32..).zip(self.0.iter()) {
             if let Some((t, facing)) = meet(tri, o, d, tmax)
                 && best.is_none_or(|(b, ..)| t < b)
             {
-                best = Some((t, tri, facing));
+                best = Some((t, tri, facing, i));
             }
         }
-        best.map(|(t, tri, facing)| {
+        best.map(|(t, tri, facing, i)| {
             Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material)
                 .orientation(|| tri.orientation(facing))
+                .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i))
         })
     }
 }
@@ -277,7 +278,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
         knobs: vec![KnobDecl {
             name: "behind",
             default: ray_query::BEHIND as f64,
