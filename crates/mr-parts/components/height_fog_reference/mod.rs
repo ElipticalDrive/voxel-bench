@@ -1,4 +1,5 @@
-//! The reference of height fog on one finished image, written another way than the technique:
+//! The reference of height fog (rendering: it reads the world's lights) over the shaded colours,
+//! written another way than the technique:
 //! each pixel's optical depth tau is the integral of the density `density` exp(-`falloff` (y -
 //! `base`)) over its ray from its start (height 0) to its hit, in f64 by `exp_m1`
 //! ([`sky::medium::height_depth`]), and its colour c + (sky - c) (1 - exp(-tau)) in f64,

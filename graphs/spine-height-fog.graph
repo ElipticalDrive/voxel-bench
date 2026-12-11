@@ -1,5 +1,6 @@
-# The spine with height fog on its finished image inside the graph: its colours seen through
-# fog thinning with height along the primary hits' rays, by height_fog ahead of the output node.
+# The spine with height fog over its shaded colours (rendering: it reads the world's lights):
+# its colours seen through fog thinning with height along the primary hits' rays, by height_fog
+# ahead of the output node.
 input view : camera data w=320 h=200 lighting=1
 node cam = pinhole_camera
 edge view -> cam.view
