@@ -1,7 +1,7 @@
 //! A day's light in a frame: the spine shaded by shadow rays under the sun and sky of the
 //! generators of an hour (`day_sunlight`, `day_lights`) renders, and two hours give different
 //! images. A world with a sky (one feeding lights and sky) feeds the sunlight of the same
-//! generator at its settings of the same names.
+//! generator at its input's knobs of the same names.
 use mr_core::Graph;
 use mr_parts::image::Image;
 
@@ -64,8 +64,24 @@ fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
     out[0].1.to_vec()
 }
 
+/// `words`, a world's stored lights, as its input node hands them on at the world input's knobs
+/// `said` (by name, the rest at their defaults): each light made by every knob acting on the
+/// member `lighting.lights` (`n` words a light), each seeing the values of all.
+fn at_the_day(w: &mr_parts::World, n: usize, mut words: Vec<u32>, said: &[(&str, f64)]) -> Vec<u32> {
+    let said: Vec<(String, f64)> = said.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+    let knobs = mr_core::input::knobs(&(w.port)("world"), &said);
+    let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.name, *v)).collect();
+    if knobs.iter().all(|(k, v)| *v == k.default) {
+        return words;
+    }
+    for (k, _) in knobs.iter().filter(|(k, _)| k.member == "lighting.lights") {
+        words.chunks_mut(n).for_each(|e| (k.apply)(e, &values));
+    }
+    words
+}
+
 #[test]
-fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
+fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     // The types of the world's lighting as the graph lit by the world's sun reads them.
@@ -73,9 +89,10 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
     let ty = |input: &str| {
         let shown = inputs.iter().find(|i| i.0 == input);
         let shown = &shown.unwrap_or_else(|| panic!("{input}: {inputs:?}")).1;
-        mr_core::input::stored_type(&lib, shown).expect("a stored type").ty
+        mr_core::input::stored_type(&lib, shown).expect("a stored type")
     };
-    let (sun, sky) = (ty("world.lighting.lights"), ty("world.lighting.sky"));
+    let (lights, sky) = (ty("world.lighting.lights"), ty("world.lighting.sky").ty);
+    let (sun, n) = (lights.ty, lights.stored.expect("stored").words);
     let all = mr_parts::worlds();
     let lit: Vec<_> = all.iter().filter(|w| w.1.member_of(sky).is_some()).collect();
     assert!(!lit.is_empty(), "no world has a sky");
@@ -87,16 +104,12 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_settings() {
     for (hour, latitude, day) in days {
         let want = generated(hour, latitude, day);
         for (name, w) in &lit {
-            let mut values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
-            for (setting, v) in [("hour", hour), ("latitude", latitude), ("day", day)] {
-                let i = w.settings.iter().position(|s| s.0 == setting);
-                let i = i.unwrap_or_else(|| panic!("{name}: no {setting}"));
-                values[i] = v;
-            }
-            let feed = w.member_of(sun).unwrap();
-            let mut fed = feed(&values);
-            assert_eq!(fed(), want, "{name} at hour {hour}, latitude {latitude}, day {day}");
-            assert_eq!(fed(), want, "{name}: the same the next value");
+            let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+            let mut fed = w.member_of(sun).unwrap()(&values);
+            let knobs = [("hour", hour), ("latitude", latitude), ("day", day)];
+            let at = at_the_day(w, n, fed(), &knobs);
+            assert_eq!(at, want, "{name} at hour {hour}, latitude {latitude}, day {day}");
+            assert_eq!(at_the_day(w, n, at.clone(), &knobs), want, "{name}: made twice, the same");
         }
     }
 }

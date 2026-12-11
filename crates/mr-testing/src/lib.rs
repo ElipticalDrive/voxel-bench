@@ -85,15 +85,12 @@ pub fn graph(name: &str) -> Graph {
 
 /// The settings by which the tests know their world, in its order, with their defaults: they
 /// name no world (no part is named outside itself), and a program feeds no world unless one is
-/// chosen where several could feed an input. Its sky gives it a sun: the hour, latitude, day and the sun's angular size
-/// after its own.
-pub const TEST_WORLD_SETTINGS: [(&str, f64); 7] = [
+/// chosen where several could feed an input. Its sky gives it a sun: the sun's angular size
+/// after its own (its day is the world input's knobs).
+pub const TEST_WORLD_SETTINGS: [(&str, f64); 4] = [
     ("size", 32.0),
     ("edits", 0.0),
     ("seed", 0.0),
-    ("hour", 12.0),
-    ("latitude", 45.0),
-    ("day", 80.0),
     ("sun_size", 0.0),
 ];
 
@@ -681,25 +678,39 @@ pub fn as_reference_within(
     frames: usize,
     steps: u64,
 ) -> Option<Result<(), String>> {
-    let g = graph(name);
+    let ran = as_reference_at(&graph(name), reference, world, settings, s, frames, steps);
+    ran.map(|r| r.map_err(|e| format!("{name}: {e}")))
+}
+
+/// As [`as_reference_within`], of the graph `g` as given (its input nodes' knobs among its
+/// fields, as graph text says them).
+pub fn as_reference_at(
+    g: &Graph,
+    reference: &Graph,
+    world: &str,
+    settings: &[(&str, f64)],
+    s: [u32; 2],
+    frames: usize,
+    steps: u64,
+) -> Option<Result<(), String>> {
     let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-    let program = match compiled(&g, &mr_parts::library(), options)? {
+    let program = match compiled(g, &mr_parts::library(), options)? {
         Ok(p) => p,
         Err(e) => return Some(Err(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
     };
     let run = || -> Result<(), String> {
         let mut fed = Fed::with(program, world)?;
-        let input = mr_parts::inputs_of(&g).into_iter().find(|i| fed.feeder.world(&i.0) == Some(world));
-        let input = input.ok_or(format!("{world} feeds no input of {name}"))?.0;
+        let input = mr_parts::inputs_of(g).into_iter().find(|i| fed.feeder.world(&i.0) == Some(world));
+        let input = input.ok_or(format!("{world} feeds no input of the graph"))?.0;
         for (setting, value) in settings {
             fed.feeder.set(&input, setting, *value)?;
         }
-        let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(reference));
+        let mut c = mr_parts::pipeline::Checked::new(fed, g, Some(reference));
         c.set_size(s)?;
         for _ in 0..frames {
             c.frame().map_err(|f| f.to_string())?;
         }
-        let check = c.check().ok_or(format!("{name}: not checked: {:?}", c.not_checked))?;
+        let check = c.check().ok_or(format!("not checked: {:?}", c.not_checked))?;
         let near = |o: &mr_core::check::Compared| {
             o.equal == o.total || o.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= steps))
         };

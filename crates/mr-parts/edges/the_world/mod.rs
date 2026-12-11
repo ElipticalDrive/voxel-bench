@@ -55,7 +55,7 @@ pub fn feed<W: Own>(path: &str) -> Option<crate::NewFeed> {
 }
 
 /// The world stating `W` of its own, the settings `settings` and the doc `doc`: its settings
-/// followed by its day's ([`lighting::lights::day::knobs`]), its value of this type.
+/// followed by its sun's size ([`lighting::lights::day::size_knob`]), its value of this type.
 pub fn world<W: Own>(doc: &'static str, settings: &'static [(&'static str, f64, &'static str)]) -> crate::World {
     crate::World { doc, settings: lighting::lights::day::with_day(settings), port, feed: feed::<W> }
 }

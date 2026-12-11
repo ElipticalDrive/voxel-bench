@@ -25,10 +25,17 @@ fn its_sun_lights_the_sunlit_graph_as_its_reference() {
     let shape = [("size", 32.0), ("relief", 12.0), ("hill", 8.0), ("level", 6.0)];
     for (hour, latitude, day) in [(12.0, 45.0, 80.0), (8.5, 30.0, 172.0), (17.0, -20.0, 355.0)] {
         let sun = [("hour", hour), ("latitude", latitude), ("day", day)];
-        let settings: Vec<_> = shape.iter().chain(&sun).copied().collect();
+        // The day, a knob of each graph's world input.
+        let at_the_day = |g: &mr_core::Graph| {
+            let mut g = g.clone();
+            for i in g.inputs.iter_mut().filter(|i| i.ty == "world") {
+                i.fields.extend(sun.iter().map(|&(k, v)| (k.to_string(), v)));
+            }
+            g
+        };
         for (name, r) in &references {
-            let graph = "spine-sunlit-medium.graph";
-            let ran = mr_testing::as_reference_within(graph, r, "lakes", &settings, [64, 40], 3, 3);
+            let (graph, r) = (at_the_day(&g), at_the_day(r));
+            let ran = mr_testing::as_reference_at(&graph, &r, "lakes", &shape, [64, 40], 3, 3);
             match ran {
                 None => println!("its devices cannot be opened here"),
                 Some(r) => r.unwrap_or_else(|e| panic!("against {name} at hour {hour}: {e}")),

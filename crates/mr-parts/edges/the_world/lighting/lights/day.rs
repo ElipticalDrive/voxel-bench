@@ -122,23 +122,29 @@ pub fn size_knob() -> KnobDecl {
 /// A world's setting: name, default, what it is.
 type Setting = (&'static str, f64, &'static str);
 
-/// `own` and then the settings of [`knobs`] and [`size_knob`], made once for each `own` (the worlds are listed
-/// anew each time they are asked for).
+/// `own` and then the setting of [`size_knob`], made once for each `own` (the worlds are listed
+/// anew each time they are asked for); the day is the world input's knobs ([`INPUT_KNOBS`]).
 pub(crate) fn with_day(own: &'static [Setting]) -> &'static [Setting] {
     static MADE: OnceLock<Mutex<HashMap<usize, &'static [Setting]>>> = OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     made.entry(own.as_ptr() as usize).or_insert_with(|| {
-        let day = knobs().into_iter().chain([size_knob()]).map(|k| (k.name, k.default, k.doc));
-        Box::leak(own.iter().copied().chain(day).collect())
+        let size = size_knob();
+        Box::leak(own.iter().copied().chain([(size.name, size.default, size.doc)]).collect())
     })
 }
 
-/// The lights of a world's settings' values, the same each value: the sun of [`sun_light`] alone,
-/// by the last four settings, those of [`knobs`] and [`size_knob`] (as
-/// [`crate::edges::the_world::world`] places them).
+/// The day of [`DAY`]'s defaults, the one a world is fed at before its input's knobs act.
+fn default_day() -> Day {
+    Day { hour: DAY[0].1, latitude: DAY[1].1, day: DAY[2].1 }
+}
+
+/// The lights of a world's settings' values, the same each value: the sun of [`sun_light`] alone
+/// at the default day, of the size of the last setting, that of [`size_knob`] (as
+/// [`crate::edges::the_world::world`] places it); the world input's knobs make it follow the
+/// day ([`INPUT_KNOBS`]).
 pub fn feed(values: &[f64]) -> crate::Feed {
-    let [hour, latitude, day, size] = values[values.len() - 4..] else { unreachable!("four settings") };
+    let size = *values.last().expect("the sun's size");
     let mut words = vec![];
-    Element::write(&sun_light(&Day { hour, latitude, day }, size as f32), &mut words);
+    Element::write(&sun_light(&default_day(), size as f32), &mut words);
     Box::new(move || words.clone())
 }
