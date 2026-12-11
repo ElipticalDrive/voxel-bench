@@ -2527,8 +2527,8 @@ fn every_tip_goes_through_one_place() {
 }
 
 /// The view input lists the knobs its type states besides its fields, each its default where
-/// unsaid, with the type's one sentence as its hint: `level` among the knobs of the column
-/// march's view.
+/// unsaid, with the type's one sentence as its hint (`level` among the knobs of the column
+/// march's view); a field that is no knob has no hint.
 #[test]
 fn the_view_input_lists_its_knobs_with_their_hints() {
     let library = Described::new(&mr_parts::library());
@@ -2537,6 +2537,13 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
     let fields = library.fields(view);
     let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
     assert_eq!((level.value, level.default), (0.0, Some(0.0)));
-    assert!(level.doc.ends_with('.') && level.doc.matches(". ").count() == 0, "{}", level.doc);
-    assert!(fields.iter().filter(|f| f.name != "level").all(|f| f.doc.is_empty()));
+    let knobs = ["level", "headroom", "precision", "white"];
+    for f in &fields {
+        if knobs.contains(&f.name.as_str()) {
+            assert!(f.doc.ends_with('.') && f.doc.matches(". ").count() == 0, "{}: {}", f.name, f.doc);
+        } else {
+            assert!(f.doc.is_empty(), "{}: {}", f.name, f.doc);
+        }
+    }
+    assert!(knobs.iter().all(|k| fields.iter().any(|f| f.name == *k)));
 }
