@@ -119,10 +119,13 @@ pub struct Look {
     pub fill: Color32,
     /// A node's header, where the mark colours it.
     pub head: Color32,
+    /// Dots filled in the wire's colour in place of a stroke: each one's radius, in widths of
+    /// the line (0: the line is stroked).
+    pub dots: f32,
 }
 
 impl Look {
-    const NONE: Look = Look { line: Color32::TRANSPARENT, width: 0.0, words: Color32::TRANSPARENT, fill: Color32::TRANSPARENT, head: Color32::TRANSPARENT };
+    const NONE: Look = Look { line: Color32::TRANSPARENT, width: 0.0, words: Color32::TRANSPARENT, fill: Color32::TRANSPARENT, head: Color32::TRANSPARENT, dots: 0.0 };
 }
 
 /// A mark the canvas draws: what it looks like and what it means.
@@ -172,7 +175,7 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Typed, mark: "a wire in its type's colour", means: "the edge carries that type; grey where the type is not known", sample: Sample::Untyped, look: Look { line: Color32::from_gray(150), ..WIRE } },
     Mark { key: Key::InFrame, mark: "a solid wire", means: concat!("in the frame (also `iterated`, which has a `", glyph!(iterated), "` badge)"), sample: Sample::Wire(Timing::InFrame), look: WIRE },
     Mark { key: Key::Late, mark: "a dashed wire", means: said(format!("`{}`", Timing::Late.word())), sample: Sample::Wire(Timing::Late), look: WIRE },
-    Mark { key: Key::Async, mark: "a dotted wire", means: said(format!("`{}`", Timing::Async.word())), sample: Sample::Wire(Timing::Async), look: WIRE },
+    Mark { key: Key::Async, mark: "a dotted wire, its dots filled", means: said(format!("`{}`", Timing::Async.word())), sample: Sample::Wire(Timing::Async), look: Look { dots: 0.75, ..WIRE } },
     Mark { key: Key::Wrong, mark: "a red wire with the reason beside it", means: "a reason names the edge", sample: Sample::Wrong, look: Look { line: RED, words: RED, ..WIRE } },
     Mark { key: Key::Selected, mark: "a thick wire in its type's colour in a white halo", means: "selected", sample: Sample::Selected, look: Look { line: WHITE.gamma_multiply(0.45), width: 3.0 + HALO, ..Look::NONE } },
     Mark { key: Key::Outcome, mark: said(OUTCOME.all().map(|w| format!("`{w}`")).join(", ")), means: said(format!("how it came out compiled (hover: the program's reason). {}", OUTCOME.all().map(|w| format!("`{w}`: {}.", OUTCOME_SAID.of(w).unwrap_or_default())).join(" "))), sample: Sample::Badge(said(OUTCOME.all().join(" · "))), look: BADGE },
