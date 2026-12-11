@@ -669,6 +669,22 @@ pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&st
     as_reference_within(name, reference, world, settings, s, frames, steps)
 }
 
+/// The graph `text` with a node `post` of `component` behind its first output: its carried
+/// input from that output, each other input from the graph's input of its type; its output the
+/// graph's, under the same name.
+pub fn behind_the_output(text: &str, component: &str) -> String {
+    let g = Graph::parse(text).unwrap();
+    let c = mr_parts::library().component(component).unwrap();
+    let out = &c.outputs[0];
+    let mut post: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
+    post += &format!("node post = {component}\nedge {} -> post.{}\n", g.outputs[0].1, out.carries[0]);
+    for i in c.inputs.iter().filter(|i| i.name != out.carries[0]) {
+        let from = g.inputs.iter().find(|x| x.ty.starts_with(&i.category_name())).unwrap();
+        post += &format!("edge {} -> post.{}\n", from.name, i.name);
+    }
+    post + &format!("output {} = post.{}\n", g.outputs[0].0, out.name)
+}
+
 /// The difference from its reference graph `g` is allowed, in rounding steps: the largest
 /// bound its components state ([`mr_core::Loss::Rounding`]) for the device each node runs on
 /// (its kernel's devices, else the CPU); 0, exact, where none states one.
