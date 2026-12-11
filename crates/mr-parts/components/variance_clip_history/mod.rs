@@ -5,9 +5,9 @@
 //! box `mu +- gamma sigma` is clipped along the line towards `mu` (not per channel, which keeps
 //! its hue): `v = last - mu`, `k` the largest of `|v| / (gamma sigma)` over the channels
 //! ([`crate::FAR`] where sigma is 0 and v not), and `h = mu + v / k` where `k > 1`, else `h = last`.
-//! Then each channel goes to `h + w (c - h)`, rounded once ([`crate::blend::blend`]). Lossy by
-//! design: equal to the reference's blend where the history lies inside the box. Reads the colours at
-//! any index (`Access::AtAny`).
+//! Then each channel goes to `h + w (c - h)`, rounded once ([`crate::blend::blend`]). Its
+//! reference is variance_clip_reference (subtype `rejection` `variance_clip`), worked in f64;
+//! the root and the divisions here round in f32. Reads the colours at any index (`Access::AtAny`).
 
 use crate::blend::blend;
 use crate::edges::{camera_data, field};
@@ -128,10 +128,10 @@ pub fn component() -> Component {
             ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
-        meta: &[("is", "technique"), ("rejection", "none")],
-        loss: mr_core::Loss::Design,
+        meta: &[("is", "technique"), ("rejection", "variance_clip")],
+        loss: mr_core::Loss::Rounding(&[("cpu", 234), ("gpu", 490)]),
         ..Component::new(
-            "Temporal accumulation with variance clipping: last frame's colour clipped towards the 3x3 mean into mean +- gamma sigma, blended in by weight (lossy: the reference does not clip).",
+            "Temporal accumulation with variance clipping: last frame's colour clipped towards the 3x3 mean into mean +- gamma sigma, blended in by weight.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32, gamma: k.get("gamma") as f32 })),
         )
     }
