@@ -334,6 +334,10 @@ def tests(name, s, t):
         lines = [l for l in m[2].splitlines() if l.strip()]
         at = next((k for k, l in enumerate(lines) if "panicked at" in l), len(lines))
         shown = lines[:8] if at < 8 else lines[:3] + ["..."] + lines[at:at + 6]
+        # What is cut is counted: a list of four keys is otherwise read as the whole list.
+        left = len(lines) - (8 if at < 8 else at + 6)
+        if left > 0:
+            shown.append(f"... {left} more lines of this failure in the log (target/logs/)")
         print(" FAIL", *filter(None, [lead(m[2])]), m[1]); print("  " + "\n  ".join(l[:600] for l in shown))
     for m in re.finditer(r"^devices opened anew: (.*)$", t, re.M):
         print(" OPENS", m[1])
