@@ -64,20 +64,13 @@ fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
     out[0].1.to_vec()
 }
 
-/// `words`, a world's stored lights, as its input node hands them on at the world input's knobs
-/// `said` (by name, the rest at their defaults): each light made by every knob acting on the
-/// member `lighting.lights` (`n` words a light), each seeing the values of all.
-fn at_the_day(w: &mr_parts::World, n: usize, mut words: Vec<u32>, said: &[(&str, f64)]) -> Vec<u32> {
+/// `words`, a world's stored lights (of type `lights`), as its input node hands them on at the
+/// world input's knobs `said` (by name, the rest at their defaults): the knobs the world's type
+/// hands its member `lighting.lights`, acting as that member's input node prepares them.
+fn at_the_day(w: &mr_parts::World, lights: &mr_core::Port, words: Vec<u32>, said: &[(&str, f64)]) -> Vec<u32> {
     let said: Vec<(String, f64)> = said.iter().map(|&(k, v)| (k.to_string(), v)).collect();
     let knobs = mr_core::input::knobs(&(w.port)("world"), &said);
-    let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.name, *v)).collect();
-    if knobs.iter().all(|(k, v)| *v == k.default) {
-        return words;
-    }
-    for (k, _) in knobs.iter().filter(|(k, _)| k.member == "lighting.lights") {
-        words.chunks_mut(n).for_each(|e| (k.apply)(e, &values));
-    }
-    words
+    mr_core::input::prepared(lights, &mr_core::input::of_member(&knobs, "lighting.lights"), words)
 }
 
 #[test]
@@ -92,7 +85,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
         mr_core::input::stored_type(&lib, shown).expect("a stored type")
     };
     let (lights, sky) = (ty("world.lighting.lights"), ty("world.lighting.sky").ty);
-    let (sun, n) = (lights.ty, lights.stored.expect("stored").words);
+    let sun = lights.ty;
     let all = mr_parts::worlds();
     let lit: Vec<_> = all.iter().filter(|w| w.1.member_of(sky).is_some()).collect();
     assert!(!lit.is_empty(), "no world has a sky");
@@ -107,9 +100,9 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
             let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
             let mut fed = w.member_of(sun).unwrap()(&values);
             let knobs = [("hour", hour), ("latitude", latitude), ("day", day)];
-            let at = at_the_day(w, n, fed(), &knobs);
+            let at = at_the_day(w, &lights, fed(), &knobs);
             assert_eq!(at, want, "{name} at hour {hour}, latitude {latitude}, day {day}");
-            assert_eq!(at_the_day(w, n, at.clone(), &knobs), want, "{name}: made twice, the same");
+            assert_eq!(at_the_day(w, &lights, at.clone(), &knobs), want, "{name}: made twice, the same");
         }
     }
 }
@@ -129,7 +122,7 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     let (name, w) = all.iter().find(|w| w.1.member_of(lights.ty).is_some()).expect("a world with a sun");
     let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
     let fed = w.member_of(lights.ty).unwrap()(&values)();
-    let at = |hour: f64| at_the_day(w, n, fed.clone(), &[("hour", hour)])[1..4].to_vec();
+    let at = |hour: f64| at_the_day(w, &lights, fed.clone(), &[("hour", hour)])[1..4].to_vec();
     let (morning, afternoon) = (at(9.0), at(15.0));
     assert_ne!(morning, afternoon, "{name}: two hours, one direction");
     for (hour, got) in [(9.0, morning), (15.0, afternoon)] {
@@ -137,5 +130,5 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     }
     let mut point = vec![0u32; n];
     point[1..7].copy_from_slice(&[1.0f32, 2.0, 3.0, 0.5, 0.5, 0.5].map(f32::to_bits));
-    assert_eq!(at_the_day(w, n, point.clone(), &[("hour", 9.0)]), point, "a point light moved by the day");
+    assert_eq!(at_the_day(w, &lights, point.clone(), &[("hour", 9.0)]), point, "a point light moved by the day");
 }

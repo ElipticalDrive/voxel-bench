@@ -175,7 +175,7 @@ pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u
 /// The knobs of `knobs` acting on the member `part` or its members, each with its path from
 /// that member ([`crate::InputKnob::member`]): what an input node of a type of members hands
 /// to its member input node `part`.
-pub(crate) fn of_member(knobs: &[(crate::InputKnob, f64)], part: &str) -> Vec<(crate::InputKnob, f64)> {
+pub fn of_member(knobs: &[(crate::InputKnob, f64)], part: &str) -> Vec<(crate::InputKnob, f64)> {
     let within = |m: &'static str| match m.strip_prefix(part) {
         Some("") => Some(""),
         Some(rest) => rest.strip_prefix('.'),
