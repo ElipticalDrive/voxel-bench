@@ -53,7 +53,7 @@ type Held = &'static str;
 /// Graphs whose seeds are left out of the default set, each with what it found (never
 /// silently); an entry whose seed no longer draws its graph is a finding.
 const LEFT_OUT: &[Held] = &[
-    r#"found: refused for a reason the document does not list (a gap stated as "not yet" is a finding): n2.query: carries to a reader the part(s) direction of Arc<dyn RayQuery>, which `n3` does not give on demand (its port does not state it gives them)
+    r#"found: refused for a reason the document does not list (a gap stated as "not yet" is a finding): n2.query: carries to a reader the part(s) direction of ray queries, which `n3` does not give on demand (its port does not state it gives them)
 seed: 111
 sizes: i0 25x12, i2 25x12, i3 25x12; i0 12x25, i2 12x25, i3 4x13; i0 31x7, i2 31x7, i3 31x7
 input i0 : camera data
@@ -62,14 +62,14 @@ input i2 : camera data
 input i3 : camera data
 input i4 : world
 kernel k_gpu = gpu
-node n0 = median_reference
+node n0 = neutral_reference
 node n1 = height_fog_reference api scalar
 node n2 = query_probe in k_gpu api wgsl seed=63453
 node n3 = box_grid_query
 node n4 = box_list
-edge n0.filtered -> n0.colour late
+edge n0.toned -> n0.colour late
 edge i0.value -> n0.view
-edge n0.filtered -> n1.colour
+edge n0.toned -> n1.colour
 edge n2.hits -> n1.hits
 edge i1.value -> n1.lights
 edge i2.value -> n1.view
@@ -78,7 +78,8 @@ edge i3.value -> n2.view
 edge n4.blocks -> n3.blocks
 edge i4.value -> n4.changes
 output n1_fogged = n1.fogged
-output n4_blocks = n4.blocks"#,
+output n4_blocks = n4.blocks
+"#,
 ];
 
 /// Graphs that once found something: they stay tests.
