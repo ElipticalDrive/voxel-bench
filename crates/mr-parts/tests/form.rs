@@ -88,5 +88,15 @@ fn the_colour_is_made_in_the_form_of_the_headroom_its_code_is_compiled_for() {
     };
     assert_eq!(by_headroom(&mr_core::Knobs::default(), Top), 1.0, "none reaching it: 0");
     assert_eq!(at(2.0), 4.0);
-    assert_eq!(at(9.0), (1u32 << HIGHEST) as f32, "above the highest: the highest");
+    assert_eq!(at(HIGHEST as f64), (1u32 << HIGHEST) as f32);
+}
+
+#[test]
+fn a_headroom_above_the_highest_is_refused_by_name() {
+    let above = mr_parts::image::HIGHEST + 1;
+    let lib = mr_parts::library();
+    let made = mr_testing::compiled(&at("spine", above), &lib, Options::default()).expect("the CPU");
+    let Err(e) = made else { panic!("a headroom of {above} compiled") };
+    let said = format!("{e:?}");
+    assert!(said.contains("`headroom`") && said.contains("largest"), "{said}");
 }

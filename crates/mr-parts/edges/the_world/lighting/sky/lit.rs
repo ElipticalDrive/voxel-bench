@@ -24,19 +24,20 @@ pub fn face(c: Vec3, n: impl FnOnce() -> [f32; 3], lit: Option<Lights>) -> Vec3 
 
 /// The colour of a hit of `material` (0: a miss) under the lights `lit`: lit, `miss(sky)` on a
 /// miss and on a hit `then(c, lights)` of `c` the surface's colour `surface()` by [`face`]
-/// (orientation `n()`); unlit, black on a miss and `surface()` as it is; each in the `form`.
+/// (orientation `n()`); unlit, black on a miss and `surface()` as it is; each in the form at a
+/// headroom of `H` bits ([`Rgb::at`](crate::image::Rgb::at)).
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn colour(
-    form: crate::image::Form, material: u16, lit: Option<Lights>,
+pub fn colour<const H: u32>(
+    material: u16, lit: Option<Lights>,
     miss: impl FnOnce(Vec3) -> Vec3, surface: impl FnOnce() -> Vec3,
     n: impl FnOnce() -> [f32; 3], then: impl FnOnce(Vec3, &Lights) -> Vec3,
-) -> Vec3 {
+) -> crate::image::Rgb {
     if material == 0 {
-        return form.clip(lit.map_or([0.0; 3], |l| miss(l.sky)));
+        return crate::image::Rgb::at::<H>(lit.map_or([0.0; 3], |l| miss(l.sky)));
     }
     let c = face(surface(), n, lit);
-    form.clip(match lit {
+    crate::image::Rgb::at::<H>(match lit {
         Some(l) => then(c, &l),
         None => c,
     })
@@ -44,7 +45,7 @@ pub fn colour(
 
 /// The same as [`colour`] per pixel in WGSL, for a shader whose input ports are named `hits`
 /// (holding their orientation when lit, and their place with textures), `materials`, `lights`
-/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` in the form ([`crate::image::form_wgsl!`]), black
+/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` in the form ([`crate::image::at_wgsl!`]), black
 /// without materials; `$miss` a
 /// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
 /// the colour on a hit (of `c` the surface's colour times the light on its side, `l`, `h`).
@@ -53,13 +54,13 @@ pub fn colour(
 macro_rules! colour_wgsl {
     ($miss:literal, $then:literal) => {
         concat!(
-            $crate::image::form_wgsl!(),
+            $crate::image::at_wgsl!(),
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 $with lighting
     let l = $any.lights(0u);
     if (h.material == 0u) {
-        return $self.form(", $miss, ");
+        return $self.at(", $miss, ");
     }
 $else
     if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
@@ -73,9 +74,9 @@ $with textures
 $end
 $with lighting
     let c = s * lights_side(l, vec3<f32>(h.nx, h.ny, h.nz));
-    return $self.form(", $then, ");
+    return $self.at(", $then, ");
 $else
-    return $self.form(s);
+    return $self.at(s);
 $end
 }
 "

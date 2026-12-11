@@ -834,14 +834,18 @@ pub fn give<S: Set, Q: RayQuery<S> + Send + Sync + 'static>(io: &mut Io, port: u
 /// `holdings!(NAME<GENERICS>(ARGS) -> R; [FEATURES])`: the features it supports inside itself
 /// stated as `featured!` states them (`crate::featured`), a `Holds` per set of them in their
 /// modules, `F` fixed too, the generic `NAME` given the set of features last.
+/// `..; const [KNOBS]` last: per knob needing recompilation named, a constant of `Holds` of that
+/// name (`Holds<I, O, KNOB..>`, a whole number) its ARGS may name (`node: &Node<F, headroom>`), its
+/// value the knob's reaching the node ([`holdings_code`] stating the same names).
 macro_rules! holdings {
-    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?) => {
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)? $(; const [$($k:ident),*])?) => {
         pub mod holds {
             $crate::edges::ray_query::declared!(holdings_names);
-            $crate::edges::ray_query::holdings_leaf!([super::] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
+            $crate::edges::ray_query::holdings_leaf!([super::] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; [$($($k),*)?] });
         }
     };
-    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]) => {
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]
+        $(; const [$($k:ident),*])?) => {
         pub mod holds {
             #[allow(unused_imports)]
             use super::*;
@@ -849,7 +853,7 @@ macro_rules! holdings {
             pub type Features = $crate::featured::features!([$($feat)*]);
             $crate::edges::ray_query::declared!(holdings_names);
             $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
-                [$crate::edges::ray_query::holdings_parts] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
+                [$crate::edges::ray_query::holdings_parts] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; [$($($k),*)?] });
         }
     };
 }
@@ -908,16 +912,17 @@ pub(crate) use holdings_parts;
 /// The type `Holds<I, O>` of [`holdings`] and what its module re-exports.
 macro_rules! holdings_leaf {
     // With features: `F` fixed too, the generic given the set of features last.
-    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }
+    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?; [$($k:ident),*] }
         { [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
         #[allow(dead_code)]
         type F = $crate::featured::set_of!([$($s)*]);
         /// The element function with the query's hits holding `I` and its own `O`.
-        #[allow(dead_code)]
-        pub struct Holds<I, O>(std::marker::PhantomData<(I, O)>);
-        impl<I: mr_core::Set, O: mr_core::Set> Holds<I, O> {
+        #[allow(dead_code, non_upper_case_globals)]
+        pub struct Holds<I, O $(, const $k: u32)*>(std::marker::PhantomData<(I, O)>);
+        #[allow(non_upper_case_globals)]
+        impl<I: mr_core::Set, O: mr_core::Set $(, const $k: u32)*> Holds<I, O $(, $k)*> {
             #[inline]
             #[allow(clippy::too_many_arguments)]
             pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
@@ -925,13 +930,14 @@ macro_rules! holdings_leaf {
             }
         }
     };
-    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
+    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?; [$($k:ident),*] }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
         /// The element function with the query's hits holding `I` and its own `O`.
-        #[allow(dead_code)]
-        pub struct Holds<I, O>(std::marker::PhantomData<(I, O)>);
-        impl<I: mr_core::Set, O: mr_core::Set> Holds<I, O> {
+        #[allow(dead_code, non_upper_case_globals)]
+        pub struct Holds<I, O $(, const $k: u32)*>(std::marker::PhantomData<(I, O)>);
+        #[allow(non_upper_case_globals)]
+        impl<I: mr_core::Set, O: mr_core::Set $(, const $k: u32)*> Holds<I, O $(, $k)*> {
             #[inline]
             #[allow(clippy::too_many_arguments)]
             pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
@@ -947,17 +953,22 @@ pub(crate) use holdings_leaf;
 /// component's other functions it names), `NAME` of the `Holds` the holdings of output `hits`
 /// and of input `query` (if it calls one: `.., "hits", "query"`) choose, its `I` and `O` chosen
 /// part by part. `holdings_code!(..; [FEATURE NAMES])`: of [`holdings`] stating features, in the
-/// module the node's features choose too (`featured_code!` alike).
+/// module the node's features choose too (`featured_code!` alike). `..; const [KNOBS]` last: of
+/// [`holdings`] stating them, each constant of `Holds` the value of the knob needing
+/// recompilation of its name reaching the node (`$knob.NAME`, as WGSL splices it).
 macro_rules! holdings_code {
-    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [, "::holds"], [$f $(, $m)*], $hits $(, $q)?)
+    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)? $(; const [$($k:ident),*])?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, [, "::holds"], [[$f $(, $m)*] [$($($k),*)?]], $hits $(, $q)?)
     };
-    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?; [$($n:ident),*]) => {
+    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?; [$($n:ident),*] $(; const [$($k:ident),*])?) => {
         $crate::featured::featured_lines!([$($n),*] [, "::holds"] [$crate::edges::ray_query::holdings_after]
-            [$f $(, $m)*], $hits $(, $q)?)
+            [[$f $(, $m)*] [$($($k),*)?]], $hits $(, $q)?)
     };
-    ($f:literal, $hits:literal $(, $q:literal)? $(; $feat:tt)?) => {
-        $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)? $(; $feat)?)
+    ($f:literal, $hits:literal $(, $q:literal)?; const $knobs:tt) => {
+        $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)?; const $knobs)
+    };
+    ($f:literal, $hits:literal $(, $q:literal)? $(; $feat:tt $(; const $knobs:tt)?)?) => {
+        $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)? $(; $feat $(; const $knobs)?)?)
     };
 }
 pub(crate) use holdings_code;
@@ -980,11 +991,13 @@ macro_rules! holdings_lines {
     ([$(($x:ty, $n:literal, $id:ident)),*], [$($seg:tt)*], $names:tt, $hits:literal, $q:literal) => {
         $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] [$($seg)*] $names $q, $hits)
     };
-    (@lines [$(($n:literal, $id:ident)),*] [$($seg:tt)*] [$f:literal $(, $m:literal)*] $i:literal, $o:literal) => {
+    (@lines [$(($n:literal, $id:ident)),*] [$($seg:tt)*] [[$f:literal $(, $m:literal)*] [$($k:ident),*]]
+        $i:literal, $o:literal) => {
         concat!(
             module_path!() $($seg)*, "::{Holds::<\n",
             $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $i), ",\n",
             $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $o), "\n",
+            $(", $knob.", stringify!($k), "\n",)*
             ">::", $f, $(", ", $m,)* "}\n"
         )
     };

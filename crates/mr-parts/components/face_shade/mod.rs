@@ -12,18 +12,18 @@ use crate::edges::{
     the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Set},
 };
-use mr_core::{Component, DynNode, Io, PickParts};
+use mr_core::{Component, DynNode, Io};
 use crate::image::Rgb;
 use crate::nodes::shading;
 
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side; unlit, black and the colour as it is.
 #[inline]
-fn shade<O: Set, F: Set>(form: crate::image::Form, h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
+fn shade<const H: u32, O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
-    Rgb(sky::lit::colour(form, h.material, lit, |sky| sky, surface, n, |c, _| c))
+    sky::lit::colour::<H>(h.material, lit, |sky| sky, surface, n, |c, _| c)
 }
 
 /// The same per pixel, in WGSL.
@@ -33,41 +33,40 @@ const WGSL: &str = shading::wgsl!(
 );
 
 /// The node, made with the features `F`; its field: the parts its hits hold.
-pub struct Node<F>(u32, crate::image::Form, PhantomData<F>);
+pub struct Node<F, const H: u32>(u32, PhantomData<F>);
 
 /// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
 /// features `F` (given last).
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn colour<O: Set, F: Set>(
-    node: &Node<F>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
+pub fn colour<O: Set, F: Set, const H: u32>(
+    _: &Node<F, H>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade(node.1, h, list, &f, pics.map(|p| &**p))
+    shade::<H, _, _>(h, list, &f, pics.map(|p| &**p))
 }
-ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
+ray_query::holdings!(colour<>(node: &Node<F, headroom>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
+    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]; const [headroom]);
 
-impl<F: Set> DynNode for Node<F> {
+impl<F: Set, const H: u32> DynNode for Node<F, H> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.0;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl<F: Set, const H: u32> ray_query::Holding for Node<F, H> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let form = self.1;
-        shading::run::<S, F>(io, |_, h, list, f, pics| shade(form, h, list, f, pics))
+        shading::run::<S, F>(io, |_, h, list, f, pics| shade::<H, _, _>(h, list, f, pics))
     }
 }
 
 /// Makes its node with the features it is given; its field: the parts its hits hold.
-struct Make(u32, crate::image::Form);
+struct Make(u32);
 
-impl PickParts for Make {
+impl crate::image::PickFormed for Make {
     type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, self.1, PhantomData))
+    fn make<F: Set, const H: u32>(self) -> Box<dyn DynNode> {
+        Box::new(Node::<F, H>(self.0, PhantomData))
     }
 }
 
@@ -78,12 +77,12 @@ pub fn component() -> Component {
         functions: vec![shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),
+            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures]; const [headroom])),
         ],
         meta: &[("is", "technique")],
         ..Component::new(
             "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), crate::image::Form::of(k)))),
+            mr_core::node_maker(|k| crate::image::pick_formed::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
         )
     })
 }
