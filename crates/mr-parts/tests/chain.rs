@@ -1,6 +1,6 @@
 //! The program's chain of post effects, run after a graph on its outputs: a tone curve run by the
 //! chain is the curve worked on the host, before and after its knob changes; each post effect fed
-//! by the spine runs by a chain after it, and the sharpening so is its reference run so; a type
+//! by the spine runs by a chain after it, and each so is its reference run so; a type
 //! nothing given is of is refused by name; and a restart drops the history an effect holds.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
@@ -120,28 +120,38 @@ fn each_post_effect_runs_after_the_spine() {
     }
 }
 
-/// The sharpening effect run by a chain on the spine's outputs gives what the reference judging
-/// it gives run so at its policy's setting, within the rounding bound its chain states.
+/// Every post effect refining what the spine gives, run by a chain on the spine's outputs, gives
+/// what each reference judging it gives run so at its policy's setting (shared knobs at their
+/// defaults on both, as the component checks have them), within the rounding bound its chain
+/// states; one lossy by design ([`mr_core::Loss::Design`]) is held to no bound by its checks,
+/// nor here. The effects differing are named together.
 #[test]
-fn the_sharpening_by_the_chain_is_its_reference() {
+fn each_post_effect_by_the_chain_is_its_reference() {
     let lib = mr_parts::library();
     let g = graph("spine.graph");
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
-    let (name, c) = effects.iter().find(|(_, c)| c.meta.contains(&("effect", "sharpening"))).expect("a sharpening");
-    let (mine, bound) = chained(&g, &given, name, &[]).unwrap();
-    let policies = mr_core::check::policies(&lib, c, None);
-    assert!(!policies.is_empty(), "{name}: no reference judges it");
-    for policy in policies {
-        let r = policy.reference;
-        let (theirs, _) = chained(&g, &given, r, &policy.setting).unwrap_or_else(|e| panic!("{r}: {e}"));
-        let mut compared = mr_core::check::Compared::new(name, &c.outputs[0].stored_form().unwrap());
-        for (a, b) in mine.iter().zip(&theirs) {
-            assert_eq!(a.len(), b.len(), "{name} against {r}");
-            compared.add(a, b);
+    let bounded: Vec<_> = effects.iter().filter(|(_, c)| !matches!(c.loss, mr_core::Loss::Design)).collect();
+    assert!(!bounded.is_empty(), "no post effect held to a bound");
+    let mut differ = vec![];
+    for (name, c) in bounded {
+        let (mine, bound) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let policies = mr_core::check::policies(&lib, c, None);
+        assert!(!policies.is_empty(), "{name}: no reference judges it");
+        for policy in policies {
+            let r = policy.reference;
+            let (theirs, _) = chained(&g, &given, r, &policy.setting).unwrap_or_else(|e| panic!("{r}: {e}"));
+            let mut compared = mr_core::check::Compared::new(name, &c.outputs[0].stored_form().unwrap());
+            for (a, b) in mine.iter().zip(&theirs) {
+                assert_eq!(a.len(), b.len(), "{name} against {r}");
+                compared.add(a, b);
+            }
+            if !compared.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= bound)) {
+                differ.push(format!("{name} against {r}: {:?}, bound {bound}", compared.kinds));
+            }
         }
-        assert!(compared.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= bound)), "{name} against {r}: {:?}, bound {bound}", compared.kinds);
     }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
 /// An effect needing a type nothing given is of is refused, naming the type: one reading a type
