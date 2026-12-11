@@ -6,7 +6,7 @@ use crate::display::Display;
 
 /// A linear colour: red, green and blue in linear light, in the form colour leaves the renderer:
 /// linear and signed, 1.0 the full white of SDR, below zero a colour outside the primaries (kept),
-/// clipped above at 2^headroom by the shading and lighting that make it ([`Form`]); the precision,
+/// clipped above at 2^headroom by the shading and lighting that make it ([`Rgb::at`]); the precision,
 /// bits after the point, is a floor its numbers exceed (no rounding in the graph). Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(transparent)]
@@ -96,44 +96,46 @@ pub fn by_headroom<M: AtHeadroom>(k: &mr_core::Knobs, make: M) -> M::Out {
     }
 }
 
-/// The form of the colour a node gives out at the headroom reaching it, the knob needing
-/// recompilation `headroom` of its view (whole bits above full white; none where none reaches
-/// it, as at its default, 0): its top, 2^headroom. Values above the top are clipped to it, values
-/// below zero kept. Its WGSL, [`form_wgsl!`], asks the same knob.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Form {
-    pub top: f32,
+/// Code made per set of features `S` (as [`mr_core::PickParts`]) and per headroom `H`, chosen
+/// by [`pick_formed`].
+pub trait PickFormed {
+    type Out;
+    fn make<S: mr_core::Set, const H: u32>(self) -> Self::Out;
 }
 
-impl Form {
-    /// The form at a headroom of `bits`.
-    pub fn at(bits: u32) -> Form {
-        Form { top: (bits as f32).exp2() }
+/// `make` made with the set of shape `Shape` holding the features the node made with `k` is
+/// made with ([`mr_core::pick_with`]) and for the headroom reaching it ([`by_headroom`]).
+pub fn pick_formed<Shape: mr_core::Set, M: PickFormed>(k: &mr_core::Knobs, make: M) -> M::Out {
+    struct With<M, const H: u32>(M);
+    impl<M: PickFormed, const H: u32> mr_core::PickParts for With<M, H> {
+        type Out = M::Out;
+        fn make<S: mr_core::Set>(self) -> M::Out {
+            self.0.make::<S, H>()
+        }
     }
-    /// The form at the headroom reaching the node made with `k`, asking it.
-    pub fn of(k: &mr_core::Knobs) -> Form {
-        Form::at(k.recompiled("headroom").unwrap_or(0.0) as u32)
+    struct At<'k, M, Shape>(&'k mr_core::Knobs, M, std::marker::PhantomData<Shape>);
+    impl<M: PickFormed, Shape: mr_core::Set> AtHeadroom for At<'_, M, Shape> {
+        type Out = M::Out;
+        fn make<const H: u32>(self) -> M::Out {
+            mr_core::pick_with::<Shape, _>(self.0, With::<M, H>(self.1))
+        }
     }
-    /// `c` in the form: each channel above the top clipped to it.
-    #[inline]
-    pub fn clip(self, c: mr_core::Vec3) -> mr_core::Vec3 {
-        c.map(|x| x.min(self.top))
-    }
+    by_headroom(k, At::<M, Shape>(k, make, std::marker::PhantomData))
 }
 
-/// The same as [`Form::clip`] in WGSL, for a node's own code (`concat!`):
-/// `$self.form(c: vec3<f32>) -> Rgb`.
-macro_rules! form_wgsl {
+/// The same as [`Rgb::at`] in WGSL, for a node's own code (`concat!`), its headroom the knob
+/// needing recompilation `headroom` reaching the node: `$self.at(c: vec3<f32>) -> Rgb`.
+macro_rules! at_wgsl {
     () => {
         "
-fn $self.form(c: vec3<f32>) -> Rgb {
+fn $self.at(c: vec3<f32>) -> Rgb {
     let o = min(c, vec3<f32>(exp2(f32($knob.headroom))));
     return Rgb(o.x, o.y, o.z);
 }
 "
     };
 }
-pub(crate) use form_wgsl;
+pub(crate) use at_wgsl;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
