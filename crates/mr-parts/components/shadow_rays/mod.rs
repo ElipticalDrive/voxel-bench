@@ -105,8 +105,9 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("light", "shadowed")],
         // Rounding: exact on the CPU; on a GPU the hit point rounds otherwise (the camera's ray
         // and the query's t by another formula), which a point light's inverse-square term
-        // amplifies: 105 steps seen (light_mix, NVIDIA), a direction light's term exact.
-        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 105)]),
+        // amplifies: 105 steps seen (light_mix, NVIDIA), 172 on llvmpipe, a direction light's
+        // term exact.
+        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 172)]),
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),

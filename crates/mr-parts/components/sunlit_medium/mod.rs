@@ -201,8 +201,8 @@ pub fn component() -> Component {
         // (scalar, `BOUND`); on a GPU a few more (its exp and division not correctly rounded),
         // and under a point light's inverse-square term the hit point's other rounding there
         // (the camera's ray and the query's t by another formula): 78 steps seen (light_mix,
-        // NVIDIA), 3 under direction lights alone.
-        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 78)]),
+        // NVIDIA; 124 on llvmpipe), 3 under direction lights alone.
+        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 124)]),
         ..Component::new(
             "The surface as one shadow ray shows it, seen through a uniform medium: times exp(-density t), plus the sun's strength times the shares of 1 - exp(-density t) of the ray's parts whose middle sees the sun; sky on a miss, through the medium up to a far distance.",
             mr_core::node_maker(|k| {
