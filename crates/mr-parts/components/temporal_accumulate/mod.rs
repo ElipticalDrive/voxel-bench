@@ -63,7 +63,7 @@ pub fn component() -> Component {
             ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
-        meta: &[("is", "technique")],
+        meta: &[("is", "technique"), ("rejection", "none")],
         ..Component::new(
             "Temporal accumulation: each channel to last + weight · (colour - last), last the frame before's result over a late edge.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32 })),

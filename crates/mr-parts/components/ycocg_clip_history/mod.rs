@@ -115,7 +115,7 @@ pub fn component() -> Component {
             ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
-        meta: &[("is", "technique")],
+        meta: &[("is", "technique"), ("rejection", "none")],
             loss: mr_core::Loss::Design,
             ..Component::new(
             "Temporal accumulation with the history clamped in YCoCg: last frame's colour clamped into the 3x3 range of the colours' YCoCg, blended in by weight (lossy: the reference does not clamp).",

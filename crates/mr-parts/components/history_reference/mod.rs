@@ -50,7 +50,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
-        meta: &[("is", "reference")],
+        meta: &[("is", "reference"), ("rejection", "none")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: each channel to last + weight · (colour - last), in f64.",

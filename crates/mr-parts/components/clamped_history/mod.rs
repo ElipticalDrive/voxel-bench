@@ -4,8 +4,7 @@
 //! pixel beyond the frame's edge taken as the edge's own, one past the field's end black, as
 //! bloom), so stale history is cut off; then each channel goes to `h + w (c - h)` with `h` the
 //! clamped history and `w` the knob `weight`, rounded once ([`crate::blend::blend`]).
-//! Lossy by design: equal to the reference's blend where the history lies inside the
-//! neighbourhood's range. Reads the colours at any index (`Access::AtAny`); the late edge gives
+//! Exact: its reference is clamped_history_reference (subtype `rejection` `clamp`). Reads the colours at any index (`Access::AtAny`); the late edge gives
 //! `last` (a grid of black in the first frame).
 
 use crate::blend::blend;
@@ -89,10 +88,9 @@ pub fn component() -> Component {
             ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
-        meta: &[("is", "technique")],
-        loss: mr_core::Loss::Design,
+        meta: &[("is", "technique"), ("rejection", "clamp")],
         ..Component::new(
-            "Temporal accumulation with neighbourhood clamping: last frame's colour clamped into the 3x3 range of the colours, blended in by weight (lossy: the reference does not clamp).",
+            "Temporal accumulation with neighbourhood clamping: last frame's colour clamped into the 3x3 range of the colours, blended in by weight.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32 })),
         )
     }
