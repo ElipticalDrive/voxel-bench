@@ -6,12 +6,19 @@
 //! every surface is opaque). Behind a surface letting light through, the query `behind` is asked
 //! again from where the ray leaves it plus 1/1024, up to 8 surfaces; light through the eighth is
 //! lost. Shadow rays meet every surface as opaque. With the feature transparency off (the view
-//! not requesting it): `shadow_rays`' frame exactly. Scalar, by its node object.
+//! not requesting it): `shadow_rays`' frame exactly. Scalar, by its node object and built
+//! together by its element function (per holding of its hits and of its query).
 use std::marker::PhantomData;
 
-use crate::edges::{field, the_world::lighting::sky};
+use crate::edges::{
+    camera::Camera,
+    field,
+    ray_query::{self, Hit, RayQuery},
+    the_world::lighting::{lights, sky::{self, Lights}},
+    the_world::materials::{self, pictures::{self, Textured}},
+};
 use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Inputs};
+use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
 use mr_core::{Component, DynNode, Io, PickParts, Set};
 
 /// How far past where the ray leaves a surface the query behind it starts.
@@ -22,14 +29,44 @@ const LAYERS: u32 = 8;
 /// The node, made with the features `F`; its field: the parts its hits hold.
 pub struct Node<F>(u32, PhantomData<F>);
 
+/// `colour` per pixel, for scalar code built together (one function per holding of its hits
+/// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
+/// and the query, so either is compiled in where the build gives it as its provider's own value.
+/// With transparency the query is asked again behind a surface, its hits then holding where
+/// the ray leaves it.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
+    _: &Node<F>,
+    px: [u32; 2],
+    extent: [u32; 2],
+    h: &Hit<O>,
+    list: &materials::Value,
+    l: &Lights,
+    ls: &lights::Value,
+    cam: &C,
+    query: &Q,
+    _: F,
+    pics: Option<&pictures::Value>,
+) -> Rgb {
+    let pics = pics.map(|p| &**p);
+    let behind = mr_core::holds::<F, Transparent>().then_some(query);
+    sunlit_shading::through(h, &cam.ray(px, extent), behind, pics, OFFSET, LAYERS, |h, ray| {
+        sunlit_shading::shadowed(h, ray, list, l, ls, query, pics)
+    })
+}
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
+    [textures: Textured => ref pics: Option<&pictures::Value>, transparency: Transparent]);
+
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.0;
-        crate::edges::ray_query::run(self, held, io)
+        ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> crate::edges::ray_query::Holding for Node<F> {
+impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| {
             sunlit_shading::through(h, ray, i.behind, i.pics, OFFSET, LAYERS, |h, ray| {
@@ -49,18 +86,17 @@ impl PickParts for Make {
     }
 }
 
-/// The features its node is made with.
-type Features = mr_core::Has<crate::edges::the_world::materials::pictures::Textured, mr_core::Has<sunlit_shading::Transparent, mr_core::Nil>>;
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: sunlit_shading::ports_through(sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
+        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, transparency]))],
         meta: &[("is", "technique"), ("light", "transparent")],
         ..Component::new(
             "Shadow rays' shading front to back through surfaces letting through the share of light their material's texture `transmission` describes, the query asked again behind each; opaque without transparency.",
-            mr_core::node_maker(|k| mr_core::pick_with::<Features, _>(k, Make(crate::edges::ray_query::held_in(k, 0)))),
+            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
         )
     })
 }
