@@ -12,16 +12,46 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::Light;
-use mr_core::{KnobDecl, Knobs, Vec3};
+use super::{Kind, Light};
+use mr_core::{Element, InputKnob, KnobDecl, Knobs, Vec3};
+
+/// The day's three numbers: name, default, what it is, its range; the one place of each, read
+/// by [`knobs`] and [`INPUT_KNOBS`].
+const DAY: [(&str, f64, &str, (f64, f64)); 3] = [
+    ("hour", 12.0, "local solar time, 0 to 24 (12: noon)", (0.0, 24.0)),
+    ("latitude", 45.0, "degrees north (negative: south), -90 to 90", (-90.0, 90.0)),
+    ("day", 80.0, "day of the year from 0 (80: the March equinox)", (0.0, 365.0)),
+];
 
 /// The knobs of a day's light: the hour, the latitude, the day of the year.
 pub fn knobs() -> Vec<KnobDecl> {
-    vec![
-        KnobDecl { name: "hour", default: 12.0, doc: "local solar time, 0 to 24 (12: noon)", range: Some((0.0, 24.0)), ..Default::default() },
-        KnobDecl { name: "latitude", default: 45.0, doc: "degrees north (negative: south), -90 to 90", range: Some((-90.0, 90.0)), ..Default::default() },
-        KnobDecl { name: "day", default: 80.0, doc: "day of the year from 0 (80: the March equinox)", range: Some((0.0, 365.0)), ..Default::default() },
-    ]
+    let decl = |(name, default, doc, range): (&'static str, f64, &'static str, (f64, f64))| {
+        KnobDecl { name, default, doc, range: Some(range), ..Default::default() }
+    };
+    DAY.into_iter().map(decl).collect()
+}
+
+/// The day as knobs of the world's input node: the hour, latitude and day the world is shown
+/// at, acting on its lights ([`follow`]).
+pub const INPUT_KNOBS: &[InputKnob] = &[input_knob(0), input_knob(1), input_knob(2)];
+
+const fn input_knob(i: usize) -> InputKnob {
+    let (name, default, doc, _) = DAY[i];
+    InputKnob { name, default, doc, apply: follow, member: "lighting.lights", recompiles: false }
+}
+
+/// One light of a world's list in its stored form as the day of `knobs` makes it: a direction
+/// light (the sun, of any size) made the whole [`sun_light`] of that day at its own size; any
+/// other light left as it is. Made from the knobs' values alone, so made twice it is the same.
+fn follow(words: &mut [u32], knobs: &[(&str, f64)]) {
+    let light = Light::read(words);
+    if light.kind != Kind::Direction {
+        return;
+    }
+    let of = |i: usize| knobs.iter().find(|k| k.0 == DAY[i].0).map_or(DAY[i].1, |k| k.1);
+    let mut sun = vec![];
+    sun_light(&Day { hour: of(0), latitude: of(1), day: of(2) }, light.size).write(&mut sun);
+    words.copy_from_slice(&sun);
 }
 
 /// The hour, latitude and day a node is made with.
@@ -109,6 +139,6 @@ pub(crate) fn with_day(own: &'static [Setting]) -> &'static [Setting] {
 pub fn feed(values: &[f64]) -> crate::Feed {
     let [hour, latitude, day, size] = values[values.len() - 4..] else { unreachable!("four settings") };
     let mut words = vec![];
-    mr_core::Element::write(&sun_light(&Day { hour, latitude, day }, size as f32), &mut words);
+    Element::write(&sun_light(&Day { hour, latitude, day }, size as f32), &mut words);
     Box::new(move || words.clone())
 }
