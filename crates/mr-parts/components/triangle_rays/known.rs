@@ -4,6 +4,9 @@
 //! hit along the ray. Each pixel holds the nearest triangle its camera ray meets, up to t =
 //! 1000, a miss where none.
 //! A hit's place on the face: from it and its ray (`ray_query::placed_along`), as produced.
+//! Its weights `[w1, w2]` are those of corners b and c at the point met: on the right triangle
+//! (0, 0), (4, 0), (0, 4) the point (x, y) weighs `[x / 4, y / 4]`; its id is the index of the
+//! triangle met in the list plus one.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -35,9 +38,11 @@ fn up(x: f32, y: f32) -> Ray {
 
 /// Met from z below going up: n . d = 16 > 0, from behind n, so the orientation is -z; the
 /// point 1/1024 past z names the cell [x, y, z]. The orientation (0, 0, 16) / -16: its zeros
-/// negative.
-fn hit(t: f32, cell: [i32; 3], material: u16) -> Hit<Full> {
-    Hit::new(t, cell, material).orientation(|| [-0.0, -0.0, -1.0])
+/// negative. Met at the whole point (x, y) of the cell, weighing `[x / 4, y / 4]`; `id` the
+/// triangle's index plus one.
+fn hit(t: f32, cell: [i32; 3], material: u16, id: u32) -> Hit<Full> {
+    let w = [cell[0] as f32 / 4.0, cell[1] as f32 / 4.0];
+    Hit::new(t, cell, material).orientation(|| [-0.0, -0.0, -1.0]).with::<ray_query::Weights>(|| (w, id))
 }
 
 pub fn answers() -> Vec<Known> {
@@ -50,7 +55,7 @@ pub fn answers() -> Vec<Known> {
             View { w: 4, h: 1, ..View::EMPTY },
             vec![up(1.0, 1.0), up(3.0, 3.0), up(2.0, 0.0), Ray { origin: [-1.0, 1.0, 5.0], dir: [1.0, 0.0, 0.0] }],
             vec![flat(5.0, 2)],
-            vec![hit(5.0, [1, 1, 5], 2), Hit::MISS, hit(5.0, [2, 0, 5], 2), Hit::MISS],
+            vec![hit(5.0, [1, 1, 5], 2, 1), Hit::MISS, hit(5.0, [2, 0, 5], 2, 1), Hit::MISS],
         ),
         // Listed: T at z = 7 (material 4), T at z = 3 (material 2), T at z = 3 again (material
         // 3). Top pixel up through (1, 1): the nearer plane z = 3 at t = 3, of the two there
@@ -61,7 +66,7 @@ pub fn answers() -> Vec<Known> {
             View { w: 1, h: 3, ..View::EMPTY },
             vec![up(1.0, 1.0), Ray { origin: [1.0, 1.0, 1500.0], dir: [0.0, 0.0, 1.0] }, Ray { origin: [1.0, 1.0, -1000.5], dir: [0.0, 0.0, 1.0] }],
             vec![flat(7.0, 4), flat(3.0, 2), flat(3.0, 3)],
-            vec![hit(3.0, [1, 1, 3], 2), Hit::MISS, Hit::MISS],
+            vec![hit(3.0, [1, 1, 3], 2, 2), Hit::MISS, Hit::MISS],
         ),
     ]
 }

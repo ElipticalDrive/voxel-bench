@@ -179,7 +179,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
         knobs: vec![KnobDecl {
             name: "behind",
             default: ray_query::BEHIND as f64,

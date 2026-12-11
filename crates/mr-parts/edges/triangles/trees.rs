@@ -27,6 +27,9 @@ impl Items for Value {
     fn orientation(&self, i: u32, facing: bool) -> [f32; 3] {
         self[i as usize].orientation(facing)
     }
+    fn weights(&self, i: u32, o: [f32; 3], d: [f32; 3]) -> ([f32; 2], u32) {
+        (super::weights(self[i as usize].corners, o, d), i + 1)
+    }
     fn words(&self) -> Vec<u32> {
         let mut words = vec![];
         for t in self.iter() {

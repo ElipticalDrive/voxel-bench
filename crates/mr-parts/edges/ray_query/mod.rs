@@ -36,6 +36,9 @@ pub const PLACE: &str = "place";
 pub const DIRECTION: &str = "direction";
 /// The part of a hit given on demand: where the ray leaves what it hit ([`Exit`]).
 pub const EXIT: &str = "exit";
+/// The part of a hit given on demand: the weights of the corners of the triangle met and its
+/// index ([`Weights`]).
+pub const WEIGHTS: &str = "weights";
 /// The parts whoever casts the rays gives itself ([`Hit::placed`], [`placed_wgsl`]), never asked
 /// of the query it casts them into.
 pub const CAST: [&str; 2] = [PLACE, DIRECTION];
@@ -98,6 +101,46 @@ impl ElementPart for Exit {
     }
 }
 
+/// The weights of a triangle's corners where the ray met it, and the triangle, as a part of hits:
+/// `[w1, w2]` the weights of its second and third corner (the first's `1 - w1 - w2`), the point
+/// met in the triangle's plane as the corners weighted so (its barycentric coordinates, as
+/// [`crate::edges::triangles::reference::weights`] defines them), and the triangle's id: its index
+/// in the list met plus one, 0 where no triangle was met (so a field joining hits on blocks and
+/// on triangles tells them apart without a further part). Given by queries over triangles alone (a hit on anything else gives none), so
+/// a reader finds a place in what the triangle holds per corner without asking who made it.
+pub struct Weights;
+
+impl ElementPart for Weights {
+    const PART: TypePart = TypePart {
+        name: WEIGHTS,
+        doc: "the weights of the second and third corner of the triangle met at the point met (the first's 1 - w1 - w2) and the triangle's id, its index in its list plus one; all zero (id 0) where no triangle was met; the weights compared in steps of 2^-24, as the place",
+        needs: &[],
+    };
+    type Value = ([f32; 2], u32);
+    const NONE: ([f32; 2], u32) = ([0.0; 2], 0);
+    const FIELDS: &'static [(&'static str, Number)] = &[("w1", Number::F32), ("w2", Number::F32), ("id", Number::U32)];
+    #[inline]
+    fn write(v: &([f32; 2], u32), out: &mut Vec<u32>) {
+        out.extend(v.0.map(f32::to_bits));
+        out.push(v.1);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> ([f32; 2], u32) {
+        ([f32::from_bits(w[0]), f32::from_bits(w[1])], w[2])
+    }
+    /// In steps of [`math::UNIT_STEP`], as the place ([`pair_steps`]): the weights are sums of
+    /// products of the size of 1 rounded in its steps, so a weight near 0 (a point near an edge)
+    /// counts by 1, not by its own finer steps. Another triangle met is no difference of its own:
+    /// it follows `t`'s ties, as a wrong cell does (triangles met at one `t` in one cell are a tie
+    /// the hit's `t` and cell judge, a wrong one differs there).
+    fn differ(a: &([f32; 2], u32), b: &([f32; 2], u32)) -> Option<Difference> {
+        if a.1 != b.1 {
+            return None;
+        }
+        pair_steps(a.0, b.0).map(|steps| Difference { kind: WEIGHTS, steps: Some(steps) })
+    }
+}
+
 /// The place on the face, as a part of hits: where on the face of its cell the ray met it, `[u,
 /// v]` each 0 to 1 ([`place`]). Given by whoever casts the ray, from the hit's orientation, so
 /// every query giving the orientation gives it through its caster.
@@ -122,9 +165,15 @@ impl ElementPart for Place {
     }
     /// In steps of [`math::UNIT_STEP`], as the orientation.
     fn differ(a: &[f32; 2], b: &[f32; 2]) -> Option<Difference> {
-        let (a3, b3) = ([a[0], a[1], 0.0], [b[0], b[1], 0.0]);
-        (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| Difference { kind: PLACE, steps: Some(math::unit_steps(&a3, &b3).max(1)) })
+        pair_steps(*a, *b).map(|steps| Difference { kind: PLACE, steps: Some(steps) })
     }
+}
+
+/// How far apart two pairs of numbers of the size of 1 are, in steps of [`math::UNIT_STEP`] (at
+/// least 1 where they differ at all); none where they are the same.
+fn pair_steps(a: [f32; 2], b: [f32; 2]) -> Option<u64> {
+    let (a3, b3) = ([a[0], a[1], 0.0], [b[0], b[1], 0.0]);
+    (a.map(f32::to_bits) != b.map(f32::to_bits)).then(|| math::unit_steps(&a3, &b3).max(1))
 }
 
 /// The ray's direction, as a part of hits: the direction of the ray the hit was met along, as
@@ -191,7 +240,8 @@ macro_rules! declared {
                 ($crate::edges::ray_query::Orientation, "orientation", Orientation),
                 ($crate::edges::ray_query::Direction, "direction", Direction),
                 ($crate::edges::ray_query::Place, "place", Place),
-                ($crate::edges::ray_query::Exit, "exit", Exit)
+                ($crate::edges::ray_query::Exit, "exit", Exit),
+                ($crate::edges::ray_query::Weights, "weights", Weights)
             ] $(, $a)*
         }
     };
@@ -206,7 +256,8 @@ macro_rules! declared {
                 ($crate::edges::ray_query::planted::Mark, "mark", Mark),
                 ($crate::edges::ray_query::Direction, "direction", Direction),
                 ($crate::edges::ray_query::Place, "place", Place),
-                ($crate::edges::ray_query::Exit, "exit", Exit)
+                ($crate::edges::ray_query::Exit, "exit", Exit),
+                ($crate::edges::ray_query::Weights, "weights", Weights)
             ] $(, $a)*
         }
     };

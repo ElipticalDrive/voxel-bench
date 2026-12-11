@@ -43,8 +43,9 @@ pub(crate) use meet_wgsl;
 /// The WGSL of the hit on triangle `k` of a list `corner_wgsl!` reads: `fn $self.hit(k, ray, t,
 /// facing, behind) -> $type.query`, the distance `t`, the cell `behind` past it, the material
 /// and, where asked for, the unit normal turned towards the side the ray came from (`facing`:
-/// it met the side the corners' normal points to; [`orientation32`]). Needs `triangle_cross` and
-/// the list's tenth word per triangle as the material.
+/// it met the side the corners' normal points to; [`orientation32`]) and the corners' weights
+/// with the triangle's id, its index plus one ([`weights`], `triangle_weights`). Needs
+/// `triangle_cross` and the list's tenth word per triangle as the material.
 macro_rules! hit_wgsl {
     () => {
         concat!(
@@ -57,6 +58,10 @@ macro_rules! hit_wgsl {
             "    let n = triangle_cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);\n",
             "    let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);\n",
             "    h.nx = m.x; h.ny = m.y; h.nz = m.z;\n",
+            "$end\n",
+            "$holds query.weights\n",
+            "    let w = triangle_weights($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), ray.origin, ray.dir);\n",
+            "    h.w1 = w.x; h.w2 = w.y; h.id = k + 1u;\n",
             "$end\n",
             "    return h;\n",
             "}\n"
@@ -170,6 +175,33 @@ pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
     let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     let s = if facing { l } else { -l };
     n.map(|c| c / s)
+}
+
+/// The place in the texture map of a hit on a triangle whose corners lie at `at` in it
+/// ([`Coordinates`]), from the hit's weights `w` of corners b and c ([`weights`]): the corners'
+/// coordinates weighted, `a + w1 (b - a) + w2 (c - a)`, in `f32`; what
+/// [`reference::interpolated`] gives of the point met, rounded.
+pub fn mapped(at: [[f32; 2]; 3], w: [f32; 2]) -> [f32; 2] {
+    let [a, b, c] = at;
+    [0, 1].map(|i| a[i] + w[0] * (b[i] - a[i]) + w[1] * (c[i] - a[i]))
+}
+
+/// The weights of corners b and c of the triangle `corners` where the ray from `o` along `d`
+/// meets its plane, in `f32` (Möller and Trumbore's `u` and `v` over their determinant, the
+/// first corner's weight `1 - w1 - w2`; the same in WGSL: `triangle_weights`): what
+/// [`reference::weights`] gives of the point met, rounded. A ray in the plane: none (zero).
+pub fn weights(corners: [[f32; 3]; 3], o: [f32; 3], d: [f32; 3]) -> [f32; 2] {
+    use meet::{cross, dot, sub};
+    let [a, b, c] = corners;
+    let (e1, e2) = (sub(b, a), sub(c, a));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det == 0.0 {
+        return [0.0; 2];
+    }
+    let s = sub(o, a);
+    let r = 1.0 / det;
+    [dot(s, p) * r, dot(d, cross(s, e1)) * r]
 }
 
 /// The loss of a triangle query meeting triangles in `f32` against the references' `f64`
@@ -367,6 +399,19 @@ fn triangle_cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
 
 fn triangle_dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// The weights of corners b and c where the ray from o along d meets the plane of the triangle
+// a, b, c (triangles::weights).
+fn triangle_weights(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, o: vec3<f32>, d: vec3<f32>) -> vec2<f32> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = triangle_cross(d, e2);
+    let det = triangle_dot(e1, p);
+    if (det == 0.0) { return vec2<f32>(0.0, 0.0); }
+    let s = o - a;
+    let r = 1.0 / det;
+    return vec2<f32>(triangle_dot(s, p) * r, triangle_dot(d, triangle_cross(s, e1)) * r);
 }
 
 fn triangle_perm(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {

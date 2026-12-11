@@ -22,9 +22,11 @@ pub struct Mesh(triangles::Value, Rules);
 impl<O: Set> RayQuery<O> for Mesh {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-        let hit = |t, n, facing, material| {
-            let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), material);
+        let hit = |t, n, facing, i| {
+            let tri = &self.0[i as usize];
+            let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), tri.material);
             hit.orientation(|| triangles::orientation(n, facing))
+                .with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t))
         };
         reference::nearest(&self.0, ray, f64::from(tmax), &self.1, hit, ray_query::allow_all)
     }
@@ -49,7 +51,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",
