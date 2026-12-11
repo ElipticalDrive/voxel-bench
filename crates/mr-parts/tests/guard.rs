@@ -109,8 +109,9 @@ fn a_planted_wrong_component_is_caught() {
     }
 }
 
-/// The component stating rounding with the smallest bound above 0 (of equal ones the first):
-/// its scores pass at the bounds it states; stating one step less on a device a score of its
+/// The component stating rounding with the smallest bound above 0 whose own scores show a
+/// difference in steps (of equal ones the first; one may have stated its bound where another
+/// graph's inputs showed it, its own showing none): its scores pass at the bounds it states; stating one step less on a device a score of its
 /// largest difference ran on, that score fails, the message saying the bound and the largest;
 /// stating no bound for the device, it fails too.
 #[test]
@@ -120,16 +121,17 @@ fn rounding_beyond_its_stated_bound_fails() {
         Loss::Rounding(b) => b.iter().map(|(_, n)| *n).filter(|n| *n > 0).min(),
         _ => None,
     };
-    let (name, _) = lib
-        .components()
+    let mut stating_rounding: Vec<(&str, u64)> = lib.components().iter().filter_map(|(name, make)| Some((*name, rounding(&make())?))).collect();
+    stating_rounding.sort_by_key(|(_, b)| *b);
+    let largest = |s: &mr_core::check::Score| s.outcome.as_ref().ok()?.outputs.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
+    let differs = |scores: &[mr_core::check::Score]| scores.iter().any(|s| largest(s).is_some_and(|l| l > 0));
+    let (name, scores) = stating_rounding
         .iter()
-        .filter_map(|(name, make)| Some((*name, rounding(&make())?)))
-        .min_by_key(|(_, b)| *b)
-        .expect("a component stating rounding with a bound above 0");
-    let scores = check(&lib, name, &sampling());
+        .map(|(name, _)| (*name, check(&lib, name, &sampling())))
+        .find(|(_, scores)| differs(scores))
+        .expect("a component stating rounding with a bound above 0 and a difference in steps");
     let judged = Records::default().judge(&lib, &scores);
     assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
-    let largest = |s: &mr_core::check::Score| s.outcome.as_ref().ok()?.outputs.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
     let far = scores.iter().filter(|s| largest(s).is_some_and(|l| l > 0)).max_by_key(|s| largest(s)).expect("a difference in steps");
     let (l, device) = (largest(far).unwrap(), far.placement.rsplit_once(" on ").unwrap().1);
     let Loss::Rounding(stated) = lib.component(name).unwrap().loss else { unreachable!() };

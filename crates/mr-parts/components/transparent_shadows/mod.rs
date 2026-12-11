@@ -94,6 +94,9 @@ pub fn component() -> Component {
         functions: vec![sunlit_shading::function(vec!["scalar"])],
         code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, transparency]))],
         meta: &[("is", "technique"), ("light", "transparent")],
+        // Its own inputs show no difference; on a world of panes (glass_shell) its front-to-back
+        // sums in f32 differ from the reference's back-to-front ones in f64 by a step.
+        loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 0)]),
         ..Component::new(
             "Shadow rays' shading front to back through surfaces letting through the share of light their material's texture `transmission` describes, the query asked again behind each; opaque without transparency.",
             mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),

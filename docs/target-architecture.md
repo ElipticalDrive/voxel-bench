@@ -776,6 +776,8 @@ is checked at compile time.
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).
+- A graph's allowed difference from its reference is the largest rounding bound its components
+  state for the devices they run on; none stated, it is exact (owner, 2026-12-10).
 - A reference may state, beside the contract a component is held to (its own steps, each
   rounded as the component's arithmetic rounds), the truth it approximates (the same worked
   without that rounding); the component's record also says the largest distance from the

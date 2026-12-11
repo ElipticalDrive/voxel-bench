@@ -662,9 +662,28 @@ pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u
     as_reference(name, &graph("reference.graph"), world, settings, s, frames)
 }
 
-/// As [`as_the_reference`], checked against the reference graph `reference`.
+/// As [`as_the_reference`], checked against the reference graph `reference`, every element
+/// within the graph's rounding bound ([`rounding_bound`]).
 pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
-    as_reference_within(name, reference, world, settings, s, frames, 0)
+    let steps = rounding_bound(&mr_parts::library(), &graph(name));
+    as_reference_within(name, reference, world, settings, s, frames, steps)
+}
+
+/// The difference from its reference graph `g` is allowed, in rounding steps: the largest
+/// bound its components state ([`mr_core::Loss::Rounding`]) for the device each node runs on
+/// (its kernel's devices, else the CPU); 0, exact, where none states one.
+pub fn rounding_bound(lib: &Library, g: &Graph) -> u64 {
+    let devices = |n: &mr_core::graph::NodeSpec| -> Vec<&str> {
+        match &n.kernel {
+            Some(k) => g.kernels.iter().filter(|x| &x.0 == k).flat_map(|x| x.1.iter().map(String::as_str)).collect(),
+            None => vec!["cpu"],
+        }
+    };
+    let bound = |n: &mr_core::graph::NodeSpec| {
+        let mr_core::Loss::Rounding(b) = lib.component(&n.component)?.loss else { return None };
+        devices(n).into_iter().filter_map(|d| b.iter().find(|x| x.0 == d).map(|x| x.1)).max()
+    };
+    g.nodes.iter().filter_map(bound).max().unwrap_or(0)
 }
 
 /// As [`as_reference`], every element of every frame equal to the reference's or differing by
@@ -715,7 +734,12 @@ pub fn as_reference_at(
             o.equal == o.total || o.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= steps))
         };
         let equal = check.frames == frames && check.compared.iter().all(|o| o.total > 0 && near(o));
-        equal.then_some(()).ok_or(check.said())
+        let largest = check.compared.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
+        let differ: usize = check.compared.iter().map(|o| o.total - o.equal).sum();
+        let total: usize = check.compared.iter().map(|o| o.total).sum();
+        let largest = largest.map_or("no difference in steps".to_string(), |l| format!("largest {l} steps"));
+        let head = format!("{largest}, {differ} of {total} elements differ, {steps} allowed");
+        equal.then_some(()).ok_or_else(|| format!("{head}\n{}", check.said()))
     };
     Some(run())
 }
