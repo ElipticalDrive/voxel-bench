@@ -24,11 +24,11 @@ use crate::nodes::shading;
 /// times the light on the face's side seen through the medium; unlit,
 /// black and the colour as it is.
 #[inline]
-fn shade<O: Set, F: Set>(density: [f32; 3], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
+fn shade<O: Set, F: Set>(form: crate::image::Form, density: [f32; 3], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let through = |c, l: &Lights| sky::medium::through(density, h.t, c, l.sky);
-    Rgb(sky::lit::colour(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through))
+    Rgb(sky::lit::colour(form, h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through))
 }
 
 /// The same per pixel, in WGSL.
@@ -39,7 +39,7 @@ const WGSL: &str = shading::wgsl!(
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then the densities
 /// `red`, `green`, `blue`.
-pub struct Node<F>(u32, [f32; 3], PhantomData<F>);
+pub struct Node<F>(u32, [f32; 3], crate::image::Form, PhantomData<F>);
 
 /// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
 /// features `F` (given last).
@@ -48,7 +48,7 @@ pub struct Node<F>(u32, [f32; 3], PhantomData<F>);
 pub fn colour<O: Set, F: Set>(
     node: &Node<F>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade(node.1, h, list, &f, pics.map(|p| &**p))
+    shade(node.2, node.1, h, list, &f, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
     -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
@@ -62,19 +62,20 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
+        let form = self.2;
         let density = self.1;
-        shading::run::<S, F>(io, |_, h, list, f, pics| shade(density, h, list, f, pics))
+        shading::run::<S, F>(io, |_, h, list, f, pics| shade(form, density, h, list, f, pics))
     }
 }
 
 /// Makes its node with the features it is given; its field: the parts its hits hold, the
 /// densities.
-struct Make(u32, [f32; 3]);
+struct Make(u32, [f32; 3], crate::image::Form);
 
 impl PickParts for Make {
     type Out = Box<dyn DynNode>;
     fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, self.1, PhantomData))
+        Box::new(Node::<F>(self.0, self.1, self.2, PhantomData))
     }
 }
 
@@ -102,7 +103,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Colour from the material, times the light on the face's side; seen through a medium absorbing each channel by its own density: the colour times exp(-density * t) plus the sky times 1 - exp(-density * t) (lossy: the reference does not blend); sky on a miss. Unlit: the material's colour, black on a miss.",
             mr_core::node_maker(|k| {
-                mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), ["red", "green", "blue"].map(|n| k.get(n) as f32)))
+                mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), ["red", "green", "blue"].map(|n| k.get(n) as f32), crate::image::Form::of(k)))
             }),
         )
     })
@@ -110,6 +111,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    /// The form of no top: the shading as it is.
+    const OPEN: crate::image::Form = crate::image::Form { top: f32::INFINITY };
     use super::*;
     use crate::edges::ray_query::Full;
     use mr_core::{Has, Nil};
@@ -149,12 +152,12 @@ mod tests {
             }
             let h = Hit::<Full>::new(t, [0; 3], material).orientation(|| n);
             if material == 0 {
-                assert_eq!(shade(sigma, &h, &list, &f, None), Rgb(lights.sky));
+                assert_eq!(shade(OPEN, sigma, &h, &list, &f, None), Rgb(lights.sky));
                 continue;
             }
             let plain = materials::colour(&list, material).map(|c| c * lights.side(n));
-            assert_eq!(shade([0.0; 3], &h, &list, &f, None).map(f32::to_bits), plain.map(f32::to_bits), "{material} {n:?}");
-            let got = shade(sigma, &h, &list, &f, None);
+            assert_eq!(shade(OPEN, [0.0; 3], &h, &list, &f, None).map(f32::to_bits), plain.map(f32::to_bits), "{material} {n:?}");
+            let got = shade(OPEN, sigma, &h, &list, &f, None);
             let want = absorbed(sigma, t, plain, lights.sky);
             for k in 0..3 {
                 if sigma[k] == 0.0 {
@@ -164,7 +167,7 @@ mod tests {
             }
         }
         assert!(worst < 4e-7, "{worst}");
-        let far = shade([0.5, 0.0, 0.0], &Hit::<Full>::new(100.0, [0; 3], 1).orientation(|| [0.0, 1.0, 0.0]), &list, &f, None);
+        let far = shade(OPEN, [0.5, 0.0, 0.0], &Hit::<Full>::new(100.0, [0; 3], 1).orientation(|| [0.0, 1.0, 0.0]), &list, &f, None);
         assert!((far[0] - lights.sky[0]).abs() < 1e-6 && far[1..] == [0.25, 1.0], "{far:?}");
     }
 }

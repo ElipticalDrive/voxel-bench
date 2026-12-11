@@ -4,8 +4,10 @@ use std::{fs, io, path::Path};
 
 use crate::display::Display;
 
-/// A linear colour: red, green and blue in linear light, nominally 0..1 per channel but unbounded.
-/// Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
+/// A linear colour: red, green and blue in linear light, in the form colour leaves the renderer:
+/// linear and signed, 1.0 the full white of SDR, below zero a colour outside the primaries (kept),
+/// clipped above at 2^headroom by the shading and lighting that make it ([`Form`]); the precision,
+/// bits after the point, is a floor its numbers exceed (no rounding in the graph). Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(transparent)]
 pub struct Rgb(pub mr_core::Vec3);
@@ -60,6 +62,45 @@ impl mr_core::Element for Rgb {
         <mr_core::Vec3 as mr_core::Element>::MEASURE.map_or(vec![], |m| m(&a.0, &b.0))
     });
 }
+
+/// The form of the colour a node gives out at the headroom reaching it, the knob needing
+/// recompilation `headroom` of its view (whole bits above full white; none where none reaches
+/// it, as at its default, 0): its top, 2^headroom. Values above the top are clipped to it, values
+/// below zero kept. Its WGSL, [`form_wgsl!`], asks the same knob.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Form {
+    pub top: f32,
+}
+
+impl Form {
+    /// The form at a headroom of `bits`.
+    pub fn at(bits: u32) -> Form {
+        Form { top: (bits as f32).exp2() }
+    }
+    /// The form at the headroom reaching the node made with `k`, asking it.
+    pub fn of(k: &mr_core::Knobs) -> Form {
+        Form::at(k.recompiled("headroom").unwrap_or(0.0) as u32)
+    }
+    /// `c` in the form: each channel above the top clipped to it.
+    #[inline]
+    pub fn clip(self, c: mr_core::Vec3) -> mr_core::Vec3 {
+        c.map(|x| x.min(self.top))
+    }
+}
+
+/// The same as [`Form::clip`] in WGSL, for a node's own code (`concat!`):
+/// `$self.form(c: vec3<f32>) -> Rgb`.
+macro_rules! form_wgsl {
+    () => {
+        "
+fn $self.form(c: vec3<f32>) -> Rgb {
+    let o = min(c, vec3<f32>(exp2(f32($knob.headroom))));
+    return Rgb(o.x, o.y, o.z);
+}
+"
+    };
+}
+pub(crate) use form_wgsl;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {

@@ -24,25 +24,28 @@ pub fn face(c: Vec3, n: impl FnOnce() -> [f32; 3], lit: Option<Lights>) -> Vec3 
 
 /// The colour of a hit of `material` (0: a miss) under the lights `lit`: lit, `miss(sky)` on a
 /// miss and on a hit `then(c, lights)` of `c` the surface's colour `surface()` by [`face`]
-/// (orientation `n()`); unlit, black on a miss and `surface()` as it is.
+/// (orientation `n()`); unlit, black on a miss and `surface()` as it is; each in the `form`.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn colour(
-    material: u16, lit: Option<Lights>, miss: impl FnOnce(Vec3) -> Vec3, surface: impl FnOnce() -> Vec3,
+    form: crate::image::Form, material: u16, lit: Option<Lights>,
+    miss: impl FnOnce(Vec3) -> Vec3, surface: impl FnOnce() -> Vec3,
     n: impl FnOnce() -> [f32; 3], then: impl FnOnce(Vec3, &Lights) -> Vec3,
 ) -> Vec3 {
     if material == 0 {
-        return lit.map_or([0.0; 3], |l| miss(l.sky));
+        return form.clip(lit.map_or([0.0; 3], |l| miss(l.sky)));
     }
     let c = face(surface(), n, lit);
-    match lit {
+    form.clip(match lit {
         Some(l) => then(c, &l),
         None => c,
-    }
+    })
 }
 
 /// The same as [`colour`] per pixel in WGSL, for a shader whose input ports are named `hits`
 /// (holding their orientation when lit, and their place with textures), `materials`, `lights`
-/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb`, black without materials; `$miss` a
+/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` in the form ([`crate::image::form_wgsl!`]), black
+/// without materials; `$miss` a
 /// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
 /// the colour on a hit (of `c` the surface's colour times the light on its side, `l`, `h`).
 /// With the feature `textures` it calls the node's own `$self.texel(m, side, place, c)` (the
@@ -50,13 +53,13 @@ pub fn colour(
 macro_rules! colour_wgsl {
     ($miss:literal, $then:literal) => {
         concat!(
+            $crate::image::form_wgsl!(),
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 $with lighting
     let l = $any.lights(0u);
     if (h.material == 0u) {
-        let o = ", $miss, ";
-        return Rgb(o.x, o.y, o.z);
+        return $self.form(", $miss, ");
     }
 $else
     if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
@@ -70,10 +73,9 @@ $with textures
 $end
 $with lighting
     let c = s * lights_side(l, vec3<f32>(h.nx, h.ny, h.nz));
-    let o = ", $then, ";
-    return Rgb(o.x, o.y, o.z);
+    return $self.form(", $then, ");
 $else
-    return Rgb(s.x, s.y, s.z);
+    return $self.form(s);
 $end
 }
 "

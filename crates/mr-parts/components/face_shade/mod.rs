@@ -19,11 +19,11 @@ use crate::nodes::shading;
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side; unlit, black and the colour as it is.
 #[inline]
-fn shade<O: Set, F: Set>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
+fn shade<O: Set, F: Set>(form: crate::image::Form, h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
-    Rgb(sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c))
+    Rgb(sky::lit::colour(form, h.material, lit, |sky| sky, surface, n, |c, _| c))
 }
 
 /// The same per pixel, in WGSL.
@@ -33,16 +33,16 @@ const WGSL: &str = shading::wgsl!(
 );
 
 /// The node, made with the features `F`; its field: the parts its hits hold.
-pub struct Node<F>(u32, PhantomData<F>);
+pub struct Node<F>(u32, crate::image::Form, PhantomData<F>);
 
 /// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
 /// features `F` (given last).
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn colour<O: Set, F: Set>(
-    _: &Node<F>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
+    node: &Node<F>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade(h, list, &f, pics.map(|p| &**p))
+    shade(node.1, h, list, &f, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
     -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
@@ -56,17 +56,18 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        shading::run::<S, F>(io, |_, h, list, f, pics| shade(h, list, f, pics))
+        let form = self.1;
+        shading::run::<S, F>(io, |_, h, list, f, pics| shade(form, h, list, f, pics))
     }
 }
 
 /// Makes its node with the features it is given; its field: the parts its hits hold.
-struct Make(u32);
+struct Make(u32, crate::image::Form);
 
 impl PickParts for Make {
     type Out = Box<dyn DynNode>;
     fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, PhantomData))
+        Box::new(Node::<F>(self.0, self.1, PhantomData))
     }
 }
 
@@ -82,7 +83,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         ..Component::new(
             "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
+            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), crate::image::Form::of(k)))),
         )
     })
 }
