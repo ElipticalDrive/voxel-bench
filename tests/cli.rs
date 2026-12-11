@@ -112,6 +112,13 @@ fn the_ways_of_the_checker_are_a_setting_of_scores() {
     assert!(!ok && said.contains("no option `--ways`"), "{said}");
 }
 
+/// Remaking records names the kind of difference the scores gain: without it, refused.
+#[test]
+fn a_remake_without_the_kind_gained_is_refused() {
+    let (ok, _, said) = multirenderer(&["scores", "remake", "any"]);
+    assert!(!ok && said.contains("--gained=KIND is required"), "{said}");
+}
+
 /// A knob given on the command line or in graph text by a mode's name is the mode's number;
 /// one that is none of the modes is refused naming them.
 #[test]

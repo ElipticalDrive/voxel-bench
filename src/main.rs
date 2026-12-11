@@ -87,6 +87,11 @@ const USAGE: &str = "usage:
                                                the gone keys, in the named components' files only;
                                                N: the ways of providing a type each check tries
                                                (default 64)
+  multirenderer scores remake COMPONENT... --gained=KIND
+                                               records anew each worse key whose score only gains
+                                               the kind of difference KIND (elements the record
+                                               counted equal; every recorded kind as it was);
+                                               refuses and names every other worse key
   multirenderer fuzz [COMPONENT...] --seconds=N | --rounds=N [--seed=N] [--level=P]
                                                the node checks (every technique with a
                                                reference, or those named) fed with seeds beyond
@@ -221,6 +226,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--record", &["time"]),
     ("--frames=N", &["readback"]),
     ("--ways=N", &["scores"]),
+    ("--gained=KIND", &["scores"]),
     ("--seconds=N", &["fuzz"]),
     ("--rounds=N", &["fuzz"]),
     ("--seed=N", &["fuzz"]),
@@ -753,8 +759,11 @@ fn newer_source() -> Option<std::path::PathBuf> {
 /// gone keys dropped, only the files of the components checked written. Fails when one is
 /// worse, or gone and not recorded anew. The record holds what the tests compare: written by a
 /// build with the feature `planted` (`scripts/check.py component`), whose library states a
-/// part more; a plain build neither judges nor drops the keys naming it.
-fn scores(record: bool, names: &[String]) -> Result<(), String> {
+/// part more; a plain build neither judges nor drops the keys naming it. `gained`: the worse
+/// keys whose score gains that kind of difference alone remade instead ([`mr_core::remake`]),
+/// the other worse ones refused.
+fn scores(record: bool, gained: Option<&str>, names: &[String]) -> Result<(), String> {
+    let record = record || gained.is_some();
     if record && let Some(source) = newer_source() {
         return Err(format!("this binary is older than {}: it would record the keys of another library; build it first (`scripts/check.py component NAME` does)", source.display()));
     }
@@ -803,6 +812,24 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
     // reads these lines).
     for u in mr_core::guard::unstated(&lib, &judged) {
         println!("{u}");
+    }
+    if let Some(kind) = gained {
+        let done = mr_core::remake::remake(&mut records, &judged, kind);
+        for why in &done.refused {
+            println!("refused: {why}");
+        }
+        for (component, changes) in &done.remade {
+            for (change, n) in changes {
+                println!("{component}: {n} keys: {change}");
+            }
+        }
+        let remade: usize = done.remade.values().flat_map(|c| c.values()).sum();
+        records.write(&path, Some(&only[..]))?;
+        println!("remade {remade}, refused {}, untouched {}", done.refused.len(), done.untouched);
+        return match done.refused.len() {
+            0 => Ok(()),
+            n => Err(format!("{n} worse scores refused: they gain more than `{kind}`")),
+        };
     }
     let dropped = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Gone | mr_core::guard::Verdict::Aside);
     if record {
@@ -931,8 +958,17 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("scores") => {
             let record = args.get(1).is_some_and(|a| a == "record");
-            let names: Vec<String> = args.iter().skip(1 + record as usize).filter(|a| !a.starts_with("--")).cloned().collect();
-            scores(record, &names)?
+            let remake = args.get(1).is_some_and(|a| a == "remake");
+            let skip = 1 + (record || remake) as usize;
+            let names: Vec<String> = args.iter().skip(skip).filter(|a| !a.starts_with("--")).cloned().collect();
+            let gained = option::<String>("gained")?;
+            match (remake, &gained) {
+                (true, None) => return Err("scores remake: --gained=KIND is required: the kind of difference the scores gain".into()),
+                (true, Some(_)) if names.is_empty() => return Err("scores remake: name at least one component".into()),
+                (false, Some(_)) => return Err("--gained: for `scores remake` alone".into()),
+                _ => {}
+            }
+            scores(record, gained.as_deref(), &names)?
         }
         Some("fuzz") => fuzz(&args[1..])?,
         Some("builds") if args.len() == 1 => kept_builds(false)?,
