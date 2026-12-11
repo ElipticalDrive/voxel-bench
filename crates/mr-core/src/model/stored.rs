@@ -122,6 +122,15 @@ pub struct InputKnob {
     pub most: f64,
 }
 
+impl InputKnob {
+    /// Its value in the checks (the guards' graphs and the known answers), wherever they leave
+    /// it unsaid: its largest where it has one, else its default. So a check's code is made
+    /// with the least a knob trading range takes away.
+    pub fn checked(&self) -> f64 {
+        if self.most.is_finite() { self.most } else { self.default }
+    }
+}
+
 impl PartialEq for InputKnob {
     /// The same knob: all but `apply`, which a name and a member tell apart.
     fn eq(&self, o: &InputKnob) -> bool {

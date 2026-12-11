@@ -19,7 +19,7 @@ use crate::edges::{
     ray_query::{self, Hit, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Component, DynNode, Io, PickParts, Ray};
+use mr_core::{Component, DynNode, Io, Ray};
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs};
 
@@ -32,15 +32,15 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
 }
 
 /// The node; its field: the parts its hits hold.
-pub struct Node<F>(u32, PhantomData<F>);
+pub struct Node<F, const H: u32>(u32, PhantomData<F>);
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    _: &Node<F>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set, const H: u32>(
+    _: &Node<F, H>,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -52,32 +52,32 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     _: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p))
+    Rgb::at::<H>(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p)).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F, headroom>, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    [textures: Textured => ref pics: Option<&pictures::Value>]; const [headroom]);
 
-impl<F: Set> DynNode for Node<F> {
+impl<F: Set, const H: u32> DynNode for Node<F, H> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.0;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl<F: Set, const H: u32> ray_query::Holding for Node<F, H> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
+        sunlit_shading::run::<S, F, H>(io, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
 /// Makes its node with the features it is given; its field: the parts its hits hold.
 struct Make(u32);
 
-impl PickParts for Make {
+impl crate::image::PickFormed for Make {
     type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, PhantomData))
+    fn make<F: Set, const H: u32>(self) -> Box<dyn DynNode> {
+        Box::new(Node::<F, H>(self.0, PhantomData))
     }
 }
 
@@ -86,12 +86,12 @@ pub fn component() -> Component {
         inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]))],
+        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]; const [headroom]))],
         meta: &[("is", "reference"), ("light", "shadowed")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
-            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
+            mr_core::node_maker(|k| crate::image::pick_formed::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
         )
     })
 }

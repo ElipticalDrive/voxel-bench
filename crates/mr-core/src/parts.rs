@@ -304,11 +304,13 @@ impl Table<'_> {
             }
         }
         // A value made inside the graph says nothing of its type's knobs: each at its default,
-        // as an input node leaving it unsaid; a carrier hands on what reached it instead.
+        // as an input node leaving it unsaid (in a check's graph at its value in the checks); a
+        // carrier hands on what reached it instead.
+        let unsaid_at = |k: &crate::InputKnob| if self.graph.checked { k.checked() } else { k.default };
         for (n, ports) in self.ports.iter().enumerate().take(first) {
             let Some(ports) = ports.as_ref().map(|p| &p.1) else { continue };
             for (j, port) in ports.iter().enumerate().filter(|(j, _)| !carried.iter().any(|&(o, _)| o == (n, *j))) {
-                let unsaid: Values = port.stored.iter().flat_map(|s| s.input_knobs).filter(|k| k.recompiles).map(|k| (k.name, k.default)).collect();
+                let unsaid: Values = port.stored.iter().flat_map(|s| s.input_knobs).filter(|k| k.recompiles).map(|k| (k.name, unsaid_at(k))).collect();
                 if !unsaid.is_empty() {
                     out.insert((n, j), unsaid);
                 }

@@ -1106,7 +1106,7 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
             // At `place` only where it has code there: else no way, refused whatever the device.
             let at_place = lib.has_code(c, place.api).then_some((kernel, Some(place.api)));
             for (k, api) in [(None, None)].into_iter().chain(at_place) {
-                let mut base = Fed::new(Graph::default());
+                let mut base = Fed::new(check_graph());
                 let mut n = node("p", name, c, k, api, seed);
                 n.knobs.extend(stay.iter().cloned());
                 base.node(n, meaning == Meaning::Generator);
@@ -1205,6 +1205,12 @@ fn unasked(ours: &crate::Port, inputs: &[crate::Port], theirs: &crate::Port) -> 
     theirs.gives.iter().copied().filter(|q| !ours.gives.contains(q) && !carried(q)).collect()
 }
 
+/// The graph every check builds on: one whose values made inside it say their knobs needing
+/// recompilation at their values in the checks ([`Graph::checked`]).
+fn check_graph() -> Graph {
+    Graph { checked: true, ..Graph::default() }
+}
+
 /// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
 /// rank) at `place` for one seed, in the order to try; outputs named `PORT` and
 /// `PORT~reference` (`PORT~reference~K` for rank `K`). With `whole` the node is placed there;
@@ -1217,7 +1223,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
     let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
-    let mut base = Fed::new(Graph::default());
+    let mut base = Fed::new(check_graph());
     if let Some((k, d)) = &place.kernel {
         base.graph.kernels.push((k.clone(), vec![d.clone()]));
     }
@@ -1489,7 +1495,7 @@ fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r:
     let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
     ways.into_iter()
         .map(|((ck, ca), (rk, ra))| {
-            let mut g = Fed::new(Graph::default());
+            let mut g = Fed::new(check_graph());
             if let Some((k, d)) = &place.kernel {
                 g.graph.kernels.push((k.clone(), vec![d.clone()]));
             }

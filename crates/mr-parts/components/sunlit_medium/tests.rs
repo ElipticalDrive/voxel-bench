@@ -55,7 +55,7 @@ fn density_0_is_one_shadow_ray() {
     for i in 0..4000 {
         let (sun, roof, h, ray) = case(&mut next, i);
         let node = Node { held: 0, density: 0.0, steps: 1 + next() % MOST, features: PhantomData };
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &roof, None);
+        let got = shade::<Full, Plain, _, (), { crate::image::HIGHEST }>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &roof, None);
         assert_eq!(got.map(f32::to_bits), one_ray(&h, &ray, &sun, &roof).map(f32::to_bits), "case {i}");
     }
 }
@@ -75,7 +75,7 @@ fn in_the_open_the_closed_form() {
         let (sun, _, h, ray) = case(&mut next, i);
         let density = (next() % 2001) as f32 * 1.0e-4;
         let node = Node { held: 0, density, steps: 1 + next() % MOST, features: PhantomData };
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &open, None);
+        let got = shade::<Full, Plain, _, (), { crate::image::HIGHEST }>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &open, None);
         let length = if h.material == 0 { FAR } else { h.t };
         let want = sky::medium::through([density; 3], length, *one_ray(&h, &ray, &sun, &open), sun.strength);
         for k in 0..3 {
@@ -97,7 +97,7 @@ fn a_shaft() {
     let ray = Ray { origin: [-10.0, 0.5, 0.25], dir: [1.0, 0.0, 0.0] };
     let c = one_ray(&h, &ray, &sun, &roof);
     for (density, steps) in [(0.05, 4), (0.05, 8), (0.2, 32), (0.01, 7)] {
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &[sun], &roof, None);
+        let got = shade::<Full, Plain, _, (), { crate::image::HIGHEST }>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &[sun], &roof, None);
         let (d, n) = (f64::from(density), f64::from(steps));
         let left = |i: u32| (-d * 20.0 * f64::from(i) / n).exp();
         let lit: f64 = (0..steps).filter(|&i| -10.0 + 20.0 * (f64::from(i) + 0.5) / n < 0.0).map(|i| left(i) - left(i + 1)).sum();
@@ -127,7 +127,7 @@ fn within_steps_of_its_sum_in_f64() {
             _ => (next() % 2001) as f32 * 1.0e-3,
         };
         let steps = 1 + next() % MOST;
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &[sun], &roof, None);
+        let got = shade::<Full, Plain, _, (), { crate::image::HIGHEST }>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &[sun], &roof, None);
         let c = one_ray(&h, &ray, &sun, &roof);
         let length = if h.material == 0 { FAR } else { h.t };
         let free = |o| roof.cast(&Ray { origin: o, dir: sun.at }, sun::TMAX).is_none();

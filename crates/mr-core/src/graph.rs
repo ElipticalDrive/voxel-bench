@@ -213,6 +213,10 @@ pub struct Graph {
     pub asked: Vec<(String, Vec<String>)>,
     /// Per gate's node, the gate it stands for; set by the compiler, never written in the text.
     pub gated: Vec<(String, Through)>,
+    /// A check's graph: a value made inside it says each knob needing recompilation of its type
+    /// at [`crate::InputKnob::checked`], not at its default; set by the checks, never written in
+    /// the text.
+    pub checked: bool,
 }
 
 /// A gate of an edge, as the node standing for it on the edge is said in messages.

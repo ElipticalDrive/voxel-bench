@@ -94,6 +94,14 @@ fn whole_made(c: &Component) -> (Component, Knobs) {
         more
     };
     let mut held = crate::parts::Held::default();
+    // Each knob needing recompilation the inputs' types state reaches the node at its value in
+    // the checks, as in a check's graph ([`crate::InputKnob::checked`]).
+    let stated = c.inputs.iter().flat_map(|p| p.stored.iter().flat_map(|s| s.input_knobs));
+    for k in stated.filter(|k| k.recompiles) {
+        if !held.knobs.iter().any(|(n, _)| *n == k.name) {
+            held.knobs.push((k.name, k.checked()));
+        }
+    }
     let mut decl = c.clone();
     while all(&decl.inputs, &mut held.inputs) | all(&decl.outputs, &mut held.outputs) {
         decl = crate::parts::declared(c.clone(), &held);

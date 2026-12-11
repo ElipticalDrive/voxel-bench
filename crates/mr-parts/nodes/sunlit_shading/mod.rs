@@ -148,8 +148,8 @@ pub struct Inputs<'a> {
 
 /// Runs a node's rows with hits holding `S`, made with the features `F`: `shade(px, hit, ray,
 /// inputs)` per pixel (the ray the camera's for the pixel), read from [`ports`], written to the
-/// output `colour`.
-pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, &Inputs) -> Rgb) {
+/// output `colour` in the form at a headroom of `H` bits ([`Rgb::at`]).
+pub fn run<S: Set, F: Set, const H: u32>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, &Inputs) -> Rgb) {
     let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
     let list: &materials::Value = io.input(2);
     let sky: Lights = *io.input::<Lights>(3);
@@ -163,7 +163,7 @@ pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, 
     let row = hits.rows(extent[0], rows);
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * w + px[0] as usize];
-    let out = Field::from_fn(extent, rows, |px| shade(px, at(px), &cam.ray(px, extent), &inputs));
+    let out = Field::from_fn(extent, rows, |px| Rgb::at::<H>(shade(px, at(px), &cam.ray(px, extent), &inputs).0));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 
