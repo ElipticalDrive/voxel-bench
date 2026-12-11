@@ -15,13 +15,25 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # One machine cannot run every test inside its time (lavapipe: `references` alone took over
+    # 75 minutes): the tests run as eight shares on eight machines (MR_CHECK_PART), everything
+    # else (spec, builds, clippy, the Windows cross-checks) on a ninth. A red share leaves the
+    # others running: each gives its verdict.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [static, 0, 1, 2, 3, 4, 5, 6, 7]
     # Far above a good run; a run that hangs ends with its logs uploaded, not at six hours.
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: rustup toolchain install && rustup show
+      # The shares build the same thing: one cache for them, saved by the first.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.part == 'static' && 'static' || 'tests' }}
+          save-if: ${{ matrix.part == 'static' || matrix.part == 0 }}
       # The GPU installed above is to be reached: a device that cannot be opened fails the
       # checks instead of leaving them unchecked.
       # check.py says each cargo run as it starts and ends (MR_CHECK_PROGRESS); beside it, every
@@ -35,7 +47,11 @@ jobs:
              sudo dmesg --level=err,warn 2>/dev/null | grep -iE 'killed process|out of memory' \
                | tail -3 | sed 's/^/[watch] kernel: /'
            done) &
-          python3 scripts/check.py all
+          if [ "${{ matrix.part }}" = static ]; then
+            python3 scripts/check.py spec build clippy release windows
+          else
+            MR_CHECK_PART=${{ matrix.part }}/8 python3 scripts/check.py test
+          fi
         env:
           MR_REQUIRE_GPU: "1"
           MR_CHECK_PROGRESS: "1"
@@ -51,5 +67,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: logs
+          name: logs-${{ matrix.part }}
           path: target/logs/

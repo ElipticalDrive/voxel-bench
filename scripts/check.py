@@ -49,7 +49,8 @@ binary's lines, on made lines, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as processes of at
-most N tests each."""
+most N tests each. `MR_CHECK_PART=I/N` (CI sets it): every N-th of the test processes, from the
+I-th, so N machines hold the whole run between them."""
 import collections
 import concurrent.futures
 import os
@@ -183,6 +184,12 @@ def shards(flags, name):
     return [tests[i::k] for i in range(k)]
 
 
+# One machine of CI cannot run every test inside its time (on lavapipe `references` alone took
+# over 75 minutes of a 90 minute job, its longest tests 40 minutes each). MR_CHECK_PART=I/N runs
+# every N-th of the test processes, from the I-th: N machines, each with a share, hold the whole.
+PART = tuple(map(int, os.environ.get("MR_CHECK_PART", "0/1").split("/")))
+
+
 # A test opening a device anew more often than this (none of its programs or `mr_core::Keep`s
 # holding it between its programs, each opening ~0.2 s when alone) is a problem: it should
 # hold a keep. The core writes each opening where `MR_OPENS` says, with the opening thread's
@@ -268,9 +275,11 @@ def run_tests(files):
     jobs.sort(key=lambda j: j[0])
     which = lambda job: job[1][1] if job[1][0] == "--test" else job[1][-1]
     count = collections.Counter(map(which, jobs))
+    every = jobs
+    jobs = every[PART[0]::PART[1]]
     def one(job):
         binary = which(job)
-        part = job[1][:2] + ([f"part{jobs.index(job)}"] if count[binary] > 1 else [])
+        part = job[1][:2] + ([f"part{every.index(job)}"] if count[binary] > 1 else [])
         name = re.sub(r"[^\w]+", "-", " ".join(part)).strip("-")
         opens = logs / f"opens-{name}.txt"
         opens.unlink(missing_ok=True)
@@ -293,7 +302,7 @@ def run_tests(files):
 
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         done = list(pool.map(one, jobs))
-    if ALONE in names and (not files or ALONE in files):
+    if ALONE in names and (not files or ALONE in files) and PART[0] == 0:
         done.append(one((0, ["--test", ALONE])))
     text = "\n".join(d[1] for d in done)
     (logs / "test.log").write_text(text)
