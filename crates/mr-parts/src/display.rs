@@ -12,8 +12,6 @@ pub const WHITE_POINT: f64 = 203.0;
 /// display's full code (0..1) to the share of its full code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Curve {
-    /// Codes proportional to light: the curve the program has shown with so far.
-    Proportional,
     /// The sRGB curve (IEC 61966-2-1): linear near black, a 1/2.4 power above.
     Srgb,
 }
@@ -23,7 +21,6 @@ impl Curve {
     #[inline]
     pub fn encode(self, light: f32) -> f32 {
         match self {
-            Curve::Proportional => light,
             Curve::Srgb if light <= 0.003_130_8 => 12.92 * light,
             Curve::Srgb => 1.055 * light.powf(1.0 / 2.4) - 0.055,
         }
@@ -40,9 +37,9 @@ pub struct Display {
 }
 
 impl Display {
-    /// The display the program shows and saves with: SDR, 8-bit codes, codes proportional to
-    /// light (the images the program has always made).
-    pub const SDR: Display = Display { curve: Curve::Proportional, headroom: 0, bits: 8 };
+    /// The display the program shows and saves with: SDR, 8-bit codes, the sRGB curve (the SDR
+    /// display's curve by its definition, applied here once on every way to a screen or a file).
+    pub const SDR: Display = Display { curve: Curve::Srgb, headroom: 0, bits: 8 };
 
     /// The code of one channel of the common form. `white` is the white point in cd/m2 (the
     /// default and the view's offset): the light of 1.0. It scales nothing in the renderer, and

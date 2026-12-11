@@ -1,33 +1,13 @@
-//! The program's mapping to a display: the SDR display makes the bytes the two byte conversions
-//! it replaced made, for every value a channel can hold, and its sRGB curve is the curve's
-//! definition.
+//! The program's mapping to a display: the SDR display's curve is the sRGB curve by its
+//! definition, white points move nothing on it, and the headroom a display states clips.
 use mr_parts::display::{Curve, Display};
 
 const WHITE: f64 = 203.0;
 
-/// The conversion of the bench's images it replaced, as it was written.
-fn image_of(c: f32) -> u8 {
-    (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-}
-
-/// The yardsticks' conversion it replaced, as it was written.
-fn yardsticks(c: [f32; 3]) -> [u8; 3] {
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    c.map(byte)
-}
-
-/// Every bit pattern of a channel (below 0, above 1, the infinities and every NaN among them):
-/// the same byte as both old conversions, and white points moving none.
+/// The SDR display is the sRGB one, and white points move none of its codes.
 #[test]
-fn sdr_makes_the_old_bytes() {
-    let mut differ = (0u64, 0u64);
-    for bits in 0..=u32::MAX {
-        let c = f32::from_bits(bits);
-        let new = Display::SDR.code(WHITE, c);
-        differ.0 += (new != image_of(c) as u32) as u64;
-        differ.1 += (new != yardsticks([c; 3])[0] as u32) as u64;
-    }
-    assert_eq!(differ, (0, 0), "bit patterns differing from (the image's, the yardsticks') bytes");
+fn sdr_is_srgb_whatever_the_white_point() {
+    assert_eq!(Display::SDR, Display { curve: Curve::Srgb, headroom: 0, bits: 8 });
     for (c, white) in [(0.5, 80.0), (1.0, 1000.0), (2.0, 0.0), (f32::NAN, 203.0)] {
         assert_eq!(Display::SDR.rgb8(white, [c; 3]), Display::SDR.rgb8(WHITE, [c; 3]), "{c} at {white}");
     }
@@ -58,9 +38,9 @@ fn srgb_is_the_definition() {
 }
 
 /// The headroom the display states clips, and its codes span it: one bit above white puts white
-/// at half the full code of a proportional display.
+/// at the code of half the full light (the sRGB curve's 0.7354 of 1023 codes).
 #[test]
 fn headroom_and_codes() {
-    let display = Display { curve: Curve::Proportional, headroom: 1, bits: 10 };
-    assert_eq!([0.0, 1.0, 2.0, 5.0].map(|c| display.code(WHITE, c)), [0, 512, 1023, 1023]);
+    let display = Display { curve: Curve::Srgb, headroom: 1, bits: 10 };
+    assert_eq!([0.0, 1.0, 2.0, 5.0].map(|c| display.code(WHITE, c)), [0, 752, 1023, 1023]);
 }
