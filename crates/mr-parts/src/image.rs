@@ -63,6 +63,37 @@ impl mr_core::Element for Rgb {
     });
 }
 
+impl Rgb {
+    /// The colour `c` in the form at a headroom of `H` bits, a constant of the code that calls
+    /// it: each channel above 2^H saturated at it, below zero kept.
+    #[inline]
+    pub fn at<const H: u32>(c: mr_core::Vec3) -> Rgb {
+        let top = (1u32 << H) as f32;
+        Rgb(c.map(|x| x.min(top)))
+    }
+}
+
+/// The largest headroom, in bits, code is compiled for ([`by_headroom`]): 16 times full white.
+pub const HIGHEST: u32 = 4;
+
+/// Code made for one headroom `H`, chosen by [`by_headroom`].
+pub trait AtHeadroom {
+    type Out;
+    fn make<const H: u32>(self) -> Self::Out;
+}
+
+/// `make` compiled for the headroom reaching the node made with `k`, the knob needing
+/// recompilation `headroom` of its view (none: 0), at most [`HIGHEST`].
+pub fn by_headroom<M: AtHeadroom>(k: &mr_core::Knobs, make: M) -> M::Out {
+    match (k.recompiled("headroom").unwrap_or(0.0) as u32).min(HIGHEST) {
+        0 => make.make::<0>(),
+        1 => make.make::<1>(),
+        2 => make.make::<2>(),
+        3 => make.make::<3>(),
+        _ => make.make::<4>(),
+    }
+}
+
 /// The form of the colour a node gives out at the headroom reaching it, the knob needing
 /// recompilation `headroom` of its view (whole bits above full white; none where none reaches
 /// it, as at its default, 0): its top, 2^headroom. Values above the top are clipped to it, values

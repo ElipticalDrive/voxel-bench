@@ -1,10 +1,8 @@
 //! The program's chain of post effects, run after a graph on its outputs: a tone curve run by the
-//! chain is the curve worked on the host, before and after its knob changes; a graph holding a
-//! post node shows what the graph without it shows through a chain holding that node's component
-//! at its knobs (and so its reference graph); a type nothing given is of is refused by name; and
-//! a restart drops the history an effect holds.
+//! chain is the curve worked on the host, before and after its knob changes; each post effect fed
+//! by the spine runs by a chain after it, and the sharpening so is its reference run so; a type
+//! nothing given is of is refused by name; and a restart drops the history an effect holds.
 use mr_core::compile::Output;
-use mr_core::graph::End;
 use mr_core::input::InputElement;
 use mr_core::{Component, Graph, Options};
 use mr_parts::chain::{Chain, Effect};
@@ -23,23 +21,6 @@ fn view(g: &Graph) -> (String, InputElement, Vec<u32>) {
 fn outputs(g: &Graph) -> Option<Vec<Output>> {
     let mut p = compiled(g, &mr_parts::library(), Options::default())?.unwrap_or_else(|e| panic!("{e:?}"));
     Some(outputs_at(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}")))
-}
-
-/// `g` with the node giving its one output removed, its output taken from what fed that node's
-/// input of the output's type, and that node as an effect.
-fn post_removed(g: &Graph) -> (Graph, Effect) {
-    let lib = mr_parts::library();
-    let [(name, end)] = &g.outputs[..] else { panic!("one output") };
-    let post = g.nodes.iter().find(|n| n.id == end.node).unwrap();
-    let c = lib.component(&post.component).unwrap();
-    let out = c.outputs.iter().find(|o| o.name == end.port).unwrap();
-    let fed = g.edges.iter().find(|e| e.to.node == post.id && e.to.port == out.carries[0]).unwrap();
-    let mut without = g.clone();
-    without.nodes.retain(|n| n.id != post.id);
-    without.edges.retain(|e| e.to.node != post.id && e.from.node != post.id);
-    without.outputs = vec![(name.clone(), End { node: fed.from.node.clone(), port: fed.from.port.clone() })];
-    let knobs = post.knobs.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>();
-    (without, Effect::new(&post.component, &knobs))
 }
 
 /// The name of the first post effect of the library (an output carrying an input, no reference)
@@ -90,17 +71,76 @@ fn a_tone_curve_is_the_curve_on_the_host() {
     }
 }
 
-/// The sharpened spine and its reference show what they show without their post node through a
-/// chain holding it.
+/// The type of `g`'s first output.
+fn given_type(g: &Graph) -> String {
+    let lib = mr_parts::library();
+    let e = &g.outputs[0].1;
+    let n = g.nodes.iter().find(|n| n.id == e.node).unwrap();
+    lib.component(&n.component).unwrap().outputs.iter().find(|o| o.name == e.port).unwrap().category_name()
+}
+
+/// The post effects refining what `g` gives at its first output (one output carrying an input
+/// of that output's type) and reading nothing but that and the view, with a reference.
+fn fed_effects(g: &Graph) -> Vec<(&'static str, Component)> {
+    let lib = mr_parts::library();
+    let (shown, viewed) = (given_type(g), view(g).1.ty);
+    let reference = |c: &Component| mr_core::meta::meaning(&lib, c) == Some(mr_core::Meaning::Reference);
+    let refining = |c: &Component| c.outputs.len() == 1 && !c.outputs[0].carries.is_empty() && c.outputs[0].category_name() == shown;
+    let fed = |c: &Component| c.inputs.iter().all(|i| [&shown, &viewed].contains(&&i.category_name()));
+    lib.components().iter().map(|(n, _)| *n).filter_map(|n| Some((n, lib.component(n)?)))
+        .filter(|(_, c)| refining(c) && fed(c) && !reference(c) && mr_core::check::has_reference(&lib, c)).collect()
+}
+
+/// `effect` at `knobs` run by a chain on `given`, the outputs of `g`, for two frames, with the
+/// view as the chain reads it (the parts its effects read); and the rounding bound its chain's
+/// components state.
+fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> Result<(Vec<Vec<u32>>, u64), String> {
+    let lib = mr_parts::library();
+    let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(effect, knobs)]);
+    let mut all: Vec<InputElement> = given.iter().map(|o| InputElement { ty: o.ty.clone(), parts: o.parts.clone() }).collect();
+    all.push(view(g).1);
+    let made = chain.graph(&all)?;
+    let bound = mr_testing::rounding_bound(&lib, &made);
+    let seen = mr_parts::sized(&made, SIZE)?.remove(0);
+    let frames = (0..2).map(|_| chain.frame(given, &seen).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
+    Ok((frames, bound))
+}
+
+/// Every post effect refining what the spine gives and reading nothing but that and the view
+/// runs by a chain on the spine's outputs, two frames, each as large as what it refines.
 #[test]
-fn a_post_node_is_the_chain_after_the_graph() {
-    for name in ["spine-sharpen.graph", "reference-sharpen.graph"] {
-        let g = graph(name);
-        let (without, effect) = post_removed(&g);
-        let (Some(with), Some(given)) = (outputs(&g), outputs(&without)) else { continue };
-        let mut chain = Chain::new(mr_parts::library(), vec![effect]);
-        let chained = chain.frame(&given, &view(&g)).unwrap();
-        assert_eq!(chained.words, with[0].words, "{name}");
+fn each_post_effect_runs_after_the_spine() {
+    let g = graph("spine.graph");
+    let Some(given) = outputs(&g) else { return };
+    let effects = fed_effects(&g);
+    assert!(!effects.is_empty(), "no post effect fed by the spine");
+    for (name, _) in &effects {
+        let (frames, _) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(frames.iter().all(|f| f.len() == given[0].words.len()), "{name}: not as large as the spine's");
+    }
+}
+
+/// The sharpening effect run by a chain on the spine's outputs gives what the reference judging
+/// it gives run so at its policy's setting, within the rounding bound its chain states.
+#[test]
+fn the_sharpening_by_the_chain_is_its_reference() {
+    let lib = mr_parts::library();
+    let g = graph("spine.graph");
+    let Some(given) = outputs(&g) else { return };
+    let effects = fed_effects(&g);
+    let (name, c) = effects.iter().find(|(_, c)| c.meta.contains(&("effect", "sharpening"))).expect("a sharpening");
+    let (mine, bound) = chained(&g, &given, name, &[]).unwrap();
+    let policies = mr_core::check::policies(&lib, c, None);
+    assert!(!policies.is_empty(), "{name}: no reference judges it");
+    for policy in policies {
+        let r = policy.reference;
+        let (theirs, _) = chained(&g, &given, r, &policy.setting).unwrap_or_else(|e| panic!("{r}: {e}"));
+        let mut compared = mr_core::check::Compared::new(name, &c.outputs[0].stored_form().unwrap());
+        for (a, b) in mine.iter().zip(&theirs) {
+            assert_eq!(a.len(), b.len(), "{name} against {r}");
+            compared.add(a, b);
+        }
+        assert!(compared.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= bound)), "{name} against {r}: {:?}, bound {bound}", compared.kinds);
     }
 }
 

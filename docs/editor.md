@@ -257,7 +257,7 @@ the canvas, the legend and this document read one table of marks.
 | a wire in its type's colour | the edge carries that type; grey where the type is not known |
 | a solid wire | in the frame (also `iterated`, which has a `↻ iterated` badge) |
 | a dashed wire | `late` |
-| a dotted wire | `async` |
+| a dotted wire, its dots filled | `async` |
 | a red wire with the reason beside it | a reason names the edge |
 | a thick wire in its type's colour in a white halo | selected |
 | `fused`, `stored`, `compiled in`, `called` | how it came out compiled (hover: the program's reason). `fused`: the reader computes the value in place, its writer's code compiled into its own; the value is still stored for any other reader, and a writer whose every read is fused is not run. `stored`: the writer's value is written to a buffer and the reader reads it from there; the program's reason says why it is not fused. `compiled in`: the value is an open function (only called, never stored, such as one asked along a ray), and its code is compiled into its caller's, running where the caller runs. `called`: the value is an open function, and its caller calls it through the value while the program runs, its code not compiled into the caller's. |

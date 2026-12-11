@@ -1225,7 +1225,7 @@ fn wire(ui: &Ui, line: &Line, path: &[Pos2], frame: &Frame, picked: bool, bright
             painter.extend(Shape::dashed_line(path, stroke, 9.0 * z, 6.0 * z));
         }
         Timing::Async => {
-            painter.extend(Shape::dotted_line(path, colour, 6.5 * z, wide * 0.75));
+            painter.extend(Shape::dotted_line(path, colour, 6.5 * z, wide * look(Key::Async).dots));
         }
     }
     // Where it goes.

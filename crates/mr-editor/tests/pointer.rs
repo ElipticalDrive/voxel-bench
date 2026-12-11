@@ -79,7 +79,13 @@ impl Painted {
         if look.line != clear && !shapes.iter().any(|p| p.stroke.is_some_and(|s| s.0 == look.line && (look.width == 0.0 || wide(&s)))) {
             lacking.push(format!("a stroke {:?} of width {}", look.line, look.width * zoom));
         }
-        if look.line == clear && look.width > 0.0 && !shapes.iter().any(|p| p.stroke.is_some_and(|s| wide(&s))) {
+        if look.dots > 0.0 {
+            let across = 2.0 * look.dots * look.width * zoom;
+            let dotted = |p: &&Painted| p.fill.is_some() && p.stroke.is_none() && (p.bounds.width() - across).abs() < 0.02 * zoom.max(1.0);
+            if !shapes.iter().any(dotted) {
+                lacking.push(format!("dots filled, {across} across"));
+            }
+        } else if look.line == clear && look.width > 0.0 && !shapes.iter().any(|p| p.stroke.is_some_and(|s| wide(&s))) {
             lacking.push(format!("a stroke of width {}", look.width * zoom));
         }
         if look.words != clear && !shapes.iter().any(|p| p.text.as_ref().is_some_and(|t| t.1.contains(&look.words))) {
@@ -1568,7 +1574,7 @@ fn a_mark_is_looked_for_on_its_thing_alone() {
 
 /// Every mark of the table is painted as its row says, by a scripted state of the editor: the
 /// draw list of a frame holds a stroke, words or a fill of each colour the row's look states
-/// (and a stroke of its width); the test fails for a mark no state here reaches.
+/// (and a stroke of its width, or filled dots of its dots' size); the test fails for a mark no state here reaches.
 #[test]
 fn every_mark_is_painted_as_its_row_says() {
     use mr_editor::explain::{Key as Mark, MARKS};
@@ -1754,12 +1760,7 @@ fn every_mark_is_painted_as_its_row_says() {
     for m in MARKS.iter() {
         assert!(shown.contains(&m.key), "{:?} is painted by no scene", m.key);
     }
-    // Rows whose look the draw list of the scene does not show: an asynchronous wire's dots are
-    // filled circles of 1.5 times the row's width, no stroke of it (seen only while another wire
-    // crossed its box): the test fails when it is mended, so that the entry goes.
-    let disputed = [Mark::Async];
-    let keys: Vec<Mark> = problems.iter().map(|p| p.0).collect();
-    assert_eq!(keys, disputed, "{problems:#?}");
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 /// In the text form the switch above the graph pane, clicked, shows the canvas and the text in

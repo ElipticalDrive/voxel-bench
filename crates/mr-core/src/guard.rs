@@ -674,17 +674,35 @@ pub fn unstated(lib: &crate::Library, judged: &[Judged]) -> Vec<String> {
 /// against the aside key's record ([`judge`]): what recording anew claims, as the new key
 /// stated against the one it replaces.
 pub fn anew(judged: &[Judged]) -> Vec<(String, Verdict)> {
-    let aside: Vec<(String, &Recorded)> = judged
+    let aside: Vec<(String, Vec<&str>, &Recorded)> = judged
         .iter()
         .filter(|j| j.verdict == Verdict::Aside)
-        .filter_map(|j| Some((split_fed(&j.key).0, j.was.as_ref()?)))
+        .filter_map(|j| {
+            let (apart, fed) = split_fed(&j.key);
+            Some((apart, fed, j.was.as_ref()?))
+        })
         .collect();
     let new = judged.iter().filter(|j| j.verdict == Verdict::New).filter_map(|j| Some((j, j.now.as_ref()?)));
     new.flat_map(|(j, now)| {
-        let apart = split_fed(&j.key).0;
-        aside.iter().filter(move |(a, _)| *a == apart).map(move |(_, was)| (j.key.clone(), judge(Some(was), now)))
+        let (apart, fed) = split_fed(&j.key);
+        // Of the aside keys alike apart from the providers, the ones fed by the most of the same
+        // providers: a key fed by a provider's sibling (the day's sun, the light mix) is another
+        // key of its own, not the one this replaces.
+        let alike: Vec<_> = aside.iter().filter(|(a, _, _)| *a == apart).collect();
+        let best = alike.iter().map(|(_, f, _)| shared(&fed, f)).max().unwrap_or(0);
+        alike
+            .into_iter()
+            .filter(move |(_, f, _)| shared(&fed, f) == best)
+            .map(move |(_, _, was)| (j.key.clone(), judge(Some(was), now)))
+            .collect::<Vec<_>>()
     })
     .collect()
+}
+
+/// How many of the providers in `a` stand in `b` too (each of `b` once).
+fn shared(a: &[&str], b: &[&str]) -> usize {
+    let mut rest = b.to_vec();
+    a.iter().filter(|p| rest.iter().position(|q| q == *p).map(|i| rest.swap_remove(i)).is_some()).count()
 }
 
 /// What among scores judged forbids recording them: each worse or failed one, and each new one
@@ -725,6 +743,30 @@ mod tests {
         one.add_any(&[1], &[&[1]]);
         let (now, v) = verdict(None, &Ok(Ideal { equal: 1, total: 1, outputs: vec![one], ..Default::default() }));
         assert!(now.is_some() && matches!(v, Verdict::New), "{v:?}");
+    }
+
+    /// A new key is judged against the aside key it shares the most providers with, not against
+    /// a key fed by a sibling provider (the day's sun beside the light mix): each of two lights'
+    /// keys replaces its own, and a feed added to both changes neither's pairing.
+    #[test]
+    fn a_new_key_replaces_the_aside_key_with_most_providers_alike() {
+        let rec = |equal| vec![Output { name: "o".into(), equal, total: 10, kinds: vec![], changed: vec![] }];
+        let j = |k: &str, was: Option<usize>, now: Option<usize>, verdict| Judged {
+            key: format!("c vs r (cpu; fed by {k})"),
+            was: was.map(rec),
+            now: now.map(rec),
+            verdict,
+        };
+        let judged = [
+            j("a, sun, b", Some(9), None, Verdict::Aside),
+            j("a, mix, b", Some(5), None, Verdict::Aside),
+            j("a, sun, b, pics", None, Some(9), Verdict::New),
+            j("a, mix, b, pics", None, Some(5), Verdict::New),
+        ];
+        let verdicts = anew(&judged);
+        assert_eq!(verdicts.len(), 2, "{verdicts:?}");
+        assert!(verdicts.iter().all(|(_, v)| !matches!(v, Verdict::Worse(_))), "{verdicts:?}");
+        assert!(unrecordable(&judged).is_empty());
     }
 
     /// The elements changed from an input stand on the output's line and read back; a line
