@@ -207,25 +207,38 @@ fn late_edges_from_one_output_each_carry_its_value() {
     }
 }
 
-/// A value carried late into a writer compiled into its reader (a second post-processing node
-/// behind the first, reading it fused): frame by frame, as the size changes (to no pixels and
+/// A value carried late into a writer compiled into its reader (spine-colour-matrix.graph's
+/// shown node and a second of its component behind it, reading it fused): frame by frame, as the size changes (to no pixels and
 /// back), what the graph shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot be
 /// opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
-    let text = graph_text("spine-post.graph");
-    let post = Graph::parse(&text).unwrap();
-    let post_id = mr_testing::shown(&post).id.clone();
-    let component = &mr_testing::shown(&post).component;
+    let text = graph_text("spine-colour-matrix.graph");
+    let one = Graph::parse(&text).unwrap();
+    let (post_id, component) = (mr_testing::shown(&one).id.as_str(), mr_testing::shown(&one).component.as_str());
+    let out = one.outputs[0].1.to_string();
+    // The edges into the shown node, again into the second; the one from a node, from the first.
+    let mut colour_in = String::new();
+    let mut again = String::new();
+    for e in one.edges.iter().filter(|e| e.to.node == post_id) {
+        let from = if one.nodes.iter().any(|n| n.id == e.from.node) {
+            colour_in = e.to.to_string();
+            out.clone()
+        } else {
+            e.from.to_string()
+        };
+        again += &format!("edge {from} -> again.{}\n", e.to.port);
+    }
+    let port = out.rsplit('.').next().unwrap();
     let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
-    twice += &format!("kernel gpu = gpu\nnode again = {component}\nedge post.toned -> again.colour\nedge view -> again.view\noutput image = again.toned\n");
+    twice += &format!("kernel gpu = gpu\nnode again = {component}\n{again}output image = again.{port}\n");
     let mut g = Graph::parse(&twice).unwrap();
-    g.edges.iter_mut().find(|e| e.to.to_string() == "post.colour").unwrap().late = true;
+    g.edges.iter_mut().find(|e| e.to.to_string() == colour_in).unwrap().late = true;
     let lib = mr_parts::library();
     let made = lib.listed(component).unwrap().1();
     for &api in &made.functions[0].apis {
         let native = lib.apis().iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
-        for n in g.nodes.iter_mut().filter(|n| [post_id.as_str(), "again"].contains(&n.id.as_str())) {
+        for n in g.nodes.iter_mut().filter(|n| [post_id, "again"].contains(&n.id.as_str())) {
             n.api = Some(api.into());
             n.kernel = (!native).then(|| "gpu".into());
         }
@@ -235,7 +248,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
         };
         let (mut fused, mut apart) = (fused.unwrap(), apart.unwrap());
         let mut none = None;
-        let into = fused.edges().iter().find(|e| e.edge.contains("-> again.colour")).unwrap().how.clone();
+        let into = fused.edges().iter().find(|e| e.edge.contains(&format!("-> again.{}", colour_in.rsplit('.').next().unwrap()))).unwrap().how.clone();
         assert_eq!(into, EdgeHow::Fused, "{api}");
         for (k, size) in [[80, 50], [80, 50], [50, 80], [40, 0], [40, 30], [40, 30]].into_iter().enumerate() {
             let (a, b) = (frames(&mut fused, size, 1).remove(0), frames(&mut apart, size, 1).remove(0));

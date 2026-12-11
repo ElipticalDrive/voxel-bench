@@ -183,12 +183,9 @@ const USAGE: &str = "usage:
   --reference-for=GRAPH=PATH (anywhere)        run and fly: the reference graph one pipeline is
                                                checked against, GRAPH as given on the command
                                                line (each pipeline may name its own; the others
-                                               use --reference's or the default). A pipeline with
-                                               post-processing is named a reference graph stating
-                                               the same post-processing in reference components
-                                               (graphs/spine-post.graph with
-                                               graphs/reference-post.graph); against the plain
-                                               one it differs and scores low, as measured
+                                               use --reference's or the default): a pipeline
+                                               with ends of its own (graphs/textured.graph with
+                                               graphs/textured-reference.graph)
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made

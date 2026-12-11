@@ -281,25 +281,6 @@ fn fly_checks_each_compile_and_restart() {
     }
 }
 
-/// Frames of `name` checked against `reference`, at [`SIZE`].
-fn scored(name: &str, reference: &Graph) -> Checked {
-    let g = graph(name);
-    let mut c = Checked::new(mr_testing::fed(compiled(&g, &mr_parts::library()).unwrap()), &g, Some(reference));
-    c.set_size(SIZE).unwrap();
-    assert_eq!(c.not_checked, None, "{name}");
-    for _ in 0..FRAMES {
-        c.frame().unwrap();
-    }
-    c
-}
-
-/// The reference graph `reference-post.graph` with its curve's white set to `white`.
-fn reference_post_with(white: &str) -> Graph {
-    let text = std::fs::read_to_string(root().join("graphs/reference-post.graph")).unwrap();
-    assert!(text.contains("white=1.5"));
-    Graph::parse(&text.replace("white=1.5", &format!("white={white}"))).unwrap()
-}
-
 /// What a check measured over all its outputs: the elements equal and in all, and the largest
 /// difference in rounding steps (`None`: no difference of a kind counted in steps).
 fn measured(check: &Check) -> (usize, usize, Option<u64>) {
@@ -315,42 +296,17 @@ fn measured(check: &Check) -> (usize, usize, Option<u64>) {
     )
 }
 
-/// A pipeline with post-processing is checked against the reference graph named for it, which
-/// states the same post-processing in reference components. No tolerance is fixed: by the
-/// check's own measures, every difference against it is of the kind counted in rounding steps
-/// (the f32 curve against the f64 one), its largest is smaller than against the plain
-/// reference and than against the named one with another setting of the curve, and its equal
-/// share is higher than against either. Against the plain reference the check reports a score
-/// with differences, no error.
-#[test]
-fn post_processing_is_checked_against_the_reference_named_for_it() {
-    let named = scored("spine-post.graph", &graph("reference-post.graph"));
-    let plain = scored("spine-post.graph", &reference());
-    let other = scored("spine-post.graph", &reference_post_with("3"));
-    let (named, plain, other) = (named.check().expect("checked"), plain.check().expect("checked"), other.check().expect("checked"));
-    for (what, c) in [("reference-post.graph", named), ("reference.graph", plain), ("reference-post.graph, white 3", other)] {
-        println!("against {what}:\n{}", c.said());
-        assert!(c.failed.is_none() && c.frames == FRAMES, "{what}: {}", c.said());
-    }
-    let (n, p, o) = (measured(named), measured(plain), measured(other));
-    println!("measured (equal, total, largest step): named {n:?}, default {p:?}, named with white 3 {o:?}");
-    assert!(p.0 < p.1, "no difference against the default reference");
-    assert!(n.2 < p.2 && n.2 < o.2, "the named reference's largest difference is not the smallest");
-    let share = |m: (usize, usize, Option<u64>)| m.0 as f64 / m.1 as f64;
-    assert!(share(n) > share(p) && share(n) > share(o), "the named reference's equal share is not the highest");
-}
-
 /// Each pipeline may be given a reference of its own: the plain spine against the plain
-/// reference and the spine with post-processing against its named one, in one call; the plain
-/// one equal, the other with differences of rounding steps only, and the same pipeline against
-/// the plain reference differing more.
+/// reference and the column march against its own (columns-reference.graph), in one call; the
+/// plain one equal, the other closer to its own than the same pipeline against the plain
+/// reference.
 #[test]
 fn each_pipeline_is_checked_against_its_own_reference() {
-    let (plain, post) = (graph("spine.graph"), graph("spine-post.graph"));
-    let (plain_ref, post_ref) = (reference(), graph("reference-post.graph"));
+    let (plain, post) = (graph("spine.graph"), graph("columns.graph"));
+    let (plain_ref, post_ref) = (reference(), graph("columns-reference.graph"));
     let renderers: Vec<Box<dyn Isolated>> = vec![
         Box::new(Renderer::start("plain", || make("spine.graph", false))),
-        Box::new(Renderer::start("post", || make("spine-post.graph", false))),
+        Box::new(Renderer::start("columns", || make("columns.graph", false))),
     ];
     let asked = [
         (&*renderers[0], &plain, first_inputs(&plain), Some(&plain_ref)),

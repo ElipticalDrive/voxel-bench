@@ -2,7 +2,7 @@
 //! planted pass-through component is made for each stored type of the library; the graphs
 //! with a pose are read from `graphs/` and their input found by what the program says of it.
 use mr_testing::{frame, graph, graph_text};
-use mr_parts::{Fed, image::Image};
+use mr_parts::image::Image;
 use std::{
     env,
     process::{Command, Stdio},
@@ -371,77 +371,6 @@ fn a_graph_without_the_look_cannot_shade() {
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
 }
 
-/// The node graph `post` adds to graph `plain` (post-processing ahead of the output), and the
-/// value of its knob `white`.
-fn added(post: &Graph, plain: &Graph) -> (String, f32) {
-    let node = post.nodes.iter().find(|n| !plain.nodes.iter().any(|p| p.id == n.id)).expect("a node added");
-    let white = node.knobs.iter().find(|(k, _)| k == "white").map_or(2.0, |(_, v)| *v);
-    (node.id.clone(), white as f32)
-}
-
-/// The tone curve the post-processing node states, worked on the host: each channel `c >= 0`
-/// to `c (1 + c / w²) / (1 + c)`.
-fn curve(words: &[u32], white: f32) -> Vec<u32> {
-    let w2 = white * white;
-    words
-        .iter()
-        .map(|w| {
-            let c = f32::from_bits(*w).max(0.0);
-            (c * (1.0 + c / w2) / (1.0 + c)).to_bits()
-        })
-        .collect()
-}
-
-/// The first output's words of `p`'s next frame.
-fn words(p: &mut Fed) -> Vec<u32> {
-    p.frame().unwrap().remove(0).words.to_vec()
-}
-
-/// Post-processing inside the graph: spine-post.graph's output is spine.graph's output passed
-/// through the same tone curve on the host, frame by frame while the world changes, at its
-/// knob as given and after the knob is set; fused and apart give the same words. The curve's
-/// writer there reads the world's look at any index, so the first fusion rule keeps the curve
-/// apart from it; a second curve behind the first (the same component, its knob at default)
-/// is fused into it and gives the curve applied twice.
-#[test]
-fn post_processing_inside_the_graph_equals_the_plain_output_through_the_curve() {
-    let lib = mr_parts::library();
-    let text = graph_text("spine-post.graph");
-    let (post, plain) = (Graph::parse(&text).unwrap(), graph("spine.graph"));
-    let (id, white) = added(&post, &plain);
-    let component = &post.nodes.iter().find(|n| n.id == id).unwrap().component;
-    let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
-    twice += &format!("node again = {component}\nedge {id}.toned -> again.colour\nedge view -> again.view\noutput image = again.toned\n");
-    let twice = Graph::parse(&twice).unwrap();
-    let compiled = |g: &Graph, fuse: bool| {
-        let mut p = mr_testing::fed(Program::compile_with(g, &lib, Options { fuse, builds: Builds::Wait, ..Options::default() }).unwrap_or_else(|e| panic!("{e:?}")));
-        mr_parts::set_size(&mut p, [64, 40]).unwrap();
-        p.feeder.set("world", "edits", 24.0).unwrap();
-        p
-    };
-    let (mut fused, mut apart, mut plain) = (compiled(&post, true), compiled(&post, false), compiled(&plain, true));
-    let (mut twice_fused, mut twice_apart) = (compiled(&twice, true), compiled(&twice, false));
-    let into = twice_fused.edges().iter().find(|e| e.edge.contains("-> again.")).map(|e| e.how.clone());
-    assert_eq!(into, Some(mr_core::EdgeHow::Fused), "the toned colours into the second curve");
-    let mut seen = vec![];
-    for (k, white) in [white, white, 3.0, 3.0].into_iter().enumerate() {
-        if k == 2 {
-            for p in [&mut fused, &mut apart, &mut twice_fused, &mut twice_apart] {
-                p.set_knob(&id, "white", 3.0).unwrap();
-            }
-        }
-        let (a, b, c) = (words(&mut fused), words(&mut apart), words(&mut plain));
-        assert_eq!(a, b, "frame {k}: fused and apart");
-        assert!(a == curve(&c, white), "frame {k}: not the plain output through the curve at white {white}");
-        assert_ne!(a, c, "frame {k}: the curve changed nothing");
-        let (d, e) = (words(&mut twice_fused), words(&mut twice_apart));
-        assert_eq!(d, e, "frame {k}: two curves fused and apart");
-        assert!(d == curve(&a, 2.0), "frame {k}: the second curve");
-        seen.push(a);
-    }
-    assert_ne!(seen[0], seen[1], "the world's edits changed nothing");
-}
-
 /// The binary `multirenderer`, built in a target directory of its own (built here, its
 /// libraries would replace those this test runs with, built with other features); `None`: it
 /// could not be.
@@ -467,7 +396,7 @@ fn binary() -> Option<std::path::PathBuf> {
 fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     use mr_parts::sink::{self, Sink};
     let lib = mr_parts::library();
-    let path = format!("{GRAPHS}/spine-post.graph");
+    let path = format!("{GRAPHS}/spine.graph");
     let text = std::fs::read_to_string(&path).unwrap();
     let g = Graph::parse(&text).unwrap();
     let size = [64, 40];

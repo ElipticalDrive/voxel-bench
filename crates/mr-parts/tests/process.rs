@@ -21,6 +21,8 @@ use mr_core::{
 };
 
 const SCREEN: [u32; 2] = [64, 48];
+/// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
+const MEDIUM: &str = "spine-sunlit-medium.graph";
 const FRAMES: usize = 3;
 /// What a worker started by this test serves: `GRAPH` or `GRAPH CRASH`.
 const CHILD: &str = "MR_PROCESS_CHILD";
@@ -306,7 +308,7 @@ type Frames = Vec<Vec<mr_core::compile::Output>>;
 fn frames(r: &dyn Isolated) -> Frames {
     (0..FRAMES)
         .map(|i| {
-            let shot = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            let shot = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
             shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
         })
         .collect()
@@ -314,8 +316,8 @@ fn frames(r: &dyn Isolated) -> Frames {
 
 #[test]
 fn a_restarted_worker_starts_over_with_its_knobs() {
-    // The spine and a tone curve: two nodes with knobs.
-    let name = "spine-post.graph";
+    // The spine shaded through a medium: primary rays and shading, two nodes with knobs.
+    let name = MEDIUM;
     if compiled(&graph(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
@@ -337,9 +339,9 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         }
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
-    let spine_post = graph(name);
-    let first: Knob = (mr_testing::rays(&spine_post).id.clone(), "tmax".into(), 35.0);
-    let second: Knob = (mr_testing::shown(&spine_post).id.clone(), "white".into(), 1.0);
+    let medium = graph(name);
+    let first: Knob = ("prim".into(), "tmax".into(), 35.0);
+    let second: Knob = (mr_testing::shown(&medium).id.clone(), "density".into(), 0.2);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
     assert_ne!(one[0], both[0], "the second knob does not show");
@@ -358,19 +360,19 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
 
     // A crash the worker contains.
     set("panic", true);
-    let failure = w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    let failure = w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     set("panic", false);
-    assert_eq!(w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs, Err(failure));
+    assert_eq!(w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs, Err(failure));
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), one, "after a contained crash");
 
     // The process killed in the frame of a shot setting a knob.
     set("kill", true);
-    let failure = w.shoot_with(vec![second], sized(&graph("spine.graph"), SCREEN), true).wait().expect_err("a killed worker answered");
+    let failure = w.shoot_with(vec![second], sized(&graph(MEDIUM), SCREEN), true).wait().expect_err("a killed worker answered");
     set("kill", false);
     println!("killed: {failure}");
     assert_eq!(failure.at, "the worker process");
-    assert_eq!(w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
+    assert_eq!(w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
     assert_eq!(frames(&beside), alone_next(name, 1));
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), both, "after the process was killed");
@@ -384,7 +386,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         let failure = w.restart().wait().expect_err("restarted what cannot be compiled");
         println!("restart: {failure}");
         assert!(failure.reason.contains("no_such_component"), "{failure}");
-        assert_eq!(w.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
+        assert_eq!(w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
     }
     set("invalid", false);
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));

@@ -16,6 +16,8 @@ use std::sync::mpsc::channel;
 use mr_core::{Component, DynNode, MakeComponent, Graph, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
 
 const SCREEN: [u32; 2] = [64, 48];
+/// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
+const MEDIUM: &str = "spine-sunlit-medium.graph";
 const FRAMES: usize = 3;
 const NAMES: [&str; 4] = ["spine.graph", "faces.graph", "spine-all-gpu.graph", "faces-gpu.graph"];
 
@@ -211,13 +213,12 @@ impl Failing {
     }
 }
 
-/// spine-post.graph (the spine and a tone curve, two nodes with knobs) with its node `prim`
-/// failing when told to, compiled unfused as `steer.making`
+/// spine-sunlit-medium.graph (the spine shaded through a medium: primary rays and shading, two
+/// nodes with knobs) with its node `prim` failing when told to, compiled unfused as `steer.making`
 /// says.
 fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
-    let (mut g, mut lib) = (graph("spine-post.graph"), mr_parts::library());
-    let rays = mr_testing::rays(&g).id.clone();
-    let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
+    let (mut g, mut lib) = (graph(MEDIUM), mr_parts::library());
+    let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
     lib.components_mut().push(("failing", failing(make, steer.clone())));
     g.nodes[at].component = "failing".into();
@@ -225,15 +226,15 @@ fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
         INVALID => g.nodes[at].component = "no_such_component".into(),
         PANICS => panic!("injected crash while making"),
         RENAMED => {
-            let post = mr_testing::shown(&g).id.clone();
-            for n in g.nodes.iter_mut().filter(|n| n.id == post) {
-                n.id = "curve".into();
+            let shown = mr_testing::shown(&g).id.clone();
+            for n in g.nodes.iter_mut().filter(|n| n.id == shown) {
+                n.id = "renamed".into();
             }
-            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == post) {
-                end.node = "curve".into();
+            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == shown) {
+                end.node = "renamed".into();
             }
-            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == post) {
-                end.node = "curve".into();
+            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == shown) {
+                end.node = "renamed".into();
             }
         }
         _ => {}
@@ -249,7 +250,7 @@ fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
 fn frames(r: &Renderer) -> Vec<Frame> {
     (0..FRAMES)
         .map(|i| {
-            let shot = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            let shot = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
             shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
         })
         .collect()
@@ -279,9 +280,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let (spine_post, post, rays) = (graph("spine-post.graph"), "white", "tmax");
-    let (rays_id, post_id) = (mr_testing::rays(&spine_post).id.clone(), mr_testing::shown(&spine_post).id.clone());
-    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (post_id.clone(), post.into(), 1.0)];
+    let (medium, shade, rays) = (graph(MEDIUM), "density", "tmax");
+    let (rays_id, shade_id) = ("prim".to_string(), mr_testing::shown(&medium).id.clone());
+    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 0.2)];
     let (expected, plain) = {
         let mut p = failing_spine(&steer).unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
@@ -304,12 +305,12 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         .wait()
         .unwrap();
     assert_eq!(shot.refused.len(), 1);
-    r.ask({ let post_id = post_id.clone(); move |p| p.set_knob(&post_id, "white", 1.0) }).wait().unwrap().unwrap();
+    r.ask({ let shade_id = shade_id.clone(); move |p| p.set_knob(&shade_id, "density", 0.2) }).wait().unwrap().unwrap();
     assert_eq!(frames(&r), expected);
 
     // A crash in a node: failed with the same failure until restarted.
     steer.call_panics.store(true, Ordering::SeqCst);
-    let failure = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    let failure = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     steer.call_panics.store(false, Ordering::SeqCst);
     println!("crash in a node: {failure}");
     others(0);
@@ -324,7 +325,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 
     // A crash in the work handed to it.
     let failure = r.ask::<()>(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
-    assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a crash in the work");
 
@@ -335,9 +336,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         Bomb
     }));
     go.send(()).unwrap();
-    let failure = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().expect_err("a dead thread answered");
+    let failure = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().expect_err("a dead thread answered");
     println!("thread died: {failure}");
-    assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after the thread died");
     others(1);
@@ -350,7 +351,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             let failure = r.restart().wait().expect_err("restarted what cannot be made");
             println!("restart: {failure}");
             assert!(failure.reason.contains(says), "{failure}");
-            assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait(), Err(failure));
+            assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
         }
         steer.making.store(SOUND, Ordering::SeqCst);
         assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
@@ -361,15 +362,15 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     steer.knob_panics.store(false, Ordering::SeqCst);
     println!("restart: {failure}");
     assert!(failure.reason.contains("injected crash in a knob change"), "{failure}");
-    assert_eq!(r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs, Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs, Err(failure));
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a restart a knob crashed");
 
     // A knob refused at a restart is said, and set again by the next.
     steer.making.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap().refused;
-    assert!(refused.len() == 1 && refused[0].contains("no node `post`"), "{refused:?}");
-    r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap().outputs.unwrap();
+    assert!(refused.len() == 1 && refused[0].contains("no node `shade`"), "{refused:?}");
+    r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.unwrap();
     steer.making.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a refused knob");
