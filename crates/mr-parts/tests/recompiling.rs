@@ -7,7 +7,8 @@ use mr_testing::{recorded, unopened};
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Knobs, Library,
+    Access, ApiType, Builds, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, KnobDecl, Knobs,
+    Library,
     Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
@@ -111,6 +112,11 @@ fn two_views() -> Component {
     component(inputs, over_frame("asked", &[]), planted::asked::new, planted::asked::CODE, ASKED)
 }
 
+/// [`asker`] with a knob of its own named `name`.
+fn owning(name: &'static str) -> Component {
+    Component { knobs: vec![KnobDecl { name, ..KnobDecl::NONE }], ..asker() }
+}
+
 fn library(sources: &recorded::Sources) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), sources, |_| true);
     let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
@@ -120,6 +126,8 @@ fn library(sources: &recorded::Sources) -> Library {
         ("asker", mr_core::component_maker(asker)),
         ("plain_view", mr_core::component_maker(plain_view)),
         ("two_asking", mr_core::component_maker(two_views)),
+        ("owning_precision", mr_core::component_maker(|| owning("precision"))),
+        ("owning_other", mr_core::component_maker(|| owning("other"))),
     ]);
     lib
 }
@@ -211,4 +219,25 @@ fn two_values_reaching_one_node_are_refused() {
     let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let e = reasons(&Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused"));
     assert!(e.contains("t: two values of the knob `precision` reach it, 8 and 12"), "{e}");
+}
+
+/// A recompiling knob reaching a node with a knob of its own of that name is refused at the
+/// node, naming the knob, the input it comes by and the component owning the other; of another
+/// name it compiles.
+#[test]
+fn a_recompiling_knob_of_the_name_of_a_nodes_own_knob_is_refused() {
+    let text = |component: &str| {
+        format!("input view : Vec<Sight<0>> precision=8\nnode z = size\nnode o = {component}\n\
+            edge z.size -> o.size\nedge view -> o.view\noutput o = o.out\n")
+    };
+    let compile = |text: &str| {
+        let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        Program::compile_with(&g, &library(&Default::default()), Options::default())
+    };
+    let e = reasons(&compile(&text("owning_precision")).err().expect("refused"));
+    let said = "o: the knob `precision` needing recompilation reaches it by its input(s) `view`";
+    assert!(e.contains(said) && e.contains("`owning_precision` has a knob `precision` of its own"), "{e}");
+    if let Err(e) = compile(&text("owning_other")) {
+        assert!(unopened(&e), "{}", reasons(&e));
+    }
 }

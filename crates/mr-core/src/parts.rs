@@ -537,6 +537,23 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
     }
     let (knobs, refused) = t.recompiling();
     errors.extend(refused);
+    // A recompiling knob reaching a node of the name of a knob of its own: `$knob.NAME` in its
+    // code would be either; refused, not one silently chosen.
+    for (&n, values) in &knobs {
+        let Some(c) = lib.component(&graph.nodes[n].component) else { continue };
+        for (k, _) in values.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)) {
+            let declares = |p: &&Port| p.stored.is_some_and(|s| s.input_knobs.iter().any(|d| d.recompiles && d.name == *k));
+            let by: Vec<String> = ports[n].iter().flat_map(|p| &p.0).filter(declares).map(|p| format!("`{}` ({})", p.name, p.category_name())).collect();
+            errors.push(invalid(
+                ids[n],
+                format!(
+                    "the knob `{k}` needing recompilation reaches it by its input(s) {}, and `{}` has a knob `{k}` of its own; `$knob.{k}` would be either",
+                    by.join(", "),
+                    graph.nodes[n].component
+                ),
+            ));
+        }
+    }
     for (n, k) in knobs {
         held[n].knobs = k;
     }
