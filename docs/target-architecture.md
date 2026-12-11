@@ -806,6 +806,15 @@ is checked at compile time.
   computes each (owner, 2026-12-08).
   - **◇** A knob may declare its meaningful range, the lowest and highest value worth
     setting; it is not a clamp: a value outside it is still accepted and nothing is clamped.
+  - Every setting of a technique is compared with its reference at the same setting, within
+    a bounded test time (owner, 2026-12-10). **◇** The settings checked are those the knob's
+    own declaration gives: each of its modes, and for a knob of numbers declared by both
+    technique and reference under the same name, each end of its declared range that is not
+    its default, the reference fed the same value. Knobs are varied one at a time from the
+    defaults (the modes' combinations as above), never as a product of numbers: a component
+    gains at most two settings per such knob, each scored under a key of its own naming the
+    end. A value inside the range (an off-value such as `grow` 0) is checked only where the
+    declaration names it as a mode.
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
     knob, and the test of membership and the generator staying inside receive the knob's
     value, so the region follows the variant; the number written in the node is only the
