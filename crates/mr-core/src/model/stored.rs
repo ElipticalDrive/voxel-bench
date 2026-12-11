@@ -117,12 +117,15 @@ pub struct InputKnob {
     /// node fed the value through the edges of its type, and a change of it is complete only
     /// once every node whose code asked it is compiled again ([`crate::Program::incomplete`]).
     pub recompiles: bool,
+    /// Its largest value: a value above it is refused when the graph is compiled, naming the
+    /// knob, not taken as another (`f64::INFINITY`: no limit).
+    pub most: f64,
 }
 
 impl PartialEq for InputKnob {
     /// The same knob: all but `apply`, which a name and a member tell apart.
     fn eq(&self, o: &InputKnob) -> bool {
-        (self.name, self.default, self.doc, self.member, self.recompiles) == (o.name, o.default, o.doc, o.member, o.recompiles)
+        (self.name, self.default, self.doc, self.member, self.recompiles, self.most) == (o.name, o.default, o.doc, o.member, o.recompiles, o.most)
     }
 }
 

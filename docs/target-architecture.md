@@ -292,6 +292,9 @@ hostile to other instruction sets or platforms without a technical reason.
   - The headroom and the precision are knobs of the view needing recompilation (owner,
     2026-12-08): a change of either is complete only once every node whose code it changes is
     recompiled (see [Features](#features) on such knobs).
+  - **◇** The headroom has a largest value, 4 bits (16 times white), the highest code is
+    compiled for: a view stating more is refused, naming the knob, when its graph is compiled,
+    not clipped to it in silence.
   - Light becomes the form inside the graph, as part of the shading and lighting (owner,
     2026-12-08): the form is the working data wherever it is pertinent, and the common form of
     the colour the graph gives out.

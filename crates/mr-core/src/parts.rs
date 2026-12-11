@@ -289,9 +289,16 @@ impl Table<'_> {
         let (edges, carried) = (self.edges(), self.carried());
         let first = self.graph.nodes.len();
         let mut out: HashMap<At, Values> = HashMap::new();
+        // A value said above a knob's largest is refused by name, not taken as another.
+        let mut above = vec![];
         for (k, spec) in self.graph.inputs.iter().enumerate() {
             let Some(port) = self.ports[first + k].as_ref().map(|p| &p.1[0]) else { continue };
-            let said: Values = crate::input::knobs(port, &spec.fields).into_iter().filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name, v)).collect();
+            let all = crate::input::knobs(port, &spec.fields);
+            for (d, v) in all.iter().filter(|(d, v)| *v > d.most) {
+                let (name, most) = (d.name, d.most);
+                above.push(invalid(self.ids[first + k], format!("the knob `{name}` is {v}, above its largest, {most}")));
+            }
+            let said: Values = all.into_iter().filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name, v)).collect();
             if !said.is_empty() {
                 out.insert((first + k, 0), said);
             }
@@ -349,6 +356,7 @@ impl Table<'_> {
         let errors = twice
             .into_iter()
             .map(|(n, k, w, v)| invalid(self.ids[n], format!("two values of the knob `{k}` reach it, {w} and {v}; a node is made one way")))
+            .chain(above)
             .collect();
         (per_node, errors)
     }

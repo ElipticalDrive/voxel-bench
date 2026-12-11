@@ -328,8 +328,9 @@ const NEST_KNOBS: &[crate::InputKnob] = &[
         },
         member: "inner.u",
         recompiles: false,
+        most: f64::INFINITY,
     },
-    crate::InputKnob { name: "also", default: 0.0, doc: "read by `set`", apply: |_, _| {}, member: "inner.u", recompiles: false },
+    crate::InputKnob { name: "also", default: 0.0, doc: "read by `set`", apply: |_, _| {}, member: "inner.u", recompiles: false, most: f64::INFINITY },
 ];
 
 /// Reads one value (`U`, `V`, `Plain` as their word, `PlainExtra` as ten times the word and

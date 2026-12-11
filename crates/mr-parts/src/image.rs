@@ -73,7 +73,8 @@ impl Rgb {
     }
 }
 
-/// The largest headroom, in bits, code is compiled for ([`by_headroom`]): 16 times full white.
+/// The largest headroom, in bits, code is compiled for ([`by_headroom`]): 16 times full white. A
+/// view stating more is refused when its graph is compiled (the knob's largest value).
 pub const HIGHEST: u32 = 4;
 
 /// Code made for one headroom `H`, chosen by [`by_headroom`].
@@ -83,14 +84,15 @@ pub trait AtHeadroom {
 }
 
 /// `make` compiled for the headroom reaching the node made with `k`, the knob needing
-/// recompilation `headroom` of its view (none: 0), at most [`HIGHEST`].
+/// recompilation `headroom` of its view (none: 0), at most [`HIGHEST`] (more is refused before).
 pub fn by_headroom<M: AtHeadroom>(k: &mr_core::Knobs, make: M) -> M::Out {
-    match (k.recompiled("headroom").unwrap_or(0.0) as u32).min(HIGHEST) {
+    match k.recompiled("headroom").unwrap_or(0.0) as u32 {
         0 => make.make::<0>(),
         1 => make.make::<1>(),
         2 => make.make::<2>(),
         3 => make.make::<3>(),
-        _ => make.make::<4>(),
+        4 => make.make::<4>(),
+        h => panic!("a headroom of {h} bits, above the largest, {HIGHEST}, reached a node"),
     }
 }
 

@@ -1006,7 +1006,7 @@ pub mod sight {
     /// A knob of the view needing recompilation: it changes no value, the nodes asking it
     /// ([`mr_core::Knobs::recompiled`]) are made by it.
     pub const PRECISION: InputKnob =
-        InputKnob { name: "precision", default: 8.0, doc: "planted", apply: |_, _| {}, member: "", recompiles: true };
+        InputKnob { name: "precision", default: 8.0, doc: "planted", apply: |_, _| {}, member: "", recompiles: true, most: f64::INFINITY };
 
     /// A view holding the stated parts whose bits are `B`.
     #[derive(Clone, Copy, Debug, Default)]

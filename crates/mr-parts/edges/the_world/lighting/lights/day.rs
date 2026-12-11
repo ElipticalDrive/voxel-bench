@@ -37,7 +37,7 @@ pub const INPUT_KNOBS: &[InputKnob] = &[input_knob(0), input_knob(1), input_knob
 
 const fn input_knob(i: usize) -> InputKnob {
     let (name, default, doc, _) = DAY[i];
-    InputKnob { name, default, doc, apply: follow, member: "lighting.lights", recompiles: false }
+    InputKnob { name, default, doc, apply: follow, member: "lighting.lights", recompiles: false, most: f64::INFINITY }
 }
 
 /// One light of a world's list in its stored form as the day of `knobs` makes it: a direction

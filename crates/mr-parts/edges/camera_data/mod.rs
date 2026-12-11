@@ -185,6 +185,7 @@ pub const HEADROOM: InputKnob = InputKnob {
     apply: |_, _| {},
     member: "",
     recompiles: true,
+    most: crate::image::HIGHEST as f64,
 };
 
 /// The precision of the colour form, in bits after the point: met or exceeded, never missed.
@@ -195,6 +196,7 @@ pub const PRECISION: InputKnob = InputKnob {
     apply: |_, _| {},
     member: "",
     recompiles: true,
+    most: f64::INFINITY,
 };
 
 /// The white point's offset from its default, [`WHITE_POINT`](crate::display::WHITE_POINT), in cd/m2: it scales nothing in
@@ -206,6 +208,7 @@ pub const WHITE: InputKnob = InputKnob {
     apply: |_, _| {},
     member: "",
     recompiles: false,
+    most: f64::INFINITY,
 };
 
 /// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up
@@ -228,6 +231,7 @@ pub const LEVEL: InputKnob = InputKnob {
     },
     member: "",
     recompiles: false,
+    most: f64::INFINITY,
 };
 
 /// `v` made level ([`LEVEL`]).
