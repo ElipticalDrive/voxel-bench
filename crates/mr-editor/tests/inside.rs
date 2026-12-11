@@ -300,7 +300,8 @@ fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let Ok(Shown::Image(image)) = values::show(&v, &s, &look, None, Some(SIZE)) else { panic!("no image of {}", v.ty) };
     // Cells of 16 by 16 (the largest pictures), the checker of 4 by 4 shown 4 pixels a texel.
     assert_eq!((image.w, image.h), (6 * 16 + 5, 3 * 16 + 2));
-    let (white, red) = ([255; 3], [128, 26, 26]);
+    // The red as the SDR display shows it: through the sRGB curve.
+    let (white, red) = ([255; 3], [188, 89, 89]);
     for (i, j) in (0..16).flat_map(|i| (0..16).map(move |j| (i, j))) {
         assert_eq!(image.rgb[j * image.w as usize + i], if (i / 4 + j / 4).is_multiple_of(2) { white } else { red }, "at {i} {j}");
     }

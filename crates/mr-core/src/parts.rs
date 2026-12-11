@@ -280,6 +280,7 @@ type Values = Vec<(&'static str, f64)>;
 
 impl Table<'_> {
     /// The knobs needing recompilation ([`crate::InputKnob::recompiles`]) of each input node,
+    /// and at its default of each value of such a type made by a node inside the graph,
     /// carried forward as [`Table::stated`] carries features: per node, each knob reaching its
     /// inputs once with its value; and the refusals of a node two values of one knob reach (a
     /// node is made one way).
@@ -293,6 +294,17 @@ impl Table<'_> {
             let said: Values = crate::input::knobs(port, &spec.fields).into_iter().filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name, v)).collect();
             if !said.is_empty() {
                 out.insert((first + k, 0), said);
+            }
+        }
+        // A value made inside the graph says nothing of its type's knobs: each at its default,
+        // as an input node leaving it unsaid; a carrier hands on what reached it instead.
+        for (n, ports) in self.ports.iter().enumerate().take(first) {
+            let Some(ports) = ports.as_ref().map(|p| &p.1) else { continue };
+            for (j, port) in ports.iter().enumerate().filter(|(j, _)| !carried.iter().any(|&(o, _)| o == (n, *j))) {
+                let unsaid: Values = port.stored.iter().flat_map(|s| s.input_knobs).filter(|k| k.recompiles).map(|k| (k.name, k.default)).collect();
+                if !unsaid.is_empty() {
+                    out.insert((n, j), unsaid);
+                }
             }
         }
         // Each node a knob reaches with two values, and the values.
