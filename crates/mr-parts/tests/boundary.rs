@@ -77,10 +77,10 @@ fn value(port: &Port, salt: u32) -> Vec<u32> {
 }
 
 /// The words of the one output of the frame `p` makes.
-fn output(p: &mut Program) -> Vec<u32> {
+fn output(p: &mut Program) -> std::sync::Arc<[u32]> {
     let mut out = p.frame_stored().unwrap();
     assert_eq!(out.len(), 1);
-    out.remove(0).1.to_vec()
+    out.remove(0).1
 }
 
 /// An input of each stored type, read by a planted node whose output is the graph's: unset it
@@ -97,16 +97,16 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
         assert_eq!(p.inputs(), vec![("i".to_string(), name.clone())], "{name}");
         assert_eq!(p.outputs(), vec![("o".to_string(), name.clone())], "{name}");
         let empty = input::empty(port);
-        assert_eq!(output(&mut p), empty, "{name}: unset, the empty value");
+        assert_eq!(*output(&mut p), empty, "{name}: unset, the empty value");
         let stored = port.stored.unwrap();
         let canonical = |w: &[u32]| (stored.upload)(&(stored.download)(w, None));
         let (a, b) = (value(port, 0), value(port, 3));
         let element = InputElement::of(name, &[]);
         p.set_input("i", &element, a.clone()).unwrap();
-        assert_eq!(output(&mut p), canonical(&a), "{name}: set, the next frame");
-        assert_eq!(output(&mut p), canonical(&a), "{name}: held");
+        assert_eq!(*output(&mut p), canonical(&a), "{name}: set, the next frame");
+        assert_eq!(*output(&mut p), canonical(&a), "{name}: held");
         p.set_input("i", &element, b.clone()).unwrap();
-        assert_eq!(output(&mut p), canonical(&b), "{name}: set again");
+        assert_eq!(*output(&mut p), canonical(&b), "{name}: set again");
         if stored.words > 1 {
             assert!(p.set_input("i", &element, vec![0; stored.words + 1]).is_err(), "{name}: not whole elements");
         }
@@ -150,7 +150,7 @@ fn unread_mismatched_and_shown_inputs() {
     let element = InputElement::of(a, &port.parts.map_or(vec![], |p| p.names(u32::MAX)));
     p.set_input("i", &element, words.clone()).unwrap();
     let stored = port.stored.unwrap();
-    assert_eq!(output(&mut p), (stored.upload)(&(stored.download)(&words, None)));
+    assert_eq!(*output(&mut p), (stored.upload)(&(stored.download)(&words, None)));
     let unknown = "input i : NoSuchType\noutput o = i\n";
     let errors = Program::compile(&Graph::parse(unknown).unwrap(), &lib).err().expect("an unknown type compiled");
     assert!(errors.iter().any(|e| e.reason.contains("no stored type")), "{errors:?}");

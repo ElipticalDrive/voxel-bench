@@ -148,7 +148,7 @@ fn image(text: &str) -> Option<Vec<[f32; 3]>> {
     let mut p = Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
     let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    let words = f.into_iter().find(|o| o.name == "image").expect("image").words.to_vec();
+    let words = f.into_iter().find(|o| o.name == "image").expect("image").words;
     Some(words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect())
 }
 

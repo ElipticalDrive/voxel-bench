@@ -107,11 +107,11 @@ fn until(e: &mut Editor, size: [u32; 2], what: &str, done: impl Fn(&Editor) -> b
 const SIZE: [u32; 2] = [64, 40];
 
 /// Until the newest program gave a frame, and another asked for after now.
-fn settled(e: &mut Editor, size: [u32; 2]) -> Vec<u32> {
+fn settled(e: &mut Editor, size: [u32; 2]) -> std::sync::Arc<[u32]> {
     until(e, size, "compiled", |e| e.compiled() && !open(e).session.outputs().is_empty());
     let n = open(e).session.counts().1;
     until(e, size, "two more frames", |e| open(e).session.counts().1 >= n + 2);
-    open(e).session.outputs()[0].words.to_vec()
+    open(e).session.outputs()[0].words.clone()
 }
 
 fn lines(e: &Editor, item: &str) -> Vec<Line> {
@@ -368,7 +368,7 @@ fn features_are_rows_of_outputs() {
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
     assert!(open(&e).doc.text().contains(&format!(" {on}=0\n")), "{}", open(&e).doc.text());
-    until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
+    until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), on).value, 0.0);
     assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
     until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
@@ -592,7 +592,7 @@ fn options_and_isolation_compile_anew() {
     assert_eq!(open(&e).session.counts().0, before + 1);
     done(&mut e);
     assert_ne!(open(&e).session.status().unwrap().edges, edges);
-    assert_eq!(*open(&e).session.outputs()[0].words, by_thread);
+    assert_eq!(open(&e).session.outputs()[0].words, by_thread);
     assert!(refused(&mut e, "option fuse 2").contains("off"));
     assert!(refused(&mut e, "option nothing 1").contains("no option"));
     make(&mut e, &["option fuse -"]);
@@ -601,13 +601,13 @@ fn options_and_isolation_compile_anew() {
     // In a process: the same frames, the same report.
     make(&mut e, &["isolate process"]);
     done(&mut e);
-    assert_eq!(*open(&e).session.outputs()[0].words, by_thread);
+    assert_eq!(open(&e).session.outputs()[0].words, by_thread);
     assert_eq!(alike(open(&e).session.status().unwrap()), thread);
     // Knobs go to it; the reasons come with their places.
     let compiled = open(&e).session.counts().0;
     let (prim, wire, ..) = spine_ids();
     make(&mut e, &[&format!("knob {prim} tmax 1")]);
-    until(&mut e, SIZE, "the knob", |e| *open(e).session.outputs()[0].words != by_thread);
+    until(&mut e, SIZE, "the knob", |e| open(e).session.outputs()[0].words != by_thread);
     assert_eq!(open(&e).session.counts().0, compiled);
     make(&mut e, &[&format!("unbind {wire}")]);
     until(&mut e, SIZE, "the reasons", |e| !open(e).session.reasons().is_empty());
@@ -751,7 +751,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
     assert!(open(&e).doc.text().contains("lighting=1 textures=0\n"), "{}", open(&e).doc.text());
-    until(&mut e, SIZE, "the other frame", |e| e.compiled() && *open(e).session.outputs()[0].words != lit);
+    until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
     assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
     e.push(row(&lines(&e, "image"), "textures").set(Some(1.0)));

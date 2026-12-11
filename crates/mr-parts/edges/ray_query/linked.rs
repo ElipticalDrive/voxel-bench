@@ -75,10 +75,10 @@ fn compiled(text: &str) -> Option<Result<Fed, String>> {
 }
 
 /// The image of one frame.
-fn image(p: &mut Fed) -> Vec<u32> {
+fn image(p: &mut Fed) -> std::sync::Arc<[u32]> {
     mr_parts::set_size(p, SIZE).unwrap();
     let out = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    out.into_iter().find(|o| o.name == "image").expect("an image").words.to_vec()
+    out.into_iter().find(|o| o.name == "image").expect("an image").words
 }
 
 /// The parts the edge `edge` (as shown) holds.
@@ -93,7 +93,7 @@ fn holds(p: &Program, edge: &str) -> Vec<&'static str> {
 #[test]
 fn a_hit_holds_both_parts_either_or_none() {
     for lit in [false, true] {
-        let mut images: Vec<(How, bool, Vec<u32>)> = vec![];
+        let mut images: Vec<(How, bool, std::sync::Arc<[u32]>)> = vec![];
         for marked in [false, true] {
             for how in HOWS {
                 let Some(made) = compiled(&text(PLANE, lit, marked, how)) else { continue };
@@ -111,7 +111,7 @@ fn a_hit_holds_both_parts_either_or_none() {
             }
         }
         let (how, marked, first) = &images[0];
-        assert!(first.chunks(3).any(|c| c != first[..3].to_vec()), "lit {lit}: the plane and the sky expected");
+        assert!(first.chunks(3).any(|c| c != &first[..3]), "lit {lit}: the plane and the sky expected");
         for (other, m, image) in &images[1..] {
             assert!(image == first, "lit {lit}: {other:?} (marked {m}) differs from {how:?} (marked {marked})");
         }

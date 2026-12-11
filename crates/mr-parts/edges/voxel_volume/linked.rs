@@ -250,14 +250,14 @@ fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Wal
 type Work = (u64, u64, u64, u64);
 
 /// The hits of the first frame of `g` on `world`, each part called through its dynamic form.
-fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(Vec<u32>, Stored), String> {
+fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(std::sync::Arc<[u32]>, Stored), String> {
     let options = Options { fuse: false, ..Options::default() };
     let p = Program::compile_with(g, lib, options).map_err(|e| format!("{e:?}"))?;
     let mut p = mr_parts::Fed::with(p, world)?;
     mr_parts::set_size(&mut p.program, SCREEN)?;
     let out = p.frame_stored().map_err(|f| f.to_string())?;
     let (_, words, stored) = out.into_iter().find(|(n, ..)| n == "hits").ok_or("no hits")?;
-    Ok((words.to_vec(), stored))
+    Ok((words, stored))
 }
 
 /// The first frame of `g` on `world`, counted.
