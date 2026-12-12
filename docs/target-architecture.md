@@ -1086,6 +1086,13 @@ is checked at compile time.
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
   nodes it feeds.
+- Support holds per output, not per graph (owner, 2026-12-11): every output of a graph that
+  depends on a view supports each feature that view requests, else the graph is refused before
+  compilation, the reason naming the output and the edge into the reader at which support is
+  lost; a reader beside it that does support the feature does not make up for it. **◇** An
+  output port to whose value a feature does not apply (a depth for a diagnostic, say) states
+  that of the feature by name, one word per feature, so nothing is supported by silence there
+  either.
 - What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is something
   a renderer takes as input and makes use of, or an effect it can be asked for: texturing; lighting
   (the world's lighting part read: the interaction of light with surfaces, the positions of lights,
