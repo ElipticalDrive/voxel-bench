@@ -20,6 +20,10 @@
 //! whose type lets it be iterated (an output of emitted items of an input's type it runs over
 //! as items) runs with that edge closed, it and its reference each to the end of their rounds,
 //! and what the rounds leave is compared.
+//! A knob of numbers the component and its reference both declare is also checked at each end
+//! of its declared range ([`crate::KnobDecl::range`]) that is not its default, one knob at a
+//! time from the defaults, the reference set to the same value; the score's key names the end
+//! (`lowest`, `highest`).
 use std::any::TypeId;
 use std::collections::HashMap;
 
@@ -118,6 +122,9 @@ pub struct Score {
     /// input's provider does not offer, a part an input does not hold or an output does not
     /// give); none where it lacks none.
     pub variant: Vec<String>,
+    /// Whether it was made at an end of a knob's declared range ([`crate::KnobDecl::range`],
+    /// named among its modes): an output giving its input back is then no failure.
+    pub end: bool,
     /// Its ideal-ness, or why none was made there ([`Unscored`]).
     pub outcome: Result<Ideal, Unscored>,
 }
@@ -1233,7 +1240,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let refs: Vec<String> = (0..setup.ranks).map(ref_id).collect();
     for (k, id) in refs.iter().enumerate() {
         let mut n = node(id, reference, r, None, None, seed);
-        n.knobs.extend(followed(r, modes));
+        n.knobs.extend(followed(c, r, modes));
         n.knobs.extend(setup.setting.iter().map(|(knob, v)| (knob.to_string(), *v)));
         n.knobs.extend(setup.rank.map(|rank| (rank.knob.to_string(), k as f64)));
         base.node(n, generator(lib, reference));
@@ -1503,7 +1510,7 @@ fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r:
             n.knobs.extend(knob_modes(c, modes));
             g.node(n, generator(lib, name));
             let mut n = node("r", reference, r, rk, ra, 0);
-            n.knobs.extend(followed(r, modes));
+            n.knobs.extend(followed(c, r, modes));
             g.node(n, generator(lib, reference));
             for (o, port) in c.outputs.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
                 g.edge(lib, edge(("c", port.name), ("r", r.inputs[paired(&c.outputs, o, &r.inputs)].name)));
@@ -1540,7 +1547,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], variant: vec![], outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], variant: vec![], end: false, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -1583,7 +1590,18 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             }
         }
     }
-    let scored = |w: &Result<Score, Judged>| -> Vec<Score> {
+    let ended = work.len();
+    // Then each end of a shared knob's range, at every placement and policy judged.
+    for (place, policy) in places.iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
+        if trusted.iter().any(|(n, ok)| *n == policy.reference && *ok) {
+            let r = decl(lib, policy.reference).expect("listed");
+            for set in ends(&c, &r) {
+                work.push(Err((set, place.clone(), policy.clone())));
+            }
+        }
+    }
+    let scored = |(i, w): &(usize, Result<Score, Judged>)| -> Vec<Score> {
+        let at_end = *i >= ended;
         let (modes, place, policy) = match w {
             Ok(s) => return vec![s.clone()],
             Err(w) => w,
@@ -1625,6 +1643,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         free: policy.free.clone(),
                         uncovered: policy.uncovered.clone(),
                         variant,
+                        end: at_end,
                         outcome,
                     });
                 }
@@ -1632,6 +1651,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         }
         scores
     };
+    let work: Vec<_> = work.into_iter().enumerate().collect();
     scores.extend(each_at_once(&work, scored).into_iter().flatten());
     if scores.is_empty() {
         scores.push(unscored("-", format!("component `{name}`: no reference was set to judge it at any of its placements")));
@@ -1677,11 +1697,39 @@ fn knob_modes(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64
     modes.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)).map(|(k, m)| (k.to_string(), m.value)).collect()
 }
 
-/// The knobs of reference `r` following the technique's `modes`: each knob of the same name
-/// declaring a mode of the same name, set to that mode.
-fn followed(r: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
+/// The knobs of reference `r` following the technique `c`'s `modes`: each knob of the same name
+/// declaring a mode of the same name, set to that mode; each knob of numbers both declare
+/// (neither with modes), set to the same value.
+fn followed(c: &Component, r: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
     let mode = |k: &str, m: &str| r.knobs.iter().filter(|d| d.name == k).flat_map(|d| d.modes).find(|o| o.name == m).map(|o| (k.to_string(), o.value));
-    modes.iter().filter_map(|(k, m)| mode(k, m.name)).collect()
+    let numbers = |k: &str| [c, r].iter().all(|x| x.knobs.iter().any(|d| d.name == k && d.modes.is_empty()));
+    modes.iter().filter_map(|(k, m)| if numbers(k) { Some((k.to_string(), m.value)) } else { mode(k, m.name) }).collect()
+}
+
+/// The names of the ends of a knob's declared range, as a score's key shows them.
+const ENDS: [&str; 2] = ["lowest", "highest"];
+
+/// The settings of the knobs of numbers `c` and its reference `r` both declare (same name,
+/// neither with modes, no corner case): each end of the range `c` declares that is not its
+/// default, one knob at a time, every other knob at its default (a knob with modes at the mode
+/// of its default value, else its first) and no feature left out.
+fn ends(c: &Component, r: &Component) -> Vec<Vec<(&'static str, Mode)>> {
+    let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
+    let base: Vec<(&'static str, Mode)> = c
+        .knobs
+        .iter()
+        .filter(|k| !k.modes.is_empty() && !case(k))
+        .map(|k| (k.name, *k.modes.iter().find(|m| m.value == k.default).unwrap_or(&k.modes[0])))
+        .collect();
+    let shared = |k: &&crate::KnobDecl| k.modes.is_empty() && !case(k) && r.knobs.iter().any(|d| d.name == k.name && d.modes.is_empty());
+    let mut sets = vec![];
+    for k in c.knobs.iter().filter(shared) {
+        let Some((lo, hi)) = k.range else { continue };
+        for (value, name) in [lo, hi].into_iter().zip(ENDS).filter(|(v, _)| *v != k.default) {
+            sets.push(base.iter().copied().chain([(k.name, Mode { value, name })]).collect());
+        }
+    }
+    sets
 }
 
 /// `g` with every feature `c` takes from an input stating it

@@ -32,7 +32,8 @@
 //! its values differ bit for bit from the input's ([`crate::check::Changed`]; a file holding one
 //! says so in a third head line). None changed is a failure ([`unchanged`]): the technique and
 //! its reference both did nothing where checked, and the record would read as exact while
-//! comparing the identity with the identity. It is written only when asked
+//! comparing the identity with the identity (but at an end of a knob's range, where the
+//! identity may be what the setting means: [`verdict_of`]). It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
@@ -303,13 +304,20 @@ impl Checked {
 /// A score's outcome as recorded, if it is recorded, and judged against the record `was`: one
 /// that compared no element is no score, not checked (as the fuzz counts it), never recorded.
 pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>) -> (Option<Recorded>, Verdict) {
+    verdict_of(was, outcome, false)
+}
+
+/// [`verdict`], with `identity` an output that changed none of an input's elements may stand
+/// (a score at an end of a knob's range, [`crate::check::Score::end`], where giving the input
+/// back may be what the setting means; the reference judges it).
+pub fn verdict_of(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>, identity: bool) -> (Option<Recorded>, Verdict) {
     match outcome {
         Err(e) if e.unreachable => (None, Verdict::Unchecked(e.why.clone())),
         Err(e) => (None, Verdict::Failed(e.why.clone())),
         Ok(i) if i.compared_none() => (None, Verdict::Unchecked(crate::check::NO_SCORE.into())),
         Ok(i) => {
             let now = recorded(i);
-            let verdict = match unchanged(&now) {
+            let verdict = match unchanged(&now).filter(|_| !identity) {
                 Some(why) => Verdict::Failed(why),
                 None => judge(was, &now),
             };
@@ -583,7 +591,7 @@ impl Records {
             .map(|s| {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
-                let (now, verdict) = verdict(was.as_ref(), &s.outcome);
+                let (now, verdict) = verdict_of(was.as_ref(), &s.outcome, s.end);
                 let verdict = beyond(lib, s).map_or(verdict, Verdict::Failed);
                 Judged { key, now, was, verdict }
             })
