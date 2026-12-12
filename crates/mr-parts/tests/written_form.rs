@@ -2,23 +2,73 @@
 //! planted writer of a bare colour above any top (`bright`) and a planted reader halving it
 //! (`half`), neither forming what it writes, give their colours saturated at 2^headroom, below
 //! zero kept: in the dynamic form, built, fused and on the GPU, alike.
-use mr_core::{Access, Builds, Component, Domain, Extent, FnDecl, Graph, Options, Out, Program, Read, Write};
-use mr_parts::edges::{camera_data, field};
-use mr_parts::image::Rgb;
+//! The ports, the APIs and the input's type are found by what they are, not named: a writer
+//! over the frame of a type stating a form in the library, the native API and the API of text.
+use std::sync::OnceLock;
+
+use mr_core::{Access, Builds, Component, Domain, FnDecl, Graph, Options, Out, Port, Program, Read, Write};
 use mr_parts::planted;
 
+/// What the test finds in the library: the colour port, the frame's port and its domain, the
+/// frame's input type, the form's knob, the native API and the API of text.
+struct Found {
+    colour: Port,
+    view: Port,
+    domain: Domain,
+    input: String,
+    knob: &'static str,
+    apis: (&'static str, &'static str),
+}
+
+fn found() -> &'static Found {
+    static FOUND: OnceLock<Found> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let lib = mr_parts::library();
+        let made = lib.made();
+        let native = lib.apis().iter().find(|(_, d)| d.facts.native).expect("a native API").0;
+        let text = lib.apis().iter().find(|(_, d)| !d.facts.native).expect("an API of text").0;
+        let types = mr_core::input::stored_types(&lib);
+        made.parts
+            .iter()
+            .map(|p| &p.component)
+            .find_map(|c| {
+                let f = c.functions.first()?;
+                let Domain::Grid(extent) = f.domain else { return None };
+                let colour = c.outputs.first().filter(|p| p.stored.as_ref().is_some_and(|s| s.form.is_some()))?;
+                let knob = colour.stored.as_ref()?.form?.knobs.first()?.0;
+                let view = c.inputs[extent.input].clone();
+                let input = types.iter().find(|(_, p)| p.ty == view.ty)?.0.clone();
+                Some(Found {
+                    colour: Port { name: "colour", ..colour.clone() },
+                    view: Port { name: "view", ..view },
+                    domain: Domain::Grid(mr_core::Extent { input: 0, ..extent }),
+                    input,
+                    knob,
+                    apis: (native, text),
+                })
+            })
+            .expect("a writer over the frame of a type stating a form")
+    })
+}
+
+fn words() -> planted::Words {
+    let s = found().colour.stored.as_ref().expect("stored");
+    planted::Words { upload: s.upload, download: s.download }
+}
+
 fn bright() -> Component {
+    let f = found();
     Component {
-        inputs: vec![camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("colour")],
+        inputs: vec![f.view.clone()],
+        outputs: vec![f.colour.clone()],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("bright", Domain::Grid(Extent { input: 0, shape: camera_data::pixels }))
+            apis: vec![f.apis.0, f.apis.1],
+            ..FnDecl::new("bright", f.domain)
         }],
-        code: vec![("scalar", planted::BRIGHT_CODE), ("wgsl", BRIGHT)],
-        ..Component::new("A planted writer of a bare colour.", mr_core::node_maker(|_| Box::new(planted::Bright)))
+        code: vec![(f.apis.0, planted::BRIGHT_CODE), (f.apis.1, BRIGHT)],
+        ..Component::new("A planted writer of a bare colour.", mr_core::node_maker(|_| Box::new(planted::Bright(words()))))
     }
 }
 
@@ -29,18 +79,19 @@ fn $self.bright(px: vec2<u32>, extent: vec2<u32>) -> Rgb {
 ";
 
 fn half() -> Component {
+    let f = found();
     Component {
-        inputs: vec![camera_data::port("view"), field::port::<Rgb>("colour")],
-        outputs: vec![field::port::<Rgb>("colour")],
+        inputs: vec![f.view.clone(), f.colour.clone()],
+        outputs: vec![f.colour.clone()],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("half", Domain::Grid(Extent { input: 0, shape: camera_data::pixels }))
+            apis: vec![f.apis.0, f.apis.1],
+            ..FnDecl::new("half", f.domain)
         }],
-        code: vec![("scalar", planted::HALF_CODE), ("wgsl", HALF)],
-        ..Component::new("A planted reader halving a colour, bare.", mr_core::node_maker(|_| Box::new(planted::Half)))
+        code: vec![(f.apis.0, planted::HALF_CODE), (f.apis.1, HALF)],
+        ..Component::new("A planted reader halving a colour, bare.", mr_core::node_maker(|_| Box::new(planted::Half(words()))))
     }
 }
 
@@ -59,11 +110,13 @@ fn library() -> mr_core::Library {
 /// The graph at `headroom`, its outputs `half` and, if `both`, `bright` (an edge observed is not
 /// fused), its nodes on the GPU if `gpu`.
 fn graph(headroom: u32, both: bool, gpu: bool) -> Graph {
-    let at = if gpu { " in gpu" } else { "" };
+    let (f, at) = (found(), if gpu { " in gpu" } else { "" });
     let text = format!(
-        "{}input view : camera data w=8 h=4 headroom={headroom}\nnode b = bright{at}\nnode h = half{at}\n\
+        "{}input view : {} w=8 h=4 {}={headroom}\nnode b = bright{at}\nnode h = half{at}\n\
          edge view -> b.view\nedge view -> h.view\nedge b.colour -> h.colour\noutput half = h.colour\n{}",
         if gpu { "kernel gpu = gpu\n" } else { "" },
+        f.input,
+        f.knob,
         if both { "output bright = b.colour\n" } else { "" },
     );
     Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
@@ -144,4 +197,47 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_gpu() {
             assert_eq!(got, expected(headroom, both), "headroom {headroom}, bright observed: {both}");
         }
     }
+}
+
+/// The refusals of `lib` compiling the graph's dynamic way, as text.
+fn refused(lib: &mr_core::Library) -> String {
+    match Program::compile_with(&graph(0, true, false), lib, WAYS[0].1) {
+        Ok(_) => panic!("compiled"),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+/// A type stating a form some API's extension lacks is refused, naming the type and the API:
+/// a planted type (the colour's, its form under a name no extension holds) in every API it
+/// has code in; the colour with one API's extension emptied in that API alone.
+#[test]
+fn a_form_an_api_s_extension_lacks_is_refused() {
+    let (native, text) = found().apis;
+    let mut lib = library();
+    let planted = |c: fn() -> Component| {
+        move || {
+            let mut c = c();
+            for p in c.inputs.iter_mut().chain(c.outputs.iter_mut()) {
+                if let Some(form) = p.stored.as_mut().and_then(|s| s.form.as_mut()) {
+                    form.name = "Planted";
+                }
+            }
+            c
+        }
+    };
+    lib.components_mut().retain(|(n, _)| !["bright", "half"].contains(n));
+    lib.components_mut().extend([
+        ("bright", mr_core::component_maker(planted(bright))),
+        ("half", mr_core::component_maker(planted(half))),
+    ]);
+    let why = refused(&lib);
+    for api in [native, text] {
+        assert!(why.contains("`Planted`") && why.contains(&format!("API `{api}`")), "{why}");
+    }
+    let mut lib = library();
+    lib.apis_mut().iter_mut().find(|(n, _)| *n == text).unwrap().1.forms = &[];
+    let why = refused(&lib);
+    let name = found().colour.stored.as_ref().unwrap().form.unwrap().name;
+    assert!(why.contains(&format!("`{name}`")) && why.contains(&format!("API `{text}`")), "{why}");
+    assert!(!why.contains(&format!("API `{native}`")), "{why}");
 }

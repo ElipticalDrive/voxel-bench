@@ -649,6 +649,7 @@ pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
         reaches: native.reaches,
         open: mr_core::opener(|_| Err("planted: no such device".into())),
         cache: mr_core::Cache::None("it opens nothing"),
+        forms: native.forms,
     };
     ("unopenable", decl)
 }

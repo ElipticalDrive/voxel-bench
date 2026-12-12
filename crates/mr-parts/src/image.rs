@@ -67,18 +67,11 @@ impl mr_core::Element for Rgb {
     }
     const MEASURE: Option<fn(&Self, &Self) -> Vec<mr_core::Difference>> = Some(|a, b| {
         <mr_core::Vec3 as mr_core::Element>::MEASURE.map_or(vec![], |m| m(&a.0, &b.0))
-    });    // Light as written: each channel saturated at 2^headroom, the knob needing recompilation
-    // `headroom` reaching the writer (none: 0, full white), below zero kept.
-    const FORM: Option<fn(Self, &[f64]) -> Self> = Some(|c, k| {
-        let top = (k[0] as u32 as f32).exp2();
-        Rgb(c.0.map(|x| x.min(top)))
     });
-    const FORM_KNOBS: &'static [(&'static str, f64)] = &[("headroom", 0.0)];
-    const FORM_CODE: &'static [(&'static str, &'static str)] = &[(
-        "wgsl",
-        "fn $form(e: Rgb) -> Rgb {\n    let t = exp2(f32(u32($knob.headroom)));\n    \
-         return Rgb(min(e.x, t), min(e.y, t), min(e.z, t));\n}\n",
-    )];
+    // Written in a form: light saturated at 2^headroom, the knob needing recompilation
+    // `headroom` reaching the writer (none: 0, full white); each API's code of it stands in
+    // that API's extension.
+    const FORM: Option<&'static [(&'static str, f64)]> = Some(&[("headroom", 0.0)]);
 }
 
 impl Rgb {

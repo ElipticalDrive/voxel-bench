@@ -1110,9 +1110,29 @@ pub mod asked {
     }
 }
 
+/// How a planted writer of a colour makes and reads values of its port's type without naming
+/// it: the port's stored form's `upload` and `download` (`mr_core::Stored`), found by the test.
+#[derive(Clone, Copy)]
+pub struct Words {
+    pub upload: fn(&mr_core::Value) -> Vec<u32>,
+    pub download: fn(&[u32], Option<mr_core::Value>) -> mr_core::Value,
+}
+
+/// The colours `f` gives for each index of `rows` of a grid `extent` wide, as a value of the
+/// port's type.
+fn colours(words: Words, extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut(usize) -> crate::image::Rgb) -> mr_core::Value {
+    use mr_core::Element;
+    let first = (rows[0] * extent[0]) as usize;
+    let mut out = vec![];
+    for i in first..(rows[1] * extent[0]) as usize {
+        f(i).write(&mut out);
+    }
+    (words.download)(&out, None)
+}
+
 /// Over the frame: every value the bare colour [`BRIGHT`], one channel below 0, one between 0
 /// and 1, one far above any top; what of it is written is its type's form.
-pub struct Bright;
+pub struct Bright(pub Words);
 
 /// The colour [`Bright`] gives, bare.
 pub const BRIGHT: [f32; 3] = [-1.0, 0.5, 40.0];
@@ -1126,13 +1146,13 @@ pub fn bright(_: &Bright, _: [u32; 2], _: [u32; 2]) -> crate::image::Rgb {
 
 impl DynNode for Bright {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let out = crate::edges::field::Field::from_fn(io.extent, io.rows, |_| crate::image::Rgb(BRIGHT));
-        io.put::<crate::edges::field::Value<crate::image::Rgb>>(0, std::sync::Arc::new(out));
+        let v = colours(self.0, io.extent, io.rows, |_| crate::image::Rgb(BRIGHT));
+        io.put_value(0, v);
     }
 }
 
 /// Over the frame, `c` (its input 1) read at its own index: half of it, bare.
-pub struct Half;
+pub struct Half(pub Words);
 
 pub const HALF_CODE: &str = concat!(module_path!(), "::{half}");
 
@@ -1143,11 +1163,11 @@ pub fn half(_: &Half, _: [u32; 2], _: [u32; 2], c: &crate::image::Rgb) -> crate:
 
 impl DynNode for Half {
     fn call(&mut self, _: usize, io: &mut Io) {
-        use crate::edges::field::{Field, Value};
-        use crate::image::Rgb;
-        let c = io.input::<Value<Rgb>>(1).clone();
-        let w = io.extent[0];
-        let out = Field::from_fn(io.extent, io.rows, |px| Rgb(c.values[(px[1] * w + px[0]) as usize].map(|x| x * 0.5)));
-        io.put::<Value<Rgb>>(0, std::sync::Arc::new(out));
+        use mr_core::Element;
+        let c = (self.0.upload)(io.value(1).expect("its colour"));
+        let v = colours(self.0, io.extent, io.rows, |i| {
+            crate::image::Rgb(crate::image::Rgb::read(&c[i * 3..]).map(|x| x * 0.5))
+        });
+        io.put_value(0, v);
     }
 }

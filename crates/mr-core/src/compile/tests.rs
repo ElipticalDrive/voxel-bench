@@ -34,6 +34,7 @@ fn apis() -> Vec<(&'static str, ApiDecl)> {
                 },
                 open: crate::opener(|_| Ok(Box::new(NativeBackend))),
                 cache: Cache::None("a test's"),
+                forms: &[],
             },
         ),
         (
@@ -54,6 +55,7 @@ fn apis() -> Vec<(&'static str, ApiDecl)> {
                 },
                 open: crate::opener(|_| Ok(Box::new(TextBackend))),
                 cache: Cache::None("a test's"),
+                forms: &[],
             },
         ),
     ]

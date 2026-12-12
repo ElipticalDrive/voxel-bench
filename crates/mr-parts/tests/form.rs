@@ -78,13 +78,42 @@ fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
     }
 }
 
+/// A component of the library rewriting the graph's output in place, whose own code asks
+/// nothing of the form's knob `knob`: its output of a type stating a form, carrying an input of
+/// that type, its other inputs among the graph `g`'s, and no code of it naming the knob.
+fn formless_rewriter(g: &Graph, knob: &str) -> &'static str {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    made.parts
+        .iter()
+        .find(|p| {
+            let c = &p.component;
+            let Some(out) = c.outputs.first() else { return false };
+            let formed = out.stored.as_ref().is_some_and(|s| s.form.is_some());
+            let carried = out.carries.first().and_then(|n| c.inputs.iter().find(|i| i.name == *n));
+            formed
+                && carried.is_some_and(|i| i.ty == out.ty)
+                && c.inputs.iter().filter(|i| Some(i.name) != out.carries.first().copied()).all(|i| {
+                    g.inputs.iter().any(|x| x.ty.starts_with(&i.category_name()))
+                })
+                && c.code.iter().all(|(_, t)| !t.contains(knob))
+                && c.functions.len() == 1
+        })
+        .map(|p| p.name)
+        .expect("a component rewriting a formed value in place, asking nothing of the form")
+}
+
 /// Every writer of colour asks the headroom, its type's form reading it: the shading and a
-/// sharpening behind it, whose own code asks nothing of it, alike; the rest of the graph not.
+/// rewriter behind it (found by what it is), whose own code asks nothing of it, alike; the rest
+/// of the graph not.
 #[test]
 fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let p = program("spine", 0).expect("the CPU");
     assert_eq!(p.incomplete("headroom", 2.0), ["shade"]);
-    let text = mr_testing::behind_the_output(&mr_testing::graph_text("spine.graph"), "sharpen");
+    let spine = mr_testing::graph_text("spine.graph");
+    let rewriter = formless_rewriter(&Graph::parse(&spine).unwrap(), "headroom");
+    eprintln!("the rewriter behind the output: {rewriter}");
+    let text = mr_testing::behind_the_output(&spine, rewriter);
     let g = Graph::parse(&text).unwrap();
     let sharpened = match mr_testing::compiled(&g, &mr_parts::library(), Options::default()).expect("the CPU") {
         Ok(p) => p,

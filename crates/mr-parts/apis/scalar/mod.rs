@@ -64,6 +64,7 @@
 //!   made in place is passed by reference).
 #[cfg(test)]
 mod tests;
+pub mod extension;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -495,15 +496,17 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     Ok((text, w.binds))
 }
 
-/// Gives `e`, its type the element `at` gives (what a fused writer's value is pinned by).
 /// The code of `e`, a value node `n` writes to slot `slot`, in the form of the slot's type where
-/// it states one ([`mr_core::Element::FORM`]), the form's knobs reaching `n` as constants.
+/// it states one ([`mr_core::Element::FORM`]): this API's extension's code of it
+/// ([`extension::formed`]), the form's knobs reaching `n` as constants.
 fn formed(plan: &Plan, n: usize, slot: usize, e: &str) -> String {
     let Some(form) = plan.ports[slot].stored.and_then(|s| s.form) else { return e.to_string() };
+    let at = extension::FORMS.iter().position(|f| f.0 == form.name).expect("refused when the node was made");
     let knobs: Vec<String> = form.values(&plan.nodes[n].knobs).iter().map(|v| format!("{v:?}f64")).collect();
-    format!("::mr_core::formed({e}, &[{}])", knobs.join(", "))
+    format!("::{}::extension::formed({e}, {at}, &[{}])", module_path!(), knobs.join(", "))
 }
 
+/// Gives `e`, its type the element `at` gives (what a fused writer's value is pinned by).
 const TYPED: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n";
 
 /// Shared libraries this process has loaded whose file name starts with `prefix`, with the
@@ -958,5 +961,6 @@ pub fn api() -> ApiDecl {
         },
         open: mr_core::opener(|_| Ok(Box::new(Scalar))),
         cache: Cache::Kept { list: kept, remove, clear },
+        forms: extension::FORMS,
     }
 }

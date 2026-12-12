@@ -16,5 +16,6 @@ pub fn api() -> ApiDecl {
         reaches: || vec![Reach { device: "probe_device", host: false }],
         open: mr_core::opener(|_| Ok(Box::new(Probe))),
         cache: Cache::None("it builds nothing"),
+        forms: &[],
     }
 }

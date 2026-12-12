@@ -61,7 +61,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         shared: T::SHARED,
         measure: mr_core::measure_of::<T>(),
         fields: T::FIELDS,
-        form: T::FORM.map(|_| mr_core::Form { apply: form::<T>, knobs: T::FORM_KNOBS, code: T::FORM_CODE }),
+        form: T::FORM.map(|knobs| mr_core::Form { name: T::SHARED.unwrap_or(std::any::type_name::<T>()), apply: form::<T>, knobs }),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
     })
 }
@@ -246,11 +246,14 @@ pub fn collect<T>(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> T
     Arc::new(Field::from_fn(extent, rows, f))
 }
 
-/// Every value of the field `v` in the form of `T` ([`mr_core::Element::FORM`]), in place where
-/// nothing else holds it.
-fn form<T: Element>(v: &mut mr_core::Value, knobs: &[f64]) {
+/// Every value of the field `v` in the form of `T` ([`mr_core::Element::FORM`]), by `code`, an
+/// API's code of it putting one element in the form; in place where nothing else holds it.
+fn form<T: Element>(v: &mut mr_core::Value, knobs: &[f64], code: mr_core::NativeForm) {
     let v = v.downcast_mut::<Value<T>>().expect("a field of its type");
-    let formed = |e: T| mr_core::formed(e, knobs);
+    let formed = |mut e: T| {
+        code(&mut e, knobs);
+        e
+    };
     match Arc::get_mut(v) {
         Some(f) => f.values = std::mem::take(&mut f.values).into_iter().map(formed).collect(),
         None => {

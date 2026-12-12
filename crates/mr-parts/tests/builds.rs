@@ -71,6 +71,7 @@ fn planted() -> (&'static str, ApiDecl) {
         reaches: Vec::new,
         open: mr_core::opener(|_| Err("planted: runs nowhere".into())),
         cache: Cache::Kept { list: planted_list, remove: planted_remove, clear: planted_clear },
+        forms: &[],
     };
     ("planted", api)
 }

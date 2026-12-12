@@ -90,6 +90,10 @@ pub struct ApiDecl {
     pub open: OpenApi,
     /// The builds of its own it keeps on disk (without opening anything).
     pub cache: Cache,
+    /// Its extension's code of the forms of types ([`crate::Element::FORM`]), by the name it
+    /// knows each type by: a node writing a type that states a form is refused in an API whose
+    /// extension lacks it.
+    pub forms: &'static [(&'static str, crate::FormCode)],
 }
 
 /// Whether an API keeps builds on disk, to load them again. One that does keeps them under

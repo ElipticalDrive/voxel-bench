@@ -103,6 +103,7 @@
 mod gpu;
 #[cfg(test)]
 mod naga_patches;
+pub mod extension;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -457,6 +458,7 @@ pub fn api() -> ApiDecl {
         },
         open: mr_core::opener(|_| Ok(Box::new(Wgsl(Gpu::get()?)))),
         cache: Cache::None("the GPU driver caches compiled code"),
+        forms: extension::FORMS,
     }
 }
 
@@ -468,13 +470,6 @@ fn drawn(plan: &Plan, n: usize, f: usize) -> bool {
         && node.code(API).is_some_and(|c| c.contains(&format!("$self.{}_cover", decl.name)))
 }
 
-/// The arguments, after the index and extent or the item, count and area, of a call of function
-/// `f` of node `n` at index `i`: per input it reads at its own index, the stored element bound
-/// as `sys_sK` (K its binding) and read through `sys_ownK(i)` (its zero value past the
-/// elements it holds: a value of another grid), its zero value if not connected, or, for a
-/// fused read, a call
-/// of the writer at the same index, whose own reads are made the same way. Writers called are
-/// pushed to `todo`, to have their code included.
 /// The code of `e`, a value node `n` writes to its output `port`, in the form of the port's
 /// type where it states one ([`mr_core::Element::FORM`]): a call of the form's function, its
 /// knobs reaching `n` baked, the function added to `entry` once per node and port.
@@ -482,14 +477,21 @@ fn formed(plan: &Plan, n: usize, port: usize, e: &str, entry: &mut String) -> St
     let Some(form) = plan.nodes[n].decl.outputs[port].stored.and_then(|s| s.form) else { return e.to_string() };
     let name = format!("n{n}_form_{port}");
     if !entry.contains(&format!("fn {name}(")) {
-        let code = form.code(API, &form.values(&plan.nodes[n].knobs), &name).unwrap_or_else(|| {
-            panic!("the type of `{}` states a form and no WGSL of it", plan.nodes[n].decl.outputs[port].name)
-        });
-        *entry += &code;
+        let Some(mr_core::FormCode::Text(text)) = form.in_api(extension::FORMS) else {
+            unreachable!("refused when the node was made: no code of `{}`'s form", form.name)
+        };
+        *entry += &form.code(text, &form.values(&plan.nodes[n].knobs), &name);
     }
     format!("{name}({e})")
 }
 
+/// The arguments, after the index and extent or the item, count and area, of a call of function
+/// `f` of node `n` at index `i`: per input it reads at its own index, the stored element bound
+/// as `sys_sK` (K its binding) and read through `sys_ownK(i)` (its zero value past the
+/// elements it holds: a value of another grid), its zero value if not connected, or, for a
+/// fused read, a call
+/// of the writer at the same index, whose own reads are made the same way. Writers called are
+/// pushed to `todo`, to have their code included.
 fn own_reads(
     plan: &Plan,
     n: usize,

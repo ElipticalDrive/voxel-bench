@@ -52,6 +52,8 @@ pub(crate) struct Engine {
     pub(super) device: &'static str,
     pub(super) api: &'static str,
     pub(super) facts: ApiFacts,
+    /// Its extension's code of the forms of types ([`crate::ApiDecl::forms`]).
+    pub(super) forms: &'static [(&'static str, crate::FormCode)],
     pub(super) backend: Arc<dyn Backend>,
 }
 

@@ -38,41 +38,40 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// The category of information an element is, declared once with the type: a container
     /// of it is of that category ([`crate::Category::of`]).
     const CATEGORY: crate::Category;
-    /// The form every value of the type a node writes is written in, stated once with the type
-    /// (`None`: none): a function of one value and the values of [`Element::FORM_KNOBS`] reaching
-    /// the writer (the type's value of one where it does not reach it). It leaves a
-    /// value already in the form unchanged. The system applies it to each value written to an
-    /// output of the type, fused or not, on every device; no component writes it.
-    const FORM: Option<fn(Self, &[f64]) -> Self> = None;
-    /// The knobs needing recompilation [`Element::FORM`] reads, in the order it is given them,
-    /// each with the type's value of it where it does not reach the writer; every writer of the
-    /// type counts as asking them.
-    const FORM_KNOBS: &'static [(&'static str, f64)] = &[];
-    /// [`Element::FORM`] in code of each API holding text: `fn $form(e: T) -> T { .. }`, its
-    /// knobs as `$knob.NAME`, given as the node's own code is.
-    const FORM_CODE: &'static [(&'static str, &'static str)] = &[];
+    /// Whether every value of the type a node writes is written in a form, stated once with
+    /// the type, naming no API (`None`: none): the knobs needing recompilation the form reads,
+    /// in the order it is given them, each with the type's value of it where it does not reach
+    /// the writer. The form's code for each API stands in that API's extension
+    /// ([`crate::ApiDecl::forms`]), under the name the API knows the type by
+    /// ([`Element::SHARED`]); it leaves a value already in the form unchanged. The system applies
+    /// it to each value written to an output of the type, fused or not, on every device; no
+    /// component writes it, and every writer of the type counts as asking its knobs.
+    const FORM: Option<&'static [(&'static str, f64)]> = None;
 }
 
-/// `v` in the form of its type ([`Element::FORM`]), the form's knobs being `knobs`; unchanged
-/// for a type stating none.
-#[inline]
-pub fn formed<T: Element>(v: T, knobs: &[f64]) -> T {
-    match T::FORM {
-        Some(form) => form(v, knobs),
-        None => v,
-    }
+/// An API's code of the form of a type ([`Element::FORM`]), in the API's extension.
+#[derive(Clone, Copy, Debug)]
+pub enum FormCode {
+    /// Text: `fn $form(e: T) -> T { .. }`, its knobs as `$knob.NAME` ([`Form::code`]).
+    Text(&'static str),
+    /// A function putting one element (the `&mut` of it) in the form, the knobs' values given.
+    Native(NativeForm),
 }
+
+/// A native form's code: puts one element (the `&mut` of it) in the form, the knobs' values given.
+pub type NativeForm = fn(&mut dyn std::any::Any, &[f64]);
 
 /// A type's form as its stored form carries it ([`Element::FORM`]): the system sees only that
-/// there is one, its knobs and its code.
+/// there is one, the name APIs know the type by, and its knobs.
 #[derive(Clone, Copy, Debug)]
 pub struct Form {
-    /// Every element of a value put in the form, in place ([`Element::FORM`]'s knobs given).
-    pub apply: fn(&mut Value, &[f64]),
-    /// [`Element::FORM_KNOBS`].
+    /// The name the APIs' extensions state the form's code under.
+    pub name: &'static str,
+    /// Every element of a value put in the form, in place, by an API's native code of it
+    /// ([`FormCode::Native`]), the knobs' values given.
+    pub apply: fn(&mut Value, &[f64], NativeForm),
+    /// [`Element::FORM`]'s knobs.
     pub knobs: &'static [(&'static str, f64)],
-    /// [`Element::FORM_CODE`].
-    pub code: &'static [(&'static str, &'static str)],
 }
 
 impl Form {
@@ -82,14 +81,18 @@ impl Form {
     pub fn values(&self, k: &crate::Knobs) -> Vec<f64> {
         self.knobs.iter().map(|&(name, none)| k.recompiled(name).unwrap_or(none)).collect()
     }
-    /// Its code in `api` (none: it states none there), each `$knob.NAME` replaced by `values`
-    /// as [`Form::values`] gives them, written as a number, and `$form` by `name`.
-    pub fn code(&self, api: &str, values: &[f64], name: &str) -> Option<String> {
-        let mut code = self.code.iter().find(|c| c.0 == api)?.1.replace("$form", name);
+    /// The code of it in `forms` (an API's extension, [`crate::ApiDecl::forms`]), if stated.
+    pub fn in_api(&self, forms: &[(&'static str, FormCode)]) -> Option<FormCode> {
+        forms.iter().find(|f| f.0 == self.name).map(|f| f.1)
+    }
+    /// `text`, a form's code as text ([`FormCode::Text`]), each `$knob.NAME` replaced by
+    /// `values` as [`Form::values`] gives them, written as a number, and `$form` by `name`.
+    pub fn code(&self, text: &str, values: &[f64], name: &str) -> String {
+        let mut code = text.replace("$form", name);
         for (&(knob, _), v) in self.knobs.iter().zip(values) {
             code = code.replace(&format!("$knob.{knob}"), &format!("({v:?})"));
         }
-        Some(code)
+        code
     }
 }
 

@@ -141,9 +141,13 @@ impl Program {
                 if let Some(why) = node.decl.outputs[p].refuses(&v) {
                     panic!("{} {why}", self.plan.name(n, f));
                 }
-                // Written in the form of its type, where the type states one.
+                // Written in the form of its type, where the type states one, by the API's
+                // extension (its lack refused when the node was made).
                 if let Some(form) = node.decl.outputs[p].stored.and_then(|s| s.form) {
-                    (form.apply)(&mut v, &form.values(&node.knobs));
+                    let Some(crate::FormCode::Native(code)) = form.in_api(self.engines[e].forms) else {
+                        panic!("{}: the API's extension holds no native form of `{}`", self.plan.name(n, f), form.name)
+                    };
+                    (form.apply)(&mut v, &form.values(&node.knobs), code);
                 }
                 // A value written replaces every form of the slot's last one (a round's).
                 self.slots[node.slots[p]] = Slot { native: Some(v), ..Slot::default() };
