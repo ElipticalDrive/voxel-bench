@@ -1,6 +1,6 @@
 //! Shading by material and face direction, as face_shade, the colour of a hit then blended
 //! towards the lights' sky colour by its distance: the sky's share 1 - exp(-density * t)
-//! (`sky::medium` with one density in every channel). Lossy
+//! (`sky::seen_through` with one density in every channel). Lossy
 //! against the shading type's reference, which shows a hit's colour unblended: every lit hit at
 //! t > 0 differs (none with `density` 0). The sky on a miss. Without lighting there is no sky:
 //! the material's colour as it is, black on a miss (the lights neither bound nor read), as the
@@ -25,7 +25,7 @@ use crate::nodes::shading;
 fn shade<const H: u32, O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
-    let through = |c, l: &Lights| sky::medium::through([density; 3], h.t, c, l.sky);
+    let through = |c, l: &Lights| sky::seen_through::through([density; 3], h.t, c, l.sky);
     sky::lit::colour::<H>(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through)
 }
 
@@ -76,7 +76,7 @@ impl crate::image::PickFormed for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: shading::ports(sky::medium::port("lights")),
+        inputs: shading::ports(sky::seen_through::port("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
             name: "density",

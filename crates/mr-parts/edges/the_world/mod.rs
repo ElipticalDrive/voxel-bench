@@ -46,6 +46,8 @@ pub trait Own: materials::Coloured + lighting::sky::Lighting + Sized + 'static {
     const GEOMETRY: crate::NewFeed;
     /// Its pictures: by default each material's made from its colour.
     const PICTURES: crate::NewFeed = materials::patterned::feed::<Self>;
+    /// Its media ([`lighting::media`]): by default none.
+    const MEDIA: &'static [lighting::media::Medium] = &[];
 }
 
 /// The value of a world stating `W` of its own, as its members' values ([`crate::World::feed`]).

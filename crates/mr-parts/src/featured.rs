@@ -45,6 +45,14 @@ pub const TRANSPARENCY: Feature = Feature {
     doc: "a surface letting through the share of light its material's texture describes, what lies behind seen through it; without it: every surface opaque",
 };
 
+/// Media: the world's media ([`crate::edges::the_world::lighting::media`]) between the eye and
+/// what it sees, taking light away and scattering it in. Without it the view is seen as if
+/// through empty space.
+pub const MEDIA: Feature = Feature {
+    name: "media",
+    doc: "the world's media between the eye and what it sees, taking light away and scattering it in; without it: empty space",
+};
+
 /// Textures on meshes: each corner of a triangle holds where it lies in the world's texture map
 /// (the triangles' part `coordinates`), a feature of its own beside [`TEXTURES`]. Without it a
 /// triangle holds no coordinates.

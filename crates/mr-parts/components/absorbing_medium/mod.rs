@@ -1,7 +1,7 @@
 //! Shading through a uniform medium absorbing per channel (water's cyan tint): the colour of a
 //! hit times the light on its face, then per channel c the surface's colour times exp(-sigma_c *
 //! t) along the hit's distance t (Beer-Lambert), plus the sky's light scattered into the ray,
-//! the sky times 1 - exp(-sigma_c * t) (`sky::medium`, which a uniform fog draws on with one density).
+//! the sky times 1 - exp(-sigma_c * t) (`sky::seen_through`, which a uniform fog draws on with one density).
 //! Lossy against the shading type's reference, which shows a hit's colour unblended: every lit
 //! hit at t > 0 differs where a density is above 0; with all three 0 the reference's colour bit
 //! for bit. The sky on a miss. Without lighting there is no sky: the material's colour as it
@@ -27,7 +27,7 @@ use crate::nodes::shading;
 fn shade<const H: u32, O: Set, F: Set>(density: [f32; 3], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
-    let through = |c, l: &Lights| sky::medium::through(density, h.t, c, l.sky);
+    let through = |c, l: &Lights| sky::seen_through::through(density, h.t, c, l.sky);
     sky::lit::colour::<H>(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through)
 }
 
@@ -80,7 +80,7 @@ impl crate::image::PickFormed for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: shading::ports(sky::medium::port("lights")),
+        inputs: shading::ports(sky::seen_through::port("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: ["red", "green", "blue"]
             .into_iter()

@@ -12,13 +12,13 @@
 //! the frames go by.
 //!
 //! The view also holds the features requested with it ([`Parts::stated`](field@Parts::stated)):
-//! [`LIGHTING`], [`TEXTURES`] and [`TRANSPARENCY`] (declared once, in [`crate::featured`], where every part may
+//! [`LIGHTING`], [`TEXTURES`], [`TRANSPARENCY`] and [`MEDIA`] (declared once, in [`crate::featured`], where every part may
 //! name them), stated by knobs of the input node giving it (`input view : camera data lighting=1`),
 //! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
 //! ([`crate::featured::by_view`]) is made with those its view holds.
 use mr_core::{ApiType, Category, Field, InputKnob, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
 
-use crate::featured::{LIGHTING, TEXTURES, TRANSPARENCY, part};
+use crate::featured::{LIGHTING, MEDIA, TEXTURES, TRANSPARENCY, part};
 
 /// The part of the view given on demand: the frame's number.
 pub const FRAME: &str = "frame";
@@ -32,10 +32,11 @@ const PARTS: &[TypePart] = &[
     part(LIGHTING),
     part(TEXTURES),
     part(TRANSPARENCY),
+    part(MEDIA),
 ];
 
 /// The features a view can request: the full set, stated by knobs of its input node.
-const FEATURES: &[&str] = &[LIGHTING.name, TEXTURES.name, TRANSPARENCY.name];
+const FEATURES: &[&str] = &[LIGHTING.name, TEXTURES.name, TRANSPARENCY.name, MEDIA.name];
 
 /// What a camera data edge carries.
 #[derive(Clone, Copy, Debug, PartialEq)]

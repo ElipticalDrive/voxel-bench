@@ -1,11 +1,11 @@
 //! Shading with sunlight seen through a uniform medium lit by the sun (subtype `light`
-//! `medium`, light shafts): the surface's colour c as one shadow ray shows it
+//! `seen_through`, light shafts): the surface's colour c as one shadow ray shows it
 //! (`sky::sun::shade`, the sky on a miss), seen along the camera's ray through a medium of
 //! `density` per unit of t up to the hit's t, or up to [`FAR`] on a miss: L that length, the
 //! pixel is c exp(-density L) plus, per light, its strength (at the ray's middle, L / 2) times
 //! its S, all summed by `crate::mean::Exact`. A light's S is its in-scattered share: the ray cut in `steps` equal parts, part i
 //! (from the eye) from L i / steps to L (i + 1) / steps, its share e_i q of 1 - exp(-density
-//! L), e_i = exp(-density (L (i / steps))) and q = `sky::medium::share`(density (L /
+//! L), e_i = exp(-density (L (i / steps))) and q = `sky::seen_through::share`(density (L /
 //! steps)), 1 - exp(-density L / steps) without cancellation; S the sum (`crate::mean::Exact`)
 //! over the parts seen: those whose middle, the ray at L ((i + 1/2) / steps)
 //! (`sky::sun::at`), sends one shadow ray towards the light meeting nothing before it.
@@ -63,7 +63,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F, const H: u32>(
     let density = node.density;
     let fade = (-density * length).exp();
     let steps = node.steps as f32;
-    let q = sky::medium::share(density * (length / steps));
+    let q = sky::seen_through::share(density * (length / steps));
     let mut sums = [crate::mean::Exact::default(); 3];
     (0..3).for_each(|k| sums[k].add(c[k] * fade, 1));
     for li in ls {
@@ -188,7 +188,7 @@ impl crate::image::PickFormed for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::medium::port("sky")),
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::seen_through::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![FnDecl { name: "shafts", ..sunlit_shading::function(vec!["scalar", "wgsl"]) }],
@@ -196,7 +196,7 @@ pub fn component() -> Component {
             ("wgsl", WGSL),
             ("scalar", ray_query::holdings_code!("shafts", "hits", "query"; [textures]; const [headroom])),
         ],
-        meta: &[("is", "technique"), ("light", "medium")],
+        meta: &[("is", "technique"), ("light", "seen_through")],
         // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density L
         // (scalar, `BOUND`); on a GPU a few more (its exp and division not correctly rounded),
         // and under a point light's inverse-square term the hit point's other rounding there

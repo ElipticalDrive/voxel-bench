@@ -61,7 +61,7 @@ fn density_0_is_one_shadow_ray() {
 }
 
 /// In the open (nothing shadows the medium nor the surface) the shares telescope: the pixel is
-/// `sky::medium::through` of the surface towards the sun's strength, the closed form of a
+/// `sky::seen_through::through` of the surface towards the sun's strength, the closed form of a
 /// medium scattering the sun in, whatever the number of parts, within 4e-6 (each of up to 33
 /// exponentials off by half an ulp of 1 below 1, 33 * 6e-8 = 2e-6, times strengths below 1,
 /// plus the sums' rounding), at densities to 0.2, distances to 100 and on misses.
@@ -77,7 +77,7 @@ fn in_the_open_the_closed_form() {
         let node = Node { held: 0, density, steps: 1 + next() % MOST, features: PhantomData };
         let got = shade::<Full, Plain, _, (), { crate::image::HIGHEST }>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &open, None);
         let length = if h.material == 0 { FAR } else { h.t };
-        let want = sky::medium::through([density; 3], length, *one_ray(&h, &ray, &sun, &open), sun.strength);
+        let want = sky::seen_through::through([density; 3], length, *one_ray(&h, &ray, &sun, &open), sun.strength);
         for k in 0..3 {
             worst = worst.max((got[k] - want[k]).abs());
         }

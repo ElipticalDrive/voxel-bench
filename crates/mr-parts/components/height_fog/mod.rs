@@ -1,10 +1,10 @@
 //! Rendering, not a post effect (it reads the world's lights): fog thinning with height over the
 //! shaded colours, each pixel's colour seen through it towards the lights' sky colour along its
-//! ray (`sky::medium::through`). The fog's density at height y is `density` exp(-`falloff` (y -
+//! ray (`sky::seen_through::through`). The fog's density at height y is `density` exp(-`falloff` (y -
 //! `base`)), heights counted up from where the ray starts (the hits tell a ray's direction, not
 //! its start). Along a ray of direction d met at t (its length L = t |d|, its rise r = t d_y)
 //! the optical depth is tau = `density` L exp(`falloff` `base`) g(`falloff` r),
-//! g(x) = (1 - exp(-x)) / x (g(0) = 1), here g(x) = `sky::medium::share`(x) / x for x > 0 and
+//! g(x) = (1 - exp(-x)) / x (g(0) = 1), here g(x) = `sky::seen_through::share`(x) / x for x > 0 and
 //! exp(-x) share(-x) / (-x) for x < 0, the exponents joined into one exp; the colour becomes
 //! c + (sky - c) (1 - exp(-tau)). A miss (material 0), `density` 0 or a hit at t 0 gives the
 //! colour back. Each step an f32 one, alike in scalar code and WGSL but for exp, which WGSL need
@@ -40,9 +40,9 @@ fn depth<S: Set>(node: &Node, h: &Hit<S>) -> f32 {
     let x = node.falloff * (h.t * d[1]);
     let e = node.falloff * node.base;
     let g = if x > 0.0 {
-        e.exp() * (sky::medium::share(x) / x)
+        e.exp() * (sky::seen_through::share(x) / x)
     } else if x < 0.0 {
-        (e - x).exp() * (sky::medium::share(-x) / -x)
+        (e - x).exp() * (sky::seen_through::share(-x) / -x)
     } else {
         e.exp()
     };
@@ -56,7 +56,7 @@ fn fog<S: Set>(node: &Node, c: Rgb, h: &Hit<S>, sky: Rgb) -> Rgb {
     if tau == 0.0 {
         return c;
     }
-    Rgb(sky::medium::through([tau; 3], 1.0, *c, *sky))
+    Rgb(sky::seen_through::through([tau; 3], 1.0, *c, *sky))
 }
 
 const WGSL: &str = "
@@ -120,11 +120,11 @@ pub fn component() -> Component {
         inputs: vec![
             field::port::<Rgb>("colour"),
             field::parted::<ray_query::Hits>("hits").reads(ray_query::DIRECTION),
-            sky::medium::port("lights"),
+            sky::seen_through::port("lights"),
             camera_data::port("view"),
         ],
         outputs: vec![field::port::<Rgb>("fogged").carries("colour")],
-        knobs: sky::medium::HEIGHT_KNOBS.to_vec(),
+        knobs: sky::seen_through::HEIGHT_KNOBS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },
@@ -157,7 +157,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::{Node, depth};
-    use crate::edges::the_world::lighting::sky::medium::height_depth;
+    use crate::edges::the_world::lighting::sky::seen_through::height_depth;
     use crate::edges::ray_query::{Direction, Full, Hit};
     use crate::same_bits::Made;
 

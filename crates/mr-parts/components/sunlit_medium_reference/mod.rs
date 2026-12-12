@@ -142,7 +142,7 @@ pub fn component() -> Component {
         code: vec![
                         ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]; const [headroom])),
         ],
-        meta: &[("is", "reference"), ("light", "medium")],
+        meta: &[("is", "reference"), ("light", "seen_through")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference, its own march in f64: the surface as one shadow ray shows it, seen through a uniform medium: times exp(-density t), plus the sun's strength times the shares of 1 - exp(-density t) of the ray's parts whose middle sees the sun; sky on a miss, through the medium up to a far distance.",
