@@ -1,47 +1,13 @@
 //! The wires' router on made-up boxes and wires: through no box, wherever the boxes are;
 //! sections level or upright, diagonal only where shorter and free; corners rounded by one
 //! radius; parallel wires apart and ordered to cross least; ways near the shortest; fast.
+mod common;
+use common::{rect, scattered, strewn, wire};
+
 use std::time::Instant;
 
 use mr_editor::layout::{self, MARGIN, RADIUS, Rect, SPACING, arcs, crossings, length, route, through};
 use mr_seeded as seeded;
-
-/// A wire from a box's right edge to a box's left edge, `a` and `b` of the way down.
-fn wire(boxes: &[Rect], from: usize, a: f32, to: usize, b: f32) -> [[f32; 2]; 2] {
-    let (f, t) = (boxes[from], boxes[to]);
-    [[f[1][0], f[0][1] + (f[1][1] - f[0][1]) * a], [t[0][0], t[0][1] + (t[1][1] - t[0][1]) * b]]
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
-    [[x, y], [x + w, y + h]]
-}
-
-/// Boxes strewn anywhere, apart by at least two margins, and wires between them any way round.
-fn strewn(seed: u64, count: usize, wires: usize) -> (Vec<Rect>, Vec<[[f32; 2]; 2]>) {
-    scattered(seed, count, wires, true)
-}
-
-/// The same, the boxes apart or anywhere (over each other too).
-fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Vec<Rect>, Vec<[[f32; 2]; 2]>) {
-    let mut s = seed;
-    seeded::next(&mut s);
-    let mut next = |n: f32| seeded::next(&mut s) as f32 / (1u64 << 31) as f32 * n;
-    let mut boxes: Vec<Rect> = vec![];
-    while boxes.len() < count {
-        // More than 40 take more room, as much per box.
-        let room = (count as f32 / 40.0).max(1.0).sqrt();
-        let r = rect(next(900.0 * room), next(700.0 * room), 60.0 + next(140.0), 30.0 + next(120.0));
-        let apart = |o: &Rect| (0..2).any(|i| r[1][i] + 2.0 * MARGIN + 1.0 < o[0][i] || o[1][i] + 2.0 * MARGIN + 1.0 < r[0][i]);
-        if !keep_apart || boxes.iter().all(apart) {
-            boxes.push(r);
-        }
-    }
-    let ends = (0..wires).map(|_| {
-        let (f, t) = (next(count as f32) as usize, next(count as f32) as usize);
-        wire(&boxes, f, 0.1 + next(0.8), t, 0.1 + next(0.8))
-    });
-    (boxes.clone(), ends.collect())
-}
 
 fn manhattan(w: &[[f32; 2]; 2]) -> f32 {
     (w[1][0] - w[0][0]).abs() + (w[1][1] - w[0][1]).abs()
@@ -194,26 +160,6 @@ fn two_tracks_crossing_twice_are_exchanged_past_a_third() {
     let ways = route(&boxes, &wires);
     assert_eq!(layout::crossings_of(&ways[1], &ways[2]), 0, "{ways:?}");
     assert!(crossings(&ways) <= 3, "{ways:?}");
-}
-
-#[test]
-fn routing_is_fast() {
-    let (boxes, wires) = strewn(7, 40, 60);
-    // The quickest of several runs: a machine busy with other work slows any one run many
-    // times over (a single run of 80 ms alone took over 500 ms beside four full checks), and
-    // the quickest is the one least disturbed.
-    let mut took = std::time::Duration::MAX;
-    for _ in 0..8 {
-        let at = Instant::now();
-        let ways = route(&boxes, &wires);
-        took = took.min(at.elapsed());
-        assert_eq!(ways.len(), 60);
-        if took.as_millis() < 500 {
-            break;
-        }
-    }
-    println!("40 boxes, 60 wires: {took:?}");
-    assert!(took.as_millis() < 500, "the quickest of 8 runs: {took:?}");
 }
 
 #[test]

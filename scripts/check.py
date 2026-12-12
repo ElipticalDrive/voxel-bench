@@ -207,9 +207,12 @@ def opened(path, binary):
                    for (t, _), n in sorted(counts.items()) if n > OPENS)
 
 
-# `builds` empties and counts the shared cache of compiled builds (`target/verify/mr-builds`)
-# that every other test binary fills, so it runs alone, after them.
-ALONE = "builds"
+# Binaries that run alone, after the others (and in CI's shares on the first only), each for a
+# reason: `builds` empties and counts the shared cache of compiled builds
+# (`target/verify/mr-builds`) that every other test binary fills; the editor's `timing` holds
+# the tests whose assertion is a bound on wall time, which a neighbour busy beside them
+# lengthens, so its tests also run one at a time (ALONE's value: the arguments after `--`).
+ALONE = {"builds": [], "timing": ["--test-threads=1"]}
 
 
 # The binaries that use every core for minutes. A run holding one of them (or the whole run)
@@ -268,7 +271,7 @@ def run_tests(files):
         usual = checktimes.usual(past.get(n, []))
         return -usual if usual is not None else LONGEST.index(n) if n in LONGEST else len(LONGEST)
     jobs = [(weight(n), ["--test", n, *(["--", "--exact", *part] if part else [])])
-            for n in sorted(names) if (not files or n in files) and n != ALONE
+            for n in sorted(names) if (not files or n in files) and n not in ALONE
             for part in shards(flags, n)]
     if not files:
         jobs += [(weight("bins"), ["--lib", "--bins"]), (weight("doc"), ["--doc"])]
@@ -302,8 +305,9 @@ def run_tests(files):
 
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         done = list(pool.map(one, jobs))
-    if ALONE in names and (not files or ALONE in files) and PART[0] == 0:
-        done.append(one((0, ["--test", ALONE])))
+    for alone, args in ALONE.items():
+        if alone in names and (not files or alone in files) and PART[0] == 0:
+            done.append(one((0, ["--test", alone, *(["--", *args] if args else [])])))
     text = "\n".join(d[1] for d in done)
     (logs / "test.log").write_text(text)
     # The plain dylib must be the one left in `target/verify`: the tests' build, with the

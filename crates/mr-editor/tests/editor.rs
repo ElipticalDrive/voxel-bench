@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, Invalid, Need, Program, graph::{EdgeSpec, End}};
+use mr_core::{Graph, Need, Program, graph::{EdgeSpec, End}};
 use mr_editor::{command::Ask, editor::Editor};
 use mr_editor::{
     App,
@@ -34,15 +34,9 @@ use mr_editor::{
 };
 use mr_parts::flown::Pose;
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+mod common;
+use common::*;
 
-fn shipped() -> Vec<PathBuf> {
-    let mut all: Vec<_> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).collect();
-    all.retain(|p| p.extension().is_some_and(|x| x == "graph"));
-    all.sort();
-    assert!(!all.is_empty());
-    all
-}
 
 fn end(node: &str, port: &str) -> End {
     End { node: node.into(), port: port.into() }
@@ -483,16 +477,6 @@ fn the_ui_draws_and_flies_without_a_window() {
     assert_eq!(app.editor.pose.unwrap().eye, moved);
 }
 
-/// The size text takes, as a measure needs no fonts for.
-fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
-    let wide = text.chars().count() as f32 * size * 0.55;
-    [wide.min(width), (wide / width).ceil().max(1.0) * size * 1.25]
-}
-
-fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
-    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, status: None, building: &[], form: Form::Full, outside: Outside::of(&chosen(g)) }, &mut measure)
-}
-
 /// Whether two boxes are nearer than `gap`.
 fn near(a: &Node, b: &Node, gap: f32) -> bool {
     (0..2).all(|i| a.at[i] < b.at[i] + b.size[i] + gap && b.at[i] < a.at[i] + a.size[i] + gap)
@@ -579,12 +563,12 @@ fn wires_of_a_moved_node_are_routed_as_laid_out_ones() {
 }
 
 #[test]
-fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
+fn routed_wires_cross_no_more_than_laid_out_ones_did() {
     // The bound follows from the layout alone (`layout::crossings_allowed`): the crossings of the
     // wires going ahead as ordered, and for each wire going back one with every other wire that
     // shares a column and a stretch of height (between its ports) with it.
     let library = Described::new(&mr_parts::library());
-    let (mut total, mut was, mut slowest) = (0, 0, Duration::ZERO);
+    let (mut total, mut was) = (0, 0);
     for path in shipped() {
         let g = Document::open(&path).unwrap().0.graph().clone();
         let s = scene(&g, &Layout::default(), &library, &[]);
@@ -601,8 +585,6 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
         let allowed = layout::crossings_allowed(&laid, &wired);
         assert!(n <= allowed, "{name}: {n} > {allowed}\n{ways:?}");
         (total, was) = (total + n, was + allowed);
-        let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
-        let wires: Vec<[[f32; 2]; 2]> = s.lines.iter().map(|l| [l.start, l.end]).collect();
         // A routing made worse on purpose, each wire going around its own vertical line past the
         // middle of the graph, is rejected wherever wires go back: the bound is not slack.
         if wired.iter().any(|w| laid.column[w.to.0] <= laid.column[w.from.0]) {
@@ -611,18 +593,8 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did_and_fast() {
             let worse: Vec<Vec<[f32; 2]>> = s.lines.iter().enumerate().map(|(i, l)| vec![l.start, [at(i), l.start[1]], [at(i), l.end[1]], l.end]).collect();
             assert!(layout::crossings(&worse) > allowed, "{name}: a naive routing is not rejected");
         }
-        // The quickest of the runs: what the routing costs, not how busy the machine is.
-        let mut quickest = Duration::MAX;
-        for _ in 0..20 {
-            let at = Instant::now();
-            assert_eq!(layout::route(&boxes, &wires), ways);
-            quickest = quickest.min(at.elapsed());
-        }
-        slowest = slowest.max(quickest);
     }
-    println!("crossings {total}, allowed {was}; slowest route {slowest:?}");
-    // Every frame while dragging: well inside one.
-    assert!(slowest < Duration::from_millis(4), "{slowest:?}");
+    println!("crossings {total}, allowed {was}");
 }
 
 #[test]
@@ -773,11 +745,6 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
 /// The spine's rays and camera and its edges between them, found by the graph's shape: the rays'
 /// id and component, the camera's edge into them (as `unbind` and `pick-also` give it) and the
 /// rays' hits.
-/// What the program around `g` says: the tests' world feeds its inputs.
-fn chosen(g: &Graph) -> Around {
-    Around { world: mr_testing::worlds_chosen(g).first().map(|c| c.1.clone()), ..Around::default() }
-}
-
 /// The editor's lines choosing the tests' world for the inputs of the shipped graph `name`.
 fn world_lines(name: &str) -> String {
     mr_testing::worlds_chosen(&graph(name)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect()
