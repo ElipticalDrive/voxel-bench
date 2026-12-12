@@ -1283,7 +1283,8 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     let refused = |p: &mut Program, given: &InputElement| p.set_input("i", given, wide.clone()).unwrap_err();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     let (mut narrow, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "plain"), How::CpuApart)).unwrap();
-    assert_eq!(refused(&mut narrow, &with), "input node `i` holds `Vec<One<()>>`, given `Vec<One<()>>` with twice");
+    // A value with parts besides is dropped by the fields the stored forms name; these name none.
+    assert_eq!(refused(&mut narrow, &with), "`Vec<One<()>>` with twice names no fields to take `Vec<One<()>>`'s words by");
     let (mut prog, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     prog.set_input("i", &with, wide.clone()).unwrap();
