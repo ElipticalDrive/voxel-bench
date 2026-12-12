@@ -493,7 +493,7 @@ fn source() -> NodeType {
     let port = &parted().1;
     NodeType {
         doc: "Gives values of the type.",
-        outputs: vec![EdgeOf { ty: port.ty, ty_name: port.ty_name }],
+        outputs: vec![EdgeOf { ty: port.ty, ty_name: port.ty_name, category: None }],
         form: &[MetaField { name: "is", doc: "A generator.", values: &[MetaValue { name: "generator", meaning: Some(Meaning::Generator) }], ..MetaField::NONE }],
         ..Default::default()
     }

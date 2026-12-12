@@ -139,12 +139,19 @@ pub struct EdgeOf {
     pub ty: TypeId,
     /// Its name, for diagnostics.
     pub ty_name: &'static str,
+    /// The category its type is shown as where no component's port carries it (a node type
+    /// whose components are not made yet), stated by [`EdgeOf::shown`]; else the ports' own.
+    pub category: Option<crate::Category>,
 }
 
 impl EdgeOf {
     /// The edge type of Rust type `T`.
     pub fn of<T: Any>() -> EdgeOf {
-        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>() }
+        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>(), category: None }
+    }
+    /// The edge type of Rust type `T`, shown as `category` where no component's port carries it.
+    pub fn shown<T: Any>(category: crate::Category) -> EdgeOf {
+        EdgeOf { category: Some(category), ..EdgeOf::of::<T>() }
     }
 }
 

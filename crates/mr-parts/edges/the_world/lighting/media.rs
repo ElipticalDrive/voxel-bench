@@ -92,10 +92,13 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     Box::new(Arc::new(list) as Value)
 }
 
+/// What a media edge is called and is.
+pub const CATEGORY: Category = Category::new("media list", "A world's media: boxes of space filled evenly with matter taking light away and scattering it.");
+
 /// A port carrying media; stored, one `Medium` per item.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name)
-        .category(Category::new("media list", "A world's media: boxes of space filled evenly with matter taking light away and scattering it."))
+        .category(CATEGORY)
         .stored(Stored { types: Medium::TYPES, measure: measure_of::<Medium>(), fields: Medium::FIELDS, ..Stored::new(Medium::WORDS, upload, download) })
 }
 

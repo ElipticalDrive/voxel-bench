@@ -69,7 +69,8 @@ impl Made {
     /// no component carries by its Rust type's name, paths cut.
     pub fn edge_named(&self, e: &EdgeOf) -> String {
         let mut ports = self.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs));
-        ports.find(|p| p.typed() == e.ty).map_or_else(|| crate::input::shortened(e.ty_name), crate::Port::category_name)
+        let own = || e.category.map_or_else(|| crate::input::shortened(e.ty_name), |c| c.named());
+        ports.find(|p| p.typed() == e.ty).map_or_else(own, crate::Port::category_name)
     }
 
     /// The components of node type `ty`, in the library's order.

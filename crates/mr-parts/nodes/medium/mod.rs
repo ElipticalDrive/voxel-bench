@@ -31,7 +31,7 @@ pub fn node_type() -> NodeType {
             EdgeOf::of::<camera_data::View>(),
             EdgeOf::of::<sky::Lights>(),
             EdgeOf::of::<lights::Value>(),
-            EdgeOf::of::<media::Value>(),
+            EdgeOf::shown::<media::Value>(media::CATEGORY),
             EdgeOf::of::<camera::Value>(),
             EdgeOf::of::<ray_query::Value>(),
         ],

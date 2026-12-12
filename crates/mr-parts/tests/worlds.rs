@@ -62,14 +62,19 @@ fn a_world_added_changes_no_tests_world() {
 fn every_world_feeds_the_same_values_twice_and_something_first() {
     for (name, world) in mr_parts::worlds() {
         let values: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
-        for (k, (_, _, feed)) in world.members().iter().enumerate() {
+        let mut something = false;
+        for (k, (_, port, feed)) in world.members().iter().enumerate() {
             let (mut a, mut b) = (feed(&values), feed(&values));
             let first = a();
-            assert!(!first.is_empty(), "{name}: its feed {k} gives nothing first");
+            // An empty list is a value (a world stating no media): whole elements, perhaps none.
+            let words = port.stored_form().map_or(1, |s| s.words.max(1));
+            assert_eq!(first.len() % words, 0, "{name}: its feed {k} gives parts of an element first");
+            something |= !first.is_empty();
             assert_eq!(b(), first, "{name}: its feed {k}'s first value");
             for f in 1..4 {
                 assert_eq!(a(), b(), "{name}: its feed {k}'s value {f}");
             }
         }
+        assert!(something, "{name}: its feeds give nothing first");
     }
 }
