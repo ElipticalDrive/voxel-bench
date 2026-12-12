@@ -185,10 +185,16 @@ impl Check {
         }
         let options = Options { fuse: false, ..Options::default() };
         // A refusal at an input node (a feature the pipeline's value requests that none of the
-        // reference's readers supports) is at the ends, and said so.
-        let at = |e: &mr_core::Invalid| match reference.inputs.iter().any(|i| i.name == e.at) {
-            true => format!("input node `{}`: {}", e.at, e.reason),
-            false => e.to_string(),
+        // reference's readers supports) or at an output node (asked a feature the value requests
+        // that the reference does not support there) is at the ends, and said so.
+        let at = |e: &mr_core::Invalid| {
+            if reference.inputs.iter().any(|i| i.name == e.at) {
+                format!("input node `{}`: {}", e.at, e.reason)
+            } else if reference.outputs.iter().any(|(name, _)| *name == e.at) {
+                format!("output node `{}`: {}", e.at, e.reason)
+            } else {
+                e.to_string()
+            }
         };
         let program = Program::compile_with(&reference, &lib, options).map_err(|errs| {
             let errs: Vec<String> = errs.iter().map(at).collect();
