@@ -65,6 +65,18 @@ impl Keep {
     }
 }
 
+impl Keep {
+    /// Lets go of the devices held for the keeps alive: programs still working hold theirs until
+    /// they end, programs made later open devices anew, and the keeps go on. A driver's host
+    /// memory per device (a software one's) is freed once the last program on it ends, though
+    /// keeps live on.
+    pub fn recycle() {
+        let gone = std::mem::take(&mut holding().backends);
+        // Closed outside the lock: closing a device may wait for its driver.
+        drop(gone);
+    }
+}
+
 impl Default for Keep {
     fn default() -> Keep {
         Keep::new()

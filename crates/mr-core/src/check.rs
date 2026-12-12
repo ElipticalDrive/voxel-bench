@@ -810,6 +810,21 @@ pub fn in_spans<T, R>(items: &[T], mut f: impl FnMut(&[T]) -> Vec<R>) -> Vec<R> 
     out
 }
 
+/// Under `MR_CHECK_SPAN=N`, after every N checks of the process (whoever asks, on whatever
+/// threads, however long its keeps live) the devices held open are let go ([`crate::Keep::recycle`])
+/// and the memory freed given back, as [`in_spans`] does between its spans: a test calling
+/// [`check`] many times is bounded like [`check_all`] without knowing. Unset, nothing happens.
+fn recycle_after_span() {
+    static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let span = std::env::var("MR_CHECK_SPAN").ok().and_then(|n| n.parse().ok()).filter(|&n: &usize| n > 0);
+    if let Some(n) = span
+        && (DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1).is_multiple_of(n)
+    {
+        crate::Keep::recycle();
+        give_back_freed();
+    }
+}
+
 /// Gives the memory freed in the process back to the system (glibc: `malloc_trim`), for
 /// [`in_spans`].
 fn give_back_freed() {
@@ -1533,6 +1548,7 @@ fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r:
 pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     let start = std::time::Instant::now();
     let scores = crate::tally::time("check", Some(crate::tally::key(name)), || check_untallied(lib, name, sampling));
+    recycle_after_span();
     if crate::tally::on() {
         tally_line(lib, name, sampling, start.elapsed().as_secs_f64());
     }
