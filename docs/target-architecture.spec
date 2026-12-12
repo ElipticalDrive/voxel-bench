@@ -269,7 +269,7 @@ G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program out
 G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
 G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
 G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"
-              -- a precedent: scRGB's 16-bit form; so G9e still holds
+              -- a precedent: scRGB's 16-bit form; so G9e still holds; stated as the form its values are written in [T11a] [T11b]
 G9l o:12-08 is "values of the form below zero are colours outside the primaries, kept for the mapping to a display of wider gamut"
 G9n o:12-07 must "the view carries the form's knobs: the white point (a default and the user's offset from it), the headroom above white in whole bits (none: SDR), the precision in bits after the point"   -- the headroom and the precision need recompilation [F6p]
 G9t o:12-08 default "the white point is 203 cd/m2, BT.2408's reference white"
@@ -365,6 +365,8 @@ T10 o  must   all v, w | v != w => field(v) != field(w)       -- one generic typ
 T10a o must   all x | "x is written once per type" => "x is written once for all screen fields"
 T11 p  must   all x | x in "delay by a frame, transfer between devices, gating, conversion" => written_once_per_type(x)
               -- or once for all types; works on every edge carrying the type
+T11a p may    "a type states the form its values are written in: a function of one value, in each API, reading knobs needing recompilation that reach the writer [F6p], leaving a value already in the form unchanged"
+T11b p must   "every value of a type stating a form that a node writes passes through it, on an output or to a reader fused with it, on every device; the system applies it knowing only that the type states one [T4a]; no component writing the type does it itself"
 
 # What crosses an edge
 T12 o  must   all n: Node | private(layout(state(n)))
