@@ -148,7 +148,33 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
 }
 
 /// The graph of `seed` over the components of `lib`, of at most `nodes` nodes (at least 2).
+///
+/// A graph some edge of which carries parts to a reader that its provider's port does not state it
+/// gives (the part rule refuses it as unfit) is drawn again, from the seed and the number of
+/// the attempt, up to [`REDRAWS`] times: the graph stays a function of the seed alone.
 pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
+    let mut g = Graph::default();
+    for attempt in 0..=REDRAWS {
+        g = draw(lib, seed, nodes, attempt);
+        if !parts_not_given(&g, lib) {
+            break;
+        }
+    }
+    g
+}
+
+/// How many times a graph refused for parts not given is drawn again.
+const REDRAWS: u64 = 32;
+
+/// Whether the part rule refuses `g` for a provider that does not give the parts its readers
+/// read or carry (the refusal is the rule's own, stated on the ports).
+fn parts_not_given(g: &Graph, lib: &Library) -> bool {
+    let Ok((featured, _)) = crate::features::apply(g, lib) else { return false };
+    let Err(errors) = crate::members::traced(&featured, lib) else { return false };
+    errors.iter().any(|e| e.unfit && e.reason.contains("does not give on demand"))
+}
+
+fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
     let nodes = nodes.max(2);
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
@@ -158,7 +184,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
         let c = &parts[p].1;
         generator(p) && c.inputs.is_empty() && c.outputs.iter().any(|o| o.ty == ty && carried(o))
     };
-    let mut rng = Rng(seed);
+    let mut rng = Rng(seed ^ attempt.wrapping_mul(0xd1b5_4a32_d192_ed03));
     // Module doc.
     let joined = seed.is_multiple_of(2);
     // One in how many edges that could be in this frame is late.
