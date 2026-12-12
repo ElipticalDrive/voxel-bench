@@ -213,6 +213,11 @@ fn make_node(
             None => errors.push(invalid(&spec.id, format!("`{}` has no knob `{name}`", spec.component))),
         }
     }
+    // The form of a type it writes counts as asked by it: a change of the form's knobs
+    // recompiles every writer of the type.
+    for form in decl.outputs.iter().filter_map(|p| p.stored.and_then(|s| s.form)) {
+        form.values(&knobs);
+    }
     let arrival = given.arrivals.iter().find(|a| a.node == spec.id);
     let gate = given.gates.iter().find(|g| g.node == spec.id);
     let input = given.inputs.iter().find(|i| i.node == spec.id);

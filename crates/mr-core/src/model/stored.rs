@@ -38,6 +38,59 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// The category of information an element is, declared once with the type: a container
     /// of it is of that category ([`crate::Category::of`]).
     const CATEGORY: crate::Category;
+    /// The form every value of the type a node writes is written in, stated once with the type
+    /// (`None`: none): a function of one value and the values of [`Element::FORM_KNOBS`] reaching
+    /// the writer (the type's value of one where it does not reach it). It leaves a
+    /// value already in the form unchanged. The system applies it to each value written to an
+    /// output of the type, fused or not, on every device; no component writes it.
+    const FORM: Option<fn(Self, &[f64]) -> Self> = None;
+    /// The knobs needing recompilation [`Element::FORM`] reads, in the order it is given them,
+    /// each with the type's value of it where it does not reach the writer; every writer of the
+    /// type counts as asking them.
+    const FORM_KNOBS: &'static [(&'static str, f64)] = &[];
+    /// [`Element::FORM`] in code of each API holding text: `fn $form(e: T) -> T { .. }`, its
+    /// knobs as `$knob.NAME`, given as the node's own code is.
+    const FORM_CODE: &'static [(&'static str, &'static str)] = &[];
+}
+
+/// `v` in the form of its type ([`Element::FORM`]), the form's knobs being `knobs`; unchanged
+/// for a type stating none.
+#[inline]
+pub fn formed<T: Element>(v: T, knobs: &[f64]) -> T {
+    match T::FORM {
+        Some(form) => form(v, knobs),
+        None => v,
+    }
+}
+
+/// A type's form as its stored form carries it ([`Element::FORM`]): the system sees only that
+/// there is one, its knobs and its code.
+#[derive(Clone, Copy, Debug)]
+pub struct Form {
+    /// Every element of a value put in the form, in place ([`Element::FORM`]'s knobs given).
+    pub apply: fn(&mut Value, &[f64]),
+    /// [`Element::FORM_KNOBS`].
+    pub knobs: &'static [(&'static str, f64)],
+    /// [`Element::FORM_CODE`].
+    pub code: &'static [(&'static str, &'static str)],
+}
+
+impl Form {
+    /// The values of its knobs reaching the node made with `k` (the type's where one does not
+    /// reach it), in the order of [`Form::knobs`]; asking them makes the node one a change of
+    /// them recompiles.
+    pub fn values(&self, k: &crate::Knobs) -> Vec<f64> {
+        self.knobs.iter().map(|&(name, none)| k.recompiled(name).unwrap_or(none)).collect()
+    }
+    /// Its code in `api` (none: it states none there), each `$knob.NAME` replaced by `values`
+    /// as [`Form::values`] gives them, written as a number, and `$form` by `name`.
+    pub fn code(&self, api: &str, values: &[f64], name: &str) -> Option<String> {
+        let mut code = self.code.iter().find(|c| c.0 == api)?.1.replace("$form", name);
+        for (&(knob, _), v) in self.knobs.iter().zip(values) {
+            code = code.replace(&format!("$knob.{knob}"), &format!("({v:?})"));
+        }
+        Some(code)
+    }
 }
 
 /// One way two elements of a type differ, in the type's own measure: a kind the type names
@@ -88,6 +141,8 @@ pub struct Stored {
     pub fields: &'static [Field],
     /// The knobs an input node of the type holds besides its value ([`InputKnob`]); empty: none.
     pub input_knobs: &'static [InputKnob],
+    /// The form each value written to a port of the type is put in ([`Form`]); `None`: none.
+    pub form: Option<Form>,
 }
 
 /// A knob of an input node of a stored type, stated once by the type (`input NAME : TYPE
@@ -188,7 +243,7 @@ impl Stored {
         upload: fn(&Value) -> Vec<u32>,
         download: fn(&[u32], Option<Value>) -> Value,
     ) -> Stored {
-        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[] }
+        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[], form: None }
     }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {

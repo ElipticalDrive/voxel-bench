@@ -351,10 +351,13 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 Write::Output { port, how: Out::One } => Some(self.plan.nodes[n].slots[port]),
                 _ => None,
             });
-            match slot.and_then(|s| port_fn(self.plan, s, "at").ok()) {
-                Some(at) => writeln!(body, "        let a{k} = typed({at}, {call}&*{node}, {index}{args}));").unwrap(),
-                None => writeln!(body, "        let a{k} = {call}&*{node}, {index}{args});").unwrap(),
-            }
+            let value = match slot.and_then(|s| port_fn(self.plan, s, "at").ok()) {
+                Some(at) => format!("typed({at}, {call}&*{node}, {index}{args}))"),
+                None => format!("{call}&*{node}, {index}{args})"),
+            };
+            // Fused, written in the form of its type as unfused.
+            let value = slot.map_or(value.clone(), |s| formed(self.plan, n, s, &value));
+            writeln!(body, "        let a{k} = {value};").unwrap();
             Ok(format!("a{k}"))
         }
     }
@@ -415,7 +418,12 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 };
                 format!(
                     "{{\n        let (grid, range) = ({grid}, {range});\n        let mut o = o{k}.into_iter();\n        \
-                     {collect}(grid, range, |_| o.next().expect(\"`{name}`: one value per call\"))\n    }}"
+                     {collect}(grid, range, |_| {})\n    }}",
+                    if Some(k) == returned {
+                        format!("o.next().expect(\"`{name}`: one value per call\")")
+                    } else {
+                        formed(plan, n, slot, &format!("o.next().expect(\"`{name}`: one value per call\")"))
+                    }
                 )
             }
             Out::Scatter(combine, _) => {
@@ -447,7 +455,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                      let k = k as usize;\n            if landed.len() <= k {{\n                \
                      landed.resize_with(k + 1, || None);\n            }}\n            \
                      if {wins} {{\n                landed[k] = Some((d, v));\n            }}\n        }}{keys}\n        \
-                     {scattered}(g.extents[{grid}], |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| v))\n    }}"
+                     {scattered}(g.extents[{grid}], |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| {}))\n    }}",
+                    formed(plan, n, slot, "v")
                 )
             }
             Out::Callable => unreachable!("refused by `buildable`"),
@@ -462,7 +471,12 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         Some(k) => format!("o{k}.push(value);"),
         None => "let () = value;".into(),
     };
-    writeln!(body, "        let value = {call}({args});\n        {keep}").unwrap();
+    let value = format!("{call}({args})");
+    let value = match returned.map(|k| &decl.writes[k]) {
+        Some(Write::Output { port, .. }) => formed(plan, n, node.slots[*port], &value),
+        _ => value,
+    };
+    writeln!(body, "        let value = {value};\n        {keep}").unwrap();
     let looped = looped(&body);
     // Its nodes taken first: asked only whether their objects are of the types its code takes
     // (`Group::probing`), it returns then.
@@ -482,6 +496,14 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
 }
 
 /// Gives `e`, its type the element `at` gives (what a fused writer's value is pinned by).
+/// The code of `e`, a value node `n` writes to slot `slot`, in the form of the slot's type where
+/// it states one ([`mr_core::Element::FORM`]), the form's knobs reaching `n` as constants.
+fn formed(plan: &Plan, n: usize, slot: usize, e: &str) -> String {
+    let Some(form) = plan.ports[slot].stored.and_then(|s| s.form) else { return e.to_string() };
+    let knobs: Vec<String> = form.values(&plan.nodes[n].knobs).iter().map(|v| format!("{v:?}f64")).collect();
+    format!("::mr_core::formed({e}, &[{}])", knobs.join(", "))
+}
+
 const TYPED: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n";
 
 /// Shared libraries this process has loaded whose file name starts with `prefix`, with the

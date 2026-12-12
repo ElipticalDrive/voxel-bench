@@ -1,7 +1,8 @@
 //! The form of the colour a graph gives out: the shading clips it at 2^headroom, the knob
 //! needing recompilation `headroom` of its view, and keeps what lies below zero. A shipped graph
 //! at headroom 0 gives nothing above 1.0, at headroom 2 nothing above 4.0 and the same wherever
-//! its light lies below 1; a change of the headroom leaves stale exactly the nodes asking it.
+//! its light lies below 1; a change of the headroom leaves stale exactly the nodes asking it,
+//! every writer of colour among them.
 use mr_core::{Graph, Options, Program};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -77,10 +78,19 @@ fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
     }
 }
 
+/// Every writer of colour asks the headroom, its type's form reading it: the shading and a
+/// sharpening behind it, whose own code asks nothing of it, alike; the rest of the graph not.
 #[test]
 fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let p = program("spine", 0).expect("the CPU");
     assert_eq!(p.incomplete("headroom", 2.0), ["shade"]);
+    let text = mr_testing::behind_the_output(&mr_testing::graph_text("spine.graph"), "sharpen");
+    let g = Graph::parse(&text).unwrap();
+    let sharpened = match mr_testing::compiled(&g, &mr_parts::library(), Options::default()).expect("the CPU") {
+        Ok(p) => p,
+        Err(e) => panic!("{e:?}"),
+    };
+    assert_eq!(sharpened.incomplete("headroom", 2.0), ["post", "shade"], "every writer of colour");
     assert!(p.incomplete("headroom", 0.0).is_empty());
     assert!(p.incomplete("precision", 12.0).is_empty(), "nothing asks the precision");
 }

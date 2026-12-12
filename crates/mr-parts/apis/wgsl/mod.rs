@@ -475,6 +475,21 @@ fn drawn(plan: &Plan, n: usize, f: usize) -> bool {
 /// fused read, a call
 /// of the writer at the same index, whose own reads are made the same way. Writers called are
 /// pushed to `todo`, to have their code included.
+/// The code of `e`, a value node `n` writes to its output `port`, in the form of the port's
+/// type where it states one ([`mr_core::Element::FORM`]): a call of the form's function, its
+/// knobs reaching `n` baked, the function added to `entry` once per node and port.
+fn formed(plan: &Plan, n: usize, port: usize, e: &str, entry: &mut String) -> String {
+    let Some(form) = plan.nodes[n].decl.outputs[port].stored.and_then(|s| s.form) else { return e.to_string() };
+    let name = format!("n{n}_form_{port}");
+    if !entry.contains(&format!("fn {name}(")) {
+        let code = form.code(API, &form.values(&plan.nodes[n].knobs), &name).unwrap_or_else(|| {
+            panic!("the type of `{}` states a form and no WGSL of it", plan.nodes[n].decl.outputs[port].name)
+        });
+        *entry += &code;
+    }
+    format!("{name}({e})")
+}
+
 fn own_reads(
     plan: &Plan,
     n: usize,
@@ -497,8 +512,11 @@ fn own_reads(
             let (p, g) = plan.writer[&slot];
             todo.push(p);
             let inner = own_reads(plan, p, g, todo, binds, entry, lens);
-            // Over the same grid as its reader: called with the same index.
-            args += &format!(", n{p}_{}(px, extent{inner})", plan.nodes[p].decl.functions[g].name);
+            // Over the same grid as its reader: called with the same index; fused, written in
+            // the form of its type as unfused.
+            let call = format!("n{p}_{}(px, extent{inner})", plan.nodes[p].decl.functions[g].name);
+            let port = plan.nodes[p].slots.iter().position(|&s| s == slot).expect("the writer's slot");
+            args += &format!(", {}", formed(plan, p, port, &call, entry));
             continue;
         }
         let words = node.decl.inputs[input].stored.expect("placement checked").words;
@@ -972,7 +990,8 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         if k == 0 {
             returned = Some(port);
         } else {
-            entry += &format!("fn n{n}_put_{port}(e: {element}) {{ sys_out{port}[sys_at] = e; }}\n");
+            let e = formed(plan, n, port, "e", &mut entry);
+            entry += &format!("fn n{n}_put_{port}(e: {element}) {{ sys_out{port}[sys_at] = {e}; }}\n");
         }
     }
     for &(m, p) in &put_names {
@@ -992,12 +1011,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             let b = bind(Bind::Emit(slot), &mut binds);
             let c = bind(Bind::Count(slot), &mut binds);
             let room = len_of(&mut lens, b, ports[slot].stored.expect("placement checked").words);
+            let e = formed(plan, n, port, "e", &mut entry);
             entry += &format!(
                 "@group(0) @binding({b}) var<storage, read_write> sys_emit{port}: array<{element}>;\n\
                  @group(0) @binding({c}) var<storage, read_write> sys_count{port}: atomic<u32>;\n\
                  fn n{n}_emit_{port}(e: {element}) {{\n\
                  \x20   let k = atomicAdd(&sys_count{port}, 1u);\n\
-                 \x20   if (k < sys_lens[{room}]) {{ sys_emit{port}[k] = e; }}\n\
+                 \x20   if (k < sys_lens[{room}]) {{ sys_emit{port}[k] = {e}; }}\n\
                  }}\n"
             );
         }
@@ -1027,12 +1047,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let words = ports[slot].stored.expect("placement checked").words;
         entry += &format!("@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n");
         let size = len_of(&mut lens, out, words);
+        let e = formed(plan, n, port, "e", &mut entry);
         if how == Combine::Unique {
             scatters.push(Scatter { out, words, nearest: None });
             let last = if nearest { " && sys_pass == 2u" } else { "" };
             entry += &format!(
                 "fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
-                 \x20   if (index < sys_lens[{size}]{last}) {{ sys_grid{port}[index] = e; }}\n\
+                 \x20   if (index < sys_lens[{size}]{last}) {{ sys_grid{port}[index] = {e}; }}\n\
                  }}\n"
             );
             continue;
@@ -1050,7 +1071,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              \x20   if (atomicLoad(&sys_keys{port}[index]) != key) {{ return; }}\n\
              \x20   let me = 0xffffffffu - sys_item;\n\
              \x20   if (sys_pass == 1u) {{ atomicMax(&sys_win{port}[index], me); return; }}\n\
-             \x20   if (atomicLoad(&sys_win{port}[index]) == me) {{ sys_grid{port}[index] = e; }}\n\
+             \x20   if (atomicLoad(&sys_win{port}[index]) == me) {{ sys_grid{port}[index] = {e}; }}\n\
              }}\n"
         );
     }
@@ -1063,11 +1084,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         }
     }
     let name = decl.name;
+    // The value it returns in the form of its type: `$e` the value.
+    let form = returned.map_or("$e".to_string(), |p| formed(plan, n, p, "$e", &mut entry));
     // The call, its first value at its own index stored where `sys_at` says.
     let call = |head: &str| {
         let call = format!("n{n}_{name}({head}{args})");
         match returned {
-            Some(p) => format!("sys_out{p}[sys_at] = {call};"),
+            Some(p) => format!("sys_out{p}[sys_at] = {};", form.replace("$e", &call)),
             None => format!("{call};"),
         }
     };
@@ -1129,7 +1152,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         // One call, with no index of its own; a value it writes is element 0.
         let args = args.strip_prefix(", ").unwrap_or(&args);
         let call = match returned {
-            Some(p) => format!("sys_out{p}[0] = n{n}_{name}({args});"),
+            Some(p) => format!("sys_out{p}[0] = {};", form.replace("$e", &format!("n{n}_{name}({args})"))),
             None => format!("n{n}_{name}({args});"),
         };
         entry += &format!(

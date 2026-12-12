@@ -61,6 +61,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         shared: T::SHARED,
         measure: mr_core::measure_of::<T>(),
         fields: T::FIELDS,
+        form: T::FORM.map(|_| mr_core::Form { apply: form::<T>, knobs: T::FORM_KNOBS, code: T::FORM_CODE }),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
     })
 }
@@ -243,6 +244,25 @@ pub fn scattered<T: Element>(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<
 #[inline]
 pub fn collect<T>(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> T) -> Value<T> {
     Arc::new(Field::from_fn(extent, rows, f))
+}
+
+/// Every value of the field `v` in the form of `T` ([`mr_core::Element::FORM`]), in place where
+/// nothing else holds it.
+fn form<T: Element>(v: &mut mr_core::Value, knobs: &[f64]) {
+    let v = v.downcast_mut::<Value<T>>().expect("a field of its type");
+    let formed = |e: T| mr_core::formed(e, knobs);
+    match Arc::get_mut(v) {
+        Some(f) => f.values = std::mem::take(&mut f.values).into_iter().map(formed).collect(),
+        None => {
+            let mut words = Vec::with_capacity(T::WORDS);
+            let values = v.values.iter().map(|e| {
+                words.clear();
+                e.write(&mut words);
+                formed(T::read(&words))
+            });
+            *v = Arc::new(Field { values: values.collect() });
+        }
+    }
 }
 
 fn upload<T: Element>(v: &mr_core::Value) -> Vec<u32> {

@@ -1109,3 +1109,45 @@ pub mod asked {
         Box::new(Asker(k.recompiled("precision").unwrap_or(0.0) as u32))
     }
 }
+
+/// Over the frame: every value the bare colour [`BRIGHT`], one channel below 0, one between 0
+/// and 1, one far above any top; what of it is written is its type's form.
+pub struct Bright;
+
+/// The colour [`Bright`] gives, bare.
+pub const BRIGHT: [f32; 3] = [-1.0, 0.5, 40.0];
+
+pub const BRIGHT_CODE: &str = concat!(module_path!(), "::{bright}");
+
+#[inline]
+pub fn bright(_: &Bright, _: [u32; 2], _: [u32; 2]) -> crate::image::Rgb {
+    crate::image::Rgb(BRIGHT)
+}
+
+impl DynNode for Bright {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let out = crate::edges::field::Field::from_fn(io.extent, io.rows, |_| crate::image::Rgb(BRIGHT));
+        io.put::<crate::edges::field::Value<crate::image::Rgb>>(0, std::sync::Arc::new(out));
+    }
+}
+
+/// Over the frame, `c` (its input 1) read at its own index: half of it, bare.
+pub struct Half;
+
+pub const HALF_CODE: &str = concat!(module_path!(), "::{half}");
+
+#[inline]
+pub fn half(_: &Half, _: [u32; 2], _: [u32; 2], c: &crate::image::Rgb) -> crate::image::Rgb {
+    crate::image::Rgb(c.map(|x| x * 0.5))
+}
+
+impl DynNode for Half {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        use crate::edges::field::{Field, Value};
+        use crate::image::Rgb;
+        let c = io.input::<Value<Rgb>>(1).clone();
+        let w = io.extent[0];
+        let out = Field::from_fn(io.extent, io.rows, |px| Rgb(c.values[(px[1] * w + px[0]) as usize].map(|x| x * 0.5)));
+        io.put::<Value<Rgb>>(0, std::sync::Arc::new(out));
+    }
+}

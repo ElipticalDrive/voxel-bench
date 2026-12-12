@@ -131,7 +131,7 @@ impl Program {
             }
         }
         for (p, v) in io.outputs.into_iter().enumerate() {
-            if let Some(v) = v {
+            if let Some(mut v) = v {
                 assert!(
                     node.decl.functions[f].writes_output(p),
                     "{} wrote output {p}, which `{}` does not declare",
@@ -140,6 +140,10 @@ impl Program {
                 );
                 if let Some(why) = node.decl.outputs[p].refuses(&v) {
                     panic!("{} {why}", self.plan.name(n, f));
+                }
+                // Written in the form of its type, where the type states one.
+                if let Some(form) = node.decl.outputs[p].stored.and_then(|s| s.form) {
+                    (form.apply)(&mut v, &form.values(&node.knobs));
                 }
                 // A value written replaces every form of the slot's last one (a round's).
                 self.slots[node.slots[p]] = Slot { native: Some(v), ..Slot::default() };
