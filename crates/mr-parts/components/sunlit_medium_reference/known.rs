@@ -55,7 +55,7 @@ pub fn answers() -> Vec<Known> {
     // Pixel 1 through a box holding z 1 to 3 only: 2 of medium, all seen.
     let slab = [Medium { lo: [-10.0, -10.0, 1.0], hi: [10.0, 10.0, 3.0], ..Medium::everywhere(0.02) }];
     vec![
-        case("a shaft, the open", &[0, 1], &everywhere, all.to_vec()),
+        case("a shaft, the open", &[0, 1], &everywhere, all[..2].to_vec()),
         case("the sky", &[2], &everywhere, vec![all[2]]),
         case("a box holding part of the ray", &[1], &slab, vec![seen(SURFACE, 2.0, 1.0 - (-0.04f64).exp())]),
     ]
