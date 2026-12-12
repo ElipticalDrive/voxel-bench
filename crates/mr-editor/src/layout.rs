@@ -463,9 +463,9 @@ fn lines(mut all: Vec<f32>) -> Vec<f32> {
 }
 
 impl Grid {
-    fn new(boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]]) -> Grid {
+    fn new(boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]], leads: &[[f32; 2]]) -> Grid {
         let edges = |i: usize| around.iter().flat_map(move |r| [r[0][i], r[1][i]]);
-        let xs = lines(edges(0).chain(wires.iter().flat_map(|w| [w[0][0] + MARGIN, w[1][0] - MARGIN])).collect());
+        let xs = lines(edges(0).chain(wires.iter().zip(leads).flat_map(|(w, l)| [w[0][0] + l[0], w[1][0] - l[1]])).collect());
         let ys = lines(edges(1).chain(wires.iter().flat_map(|w| [w[0][1], w[1][1]])).collect());
         let (nx, ny) = (xs.len(), ys.len());
         count(nx * ny);
@@ -993,13 +993,25 @@ pub type Stop<'a> = &'a dyn Fn() -> bool;
 /// The same, given up (`None`) once `stop` says so.
 pub fn route_unless(boxes: &[Rect], wires: &[[[f32; 2]; 2]], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
     let around: Vec<Rect> = boxes.iter().map(|r| inflated(r, MARGIN)).collect();
-    let grid = Grid::new(boxes, &around, wires);
+    let leads: Vec<[f32; 2]> = wires.iter().map(|w| [lead(boxes, w[0], 1.0), lead(boxes, w[1], -1.0)]).collect();
+    let grid = Grid::new(boxes, &around, wires, &leads);
     let nets: Vec<usize> = wires.iter().map(|w| wires.iter().position(|v| v[0] == w[0]).unwrap_or(0)).collect();
     // Routed one after another, each around those before: the shortest first.
     let span = |w: usize| (wires[w][1][0] - wires[w][0][0]).abs() + (wires[w][1][1] - wires[w][0][1]).abs();
     let mut order: Vec<usize> = (0..wires.len()).collect();
     order.sort_by(|a, b| span(*a).total_cmp(&span(*b)).then(a.cmp(b)));
-    routed(&grid, boxes, &around, wires, &nets, &order, stop)
+    routed(&grid, boxes, wires, &leads, &nets, &order, stop)
+}
+
+/// How far a wire runs straight from its port at `p` (`dir` 1 going right, -1 going left)
+/// before it may turn: `MARGIN`, or half the way to a box standing nearer in front of the port,
+/// where the margin would end inside it.
+fn lead(boxes: &[Rect], p: [f32; 2], dir: f32) -> f32 {
+    let gap = |r: &Rect| match dir > 0.0 {
+        true => r[0][0] - p[0],
+        false => p[0] - r[1][0],
+    };
+    boxes.iter().filter(|r| r[0][1] < p[1] && p[1] < r[1][1]).map(gap).filter(|g| *g > 0.0 && *g < 2.0 * MARGIN).fold(MARGIN, |m, g| m.min(g / 2.0))
 }
 
 /// Where a way on the grid is held: `through[n]` the wires passing straight through point n
@@ -1032,14 +1044,16 @@ fn way_of(grid: &Grid, wire: [[f32; 2]; 2], nodes: &[usize]) -> Vec<[f32; 2]> {
     turns(std::iter::once(wire[0]).chain(nodes.iter().map(|n| grid.point(*n))).chain([wire[1]]).collect())
 }
 
-fn routed(grid: &Grid, boxes: &[Rect], around: &[Rect], wires: &[[[f32; 2]; 2]], nets: &[usize], order: &[usize], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
+fn routed(grid: &Grid, boxes: &[Rect], wires: &[[[f32; 2]; 2]], leads: &[[f32; 2]], nets: &[usize], order: &[usize], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {
+    let around: Vec<Rect> = boxes.iter().map(|r| inflated(r, MARGIN)).collect();
+    let around = &around[..];
     let points = grid.xs.len() * grid.ys.len();
     let mut through: Vec<[Vec<usize>; 2]> = vec![[vec![], vec![]]; points];
     let mut corners: Vec<Vec<usize>> = vec![vec![]; points];
     let mut ways = vec![vec![]; wires.len()];
     let mut paths = vec![vec![]; wires.len()];
     let mut search = Search::new(grid);
-    let ends = |w: usize| (grid.at([wires[w][0][0] + MARGIN, wires[w][0][1]]), grid.at([wires[w][1][0] - MARGIN, wires[w][1][1]]));
+    let ends = |w: usize| (grid.at([wires[w][0][0] + leads[w][0], wires[w][0][1]]), grid.at([wires[w][1][0] - leads[w][1], wires[w][1][1]]));
     for &w in order {
         paths[w] = cheapest(grid, &mut search, ends(w), nets[w], &through, &[], stop)?;
         hold(grid, &paths[w], nets[w], &mut through, &mut corners, true);
