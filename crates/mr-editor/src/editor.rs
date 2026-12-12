@@ -341,14 +341,15 @@ impl Editor {
         }
     }
 
-    /// The graph shown.
     /// The outputs of graph `i` shown or used ([`Session::show`]): those going to the view (but
-    /// those of tiles not shown), the one to be saved, and all while the tour looks for a
-    /// picture in the graph shown.
+    /// those of tiles not shown), the one to be saved; all while the tour looks for a picture in
+    /// the graph shown, and while the chain of post effects holds any.
     fn outputs_read(&self, i: usize) -> Option<Vec<String>> {
         let open = &self.graphs[i];
         let tour = self.tour.as_ref().is_some_and(|t| t.reads_outputs());
-        if tour && self.shown == Some(open.id) {
+        // The chain of post effects may read any output, and its output and the bare one are
+        // shown under the names of outputs it refined.
+        if tour && self.shown == Some(open.id) || !self.chain.is_empty() {
             return None;
         }
         let tiled = |name: &str| self.view.narrowed.as_ref().is_none_or(|n| n.iter().any(|t| t.0 == open.id && t.1 == name));
@@ -421,7 +422,7 @@ impl Editor {
             self.read_heads(&typed);
         }
         self.measure_for_cost();
-        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
+        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
         let mut said = vec![];
         for i in 0..self.graphs.len() {
             let name = self.graphs[i].name(&self.graphs);
@@ -710,7 +711,7 @@ impl Editor {
         if self.pose.is_none() {
             self.pose = boundary::pose(doc.graph(), &mr_parts::library());
         }
-        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
+        let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
         let session = Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone());
         self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
         self.shown = Some(id);
@@ -805,7 +806,7 @@ impl Editor {
                 (self.asked, self.drag) = (None, None);
             }
             Command::Restart(which) => {
-                let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch };
+                let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
                 let at = self.find(&which)?;
                 self.graphs[at].session.restart(&drive);
                 let name = self.graphs[at].name(&self.graphs);

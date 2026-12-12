@@ -25,6 +25,7 @@ use std::{
 
 use mr_core::{Builds, Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement};
 use mr_parts::{
+    chain::{Chain, Effect},
     flown::Pose,
     paced::Live,
     sink::{self, Sink},
@@ -88,6 +89,8 @@ pub struct Drive<'a> {
     pub cap: Option<f64>,
     pub want: Option<f64>,
     pub launch: Launch,
+    /// The chain of post effects run on every frame's outputs ([`refine`]).
+    pub chain: &'a [Effect],
 }
 
 /// The state of an open graph, always one of these.
@@ -155,6 +158,8 @@ struct Shares {
     shown: Option<Vec<String>>,
     /// Knobs to set before its next frame.
     knobs: Vec<Knob>,
+    /// The chain of post effects run on its outputs.
+    chain: Vec<Effect>,
     pace: Live,
     stop: bool,
     /// A frame is under way.
@@ -203,7 +208,7 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob> },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob>, chain: Vec<Effect> },
     Status,
     Stop,
 }
@@ -224,7 +229,8 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
             let (around, shown) = (s.around.clone(), s.shown.clone());
-            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, shown, knobs };
+            let chain = s.chain.clone();
+            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, shown, knobs, chain };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
         if stale.is_zero() {
@@ -257,6 +263,38 @@ fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary:
     Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
 }
 
+/// `outputs` refined by the chain of `effects` (`chain` holding it as it runs, made anew when
+/// its effects change but for their knobs) given `whole`, the whole view: the chain's output
+/// takes the place and name of the output it refined, which follows as `NAME bare`. Where the
+/// chain holds no effect or is refused, `outputs` stay as they are.
+fn refine(chain: &mut Option<Chain>, effects: &[Effect], outputs: &mut Vec<Output>, whole: &[mr_core::InputValue]) -> Result<(), String> {
+    if effects.is_empty() {
+        *chain = None;
+        return Ok(());
+    }
+    let same = |c: &Chain| c.effects().iter().map(|e| &e.component).eq(effects.iter().map(|e| &e.component));
+    // Knobs only set are set in the running chain, its histories kept; one back at its default
+    // makes it anew.
+    let kept = |c: &Chain| same(c) && c.effects().iter().zip(effects).all(|(a, b)| a.knobs.iter().all(|k| b.knobs.iter().any(|l| l.0 == k.0)));
+    match chain {
+        Some(c) if kept(c) => {
+            for (at, (a, b)) in c.effects().to_vec().iter().zip(effects).enumerate() {
+                for (knob, v) in b.knobs.iter().filter(|k| !a.knobs.contains(k)) {
+                    c.set_knob(at, knob, *v)?;
+                }
+            }
+        }
+        _ => *chain = Some(Chain::new(mr_parts::library(), effects.to_vec())),
+    }
+    let c = chain.as_mut().expect("made above");
+    let at = c.refines(outputs).ok_or("no output of the graph is of the type its first effect refines")?;
+    let refined = c.frame(outputs, whole)?;
+    let name = outputs[at].name.clone();
+    let bare = std::mem::replace(&mut outputs[at], Output { name, ..refined });
+    outputs.push(Output { name: format!("{} bare", bare.name), ..bare });
+    Ok(())
+}
+
 /// The outputs a frame is to give: those `shown` (`None`: all) and those written every frame,
 /// each once, in order.
 fn wanted(shown: Option<Vec<String>>, around: &Around) -> Option<Vec<String>> {
@@ -273,6 +311,8 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
     let (mut first, mut told) = (true, None::<Instant>);
     // The outputs last asked of the renderer: all, as it starts.
     let mut asked_for = None::<Vec<String>>;
+    // The chain of post effects as it runs, and why it did not, as last said.
+    let (mut chain, mut refused) = (None::<Chain>, None::<String>);
     loop {
         let mut given = None;
         let mut frame = None;
@@ -282,7 +322,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
         match next(shared, first, told) {
             Next::Stop => return,
             Next::Status => {}
-            Next::Frame { pose, size, held, around, shown, knobs } => {
+            Next::Frame { pose, size, held, around, shown, knobs, chain: effects } => {
                 let fed = Instant::now();
                 turn = Some(fed);
                 let wanted = wanted(shown, &around);
@@ -299,12 +339,13 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                     // Its compilation says why, where it belongs.
                     Err(_) => Ok(Values::default()),
                 };
-                let values = values.unwrap_or_else(|e| {
+                let mut values = values.unwrap_or_else(|e| {
                     shared.lock().got.said.push(e);
                     Values::default()
                 });
                 parts.push(("inputs: the worlds' and the driven values", fed.elapsed()));
                 driven.clone_from(&values.driven);
+                let whole = std::mem::take(&mut values.whole);
                 asks = first || !knobs.is_empty();
                 shared.lock().pace.asked();
                 given = Some(shot(renderer, knobs, values, boundary.as_mut().ok()));
@@ -312,6 +353,15 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                     parts.push(("set changed knobs", g.knobs_took));
                 }
                 shared.lock().pace.given();
+                if let Some(Ok(Given { shot: Shot { outputs: Ok(outputs), .. }, .. })) = &mut given {
+                    let refined = Instant::now();
+                    let why = refine(&mut chain, &effects, outputs, &whole).err();
+                    if why.is_some() && why != refused {
+                        shared.lock().got.said.extend(why.iter().map(|w| format!("the chain of post effects: {w}")));
+                    }
+                    refused = why;
+                    parts.push(("the chain of post effects", refined.elapsed()));
+                }
                 frame = Some((around, size));
             }
         }
@@ -480,6 +530,7 @@ impl Run {
             around: around.clone(),
             shown: shown.clone(),
             knobs: vec![],
+            chain: drive.chain.to_vec(),
             pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
             stop: false,
             asking: true,
@@ -685,6 +736,8 @@ pub struct Session {
     around: Arc<Around>,
     /// The outputs shown or used ([`Session::show`]).
     shown: Option<Vec<String>>,
+    /// The chain of post effects its programs run on their outputs.
+    chain: Vec<Effect>,
     /// What was written last, per output.
     written: Vec<(String, String)>,
     /// The check under way, and how the last came out; another is to follow.
@@ -733,6 +786,7 @@ impl Session {
             rates: (drive.cap, drive.want),
             around: Arc::new(around.clone()),
             shown: None,
+            chain: drive.chain.to_vec(),
             written: vec![],
             checking: None,
             checked: None,
@@ -897,6 +951,12 @@ impl Session {
             && since.elapsed() >= REST
         {
             self.resize(size);
+        }
+        if self.chain != drive.chain {
+            self.chain = drive.chain.to_vec();
+            for run in self.current.iter_mut().chain(&mut self.next) {
+                run.tell(|s| s.chain.clone_from(&self.chain));
+            }
         }
         let rates = (self.rates != (drive.cap, drive.want)).then_some((drive.cap, drive.want));
         self.rates = (drive.cap, drive.want);
