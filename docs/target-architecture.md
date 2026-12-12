@@ -186,6 +186,11 @@ hostile to other instruction sets or platforms without a technical reason.
 - The chain of post effects (which ones, in what order, their knobs) is a setting of the
   program (the editor), outside the renderer: no graph file and no format of the renderer
   holds it, and the program may keep it with its own local state (owner, 2026-12-09).
+- **◇** The boundary hands the chain the program's whole view: the view's type with every
+  part given on demand, not only the parts the graph reads, so a post effect reading a part
+  no node of the graph reads (the frame's number) is not refused for it.
+- **◇** The chain's output replaces, in the view, the graph output it refined; the bare
+  output stays selectable beside it, by the means that choose any other output shown.
 - A temporal post effect's history is held by the program, one per post effect, and restarted
   when the view or the world jumps (owner, 2026-12-09).
 - An output node is named for what it gives (colour, distance, the hit), never for a post
