@@ -358,6 +358,23 @@ fn a_view_requesting_what_no_reader_supports_is_refused() {
     assert!(bad.contains("knob `shine` requests a feature, 1 (requested) or 0, not 2"), "{bad}");
 }
 
+/// A view requesting a feature that one of its readers supports (`n`) and another, further in
+/// (`t`, behind the passer `q`, reading nothing), does not: the support is traced per edge, so the
+/// refusal should name the inner edge or node (`t`), not only the view. Today the view is refused
+/// only when NO reader supports the feature (`stated` in the core's parts: `read_out` is the union
+/// over every reader), so this graph compiles and output `t` says, in `features()`, that it
+/// supports nothing while its view requests `shine`.
+#[test]
+#[ignore = "finding: a request is refused only when no reader supports it; an inner reader lacking it is accepted (output t supports nothing, no refusal)"]
+fn a_request_an_inner_edge_cannot_support_is_refused_naming_it() {
+    let body = "node z = size\nnode r = ramp\nnode n = vglint\nnode q = pass_sight\nnode t = two_views\n\
+        input v : Vec<Sight<0>> shine=1\nedge z.size -> r.size\nedge z.size -> n.size\nedge z.size -> t.size\n\
+        edge r.out -> n.x\nedge r.out -> n.glow\nedge v -> n.view\nedge v -> q.view\nedge q.view -> t.a\n\
+        edge q.view -> t.b\noutput n = n.out\noutput t = t.out\n";
+    let e = refused(body);
+    assert!(e.contains("requests `shine`") && (e.contains("q.view -> t.a") || e.contains("t:")), "{e}");
+}
+
 /// A fact of the fusion rule as it is (`same_grid` in the compiler's fusion): two grids are one
 /// when their extents are the same value (one slot), never by equal contents. Two views give two
 /// nodes each fusing what it reads on its own grid; but where each view states the grid of what
