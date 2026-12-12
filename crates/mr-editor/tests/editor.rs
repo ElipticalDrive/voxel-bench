@@ -300,6 +300,47 @@ fn an_output_not_shown_keeps_its_last_value() {
     assert_eq!(s.counts().0, 1, "showing compiles nothing");
 }
 
+/// A session's chain of post effects runs on its frames' outputs, given the whole view: an
+/// effect refining the spine's colours and reading the frame's number, which no node of the spine
+/// reads (so the graph's view does not hold it), is not refused; its output stands under the
+/// name of the output it refined, changing the pixels shown and again the next frame, and the
+/// bare output is beside it, as the graph gives it.
+#[test]
+fn the_chain_refines_the_shown_output_reading_the_frame_number() {
+    let lib = mr_parts::library();
+    let g = graph("spine.graph");
+    let shown = &g.outputs[0].0;
+    let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
+    let numbers = mr_parts::frame_numbers();
+    let numbered = |p: &mr_core::Port| numbers.iter().any(|f| f.ty == p.ty && p.reads.iter().any(|r| r.0 == f.part));
+    let reference = |c: &mr_core::Component| mr_core::meta::meaning(&lib, c) == Some(mr_core::Meaning::Reference);
+    let effect = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| {
+        let c = lib.component(n).unwrap();
+        *t == ty && !reference(&c) && c.inputs.iter().any(numbered)
+    });
+    let (effect, _) = effect.expect("a post effect reading the frame's number");
+    for i in &g.inputs {
+        let (element, port) = mr_parts::input_held(&g, &lib, &i.name).unwrap();
+        let held = numbers.iter().filter(|f| f.ty == port.ty).any(|f| element.parts.iter().any(|p| p == f.part));
+        assert!(!held, "the spine reads the frame's number at `{}`: the test shows nothing", i.name);
+    }
+    let chain = [mr_editor::chain::Effect::new(effect, &[])];
+    let drive = Drive { chain: &chain, ..Drive::default() };
+    let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let bare = format!("{shown} bare");
+    let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
+    let said = until(&mut s, &drive, "the chain's output", |s| value(s, &bare).is_some());
+    let refused: Vec<_> = said.iter().map(|w| w.text.clone()).filter(|w| w.contains("chain")).collect();
+    assert!(refused.is_empty(), "{effect}: {refused:?}");
+    let (first, first_bare) = (value(&s, shown).unwrap(), value(&s, &bare).unwrap());
+    assert_eq!(first.len(), first_bare.len());
+    assert_ne!(first, first_bare, "{effect} changes no pixel shown");
+    another(&mut s, &drive);
+    assert_ne!(value(&s, shown).unwrap(), first, "{effect}: the next frame's number changes nothing");
+    assert_eq!(value(&s, &bare).unwrap(), first_bare, "the graph's own output changed");
+}
+
 #[test]
 fn a_failure_is_kept_until_restart() {
     let g = graph("columns.graph");
