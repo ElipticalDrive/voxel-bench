@@ -3,5 +3,9 @@
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 median_filter vs median_reference (scalar on cpu; fed by random_colours, random_pose, random_pose)	filtered	12276/12276	changed=12192/12276 of colour
 median_filter vs median_reference (scalar on cpu; fed by shaded_colours, random_pose, random_pose)	filtered	12276/12276	changed=12240/12276 of colour
+median_filter vs median_reference (scalar on cpu; radius lowest; fed by random_colours, random_pose, random_pose)	filtered	12276/12276	changed=0/12276 of colour
+median_filter vs median_reference (scalar on cpu; radius lowest; fed by shaded_colours, random_pose, random_pose)	filtered	12276/12276	changed=0/12276 of colour
 median_filter vs median_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_colours, random_pose, random_pose)	filtered	12276/12276	changed=12192/12276 of colour
 median_filter vs median_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by shaded_colours, random_pose, random_pose)	filtered	12276/12276	changed=12240/12276 of colour
+median_filter vs median_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; radius lowest; fed by random_colours, random_pose, random_pose)	filtered	12276/12276	changed=0/12276 of colour
+median_filter vs median_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; radius lowest; fed by shaded_colours, random_pose, random_pose)	filtered	12276/12276	changed=0/12276 of colour
