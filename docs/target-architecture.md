@@ -236,6 +236,15 @@ hostile to other instruction sets or platforms without a technical reason.
   this part of the world edge: there is no edge type for lights or lighting of any kind. The
   part holds a list of lights; a sun is a direction light with an angular size in it, and
   sunlight is no concept within the graph.
+  Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
+  world's media (where each lies, its density and its colour), as data of the world beside
+  its lights; whether a frame shows media is a feature requested with the view, a knob of the
+  view input as lighting and textures are; and a medium node type realises it, taking the
+  shaded colour, the camera's rays, the query and the world's lighting part, and giving the
+  colour seen through the media, in the form. So media combine with any surface technique,
+  and no surface technique has a medium variant of its own. **◇** A technique is of the
+  medium type only where its meaning is the colour behind it changed along the ray to the
+  eye; one that fits only by a special case stays of the type it is of.
 - An input node is code outside the graph handing data in (owner, 2026-12-07): the program's
   way of talking to the renderer, in the graph's own representation. Each is typed, and its
   value is set by the caller of the renderer. Compilation may reduce the distinction to a much
