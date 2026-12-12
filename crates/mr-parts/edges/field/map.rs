@@ -78,12 +78,14 @@ pub fn case<A: Any + Send + Sync, B: Any + Send + Sync, G: Any + Send + Sync>(
 }
 
 /// The WGSL of a colour map channel by channel: `fn $self.NAME(px, screen, c: Rgb) -> Rgb` of
-/// `$self.channel(c)` per channel, `channel` the map's own (reading its knobs as it needs).
+/// `$self.channel(c)` per channel, `channel` the map's own (reading its knobs as it needs), the
+/// colour in the form (`$self.at`, [`crate::image::at_wgsl`], which it states).
 macro_rules! channels {
     ($name:literal) => {
         concat!(
+            $crate::image::at_wgsl!(),
             "fn $self.", $name, "(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {\n",
-            "    return Rgb($self.channel(c.x), $self.channel(c.y), $self.channel(c.z));\n",
+            "    return $self.at(vec3<f32>($self.channel(c.x), $self.channel(c.y), $self.channel(c.z)));\n",
             "}\n"
         )
     };

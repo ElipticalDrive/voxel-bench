@@ -61,7 +61,7 @@ const WGSL: &str = concat!(
     field::map::channels!("posterized")
 );
 
-pub struct Node {
+pub struct Node<const H: u32> {
     /// The knob `levels`, 2 ..= [`MOST`].
     levels: u32,
 }
@@ -76,14 +76,16 @@ fn posterize(c: &Rgb, levels: u32) -> Rgb {
 }
 
 /// `posterized` per pixel, for scalar code built together.
-#[inline]
-pub fn posterized(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    posterize(c, node.levels)
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn posterized(node: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb::at::<H>(*posterize(c, node.levels))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| posterize(c, self.levels));
+        field::map::run(io, |px, c: &Rgb| Self::posterized(self, px, px, c));
     }
 }
 
@@ -93,11 +95,11 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
         knobs: crate::edges::field::knobs::LEVELS.to_vec(),
         functions: vec![field::map::function("posterized", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{posterized}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::posterized}"))],
         meta: &[("is", "technique"), ("effect", "posterizing")],
         ..Component::new(
             "Posterizing: each channel taken to the nearest of levels evenly spaced levels from 0 to 1.",
-            mr_core::node_maker(|k| Box::new(Node { levels: field::window::whole(k.get("levels"), 2, MOST) })),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H> { levels: field::window::whole(k.get("levels"), 2, MOST) }))),
         )
     }
 }

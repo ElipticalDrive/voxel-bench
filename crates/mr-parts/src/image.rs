@@ -86,7 +86,7 @@ pub trait AtHeadroom {
 /// `make` compiled for the headroom reaching the node made with `k`, the knob needing
 /// recompilation `headroom` of its view (none: 0), at most [`HIGHEST`] (more is refused before).
 pub fn by_headroom<M: AtHeadroom>(k: &mr_core::Knobs, make: M) -> M::Out {
-    match k.recompiled("headroom").unwrap_or(0.0) as u32 {
+    match headroom_of(k) {
         0 => make.make::<0>(),
         1 => make.make::<1>(),
         2 => make.make::<2>(),
@@ -95,6 +95,28 @@ pub fn by_headroom<M: AtHeadroom>(k: &mr_core::Knobs, make: M) -> M::Out {
         h => panic!("a headroom of {h} bits, above the largest, {HIGHEST}, reached a node"),
     }
 }
+
+/// The headroom reaching the node made with `k`: the knob needing recompilation `headroom` of
+/// its view (none: 0).
+pub fn headroom_of(k: &mr_core::Knobs) -> u32 {
+    k.recompiled("headroom").unwrap_or(0.0) as u32
+}
+
+/// `$e` with the constant `$h` the headroom reaching the node made with `$k`, as
+/// [`by_headroom`] chooses it: `formed!(k, H => Box::new(Node::<H> { .. }))`.
+macro_rules! formed {
+    ($k:expr, $h:ident => $e:expr) => {
+        match $crate::image::headroom_of($k) {
+            0 => { const $h: u32 = 0; $e }
+            1 => { const $h: u32 = 1; $e }
+            2 => { const $h: u32 = 2; $e }
+            3 => { const $h: u32 = 3; $e }
+            4 => { const $h: u32 = 4; $e }
+            h => panic!("a headroom of {h} bits, above the largest, {}, reached a node", $crate::image::HIGHEST),
+        }
+    };
+}
+pub(crate) use formed;
 
 /// Code made per set of features `S` (as [`mr_core::PickParts`]) and per headroom `H`, chosen
 /// by [`pick_formed`].

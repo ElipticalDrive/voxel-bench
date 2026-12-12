@@ -33,17 +33,19 @@ fn $self.channel(c0: f32) -> f32 {
     field::map::channels!("toned")
 );
 
-pub struct Node;
+pub struct Node<const H: u32>;
 
 /// `toned` per pixel, for scalar code built together.
-#[inline]
-pub fn toned(_: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    Rgb(c.map(channel))
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn toned(_: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb::at::<H>(c.map(channel))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| Rgb(c.map(channel)));
+        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
 }
 
@@ -52,11 +54,11 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         functions: vec![field::map::function("toned", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
         meta: &[("is", "technique"), ("effect", "aces")],
         ..Component::new(
             "The fitted ACES curve: each channel c >= 0 to c (2.51 c + 0.03) / (c (2.43 c + 0.59) + 0.14), at most 1.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H>))),
         )
     }
 }
