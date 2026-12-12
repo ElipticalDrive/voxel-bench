@@ -1,13 +1,15 @@
-# The reference renderer under the world's sun through a thin medium: the reference renderer's
-# camera, cells and rays, shaded by the reference of light shafts. What a pipeline with the
-# world's sun as an input is checked against.
-input view : camera data w=320 h=200
+# The reference renderer under the world's lights with shadows, seen through the world's media:
+# the reference renderer's camera, cells and rays, shaded by the reference of shadow rays and
+# seen through the media by the reference of light shafts. What a pipeline with media lit by the
+# world's lights is checked against.
+input view : camera data w=320 h=200 media=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : world
 node cells = cell_walk
 node rays = pixel_rays
-node shade = sunlit_medium_reference
+node shade = shadow_reference
+node seen = sunlit_medium_reference
 edge world -> cells.changes
 edge cam.camera -> rays.camera
 edge cells.query -> rays.query
@@ -19,4 +21,11 @@ edge world -> shade.lights
 edge cam.camera -> shade.camera
 edge cells.query -> shade.query
 edge view -> shade.view
-output image = shade.colour
+edge shade.colour -> seen.colour
+edge view -> seen.view
+edge world -> seen.sky
+edge world -> seen.lights
+edge world -> seen.media
+edge cam.camera -> seen.camera
+edge cells.query -> seen.query
+output image = seen.colour

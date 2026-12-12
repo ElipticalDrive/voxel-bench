@@ -105,6 +105,10 @@ pub fn world() -> crate::World {
     )
 }
 
+use crate::edges::the_world::lighting::media::Medium;
+
 impl crate::edges::the_world::Own for Look {
     const GEOMETRY: crate::NewFeed = changes;
+    /// A thin haze filling all of space, so a graph showing media shows some.
+    const MEDIA: &'static [Medium] = &[Medium::everywhere(0.02)];
 }

@@ -1,5 +1,8 @@
 use super::*;
-use crate::edges::ray_query::{Full, Plain};
+use crate::edges::ray_query::{self, Full, Hit, Orientation, Plain};
+use crate::edges::the_world::lighting::sky::Lights;
+use crate::edges::the_world::materials;
+use crate::nodes::medium::FAR;
 
 /// A roof: the plane y = 1 over x from `from` to `to` (every z), met within tmax.
 struct Roof {
@@ -46,7 +49,14 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Light, query: &Q)
     sun::shade(c, n, h.t, ray, &LIGHTS, &[*sun], |origin, _, dir| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
 }
 
-/// Density 0 is the shading of one shadow ray bit for bit, whatever `steps` says: random suns,
+/// The surface as one shadow ray shows it ([`one_ray`]) seen through a medium of `density`
+/// filling all of space, in `steps` parts, up to the hit's t (`FAR` on a miss).
+fn shade<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, density: f32, steps: u32, sun: &Light, query: &Q) -> Rgb {
+    let length = if h.material == 0 { FAR } else { h.t };
+    through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], query)
+}
+
+/// Density 0 is the colour given bit for bit (here one shadow ray's shading), whatever `steps` says: random suns,
 /// roofs and hits.
 #[test]
 fn density_0_is_one_shadow_ray() {
@@ -54,8 +64,7 @@ fn density_0_is_one_shadow_ray() {
     let mut next = move || mr_seeded::next(&mut s);
     for i in 0..4000 {
         let (sun, roof, h, ray) = case(&mut next, i);
-        let node = Node { held: 0, density: 0.0, steps: 1 + next() % MOST, features: PhantomData };
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &roof, None);
+        let got = shade(&h, &ray, 0.0, 1 + next() % MOST, &sun, &roof);
         assert_eq!(got.map(f32::to_bits), one_ray(&h, &ray, &sun, &roof).map(f32::to_bits), "case {i}");
     }
 }
@@ -74,8 +83,7 @@ fn in_the_open_the_closed_form() {
     for i in 0..4000 {
         let (sun, _, h, ray) = case(&mut next, i);
         let density = (next() % 2001) as f32 * 1.0e-4;
-        let node = Node { held: 0, density, steps: 1 + next() % MOST, features: PhantomData };
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &node, &LIST, &LIGHTS, &[sun], &open, None);
+        let got = shade(&h, &ray, density, 1 + next() % MOST, &sun, &open);
         let length = if h.material == 0 { FAR } else { h.t };
         let want = sky::seen_through::through([density; 3], length, *one_ray(&h, &ray, &sun, &open), sun.strength);
         for k in 0..3 {
@@ -97,7 +105,7 @@ fn a_shaft() {
     let ray = Ray { origin: [-10.0, 0.5, 0.25], dir: [1.0, 0.0, 0.0] };
     let c = one_ray(&h, &ray, &sun, &roof);
     for (density, steps) in [(0.05, 4), (0.05, 8), (0.2, 32), (0.01, 7)] {
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &[sun], &roof, None);
+        let got = shade(&h, &ray, density, steps, &sun, &roof);
         let (d, n) = (f64::from(density), f64::from(steps));
         let left = |i: u32| (-d * 20.0 * f64::from(i) / n).exp();
         let lit: f64 = (0..steps).filter(|&i| -10.0 + 20.0 * (f64::from(i) + 0.5) / n < 0.0).map(|i| left(i) - left(i + 1)).sum();
@@ -127,7 +135,7 @@ fn within_steps_of_its_sum_in_f64() {
             _ => (next() % 2001) as f32 * 1.0e-3,
         };
         let steps = 1 + next() % MOST;
-        let got = shade::<Full, Plain, _, ()>(&h, &ray, &Node { held: 0, density, steps, features: PhantomData }, &LIST, &LIGHTS, &[sun], &roof, None);
+        let got = shade(&h, &ray, density, steps, &sun, &roof);
         let c = one_ray(&h, &ray, &sun, &roof);
         let length = if h.material == 0 { FAR } else { h.t };
         let free = |o| roof.cast(&Ray { origin: o, dir: sun.at }, sun::TMAX).is_none();
