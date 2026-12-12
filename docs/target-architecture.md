@@ -246,14 +246,23 @@ hostile to other instruction sets or platforms without a technical reason.
   part holds a list of lights; a sun is a direction light with an angular size in it, and
   sunlight is no concept within the graph.
   Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
-  world's media (where each lies, its density and its colour), as data of the world beside
-  its lights; whether a frame shows media is a feature requested with the view, a knob of the
-  view input as lighting and textures are; and a medium node type realises it, taking the
-  shaded colour, the camera's rays, the query and the world's lighting part, and giving the
-  colour seen through the media, in the form. So media combine with any surface technique,
+  world's media, as data of the world beside its lights: each a participating medium fully
+  described, where it lies (a box), what it takes away of the light per unit of distance and
+  which share of that it scatters (each per colour channel), the light it gives of its own,
+  its phase's anisotropy, the height over which it halves and the height that is stated at,
+  and its index of refraction (owner, 2026-12-11: widened to all a medium may later need),
+  each field with a value meaning nothing; whether a frame shows media is a feature
+  requested with the view, a knob of the view input as lighting and textures are; and a
+  medium node type realises it, taking the shaded colour, the camera's rays, the query and
+  the world's lighting part, and giving the colour seen through the media, in the form. So media combine with any surface technique,
   and no surface technique has a medium variant of its own. **◇** A technique is of the
   medium type only where its meaning is the colour behind it changed along the ray to the
-  eye; one that fits only by a special case stays of the type it is of.
+  eye; one that fits only by a special case stays of the type it is of. **◇** The world
+  describes more than its techniques render: a technique reads only the fields it uses, and a
+  reference of a technique (or of the medium type) meeting a medium whose field it does not
+  render, away from its value meaning nothing, refuses that world rather than ignore it. Today
+  the emission, the anisotropy, the thinning with height and the index of refraction are
+  described by the world and rendered by no technique.
 - An input node is code outside the graph handing data in (owner, 2026-12-07): the program's
   way of talking to the renderer, in the graph's own representation. Each is typed, and its
   value is set by the caller of the renderer. Compilation may reduce the distinction to a much
