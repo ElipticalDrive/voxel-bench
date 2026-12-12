@@ -60,6 +60,7 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
                         need: Need::Always,
                         asynchronous: false,
                         carries: vec![],
+                        unaffected_by: vec![],
                         reads: vec![],
                         gives: vec![],
                         ..m
@@ -80,6 +81,7 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
                     offers: vec![],
                     uses: vec![],
                     carries: vec![],
+                    unaffected_by: vec![],
                     reads: vec![],
                     gives: vec![],
                     ..p.clone()

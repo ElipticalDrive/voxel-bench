@@ -112,7 +112,7 @@ impl Program {
     ) -> Result<Program, Vec<Invalid>> {
         let tk = crate::tally::key(&graph.to_string());
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (mut featured, features, origins) = crate::features::apply_with_origins(graph, lib)?;
+            let (mut featured, features, origins, lacking) = crate::features::apply_with_origins(graph, lib)?;
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
             for (node, knob, value) in old.iter().flat_map(|o| &o.knobs_set) {
@@ -134,6 +134,11 @@ impl Program {
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             let mut program =
                 Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)?;
+            // An output lacking support for a feature its view requests is refused once nothing
+            // else is, so that refusal never hides another; before anything runs.
+            if !lacking.is_empty() {
+                return Err(lacking);
+            }
             program.traffic = traffic;
             if let Some(o) = &old {
                 program.open_calls = o.open_calls.clone();

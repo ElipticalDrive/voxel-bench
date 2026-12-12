@@ -55,6 +55,11 @@ pub struct Port {
     /// the same names (its own type, or another), it also passes on the demand for parts
     /// ([`Parts`]): what its readers read, the input must hold.
     pub carries: Vec<&'static str>,
+    /// For an output: the features that do not apply to its value, by name, one by one (it is
+    /// the same with each on or off: a depth to shading, say). A view requesting one does not
+    /// need it supported here ([`crate::features`]); a feature neither supported nor stated so
+    /// is not supported.
+    pub unaffected_by: Vec<Feature>,
     /// The parts its type states that providers give on demand ([`Parts`]), stated by the
     /// edge type.
     pub parts: Option<Parts>,
@@ -170,6 +175,7 @@ impl Port {
             empty: None,
             only_with: vec![],
             carries: vec![],
+            unaffected_by: vec![],
             parts: None,
             reads: vec![],
             gives: vec![],
@@ -409,6 +415,12 @@ impl Port {
     /// ([`Port::carries`](field@Port::carries)).
     pub fn carries(mut self, input: &'static str) -> Port {
         self.carries.push(input);
+        self
+    }
+    /// An output to whose value `feature` does not apply
+    /// ([`Port::unaffected_by`](field@Port::unaffected_by)).
+    pub fn unaffected_by(mut self, feature: Feature) -> Port {
+        self.unaffected_by.push(feature);
         self
     }
     /// States an optional function of the port's type (for the edge type's constructor).

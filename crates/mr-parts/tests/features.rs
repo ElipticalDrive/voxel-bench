@@ -2,10 +2,11 @@
 //! unlit (its view requesting lighting or not) differ, each equal to the reference renderer given
 //! the same view, on the CPU and the GPU; unlit, no built source holds the lit code or the
 //! lights, no edge or input node binds them, and the output says lighting left out;
-//! `multirenderer show` lists each output's supported and left-out features. With planted parts
+//! `multirenderer show` lists each output's supported and left-out features; every shipped graph
+//! supports per output what its views request. With planted parts
 //! and the planted features `shine` and `gleam`, requested by a view each featured part reads
 //! (`mr_parts::planted::sight`): two outputs of one graph support different sets, traced through
-//! a carrying node; left out, an input existing only with a feature is not bound (its input node
+//! a carrying node, one stating the feature does not apply to it (else refused); left out, an input existing only with a feature is not bound (its input node
 //! dropped); a function writing only an output existing with a feature is called only with it on,
 //! and a reader needing that output of a node made without it is refused
 //! naming the edge; a function writing only an output nothing reads is neither built nor called,
@@ -155,13 +156,37 @@ fn show_lists_each_outputs_features() {
         assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
         said
     };
-    let said = show(format!("{text}output hits = prim.hits\n"));
+    let said = show(text.clone());
     assert!(said.contains("# output node image features: supported lighting; left out none; not supported textures, transparency\n"), "{said}");
-    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting, textures, transparency\n"), "{said}");
-    // The view not requesting lighting: left out.
-    let said = show(text.replacen(" lighting=1", " lighting=0", 1));
+    // The view not requesting lighting: left out; an output beside it supporting none (lit, the
+    // hits would be refused: support holds per output).
+    let said = show(format!("{}output hits = prim.hits\n", text.replacen(" lighting=1", " lighting=0", 1)));
     assert!(said.contains("# output node image features: supported lighting; left out lighting; not supported textures, transparency\n"), "{said}");
+    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting, textures, transparency\n"), "{said}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every shipped graph (`graphs/`) supports, at each of its outputs, every feature its views
+/// request (or states that the feature does not apply): support holds per output. Checked by the
+/// trace alone, without a device.
+#[test]
+fn every_shipped_graph_supports_per_output_what_its_views_request() {
+    let lib = mr_parts::library();
+    let mut names: Vec<String> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs"))
+        .expect("graphs")
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".graph"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty());
+    let refused: Vec<String> = names
+        .iter()
+        .flat_map(|name| match mr_core::features::apply_with_origins(&mr_testing::graph(name), &lib) {
+            Ok((_, _, _, lacking)) => lacking.iter().map(|i| format!("{name}: {i}")).collect(),
+            Err(e) => e.iter().map(|i| format!("{name}: {i}")).collect::<Vec<_>>(),
+        })
+        .collect();
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
 
 /// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each checked
@@ -302,10 +327,16 @@ fn pass() -> Component {
 fn block() -> Component {
     planted(vec![words("x")], vec![words("out")], vec![once("block", &[0], &[0])], |_| Box::new(Same))
 }
+/// `block` whose output states that `shine` does not apply to its value.
+fn blind() -> Component {
+    let mut c = block();
+    c.outputs[0] = c.outputs[0].clone().unaffected_by(SHINE);
+    c
+}
 fn extra(seen: Arc<Seen>) -> Component {
     planted(
         vec![words("x"), view(&[SHINE])],
-        vec![words("out"), words("sparkle").only_with(SHINE)],
+        vec![words("out").unaffected_by(SHINE), words("sparkle").only_with(SHINE)],
         vec![once("main", &[0], &[0]), once("spark", &[0], &[1])],
         move |_| Box::new(Extra(seen.clone())),
     )
@@ -320,6 +351,7 @@ fn planted_library(seen: &Arc<Seen>) -> Library {
         ("shiny", mr_core::component_maker(shiny)),
         ("pass", mr_core::component_maker(pass)),
         ("block", mr_core::component_maker(block)),
+        ("blind", mr_core::component_maker(blind)),
         ("extra", mr_core::component_maker(move || extra(sparks.clone()))),
     ]);
     lib
@@ -337,19 +369,28 @@ fn first_words(p: &mut Program) -> Vec<(String, u32)> {
 /// The view `v` requesting `shine` as `shine` says; shiny glows from the input `g`; `a` shows it
 /// through a carrying node, `b` through one that carries nothing.
 fn two(shine: u32) -> String {
+    two_by(shine, "block")
+}
+
+/// [`two`], `b` shown through a node of component `blocking`.
+fn two_by(shine: u32, blocking: &str) -> String {
     format!(
         "input v : Vec<Sight<0>> shine={shine}\ninput g : Words\nnode base = base\nnode s = shiny\nnode p = pass\n\
-         node q = pass\nnode b = block\nedge v -> s.view\nedge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\n\
+         node q = pass\nnode b = {blocking}\nedge v -> s.view\nedge base.out -> s.x\nedge g -> s.glow\nedge s.out -> p.x\n\
          edge p.out -> q.x\nedge s.out -> b.x\noutput a = q.out\noutput b = b.out\n"
     )
 }
 
 /// Two outputs of one graph support different sets, traced through the carrying node; one node
-/// is made, with the feature its view requests, and both read it.
+/// is made, with the feature its view requests, and both read it. Support holds per output: `b`
+/// not supporting the feature requested is refused, naming the edge where support is lost,
+/// unless its port states the feature does not apply to its value (then it supports none).
 #[test]
 fn two_outputs_of_one_graph_support_different_sets() {
     let lib = planted_library(&Arc::default());
-    let mut p = compiled(&parse(&two(1)), &lib).unwrap();
+    let e = refused(&parse(&two(1)), &lib);
+    assert!(e.contains("b: its view `v` requests `shine`, which this output does not support: support is lost at `s.out -> b.x`"), "{e}");
+    let mut p = compiled(&parse(&two_by(1, "blind")), &lib).unwrap();
     let f = p.features().to_vec();
     assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
     assert_eq!((f[1].output.as_str(), f[1].supported.clone()), ("b", vec![]));
@@ -619,14 +660,14 @@ fn opened(name: &'static str) -> Port {
 
 fn opens() -> Component {
     let open = |name, port| FnDecl { domain: Domain::Open, writes: vec![Write::Output { port, how: Out::Callable }], ..once(name, &[], &[]) };
-    let outputs = vec![opened("sparkle").only_with(SHINE), opened("f")];
+    let outputs = vec![opened("sparkle").only_with(SHINE), opened("f").unaffected_by(SHINE)];
     planted(vec![view(&[SHINE])], outputs, vec![open("spark", 0), open("plain", 1)], |_| Box::new(Opens))
 }
 
 fn asks() -> Component {
     let mut f = once("ask", &[], &[0]);
     f.reads = vec![Read::Input { input: 0, how: Access::Calls }];
-    planted(vec![opened("f").asynchronous()], vec![words("out")], vec![f], |_| Box::new(Asks))
+    planted(vec![opened("f").asynchronous()], vec![words("out").carries("f")], vec![f], |_| Box::new(Asks))
 }
 
 /// The edge timings an open function crosses.
@@ -682,6 +723,8 @@ fn tints() -> Component {
     let mut c = opens();
     c.inputs = vec![opened("glow").only_with(SHINE), view(&[SHINE])];
     c.functions[1].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+    // Its `f` reads the glow, which exists only with `shine`: the feature applies to it.
+    c.outputs[1].unaffected_by.clear();
     c.new = mr_core::node_maker(|k| Box::new(Tints(k.with(SHINE.name))));
     c
 }

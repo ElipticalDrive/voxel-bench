@@ -180,6 +180,13 @@ fn two_views() -> Component {
     component(inputs, vec![list("out")], over_frame("ramp", &[]), new, planted::RAMP, RAMP)
 }
 
+/// `two_views` whose output states that `shine` does not apply to its value (a diagnostic's).
+fn unshining() -> Component {
+    let mut c = two_views();
+    c.outputs[0] = c.outputs[0].clone().unaffected_by(SHINE);
+    c
+}
+
 fn library(sources: &recorded::Sources) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), sources, |_| true);
     let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
@@ -190,6 +197,7 @@ fn library(sources: &recorded::Sources) -> Library {
         ("vglint", mr_core::component_maker(vglint)),
         ("pass_sight", mr_core::component_maker(pass_sight)),
         ("two_views", mr_core::component_maker(two_views)),
+        ("unshining", mr_core::component_maker(unshining)),
     ]);
     lib
 }
@@ -358,21 +366,36 @@ fn a_view_requesting_what_no_reader_supports_is_refused() {
     assert!(bad.contains("knob `shine` requests a feature, 1 (requested) or 0, not 2"), "{bad}");
 }
 
-/// A view requesting a feature that one of its readers supports (`n`) and another, further in
-/// (`t`, behind the passer `q`, reading nothing), does not: the support is traced per edge, so the
-/// refusal should name the inner edge or node (`t`), not only the view. Today the view is refused
-/// only when NO reader supports the feature (`stated` in the core's parts: `read_out` is the union
-/// over every reader), so this graph compiles and output `t` says, in `features()`, that it
-/// supports nothing while its view requests `shine`.
+/// Support holds per output: a view requesting a feature that one of its readers supports (`n`)
+/// and another, further in (`t`, behind the passer `q`, reading nothing), does not, is refused at
+/// the output `t`, naming the edges into the reader where support is lost (the passer `q` carries
+/// the view on, so the loss is at `t`), though `n` supports it.
 #[test]
-#[ignore = "finding: a request is refused only when no reader supports it; an inner reader lacking it is accepted (output t supports nothing, no refusal)"]
 fn a_request_an_inner_edge_cannot_support_is_refused_naming_it() {
     let body = "node z = size\nnode r = ramp\nnode n = vglint\nnode q = pass_sight\nnode t = two_views\n\
         input v : Vec<Sight<0>> shine=1\nedge z.size -> r.size\nedge z.size -> n.size\nedge z.size -> t.size\n\
         edge r.out -> n.x\nedge r.out -> n.glow\nedge v -> n.view\nedge v -> q.view\nedge q.view -> t.a\n\
         edge q.view -> t.b\noutput n = n.out\noutput t = t.out\n";
     let e = refused(body);
-    assert!(e.contains("requests `shine`") && (e.contains("q.view -> t.a") || e.contains("t:")), "{e}");
+    assert!(e.contains("t: its view `v` requests `shine`, which this output does not support"), "{e}");
+    assert!(e.contains("lost at `q.view -> t.a`, `q.view -> t.b`") && !e.contains("n: "), "{e}");
+    let g = Graph::parse(body).unwrap();
+    let all = Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused");
+    assert!(all.iter().all(|i| i.unfit), "the wiring does not fit, not a fault: {e}");
+}
+
+/// An output whose port states that the feature requested does not apply to its value (a
+/// diagnostic's) stands beside a view requesting it, where the same output without the statement
+/// is refused (above).
+#[test]
+fn an_output_a_feature_does_not_apply_to_stands_beside_a_request() {
+    let body = "node z = size\nnode r = ramp\nnode n = vglint\nnode q = pass_sight\nnode t = unshining\n\
+        input v : Vec<Sight<0>> shine=1\nedge z.size -> r.size\nedge z.size -> n.size\nedge z.size -> t.size\n\
+        edge r.out -> n.x\nedge r.out -> n.glow\nedge v -> n.view\nedge v -> q.view\nedge q.view -> t.a\n\
+        edge q.view -> t.b\noutput n = n.out\noutput t = t.out\n";
+    let g = Graph::parse(body).unwrap();
+    let made = Program::compile_with(&g, &library(&Default::default()), Options::default());
+    assert!(made.is_ok(), "{:?}", made.err());
 }
 
 /// A fact of the fusion rule as it is (`same_grid` in the compiler's fusion): two grids are one
