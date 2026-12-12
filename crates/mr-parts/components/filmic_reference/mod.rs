@@ -11,7 +11,7 @@ use crate::image::Rgb;
 use crate::real::Real;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node {
+struct Node<const H: u32> {
     exposure: f64,
     white: f64,
 }
@@ -21,7 +21,7 @@ fn curve<R: Real>(x: R) -> R {
     (x * (R::of(0.042) * x + R::of(0.005))) / (x * (R::of(0.045) * x + R::of(0.15)) + R::of(0.018))
 }
 
-impl Node {
+impl<const H: u32> Node<H> {
     fn channel<R: Real>(&self, c: f32) -> f32 {
         let c = R::of(c as f64);
         let c = if c > R::of(0.0) { c } else { R::of(0.0) };
@@ -29,9 +29,9 @@ impl Node {
     }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb(c.map(|c| self.channel::<f32>(c))), Rgb(c.map(|c| self.channel::<f64>(c)))));
+        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb::at::<H>(c.map(|c| self.channel::<f32>(c))), Rgb::at::<H>(c.map(|c| self.channel::<f64>(c)))));
     }
 }
 
@@ -45,7 +45,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: Hable's filmic curve per channel c >= 0 times exposure, over f(white), in f32 operation by operation; its truth in f64.",
-            mr_core::node_maker(|k| Box::new(Node { exposure: k.get("exposure"), white: k.get("white") })),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H> { exposure: k.get("exposure"), white: k.get("white") }))),
         )
     }
 }

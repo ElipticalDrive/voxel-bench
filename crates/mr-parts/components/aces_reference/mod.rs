@@ -13,7 +13,7 @@ use crate::image::Rgb;
 use crate::real::Real;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node;
+struct Node<const H: u32>;
 
 fn channel<R: Real>(c: f32) -> f32 {
     let c = R::of(c as f64);
@@ -23,9 +23,9 @@ fn channel<R: Real>(c: f32) -> f32 {
     (numerator / denominator).max(R::of(0.0)).min(R::of(1.0)).f32()
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb(c.map(channel::<f32>)), Rgb(c.map(channel::<f64>))));
+        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb::at::<H>(c.map(channel::<f32>)), Rgb::at::<H>(c.map(channel::<f64>))));
     }
 }
 
@@ -38,7 +38,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the fitted ACES curve per channel c >= 0, at most 1, in f32 operation by operation; its truth in f64.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H>))),
         )
     }
 }

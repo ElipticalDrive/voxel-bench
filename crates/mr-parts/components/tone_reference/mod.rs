@@ -13,11 +13,11 @@ use crate::image::Rgb;
 use crate::real::Real;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node {
+struct Node<const H: u32> {
     white: f64,
 }
 
-impl Node {
+impl<const H: u32> Node<H> {
     fn channel<R: Real>(&self, c: f32) -> f32 {
         let (c, w) = (R::of(c as f64), R::of(self.white));
         let c = if c > R::of(0.0) { c } else { R::of(0.0) };
@@ -26,9 +26,9 @@ impl Node {
     }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb(c.map(|c| self.channel::<f32>(c))), Rgb(c.map(|c| self.channel::<f64>(c)))));
+        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb::at::<H>(c.map(|c| self.channel::<f32>(c))), Rgb::at::<H>(c.map(|c| self.channel::<f64>(c)))));
     }
 }
 
@@ -42,7 +42,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: each channel c >= 0 to c (1 + c / white²) / (1 + c), in f32 operation by operation; its truth in f64.",
-            mr_core::node_maker(|k| Box::new(Node { white: k.get("white") })),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H> { white: k.get("white") }))),
         )
     }
 }

@@ -11,7 +11,7 @@ use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node {
+struct Node<const H: u32> {
     /// The levels, lowest first; none for the input given back.
     levels: Vec<f32>,
 }
@@ -38,13 +38,13 @@ fn nearest(levels: &[f32], c: f32) -> f32 {
     best
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let w = io.extent[0];
         let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
             let c = colours.values[(y * w + x) as usize];
-            if self.levels.is_empty() { c } else { Rgb(c.map(|c| nearest(&self.levels, c))) }
+            Rgb::at::<H>(if self.levels.is_empty() { *c } else { c.map(|c| nearest(&self.levels, c)) })
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
@@ -60,7 +60,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: posterizing, each channel the nearest of the stated levels, found by searching them all.",
-            mr_core::node_maker(|k| Box::new(Node { levels: levels(k.get("levels")) })),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H> { levels: levels(k.get("levels")) }))),
         )
     }
 }
