@@ -130,6 +130,9 @@ pub enum Command {
     Want(Option<f64>),
     /// Moves the pose: lengths ahead, right and up, then turns it by a yaw and a pitch.
     Fly { go: [f64; 3], turn: [f64; 2] },
+    /// Sets the pose (eye, yaw, pitch): a jump of the view, not a flight; post effects' histories
+    /// restart.
+    Place([f64; 3], [f64; 2]),
     /// The speed flown at, in lengths per second.
     Speed(f64),
     /// One tile large (counted from 0), or all.
@@ -640,6 +643,10 @@ impl Command {
             ["fly", w @ ..] if w.len() == 5 => {
                 let n = numbers(w)?;
                 Command::Fly { go: [n[0], n[1], n[2]], turn: [n[3], n[4]] }
+            }
+            ["place", w @ ..] if w.len() == 5 => {
+                let n = numbers(w)?;
+                Command::Place([n[0], n[1], n[2]], [n[3], n[4]])
             }
             ["speed", v] => Command::Speed(given(v)?),
             ["large", "-"] => Command::Large(None),

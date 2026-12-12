@@ -81,7 +81,7 @@ impl Default for Launch {
 pub struct Drive<'a> {
     /// The pose flown.
     pub pose: Option<&'a Pose>,
-    /// No frame is asked for (but the first of a new program, and one after a knob).
+    /// No frame is asked for (but the first of a new program, and one after a knob or a jump).
     pub paused: bool,
     /// The worlds' values are held.
     pub held: bool,
@@ -160,6 +160,9 @@ struct Shares {
     knobs: Vec<Knob>,
     /// The chain of post effects run on its outputs.
     chain: Vec<Effect>,
+    /// This frame does not continue the last (the view or the world jumped): the chain's
+    /// histories restart with it.
+    jumped: bool,
     pace: Live,
     stop: bool,
     /// A frame is under way.
@@ -208,7 +211,7 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob>, chain: Vec<Effect> },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob>, chain: Vec<Effect>, jumped: bool },
     Status,
     Stop,
 }
@@ -225,12 +228,13 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
             s = shared.wake.wait(s).unwrap_or_else(PoisonError::into_inner);
             continue;
         }
-        if first || !s.knobs.is_empty() || !s.paused && s.pace.due() {
+        if first || !s.knobs.is_empty() || s.jumped || !s.paused && s.pace.due() {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
             let (around, shown) = (s.around.clone(), s.shown.clone());
             let chain = s.chain.clone();
-            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, shown, knobs, chain };
+            let jumped = std::mem::take(&mut s.jumped);
+            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, shown, knobs, chain, jumped };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
         if stale.is_zero() {
@@ -322,7 +326,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
         match next(shared, first, told) {
             Next::Stop => return,
             Next::Status => {}
-            Next::Frame { pose, size, held, around, shown, knobs, chain: effects } => {
+            Next::Frame { pose, size, held, around, shown, knobs, chain: effects, jumped } => {
                 let fed = Instant::now();
                 turn = Some(fed);
                 let wanted = wanted(shown, &around);
@@ -355,6 +359,9 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                 shared.lock().pace.given();
                 if let Some(Ok(Given { shot: Shot { outputs: Ok(outputs), .. }, .. })) = &mut given {
                     let refined = Instant::now();
+                    if let Some(c) = chain.as_mut().filter(|_| jumped) {
+                        c.restart();
+                    }
                     let why = refine(&mut chain, &effects, outputs, &whole).err();
                     if why.is_some() && why != refused {
                         shared.lock().got.said.extend(why.iter().map(|w| format!("the chain of post effects: {w}")));
@@ -530,6 +537,7 @@ impl Run {
             around: around.clone(),
             shown: shown.clone(),
             knobs: vec![],
+            jumped: false,
             chain: drive.chain.to_vec(),
             pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
             stop: false,
@@ -831,8 +839,19 @@ impl Session {
         let anew = self.around.anew(around);
         self.around = Arc::new(around.clone());
         match self.next.as_mut().or(self.current.as_mut()) {
-            Some(run) if !anew => run.tell(|s| s.around = self.around.clone()),
+            Some(run) if !anew => run.tell(|s| {
+                s.around = self.around.clone();
+                s.jumped = true;
+            }),
             _ => self.compile(drive),
+        }
+    }
+
+    /// Says the next frame does not continue the last (the view was set, not moved on): the
+    /// chain of post effects restarts every history with it.
+    pub fn jump(&mut self) {
+        for run in self.current.iter_mut().chain(&mut self.next) {
+            run.tell(|s| s.jumped = true);
         }
     }
 

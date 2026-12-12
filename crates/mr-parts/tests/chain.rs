@@ -228,3 +228,20 @@ fn a_restart_drops_the_history() {
     chain.restart();
     assert_eq!(chain.frame(&given, &[view(&g)]).unwrap().words, first, "the history dropped");
 }
+
+/// After a restart the chain's frame is a fresh chain's first on the same input; without one it
+/// is not (the history is used).
+#[test]
+fn a_restarted_chain_gives_a_fresh_chains_first_frame() {
+    let g = graph("spine.graph");
+    let Some(given) = outputs(&g) else { return };
+    let effects = || vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])];
+    let fresh = Chain::new(mr_parts::library(), effects()).frame(&given, &[view(&g)]).unwrap().words;
+    let mut chain = Chain::new(mr_parts::library(), effects());
+    for _ in 0..3 {
+        chain.frame(&given, &[view(&g)]).unwrap();
+    }
+    assert_ne!(chain.frame(&given, &[view(&g)]).unwrap().words, fresh, "no jump: the history is used");
+    chain.restart();
+    assert_eq!(chain.frame(&given, &[view(&g)]).unwrap().words, fresh, "after a jump: as fresh");
+}

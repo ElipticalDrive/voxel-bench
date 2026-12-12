@@ -335,6 +335,45 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
     assert_eq!(value(&s, &bare).unwrap(), first_bare, "the graph's own output changed");
 }
 
+/// The editor says a jump when the camera is set (`place`), not when it flies: a history-holding
+/// post effect's frame after it is the first frame again, and a flight leaves the history.
+#[test]
+fn setting_the_camera_restarts_the_chains_histories() {
+    let lib = mr_parts::library();
+    let g = graph("spine.graph");
+    let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
+    let history = |n: &str, t: &String| {
+        let c = lib.component(n).unwrap();
+        let out = &c.outputs[0];
+        let numbered = mr_parts::frame_numbers().iter().any(|f| c.inputs.iter().any(|p| p.ty == f.ty && p.reads.iter().any(|r| r.0 == f.part)));
+        t == &ty && !numbered && c.inputs.iter().any(|i| i.ty == out.ty && i.name != out.carries[0])
+    };
+    let (effect, _) = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history");
+    let chain = [mr_editor::chain::Effect::new(effect, &[])];
+    let drive = Drive { chain: &chain, held: true, ..Drive::default() };
+    let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let shown = &g.outputs[0].0;
+    let value = |s: &Session| s.outputs().iter().find(|o| &o.name == shown).map(|o| o.words.clone());
+    until(&mut s, &drive, "the chain's output", |s| value(s).is_some());
+    let first = value(&s).unwrap();
+    for _ in 0..4 {
+        another(&mut s, &drive);
+    }
+    assert_ne!(value(&s).unwrap(), first, "{effect}: no history used");
+    // Paused, the jump alone asks the one frame.
+    let drive = Drive { paused: true, ..drive };
+    s.tick(&drive, &mut vec![]);
+    let idle = s.counts().1;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.tick(&drive, &mut vec![]);
+    let n = s.counts().1;
+    assert!(n <= idle + 1, "paused, frames still come");
+    s.jump();
+    until(&mut s, &drive, "the frame after the jump", |s| s.counts().1 > n);
+    assert_eq!(value(&s).unwrap(), first, "{effect}: the history stayed after a jump");
+}
+
 #[test]
 fn a_failure_is_kept_until_restart() {
     let g = graph("columns.graph");

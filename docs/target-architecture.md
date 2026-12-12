@@ -193,6 +193,10 @@ hostile to other instruction sets or platforms without a technical reason.
   output stays selectable beside it, by the means that choose any other output shown.
 - A temporal post effect's history is held by the program, one per post effect, and restarted
   when the view or the world jumps (owner, 2026-12-09).
+- **◇** The boundary or the program says a jump: the next frame does not continue the last (the
+  camera is set to a pose, not flown; the world's setting is changed). The program then
+  restarts every history of the chain, so the first frame after equals a fresh chain's first;
+  the effects know nothing of it.
 - An output node is named for what it gives (colour, distance, the hit), never for a post
   effect that reads it: no graph is made for a post-processing technique, and one graph serves
   every chain of post effects (owner, 2026-12-09).

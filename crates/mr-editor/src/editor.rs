@@ -983,6 +983,13 @@ impl Editor {
                 pose.go(go);
                 pose.turn(yaw, pitch);
             }
+            Command::Place(eye, [yaw, pitch]) => {
+                let pose = self.pose.as_mut().ok_or("no open graph has an input to fly")?;
+                *pose = Pose { eye, yaw, pitch };
+                for open in &mut self.graphs {
+                    open.session.jump();
+                }
+            }
             Command::Speed(s) => {
                 if !(s.is_finite() && s > 0.0) {
                     return Err(format!("no speed to fly at: {s}"));
