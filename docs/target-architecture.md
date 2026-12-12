@@ -420,9 +420,13 @@ needed so far.
   a distinct type, and what is written once per type is written once for all of them.
 - **◇** Delay by a frame, transfer between devices, gating and conversion are written once per
   type (or once for all types) and work on every edge carrying it.
-- **◇** A type may state the form its values are written in: a function of one value, in each
-  API, reading knobs needing recompilation that reach the writer, which leaves a value already
-  in the form unchanged. Every value of the type a node writes passes through it, on an output
+- **◇** A type may state the form its values are written in: a function of one value per API,
+  reading knobs needing recompilation that reach the writer, which leaves a value already in
+  the form unchanged. The type states once, beside itself, that it has a form and its knobs,
+  naming no API; the function's code for each API stands in an extension of that API, which
+  to the rest of the code is part of the API, so shared code holds no API's language for it. A
+  type stating a form that some API's extension lacks is refused, naming the type and the API
+  (the owner, 2026-12-12). Every value of the type a node writes passes through it, on an output
   or to a reader fused with it, on every device; the system applies it knowing only that the
   type states one, and no component writing the type does it itself (derived from the colour
   form, 2026-12-11).

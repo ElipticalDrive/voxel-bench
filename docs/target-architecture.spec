@@ -365,7 +365,9 @@ T10 o  must   all v, w | v != w => field(v) != field(w)       -- one generic typ
 T10a o must   all x | "x is written once per type" => "x is written once for all screen fields"
 T11 p  must   all x | x in "delay by a frame, transfer between devices, gating, conversion" => written_once_per_type(x)
               -- or once for all types; works on every edge carrying the type
-T11a p may    "a type states the form its values are written in: a function of one value, in each API, reading knobs needing recompilation that reach the writer [F6p], leaving a value already in the form unchanged"
+T11a p may    "a type states the form its values are written in: a function of one value per API, reading knobs needing recompilation that reach the writer [F6p], leaving a value already in the form unchanged"
+T11c o:12-12 must "the type states once, beside itself, that it has a form and its knobs, naming no API; the function's code for each API stands in an extension of that API, part of the API to the rest of the code; shared code holds no API's language for it"
+T11d o:12-12 must "a type stating a form that some API's extension lacks is refused, naming the type and the API"
 T11b p must   "every value of a type stating a form that a node writes passes through it, on an output or to a reader fused with it, on every device; the system applies it knowing only that the type states one [T4a]; no component writing the type does it itself"
 
 # What crosses an edge
