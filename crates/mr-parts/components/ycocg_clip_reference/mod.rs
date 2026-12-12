@@ -5,8 +5,7 @@
 //! [`field::clamped_at`]) the least and the greatest of each of the three; the last frame's
 //! colour, its YCoCg outside that box on any of them, is held within it there and taken back to
 //! a colour, rounded to f32, else kept as given. The colour held is blended with the pixel's by
-//! the knob `weight` read as an f32 ([`crate::blend::blend`]). The f32 sums of a technique round
-//! where these do not, so a technique of this subtype states a rounding bound.
+//! the knob `weight` read as an f32 ([`crate::blend::blend`]).
 mod known;
 
 use crate::edges::{camera_data, field};
