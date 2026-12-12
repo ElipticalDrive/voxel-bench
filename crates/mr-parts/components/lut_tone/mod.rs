@@ -40,7 +40,7 @@ fn table(white: f64, size: usize, range: f64) -> Vec<f32> {
         .collect()
 }
 
-pub struct Node {
+pub struct Node<const H: u32> {
     /// The knob `white`, squared.
     w2: f32,
     /// The knob `range`.
@@ -50,14 +50,16 @@ pub struct Node {
 }
 
 /// `toned` per pixel, for scalar code built together.
-#[inline]
-pub fn toned(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    Rgb(c.map(|c| channel(c, &node.t, node.range, node.w2)))
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn toned(node: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb::at::<H>(c.map(|c| channel(c, &node.t, node.range, node.w2)))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| Rgb(c.map(|c| channel(c, &self.t, self.range, self.w2))));
+        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
 }
 
@@ -71,14 +73,15 @@ pub fn component() -> Component {
             KnobDecl { name: "range", default: 16.0, doc: "the brightness the table reaches", ..Default::default() },
         ],
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],
-        code: vec![("scalar", concat!(module_path!(), "::{toned}"))],
+        code: vec![("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         loss: mr_core::Loss::Design,
         ..Component::new(
             "A tone curve by a lookup table: c (1 + c / white²) / (1 + c) at `size` points over [0, range], each channel interpolated linearly (lossy: interpolation between table points).",
             mr_core::node_maker(|k| {
                 let (w, size, range) = (k.get("white"), (k.get("size") as usize).clamp(2, 4096), k.get("range"));
-                Box::new(Node { w2: (w * w) as f32, range: range as f32, t: table(w, size, range) })
+                let t = table(w, size, range);
+                crate::image::formed!(k, H => Box::new(Node::<H> { w2: (w * w) as f32, range: range as f32, t }))
             }),
         )
     }

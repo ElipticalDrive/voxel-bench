@@ -14,19 +14,20 @@ use mr_core::{Component, DynNode, Io, KnobDecl};
 
 /// One colour through the operator whose white is `w2` squared.
 #[inline]
-fn pixel(c: &Rgb, w2: f32) -> Rgb {
+fn pixel(c: &Rgb, w2: f32) -> mr_core::Vec3 {
     let (r, g, b) = (c[0].max(0.0), c[1].max(0.0), c[2].max(0.0));
     let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if l <= 0.0 {
-        return Rgb([0.0; 3]);
+        return [0.0; 3];
     }
     let s = l * (1.0 + l / w2) / (1.0 + l) / l;
-    Rgb([r * s, g * s, b * s])
+    [r * s, g * s, b * s]
 }
 
 const WGSL: &str = concat!(
     field::mean::exact_wgsl!(),
     field::divide::divide_wgsl!(),
+    crate::image::at_wgsl!(),
     "
 fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let w = f32($knob.white);
@@ -36,28 +37,30 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let b = max(c.z, 0.0);
     let l = $self.exact_sum2($self.exact_sum2(0.2126 * r, 0.7152 * g), 0.0722 * b);
     if (l <= 0.0) {
-        return Rgb(0.0, 0.0, 0.0);
+        return $self.at(vec3<f32>(0.0));
     }
     let s = $self.divide($self.divide(l * (1.0 + $self.divide(l, w2)), 1.0 + l), l);
-    return Rgb(r * s, g * s, b * s);
+    return $self.at(vec3<f32>(r * s, g * s, b * s));
 }
 "
 );
 
-pub struct Node {
+pub struct Node<const H: u32> {
     /// The knob `white`, squared.
     w2: f32,
 }
 
 /// `toned` per pixel, for scalar code built together.
-#[inline]
-pub fn toned(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    pixel(c, node.w2)
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn toned(node: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb::at::<H>(pixel(c, node.w2))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| pixel(c, self.w2));
+        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
 }
 
@@ -67,14 +70,14 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the luminance mapped to 1", ..Default::default() }],
         functions: vec![field::map::function("toned", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Reinhard's operator on luminance: L = 0.2126 r + 0.7152 g + 0.0722 b to L (1 + L / white²) / (1 + L), the colour scaled by the ratio (lossy: the reference tones each channel, equal only for grey).",
             mr_core::node_maker(|k| {
                 let w = k.get("white") as f32;
-                Box::new(Node { w2: w * w })
+                crate::image::formed!(k, H => Box::new(Node::<H> { w2: w * w }))
             }),
         )
     }

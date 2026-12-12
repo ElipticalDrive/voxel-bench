@@ -9,7 +9,7 @@ use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node;
+struct Node<const H: u32>;
 
 const INSET: [[f64; 3]; 3] = [
     [0.842479062253094, 0.0784335999999992, 0.0792237451477643],
@@ -26,7 +26,7 @@ const OUTSET: [[f64; 3]; 3] = [
 /// The polynomial's coefficients from the highest power down.
 const SIGMOID: [f64; 7] = [15.5, -40.14, 31.96, -6.868, 0.4298, 0.1191, -0.00232];
 
-fn agx(c: Rgb) -> Rgb {
+fn agx(c: Rgb) -> mr_core::Vec3 {
     let c = c.map(f64::from);
     let by = |m: &[[f64; 3]; 3], c: [f64; 3]| {
         m.map(|r| r.iter().zip(c).map(|(a, b)| a * b).sum::<f64>())
@@ -36,12 +36,12 @@ fn agx(c: Rgb) -> Rgb {
         let x = (v.max(1e-10).log2().clamp(lo, hi) - lo) / (hi - lo);
         SIGMOID.iter().fold(0.0, |p, k| p * x + k)
     });
-    Rgb(by(&OUTSET, s).map(|v| v.max(0.0).powf(2.2) as f32))
+    by(&OUTSET, s).map(|v| v.max(0.0).powf(2.2) as f32)
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| agx(*c));
+        field::map::run(io, |_, c: &Rgb| Rgb::at::<H>(agx(*c)));
     }
 }
 
@@ -54,7 +54,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: AgX tone mapping, its matrices, log2 encoding, polynomial sigmoid and power 2.2 in f64.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H>))),
         )
     }
 }

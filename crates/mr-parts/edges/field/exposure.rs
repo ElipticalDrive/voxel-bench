@@ -39,19 +39,19 @@ pub fn filmic_channel(c: f32, exposure: f32, top: f32) -> f32 {
 /// operation: what the technique computes (its reference states it on its own). No product of three
 /// factors (a GPU compiler may regroup one): 6.25 (x x), and the scale taken once.
 #[inline]
-pub fn neutral(c: Rgb, exposure: f32) -> Rgb {
+pub fn neutral(c: Rgb, exposure: f32) -> mr_core::Vec3 {
     let c = c.map(|v| if v > 0.0 { v } else { 0.0 } * exposure);
     let x = c[0].min(c[1].min(c[2]));
     let offset = if x < 0.08 { x - 6.25 * (x * x) } else { 0.04 };
     let c = c.map(|v| v - offset);
     let peak = c[0].max(c[1].max(c[2]));
     if peak < 0.76 {
-        return Rgb(c);
+        return c;
     }
     let top = 1.0 - 0.0576 / (peak + 0.24 - 0.76);
     let s = top / peak;
     let g = 1.0 - 1.0 / (0.15 * (peak - top) + 1.0);
     let (keep, grey) = (1.0 - g, top * g);
     let scale = s * keep;
-    Rgb(c.map(|v| v * scale + grey))
+    c.map(|v| v * scale + grey)
 }

@@ -13,13 +13,13 @@ use crate::image::Rgb;
 use crate::random;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node {
+struct Node<const H: u32> {
     /// The strength in 4096ths, 0 ..= 4096.
     steps: u32,
     seed: u32,
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let frame = io.input::<View>(1).frame as i32;
@@ -35,7 +35,7 @@ impl DynNode for Node {
             let i = (y * w + x) as usize;
             let c = colours.values[i];
             let grained = |c: f32| ((c as f64 + s * plane[i]) as f32).max(0.0);
-            if self.steps == 0 { c } else { Rgb(c.map(grained)) }
+            Rgb::at::<H>(if self.steps == 0 { *c } else { c.map(grained) })
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
@@ -54,7 +54,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 let steps = ((k.get("strength") as f32).clamp(0.0, 1.0) * 4096.0).floor() as u32;
                 let seed = (k.get("seed") as f32).floor().clamp(0.0, 16777216.0) as u32;
-                Box::new(Node { steps, seed })
+                crate::image::formed!(k, H => Box::new(Node::<H> { steps, seed }))
             }),
         )
     }

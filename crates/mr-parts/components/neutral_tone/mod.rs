@@ -20,6 +20,7 @@ use mr_core::{Component, DynNode, Io};
 const WGSL: &str = concat!(
     field::mean::exact_wgsl!(),
     field::divide::divide_wgsl!(),
+    crate::image::at_wgsl!(),
     "
 fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c0: Rgb) -> Rgb {
     let e = f32($knob.exposure);
@@ -34,7 +35,7 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c0: Rgb) -> Rgb {
         $self.exact_sum2(c.z, -offset));
     let peak = max(c.x, max(c.y, c.z));
     if peak < 0.76 {
-        return Rgb(c.x, c.y, c.z);
+        return $self.at(c);
     }
     let top = $self.exact_sum2(1.0, -$self.divide(0.0576,
         $self.exact_sum2($self.exact_sum2(peak, 0.24), -0.76)));
@@ -44,25 +45,27 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c0: Rgb) -> Rgb {
     let keep = $self.exact_sum2(1.0, -g);
     let grey = top * g;
     let scale = s * keep;
-    return Rgb($self.exact_sum2(c.x * scale, grey), $self.exact_sum2(c.y * scale, grey),
-        $self.exact_sum2(c.z * scale, grey));
+    return $self.at(vec3<f32>($self.exact_sum2(c.x * scale, grey),
+        $self.exact_sum2(c.y * scale, grey), $self.exact_sum2(c.z * scale, grey)));
 }
 "
 );
 
-pub struct Node {
+pub struct Node<const H: u32> {
     exposure: f32,
 }
 
 /// `toned` per pixel, for scalar code built together.
-#[inline]
-pub fn toned(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    neutral(*c, node.exposure)
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn toned(node: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb::at::<H>(neutral(*c, node.exposure))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| neutral(*c, self.exposure));
+        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
 }
 
@@ -72,11 +75,13 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: field::exposure::NEUTRAL.to_vec(),
         functions: vec![field::map::function("toned", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
         meta: &[("is", "technique"), ("effect", "neutral")],
         ..Component::new(
             "Khronos PBR Neutral: the smallest channel's offset taken off; a peak past 0.76 compressed towards 1 and the colour desaturated towards it.",
-            mr_core::node_maker(|k| Box::new(Node { exposure: k.get("exposure") as f32 })),
+            mr_core::node_maker(|k| {
+                crate::image::formed!(k, H => Box::new(Node::<H> { exposure: k.get("exposure") as f32 }))
+            }),
         )
     }
 }
@@ -90,8 +95,8 @@ mod tests {
     /// the WGSL literals, read as f64 and then as f32, are the f32 values Rust reads.
     #[test]
     fn black_bright_ramp_and_literals() {
-        assert_eq!(neutral(Rgb([0.0; 3]), 1.0), Rgb([0.0; 3]));
-        assert_eq!(neutral(Rgb([-1.0, -2.0, -3.0]), 1.0), Rgb([0.0; 3]));
+        assert_eq!(neutral(Rgb([0.0; 3]), 1.0), [0.0; 3]);
+        assert_eq!(neutral(Rgb([-1.0, -2.0, -3.0]), 1.0), [0.0; 3]);
         for c in [[1e4, 0.0, 0.0], [0.0, 1e4, 3.0], [1e4; 3]] {
             let t = neutral(Rgb(c), 1.0);
             assert!(t.iter().all(|&v| (0.999..=1.0).contains(&v)), "{c:?}: {t:?}");

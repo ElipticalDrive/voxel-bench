@@ -47,12 +47,14 @@ fn sigmoid(v: f32) -> f32 {
 
 /// The colour `c` tone mapped.
 #[inline]
-fn agx(c: Rgb) -> Rgb {
+fn agx(c: Rgb) -> mr_core::Vec3 {
     let s = times(&INSET, *c).map(sigmoid);
-    Rgb(times(&OUTSET, s).map(|v| if v > 0.0 { v.powf(2.2) } else { 0.0 }))
+    times(&OUTSET, s).map(|v| if v > 0.0 { v.powf(2.2) } else { 0.0 })
 }
 
-const WGSL: &str = "
+const WGSL: &str = concat!(
+    crate::image::at_wgsl!(),
+    "
 fn $self.row(r: vec3<f32>, c: vec3<f32>) -> f32 {
     return r.x * c.x + r.y * c.y + r.z * c.z;
 }
@@ -76,25 +78,28 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
         $self.sigmoid($self.row(vec3<f32>(0.042328242, 0.87846863, 0.07916613), k)),
         $self.sigmoid($self.row(vec3<f32>(0.042375654, 0.0784336, 0.879143), k)),
     );
-    return Rgb(
+    return $self.at(vec3<f32>(
         $self.power($self.row(vec3<f32>(1.196879, -0.09802088, -0.09902974), s)),
         $self.power($self.row(vec3<f32>(-0.052896854, 1.1519032, -0.098961174), s)),
         $self.power($self.row(vec3<f32>(-0.052971635, -0.09804345, 1.1510737), s)),
-    );
+    ));
 }
-";
+"
+);
 
-pub struct Node;
+pub struct Node<const H: u32>;
 
 /// `toned` per pixel, for scalar code built together.
-#[inline]
-pub fn toned(_: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-    agx(*c)
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn toned(_: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb::at::<H>(agx(*c))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| agx(*c));
+        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
 }
 
@@ -103,13 +108,13 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         functions: vec![field::map::function("toned", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{toned}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
         meta: &[("is", "technique"), ("effect", "agx")],
         // Rounding on a GPU: 135 steps seen on NVIDIA, 143 on llvmpipe.
         loss: mr_core::Loss::Rounding(&[("cpu", 124), ("gpu", 143)]),
         ..Component::new(
             "AgX tone mapping: into the inset space, log2 within 16.5 stops, a polynomial sigmoid, back out and to linear by the power 2.2.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H>))),
         )
     }
 }
@@ -123,8 +128,8 @@ mod tests {
     /// gives the same white; the curve rises with the brightness of a grey.
     #[test]
     fn black_stays_and_the_bright_end_is_white() {
-        assert_eq!(agx(Rgb([0.0; 3])), Rgb([0.0; 3]));
-        assert_eq!(agx(Rgb([-1.0, -2.0, -3.0])), Rgb([0.0; 3]));
+        assert_eq!(agx(Rgb([0.0; 3])), [0.0; 3]);
+        assert_eq!(agx(Rgb([-1.0, -2.0, -3.0])), [0.0; 3]);
         let white = agx(Rgb([1e4; 3]));
         let (red, cyan) = (agx(Rgb([1e4, 0.0, 0.0])), agx(Rgb([0.0, 1e4, 1e4])));
         assert_eq!(red.map(f32::to_bits), cyan.map(f32::to_bits));

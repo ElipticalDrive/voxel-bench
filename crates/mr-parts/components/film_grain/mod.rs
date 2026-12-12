@@ -28,31 +28,32 @@ fn offset(px: [u32; 2], s: f32, seed: u32, frame: u32) -> f32 {
 
 /// The colour `c` of pixel `px` with its grain in frame `frame`.
 #[inline]
-fn grain(px: [u32; 2], c: &Rgb, node: &Node, frame: u32) -> Rgb {
+fn grain<const H: u32>(px: [u32; 2], c: &Rgb, node: &Node<H>, frame: u32) -> mr_core::Vec3 {
     if node.strength == 0.0 {
-        return *c;
+        return **c;
     }
     let g = offset(px, node.strength, node.seed, frame);
-    Rgb(c.map(|c| (c + g).max(0.0)))
+    c.map(|c| (c + g).max(0.0))
 }
 
 const WGSL: &str = concat!(
     "\n",
     crate::random::hash_wgsl!(),
+    crate::image::at_wgsl!(),
     "fn $self.grained(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let s = floor(clamp(f32($knob.strength), 0.0, 1.0) * 4096.0) * 0.000244140625;
     if s == 0.0 {
-        return c;
+        return $self.at(vec3<f32>(c.x, c.y, c.z));
     }
     let seed = u32(clamp(floor(f32($knob.seed)), 0.0, 16777216.0));
     let h = $self.hash3(seed, i32(px.x), i32(px.y), i32($any.view(0u).frame)) >> 20u;
     let g = s * (f32(h) * 0.000244140625 - 0.5);
-    return Rgb(max(c.x + g, 0.0), max(c.y + g, 0.0), max(c.z + g, 0.0));
+    return $self.at(max(vec3<f32>(c.x + g, c.y + g, c.z + g), vec3<f32>(0.0)));
 }
 "
 );
 
-pub struct Node {
+pub struct Node<const H: u32> {
     /// The strength, a whole number of 4096ths from 0 to 1.
     strength: f32,
     /// The seed, 0 ..= [`MOST_SEED`].
@@ -60,15 +61,17 @@ pub struct Node {
 }
 
 /// `grained` per pixel, for scalar code built together.
-#[inline]
-pub fn grained(node: &Node, px: [u32; 2], _: [u32; 2], c: &Rgb, view: &View) -> Rgb {
-    grain(px, c, node, view.frame)
+impl<const H: u32> Node<H> {
+    #[inline]
+    pub fn grained(node: &Self, px: [u32; 2], _: [u32; 2], c: &Rgb, view: &View) -> Rgb {
+        Rgb::at::<H>(grain(px, c, node, view.frame))
+    }
 }
 
-impl DynNode for Node {
+impl<const H: u32> DynNode for Node<H> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let frame = io.input::<View>(1).frame;
-        field::map::run(io, |px, c: &Rgb| grain(px, c, self, frame));
+        field::map::run(io, |px, c: &Rgb| Rgb::at::<H>(grain(px, c, self, frame)));
     }
 }
 
@@ -78,15 +81,13 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("grained").carries("colour")],
         knobs: crate::edges::field::knobs::GRAIN.to_vec(),
         functions: vec![field::map::also_whole(field::map::function("grained", camera_data::pixels), 1)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{grained}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::grained}"))],
         meta: &[("is", "technique"), ("effect", "grain")],
         ..Component::new(
             "Film grain: each pixel's channels moved by strength times a hash of the pixel, a seed and the frame's number, less 1/2.",
             mr_core::node_maker(|k| {
-                Box::new(Node {
-                    strength: strength(k.get("strength")),
-                    seed: field::window::whole(k.get("seed"), 0, MOST_SEED),
-                })
+                let (strength, seed) = (strength(k.get("strength")), field::window::whole(k.get("seed"), 0, MOST_SEED));
+                crate::image::formed!(k, H => Box::new(Node::<H> { strength, seed }))
             }),
         )
     }
@@ -110,8 +111,8 @@ mod tests {
     #[test]
     fn grain_is_bounded_exact_and_0_gives_the_input() {
         let c = Rgb([0.3, -0.0, 7.5]);
-        let off = Node { strength: 0.0, seed: 3 };
-        let on = Node { strength: 1.0, seed: 3 };
+        let off = Node::<4> { strength: 0.0, seed: 3 };
+        let on = Node::<4> { strength: 1.0, seed: 3 };
         let (mut sum, mut differ) = (0.0, 0);
         for y in 0..64 {
             for x in 0..64 {
