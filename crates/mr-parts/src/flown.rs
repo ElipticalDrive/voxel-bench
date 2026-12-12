@@ -136,12 +136,31 @@ pub struct Given {
 impl Given {
     /// Of the input nodes of `graph`.
     pub fn of(graph: &Graph, lib: &Library) -> Result<Given, String> {
+        Given::made(graph, lib, false)
+    }
+
+    /// Of the input nodes of `graph`, each holding every part of its type, not only those its
+    /// readers read (where the type stores a value so whole): the whole view a program hands
+    /// the chain of post effects.
+    pub fn whole(graph: &Graph, lib: &Library) -> Result<Given, String> {
+        Given::made(graph, lib, true)
+    }
+
+    fn made(graph: &Graph, lib: &Library, whole: bool) -> Result<Given, String> {
         let mut values = vec![];
         // An input of a type of members is given as its members ([`mr_core::members`]).
         let traced = mr_core::features::apply(graph, lib).ok().and_then(|(g, _)| mr_core::members::traced(&g, lib).ok());
         let graph = traced.as_ref().map_or(graph, |(g, _)| g);
         for i in &graph.inputs {
-            let (element, port) = crate::input_held(graph, lib, &i.name)?;
+            let (mut element, mut port) = crate::input_held(graph, lib, &i.name)?;
+            if whole {
+                let of = input::stored_type(lib, &i.ty)?;
+                let all = of.parts.as_ref().map_or(0, |p| ((1u64 << p.parts.len()) - 1) as u32);
+                let wide = of.holding(all);
+                if wide.stored.is_some() {
+                    (element, port) = (InputElement::given(&i.ty, &of, all), wide);
+                }
+            }
             let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));
             values.push((i.name.clone(), element, port, words));
         }

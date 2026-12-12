@@ -97,6 +97,20 @@ impl Chain {
         Ok(())
     }
 
+    /// Which of `outputs` the chain refines: the one of the type its first effect refines; `None`
+    /// where it holds no effect or not one of `outputs` is of that type.
+    pub fn refines(&self, outputs: &[Output]) -> Option<usize> {
+        let c = self.lib.component(&self.effects.first()?.component)?;
+        let refined = carried(&c)?.carries[0];
+        let input = c.inputs.iter().find(|i| i.name == refined)?;
+        let ty = input.category_name();
+        let at: Vec<usize> = (0..outputs.len()).filter(|&k| outputs[k].ty == ty).collect();
+        match at[..] {
+            [k] => Some(k),
+            _ => None,
+        }
+    }
+
     /// The graph running the chain on values of the types `given` (in this order, the input
     /// nodes [`given_name`]), its output [`OUTPUT`]; refused when an effect is not in the library,
     /// carries no input to its output, or needs a type nothing given is of (named).
@@ -152,16 +166,17 @@ impl Chain {
         Graph::parse_in(&text, &self.lib)
     }
 
-    /// The chain run once on `outputs` (a graph's after a frame) and `view` (the view's input
-    /// value as the program holds it): the last effect's output. Each is taken as the parts its
+    /// The chain run once on `outputs` (a graph's after a frame) and `views` (the values of the
+    /// inputs the program drives, each holding every part of its type: the whole view): the
+    /// last effect's output. Each is taken as the parts its
     /// effects read, those besides dropped where it enters ([`mr_core::input::narrowed`]). The program is made at the
     /// first frame and anew when the types given change (its histories then start again).
-    pub fn frame(&mut self, outputs: &[Output], view: &(String, InputElement, Vec<u32>)) -> Result<Output, String> {
+    pub fn frame(&mut self, outputs: &[Output], views: &[Given]) -> Result<Output, String> {
         let mut given: Vec<Given> = outputs
             .iter()
             .map(|o| (o.name.clone(), InputElement { ty: o.ty.clone(), parts: o.parts.clone() }, o.words.to_vec()))
             .collect();
-        given.push(view.clone());
+        given.extend(views.iter().cloned());
         let elements: Vec<InputElement> = given.iter().map(|g| g.1.clone()).collect();
         if self.run.as_ref().is_none_or(|(was, _)| *was != elements) {
             let graph = self.graph(&elements)?;

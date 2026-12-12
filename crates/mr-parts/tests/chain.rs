@@ -93,7 +93,7 @@ fn a_tone_curve_is_the_curve_on_the_host() {
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(curve), &[("white", 4.0)])]);
     for white in [4.0f32, 1.5] {
         chain.set_knob(0, "white", white as f64).unwrap();
-        let toned = floats(&chain.frame(&given, &view(&g)).unwrap());
+        let toned = floats(&chain.frame(&given, &[view(&g)]).unwrap());
         let w2 = white * white;
         let want: Vec<f32> = colours.iter().map(|&c| {
             let c = if c > 0.0 { c } else { 0.0 };
@@ -141,7 +141,7 @@ fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> 
     let mut all: Vec<InputElement> = given.iter().map(|o| InputElement { ty: o.ty.clone(), parts: o.parts.clone() }).collect();
     all.push(seen.1.clone());
     let bound = mr_testing::rounding_bound(&lib, &chain.graph(&all)?);
-    let frames = (0..2).map(|_| chain.frame(given, &seen).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
+    let frames = (0..2).map(|_| chain.frame(given, std::slice::from_ref(&seen)).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
     Ok((frames, bound))
 }
 
@@ -222,9 +222,9 @@ fn a_restart_drops_the_history() {
     let g = graph("spine.graph");
     let Some(given) = outputs(&g) else { return };
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])]);
-    let first = chain.frame(&given, &view(&g)).unwrap().words;
-    let second = chain.frame(&given, &view(&g)).unwrap().words;
+    let first = chain.frame(&given, &[view(&g)]).unwrap().words;
+    let second = chain.frame(&given, &[view(&g)]).unwrap().words;
     assert_ne!(first, second, "the history kept");
     chain.restart();
-    assert_eq!(chain.frame(&given, &view(&g)).unwrap().words, first, "the history dropped");
+    assert_eq!(chain.frame(&given, &[view(&g)]).unwrap().words, first, "the history dropped");
 }

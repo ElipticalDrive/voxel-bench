@@ -687,6 +687,8 @@ fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
 /// The feeds of one program's input nodes.
 pub struct Boundary {
     given: Given,
+    /// The same inputs holding every part of their types: the chain's.
+    whole: Given,
     steered: Vec<(String, Viewpoint)>,
     sizes: Vec<(String, Dimensions)>,
     feeder: Feeder,
@@ -705,6 +707,9 @@ pub struct Values {
     pub driven: Vec<InputValue>,
     /// Those of the worlds (none: as they were).
     pub worlds: Vec<InputValue>,
+    /// Those driven, each holding every part of its type: the whole view the chain of post
+    /// effects is given.
+    pub whole: Vec<InputValue>,
 }
 
 impl Boundary {
@@ -717,6 +722,7 @@ impl Boundary {
         let graph = Graph { inputs: read.inputs.clone(), ..Graph::default() };
         Ok(Boundary {
             given: Given::of(&read, lib)?,
+            whole: Given::whole(&read, lib)?,
             steered: flown::steered(&graph, lib),
             sizes: mr_parts::dimensioned(&mr_parts::inputs_of(&graph)),
             feeder,
@@ -742,19 +748,22 @@ impl Boundary {
             fields.extend(self.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
         }
         self.frames = self.frames.wrapping_add(1);
+        let mut whole = fields.clone();
         fields.extend(self.given.numbered(self.frames));
-        for (name, set) in &mut fields {
+        whole.extend(self.whole.numbered(self.frames));
+        for (name, set) in fields.iter_mut().chain(&mut whole) {
             set.retain(|f| !self.typed.iter().any(|t| t.0 == *name && t.1 == f.0));
         }
         // An input none of whose fields is driven keeps its value in the graph, given all the
         // same: it may have been driven before.
         let driven = self.given.words(fields)?;
+        let whole = self.whole.words(whole)?;
         let mut worlds = vec![];
         if !held || self.fed == 0 {
             worlds = self.feeder.values();
             self.fed += 1;
         }
-        Ok(Values { driven, worlds })
+        Ok(Values { driven, worlds, whole })
     }
 
     /// The worlds' first values again (the whole world) for the fed inputs of `inputs`, whose
@@ -841,7 +850,7 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
             if stop.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let Values { driven, worlds: next } = before.values(None, Some([1, 1]), false)?;
+            let Values { driven, worlds: next, .. } = before.values(None, Some([1, 1]), false)?;
             if n < of.fed && next != last {
                 check.feed(driven.into_iter().chain(next.clone()).collect()).map_err(|f| format!("the reference failed: {f}"))?;
             }
