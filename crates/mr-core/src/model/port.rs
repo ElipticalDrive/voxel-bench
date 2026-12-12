@@ -55,11 +55,6 @@ pub struct Port {
     /// the same names (its own type, or another), it also passes on the demand for parts
     /// ([`Parts`]): what its readers read, the input must hold.
     pub carries: Vec<&'static str>,
-    /// For an output: the features that do not apply to its value, by name, one by one (it is
-    /// the same with each on or off: a depth to shading, say). A view requesting one does not
-    /// need it supported here ([`crate::features`]); a feature neither supported nor stated so
-    /// is not supported.
-    pub unaffected_by: Vec<Feature>,
     /// The parts its type states that providers give on demand ([`Parts`]), stated by the
     /// edge type.
     pub parts: Option<Parts>,
@@ -83,7 +78,8 @@ pub struct Port {
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
 /// a name and one sentence saying what it is, declared once by the edge type with its port
 /// ([`Port::category`](field@Port::category)). A container type's category is of its
-/// element's ([`Category::of`]): its name is the container's, "of", and the element's.
+/// element's ([`Category::of`]): its name is the container's, "of", and the element's. It
+/// declares, knowing no node, the kinds of information its values carry ([`Kind`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Category {
     /// The category's own name (for a container, without its element's).
@@ -92,12 +88,34 @@ pub struct Category {
     pub doc: &'static str,
     /// For a container type: its element's category.
     pub of: Option<&'static Category>,
+    /// The kinds of information its values carry (a container's: these and its element's).
+    pub kinds: &'static [Kind],
+}
+
+/// A kind of information values of a type carry, declared by the library: a name and what it
+/// is. An edge type's category declares the kinds its values carry ([`Category::carrying`]), a
+/// feature the kinds it concerns ([`Feature::concerns`](field@Feature::concerns)); an output is
+/// asked a feature only by a reader whose type carries a kind it concerns ([`crate::features`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    /// The kind's name.
+    pub name: &'static str,
+    /// What the kind is.
+    pub doc: &'static str,
 }
 
 impl Category {
-    /// A category named `name` saying `doc`.
+    /// A category named `name` saying `doc`, carrying no kind of information.
     pub const fn new(name: &'static str, doc: &'static str) -> Category {
-        Category { name, doc, of: None }
+        Category { name, doc, of: None, kinds: &[] }
+    }
+    /// This category, its values carrying the kinds of information `kinds`.
+    pub const fn carrying(self, kinds: &'static [Kind]) -> Category {
+        Category { kinds, ..self }
+    }
+    /// Whether its values carry kind `kind`: its own kinds or, for a container, its element's.
+    pub fn carries(&self, kind: &Kind) -> bool {
+        self.kinds.contains(kind) || self.of.is_some_and(|e| e.carries(kind))
     }
     /// This container category holding elements of category `element`.
     pub const fn of(self, element: &'static Category) -> Category {
@@ -140,6 +158,9 @@ pub struct Feature {
     pub name: &'static str,
     /// What the feature is.
     pub doc: &'static str,
+    /// The kinds of information it concerns ([`Kind`]): a reader is asked to have it supported
+    /// only where its type carries one of them.
+    pub concerns: &'static [Kind],
 }
 
 /// What a node needs of one of its inputs.
@@ -175,7 +196,6 @@ impl Port {
             empty: None,
             only_with: vec![],
             carries: vec![],
-            unaffected_by: vec![],
             parts: None,
             reads: vec![],
             gives: vec![],
@@ -415,12 +435,6 @@ impl Port {
     /// ([`Port::carries`](field@Port::carries)).
     pub fn carries(mut self, input: &'static str) -> Port {
         self.carries.push(input);
-        self
-    }
-    /// An output to whose value `feature` does not apply
-    /// ([`Port::unaffected_by`](field@Port::unaffected_by)).
-    pub fn unaffected_by(mut self, feature: Feature) -> Port {
-        self.unaffected_by.push(feature);
         self
     }
     /// States an optional function of the port's type (for the edge type's constructor).

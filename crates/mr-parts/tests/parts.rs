@@ -30,7 +30,7 @@ use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
-const SHINE: Feature = Feature { name: "shine", doc: "planted" };
+const SHINE: Feature = Feature { name: "shine", doc: "planted", concerns: &[] };
 
 /// The library's native API and its API holding words, by their facts.
 static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();

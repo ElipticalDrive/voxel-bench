@@ -21,12 +21,15 @@
 
 use mr_core::{Feature, TypePart};
 
+use crate::image::COLOUR;
+
 /// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
 /// Without it a face shows its material's colour as it is and a miss is black; a port reading
 /// lights exists only with it.
 pub const LIGHTING: Feature = Feature {
     name: "lighting",
     doc: "light on each face by the side it faces, the sky on a miss; without it: material colours as they are, a miss black",
+    concerns: &[COLOUR],
 };
 
 /// Textures: a picture on the faces of a block in place of its material's one flat colour.
@@ -35,6 +38,7 @@ pub const LIGHTING: Feature = Feature {
 pub const TEXTURES: Feature = Feature {
     name: "textures",
     doc: "a picture on the faces of blocks, the texel at the place hit in place of the material's flat colour; without it: flat colours",
+    concerns: &[COLOUR],
 };
 
 /// Transparency: a material letting through a share of the light, described by a texture of the
@@ -43,6 +47,7 @@ pub const TEXTURES: Feature = Feature {
 pub const TRANSPARENCY: Feature = Feature {
     name: "transparency",
     doc: "a surface letting through the share of light its material's texture describes, what lies behind seen through it; without it: every surface opaque",
+    concerns: &[COLOUR],
 };
 
 /// Media: the world's media ([`crate::edges::the_world::lighting::media`]) between the eye and
@@ -51,6 +56,7 @@ pub const TRANSPARENCY: Feature = Feature {
 pub const MEDIA: Feature = Feature {
     name: "media",
     doc: "the world's media between the eye and what it sees, taking light away and scattering it in; without it: empty space",
+    concerns: &[COLOUR],
 };
 
 /// Textures on meshes: each corner of a triangle holds where it lies in the world's texture map
@@ -59,6 +65,7 @@ pub const MEDIA: Feature = Feature {
 pub const MESH_TEXTURES: Feature = Feature {
     name: "mesh_textures",
     doc: "texture coordinates on the corners of triangles, into the world's one texture map; without it: triangles hold none",
+    concerns: &[COLOUR],
 };
 
 /// A feature as a part of a type holding it: of a node's set of features

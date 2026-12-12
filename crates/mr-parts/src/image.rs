@@ -4,6 +4,12 @@ use std::{fs, io, path::Path};
 
 use crate::display::Display;
 
+/// Colour: the kind of information a colour of any form carries, declared once here with the
+/// colour types ([`mr_core::Category::carrying`]); the features changing what is seen concern it
+/// ([`crate::featured`]).
+pub const COLOUR: mr_core::Kind =
+    mr_core::Kind { name: "colour", doc: "what is seen at a place: red, green and blue, of any form" };
+
 /// A linear colour: red, green and blue in linear light, in the form colour leaves the renderer:
 /// linear and signed, 1.0 the full white of SDR, below zero a colour outside the primaries (kept),
 /// clipped above at 2^headroom by the shading and lighting that make it ([`Rgb::at`]); the precision,
@@ -48,7 +54,8 @@ impl mr_core::Element for Rgb {
     const TYPES: &'static [mr_core::ApiType] = &[];
     const SHARED: Option<&'static str> = Some("Rgb");
     const CATEGORY: mr_core::Category =
-        mr_core::Category::new("colours", "Red, green and blue in linear light, unbounded.");
+        mr_core::Category::new("colours", "Red, green and blue in linear light, unbounded.")
+            .carrying(&[COLOUR]);
     const FIELDS: &'static [mr_core::Field] = <mr_core::Vec3 as mr_core::Element>::FIELDS;
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {

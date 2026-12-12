@@ -27,7 +27,8 @@ impl Element for Rgb8 {
     const CATEGORY: Category = Category::new(
         "colours of 8 bits",
         "Red, green and blue of 8 bits each, packed in one word.",
-    );
+    )
+    .carrying(&[crate::image::COLOUR]);
     const WORDS: usize = 1;
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "u32", decls: "" }];
     #[inline]

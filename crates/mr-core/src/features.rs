@@ -15,12 +15,15 @@
 //! supports what the port it shows supports; two outputs of one graph may support different
 //! sets.
 //!
-//! Support holds per output: every output node a view reaches supports each feature the view
-//! requests, or its port states that the feature does not apply to its value
-//! ([`Port::unaffected_by`], carried as support is); else the graph is refused, naming the
-//! output and the edges into the reader where support is lost (followed back through the
-//! outputs carrying a value that lacks it too). A reader elsewhere supporting it does not make up
-//! for it. The refusal is given only where no other refusal of the graph is: it never hides one.
+//! Support is asked by the edge: an output is asked a feature only where the input reading it
+//! asks for it, and an input asks for the features requested of it that concern a kind of
+//! information its type carries ([`crate::Kind`]: the type's category declares the kinds its
+//! values carry, a feature the kinds it concerns). A graph's output is read by what shows or
+//! takes it, of the output's own type, asking as any input does; an output whose type carries no
+//! kind a requested feature concerns is asked nothing. An output asked a feature it does not
+//! support refuses the graph, naming the output and the edges into the reader where support is
+//! lost (followed back through carried inputs that ask for it, whose writers lack it too). The
+//! refusal is given only where no other refusal of the graph is: it never hides one.
 //!
 //! Features are requested where the view enters the graph: a type states the parts its input
 //! node requests by its knobs ([`crate::Parts::stated`], `input view : T lighting=1`), and
@@ -93,9 +96,8 @@ pub fn supported_by(c: &Component, p: usize, bound: impl Fn(&str) -> bool) -> BT
     own
 }
 
-/// Per (node, output) of `graph`, the features it supports (see the module's text); with
-/// `inapplicable`, those its port states do not apply to its value too.
-fn supports(graph: &Graph, comps: &[Option<Component>], inapplicable: bool) -> HashMap<PortAt, BTreeSet<&'static str>> {
+/// Per (node, output) of `graph`, the features it supports (see the module's text).
+fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTreeSet<&'static str>> {
     let port_at = |e: &End| -> Option<PortAt> {
         let n = graph.nodes.iter().position(|s| s.id == e.node)?;
         let p = comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?;
@@ -107,11 +109,7 @@ fn supports(graph: &Graph, comps: &[Option<Component>], inapplicable: bool) -> H
     for (n, c) in comps.iter().enumerate() {
         let Some(c) = c else { continue };
         for (p, out) in c.outputs.iter().enumerate() {
-            let mut own = supported_by(c, p, |input| bound(n, input));
-            if inapplicable {
-                own.extend(out.unaffected_by.iter().map(|f| f.name));
-            }
-            supports.insert((n, p), own);
+            supports.insert((n, p), supported_by(c, p, |input| bound(n, input)));
             let sources = out
                 .carries
                 .iter()
@@ -179,7 +177,7 @@ pub type Applied = (Graph, Vec<Supported>, Vec<usize>, Vec<Invalid>);
 /// [`apply`], with per edge kept its index in `graph`.
 pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<Invalid>> {
     let comps: Vec<Option<Component>> = graph.nodes.iter().map(|n| lib.component(&n.component)).collect();
-    let supports = supports(graph, &comps, false);
+    let supports = supports(graph, &comps);
     let mut errors = vec![];
     let library = declared(lib);
     let node_of = |e: &End| graph.nodes.iter().position(|s| s.id == e.node);
@@ -266,16 +264,22 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
     if errors.is_empty() { Ok((out, report, origins, lacking(graph, lib, &comps))) } else { Err(errors) }
 }
 
-/// The refusals of support per output: every output node a view reaches supports each feature
-/// the view requests, or its port states it does not apply (see the module's text).
+/// The refusals of support: a graph's output asked a feature it does not support, asked by its
+/// reader, of the output's type, as any input asks (see the module's text).
 fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Invalid> {
-    let accounted = supports(graph, comps, true);
+    let accounted = supports(graph, comps);
+    let library = declared(lib);
+    // Whether a reader of `port`'s type asks for `f`: the type carries a kind `f` concerns.
+    let asks = |port: &Port, f: &str| {
+        let concerns = library.get(f).map_or(&[][..], |f| f.concerns);
+        port.category.is_some_and(|c| concerns.iter().any(|k| c.carries(k)))
+    };
     let port_of = |e: &End| -> Option<PortAt> {
         let n = graph.nodes.iter().position(|s| s.id == e.node)?;
         Some((n, comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
     };
     // The edges into the reader where `at`'s support of `f` is lost: followed back through a
-    // carried input whose writer the request reaches and lacks it too.
+    // carried input asking for it whose writer the request reaches and lacks it too.
     let lost = |mut at: PortAt, f: &str| -> Vec<String> {
         let mut seen = HashSet::from([at]);
         'back: loop {
@@ -285,7 +289,9 @@ fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Inv
                 let to = |e: &&crate::graph::EdgeSpec| e.to.node == *id && input.is_none_or(|i| e.to.port == i);
                 graph.edges.iter().filter(to).filter(|e| reached(&e.from)).collect()
             };
-            for input in &comps[at.0].as_ref().expect("known").outputs[at.1].carries {
+            let c = comps[at.0].as_ref().expect("known");
+            let asking = |input: &&&str| c.inputs.iter().find(|i| i.name == **input).is_some_and(|i| asks(i, f));
+            for input in c.outputs[at.1].carries.iter().filter(asking) {
                 for e in into(Some(input)) {
                     if let Some(s) = port_of(&e.from)
                         && !accounted[&s].contains(f)
@@ -302,15 +308,16 @@ fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Inv
     let mut errors = vec![];
     for (name, end) in &graph.outputs {
         let Some(at) = port_of(end) else { continue };
-        let (asked, views) = requested(graph, lib, &end.node);
-        for f in asked.iter().filter(|f| !accounted[&at].contains(*f)) {
+        let (requested, views) = requested(graph, lib, &end.node);
+        let port = &comps[at.0].as_ref().expect("known").outputs[at.1];
+        for f in requested.iter().filter(|f| asks(port, f) && !accounted[&at].contains(*f)) {
             let edges = lost(at, f);
             errors.push(Invalid::unfit(
                 name,
                 format!(
                     "its {} `{f}`, which this output does not support: support is lost at {}, a reader \
-                     neither supporting it nor carrying it on (a feature that does not apply to the output's value is \
-                     stated so on its port)",
+                     neither supporting it nor carrying it on (its reader, of the output's type, asks for it: the \
+                     type carries a kind of information the feature concerns)",
                     match views.len() {
                         1 => format!("view {} requests", named(views.iter().map(String::as_str))),
                         _ => format!("views {} request", named(views.iter().map(String::as_str))),

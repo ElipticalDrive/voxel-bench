@@ -11,16 +11,18 @@ use mr_testing::{recorded, unopened};
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, Extent, Feature, FnDecl, Graph, Io, Knobs,
-    Library, Options, Out, Port, Program, Read, Stored, Value, Write,
+    Access, ApiType, Builds, Category, Component, Domain, DynNode, Extent, Feature, FnDecl, Graph, Io,
+    Kind, Knobs, Library, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
 use mr_parts::planted::sight::Sight;
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u32 = SIZE[0] * SIZE[1];
-const SHINE: Feature = Feature { name: "shine", doc: "planted" };
-const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
+/// The planted kind of information the planted features concern, carried by a list.
+const LOOK: Kind = Kind { name: "look", doc: "planted" };
+const SHINE: Feature = Feature { name: "shine", doc: "planted", concerns: &[LOOK] };
+const GLEAM: Feature = Feature { name: "gleam", doc: "planted", concerns: &[LOOK] };
 
 /// The library's native API and its API holding words, by their facts.
 static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
@@ -43,13 +45,29 @@ fn list_download(w: &[u32], _: Option<Value>) -> Value {
     Box::new(w.to_vec())
 }
 
-/// A list of words over the frame (or a size), one `u32` per element.
+/// A list of words over the frame (or a size), one `u32` per element, carrying the planted kind.
 fn list(name: &'static str) -> Port {
     static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
             types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
             ..Stored::new(1, list_upload, list_download)
+        })
+        .code(apis().0, planted::grid::CODE)
+        .category(Category::new("Vec<u32>", "A planted list of words.").carrying(&[LOOK]))
+}
+
+/// Words over the frame carrying no kind of information: no feature concerns them.
+struct Marks(Vec<u32>);
+
+fn marks(name: &'static str) -> Port {
+    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+    let upload = |v: &Value| v.downcast_ref::<Marks>().expect("marks").0.clone();
+    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Marks(w.to_vec())) };
+    Port::of::<Marks>(name)
+        .stored(Stored {
+            types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
+            ..Stored::new(1, upload, download)
         })
         .code(apis().0, planted::grid::CODE)
 }
@@ -180,10 +198,11 @@ fn two_views() -> Component {
     component(inputs, vec![list("out")], over_frame("ramp", &[]), new, planted::RAMP, RAMP)
 }
 
-/// `two_views` whose output states that `shine` does not apply to its value (a diagnostic's).
+/// `two_views` whose output's type carries no kind of information `shine` concerns (a
+/// diagnostic's): asked nothing.
 fn unshining() -> Component {
     let mut c = two_views();
-    c.outputs[0] = c.outputs[0].clone().unaffected_by(SHINE);
+    c.outputs[0] = marks("out");
     c
 }
 
@@ -384,11 +403,11 @@ fn a_request_an_inner_edge_cannot_support_is_refused_naming_it() {
     assert!(all.iter().all(|i| i.unfit), "the wiring does not fit, not a fault: {e}");
 }
 
-/// An output whose port states that the feature requested does not apply to its value (a
-/// diagnostic's) stands beside a view requesting it, where the same output without the statement
-/// is refused (above).
+/// An output whose type carries no kind of information the feature requested concerns (a
+/// diagnostic's) is asked nothing: it stands beside a view requesting it, where the same output
+/// of a type carrying such a kind is refused (above).
 #[test]
-fn an_output_a_feature_does_not_apply_to_stands_beside_a_request() {
+fn an_output_of_a_type_no_feature_concerns_is_asked_nothing() {
     let body = "node z = size\nnode r = ramp\nnode n = vglint\nnode q = pass_sight\nnode t = unshining\n\
         input v : Vec<Sight<0>> shine=1\nedge z.size -> r.size\nedge z.size -> n.size\nedge z.size -> t.size\n\
         edge r.out -> n.x\nedge r.out -> n.glow\nedge v -> n.view\nedge v -> q.view\nedge q.view -> t.a\n\

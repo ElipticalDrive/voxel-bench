@@ -6,7 +6,7 @@
 //! supports per output what its views request. With planted parts
 //! and the planted features `shine` and `gleam`, requested by a view each featured part reads
 //! (`mr_parts::planted::sight`): two outputs of one graph support different sets, traced through
-//! a carrying node, one stating the feature does not apply to it (else refused); left out, an input existing only with a feature is not bound (its input node
+//! a carrying node, one of a type no feature concerns asked nothing (else refused); left out, an input existing only with a feature is not bound (its input node
 //! dropped); a function writing only an output existing with a feature is called only with it on,
 //! and a reader needing that output of a node made without it is refused
 //! naming the edge; a function writing only an output nothing reads is neither built nor called,
@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Io, Library, Options, Out,
-    Port, Program, Read, Stored, Value, Write,
+    Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Io, Kind,
+    Library, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
 use mr_parts::pipeline::Checked;
@@ -189,6 +189,21 @@ fn every_shipped_graph_supports_per_output_what_its_views_request() {
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
 
+/// A lit graph showing the hits of its rays as a second output beside its picture compiles:
+/// support is asked by the edge, and the hits' type carries no kind of information lighting
+/// concerns, so the program's reader of that output asks nothing of it.
+#[test]
+fn a_lit_graph_shows_hits_as_a_second_output() {
+    let lib = mr_parts::library();
+    let mut g = mr_testing::graph("blocks.graph");
+    let hits = mr_core::graph::End { node: "prim".into(), port: "hits".into() };
+    g.outputs.push(("hits".into(), hits));
+    let (_, supported, _, lacking) = mr_core::features::apply_with_origins(&g, &lib).expect("applied");
+    assert!(lacking.is_empty(), "{lacking:?}");
+    let image = supported.iter().find(|s| s.output == "image").expect("the picture");
+    assert!(image.supported.contains(&"lighting") && image.left_out.is_empty(), "{supported:?}");
+}
+
 /// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each checked
 /// beside it: the reference given each graph's view, both equal to it; unlit, the lights
 /// it is given are passed over.
@@ -224,8 +239,10 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
 // ---- Planted parts and the planted features `shine` and `gleam`, requested by a view
 // (`input v : Vec<Sight<0>> shine=1`, `mr_parts::planted::sight`) each featured part reads.
 
-const SHINE: Feature = Feature { name: "shine", doc: "planted" };
-const GLEAM: Feature = Feature { name: "gleam", doc: "planted" };
+/// The planted kind of information the planted features concern, carried by [`Words`].
+const LOOK: Kind = Kind { name: "look", doc: "planted" };
+const SHINE: Feature = Feature { name: "shine", doc: "planted", concerns: &[LOOK] };
+const GLEAM: Feature = Feature { name: "gleam", doc: "planted", concerns: &[LOOK] };
 
 /// A planted value: a list of words.
 struct Words(Vec<u32>);
@@ -239,7 +256,17 @@ fn download(w: &[u32], _: Option<Value>) -> Value {
 }
 
 fn words(name: &'static str) -> Port {
-    Port::of::<Words>(name).stored(Stored { ..Stored::new(1, upload, download) })
+    let category = Category::new("Words", "A planted list of words.").carrying(&[LOOK]);
+    Port::of::<Words>(name).stored(Stored { ..Stored::new(1, upload, download) }).category(category)
+}
+
+/// A planted value carrying no kind of information: a list of words no feature concerns.
+struct Marks(Vec<u32>);
+
+fn marks(name: &'static str) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Marks>().expect("marks").0.clone();
+    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Marks(w.to_vec())) };
+    Port::of::<Marks>(name).stored(Stored { ..Stored::new(1, upload, download) })
 }
 
 fn native(lib: &Library) -> &'static str {
@@ -293,6 +320,14 @@ impl DynNode for Shiny {
     }
 }
 
+/// Its input as it is, as marks.
+struct Marked;
+impl DynNode for Marked {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Marks(vec![first(io, 0)]));
+    }
+}
+
 /// Its input as it is.
 struct Same;
 impl DynNode for Same {
@@ -306,7 +341,7 @@ struct Extra(Arc<Seen>);
 impl DynNode for Extra {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            io.put(0, Words(vec![first(io, 0)]));
+            io.put(0, Marks(vec![first(io, 0)]));
         } else {
             self.0.sparks.fetch_add(1, Ordering::Relaxed);
             io.put(1, Words(vec![100 * first(io, 0)]));
@@ -327,16 +362,14 @@ fn pass() -> Component {
 fn block() -> Component {
     planted(vec![words("x")], vec![words("out")], vec![once("block", &[0], &[0])], |_| Box::new(Same))
 }
-/// `block` whose output states that `shine` does not apply to its value.
+/// `block` whose output's type carries no kind of information `shine` concerns: asked nothing.
 fn blind() -> Component {
-    let mut c = block();
-    c.outputs[0] = c.outputs[0].clone().unaffected_by(SHINE);
-    c
+    planted(vec![words("x")], vec![marks("out")], vec![once("block", &[0], &[0])], |_| Box::new(Marked))
 }
 fn extra(seen: Arc<Seen>) -> Component {
     planted(
         vec![words("x"), view(&[SHINE])],
-        vec![words("out").unaffected_by(SHINE), words("sparkle").only_with(SHINE)],
+        vec![marks("out"), words("sparkle").only_with(SHINE)],
         vec![once("main", &[0], &[0]), once("spark", &[0], &[1])],
         move |_| Box::new(Extra(seen.clone())),
     )
@@ -382,9 +415,10 @@ fn two_by(shine: u32, blocking: &str) -> String {
 }
 
 /// Two outputs of one graph support different sets, traced through the carrying node; one node
-/// is made, with the feature its view requests, and both read it. Support holds per output: `b`
-/// not supporting the feature requested is refused, naming the edge where support is lost,
-/// unless its port states the feature does not apply to its value (then it supports none).
+/// is made, with the feature its view requests, and both read it. Support is asked by the edge:
+/// `b`, of a type carrying the kind of information the feature concerns, not supporting it is
+/// refused, naming the edge where support is lost; of a type carrying no such kind it is asked
+/// nothing (and supports none).
 #[test]
 fn two_outputs_of_one_graph_support_different_sets() {
     let lib = planted_library(&Arc::default());
@@ -650,7 +684,7 @@ struct Asks;
 impl DynNode for Asks {
     fn call(&mut self, _: usize, io: &mut Io) {
         let f = io.input::<Opened>(0).clone();
-        io.put(0, Words(vec![f(7)]));
+        io.put(0, Marks(vec![f(7)]));
     }
 }
 
@@ -660,14 +694,14 @@ fn opened(name: &'static str) -> Port {
 
 fn opens() -> Component {
     let open = |name, port| FnDecl { domain: Domain::Open, writes: vec![Write::Output { port, how: Out::Callable }], ..once(name, &[], &[]) };
-    let outputs = vec![opened("sparkle").only_with(SHINE), opened("f").unaffected_by(SHINE)];
+    let outputs = vec![opened("sparkle").only_with(SHINE), opened("f")];
     planted(vec![view(&[SHINE])], outputs, vec![open("spark", 0), open("plain", 1)], |_| Box::new(Opens))
 }
 
 fn asks() -> Component {
     let mut f = once("ask", &[], &[0]);
     f.reads = vec![Read::Input { input: 0, how: Access::Calls }];
-    planted(vec![opened("f").asynchronous()], vec![words("out").carries("f")], vec![f], |_| Box::new(Asks))
+    planted(vec![opened("f").asynchronous()], vec![marks("out").carries("f")], vec![f], |_| Box::new(Asks))
 }
 
 /// The edge timings an open function crosses.
@@ -723,8 +757,6 @@ fn tints() -> Component {
     let mut c = opens();
     c.inputs = vec![opened("glow").only_with(SHINE), view(&[SHINE])];
     c.functions[1].reads = vec![Read::Input { input: 0, how: Access::Calls }];
-    // Its `f` reads the glow, which exists only with `shine`: the feature applies to it.
-    c.outputs[1].unaffected_by.clear();
     c.new = mr_core::node_maker(|k| Box::new(Tints(k.with(SHINE.name))));
     c
 }
