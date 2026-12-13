@@ -1,21 +1,13 @@
 //! A uniform medium between the eye and a surface, written once for the shaders seen through
 //! one: per channel c, of the surface's colour what the medium leaves, exp(-density_c * t) along
 //! the distance t (Beer-Lambert), and of the light scattered into the ray (the sky's, the
-//! sun's, as the shader says) the rest; in Rust ([`through`]) and in WGSL ([`WGSL`], declared by a shader's lights port through
+//! sun's, as the shader says) the rest; in Rust ([`seen`]) and in WGSL ([`WGSL`], declared by a shader's lights port through
 //! [`port`]). And the share of a stretch, 1 - exp(-x), without cancellation ([`share`]). And a
 //! medium thinning with height: its knobs ([`HEIGHT_KNOBS`]) and its optical depth along a ray
 //! exactly ([`height_depth`]).
 use mr_core::{KnobDecl, Port};
 
 use mr_core::Vec3;
-
-/// `c` seen through the medium at distance `t` towards the in-scattered colour `sky`: per
-/// channel the sky's share 1 - exp(-density * t), and c + (sky - c) * share, each step an f32
-/// one.
-#[inline]
-pub fn through(density: Vec3, t: f32, c: Vec3, sky: Vec3) -> Vec3 {
-    [0, 1, 2].map(|i| c[i] + (sky[i] - c[i]) * (1.0 - (-density[i] * t).exp()))
-}
 
 /// The last term of [`share`]'s series: below 1/2 the terms past x^8 / 8! are below 2^-27 of
 /// the first.
@@ -40,19 +32,23 @@ pub fn share(x: f32) -> f32 {
     }
 }
 
-/// Colour `c` seen through optical depth `tau` (at least 0) towards `sky`, without cancellation:
-/// below 1/2 c + (sky - c) [`share`](tau), from 1/2 on sky + (c - sky) exp(-tau), the factor
-/// always the smaller of the share taken and the part kept (at most 0.61), so a colour or a sky
-/// of 0 leaves the other's product within a few steps; each step an f32 one, as [`WGSL`]'s
-/// `lights_seen`.
+/// Colour `c` seen through optical depth `tau` (at least 0) towards `sky`, per channel, without
+/// cancellation: below 1/2 c + (sky - c) [`share`](tau), from 1/2 on sky + (c - sky) exp(-tau),
+/// the factor always the smaller of the share taken and the part kept (at most 0.61), so a
+/// colour or a sky of 0 leaves the other's product within a few steps; each step an f32 one, as
+/// [`WGSL`]'s `lights_seen`.
 #[inline]
-pub fn seen(tau: f32, c: Vec3, sky: Vec3) -> Vec3 {
+pub fn seen(tau: Vec3, c: Vec3, sky: Vec3) -> Vec3 {
+    [0, 1, 2].map(|i| seen_channel(tau[i], c[i], sky[i]))
+}
+
+/// One channel of [`seen`].
+#[inline]
+fn seen_channel(tau: f32, c: f32, sky: f32) -> f32 {
     if tau < 0.5 {
-        let s = share(tau);
-        [0, 1, 2].map(|i| c[i] + (sky[i] - c[i]) * s)
+        c + (sky - c) * share(tau)
     } else {
-        let kept = (-tau).exp();
-        [0, 1, 2].map(|i| sky[i] + (c[i] - sky[i]) * kept)
+        sky + (c - sky) * (-tau).exp()
     }
 }
 
@@ -102,15 +98,9 @@ pub fn port(name: &'static str) -> Port {
     super::lit::port(name).code("wgsl", WGSL)
 }
 
-/// The same as [`through`] in WGSL: `lights_through(c, sky, density, t)`, `c` seen through the
-/// medium at distance `t` towards the in-scattered colour `sky`; and [`share`],
-/// `lights_share(x)`; and [`seen`], `lights_seen(c, sky, tau)`.
+/// The same as [`share`] in WGSL, `lights_share(x)`; and [`seen`], `lights_seen(c, sky, tau)`,
+/// `c` seen through the optical depths `tau` (per channel) towards the in-scattered colour `sky`.
 pub const WGSL: &str = "
-fn lights_through(c: vec3<f32>, sky: vec3<f32>, density: vec3<f32>, t: f32) -> vec3<f32> {
-    let share = vec3<f32>(1.0) - exp(-density * t);
-    return c + (sky - c) * share;
-}
-
 fn lights_share(x: f32) -> f32 {
     if (x < 0.5) {
         var s = 1.0;
@@ -122,13 +112,18 @@ fn lights_share(x: f32) -> f32 {
     return 1.0 - exp(-x);
 }
 
-fn lights_seen(c: vec3<f32>, sky: vec3<f32>, tau: f32) -> vec3<f32> {
+fn lights_seen_channel(c: f32, sky: f32, tau: f32) -> f32 {
     if (tau < 0.5) {
-        let s = lights_share(tau);
-        return c + (sky - c) * s;
+        return c + (sky - c) * lights_share(tau);
     }
-    let kept = exp(-tau);
-    return sky + (c - sky) * kept;
+    return sky + (c - sky) * exp(-tau);
+}
+
+fn lights_seen(c: vec3<f32>, sky: vec3<f32>, tau: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        lights_seen_channel(c.x, sky.x, tau.x),
+        lights_seen_channel(c.y, sky.y, tau.y),
+        lights_seen_channel(c.z, sky.z, tau.z));
 }
 ";
 
@@ -177,7 +172,7 @@ mod tests {
             let v = (mr_seeded::next(&mut s) >> 8) as f32 / 16_777_216.0;
             let (a, b) = ([0.0, v, 1.0], [v, 0.0, 0.5]);
             let (c, sky) = if i % 2 == 0 { (a, b) } else { (b, a) };
-            let got = seen(tau, c, sky);
+            let got = seen([tau; 3], c, sky);
             let (share, kept) = (-(-f64::from(tau)).exp_m1(), (-f64::from(tau)).exp());
             for k in 0..3 {
                 let (c, sky) = (f64::from(c[k]), f64::from(sky[k]));

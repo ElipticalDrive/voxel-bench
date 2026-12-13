@@ -57,7 +57,7 @@ fn fog<S: Set>(node: &Node, c: Rgb, h: &Hit<S>, sky: Rgb) -> Rgb {
     if tau == 0.0 {
         return c;
     }
-    Rgb(sky::seen_through::seen(tau, *c, *sky))
+    Rgb(sky::seen_through::seen([tau; 3], *c, *sky))
 }
 
 const WGSL: &str = "
@@ -82,7 +82,7 @@ fn $self.fogged(px: vec2<u32>, screen: vec2<u32>, c: Rgb, h: $type.hits) -> Rgb 
         return c;
     }
     let l = $any.lights(0u);
-    let o = lights_seen(vec3<f32>(c.x, c.y, c.z), vec3<f32>(l.r, l.g, l.b), tau);
+    let o = lights_seen(vec3<f32>(c.x, c.y, c.z), vec3<f32>(l.r, l.g, l.b), vec3<f32>(tau));
     return Rgb(o.x, o.y, o.z);
 }
 ";

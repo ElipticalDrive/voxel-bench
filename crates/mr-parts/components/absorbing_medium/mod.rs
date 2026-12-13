@@ -27,14 +27,14 @@ use crate::nodes::shading;
 fn shade<O: Set, F: Set>(density: [f32; 3], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
-    let through = |c, l: &Lights| sky::seen_through::through(density, h.t, c, l.sky);
+    let through = |c, l: &Lights| sky::seen_through::seen(density.map(|d| d * h.t), c, l.sky);
     sky::lit::colour(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through)
 }
 
 /// The same per pixel, in WGSL.
 const WGSL: &str = shading::wgsl!(
     "vec3<f32>(l.r, l.g, l.b)",
-    "lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.red), f32($knob.green), f32($knob.blue)), h.t)"
+    "lights_seen(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.red), f32($knob.green), f32($knob.blue)) * h.t)"
 );
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then the densities

@@ -25,14 +25,14 @@ use crate::nodes::shading;
 fn shade<O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
-    let through = |c, l: &Lights| sky::seen_through::through([density; 3], h.t, c, l.sky);
+    let through = |c, l: &Lights| sky::seen_through::seen([density * h.t; 3], c, l.sky);
     sky::lit::colour(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through)
 }
 
 /// The same per pixel, in WGSL.
 const WGSL: &str = shading::wgsl!(
     "vec3<f32>(l.r, l.g, l.b)",
-    "lights_through(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density)), h.t)"
+    "lights_seen(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density) * h.t))"
 );
 
 /// The node, made with the features `F`; its field: the parts its hits hold, then `density`.
@@ -131,14 +131,42 @@ mod tests {
             }
             let plain = materials::colour(&list, material).map(|c| c * lights.side(n));
             assert_eq!(shade::<_, _>(0.0, &h, &list, &f, None), Rgb(plain), "{material} {n:?}");
-            let share = 1.0 - (-0.02f32 * t).exp();
-            let want = [0, 1, 2].map(|k| plain[k] + (lights.sky[k] - plain[k]) * share);
-            assert_eq!(shade::<_, _>(0.02, &h, &list, &f, None), Rgb(want), "{material} {n:?} {t}");
+            let share = -(-0.02f64 * f64::from(t)).exp_m1();
+            let got = shade::<_, _>(0.02, &h, &list, &f, None);
+            let want = [0, 1, 2].map(|k| {
+                let (c, sky) = (f64::from(plain[k]), f64::from(lights.sky[k]));
+                c + (sky - c) * share
+            });
+            for k in 0..3 {
+                assert!((f64::from(got[k]) - want[k]).abs() < 1e-6, "{material} {n:?} {t}");
+            }
             if t == 0.0 {
-                assert_eq!(want, plain);
+                assert_eq!(got, Rgb(plain));
             }
             let far = shade::<_, _>(10.0, &Hit::<Full>::new(100.0, [0; 3], material).orientation(|| n), &list, &f, None);
             assert!((0..3).all(|k| (far[k] - lights.sky[k]).abs() < 1e-6), "{far:?}");
+        }
+    }
+
+    /// A thin fog over a black pixel and under a black sky gives the other's product within 6
+    /// steps of f64, however small the depth (`1 - exp(-tau)` would give 0 at tau below 2^-25).
+    #[test]
+    fn thin_over_black_within_steps() {
+        let steps = |got: f32, want: f64| {
+            (got.to_bits() as i64 - (want as f32).to_bits() as i64).unsigned_abs()
+        };
+        let sky = [0.1f32, 0.2, 0.3];
+        for e in 1..40 {
+            let (density, t) = (2.0f32.powi(-e), 1.0f32);
+            let tau = f64::from(density) * f64::from(t);
+            let share = -(-tau).exp_m1();
+            let over_black = sky::seen_through::seen([density * t; 3], [0.0; 3], sky);
+            let under_black = sky::seen_through::seen([density * t; 3], sky, [0.0; 3]);
+            for k in 0..3 {
+                let s = f64::from(sky[k]);
+                assert!(steps(over_black[k], s * share) <= 6, "{e} {k}");
+                assert!(steps(under_black[k], s * (1.0 - share)) <= 6, "{e} {k}");
+            }
         }
     }
 }
