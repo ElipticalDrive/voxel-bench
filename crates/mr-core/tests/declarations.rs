@@ -216,3 +216,54 @@ fn a_type_with_parts_without_narrow_is_refused_with_its_name() {
     let none = meta::refused(&lib("m::{at, narrow}"));
     assert!(none.is_empty(), "{none:?}");
 }
+
+fn passing() -> NodeType {
+    let number = || EdgeOf::of::<u32>();
+    NodeType { doc: "Passes a number.", inputs: vec![number()], outputs: vec![number()], form: &[MetaField::IS_COMPARED], ..Default::default() }
+}
+
+/// A component whose function `f` (`domain`, writing `out` as `how`) reads its input at its own
+/// index, listing the fusing API; its code `code`, its ports' type's code `port`.
+fn user(domain: Domain, how: Out, code: &'static str, port: &'static str) -> Component {
+    let f = FnDecl {
+        reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+        writes: vec![Write::Output { port: 0, how }],
+        pure: true,
+        apis: vec!["host"],
+        ..FnDecl::new("f", domain)
+    };
+    Component {
+        inputs: vec![Port::of::<u32>("a").code("host", port)],
+        outputs: vec![Port::of::<u32>("out").code("host", port)],
+        functions: vec![f],
+        code: vec![("host", code)],
+        meta: &[("is", "technique")],
+        ..Component::new("Passes a number.", maker())
+    }
+}
+
+/// What a build of a fusing API needs of a function's code and of its ports' types is refused
+/// where the declaration lacks it, naming the function and what is lacking: its element item
+/// under some choice of its code, an open function reading at its own index, a function not
+/// open writing open functions, an item of a port's type a use takes (`collect` here).
+#[test]
+fn a_function_whose_build_lacks_an_item_is_refused_naming_it() {
+    let grid = Domain::Grid(mr_core::Extent { input: 0, shape: |_| [1, 1] });
+    let lib = |c: Component| {
+        let c = Arc::new(c);
+        Library::new(vec![("user", mr_core::component_maker(move || (*c).clone()))], vec![("passing", passing)], fusing())
+    };
+    let fine = meta::refused(&lib(user(grid, Out::One, "m::{f}", "t::{at, collect}")));
+    assert!(fine.is_empty(), "{fine:?}");
+    let cases = [
+        (user(grid, Out::One, "$if a.x\nm::{f}\n$end", "t::{at, collect}"), "element function `f`"),
+        (user(Domain::Open, Out::Callable, "m::{f}", "t::{at, collect}"), "at its own index though open"),
+        (user(grid, Out::Callable, "m::{f}", "t::{at, collect}"), "writes open functions to its output `out`"),
+        (user(grid, Out::One, "m::{f}", "t::{at}"), "states no `collect`"),
+    ];
+    for (c, why) in cases {
+        let refused = meta::refused(&lib(c));
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].contains("function `f`") && refused[0].contains(why), "{why}: {refused:?}");
+    }
+}

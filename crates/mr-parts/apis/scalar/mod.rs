@@ -162,12 +162,17 @@ fn taken(node: &mr_core::PlanNode, input: usize) -> (u32, u32) {
 fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>) -> Result<(), String> {
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
+    // A component stating no scalar code runs by its node's object alone; what code it states
+    // has the element item under every choice (the declaration check `meta::use_misfit`).
     element(plan, n, f)?;
-    let opened = decl.domain == Domain::Open && !reader;
     if decl.domain == Domain::Open && reader {
         let name = plan.name(n, f);
         return Err(format!("`{name}` gives open functions, made only inside its callers"));
     }
+    // What each use takes of its port's type is stated: the declaration check.
+    let stated = |slot: usize, item: &str| {
+        port_fn(plan, slot, item).map(drop).expect("stated, or refused by the declaration check `meta::use_misfit`")
+    };
     if let Domain::Items { input } = decl.domain
         && reader
     {
@@ -177,10 +182,6 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
     for r in &decl.reads {
         let Read::Input { input, how } = *r else { continue };
         let Some(slot) = node.bound[input] else { continue };
-        if opened && how == Access::AtOwn {
-            let name = plan.name(n, f);
-            return Err(format!("`{name}` gives open functions and reads at its own index"));
-        }
         let (held, taken) = taken(node, input);
         if held != taken && !open(plan, slot) {
             port_fn(plan, slot, "narrow")?;
@@ -189,9 +190,9 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
             continue;
         }
         if how == Access::AtOwn {
-            port_fn(plan, slot, "at")?;
+            stated(slot, "at");
         } else if how == Access::Calls && open(plan, slot) {
-            port_fn(plan, slot, "open")?;
+            stated(slot, "open");
         }
     }
     if !reader {
@@ -201,14 +202,9 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         let Write::Output { port, how } = *w else { continue };
         let slot = node.slots[port];
         match how {
-            Out::One | Out::Emit | Out::Work => port_fn(plan, slot, "collect")?,
-            Out::Scatter(..) => port_fn(plan, slot, "scattered")?,
-            Out::Callable => {
-                return Err(format!(
-                    "`{}` writes a value of open functions, which only its node's own object hands over",
-                    plan.name(n, f)
-                ));
-            }
+            Out::One | Out::Emit | Out::Work => stated(slot, "collect"),
+            Out::Scatter(..) => stated(slot, "scattered"),
+            Out::Callable => unreachable!("a function not open writing open functions: refused by `meta::use_misfit`"),
         };
     }
     Ok(())

@@ -280,7 +280,10 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// it reads a part only with a feature none of its ports declares, or it names an API
 /// wrongly ([`api_misfit`]), if so.
 fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
-    api_misfit(apis, name, c).or_else(|| narrow_misfit(apis, name, c)).or_else(|| misfit_in_type(made, name, c))
+    api_misfit(apis, name, c)
+        .or_else(|| narrow_misfit(apis, name, c))
+        .or_else(|| use_misfit(apis, name, c))
+        .or_else(|| misfit_in_type(made, name, c))
 }
 
 /// Why component `name` (`c`) has a port of a type with parts that states no `narrow` in its code
@@ -323,6 +326,93 @@ fn api_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
     c.functions.iter().find_map(|f| {
         let a = f.apis.iter().find(|a| api(a).is_some_and(|d| !d.facts.native) && c.code(a).is_none())?;
         Some(format!("component `{name}`: its function `{}` lists API `{a}`, which is not native, and it has no code for that API", f.name))
+    })
+}
+
+/// Why component `name` (`c`) has a function listing a native API that fuses
+/// ([`ApiFacts::fuses`](crate::ApiFacts::fuses)) whose uses its code does not state, if it has
+/// one. A build of the API takes a function over a grid or an open one, of a component
+/// stating code for the API (one stating none runs by its node's object alone), and calls the
+/// function's element item, named as the function, under every choice of that code; and per use of a port, the item of the port's type that use
+/// takes: `at` of an input read at its own index, `open` of one
+/// it calls, `collect` of an output it writes one value or emits to, `scattered` of one it
+/// scatters to. A build computes open functions only in place inside their callers, so an open
+/// function reading at its own index, or a function not open writing open functions, is refused
+/// too.
+fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
+    use crate::{Access, Domain, Out, Read, Write};
+    let fusing = |a: &str| apis.iter().any(|(n, d)| *n == a && d.facts.native && d.facts.fuses);
+    c.functions.iter().find_map(|f| {
+        let api = *f.apis.iter().find(|a| fusing(a))?;
+        // Built are functions over a grid (fused readers and writers) and open ones (in place in
+        // their callers); a component stating no code for the API runs by its node's object alone.
+        let code = c.code(api).filter(|_| matches!(f.domain, Domain::Grid(_) | Domain::Open))?;
+        let said = |what: String| {
+            format!("component `{name}`: its function `{}` lists API `{api}`, which builds functions together, and {what}", f.name)
+        };
+        if let Some(why) = element_lacking(code, f.name) {
+            return Some(said(why));
+        }
+        let open = f.domain == Domain::Open;
+        let mut uses: Vec<(&crate::Port, &str)> = vec![];
+        for r in &f.reads {
+            // An index past its ports is another check's to refuse.
+            let &Read::Input { input, how } = r else { continue };
+            let Some(port) = c.inputs.get(input) else { continue };
+            match how {
+                Access::AtOwn if open => {
+                    return Some(said(format!("reads its input `{}` at its own index though open: a build computes open functions only inside their callers, at no index of their own", port.name)));
+                }
+                Access::AtOwn => uses.push((port, "at")),
+                Access::Calls => uses.push((port, "open")),
+                Access::AtAny => {}
+            }
+        }
+        for w in &f.writes {
+            let &Write::Output { port, how } = w else { continue };
+            let Some(port) = c.outputs.get(port) else { continue };
+            let item = match how {
+                Out::One | Out::Emit | Out::Work => "collect",
+                Out::Scatter(..) => "scattered",
+                Out::Callable if open => continue,
+                Out::Callable => {
+                    return Some(said(format!("writes open functions to its output `{}` though not open: only its node's own object hands a value of open functions over", port.name)));
+                }
+            };
+            uses.push((port, item));
+        }
+        uses.into_iter().find_map(|(p, item)| {
+            let states = p.code.iter().any(|(a, code)| *a == api && crate::code_item(Some(code), item).is_some());
+            (!states).then(|| {
+                said(format!("its port `{}` is of type `{}`, which states no `{item}` in its code for that API", p.name, p.category_name()))
+            })
+        })
+    })
+}
+
+/// Why `code` (a component's code for an API, its choices unmade) lacks the element item
+/// `name` under some choice of its lines (`$if`, `$with`, `$holds`), if it does: every
+/// combination of their conditions is made.
+fn element_lacking(code: &str, name: &str) -> Option<String> {
+    let choice = |t: &str| ["$if ", "$with ", "$holds "].iter().any(|c| t.trim().starts_with(c));
+    let choices = code.lines().filter(|l| choice(l)).count();
+    (0..1u64 << choices.min(16)).find_map(|on| {
+        // The k-th condition met holds where bit k of `on` is set: the conditions are asked in
+        // line order, once each.
+        let k = std::cell::Cell::new(0);
+        let next = || {
+            let i = k.get();
+            k.set(i + 1);
+            on >> i & 1 == 1
+        };
+        let made = crate::chosen(code, |_, _| next(), |_| next(), |_, _| next(), |_| None);
+        match made {
+            Err(why) => Some(format!("its code chooses wrongly: {why}")),
+            Ok(made) if crate::code_item(Some(made.trim()), name).is_none() => {
+                Some(format!("its code states no element function `{name}` where its choices are made so ({on:#b} by line)"))
+            }
+            Ok(_) => None,
+        }
     })
 }
 
