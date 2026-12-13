@@ -248,10 +248,13 @@ impl<'g> Table<'g> {
                 break;
             }
         }
+        // Whether a reader supports a request is unknown where a node is of no known component
+        // (refused for that elsewhere): then no request is said unsupported.
+        let known = self.ports[..first].iter().all(Option::is_some);
         for (k, spec) in self.graph.inputs.iter().enumerate() {
             let at = (first + k, 0);
             let lacking = out.get(&at).copied().unwrap_or(0) & !read_out.get(&at).copied().unwrap_or(0);
-            if lacking != 0 {
+            if lacking != 0 && known {
                 errors.push(Invalid::unfit(
                     &spec.name,
                     format!(

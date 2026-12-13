@@ -369,7 +369,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     // A knob refused at a restart is said, and set again by the next.
     steer.making.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap().refused;
-    assert!(refused.len() == 1 && refused[0].contains("no node `shade`"), "{refused:?}");
+    assert!(refused.len() == 1 && refused[0].contains(&format!("no node `{shade_id}`")), "{refused:?}");
     r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.unwrap();
     steer.making.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
