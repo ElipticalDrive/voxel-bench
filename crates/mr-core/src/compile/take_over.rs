@@ -254,7 +254,7 @@ impl Program {
         let e = graph.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);
         let lib = self.lib.clone();
-        *self = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|errors| {
+        *self = Program::compile_from(&graph, &lib, options, Some(self)).map(|p| p.expect("made")).map_err(|errors| {
             errors.iter().map(|e| format!("{}: {}", e.at, e.reason)).collect::<Vec<_>>().join("; ")
         })?;
         Ok(())

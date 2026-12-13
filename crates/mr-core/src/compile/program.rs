@@ -17,7 +17,7 @@ use super::{
     crossed::{Crossings, crossed_shadows, given_after},
     edges::{EdgeShown, check_marks, edge_report},
     engines::Engine,
-    failure::{Invalid, invalid, panic_text},
+    failure::{Invalid, Refusals, invalid, panic_text},
     fuse::{fused_schedule, fusions},
     late::{Late, shadow_copies},
     nodes::{Given, Making, make_nodes},
@@ -90,15 +90,19 @@ impl Program {
         lib: &Library,
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
-        no_generator(graph, lib)?;
-        Program::compile_from(graph, lib, options, None)
+        Program::compile_from(graph, lib, options, None).map(|p| p.expect("made"))
+    }
+
+    /// Every refusal of `graph` as [`Program::compile_with`] gathers them before any code of it
+    /// is made; none if it is made. No code is made.
+    pub fn refused(graph: &Graph, lib: &Library, options: Options) -> Vec<Invalid> {
+        Program::gathered(graph, lib, options, None, Some(graph), false).err().unwrap_or_default()
     }
 
     /// A graph fed from outside ([`crate::feed::Fed`]): it and the generators feeding its input
     /// nodes compiled as one, so they may run together on any device.
     pub fn compile_fed(fed: &crate::feed::Fed, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
-        no_generator(&fed.graph, lib)?;
-        Program::compile_from(&fed.joined(), lib, options, None)
+        Program::gathered(&fed.joined(), lib, options, None, Some(&fed.graph), true).map(|p| p.expect("made"))
     }
 
     /// [`Program::compile_with`]; given a running program of the same graph but for what is
@@ -109,10 +113,28 @@ impl Program {
         lib: &Library,
         options: Options,
         old: Option<&mut Program>,
-    ) -> Result<Program, Vec<Invalid>> {
+    ) -> Result<Option<Program>, Vec<Invalid>> {
+        let outer = old.is_none().then_some(graph);
+        Program::gathered(graph, lib, options, old, outer, true)
+    }
+
+    /// Every refusal of `graph` gathered ([`Refusals`]), directly before any code of it is made;
+    /// with none, its program made if `make` (nothing made else). The nodes of `outer` refused
+    /// where they are generators.
+    fn gathered(
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+        old: Option<&mut Program>,
+        outer: Option<&Graph>,
+        make: bool,
+    ) -> Result<Option<Program>, Vec<Invalid>> {
         let tk = crate::tally::key(&graph.to_string());
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (mut featured, features, origins, lacking) = crate::features::apply_with_origins(graph, lib)?;
+            let mut refused = Refusals::default();
+            refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
+            let (mut featured, features, origins, lacking) = refused.of(crate::features::apply_with_origins(graph, lib))?;
+            refused.add(lacking);
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
             for (node, knob, value) in old.iter().flat_map(|o| &o.knobs_set) {
@@ -121,24 +143,27 @@ impl Program {
                     n.knobs.push((knob.clone(), *value));
                 }
             }
-            let (featured, split_of) = crate::members::traced(&featured, lib)?;
+            let (featured, split_of) = refused.of(crate::members::traced(&featured, lib))?;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
-            let (expanded, inputs) = &crate::input::expand(&featured, lib)?;
-            let mut gated = gate::expand(expanded, lib, options.gates_async, inputs)?;
+            let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib))?;
+            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs))?;
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
             // Compiled anew, the program goes on with the running one's producers' lines.
             let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
-            let mut split = asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines)?;
+            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines))?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
-            let mut program =
-                Program::compile_unguarded(&split.frame, lib, options, &split.arrivals, &gated.gates, inputs, &reuse)?;
-            // An output lacking support for a feature its view requests is refused once nothing
-            // else is, so that refusal never hides another; before anything runs.
-            if !lacking.is_empty() {
-                return Err(lacking);
+            let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
+            let make_frame = refused.of(Program::checked(&split.frame, lib, options, given, &reuse))?;
+            // Directly before any code is made: every refusal of the graph, or none. (A
+            // producer's part is checked where it starts, after the frame's code is made: its
+            // check makes its node objects.)
+            refused.done()?;
+            if !make {
+                return Ok(None);
             }
+            let mut program = make_frame()?;
             program.traffic = traffic;
             if let Some(o) = &old {
                 program.open_calls = o.open_calls.clone();
@@ -179,7 +204,7 @@ impl Program {
             program.edge_of = origins;
             program.source = Some((graph.clone(), options));
             program.features = features;
-            Ok(program)
+            Ok(Some(program))
         }))
         .unwrap_or_else(|panic| {
             Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
@@ -213,6 +238,19 @@ impl Program {
         inputs: &[crate::input::Input],
         reuse: &[Engine],
     ) -> Result<Program, Vec<Invalid>> {
+        Program::checked(graph, lib, options, (arrivals, gates, inputs), reuse)?()
+    }
+
+    /// A part of a graph checked as [`Program::compile_unguarded`] compiles it, no code made: every
+    /// refusal of it, or what makes its code and its program.
+    #[allow(clippy::type_complexity)]
+    fn checked<'a>(
+        graph: &'a Graph,
+        lib: &'a Library,
+        options: Options,
+        (arrivals, gates, inputs): (&'a [Arrival], &'a [gate::Gate], &'a [crate::input::Input]),
+        reuse: &[Engine],
+    ) -> Result<impl FnOnce() -> Result<Program, Vec<Invalid>> + use<'a>, Vec<Invalid>> {
         let given = Given { arrivals, gates, inputs };
         let mut m = make_nodes(graph, lib, given, reuse)?;
         let mut errors = vec![];
@@ -275,116 +313,121 @@ impl Program {
             .collect();
         let on = options.fuse;
         let shadow_copy = shadow_copies(&plan, &full, &rounds, &states, &shadow_engines);
-        // Nodes kept apart: their objects are not of the types their built code takes (a node
-        // made by other than its component's code: wrapped, substituted).
-        let mut apart = HashSet::new();
-        let (edges, form, pending, built, build_costs, fused_keys) = loop {
-            let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), &apart);
-            let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
-            check_marks(graph, &edges, options.fuse)?;
-            // The dynamic form runs every function something reads, every output stored.
-            let read = fused_schedule(&plan, &HashSet::new(), &full, &kept);
-            let schedule = if on { fused_schedule(&plan, &inline, &full, &kept) } else { read.clone() };
-            let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds, options.join_on_device);
-            let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&read), schedule: read };
-            let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
-            let fused_keys: Vec<(usize, usize, usize)> = to_build(&plan, &exec, &engines, &fused_form)
-                .into_iter()
-                .filter(|&(n, f, _)| fused_form.inline.iter().any(|&(m, g, _)| (m, g) == (n, f)))
-                .collect();
-            // Run at once in the dynamic form, the fused one built apart; or in the fused one.
-            let (form, pending) = if options.builds == Builds::Background && !fused_keys.is_empty() {
-                (dynamic_form, Some((fused_form, fused_keys.clone())))
-            } else {
-                (fused_form, None)
+        // The marks asked of the fused form as it stands before any build.
+        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), &HashSet::new());
+        check_marks(graph, &edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why), options.fuse)?;
+        Ok(move || {
+            // Nodes kept apart: their objects are not of the types their built code takes (a node
+            // made by other than its component's code: wrapped, substituted).
+            let mut apart = HashSet::new();
+            let (edges, form, pending, built, build_costs, fused_keys) = loop {
+                let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), &apart);
+                let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
+                check_marks(graph, &edges, options.fuse)?;
+                // The dynamic form runs every function something reads, every output stored.
+                let read = fused_schedule(&plan, &HashSet::new(), &full, &kept);
+                let schedule = if on { fused_schedule(&plan, &inline, &full, &kept) } else { read.clone() };
+                let reads = |schedule: &[Call]| host_reads(&plan, &exec, &engines, schedule, &native_open, &outputs, &rounds, options.join_on_device);
+                let dynamic_form = Form { inline: HashSet::new(), host_reads: reads(&read), schedule: read };
+                let fused_form = Form { inline, host_reads: reads(&schedule), schedule };
+                let fused_keys: Vec<(usize, usize, usize)> = to_build(&plan, &exec, &engines, &fused_form)
+                    .into_iter()
+                    .filter(|&(n, f, _)| fused_form.inline.iter().any(|&(m, g, _)| (m, g) == (n, f)))
+                    .collect();
+                // Run at once in the dynamic form, the fused one built apart; or in the fused one.
+                let (form, pending) = if options.builds == Builds::Background && !fused_keys.is_empty() {
+                    (dynamic_form, Some((fused_form, fused_keys.clone())))
+                } else {
+                    (fused_form, None)
+                };
+                plan.inline = form.inline.clone();
+                let (built, build_costs) = build_now(&plan, &engines, to_build(&plan, &exec, &engines, &form))?;
+                let unfit = unfit(&engines, &mut dynamic, &built);
+                if unfit.is_subset(&apart) {
+                    break (edges, form, pending, built, build_costs, fused_keys);
+                }
+                apart.extend(unfit);
             };
-            plan.inline = form.inline.clone();
-            let (built, build_costs) = build_now(&plan, &engines, to_build(&plan, &exec, &engines, &form))?;
-            let unfit = unfit(&engines, &mut dynamic, &built);
-            if unfit.is_subset(&apart) {
-                break (edges, form, pending, built, build_costs, fused_keys);
+            let mut program = Program {
+                plan,
+                dynamic,
+                exec,
+                engines,
+                schedule: form.schedule,
+                rounds,
+                keys: HashMap::new(),
+                native_open,
+                shadow_engines,
+                shadow_copy,
+                frames_run: 0,
+                empty_now: HashSet::new(),
+                own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
+                crossings,
+                given: HashMap::new(),
+                given_knobs: HashMap::new(),
+                kept: HashSet::new(),
+                arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
+                arriving,
+                slots: (0..slot_count).map(|_| Slot::default()).collect(),
+                last: (0..slot_count).map(|_| Slot::default()).collect(),
+                scratch: vec![vec![]; slot_count],
+                read: HashMap::new(),
+                outputs_read: 0,
+                words_copied: 0,
+                wanted: None,
+                lives: HashSet::new(),
+                unwanted: HashSet::new(),
+                host_reads: form.host_reads,
+                outputs,
+                hands_on,
+                handles,
+                source: None,
+                features: vec![],
+                edge_of: vec![],
+                built,
+                states,
+                emit_room: HashMap::new(),
+                round: 0,
+                waits: 0,
+                uploaded: 0,
+                downloaded: 0,
+                rounds_run: 0,
+                units_run: 0,
+                times: vec![],
+                parts: vec![],
+                shot: None,
+                crossed: HashMap::new(),
+                edges,
+                pending: None,
+                build_failures: vec![],
+                build_costs,
+                knob_changes: 0,
+                checking: None,
+                swap_checks: options.swap_checks,
+                options,
+                checks: vec![],
+                starts: HashMap::new(),
+                running: vec![],
+                inside: None,
+                failed: None,
+                producers: vec![],
+                feeds: asynchronous::feeds(arrivals),
+                gives: None,
+                knobs_set: vec![],
+                restarted: vec![],
+                inputs_set: vec![],
+                traffic: Default::default(),
+                open_calls: Default::default(),
+                lib: lib.clone(),
+                unchanged: Default::default(),
+            };
+            if let Some((form, keys)) = pending {
+                program.build_later(form, keys);
+            } else if program.swap_checks > 0 {
+                let functions = each_once(fused_keys.iter().map(|&(n, f, _)| (n, f)));
+                program.check_beside(functions, BuildWhen::Compile);
             }
-            apart.extend(unfit);
-        };
-        let mut program = Program {
-            plan,
-            dynamic,
-            exec,
-            engines,
-            schedule: form.schedule,
-            rounds,
-            keys: HashMap::new(),
-            native_open,
-            shadow_engines,
-            shadow_copy,
-            frames_run: 0,
-            empty_now: HashSet::new(),
-            own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
-            crossings,
-            given: HashMap::new(),
-            given_knobs: HashMap::new(),
-            kept: HashSet::new(),
-            arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
-            arriving,
-            slots: (0..slot_count).map(|_| Slot::default()).collect(),
-            last: (0..slot_count).map(|_| Slot::default()).collect(),
-            scratch: vec![vec![]; slot_count],
-            read: HashMap::new(),
-            outputs_read: 0,
-            words_copied: 0,
-            wanted: None,
-            lives: HashSet::new(),
-            unwanted: HashSet::new(),
-            host_reads: form.host_reads,
-            outputs,
-            hands_on,
-            handles,
-            source: None,
-            features: vec![],
-            edge_of: vec![],
-            built,
-            states,
-            emit_room: HashMap::new(),
-            round: 0,
-            waits: 0,
-            uploaded: 0,
-            downloaded: 0,
-            rounds_run: 0,
-            units_run: 0,
-            times: vec![],
-            parts: vec![],
-            shot: None,
-            crossed: HashMap::new(),
-            edges,
-            pending: None,
-            build_failures: vec![],
-            build_costs,
-            knob_changes: 0,
-            checking: None,
-            swap_checks: options.swap_checks,
-            options,
-            checks: vec![],
-            starts: HashMap::new(),
-            running: vec![],
-            inside: None,
-            failed: None,
-            producers: vec![],
-            feeds: asynchronous::feeds(arrivals),
-            gives: None,
-            knobs_set: vec![],
-            restarted: vec![],
-            inputs_set: vec![],
-            traffic: Default::default(),
-            open_calls: Default::default(),
-            lib: lib.clone(),
-            unchanged: Default::default(),
-        };
-        if let Some((form, keys)) = pending {
-            program.build_later(form, keys);
-        } else if program.swap_checks > 0 {
-            let functions = each_once(fused_keys.iter().map(|&(n, f, _)| (n, f)));
-            program.check_beside(functions, BuildWhen::Compile);
-        }
-        Ok(program)
+            Ok(program)
+        })
     }
 }

@@ -23,7 +23,7 @@
 //! kind a requested feature concerns is asked nothing. An output asked a feature it does not
 //! support refuses the graph, naming the output and the edges into the reader where support is
 //! lost (followed back through carried inputs that ask for it, whose writers lack it too). The
-//! refusal is given only where no other refusal of the graph is: it never hides one.
+//! refusal is gathered with the graph's others before any code is made, none hiding another.
 //!
 //! Features are requested where the view enters the graph: a type states the parts its input
 //! node requests by its knobs ([`crate::Parts::stated`], `input view : T lighting=1`), and

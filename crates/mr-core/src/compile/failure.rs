@@ -37,6 +37,29 @@ impl Invalid {
     }
 }
 
+/// The refusals of a graph, gathered before any code of it is made: each check adds its own, none
+/// hiding another; a check whose refusal leaves nothing for the next to check ends the gathering
+/// with every refusal found.
+#[derive(Default)]
+pub(crate) struct Refusals(Vec<Invalid>);
+
+impl Refusals {
+    /// Adds `refused`; the checks after it go on.
+    pub(crate) fn add(&mut self, refused: impl IntoIterator<Item = Invalid>) {
+        self.0.extend(refused);
+    }
+
+    /// What `checked` gives the checks after it, or every refusal found with its own.
+    pub(crate) fn of<T>(&mut self, checked: Result<T, Vec<Invalid>>) -> Result<T, Vec<Invalid>> {
+        checked.map_err(|refused| std::mem::take(&mut self.0).into_iter().chain(refused).collect())
+    }
+
+    /// Every refusal found, if one was.
+    pub(crate) fn done(self) -> Result<(), Vec<Invalid>> {
+        if self.0.is_empty() { Ok(()) } else { Err(self.0) }
+    }
+}
+
 /// Set to 1 (as CI does where it installs a GPU), a device that cannot be opened is a fault, not
 /// what cannot be reached here: the checks on it fail instead of staying unchecked. A capability
 /// a device lacks stays unreachable.

@@ -433,6 +433,23 @@ fn two_outputs_of_one_graph_support_different_sets() {
     assert_eq!(first_words(&mut p), [("a".to_string(), 11), ("b".to_string(), 11)]);
 }
 
+/// Every refusal of a graph is gathered before any code of it is made, none hiding another: an
+/// output lacking support beside a knob its node does not have, both named, by the gathering
+/// alone (which makes no code) as by compiling.
+#[test]
+fn two_unrelated_faults_are_refused_together() {
+    let lib = planted_library(&Arc::default());
+    let g = parse(&two(1).replace("node q = pass\n", "node q = pass zz=1\n"));
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    let gathered: Vec<String> = Program::refused(&g, &lib, options).iter().map(|e| e.to_string()).collect();
+    let e = gathered.join("; ");
+    assert!(e.contains("support is lost at `s.out -> b.x`"), "{e}");
+    assert!(e.contains("has no knob `zz`"), "{e}");
+    assert_eq!(gathered.len(), 2, "{e}");
+    assert_eq!(refused(&g, &lib), e);
+    assert!(Program::refused(&parse(&two_by(1, "blind")), &lib, options).is_empty());
+}
+
 /// The view not requesting `shine`: the output says it left out, the glow's input node is
 /// dropped and no edge binds it.
 #[test]
