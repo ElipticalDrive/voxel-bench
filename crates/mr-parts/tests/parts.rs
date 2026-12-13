@@ -604,6 +604,19 @@ fn read_a() -> Component {
     )
 }
 
+const READ_BOTH_A: &str = "
+fn $self.read_both_a(px: vec2<u32>, extent: vec2<u32>, x: $type.x, y: $type.y) -> u32 {
+    return x.v + x.a + y.v + y.a;
+}
+";
+
+/// `read_a` over two inputs, each read at its own index.
+fn read_both_a() -> Component {
+    let mut f = over_frame("read_both_a", Some(Access::AtOwn), Out::One);
+    f.reads.push(Read::Input { input: 2, how: Access::AtOwn });
+    component(vec![list("size"), two("x").reads("a"), two("y").reads("a")], vec![list("out")], f, p::new_read_both_a, p::READ_BOTH_A, READ_BOTH_A)
+}
+
 const LOOKS: &str = "
 $holds out.twice
 fn $self.out.look(i: u32, extent: vec2<u32>) -> One1 {
@@ -845,6 +858,7 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("relay2", mr_core::component_maker(move || relay::<2>(r2.clone()))),
         ("give_two", counting_in(give_two)),
         ("read_a", mr_core::component_maker(read_a)),
+        ("read_both_a", mr_core::component_maker(read_both_a)),
         ("looks", counting_in(looks)),
         ("sample_plain", mr_core::component_maker(sample_plain)),
         ("sample_sum", mr_core::component_maker(sample_sum)),
@@ -1041,6 +1055,33 @@ fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
             assert_eq!(seen.counts.twice.load(Ordering::Relaxed), PIXELS);
         }
     }
+}
+
+/// Two inputs read at their own index, each holding more than the reader takes (both shown
+/// whole), one fused, one not: the built function gives what the node object gives, each
+/// value taken through the `at` of the type holding the part read, narrowed to it. (The
+/// planted element function takes any set, so the frame alone does not tell narrowing apart.)
+#[test]
+fn inputs_read_at_their_own_index_are_narrowed_in_a_build() {
+    let seen = Arc::<Seen>::default();
+    let body = "node z = size\nnode g = give_two\nnode h = give_two\nnode r = read_both_a\n\
+        edge z.size -> g.size\nedge z.size -> h.size\nedge z.size -> r.size\n\
+        edge g.out -> r.x MARK\nedge h.out -> r.y apart\noutput r = r.out\noutput g = g.out\noutput h = h.out\n";
+    let mut frames = vec![];
+    for how in [How::CpuApart, How::CpuFused] {
+        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { unreachable!() };
+        assert_eq!(holds(&prog, "h.out -> r.y"), ["a", "b"], "{how:?}");
+        let f = frame(&mut prog);
+        assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 8 * v), "{how:?}");
+        frames.push(f);
+        if matches!(how, How::CpuFused) {
+            let all = sources.join("\n");
+            // `y`, held with both parts, narrowed to `a` and read at its index as holding it
+            // (`x`, fused, is computed in place).
+            assert!(all.contains("read_both_a") && all.contains("two3::narrow(v, 1)") && all.contains("two1::at("), "{all}");
+        }
+    }
+    assert_eq!(frames[0], frames[1], "built and unbuilt");
 }
 
 #[test]

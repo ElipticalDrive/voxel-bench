@@ -125,7 +125,11 @@ fn choices(plan: &Plan, n: usize) -> String {
 
 /// Edge type function `name` (`at` or `collect`) of the type in `slot`.
 fn port_fn(plan: &Plan, slot: usize, name: &str) -> Result<String, String> {
-    let port = &plan.ports[slot];
+    named_fn(&plan.ports[slot], name)
+}
+
+/// Edge type function `name` of `port`'s type.
+fn named_fn(port: &mr_core::Port, name: &str) -> Result<String, String> {
     let found = port.code.iter().filter(|(a, _)| *a == "scalar").find_map(|(_, c)| item(Some(c), name));
     found.ok_or(format!("type `{}` states no scalar `{name}`", port.category_name()))
 }
@@ -275,6 +279,16 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             writeln!(self.pre, "    let n{k} = n{k}.as_ref().map(|v| v.downcast_ref().expect(\"narrowed\")){got};").unwrap();
             format!("n{k}")
         }
+        /// A local holding the value bound to `slot` as its code takes it: where it holds more
+        /// parts than taken (`held`, `took`), narrowed to those, as its node's own code narrows
+        /// it.
+        fn taken(&mut self, slot: usize, get: &str, (held, took): (u32, u32), optional: bool) -> Result<String, String> {
+            if held == took {
+                return Ok(self.var(Bind::Input(slot), get));
+            }
+            let narrow = port_fn(self.plan, slot, "narrow")?;
+            Ok(self.narrowed(slot, &narrow, took, optional))
+        }
         /// The arguments of function `f` of node `n` after its node and index, one per input
         /// it reads; a fused read's value made by a statement pushed onto `body` first.
         fn args(&mut self, n: usize, f: usize, body: &mut String) -> Result<Vec<String>, String> {
@@ -311,8 +325,10 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     let value = self.value(p, g, body)?;
                     if optional { format!("Some(&{value})") } else { format!("&{value}") }
                 } else if how == Access::AtOwn {
-                    let at = port_fn(plan, slot, "at")?;
-                    let v = self.var(Bind::Input(slot), get);
+                    // At its index of the value as its code takes it: the `at` of the type
+                    // holding the parts taken.
+                    let at = named_fn(&plan.ports[slot].holding(took), "at")?;
+                    let v = self.taken(slot, get, (held, took), optional)?;
                     let i = "i";
                     if optional { format!("{v}.map(|v| {at}(v, {i}))") } else { format!("{at}({v}, {i})") }
                 } else if open(plan, slot) {
@@ -323,12 +339,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                         true => format!("{v}.map({dynamic})"),
                         false => format!("{dynamic}({v})"),
                     }
-                } else if held != took {
-                    // Narrowed to the parts its code takes, as its node's own code narrows it.
-                    let narrow = port_fn(plan, slot, "narrow")?;
-                    self.narrowed(slot, &narrow, took, optional)
                 } else {
-                    self.var(Bind::Input(slot), get)
+                    self.taken(slot, get, (held, took), optional)?
                 });
             }
             Ok(args)

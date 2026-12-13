@@ -774,6 +774,34 @@ pub mod parts {
         })
     }
 
+    pub const READ_BOTH_A: &str = concat!(module_path!(), "::{read_both_a}");
+
+    /// `v` + `a` of both inputs; reads the part `a` of each only.
+    #[inline]
+    pub fn read_both_a<P: Opt, Q: Opt, R: Opt, S: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &Two<P, Q>, y: &Two<R, S>) -> u32 {
+        x.v + x.a.word() + y.v + y.a.word()
+    }
+
+    /// `v` + `a` of each element of input `i`, holding any set.
+    fn words_a(io: &Io, i: usize) -> Vec<u32> {
+        fn of<P: Opt, Q: Opt>(v: &mr_core::Value) -> Option<Vec<u32>> {
+            Some(v.downcast_ref::<Vec<Two<P, Q>>>()?.iter().map(|x| x.v + x.a.word()).collect())
+        }
+        let v = io.value(i).expect("an input bound");
+        of::<(), ()>(v).or_else(|| of::<W, ()>(v)).or_else(|| of::<(), W>(v)).or_else(|| of::<W, W>(v)).expect("elements of Two")
+    }
+
+    fn read_both_run(_: &Run, io: &mut Io) {
+        let v = words_a(io, 1).iter().zip(words_a(io, 2)).map(|(x, y)| x + y).collect::<Vec<u32>>();
+        io.put(0, v);
+    }
+
+    /// Its code asks whether each input holds `a` (so takes it where held), reading it as held.
+    pub fn new_read_both_a(k: &Knobs) -> Box<dyn DynNode> {
+        let _ = (k.input_holds(1, "a"), k.input_holds(2, "a"));
+        uncounted(read_both_run)
+    }
+
     // ---- Open functions: `look(i)`, the element `give` gives at index i of a grid.
 
     /// The open functions of a `Look` value holding `T`.
