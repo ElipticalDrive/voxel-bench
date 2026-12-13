@@ -1786,6 +1786,62 @@ fn new_answer(answers: &[&[u32]], k: usize, words: usize) -> bool {
     of_k.chunks(words).enumerate().any(|(i, x)| answers[..k].iter().all(|a| a.chunks(words).nth(i) != Some(x)))
 }
 
+/// What the walk over a check's candidates found ([`walk`]).
+struct Walked<P> {
+    first: Option<(usize, P)>,
+    built: usize,
+    skipped: usize,
+    failure: Option<String>,
+}
+
+/// The first of `len` candidates `build` makes (`Err(Some(text))`: refused, the text its errors,
+/// `; ` between; `Err(None)`: a fault, ending the walk), `locate` giving each candidate's base
+/// and the (input, way) pairs it holds. A refusal concerns the ways its errors name
+/// ([`ways_named`]); every later candidate of the same base holding the ways one error names is
+/// refused alike and skipped unbuilt, so the walk costs about the sum of the inputs' ways, not
+/// their product; an error naming none concerns them all, skipping nothing. Where nothing was
+/// made, every refusal traced and none a fault: the failure, naming what was not given and the
+/// ways' inputs ([`without_ways`]).
+fn walk<P>(
+    len: usize, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<String>>,
+) -> Walked<P> {
+    let mut lacks: Vec<(usize, Vec<(usize, usize)>)> = vec![];
+    let (mut traced, mut faulted) = (true, false);
+    let (mut skipped, mut built) = (0usize, 0usize);
+    let mut said: Vec<String> = vec![];
+    for k in 0..len {
+        let (s, held) = locate(k);
+        if lacks.iter().any(|(t, set)| *t == s && set.iter().all(|w| held.contains(w))) {
+            skipped += 1;
+            continue;
+        }
+        built += 1;
+        let text = match build(k) {
+            Ok(p) => return Walked { first: Some((k, p)), built, skipped, failure: None },
+            Err(None) => {
+                faulted = true;
+                break;
+            }
+            Err(Some(text)) => text,
+        };
+        for one in text.split("; ").map(without_ways) {
+            if !said.contains(&one) {
+                said.push(one);
+            }
+        }
+        let sets: Vec<Vec<(usize, usize)>> = text.split("; ").map(ways_named).collect();
+        if text.is_empty() || sets.iter().any(Vec::is_empty) {
+            traced = false;
+        } else {
+            lacks.extend(sets.into_iter().map(|set| (s, set)));
+        }
+    }
+    let failure = (traced && !faulted && built > 0).then(|| {
+        format!("no way of feeding its inputs meets to give what is read (each refusal of the ways named): {}", said.join("; "))
+    });
+    Walked { first: None, built, skipped, failure }
+}
+
 /// The (input, way) pairs an error's text names: the leading `iINPUTwWAY_` of each node name
 /// (one spliced into a way keeps its way's prefix first).
 fn ways_named(e: &str) -> Vec<(usize, usize)> {
@@ -1947,51 +2003,32 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // The first candidate compiling, sought until one is found or a refusal is a fault: a fault
     // refuses the check whatever else compiles (below), and where it is in the node's own code
     // every candidate meets it, so the search would walk the whole product of the inputs' ways.
-    let mut first = None;
     // A refusal concerns the ways of the inputs its errors name (the nodes of a way are named
     // `iINPUTwWAY_...`); every candidate holding the ways one error names is refused alike and
     // is skipped unbuilt, so the walk costs about the sum of the inputs' ways, not their product.
     // An error naming no way concerns them all: nothing is skipped for it.
-    let mut lacks: Vec<(usize, Vec<(usize, usize)>)> = vec![];
-    let mut traced = true;
-    let (mut skipped, mut built) = (0usize, 0usize);
-    let mut said: Vec<String> = vec![];
-    for k in 0..candidates.len() {
-        let (s, picks) = candidates.locate(k);
-        let feeds = &candidates.sets[s].1;
-        let held = |set: &[(usize, usize)]| set.iter().all(|&(input, w)| feeds.iter().zip(&picks).any(|(f, &p)| f.input == input && p == w));
-        if lacks.iter().any(|(t, set)| *t == s && held(set)) {
-            skipped += 1;
-            continue;
-        }
-        last.borrow_mut().clear();
-        built += 1;
-        if let Some(p) = compile(k, &[]) {
-            first = Some((k, p));
-            break;
-        }
-        if faulted.get() {
-            break;
-        }
-        let text = last.borrow().clone();
-        for one in text.split("; ").map(without_ways) {
-            if !said.contains(&one) {
-                said.push(one);
+    let walked = walk(
+        candidates.len(),
+        |k| {
+            let (s, picks) = candidates.locate(k);
+            (s, candidates.sets[s].1.iter().zip(picks).map(|(f, w)| (f.input, w)).collect())
+        },
+        |k| {
+            last.borrow_mut().clear();
+            match compile(k, &[]) {
+                Some(p) => Ok(p),
+                None if faulted.get() => Err(None),
+                None => Err(Some(last.borrow().clone())),
             }
-        }
-        let sets: Vec<Vec<(usize, usize)>> = text.split("; ").map(ways_named).collect();
-        if text.is_empty() || sets.iter().any(Vec::is_empty) {
-            traced = false;
-        } else {
-            lacks.extend(sets.into_iter().map(|set| (s, set)));
-        }
-    }
+        },
+    );
     if std::env::var_os("MR_CHECK_WAYS").is_some() {
-        eprintln!("check ways: built {built}, skipped {skipped}, found {}", first.is_some());
+        eprintln!("check ways: built {}, skipped {}, found {}", walked.built, walked.skipped, walked.first.is_some());
     }
-    if first.is_none() && traced && !faulted.get() && built > 0 {
-        return Err(Unscored::failed(format!("no way of feeding its inputs meets to give what is read (each refusal of the ways named): {}", said.join("; "))));
+    if let Some(why) = walked.failure {
+        return Err(Unscored::failed(why));
     }
+    let first = walked.first;
     let Some((k0, p0)) = first else {
         return Err(refused(&refusals));
     };
@@ -2256,6 +2293,39 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part given only where two inputs' ways meet is found in few builds, the candidates
+    /// holding a way already refused skipped unbuilt; a part no way gives fails once each way was
+    /// tried, naming the part and the inputs.
+    #[test]
+    fn the_walk_skips_what_was_refused_and_names_what_never_meets() {
+        let (ways, inputs) = (40usize, [0usize, 6]);
+        let locate = |k: usize| (0, vec![(inputs[0], k / ways), (inputs[1], k % ways)]);
+        // Input 0 carries the planted part only on way 31, input 6 gives it only on way 17.
+        let refusal = |k: usize, carried: usize, given: usize| {
+            let (a, b) = (k / ways, k % ways);
+            let mut e = vec![];
+            if a != carried {
+                e.push(format!("c.planted_in: reads the part(s) planted_part, which `i0w{a}_p` does not give on demand"));
+            }
+            if b != given {
+                e.push(format!("c.planted_other: reads the part(s) planted_part, which `i6w{b}_p` does not give on demand"));
+            }
+            e
+        };
+        let met = walk(ways * ways, locate, |k| match refusal(k, 31, 17) {
+            e if e.is_empty() => Ok(k),
+            e => Err(Some(e.join("; "))),
+        });
+        assert_eq!(met.first.map(|(k, _)| k), Some(31 * ways + 17));
+        assert!(met.built <= 2 * ways, "built {}", met.built);
+        let never = walk(ways * ways, locate, |k| Err::<usize, _>(Some(refusal(k, ways, ways).join("; "))));
+        assert!(never.first.is_none() && never.built <= 2 * ways, "built {}", never.built);
+        let why = never.failure.expect("a failure");
+        assert!(why.contains("planted_part") && why.contains("`i0w*_p`") && why.contains("`i6w*_p`"), "{why}");
+        let untraced = walk(4, |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some("c: runs nowhere".into())));
+        assert!(untraced.failure.is_none() && untraced.built == 4);
+    }
 
     /// A refusal's errors name the ways they concern by the leading prefix of each node name
     /// (a node spliced into a way keeps its way's prefix first); one naming none concerns all.
