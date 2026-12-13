@@ -458,29 +458,52 @@ fn two_unrelated_faults_are_refused_together() {
 #[test]
 fn a_producers_fault_is_refused_beside_another() {
     let mut lib = planted_library(&Arc::default());
-    lib.components_mut().extend([("opens", mr_core::component_maker(opens)), ("asks", mr_core::component_maker(asks))]);
-    let produced = |knobs: &str, edge: &str| {
-        format!("node o = opens{knobs}\nnode t = asks\nedge v -> o.view{edge}\nedge o.f -> t.f async\noutput c = t.out\n")
+    // Not native: only what lists it and has code for it fits it.
+    let (name, mut nowhere) = mr_testing::unopenable(&lib);
+    nowhere.facts.native = false;
+    lib.apis_mut().push((name, nowhere));
+    lib.components_mut().extend([
+        ("opens", mr_core::component_maker(opens)),
+        ("asks", mr_core::component_maker(asks)),
+        ("tied", mr_core::component_maker(|| tied(Access::Calls, false, None))),
+        ("tied_stored", mr_core::component_maker(|| tied(Access::AtAny, false, None))),
+        ("tied_requires", mr_core::component_maker(|| tied(Access::Calls, true, None))),
+        ("tied_nowhere", mr_core::component_maker(|| tied(Access::Calls, false, Some("unopenable")))),
+    ]);
+    let produced = |knobs: &str, edge: &str, plant: &str| {
+        format!("node o = opens{knobs}\nnode t = asks\nedge v -> o.view{edge}\nedge o.f -> t.f async\n{plant}output c = t.out\n")
     };
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    // Per check (its nodes, edge binding, what is observed, fusion marks): the producer's fault
-    // (on its node, on the edge into it) and what names it.
+    // Per check (its nodes, edge binding, what is observed, fusion marks; engines opened,
+    // placement, order, rounds, offers, an input unconnected, types mismatched: planted in a
+    // node `u` of the producer reading `o.f`):
+    // the producer's fault (on its node, on the edge into it, in what is planted), what names it
+    // and how many refusals there are in all (the lacking support, the fault, what follows it:
+    // the input a mismatched edge leaves unbound).
+    let (reads, base) = ("node u = tied\nedge o.f -> u.f\n", "node ub = base\nedge ub.out -> u.x\n");
     let faults = [
-        (" zz=1", "", "o: `opens` has no knob `zz`"),
-        ("", "\nedge v -> o.view", "v.value -> o.view: o.view is already bound"),
-        ("", " observe c", "v.value -> o.view: observed as `c`, a name another output has"),
-        ("", " fuse", "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index"),
+        (" zz=1", "", String::new(), "o: `opens` has no knob `zz`", 2),
+        ("", "\nedge v -> o.view", String::new(), "v.value -> o.view: o.view is already bound", 2),
+        ("", " observe c", String::new(), "v.value -> o.view: observed as `c`, a name another output has", 2),
+        ("", " fuse", String::new(), "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index", 2),
+        ("", "", format!("{reads}{base}").replace("tied", "tied_nowhere"), "cannot be opened for `unopenable`: planted: no such device", 2),
+        ("", "", format!("{reads}{base}").replace("tied", "tied_stored"), "u.f: is read as stored, and what is bound to it is open", 2),
+        ("", "", format!("{reads}edge u.out -> u.x\n"), "a cycle with no timing to break it", 2),
+        ("", "", format!("{reads}{base}edge u.out -> u.x iterated\n"), "an iterated edge carries a set of items, and u.out", 2),
+        ("", "", format!("{reads}{base}").replace("tied", "tied_requires"), "requires `top` of u.f, which its provider does not offer", 2),
+        ("", "", reads.to_string(), "u: needs input `x`, which is not connected", 2),
+        ("", "", format!("{reads}{base}node w = tied\nedge ub.out -> w.f\nedge ub.out -> w.x\n"), "mismatched types", 3),
     ];
-    for (knobs, edge, named) in faults {
-        let g = parse(&format!("{}{}", two(1), produced(knobs, edge)));
+    for (knobs, edge, plant, named, refusals) in faults {
+        let g = parse(&format!("{}{}", two(1), produced(knobs, edge, &plant)));
         let gathered: Vec<String> = Program::refused(&g, &lib, options).iter().map(|e| e.to_string()).collect();
         let e = gathered.join("; ");
         assert!(e.contains("support is lost at `s.out -> b.x`"), "{e}");
-        assert!(e.contains(named), "{e}");
-        assert_eq!(gathered.len(), 2, "{e}");
+        assert!(e.contains(named), "{named}: {e}");
+        assert_eq!(gathered.len(), refusals, "{named}: {e}");
         assert_eq!(refused(&g, &lib), e);
     }
-    let fine = format!("{}{}", two_by(1, "blind"), produced("", ""));
+    let fine = format!("{}{}", two_by(1, "blind"), produced("", "", ""));
     assert!(Program::refused(&parse(&fine), &lib, options).is_empty());
 }
 
@@ -753,6 +776,29 @@ fn asks() -> Component {
     let mut f = once("ask", &[], &[0]);
     f.reads = vec![Read::Input { input: 0, how: Access::Calls }];
     planted(vec![opened("f").asynchronous()], vec![marks("out").carries("f")], vec![f], |_| Box::new(Asks))
+}
+
+/// Gives `[0]`.
+struct Tied;
+impl DynNode for Tied {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![0]));
+    }
+}
+
+/// A planted node reading an open value `f` as `how` says and (as stored) words `x`, giving
+/// words `out`; `requires` the optional function `top` of `f` (which no provider offers), its
+/// function run where `apis` say.
+fn tied(how: Access, requires: bool, apis: Option<&'static str>) -> Component {
+    let top = mr_core::TypeFn { name: "top", ..Default::default() };
+    let f = if requires { opened("f").type_fn(top).requires("top") } else { opened("f") };
+    let mut tie = once("tie", &[], &[0]);
+    tie.reads = vec![Read::Input { input: 0, how }, Read::Input { input: 1, how: Access::AtAny }];
+    if let Some(api) = apis {
+        tie.apis = vec![api];
+    }
+    let c = planted(vec![f, words("x")], vec![words("out")], vec![tie], |_| Box::new(Tied));
+    Component { code: apis.map(|api| (api, "")).into_iter().collect(), ..c }
 }
 
 /// The edge timings an open function crosses.
