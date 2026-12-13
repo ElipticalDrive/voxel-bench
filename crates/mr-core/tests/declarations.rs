@@ -204,16 +204,20 @@ fn tinted() -> NodeType {
     NodeType { doc: "Gives a tinted number.", outputs: vec![EdgeOf::of::<u32>()], form: &[MetaField::IS_COMPARED], ..Default::default() }
 }
 
-/// A type with parts is refused, by name, where its scalar code states no `narrow`: a build
-/// narrows a value to the parts its reader takes, and without it the node would run unfused.
+/// A type with parts is refused, by name, where its scalar code states no `narrow` or no `to`: a
+/// build narrows a value, or an element computed in place, to the parts its reader takes, and
+/// without them the node would run unfused.
 #[test]
-fn a_type_with_parts_without_narrow_is_refused_with_its_name() {
+fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
     let giving = |code: &'static str| Component { outputs: vec![parted(code)], meta: &[("is", "technique")], ..Component::new("Gives a number.", maker()) };
     let lib = |code: &'static str| Library::new(vec![("tinted", mr_core::component_maker(move || giving(code)))], vec![("tinted", tinted)], fusing());
     let refused = meta::refused(&lib("m::{at}"));
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(refused[0].contains("`tinted numbers`") && refused[0].contains("`narrow`"), "{refused:?}");
-    let none = meta::refused(&lib("m::{at, narrow}"));
+    let element = meta::refused(&lib("m::{at, narrow}"));
+    assert_eq!(element.len(), 1, "{element:?}");
+    assert!(element[0].contains("`tinted numbers`") && element[0].contains("`to`"), "{element:?}");
+    let none = meta::refused(&lib("m::{at, narrow, to}"));
     assert!(none.is_empty(), "{none:?}");
 }
 

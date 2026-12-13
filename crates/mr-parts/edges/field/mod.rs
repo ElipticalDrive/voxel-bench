@@ -90,14 +90,18 @@ impl<F: Family> Parted<F> {
     pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
         mr_core::narrow_family::<F, Fields>(v, taken)
     }
+    /// Element `e` of `F` as the one holding the parts of `B` ([`mr_core::family_to`]).
+    pub fn to<A: mr_core::InFamily<Family = F>, B: mr_core::InFamily<Family = F>>(e: &A) -> B {
+        mr_core::family_to(e)
+    }
 }
 
-/// The scalar code naming [`Parted::<F>::narrow`], made once per family.
+/// The scalar code naming [`Parted::<F>::narrow`] and [`Parted::<F>::to`], made once per family.
 fn parted_code<F: Family>() -> &'static str {
     static MADE: OnceLock<Mutex<HashMap<std::any::TypeId, &'static str>>> = OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let name = std::any::type_name::<F>();
-    let code = || &*Box::leak(format!("{}::{{Parted::<{name}>::narrow}}", module_path!()).into_boxed_str());
+    let code = || &*Box::leak(format!("{}::{{Parted::<{name}>::narrow, Parted::<{name}>::to}}", module_path!()).into_boxed_str());
     made.entry(std::any::TypeId::of::<F>()).or_insert_with(code)
 }
 

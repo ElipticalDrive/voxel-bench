@@ -1084,6 +1084,31 @@ fn inputs_read_at_their_own_index_are_narrowed_in_a_build() {
     assert_eq!(frames[0], frames[1], "built and unbuilt");
 }
 
+/// A fused input computed in place holding more than its reader takes (its writer's output
+/// shown whole): the built function narrows the element by its type's `to`, pinned by the `at`
+/// of the type holding the part read, and gives what the node object gives.
+#[test]
+fn an_element_computed_in_place_is_narrowed_in_a_build() {
+    let seen = Arc::<Seen>::default();
+    let body = "node z = size\nnode g = give_two\nnode h = give_two\nnode r = read_both_a\n\
+        edge z.size -> g.size\nedge z.size -> h.size\nedge z.size -> r.size\n\
+        edge g.out -> r.x MARK\nedge h.out -> r.y apart\noutput r = r.out\noutput g = g.out\n";
+    let mut frames = vec![];
+    for how in [How::CpuApart, How::CpuFused] {
+        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { unreachable!() };
+        assert_eq!(holds(&prog, "g.out -> r.x"), ["a", "b"], "{how:?}");
+        let f = frame(&mut prog);
+        assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 8 * v), "{how:?}");
+        frames.push(f);
+        if matches!(how, How::CpuFused) {
+            let all = sources.join("\n");
+            assert!(all.contains("two3::to(&a") && all.contains("typed(::"), "{all}");
+            assert!(!all.contains("two3::narrow("), "the element alone is narrowed: {all}");
+        }
+    }
+    assert_eq!(frames[0], frames[1], "built and unbuilt");
+}
+
 #[test]
 fn of_two_parts_only_the_one_read_is_computed_and_held() {
     let seen = Arc::<Seen>::default();

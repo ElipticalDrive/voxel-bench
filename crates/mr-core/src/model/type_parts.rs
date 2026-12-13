@@ -112,6 +112,26 @@ pub trait Container {
     fn map<A: Element, B: Element>(v: &Value, to: fn(&A) -> B) -> Option<Value>;
 }
 
+/// An element of a family ([`Family`]) holding the parts of its set: its own type is the
+/// family's element of that set, so code naming neither family nor set converts it ([`family_to`]).
+pub trait InFamily: Element {
+    /// Its family.
+    type Family: Family;
+    /// The set of parts it holds.
+    type Set: Set;
+    /// It as its family's element of its set (itself).
+    fn of(&self) -> &<Self::Family as Family>::Of<Self::Set>;
+    /// Its family's element of its set as it (itself).
+    fn from(e: <Self::Family as Family>::Of<Self::Set>) -> Self;
+}
+
+/// Element `e` as the element of the same family holding the parts of `B`'s set, the parts both
+/// hold kept ([`Family::to`]): the scalar `to` of any container of a family, both types inferred
+/// where its value is pinned.
+pub fn family_to<A: InFamily, B: InFamily<Family = A::Family>>(e: &A) -> B {
+    B::from(<A::Family as Family>::to::<A::Set, B::Set>(e.of()))
+}
+
 /// The value `v` of container `C` of elements of family `F` (holding any set of its parts) as
 /// one of the elements holding the parts whose bits are set in `taken`: the scalar `narrow` of
 /// any container of a family, for built code whose reader takes fewer parts than the value holds.

@@ -286,18 +286,17 @@ fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Compone
         .or_else(|| misfit_in_type(made, name, c))
 }
 
-/// Why component `name` (`c`) has a port of a type with parts that states no `narrow` in its code
-/// for a native API that fuses ([`ApiFacts::fuses`](crate::ApiFacts::fuses)), if it has one: the API's
+/// Why component `name` (`c`) has a port of a type with parts that states no `narrow` (of a
+/// value) or `to` (of an element, a fused writer's computed in place) in its code for a native API that fuses ([`ApiFacts::fuses`](crate::ApiFacts::fuses)), if it has one: the API's
 /// builds narrow a value to the parts its reader takes, which only the type can do. A type of
 /// members is never held whole, so nothing narrows it.
 fn narrow_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
     let parted = c.inputs.iter().chain(&c.outputs).filter(|p| p.parts.as_ref().is_some_and(|q| !q.members));
     apis.iter().filter(|(_, d)| d.facts.native && d.facts.fuses).find_map(|(api, _)| {
         parted.clone().find_map(|p| {
-            let states = p.code.iter().filter(|(a, _)| a == api).any(|(_, code)| crate::code_item(Some(code), "narrow").is_some());
-            (!states).then(|| {
-                format!("component `{name}`: its port `{}` is of type `{}`, which has parts and states no `narrow` in its code for API `{api}`: a build narrows a value to the parts its reader takes", p.name, p.category_name())
-            })
+            let states = |item| p.code.iter().filter(|(a, _)| a == api).any(|(_, code)| crate::code_item(Some(code), item).is_some());
+            let (item, what) = ["narrow", "to"].into_iter().zip(["a value", "an element computed in place"]).find(|(i, _)| !states(i))?;
+            Some(format!("component `{name}`: its port `{}` is of type `{}`, which has parts and states no `{item}` in its code for API `{api}`: a build narrows {what} to the parts its reader takes", p.name, p.category_name()))
         })
     })
 }

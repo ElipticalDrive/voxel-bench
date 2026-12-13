@@ -45,7 +45,7 @@ pub use model::{
     Variant, chosen, chosen_code, code_item, component_maker, known_maker, measure_of, Form, FormCode, NativeForm, node_maker, variant,
 };
 pub use model::{Choices, No, Off, On, Pick, is_on, offers_chosen, pick};
-pub use model::{ElementPart, Has, Nil, Not, PickParts, Set, holds, named, narrow_family, pick_parts, pick_with, with_bits};
+pub use model::{ElementPart, Has, InFamily, Nil, Not, PickParts, Set, family_to, holds, named, narrow_family, pick_parts, pick_with, with_bits};
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Restarted, Shot, Status, Unmade};

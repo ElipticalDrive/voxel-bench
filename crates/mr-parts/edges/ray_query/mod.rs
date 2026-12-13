@@ -766,6 +766,23 @@ impl Family for Hits {
     }
 }
 
+impl<S: Set> mr_core::InFamily for Hit<S> {
+    type Family = Hits;
+    type Set = S;
+    fn of(&self) -> &Hit<S> {
+        self
+    }
+    fn from(e: Hit<S>) -> Hit<S> {
+        e
+    }
+}
+
+/// Hit `e` as one holding the parts of `B`, for built code whose reader takes fewer parts than
+/// an element computed in place holds ([`narrow`] for a whole query).
+pub fn to<A: Set, B: Set>(e: &Hit<A>) -> Hit<B> {
+    e.to()
+}
+
 struct HitsPort<C>(PhantomData<C>);
 
 impl<C: Container> PickParts for HitsPort<C> {
@@ -1079,7 +1096,7 @@ impl PickParts for QueryPort {
         let w = words(S::BITS);
         let hits = Stored { types: w.types, fields: w.fields, measure: mr_core::measure_of::<Hit<S>>(), ..Stored::new(Hit::<S>::WORDS, upload::<S>, download::<S>) };
         Port::of::<Value<S>>("")
-            .code("scalar", concat!(module_path!(), "::{open, narrow}"))
+            .code("scalar", concat!(module_path!(), "::{open, narrow, to}"))
             .code("wgsl", WGSL)
             .code("wgsl", SIDE_WGSL)
             .code("wgsl", PLACE_WGSL)

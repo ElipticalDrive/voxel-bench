@@ -505,10 +505,11 @@ pub mod parts {
 
     /// Scalar code of a grid of elements of one holding (`Vec<E>`, row by row).
     macro_rules! grid {
-        ($name:ident, $e:ty, $narrow:ident) => {
+        ($name:ident, $e:ty, $narrow:ident, $to:ident) => {
             pub mod $name {
-                pub const CODE: &str = concat!(module_path!(), "::{at, collect, narrow}");
+                pub const CODE: &str = concat!(module_path!(), "::{at, collect, narrow, to}");
                 pub use super::$narrow as narrow;
+                pub use super::$to as to;
                 #[inline]
                 pub fn at(v: &Vec<$e>, i: usize) -> &$e {
                     &v[i]
@@ -520,12 +521,22 @@ pub mod parts {
             }
         };
     }
-    grid!(one0, super::One<()>, narrow_one);
-    grid!(one1, super::One<super::W>, narrow_one);
-    grid!(two0, super::Two<(), ()>, narrow_two);
-    grid!(two1, super::Two<super::W, ()>, narrow_two);
-    grid!(two2, super::Two<(), super::W>, narrow_two);
-    grid!(two3, super::Two<super::W, super::W>, narrow_two);
+    grid!(one0, super::One<()>, narrow_one, to_one);
+    grid!(one1, super::One<super::W>, narrow_one, to_one);
+    grid!(two0, super::Two<(), ()>, narrow_two, to_two);
+    grid!(two1, super::Two<super::W, ()>, narrow_two, to_two);
+    grid!(two2, super::Two<(), super::W>, narrow_two, to_two);
+    grid!(two3, super::Two<super::W, super::W>, narrow_two, to_two);
+
+    /// The element `e` as one holding `D`.
+    pub fn to_one<T: Opt, D: Opt>(e: &One<T>) -> One<D> {
+        One { v: e.v, twice: e.twice.to() }
+    }
+
+    /// The element `e` as one holding `R` and `S`.
+    pub fn to_two<P: Opt, Q: Opt, R: Opt, S: Opt>(e: &Two<P, Q>) -> Two<R, S> {
+        Two { v: e.v, a: e.a.to(), b: e.b.to() }
+    }
 
     /// The elements of `One` in `v` (holding either set) as ones holding `D`.
     fn ones<D: Opt>(v: &mr_core::Value) -> Vec<One<D>> {
@@ -831,8 +842,13 @@ pub mod parts {
         }
     }
 
-    /// Scalar code of the type `Look` states: its `narrow`.
-    pub const LOOK_CODE: &str = concat!(module_path!(), "::{narrow_look}");
+    /// Scalar code of the type `Look` states: its `narrow`, and `to` of the element it gives.
+    pub const LOOK_CODE: &str = concat!(module_path!(), "::{narrow_look, look::to}");
+
+    /// The `to` of the element a `Look` gives.
+    pub mod look {
+        pub use super::to_one as to;
+    }
 
     /// The `Look` in `v` (holding either set) holding the parts set in `taken`.
     pub fn narrow_look(v: &mr_core::Value, taken: u32) -> mr_core::Value {
@@ -1137,6 +1153,11 @@ pub mod sight {
         }
     }
 
+    /// The view `e` as one holding the parts whose bits are `B`.
+    pub fn to<const A: u32, const B: u32>(e: &Sight<A>) -> Sight<B> {
+        Sight(e.0)
+    }
+
     /// The stored type of the API `words` (one `u32`), made once per API.
     fn types(words: &'static str) -> &'static [ApiType] {
         static MADE: OnceLock<Mutex<HashMap<&'static str, &'static [ApiType]>>> = OnceLock::new();
@@ -1148,7 +1169,7 @@ pub mod sight {
     /// native API `native`.
     pub fn sight_of<const B: u32>(native: &'static str, words: &'static str) -> Port {
         Port::of::<Vec<Sight<B>>>("")
-            .code(native, concat!(module_path!(), "::{narrow}"))
+            .code(native, concat!(module_path!(), "::{narrow, to}"))
             .stored(Stored {
                 types: types(words),
                 input_knobs: &[PRECISION],

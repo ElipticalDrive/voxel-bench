@@ -4,13 +4,18 @@
 use std::marker::PhantomData;
 
 /// A type `T` whose Rust value is the same whatever parts its edge holds (the parts change only
-/// its stored form): state `"mr_parts::narrowing::{Unchanged::<T>::narrow}"` in its scalar code.
+/// its stored form): state `"mr_parts::narrowing::{Unchanged::<T>::narrow, Unchanged::<T>::to}"` in
+/// its scalar code.
 pub struct Unchanged<T>(PhantomData<T>);
 
 impl<T: Clone + Send + Sync + 'static> Unchanged<T> {
     /// The value `v` of `T`, whatever parts are taken.
     pub fn narrow(v: &mr_core::Value, _taken: u32) -> mr_core::Value {
         Box::new(v.downcast_ref::<T>().expect("a value of its type").clone())
+    }
+    /// The element `e` of `T`, whatever parts are taken.
+    pub fn to(e: &T) -> T {
+        e.clone()
     }
 }
 

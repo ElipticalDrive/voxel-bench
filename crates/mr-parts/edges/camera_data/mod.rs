@@ -172,7 +172,7 @@ fn variant(held: u32) -> Port {
     Port::of::<View>("view").category(Category::new(
         "camera data",
         "Where a viewer stands, the point it looks at, the size of the output and the lens.",
-    )).code("scalar", concat!("mr_parts::narrowing::{Unchanged::<", module_path!(), "::View>::narrow}")).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES, members: false, input_knobs: &[] })
+    )).code("scalar", concat!("mr_parts::narrowing::{Unchanged::<", module_path!(), "::View>::narrow, Unchanged::<", module_path!(), "::View>::to}")).stored(stored).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: FEATURES, members: false, input_knobs: &[] })
 }
 
 /// The knobs of an input node of camera data (`input view : camera data level=1`): `level`
