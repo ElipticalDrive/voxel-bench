@@ -842,8 +842,11 @@ is checked at compile time.
     its default, the reference fed the same value. Knobs are varied one at a time from the
     defaults (the modes' combinations as above), never as a product of numbers: a component
     gains at most two settings per such knob, each scored under a key of its own naming the
-    end. A value inside the range (an off-value such as `grow` 0) is checked only where the
-    declaration names it as a mode.
+    end. No value inside a range is special (owner, 2026-12-13): a knob has no on/off
+    value of its own, and a setting at which a technique does nothing (`grow` 0) is a value
+    like any other, the compiler taking the settings as they are and removing whatever they
+    leave without effect. On/off exists only as a truly boolean knob, where it is the knob's
+    whole content.
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
     knob, and the test of membership and the generator staying inside receive the knob's
     value, so the region follows the variant; the number written in the node is only the
