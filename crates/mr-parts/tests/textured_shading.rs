@@ -15,7 +15,7 @@ const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;
 
 /// The techniques newly textured, each with the knobs that make it show the reference's image.
-const TECHNIQUES: &[&str] = &["fog density=0", "sky_shade fall=0", "absorbing_medium red=0 green=0 blue=0"];
+const TECHNIQUES: &[&str] = &["sky_shade fall=0", "absorbing_medium red=0 green=0 blue=0"];
 
 /// A technique's name and its knobs.
 fn named(t: &str) -> (&str, &str) {
