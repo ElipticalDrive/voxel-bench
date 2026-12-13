@@ -4,7 +4,7 @@
 //! it does not let through itself; the share a material lets through is the texture of the
 //! world's map its material names as data under `transmission` (only with textures; without,
 //! every surface is opaque). Behind a surface letting light through, the query `behind` is asked
-//! again from where the ray leaves it plus 1/1024, up to 8 surfaces; light through the eighth is
+//! again from where the ray leaves it plus 1/1024, up to `layers` surfaces (a knob, 8 by default, the reference fed the same); light through the last is
 //! lost. Shadow rays meet every surface as opaque. With the feature transparency off (the view
 //! not requesting it): `shadow_rays`' frame exactly. Scalar, by its node object and built
 //! together by its element function (per holding of its hits and of its query).
@@ -23,11 +23,10 @@ use mr_core::{Component, DynNode, Io, Set};
 
 /// How far past where the ray leaves a surface the query behind it starts.
 const OFFSET: f32 = 1.0 / 1024.0;
-/// The most surfaces met along one ray.
-const LAYERS: u32 = 8;
 
-/// The node, made with the features `F`; its field: the parts its hits hold.
-pub struct Node<F>(u32, PhantomData<F>);
+/// The node, made with the features `F`; its fields: the parts its hits hold, the most surfaces
+/// met along one ray.
+pub struct Node<F>(u32, u32, PhantomData<F>);
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
@@ -37,7 +36,7 @@ pub struct Node<F>(u32, PhantomData<F>);
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    _: &Node<F>,
+    node: &Node<F>,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -51,7 +50,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
 ) -> Rgb {
     let pics = pics.map(|p| &**p);
     let behind = mr_core::holds::<F, Transparent>().then_some(query);
-    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, pics, OFFSET, LAYERS, |h, ray| {
+    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, pics, OFFSET, node.1, |h, ray| {
         sunlit_shading::shadowed(h, ray, list, l, ls, query, pics)
     });
     Rgb(c.0)
@@ -69,8 +68,9 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
+        let layers = self.1;
         sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| {
-            sunlit_shading::through(h, ray, i.behind, i.pics, OFFSET, LAYERS, |h, ray| {
+            sunlit_shading::through(h, ray, i.behind, i.pics, OFFSET, layers, |h, ray| {
                 sunlit_shading::shadowed(h, ray, i.list, &i.sky, i.lights, i.query, i.pics)
             })
         });
@@ -78,12 +78,12 @@ impl<F: Set> ray_query::Holding for Node<F> {
 }
 
 /// Makes its node with the features it is given; its field: the parts its hits hold.
-struct Make(u32);
+struct Make(u32, u32);
 
 impl mr_core::PickParts for Make {
     type Out = Box<dyn DynNode>;
     fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, PhantomData))
+        Box::new(Node::<F>(self.0, self.1, PhantomData))
     }
 }
 
@@ -92,15 +92,17 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: sunlit_shading::ports_through(sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
+        knobs: vec![sunlit_shading::layers_knob()],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
         code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, transparency]))],
         meta: &[("is", "technique"), ("light", "transparent")],
-        // Its own inputs show no difference; on a world of panes (glass_shell) its front-to-back
-        // sums in f32 differ from the reference's back-to-front ones in f64 by a step.
-        loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 0)]),
+        // Rounding: its front-to-back sums in f32 differ from the reference's back-to-front ones
+        // in f64, by a step on a world of panes (glass_shell), by 2 through the surfaces a cell
+        // walk meets behind one another (at the default 8 layers and at 64).
+        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 0)]),
         ..Component::new(
             "Shadow rays' shading front to back through surfaces letting through the share of light their material's texture `transmission` describes, the query asked again behind each; opaque without transparency.",
-            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0)))),
+            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), sunlit_shading::layers(k)))),
         )
     })
 }

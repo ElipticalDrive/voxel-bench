@@ -113,6 +113,24 @@ pub fn shadowed<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     sky::sun::shade(pictures::surface(list, pics, h.material, at), n, h.t, ray, l, ls, |o, li, d| shadow(query, o, li, d))
 }
 
+/// The knob `layers` of a component seeing through surfaces ([`through`]): the most surfaces
+/// met along one ray, the light let through the last of them lost; its technique and its
+/// reference state it alike.
+pub fn layers_knob() -> mr_core::KnobDecl {
+    mr_core::KnobDecl {
+        name: "layers",
+        default: 8.0,
+        doc: "the most surfaces met along one ray; the light let through the last of them is lost",
+        range: Some((1.0, 64.0)),
+        ..Default::default()
+    }
+}
+
+/// The knob `layers` of `k` ([`layers_knob`]), at least 1.
+pub fn layers(k: &mr_core::Knobs) -> u32 {
+    (k.get("layers") as u32).max(1)
+}
+
 /// How far the references move the hit point off the face, along its orientation.
 pub const OFFSET: f32 = 1.0 / 1024.0;
 
