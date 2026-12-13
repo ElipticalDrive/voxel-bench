@@ -47,16 +47,18 @@ pub fn node_type() -> NodeType {
 
 /// The inputs of a component of this type, in this order: `colour` (the shaded colours),
 /// `view`, `sky` (the sky's light, as `sky`), `lights` (the list, declaring `lights::WGSL`),
-/// `media` (the list, only with media), `camera`, `query`.
+/// `camera`, `query`, `media` (the list, only with media: last, as a feature's argument comes
+/// after the others).
 pub fn ports(sky: Port) -> Vec<Port> {
     vec![
         field::port::<Rgb>("colour"),
         camera_data::port("view"),
         sky,
         lights::reading("lights"),
-        media::reading("media").only_with(media::MEDIA),
         camera::port("camera"),
         ray_query::port("query"),
+        // Last: it exists only with the feature, whose argument comes after the others.
+        media::reading("media").only_with(media::MEDIA),
     ]
 }
 
@@ -75,9 +77,9 @@ pub fn function(name: &'static str, apis: Vec<&'static str>) -> FnDecl {
         reads: vec![
             Read::Input { input: 0, how: Access::AtOwn },
             Read::Input { input: 3, how: Access::AtAny },
-            Read::Input { input: 4, how: Access::AtAny },
+            Read::Input { input: 4, how: Access::Calls },
             Read::Input { input: 5, how: Access::Calls },
-            Read::Input { input: 6, how: Access::Calls },
+            Read::Input { input: 6, how: Access::AtAny },
         ],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
@@ -128,9 +130,9 @@ pub fn run<F: Set>(io: &mut Io, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb) {
     let at = |px: [u32; 2]| row[(px[1] - rows[0]) as usize * w + px[0] as usize];
     let out = if mr_core::holds::<F, Mediated>() {
         let ls: &lights::Value = io.input(3);
-        let ms: &media::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
+        let ms: &media::Value = io.input(6);
+        let cam: &camera::Value = io.input(4);
+        let query = ray_query::input::<Plain>(io, 5);
         let inputs = Inputs { lights: ls, media: ms, query: &*query };
         Field::from_fn(extent, rows, |px| see(at(px), &cam.ray(px, extent), &inputs))
     } else {

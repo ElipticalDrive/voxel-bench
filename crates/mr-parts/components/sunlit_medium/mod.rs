@@ -29,9 +29,10 @@ use std::marker::PhantomData;
 
 use crate::edges::{
     field,
-    ray_query::{RayQuery, Set},
+    camera::Camera,
+    ray_query::{Plain, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
-    the_world::lighting::media::Medium,
+    the_world::lighting::media::{self, Medium},
     the_world::lighting::sky::{self, sun},
 };
 use crate::image::Rgb;
@@ -145,6 +146,21 @@ pub struct Node<F> {
     features: PhantomData<F>,
 }
 
+/// `shafts` per pixel, for scalar code built together: the colour given seen along the
+/// camera's ray through the world's media where the node is made with them, else as it is;
+/// generic over the camera and the query, either compiled in where the build gives it as its
+/// provider's own value.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Set>(
+    node: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, _: F,
+    ms: Option<&media::Value>,
+) -> Rgb {
+    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, query))
+}
+crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb,
+    ls: &lights::Value, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
+
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let steps = self.steps;
@@ -168,7 +184,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![medium::function("shafts", vec!["scalar", "wgsl"])],
-        code: vec![("wgsl", WGSL)],
+        code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("shafts"; [media]))],
         meta: &[("is", "technique"), ("medium", "seen_through")],
         // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density S
         // (scalar, `BOUND`); on a GPU a few more (its exp and division not correctly rounded),
@@ -180,7 +196,7 @@ pub fn component() -> Component {
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-density span), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-density span) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {
                 let steps = (k.get("steps") as u32).clamp(1, MOST);
-                mr_core::pick_with::<mr_core::Has<medium::Mediated, mr_core::Nil>, _>(k, Make(steps))
+                mr_core::pick_with::<holds::Features, _>(k, Make(steps))
             }),
         )
     })

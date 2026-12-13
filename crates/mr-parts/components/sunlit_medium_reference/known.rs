@@ -81,9 +81,9 @@ fn case(name: &'static str, picked: &'static [usize], ms: &[Medium], want: Vec<[
         given(View { w, h: 1, ..View::EMPTY }),
         given(LIGHTS),
         given(Arc::new(vec![SUN]) as lights::Value),
-        given(Arc::new(ms.to_vec()) as media::Value),
         given(cam),
         given(query),
+        given(Arc::new(ms.to_vec()) as media::Value),
     ];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
