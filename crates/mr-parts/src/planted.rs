@@ -505,11 +505,14 @@ pub mod parts {
 
     /// Scalar code of a grid of elements of one holding (`Vec<E>`, row by row).
     macro_rules! grid {
-        ($name:ident, $e:ty, $narrow:ident, $to:ident) => {
+        ($name:ident, $e:ty, $parted:ident, $to:ident) => {
             pub mod $name {
                 pub const CODE: &str = concat!(module_path!(), "::{at, collect, narrow, to}");
-                pub use super::$narrow as narrow;
                 pub use super::$to as to;
+                /// [`super::narrowed`] of its type.
+                pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+                    super::narrowed::<super::$parted>(v, taken)
+                }
                 #[inline]
                 pub fn at(v: &Vec<$e>, i: usize) -> &$e {
                     &v[i]
@@ -521,12 +524,12 @@ pub mod parts {
             }
         };
     }
-    grid!(one0, super::One<()>, narrow_one, to_one);
-    grid!(one1, super::One<super::W>, narrow_one, to_one);
-    grid!(two0, super::Two<(), ()>, narrow_two, to_two);
-    grid!(two1, super::Two<super::W, ()>, narrow_two, to_two);
-    grid!(two2, super::Two<(), super::W>, narrow_two, to_two);
-    grid!(two3, super::Two<super::W, super::W>, narrow_two, to_two);
+    grid!(one0, super::One<()>, Ones, to_one);
+    grid!(one1, super::One<super::W>, Ones, to_one);
+    grid!(two0, super::Two<(), ()>, Twos, to_two);
+    grid!(two1, super::Two<super::W, ()>, Twos, to_two);
+    grid!(two2, super::Two<(), super::W>, Twos, to_two);
+    grid!(two3, super::Two<super::W, super::W>, Twos, to_two);
 
     /// The element `e` as one holding `D`.
     pub fn to_one<T: Opt, D: Opt>(e: &One<T>) -> One<D> {
@@ -538,45 +541,53 @@ pub mod parts {
         Two { v: e.v, a: e.a.to(), b: e.b.to() }
     }
 
-    /// The elements of `One` in `v` (holding either set) as ones holding `D`.
-    fn ones<D: Opt>(v: &mr_core::Value) -> Vec<One<D>> {
-        if let Some(x) = v.downcast_ref::<Vec<One<()>>>() {
-            // No part is held: none can be taken.
-            return x.iter().map(|e| One { v: e.v, twice: D::make(|| 0) }).collect();
-        }
-        let x = v.downcast_ref::<Vec<One<W>>>().expect("elements of One");
-        x.iter().map(|e| One { v: e.v, twice: e.twice.to() }).collect()
+    /// A type with parts (at most two, each held or not) whose value holding `A` and `B` is
+    /// `Of<A, B>` (a part it lacks ignored), for the one [`narrowed`] of every planted type.
+    pub trait Parted {
+        type Of<A: Opt, B: Opt>: 'static + Send + Sync;
+        /// `v`, held as `A` and `B`, as one held as `P` and `Q`: the parts both hold kept.
+        fn to<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &Self::Of<A, B>) -> Self::Of<P, Q>;
     }
 
-    /// The elements of `One` in `v` holding the parts set in `taken` (bit 0: `twice`), for built
-    /// code whose reader takes fewer parts than the value holds.
-    pub fn narrow_one(v: &mr_core::Value, taken: u32) -> mr_core::Value {
-        match taken & 1 {
-            0 => Box::new(ones::<()>(v)),
-            _ => Box::new(ones::<W>(v)),
+    /// The value of `T` in `v` (holding any set) holding the parts set in `taken` (bit 0: its
+    /// first part, bit 1: its second), for built code whose reader takes fewer parts than the
+    /// value holds.
+    pub fn narrowed<T: Parted>(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+        fn from<T: Parted, A: Opt, B: Opt, P: Opt, Q: Opt>(v: &mr_core::Value) -> Option<T::Of<P, Q>> {
+            v.downcast_ref::<T::Of<A, B>>().map(T::to::<A, B, P, Q>)
         }
-    }
-
-    /// The elements of `Two` in `v` (holding any set) as twos holding `P` and `Q`.
-    fn twos<P: Opt, Q: Opt>(v: &mr_core::Value) -> Vec<Two<P, Q>> {
-        fn from<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &mr_core::Value) -> Option<Vec<Two<P, Q>>> {
-            let x = v.downcast_ref::<Vec<Two<A, B>>>()?;
-            Some(x.iter().map(|e| Two { v: e.v, a: e.a.to(), b: e.b.to() }).collect())
+        fn held<T: Parted, P: Opt, Q: Opt>(v: &mr_core::Value) -> mr_core::Value {
+            let of = from::<T, (), (), P, Q>(v)
+                .or_else(|| from::<T, W, (), P, Q>(v))
+                .or_else(|| from::<T, (), W, P, Q>(v))
+                .or_else(|| from::<T, W, W, P, Q>(v));
+            Box::new(of.expect("a value of its type"))
         }
-        from::<(), (), P, Q>(v)
-            .or_else(|| from::<W, (), P, Q>(v))
-            .or_else(|| from::<(), W, P, Q>(v))
-            .or_else(|| from::<W, W, P, Q>(v))
-            .expect("elements of Two")
-    }
-
-    /// The elements of `Two` in `v` holding the parts set in `taken` (bit 0: `a`, bit 1: `b`).
-    pub fn narrow_two(v: &mr_core::Value, taken: u32) -> mr_core::Value {
         match taken & 3 {
-            0 => Box::new(twos::<(), ()>(v)),
-            1 => Box::new(twos::<W, ()>(v)),
-            2 => Box::new(twos::<(), W>(v)),
-            _ => Box::new(twos::<W, W>(v)),
+            0 => held::<T, (), ()>(v),
+            1 => held::<T, W, ()>(v),
+            2 => held::<T, (), W>(v),
+            _ => held::<T, W, W>(v),
+        }
+    }
+
+    /// Grids of [`One`], its part `twice`.
+    pub struct Ones;
+
+    impl Parted for Ones {
+        type Of<A: Opt, B: Opt> = Vec<One<A>>;
+        fn to<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &Vec<One<A>>) -> Vec<One<P>> {
+            v.iter().map(to_one).collect()
+        }
+    }
+
+    /// Grids of [`Two`], its parts `a` and `b`.
+    pub struct Twos;
+
+    impl Parted for Twos {
+        type Of<A: Opt, B: Opt> = Vec<Two<A, B>>;
+        fn to<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &Vec<Two<A, B>>) -> Vec<Two<P, Q>> {
+            v.iter().map(to_two).collect()
         }
     }
 
@@ -848,8 +859,12 @@ pub mod parts {
 
     /// The `narrow` of a `Look`, the `to` of the element it gives, and its dynamic form.
     pub mod look {
-        pub use super::narrow_look as narrow;
         pub use super::to_one as to;
+
+        /// [`super::narrowed`] of a `Look`.
+        pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+            super::narrowed::<super::Lookers>(v, taken)
+        }
 
         /// The carried `Look` holding `T` as its dynamic form.
         #[inline]
@@ -858,17 +873,14 @@ pub mod parts {
         }
     }
 
-    /// The `Look` in `v` (holding either set) holding the parts set in `taken`.
-    pub fn narrow_look(v: &mr_core::Value, taken: u32) -> mr_core::Value {
-        let held = |v: &mr_core::Value| match v.downcast_ref::<Looks<W>>() {
-            Some(l) => Err(l.clone()),
-            None => Ok(v.downcast_ref::<Looks<()>>().expect("a Look").clone()),
-        };
-        match (held(v), taken & 1) {
-            (Ok(l), 0) => Box::new(l),
-            (Ok(l), _) => Box::new(Arc::new(Looking(l)) as Looks<W>),
-            (Err(l), 0) => Box::new(Arc::new(Looking(l)) as Looks<()>),
-            (Err(l), _) => Box::new(l),
+    /// Values of [`Look`], its part `twice`: one asked as another holding is wrapped.
+    pub struct Lookers;
+
+    impl Parted for Lookers {
+        type Of<A: Opt, B: Opt> = Looks<A>;
+        fn to<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &Looks<A>) -> Looks<P> {
+            let same = (v as &dyn std::any::Any).downcast_ref::<Looks<P>>().cloned();
+            same.unwrap_or_else(|| Arc::new(Looking(v.clone())) as Looks<P>)
         }
     }
 
@@ -898,7 +910,7 @@ pub mod parts {
     /// Takes no part of `x` (its value narrowed as built code narrows it), `a` of `y`.
     fn sample_plain_a_run(_: &Run, io: &mut Io) {
         let (extent, rows) = (io.extent, io.rows);
-        let x = narrow_look(io.value(1).expect("an input bound"), 0);
+        let x = look::narrow(io.value(1).expect("an input bound"), 0);
         let x = x.downcast_ref::<Looks<()>>().expect("narrowed");
         let y = words_a(io, 2);
         let at = |[c, r]: [u32; 2]| r * extent[0] + c;
