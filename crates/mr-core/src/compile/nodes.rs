@@ -105,16 +105,56 @@ fn kernels<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -
     kernels
 }
 
-/// Makes the nodes of `graph`, opening the engines they run on beside those of `reuse`.
+/// What a node of a graph is made of, every check of it passed and nothing made: its
+/// declaration without the features traced off for it, the index of each function left among
+/// its component's own, the devices and APIs (indices) it runs on, and its knobs.
+#[derive(Clone)]
+pub(crate) struct Planned {
+    decl: Component,
+    own: Vec<usize>,
+    chosen: Vec<(usize, usize)>,
+    knobs: Knobs,
+}
+
+/// Every node of `graph` checked, no object made and no engine opened: per node, what it is
+/// made of ([`make_nodes`] makes it), or every refusal found.
+pub(crate) fn plan_nodes(
+    graph: &Graph,
+    lib: &Library,
+    (arrivals, gates, inputs): (&[Arrival], &[Gate], &[Input]),
+) -> Result<Vec<Planned>, Vec<Invalid>> {
+    let given = Given { arrivals, gates, inputs };
+    let devices = Devices::of(lib);
+    let mut errors = vec![];
+    let kernels = kernels(graph, &devices, &mut errors);
+    let mut planned = vec![];
+    for (k, spec) in graph.nodes.iter().enumerate() {
+        if graph.nodes[..k].iter().any(|n| n.id == spec.id) {
+            errors.push(invalid(&spec.id, "a second node with this id"));
+            continue;
+        }
+        match checked(graph, lib, given, &kernels, &devices, spec) {
+            Ok((decl, own, chosen)) => {
+                let knobs = knobs_of(lib, graph, spec, &decl, &mut errors);
+                planned.push(Planned { decl, own, chosen, knobs });
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    if errors.is_empty() { Ok(planned) } else { Err(errors) }
+}
+
+/// Makes the nodes of `graph` as `planned` ([`plan_nodes`] of it), opening the engines they run
+/// on beside those of `reuse`.
 pub(super) fn make_nodes<'a>(
     graph: &Graph,
     lib: &'a Library,
     given: Given,
     reuse: &[Engine],
+    planned: &[Planned],
 ) -> Result<Making<'a>, Vec<Invalid>> {
     let devices = Devices::of(lib);
     let mut errors = vec![];
-    let kernels = kernels(graph, &devices, &mut errors);
     let mut m = Making {
         lib,
         nodes: vec![],
@@ -126,23 +166,11 @@ pub(super) fn make_nodes<'a>(
         empty: HashMap::new(),
         feature_own: vec![],
     };
-    for spec in &graph.nodes {
-        if m.nodes.iter().any(|n| n.id == spec.id) {
-            errors.push(invalid(&spec.id, "a second node with this id"));
-            continue;
-        }
-        let checked = checked(graph, lib, given, &kernels, &devices, spec);
-        let (decl, own, chosen) = match checked {
-            Ok(c) => c,
-            Err(e) => {
-                errors.push(e);
-                continue;
-            }
-        };
+    for (spec, Planned { decl, own, chosen, knobs }) in graph.nodes.iter().zip(planned) {
         let n = m.nodes.len();
         m.feature_own.extend(own.iter().enumerate().filter(|&(f, &k)| f != k).map(|(f, &k)| ((n, f), k)));
         let mut engines = vec![];
-        for (device, api) in chosen {
+        for &(device, api) in chosen {
             match m.engine(&devices, device, api) {
                 Ok(e) => engines.push(e),
                 Err(e) => errors.push(e),
@@ -151,13 +179,12 @@ pub(super) fn make_nodes<'a>(
         if !errors.is_empty() {
             continue;
         }
-        make_node(&mut m, graph, given, spec, decl, engines, &mut errors);
+        make_node(&mut m, given, spec, decl.clone(), knobs.clone(), engines, &mut errors);
     }
     if errors.is_empty() { Ok(m) } else { Err(errors) }
 }
 
-/// What a node is made of: its declaration without the features traced off for it, the index of
-/// each function left among its component's own, and the devices and APIs (indices) it runs on.
+/// What a node is made of but its knobs ([`Planned`]).
 type Checked = (Component, Vec<usize>, Vec<(usize, usize)>);
 
 /// What node `spec` is made of, or why it cannot be.
@@ -192,19 +219,12 @@ fn checked(
     Ok((decl, own, chosen))
 }
 
-/// Makes node `spec`, declared as `decl`, on `engines`.
-fn make_node(
-    m: &mut Making,
-    graph: &Graph,
-    given: Given,
-    spec: &NodeSpec,
-    decl: Component,
-    engines: Vec<usize>,
-    errors: &mut Vec<Invalid>,
-) {
+/// The knobs of node `spec`, declared as `decl`: each it sets checked, and the forms of the
+/// types it writes.
+fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, errors: &mut Vec<Invalid>) -> Knobs {
     let mut knobs = crate::parts::knobs(
-        Knobs { without: graph.without(&spec.id), ..default_knobs(&decl) },
-        &decl,
+        Knobs { without: graph.without(&spec.id), ..default_knobs(decl) },
+        decl,
         &graph.held(&spec.id),
     );
     for (name, value) in &spec.knobs {
@@ -218,8 +238,8 @@ fn make_node(
     // Refused in an API it has code in whose extension states no code of the form.
     for (port, form) in decl.outputs.iter().filter_map(|p| Some((p.name, p.stored?.form?))) {
         form.values(&knobs);
-        for (api, a) in m.lib.apis() {
-            if m.lib.has_code(&decl, api) && form.in_api(a.forms).is_none() {
+        for (api, a) in lib.apis() {
+            if lib.has_code(decl, api) && form.in_api(a.forms).is_none() {
                 errors.push(invalid(
                     &spec.id,
                     format!("`{port}` is of `{}`, which states a form; the extension of API `{api}` holds no code of it", form.name),
@@ -227,6 +247,19 @@ fn make_node(
             }
         }
     }
+    knobs
+}
+
+/// Makes node `spec`, declared as `decl` with `knobs`, on `engines`.
+fn make_node(
+    m: &mut Making,
+    given: Given,
+    spec: &NodeSpec,
+    decl: Component,
+    knobs: Knobs,
+    engines: Vec<usize>,
+    errors: &mut Vec<Invalid>,
+) {
     let arrival = given.arrivals.iter().find(|a| a.node == spec.id);
     let gate = given.gates.iter().find(|g| g.node == spec.id);
     let input = given.inputs.iter().find(|i| i.node == spec.id);
