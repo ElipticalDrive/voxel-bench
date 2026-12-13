@@ -199,7 +199,9 @@ fn every_technique_scores_against_its_reference() {
             }
         }
     }
-    assert!(modes > 0, "no knob of a checked technique declares modes");
+    // Across the library: a share's slice may hold no knob with modes, so the whole run asserts
+    // this at once and CI's shares report it for `scripts/check.py counts` to sum.
+    mr_core::check::whole_count("every_technique: knob modes tried", modes);
 }
 
 /// The component `MR_CHECK_ONE` names (`scripts/check.py one NAME`), for one adding it: what
@@ -875,7 +877,6 @@ fn a_planted_bug_is_caught() {
     let candidates = plantable(&lib);
     assert!(!candidates.is_empty(), "no technique with a state update to plant a bug in");
     let candidates = mr_core::check::my_share("a_planted_bug_is_caught", &candidates, |i, _| i);
-    let none = candidates.is_empty();
     let sampling = Sampling::default();
     let both = mr_core::check::each_at_once(&candidates, |&(name, f)| {
         let mut lib = lib.clone();
@@ -899,8 +900,9 @@ fn a_planted_bug_is_caught() {
         });
         assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");
     }
-    // Per share too: its slice has items to check unless it is empty.
-    assert!(checked > 0 || none, "no planted technique could be checked");
+    // Across the library: a share's slice may hold none that can be checked, so the whole run
+    // asserts this at once and CI's shares report it for `scripts/check.py counts` to sum.
+    mr_core::check::whole_count("a_planted_bug: techniques checked with a bug planted", checked);
 }
 
 /// Technique `make` with the state its once-a-frame function `function` writes moved on: its

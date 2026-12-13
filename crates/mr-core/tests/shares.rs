@@ -62,6 +62,8 @@ fn a_whole_run_asserts_a_count_at_once() {
 #[test]
 fn the_counts_of_eight_shares_are_summed_by_check_py() {
     let (a, b) = ("values_made: technique stating a case scored on made values", "values_made: case met by values sampled as usual");
+    // The two other counts check.py sums, reported by every share as one.
+    let rest = "every_technique: knob modes tried\t1\na_planted_bug: techniques checked with a bug planted\t1\n";
     let dir = std::env::temp_dir().join(format!("shares-counts-{}", std::process::id()));
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/check.py");
     let run = |dir: &std::path::Path| {
@@ -72,7 +74,7 @@ fn the_counts_of_eight_shares_are_summed_by_check_py() {
         std::fs::create_dir_all(dir).unwrap();
         for i in (0..8).filter(|i| Some(*i) != skip) {
             let one = if zero { 0 } else { usize::from(i == 3) };
-            let text = if Some(i) == lack { format!("{a}\t{one}\n") } else { format!("{a}\t{one}\n{b}\t{}\n", usize::from(i == 5)) };
+            let text = if Some(i) == lack { format!("{a}\t{one}\n{rest}") } else { format!("{a}\t{one}\n{b}\t{}\n{rest}", usize::from(i == 5)) };
             std::fs::write(dir.join(format!("counts-{i}-of-8.txt")), text).unwrap();
         }
     };

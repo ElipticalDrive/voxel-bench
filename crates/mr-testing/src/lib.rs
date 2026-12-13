@@ -80,35 +80,45 @@ pub fn reference_of(name: &str, g: &Graph) -> Result<(String, Graph), String> {
 }
 
 /// The shipped reference graphs whose input and output nodes have the names (and the inputs
-/// the types, and the types of the ports they feed: of a type of members, the members read)
-/// of `g`'s: those [`reference_of`] chooses among.
+/// the types) of `g`'s, each input feeding ports of the types `g`'s feeds and reading, of a type
+/// of members, at least the members `g`'s read: those [`reference_of`] chooses among.
 fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
     let lib = mr_parts::library();
-    let ends = |g: &Graph| {
-        let fed = |i: &mr_core::graph::InputSpec| {
-            let mut fed: Vec<String> = g
-                .edges
-                .iter()
-                .filter(|e| e.from.node == i.name)
-                .filter_map(|e| {
-                    let n = g.nodes.iter().find(|n| n.id == e.to.node)?;
-                    let c = mr_core::parts::component(&lib, g, n)?;
-                    let p = c.inputs.iter().find(|p| p.name == e.to.port)?;
-                    let reads: Vec<&str> = p.reads.iter().map(|r| r.0).collect();
-                    Some(format!("{}[{}]", p.ty_name, reads.join(",")))
-                })
-                .collect();
-            fed.sort();
-            fed.dedup();
-            fed.join(" ")
-        };
-        let mut inputs: Vec<(String, String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone(), fed(i))).collect();
+    // What each input of a graph feeds: per port fed, its type and the members it reads.
+    let fed = |g: &Graph, i: &mr_core::graph::InputSpec| -> Vec<(String, Vec<&'static str>)> {
+        let mut fed: Vec<(String, Vec<&'static str>)> = g
+            .edges
+            .iter()
+            .filter(|e| e.from.node == i.name)
+            .filter_map(|e| {
+                let n = g.nodes.iter().find(|n| n.id == e.to.node)?;
+                let c = mr_core::parts::component(&lib, g, n)?;
+                let p = c.inputs.iter().find(|p| p.name == e.to.port)?;
+                Some((p.ty_name.to_string(), p.reads.iter().map(|r| r.0).collect()))
+            })
+            .collect();
+        fed.sort();
+        fed.dedup();
+        fed
+    };
+    let names = |g: &Graph| {
+        let mut inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
         let mut outputs: Vec<String> = g.outputs.iter().map(|o| o.0.clone()).collect();
         inputs.sort();
         outputs.sort();
         (inputs, outputs)
     };
-    reference_graphs().into_iter().filter(|(_, r)| ends(r) == ends(g)).collect()
+    // A reference has the ends of `g` when it has its input and output nodes, and each input of
+    // it feeds ports of the types, reading at least the members, that `g`'s feeds: what it reads
+    // beyond (a feature `g` lacks) is a case `g` leaves out.
+    let covers = |r: &Graph| {
+        names(r) == names(g)
+            && g.inputs.iter().all(|i| {
+                let theirs = r.inputs.iter().find(|j| j.name == i.name).map(|j| fed(r, j)).unwrap_or_default();
+                fed(g, i).iter().all(|(ty, reads)| theirs.iter().any(|(t, rr)| t == ty && reads.iter().all(|m| rr.contains(m))))
+            })
+    };
+    reference_graphs().into_iter().filter(|(_, r)| covers(r)).collect()
 }
 
 /// The shipped graph `name`, parsed.

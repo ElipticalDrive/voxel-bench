@@ -108,6 +108,8 @@ START = time.monotonic()
 COUNTED = [
     "values_made: technique stating a case scored on made values",
     "values_made: case met by values sampled as usual",
+    "every_technique: knob modes tried",
+    "a_planted_bug: techniques checked with a bug planted",
 ]
 
 
