@@ -381,7 +381,7 @@ fn features_are_rows_of_outputs() {
     make(&mut e, &[&format!("add-output seen {}", spine_ids().2)]);
     until(&mut e, SIZE, "the second output", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.len() == 2));
     assert_ne!(*open(&e).doc.graph(), g);
-    assert!(says(&lines(&e, "seen"), &format!("{on}: not supported here")), "{:?}", lines(&e, "seen"));
+    assert!(says(&lines(&e, "seen"), &format!("{on}: does not apply here")), "{:?}", lines(&e, "seen"));
 }
 
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through

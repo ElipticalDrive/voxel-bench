@@ -266,8 +266,8 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
 
     let rows = features
         .iter()
-        .map(|f| vec![Cell::at(graph, &f.output), names(&f.supported), names(&f.left_out), names(&f.unsupported)]);
-    const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("unsupported", false)];
+        .map(|f| vec![Cell::at(graph, &f.output), names(&f.supported), names(&f.left_out), names(&f.does_not_apply), names(&f.unsupported)]);
+    const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("does not apply", false), ("unsupported", false)];
     out.push(Group::new("features", "features", FEATURES, rows.collect()));
 
     let rows = edges.iter().zip(made_from).map(|(e, of)| {

@@ -1148,10 +1148,11 @@ fn run(args: &[String]) -> Result<(), String> {
             let list = |l: &[&str]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
             for f in program.features() {
                 println!(
-                    "# output node {} features: supported {}; left out {}; not supported {}",
+                    "# output node {} features: supported {}; left out {}; does not apply {}; not supported {}",
                     f.output,
                     list(&f.supported),
                     list(&f.left_out),
+                    list(&f.does_not_apply),
                     list(&f.unsupported)
                 );
             }

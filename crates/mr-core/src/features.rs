@@ -51,7 +51,10 @@ pub struct Supported {
     pub supported: Vec<&'static str>,
     /// The features its path gives that the view feeding it does not request.
     pub left_out: Vec<&'static str>,
-    /// The features the library declares that nothing on its path gives.
+    /// The features the library declares that concern no kind of information its type carries:
+    /// asked of it by no reader, so neither supported nor lacking.
+    pub does_not_apply: Vec<&'static str>,
+    /// The features the library declares that apply to it and nothing on its path gives.
     pub unsupported: Vec<&'static str>,
     /// The views feeding it: the input nodes on its path whose type states features, in the
     /// graph's order. Their knobs are what requests the features.
@@ -191,11 +194,15 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         .map(|(name, end)| {
             let given: BTreeSet<&'static str> = port_of(end).map(|a| supports[&a].clone()).unwrap_or_default();
             let (asked, views) = requested(graph, lib, &end.node);
+            let port = port_of(end).map(|(n, o)| &comps[n].as_ref().expect("known").outputs[o]);
+            let applies = |f: &&'static str| port.is_some_and(|p| asked_of(&library, p, f));
+            let missing = || library.keys().copied().filter(|f| !given.contains(f));
             Supported {
                 output: name.clone(),
                 supported: given.iter().copied().collect(),
                 left_out: given.iter().copied().filter(|f| !asked.contains(f)).collect(),
-                unsupported: library.keys().copied().filter(|f| !given.contains(f)).collect(),
+                does_not_apply: missing().filter(|f| !applies(f)).collect(),
+                unsupported: missing().filter(applies).collect(),
                 views,
             }
         })
@@ -264,16 +271,20 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
     if errors.is_empty() { Ok((out, report, origins, lacking(graph, lib, &comps))) } else { Err(errors) }
 }
 
+/// Whether a reader of `port`'s type asks for the feature `f`: the type carries a kind of
+/// information `f` concerns. The one place support is judged to apply or not.
+fn asked_of(library: &BTreeMap<&'static str, Feature>, port: &Port, f: &str) -> bool {
+    let concerns = library.get(f).map_or(&[][..], |f| f.concerns);
+    port.category.is_some_and(|c| concerns.iter().any(|k| c.carries(k)))
+}
+
 /// The refusals of support: a graph's output asked a feature it does not support, asked by its
 /// reader, of the output's type, as any input asks (see the module's text).
 fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Invalid> {
     let accounted = supports(graph, comps);
     let library = declared(lib);
     // Whether a reader of `port`'s type asks for `f`: the type carries a kind `f` concerns.
-    let asks = |port: &Port, f: &str| {
-        let concerns = library.get(f).map_or(&[][..], |f| f.concerns);
-        port.category.is_some_and(|c| concerns.iter().any(|k| c.carries(k)))
-    };
+    let asks = |port: &Port, f: &str| asked_of(&library, port, f);
     let port_of = |e: &End| -> Option<PortAt> {
         let n = graph.nodes.iter().position(|s| s.id == e.node)?;
         Some((n, comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))

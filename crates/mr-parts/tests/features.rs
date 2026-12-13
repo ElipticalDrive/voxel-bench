@@ -157,12 +157,12 @@ fn show_lists_each_outputs_features() {
         said
     };
     let said = show(text.clone());
-    assert!(said.contains("# output node image features: supported lighting; left out none; not supported media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("# output node image features: supported lighting; left out none; does not apply none; not supported media, mip_levels, textures, transparency\n"), "{said}");
     // The view not requesting lighting: left out; an output beside it supporting none (lit, the
     // hits would be refused: support holds per output).
     let said = show(format!("{}output hits = prim.hits\n", text.replacen(" lighting=1", " lighting=0", 1)));
-    assert!(said.contains("# output node image features: supported lighting; left out lighting; not supported media, mip_levels, textures, transparency\n"), "{said}");
-    assert!(said.contains("# output node hits features: supported none; left out none; not supported lighting, media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("# output node image features: supported lighting; left out lighting; does not apply none; not supported media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("# output node hits features: supported none; left out none; does not apply lighting, media, mip_levels, textures, transparency; not supported none\n"), "{said}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -429,7 +429,8 @@ fn two_outputs_of_one_graph_support_different_sets() {
     let f = p.features().to_vec();
     assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
     assert_eq!((f[1].output.as_str(), f[1].supported.clone()), ("b", vec![]));
-    assert!(f[1].unsupported.contains(&"shine") && !f[0].unsupported.contains(&"shine"), "{f:?}");
+    assert!(f[1].does_not_apply.contains(&"shine") && !f[1].unsupported.contains(&"shine"), "{f:?}");
+    assert!(!f[0].unsupported.contains(&"shine") && !f[0].does_not_apply.contains(&"shine"), "{f:?}");
     p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
     assert_eq!(first_words(&mut p), [("a".to_string(), 11), ("b".to_string(), 11)]);
 }

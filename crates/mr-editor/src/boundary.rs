@@ -585,6 +585,7 @@ pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Ve
         if !s.left_out.is_empty() {
             out.push(Line::Said(format!("left out: {}", s.left_out.join(", "))));
         }
+        out.extend(s.does_not_apply.iter().map(|f| Line::Said(format!("{f}: does not apply here"))));
         out.extend(s.unsupported.iter().map(|f| Line::Said(format!("{f}: not supported here"))));
     }
     out
@@ -600,7 +601,7 @@ pub fn summary(lines: &[Line]) -> String {
         match l {
             // The world says it.
             Line::Said(_) if world => {}
-            Line::Said(t) if !matches!(t.split_once(": "), Some((_, "not supported here"))) => out.push(t.clone()),
+            Line::Said(t) if !matches!(t.split_once(": "), Some((_, "not supported here" | "does not apply here"))) => out.push(t.clone()),
             Line::Pick { text, choice } => {
                 world |= matches!(choice, Choice::Worlds);
                 out.push(text.clone());
