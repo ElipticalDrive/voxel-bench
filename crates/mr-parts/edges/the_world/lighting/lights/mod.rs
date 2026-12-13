@@ -7,12 +7,13 @@
 //! an area's are those at distance 1, falling off with the square of the distance.
 //!
 //! What every reader needs of a light seen from a shaded point is stated once here, the same
-//! in Rust and WGSL ([`toward`], [`reach`], [`strength`], [`extent`]; WGSL [`WGSL`]): a shadow
-//! ray towards the light goes along `toward + x u + y v`, (u, v) the light's [`extent`] and
-//! (x, y) a place on the unit disc or square (0, 0: its centre), and meets the light at
-//! `t` = [`reach`] in units of that direction; the light's direct term applies where it meets
-//! nothing before. A direction light's extent is 0 at angular size 0, so every such ray is
-//! `toward` itself: the hard shadow exactly.
+//! in Rust and WGSL ([`toward`], [`reach`], [`strength`], [`extent`], [`shape`]; WGSL
+//! [`WGSL`]): a shadow ray towards the light goes along `toward + x u + y v`, (u, v) the light's
+//! [`extent`] and (x, y) a place on its [`shape`] (the unit disc, the square from -1 to 1 or
+//! the point (0, 0), its centre), and meets the light at `t` = [`reach`] in units of that
+//! direction; the light's direct term applies where it meets nothing before. A direction
+//! light's extent is 0 at angular size 0, so every such ray is `toward` itself: the hard shadow
+//! exactly.
 pub mod day;
 
 use std::sync::Arc;
@@ -129,6 +130,86 @@ pub fn extent(l: &Light, p: [f32; 3]) -> (Vec3, Vec3) {
     }
 }
 
+/// Where a light's places (x, y) of [`extent`] lie, by its kind: the one statement of a light's
+/// shape, which every reader casting rays across a light takes its places and its quadrature
+/// from (WGSL `light_shape`, 0, 1, 2 in this order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// (0, 0) alone: a point light.
+    Point,
+    /// The unit disc: a direction light's disc of its angular size.
+    Disc,
+    /// The square of x and y from -1 to 1: an area's parallelogram.
+    Square,
+}
+
+/// The shape of `l`'s places.
+pub fn shape(l: &Light) -> Shape {
+    match l.kind {
+        Kind::Point => Shape::Point,
+        Kind::Direction => Shape::Disc,
+        Kind::Area => Shape::Square,
+    }
+}
+
+/// Rings of the disc's quadrature ([`Shape::cells`]).
+pub const RINGS: u32 = 32;
+/// Spokes of the disc's quadrature.
+pub const SPOKES: u32 = 128;
+/// Cells along each side of the square's quadrature.
+pub const SIDE: u32 = 64;
+
+impl Shape {
+    /// Place `i` of pixel `px` on the shape, in units of 1 / `sky::sun::HALF`: the disc's
+    /// `sky::sun::place`, the square's `sky::sun::square`, the point's (0, 0).
+    pub fn place(self, px: [u32; 2], i: u32) -> [i32; 2] {
+        use crate::edges::the_world::lighting::sky::sun;
+        match self {
+            Shape::Point => [0, 0],
+            Shape::Disc => sun::place(px, i),
+            Shape::Square => sun::square(px, i),
+        }
+    }
+
+    /// An equal-area quadrature of the shape in f64: the middles of its cells, each the same
+    /// share of it. The disc: [`RINGS`] x [`SPOKES`] cells (ring j between radii sqrt(j / R) and
+    /// sqrt((j + 1) / R), spoke k between angles 2 pi k / S and 2 pi (k + 1) / S; the middle at
+    /// radius sqrt((j + 1/2) / R), angle 2 pi (k + 1/2) / S), ring by ring. The square: [`SIDE`]
+    /// x [`SIDE`] squares of side 2 / N, the middle of square (i, j) at x = -1 + (i + 1/2) 2 / N,
+    /// y = -1 + (j + 1/2) 2 / N, row by row. The point: (0, 0).
+    pub fn cells(self) -> Vec<[f64; 2]> {
+        match self {
+            Shape::Point => vec![[0.0, 0.0]],
+            Shape::Disc => (0..RINGS)
+                .flat_map(|j| {
+                    let r = ((f64::from(j) + 0.5) / f64::from(RINGS)).sqrt();
+                    (0..SPOKES).map(move |k| {
+                        let a = std::f64::consts::TAU * (f64::from(k) + 0.5) / f64::from(SPOKES);
+                        [r * a.cos(), r * a.sin()]
+                    })
+                })
+                .collect(),
+            Shape::Square => {
+                let at = |i: u32| -1.0 + (f64::from(i) + 0.5) * 2.0 / f64::from(SIDE);
+                (0..SIDE).flat_map(|j| (0..SIDE).map(move |i| [at(i), at(j)])).collect()
+            }
+        }
+    }
+
+    /// How far the share of [`Shape::cells`] on one side of a straight line may be off the share
+    /// of the shape there: the most cells the line crosses over all cells. The disc: a line meets
+    /// each ring's circles at most twice and at most half the spokes plus one, at most
+    /// 2 R + S / 2 + 2 cells, (2 R + S / 2 + 2) / (R S) = 130 / 4096; the square: at most
+    /// 2 N - 1 of N^2 squares, 127 / 4096; the point: 0.
+    pub fn bound(self) -> f64 {
+        match self {
+            Shape::Point => 0.0,
+            Shape::Disc => f64::from(2 * RINGS + SPOKES / 2 + 2) / f64::from(RINGS * SPOKES),
+            Shape::Square => f64::from(2 * SIDE - 1) / f64::from(SIDE * SIDE),
+        }
+    }
+}
+
 /// Two unit vectors across unit vector `d` and each other (Duff et al., 2017): with s = 1 where
 /// d's z is at least 0, else -1, a = -1 / (s + z) and b = x y a, u = (1 + s x^2 a, s b, -s x)
 /// and v = (b, s + y^2 a, -y), each step an f32 one in that order.
@@ -143,10 +224,10 @@ pub fn basis(d: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 /// What WGSL code sees of a light.
 const DECL: &str = "struct Light { kind: u32, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, size: f32, ux: f32, uy: f32, uz: f32, vx: f32, vy: f32, vz: f32 }\n";
 
-/// The same as [`toward`], [`reach`], [`strength`] and [`extent`] in WGSL, each step as there,
-/// its roots and quotients correctly rounded as Rust's are (`light_root`, `light_divide`:
-/// [`crate::divide`]'s; WGSL's own `sqrt` and `/` are not exact); declared by every port of
-/// lights.
+/// The same as [`toward`], [`reach`], [`strength`], [`extent`] and [`shape`] in WGSL, each
+/// step as there, its roots and quotients correctly rounded as Rust's are (`light_root`,
+/// `light_divide`: [`crate::divide`]'s; WGSL's own `sqrt` and `/` are not exact); declared by
+/// every port of lights.
 pub const WGSL: &str = concat!(
     crate::divide::divide_wgsl!("light_"),
     crate::divide::root_wgsl!("light_"),
@@ -168,6 +249,11 @@ fn light_strength(l: Light, p: vec3<f32>) -> vec3<f32> {
     if (l.kind == 1u) { return s; }
     let len = light_length(light_offset(l, p));
     return light_over(s, len * len);
+}
+fn light_shape(l: Light) -> u32 {
+    if (l.kind == 1u) { return 1u; }
+    if (l.kind == 2u) { return 2u; }
+    return 0u;
 }
 fn light_basis(d: vec3<f32>) -> array<vec3<f32>, 2> {
     let sg = select(-1.0, 1.0, d.z >= 0.0);

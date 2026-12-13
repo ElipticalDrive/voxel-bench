@@ -165,15 +165,25 @@ pub const HALF: i32 = 2048;
 /// How many draws a place takes at most before it is the disc's centre.
 pub const TRIES: u32 = 16;
 
+/// The word place `i` of pixel `px` is drawn from first.
+fn word(px: [u32; 2], i: u32) -> u32 {
+    hash(px[0] ^ hash(px[1] ^ hash(i)))
+}
+
+/// Whole numbers `(a, b)` drawn from 12 bits each of `w`, `a` from the low ones, in
+/// `-HALF..HALF`.
+fn drawn(w: u32) -> [i32; 2] {
+    [(w & 0xfff) as i32 - HALF, (w >> 12 & 0xfff) as i32 - HALF]
+}
+
 /// Place `i` of pixel `px` on the unit disc, in units of 1 / [`HALF`]: whole numbers `(a, b)`
 /// drawn from 12 bits each of a hashed word, `a` from the low ones, in `-HALF..HALF`, drawn
 /// again from the word hashed until a^2 + b^2 < HALF^2, at most [`TRIES`] times (then `(0, 0)`).
 /// Integers only, so every API draws the same places.
 pub fn place(px: [u32; 2], i: u32) -> [i32; 2] {
-    let mut w = hash(px[0] ^ hash(px[1] ^ hash(i)));
+    let mut w = word(px, i);
     for _ in 0..TRIES {
-        let a = (w & 0xfff) as i32 - HALF;
-        let b = (w >> 12 & 0xfff) as i32 - HALF;
+        let [a, b] = drawn(w);
         if a * a + b * b < HALF * HALF {
             return [a, b];
         }
@@ -182,17 +192,25 @@ pub fn place(px: [u32; 2], i: u32) -> [i32; 2] {
     [0, 0]
 }
 
-/// The same as [`place`] in WGSL: `fn $self.place(px: vec2<u32>, i: u32) -> vec2<i32>`, calling
-/// `$self.hash` ([`crate::random::hash_wgsl!`]).
+/// Place `i` of pixel `px` on the square from -1 to 1, in units of 1 / [`HALF`]: the first
+/// whole numbers [`place`] draws, kept wherever they lie.
+pub fn square(px: [u32; 2], i: u32) -> [i32; 2] {
+    drawn(word(px, i))
+}
+
+/// The same as `lights::Shape::place` in WGSL, `shape` as `light_shape` gives it (0 the point,
+/// 1 the disc: [`place`], 2 the square: [`square`]): `fn $self.place(px: vec2<u32>, i: u32,
+/// shape: u32) -> vec2<i32>`, calling `$self.hash` ([`crate::random::hash_wgsl!`]).
 macro_rules! place_wgsl {
     () => {
         "
-fn $self.place(px: vec2<u32>, i: u32) -> vec2<i32> {
+fn $self.place(px: vec2<u32>, i: u32, shape: u32) -> vec2<i32> {
+    if (shape == 0u) { return vec2<i32>(0, 0); }
     var w = $self.hash(px.x ^ $self.hash(px.y ^ $self.hash(i)));
     for (var k = 0u; k < 16u; k++) {
         let a = i32(w & 0xfffu) - 2048;
         let b = i32((w >> 12u) & 0xfffu) - 2048;
-        if (a * a + b * b < 2048 * 2048) { return vec2<i32>(a, b); }
+        if (shape == 2u || a * a + b * b < 2048 * 2048) { return vec2<i32>(a, b); }
         w = $self.hash(w);
     }
     return vec2<i32>(0, 0);

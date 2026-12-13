@@ -3,8 +3,8 @@
 //! shadow rays meeting nothing before the light (`lights::reach`, in units of their direction):
 //! ray i towards d + x u + y v, d the light's direction, (u, v) its `lights::extent` (a
 //! direction light's disc of its angular size, an area's edges), (x, y) the pixel's place i on
-//! the unit disc (`sky::sun::place`, divided by 2048), each step an f32 one; the share k / rays
-//! correctly rounded (in WGSL by `field::map::quotient_wgsl!`). A light of no extent (angular
+//! the light's shape (`lights::Shape::place`, divided by 2048), each step an f32 one; the share
+//! k / rays correctly rounded (in WGSL by `field::map::quotient_wgsl!`). A light of no extent (angular
 //! size 0, a point): one ray along d, the shading of one shadow ray bit for bit. Scalar by its
 //! node object (its query read as one of plain hits) and built together by its element function
 //! (per holding of its hits and of its query); WGSL calling the query as primary rays do.
@@ -34,7 +34,7 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Li
     let reach = lights::reach(light, origin);
     let free = (0..rays)
         .filter(|&i| {
-            let [a, b] = sun::place(px, i);
+            let [a, b] = lights::shape(light).place(px, i);
             let (x, y) = (a as f32 * (1.0 / sun::HALF as f32), b as f32 * (1.0 / sun::HALF as f32));
             let dir = [0, 1, 2].map(|k| d[k] + (x * u[k] + y * v[k]));
             query.cast(&Ray { origin, dir }, reach).is_none()
@@ -81,7 +81,7 @@ fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
     let rays = select(clamp(u32($knob.rays), 1u, 16u), 1u, none);
     var free = 0;
     for (var i = 0u; i < rays; i++) {
-        let p = $self.place(px, i);
+        let p = $self.place(px, i, light_shape(l));
         let x = f32(p.x) * (1.0 / 2048.0);
         let y = f32(p.y) * (1.0 / 2048.0);
         let dir = select(d + (x * u + y * v), d, none);

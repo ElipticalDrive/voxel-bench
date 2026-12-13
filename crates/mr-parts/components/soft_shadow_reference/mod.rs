@@ -2,11 +2,12 @@
 //! `soft`), checking rounding only: as `sky::sun::shade` states it, a light seen from the hit
 //! point being the share of `rays` shadow rays meeting nothing before it (`lights::reach`): ray
 //! i towards d + x u + y v, d the light's direction and (u, v) its `lights::extent`, (x, y) the
-//! pixel's place i on the unit disc (`sky::sun::place` over 2048), the direction computed in
-//! f64, rounded to f32 only as the ray is cast; the share k / rays in f64, rounded to f32. A
-//! light of no extent: one ray along d. It takes the technique's own places, so its score shows
-//! f32 rounding alone, nothing of the sampling error: that the places sample the disc rightly is
-//! shown against [`seen_fraction`], the seen fraction of the disc itself (its unit tests).
+//! pixel's place i on the light's shape (`lights::Shape::place` over 2048), the direction
+//! computed in f64, rounded to f32 only as the ray is cast; the share k / rays in f64, rounded
+//! to f32. A light of no extent: one ray along d. It takes the technique's own places, so its
+//! score shows f32 rounding alone, nothing of the sampling error: that the places sample the
+//! shape rightly is shown against [`seen_fraction`], the seen fraction of the shape itself (its
+//! unit tests).
 mod known;
 
 use std::marker::PhantomData;
@@ -39,41 +40,25 @@ fn narrow(light: &Light, origin: [f32; 3]) -> bool {
     u.iter().chain(&v).all(|&c| c == 0.0)
 }
 
-/// Rings of the quadrature of [`seen_fraction`].
-pub const RINGS: u32 = 32;
-/// Spokes of the quadrature of [`seen_fraction`].
-pub const SPOKES: u32 = 128;
-
-/// The fraction of `light`'s disc (directions d + x u + y v of [`towards`], (x, y) on the unit
-/// disc) seen from `origin`, its rays meeting nothing of `query` up to t =
-/// 1000, independent of any technique's places: an equal-area quadrature of the disc in f64, one
-/// ray at the middle of each of [`RINGS`] x [`SPOKES`] cells (ring j between radii sqrt(j / R)
-/// and sqrt((j + 1) / R), spoke k between angles 2 pi k / S and 2 pi (k + 1) / S; the ray at
-/// radius sqrt((j + 1/2) / R), angle 2 pi (k + 1/2) / S). Each cell is 1 / (R S) of the disc, so
-/// the answer is off the true fraction only by the cells the shadow's outline crosses: a
-/// straight outline meets each ring's circles at most twice and at most half the spokes plus
-/// one, at most 2 R + S / 2 + 2 cells, within (2 R + S / 2 + 2) / (R S) = 130 / 4096 (0.032) of
-/// the true fraction per straight edge of the outline crossing the disc. Radius 0: one ray along
-/// d.
+/// The fraction of `light`'s shape (directions d + x u + y v of [`towards`], (x, y) on its
+/// `lights::shape`) seen from `origin`, its rays meeting nothing of `query` up to its
+/// `lights::reach`, independent of any technique's places: one ray in f64 at the middle of each
+/// of the shape's equal-area cells (`lights::Shape::cells`), so the answer is off the true
+/// fraction only by the cells the shadow's outline crosses, within `lights::Shape::bound` per
+/// straight edge of the outline crossing the shape (the disc 130 / 4096, the square 127 / 4096).
+/// No extent: one ray along d.
 pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
     if narrow(light, origin) {
         return f64::from(sunlit_shading::shadow(query, origin, light, lights::toward(light, origin)));
     }
     let reach = lights::reach(light, origin);
-    let mut free = 0u32;
-    for j in 0..RINGS {
-        let r = ((f64::from(j) + 0.5) / f64::from(RINGS)).sqrt();
-        for k in 0..SPOKES {
-            let a = std::f64::consts::TAU * (f64::from(k) + 0.5) / f64::from(SPOKES);
-            let dir = towards(light, origin, r * a.cos(), r * a.sin());
-            free += u32::from(query.cast(&Ray { origin, dir }, reach).is_none());
-        }
-    }
-    f64::from(free) / f64::from(RINGS * SPOKES)
+    let cells = lights::shape(light).cells();
+    let free = cells.iter().filter(|&&[x, y]| query.cast(&Ray { origin, dir: towards(light, origin, x, y) }, reach).is_none()).count();
+    free as f64 / cells.len() as f64
 }
 
-/// The share of `rays` rays from `origin` towards `light`'s disc meeting nothing
-/// of `query`, ray i at `place(i)` (on the unit disc in units of 1 / `sky::sun::HALF`), its
+/// The share of `rays` rays from `origin` towards `light`'s shape meeting nothing
+/// of `query`, ray i at `place(i)` (on the shape in units of 1 / `sky::sun::HALF`), its
 /// direction in f64 ([`towards`]), the share in f64; no extent: one ray along d.
 fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, rays: u32, place: impl Fn(u32) -> [i32; 2]) -> f64 {
     let one = narrow(light, origin);
@@ -104,7 +89,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
-    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, |i| sun::place(px, i)) as f32)
+    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, |i| lights::shape(li).place(px, i)) as f32)
 }
 
 /// The node: the parts its hits hold and its rays per hit and light.

@@ -26,8 +26,8 @@ const RADIUS: f32 = 0.0625;
 fn light(r: f32) -> Light {
     Light::direction(UP, [1.0; 3], 2.0 * r.atan())
 }
-/// [`seen_fraction`]'s bound per straight edge of the outline: (2 R + S / 2 + 2) / (R S).
-const BOUND: f64 = (2 * RINGS + SPOKES / 2 + 2) as f64 / (RINGS * SPOKES) as f64;
+/// [`seen_fraction`]'s bound per straight edge of the outline across a disc.
+const BOUND: f64 = 130.0 / 4096.0;
 
 /// The true fraction of the unit disc seen where the part with x at least `e` is hidden.
 fn seen_beyond(e: f64) -> f64 {
@@ -78,4 +78,55 @@ fn places_drawn_wrongly_are_caught_against_the_true_fraction() {
     for (name, wrong) in [("one half of the disc", one_half), ("the radius halved", halved)] {
         assert!((wrong - truth).abs() > 4.0 * limit, "{name}: mean {wrong}, true {truth}, limit {limit}");
     }
+}
+
+/// A corner of a roof: the plane y = 1 where x and z are both at least `edge`, met within tmax.
+struct Corner {
+    edge: f32,
+}
+
+impl RayQuery<Plain> for Corner {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Plain>> {
+        if ray.dir[1] <= 0.0 {
+            return None;
+        }
+        let t = (1.0 - ray.origin[1]) / ray.dir[1];
+        let [x, z] = [0, 2].map(|k| ray.origin[k] + ray.dir[k] * t);
+        (t <= tmax && x >= self.edge && z >= self.edge).then_some(Hit { material: 1, ..Hit::MISS })
+    }
+}
+
+/// An area light of the square x, z from -1 to 1 at y = 2 (its centre straight above the origin,
+/// u = +x, v = +z, at distance 2), seen from the origin: under a [`Corner`] at y = 1 a ray to
+/// the light's place (x, z) meets the roof at (x / 2, z / 2).
+fn square() -> Light {
+    Light { kind: lights::Kind::Area, at: [0.0, 2.0, 0.0], strength: [1.0; 3], size: 0.0, u: [1.0, 0.0, 0.0], v: [0.0, 0.0, 1.0] }
+}
+
+/// The square's shape bound per straight edge of the outline.
+const SQUARE: f64 = 127.0 / 4096.0;
+
+/// A roof over the light's places x and z beyond 0.75 hides the corner 0.25 x 0.25 of the 2 x 2
+/// square: 1 - 1 / 64 = 0.984375 seen, within the bound of its two straight edges; the unit
+/// disc, the shape a parallelogram was sampled on before, has no place there and would see it
+/// all. A corner beyond 0.5 (1 - 1/16 = 0.9375 seen): the square's places (`Shape::place`)
+/// average to the true fraction over 4096 pixels as the disc's do in
+/// [`places_drawn_wrongly_are_caught_against_the_true_fraction`].
+#[test]
+fn an_area_light_is_seen_across_its_square() {
+    assert_eq!(lights::shape(&square()), lights::Shape::Square);
+    assert_eq!(lights::Shape::Square.bound(), SQUARE);
+    let roof = Corner { edge: 0.375 };
+    let got = seen_fraction(&roof, [0.0; 3], &square());
+    assert!((got - 63.0 / 64.0).abs() <= 2.0 * SQUARE, "the corner beyond 0.75: {got}");
+    let on_disc = lights::Shape::Disc.cells().iter().filter(|&&[x, y]| x >= 0.75 && y >= 0.75).count();
+    assert_eq!(on_disc, 0, "the disc has places in the corner");
+    let (rays, m) = (8u32, 4096u32);
+    let roof = Corner { edge: 0.25 };
+    let truth = seen_fraction(&roof, [0.0; 3], &square());
+    assert!((truth - 0.9375).abs() <= 2.0 * SQUARE, "the corner beyond 0.5: {truth}");
+    let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + 2.0 * SQUARE;
+    let sum: f64 = (0..m).map(|i| sampled(&roof, [0.0; 3], &square(), rays, |k| lights::Shape::Square.place([i % 64, i / 64], k))).sum();
+    let mean = sum / f64::from(m);
+    assert!((mean - truth).abs() <= limit, "the square's places: mean {mean}, true {truth}, limit {limit}");
 }

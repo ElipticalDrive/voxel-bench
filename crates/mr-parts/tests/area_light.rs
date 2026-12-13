@@ -1,0 +1,117 @@
+//! An area light in the list of lights: every technique of soft light (meta `light` `soft`)
+//! casts its rays across the light's square (`lights::Shape`) as the reference of soft light
+//! does, on the world of textured blocks (blocks at x = 0, 2, 4) under one area light built here
+//! (no world ships one): each technique within the rounding it states of the reference on CPU
+//! and GPU, and the light's extent showing (the same light as a point at its centre differs).
+use mr_core::{Builds, Graph, Options, Program};
+use mr_parts::Fed;
+use mr_testing::unopened;
+
+const SIDE: u32 = 48;
+/// The light's strength in each colour.
+const STRENGTH: f32 = 2.0;
+
+/// The world's lights, as the input node of the world's member.
+const LIGHTS: &str = "cells.lighting.lights";
+
+/// The graph shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
+/// world's lights set apart ([`LIGHTS`]).
+fn graph(shade: &str, gpu: bool) -> String {
+    let on = if gpu { " in gpu" } else { "" };
+    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
+    format!(
+        "{kernel}input view : camera data w={SIDE} h={SIDE} x=3 y=3 z=-1.5 tx=2.5 ty=0.8 tz=0.5\n\
+         input cells : world\n\
+         node cam = pinhole_camera\nnode store = dense_grid\n\
+         node walk = dda{on}\nnode prim = primary{on}\nnode shade = {shade}{on} rays=16\n\
+         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
+         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
+         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.sky\n\
+         edge cells -> shade.lights\nedge cam.camera -> shade.camera\nedge walk.query -> shade.query\n\
+         edge view -> shade.view\noutput image = shade.colour\n"
+    )
+}
+
+/// One light of `kind` in its stored form (kind; place; strength; angular size; the half-edges
+/// u, v): at (6, 1.5, 0.5), of strength [`STRENGTH`], half-edges (0, 1, 0) and (0, 0, 1) (an
+/// area: kind 2; a point at the area's centre: kind 0): the light from y = 0.5 to 2.5, its part
+/// below y = 1 hidden from the blocks' tops by the blocks nearer to it.
+fn lamp(kind: u32) -> Vec<u32> {
+    let s = STRENGTH;
+    let fs = [6.0, 1.5, 0.5, s, s, s, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    std::iter::once(kind).chain(fs.iter().map(|f: &f32| f.to_bits())).collect()
+}
+
+/// What `text` shows on the world of textured blocks under [`lamp`] of `kind`; `None` where the
+/// device does not open.
+fn image(text: &str, kind: u32) -> Option<Vec<[f32; 3]>> {
+    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    let p = match Program::compile_with(&g, &mr_parts::library(), options) {
+        Ok(p) => p,
+        Err(e) if unopened(&e) => return None,
+        Err(e) => panic!("{e:?}\n{text}"),
+    };
+    let mut p = Fed::with(p, mr_testing::pictured_by_side()).unwrap_or_else(|e| panic!("{e}"));
+    mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
+    p.feeder.feed(&mut p.program).unwrap_or_else(|e| panic!("{e}"));
+    let element = p.program.input_element(LIGHTS).unwrap_or_else(|e| panic!("{e}: {:?}", p.program.inputs())).clone();
+    p.program.set_input(LIGHTS, &element, lamp(kind)).unwrap_or_else(|e| panic!("{e}"));
+    let f = p.program.frame().unwrap_or_else(|e| panic!("{e}"));
+    let words = f.into_iter().find(|o| o.name == "image").expect("image").words;
+    Some(words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect())
+}
+
+/// The most rounding steps between two images' colour components.
+fn steps(a: &[[f32; 3]], b: &[[f32; 3]]) -> u64 {
+    a.iter().flatten().zip(b.iter().flatten()).map(|(x, y)| mr_core::math::rounding_steps(*x, *y)).max().unwrap_or(0)
+}
+
+/// Rounding steps stated per API.
+type Bounds = &'static [(&'static str, u64)];
+
+/// The techniques of soft light, each with the rounding steps it states per API, and the
+/// reference of soft light.
+fn soft() -> (Vec<(&'static str, Bounds)>, &'static str) {
+    let lib = mr_parts::library();
+    let all: Vec<(&'static str, mr_core::Component)> = lib.components().iter().map(|(n, make)| (*n, make())).collect();
+    let meta = |c: &mr_core::Component, k: &str| c.meta.iter().find(|m| m.0 == k).map(|m| m.1);
+    let of = |is: &'static str| all.iter().filter(move |(_, c)| meta(c, "light") == Some("soft") && meta(c, "is") == Some(is));
+    let techniques = of("technique")
+        .map(|(n, c)| match c.loss {
+            mr_core::Loss::Rounding(bounds) => (*n, bounds),
+            _ => panic!("{n}: no rounding stated"),
+        })
+        .collect();
+    let references: Vec<&str> = of("reference").map(|(n, _)| *n).collect();
+    assert_eq!(references.len(), 1, "one reference of soft light: {references:?}");
+    (techniques, references[0])
+}
+
+/// Each technique of soft light within the rounding steps it states of the reference on CPU and
+/// GPU (where the device opens); the area differing from a point light at its centre.
+#[test]
+fn an_area_light_is_shaded_across_its_square_as_the_reference() {
+    let _keep = mr_core::Keep::new();
+    let (techniques, reference) = soft();
+    assert!(!techniques.is_empty(), "no technique of soft light");
+    let truth = image(&graph(reference, false), 2).expect("the reference runs on the CPU");
+    let point = image(&graph(reference, false), 0).expect("the reference runs on the CPU");
+    let differ = |a: &[[f32; 3]], b: &[[f32; 3]]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+    let extent = differ(&truth, &point);
+    let sky = truth.iter().filter(|c| **c == truth[0]).count();
+    eprintln!("area against point: {extent} of {} pixels differ ({sky} as the corner)", truth.len());
+    assert!(extent > 0, "the area shades as a point at its centre");
+    for (name, bounds) in techniques {
+        for (api, gpu) in [("cpu", false), ("gpu", true)] {
+            let Some(got) = image(&graph(name, gpu), 2) else {
+                eprintln!("{name} {api}: no device, skipped");
+                continue;
+            };
+            let bound = bounds.iter().find(|b| b.0 == api).map_or(0, |b| b.1);
+            let (n, s) = (differ(&got, &truth), steps(&got, &truth));
+            eprintln!("{name} {api}: {n} pixels differ, {s} steps (stated {bound})");
+            assert!(s <= bound, "{name} {api} differs from {reference} by {s} steps, {bound} stated");
+        }
+    }
+}
