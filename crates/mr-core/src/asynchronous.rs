@@ -78,7 +78,7 @@ use std::{
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
     check::Stated,
-    compile::{EdgeShown, Failure, Invalid, Mapping, Options, Planned, Program, panic_text, plan_nodes},
+    compile::{Checked, EdgeShown, Engine, Failure, Invalid, Make, Mapping, Options, Program, panic_text, plan_nodes},
     input::InputElement,
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -135,7 +135,8 @@ pub(crate) struct Remade {
     gates: Vec<Gate>,
     inputs: Vec<crate::input::Input>,
     changed: HashSet<String>,
-    planned: Vec<Planned>,
+    /// What makes its program, checked in the gathering of the graph's refusals; taken once.
+    make: Option<Make>,
 }
 
 /// A change and where its answer goes.
@@ -596,6 +597,14 @@ pub(crate) struct Producer {
     /// The observations of its part's edges and what the graph's ports hold, as its program
     /// was compiled.
     compiled: Compiled,
+    /// The engines its program runs on (opened where its part was checked).
+    engines: Vec<Engine>,
+}
+
+/// The nodes of `part` its producer runs: not the arriving ones standing for the producers it
+/// reads.
+fn own_nodes(part: &Part) -> HashSet<String> {
+    part.graph.nodes.iter().map(|n| n.id.clone()).filter(|id| !part.arrivals.iter().any(|a| a.node == *id)).collect()
 }
 
 /// What a part's program is compiled anew for: what its graph observes, edge by edge, and what
@@ -744,7 +753,8 @@ impl Producer {
         if seen == self.compiled || !self.fed.is_empty() {
             return Ok(None);
         }
-        let Part { graph, edges, arrivals, sources, planned, .. } = part;
+        let Part { graph, edges, arrivals, sources, checked, .. } = part;
+        let make = Some(checked.expect("checked in the gathering").make);
         let (back, answer) = mpsc::channel();
         let (tell, _) = mpsc::channel();
         {
@@ -752,7 +762,7 @@ impl Producer {
             if let Some(f) = &line.failed {
                 return Err(vec![invalid(&f.at, &f.reason)]);
             }
-            let remade = Remade { graph, arrivals, sources: sources.clone(), gates: gates.to_vec(), inputs: inputs.to_vec(), changed, planned };
+            let remade = Remade { graph, arrivals, sources: sources.clone(), gates: gates.to_vec(), inputs: inputs.to_vec(), changed, make };
             line.changes.push_back((Change::Remake(Box::new(remade), back), tell));
             line.asked();
             self.shared.rouse(&mut line);
@@ -1105,8 +1115,8 @@ struct Part {
     arrivals: Vec<Arrival>,
     sources: Vec<Given>,
     shared: Arc<Shared>,
-    /// Its nodes checked in the gathering of the graph's refusals ([`Split::plan_parts`]).
-    planned: Vec<Planned>,
+    /// It checked in the gathering of the graph's refusals ([`Split::check_parts`]).
+    checked: Option<Checked>,
 }
 
 /// A source node read asynchronously: its id, the outputs read so and how each is written,
@@ -1377,7 +1387,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             },
             edges: vec![],
             arrivals: vec![],
-            planned: vec![],
+            checked: None,
             sources: sources
                 .iter()
                 .map(|(n, ports, _, readers, closures)| {
@@ -1565,7 +1575,6 @@ impl Split {
         &mut self,
         producers: &mut Vec<Producer>,
         lib: &Library,
-        options: Options,
         gates: &[Gate],
         inputs: &[crate::input::Input],
     ) -> Result<Paused, Vec<Invalid>> {
@@ -1575,17 +1584,20 @@ impl Split {
         let mut anew = vec![];
         let mut refused = None;
         let mut gone = vec![];
-        for (k, p) in producers.iter().enumerate() {
-            let own = |part: &Part| -> HashSet<String> {
-                part.graph.nodes.iter().map(|n| n.id.clone()).filter(|id| !part.arrivals.iter().any(|a| a.node == *id)).collect()
-            };
-            let Some(at) = self.parts.iter().position(|part| own(part) == p.nodes) else {
+        for (k, p) in producers.iter_mut().enumerate() {
+            let Some(at) = self.parts.iter().position(|part| own_nodes(part) == p.nodes) else {
                 gone.push(k);
                 continue;
             };
             let sources = changed.iter().filter(|(s, ..)| Arc::ptr_eq(s, &p.shared)).map(|(_, (node, _), _)| node.clone()).collect();
+            let engines = self.parts[at].checked.as_ref().map(|c| c.engines.clone());
             match p.remake(self.parts.swap_remove(at), gates, inputs, sources) {
-                Ok(made) => anew.extend(made.map(|made| (k, made))),
+                Ok(made) => {
+                    if made.is_some() {
+                        p.engines = engines.expect("checked in the gathering");
+                    }
+                    anew.extend(made.map(|made| (k, made)));
+                }
                 Err(e) => {
                     refused = Some(e);
                     break;
@@ -1596,7 +1608,7 @@ impl Split {
         let mut started = vec![];
         if refused.is_none() {
             for part in std::mem::take(&mut self.parts) {
-                match start(part, lib.clone(), options, gates.to_vec(), inputs.to_vec()) {
+                match start(part, lib.clone(), gates.to_vec(), inputs.to_vec()) {
                     Ok(p) => started.push(p),
                     Err(e) => {
                         refused = Some(e);
@@ -1633,13 +1645,26 @@ impl Split {
         Ok(paused)
     }
 
-    /// The nodes of every producer's part checked ([`plan_nodes`]), no object made: what each
-    /// is made of kept in its part, or every refusal found.
-    pub(crate) fn plan_parts(&mut self, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Vec<Invalid> {
+    /// Every producer's part checked as the frame is ([`Program::checked`]), no code and no
+    /// node object made: what makes each kept in its part, or every refusal found. A part a
+    /// running producer of `producers` runs is checked on its engines, which its program
+    /// compiled anew runs on.
+    pub(crate) fn check_parts(
+        &mut self,
+        lib: &Library,
+        options: Options,
+        (gates, inputs): (&[Gate], &[crate::input::Input]),
+        producers: &[Producer],
+    ) -> Vec<Invalid> {
         let mut refused = vec![];
         for part in &mut self.parts {
-            match plan_nodes(&part.graph, lib, (&part.arrivals, gates, inputs)) {
-                Ok(planned) => part.planned = planned,
+            let own = own_nodes(part);
+            let reuse = producers.iter().find(|p| p.nodes == own).map_or(&[][..], |p| &p.engines[..]);
+            let given = (&part.arrivals[..], gates, inputs);
+            let checked = plan_nodes(&part.graph, lib, given)
+                .and_then(|planned| Program::checked(&part.graph, lib, options, given, reuse, &planned));
+            match checked {
+                Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
             }
         }
@@ -1651,7 +1676,6 @@ impl Split {
     pub(crate) fn start(
         self,
         lib: &Library,
-        options: Options,
         gates: &[Gate],
         inputs: &[crate::input::Input],
     ) -> Result<Vec<Producer>, Vec<Invalid>> {
@@ -1659,7 +1683,7 @@ impl Split {
         let mut producers = vec![];
         let mut errors = vec![];
         for part in self.parts {
-            match start(part, lib.clone(), options, gates.to_vec(), inputs.to_vec()) {
+            match start(part, lib.clone(), gates.to_vec(), inputs.to_vec()) {
                 Ok(p) => producers.push(p),
                 Err(e) => errors.extend(e),
             }
@@ -1677,7 +1701,6 @@ impl Split {
 fn start(
     part: Part,
     lib: Library,
-    options: Options,
     gates: Vec<Gate>,
     inputs: Vec<crate::input::Input>,
 ) -> Result<Producer, Vec<Invalid>> {
@@ -1687,8 +1710,9 @@ fn start(
         arrivals,
         sources,
         shared,
-        planned,
+        checked,
     } = part;
+    let Checked { engines, make } = checked.expect("checked in the gathering");
     // Its own nodes, not the arriving ones standing for the producers it reads.
     let nodes: HashSet<String> = graph
         .nodes
@@ -1735,7 +1759,7 @@ fn start(
         .spawn(move || {
             crate::gate::opened_into(opened);
             let made = catch_unwind(AssertUnwindSafe(|| {
-                Program::compile_unguarded(&graph, &lib, options, (&arrivals, &gates, &inputs), &[], &planned)
+                make(&graph, &lib, (&arrivals, &gates, &inputs))
             }))
             .unwrap_or_else(|panic| {
                 Err(vec![invalid(
@@ -1758,9 +1782,10 @@ fn start(
                     return;
                 }
             };
-            let remake = |program: &mut Program, remade: &Remade| {
+            let remake = |program: &mut Program, remade: &mut Remade| {
+                let make = remade.make.take().expect("made once");
                 let made = catch_unwind(AssertUnwindSafe(|| {
-                    program.anew(&remade.graph, &lib, options, (&remade.arrivals, &remade.gates, &remade.inputs), &remade.planned)
+                    program.anew(&remade.graph, &lib, (&remade.arrivals, &remade.gates, &remade.inputs), make)
                 }));
                 made.unwrap_or_else(|panic| Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))]))
             };
@@ -1793,6 +1818,7 @@ fn start(
                 fed,
                 sources: given_sources,
                 compiled: seen,
+                engines,
             };
             // A value the text gives is the first.
             let given: Vec<(String, Vec<u32>)> = producer.fed.iter().filter(|(n, _)| given_names.contains(n.as_str())).map(|(n, (_, w))| (n.clone(), w.clone())).collect();
@@ -1813,7 +1839,7 @@ fn start(
 }
 
 /// How a producer's thread compiles its program anew from a part ([`Change::Remake`]).
-type Remake<'a> = dyn Fn(&mut Program, &Remade) -> Result<(Program, Mapping), Vec<Invalid>> + 'a;
+type Remake<'a> = dyn Fn(&mut Program, &mut Remade) -> Result<(Program, Mapping), Vec<Invalid>> + 'a;
 
 /// The producer's loop: changes asked between runs; a run once its readers' size is known,
 /// while fewer values than may wait do wait for each part reading it that is not on a cycle
@@ -1837,8 +1863,8 @@ fn produce(program: &mut Program, shared: &Shared, mut sources: Vec<Given>, rema
                 Change::TryKnob(node, knob, value) => program.try_knob(&node, &knob, value),
                 Change::Input(node, element, words) => program.give_input(&node, &element, words),
                 Change::Field(node, field, value) => program.give_input_field(&node, &field, value),
-                Change::Remake(remade, back) => {
-                    let _ = back.send(remake(program, &remade).map(|made| {
+                Change::Remake(mut remade, back) => {
+                    let _ = back.send(remake(program, &mut remade).map(|made| {
                         let shown = made.0.edges().to_vec();
                         anew = Some((made, *remade));
                         shown

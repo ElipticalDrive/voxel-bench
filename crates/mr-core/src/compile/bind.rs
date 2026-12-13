@@ -187,8 +187,8 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
     late
 }
 
-/// Gives each node what its inputs' providers offer of their types' optional functions; a node
-/// object made again with it chooses its code (never while running); a reader requiring a
+/// Gives each node what its inputs' providers offer of their types' optional functions; its
+/// object, made from its knobs once the program is checked, chooses its code by them; a reader requiring a
 /// function its provider lacks gets the type's adapter, or is refused without one.
 pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) {
     for n in 0..m.nodes.len() {
@@ -214,9 +214,6 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) 
         }
         if !offered.is_empty() {
             m.nodes[n].knobs.offered = offered;
-            if m.by_component[n] {
-                m.dynamic[n] = (m.nodes[n].decl.new)(&m.nodes[n].knobs);
-            }
         }
     }
 }

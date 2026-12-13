@@ -6,7 +6,7 @@ use crate::{Knobs, asynchronous::{self, Arrival, Called, Closure}};
 use super::{
     Call,
     failure::{Invalid, invalid},
-    nodes::{Making, default_knobs, open_functions},
+    nodes::{Making, Object, default_knobs, open_functions},
     system::{carried_node, empty_for},
 };
 
@@ -120,8 +120,7 @@ fn called_again(
         }
         let open = open_functions(&decl);
         decl.functions = open.iter().map(|&f| decl.functions[f].clone()).collect();
-        let object = (decl.new)(&knobs);
-        let s = m.add(arrived_id(&c.id), decl, knobs, object, m.exec[beside].clone());
+        let s = m.add(arrived_id(&c.id), decl, knobs, Object::Component, m.exec[beside].clone());
         own.extend(open.into_iter().enumerate().map(|(g, f)| ((s, g), all[f])));
         shadow.insert(s, s);
     }

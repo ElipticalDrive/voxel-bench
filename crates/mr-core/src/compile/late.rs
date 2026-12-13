@@ -8,7 +8,7 @@ use super::{
     Call, NodeState,
     bind::output_of,
     failure::{Invalid, invalid},
-    nodes::{Making, open_functions},
+    nodes::{Making, Object, open_functions},
     rounds::Rounds,
     system::empty_for,
 };
@@ -246,8 +246,8 @@ impl Late {
             }
             let mut decl = original.decl.clone();
             decl.functions = open_functions(&decl).into_iter().map(|f| decl.functions[f].clone()).collect();
-            let (id, knobs, object) = (late_id(&original.id), original.knobs.clone(), (decl.new)(&original.knobs));
-            let s = m.add(id, decl, knobs, object, m.exec[o].clone());
+            let (id, knobs) = (late_id(&original.id), original.knobs.clone());
+            let s = m.add(id, decl, knobs, Object::Component, m.exec[o].clone());
             self.of.insert(o, s);
         }
         if !errors.is_empty() {

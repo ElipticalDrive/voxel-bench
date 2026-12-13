@@ -6,26 +6,34 @@ use crate::{DynNode, backend::Plan, model::{Access, Domain, Out, Read, Write}};
 use super::{Call, NodeState, bind::open_function, engines::Engine, failure::{Invalid, invalid}, nodes::open_functions, rounds::Rounds};
 
 /// The open functions whose callable value a native caller reads, with that caller's engine,
-/// and per shadow the engines holding words code calling it runs on.
-type Placed = (HashMap<Call, usize>, HashMap<usize, HashSet<usize>>);
+/// per shadow the engines holding words code calling it runs on, and what is refused unless
+/// its node's object takes words ([`words_refused`]).
+type Placed = (HashMap<Call, usize>, HashMap<usize, HashSet<usize>>, Vec<(usize, Invalid)>);
+
+/// The refusals of placement that need a made object: each of `wanted` whose node's object does
+/// not take words ([`DynNode::takes_words`], which only the object says). Compilation's own
+/// failures, found once the objects are made after every other check passed.
+pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, dynamic: &[Box<dyn DynNode>]) -> Vec<Invalid> {
+    wanted.into_iter().filter(|(n, _)| !dynamic[*n].takes_words()).map(|(_, e)| e).collect()
+}
 
 /// Checks that every function has code for the engine it runs on, that the engine offers what
 /// it does, and that every value read on another engine can cross; returns the open functions
 /// whose callable value a native caller reads, with that caller's engine, and the engines
-/// shadows are called on.
+/// shadows are called on. No node object is made yet: where only one can say whether it takes
+/// words, placement goes on as if it did, the refusal kept for when it is made.
 pub(super) fn place(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
     states: &[NodeState],
-    dynamic: &[Box<dyn DynNode>],
 ) -> Result<Placed, Vec<Invalid>> {
     let mut p = Placing {
         plan,
         engines,
         exec,
         states,
-        dynamic,
+        words: vec![],
         todo: vec![],
         native_open: HashMap::new(),
         shadow_engines: HashMap::new(),
@@ -49,7 +57,7 @@ pub(super) fn place(
         }
     }
     given_along(plan, &mut p.shadow_engines);
-    if p.errors.is_empty() { Ok((p.native_open, p.shadow_engines)) } else { Err(p.errors) }
+    if p.errors.is_empty() { Ok((p.native_open, p.shadow_engines, p.words)) } else { Err(p.errors) }
 }
 
 /// [`place`] under way.
@@ -58,7 +66,8 @@ struct Placing<'a> {
     engines: &'a [Engine],
     exec: &'a [Vec<usize>],
     states: &'a [NodeState],
-    dynamic: &'a [Box<dyn DynNode>],
+    /// Per node whose object must take words, the refusal if it does not.
+    words: Vec<(usize, Invalid)>,
     /// (node, function, engine it runs on) still to visit: every non-open function, then the
     /// open functions they call, on their callers' engines.
     todo: Vec<(usize, usize, usize)>,
@@ -91,13 +100,12 @@ impl Placing<'_> {
         let reads_state = node.decl.functions.iter().any(|g| g.reads_state());
         // A state not read is not given. Else its open functions run where their caller runs,
         // over its state in a form its component gives: natively, from those words.
-        if native && reads_state && !self.dynamic[n].takes_words() {
+        if native && reads_state {
             let api = self.engines[e].api;
-            self.errors.push(Invalid::unfit(
+            self.words.push((n, Invalid::unfit(
                 plan.name(n, f),
                 format!("invalid in {api}: this node's functions are asked to run here, called natively by the node using them, but they arrive from another program together with the node's state, which its component keeps in a layout only the component knows, and the component has no code to rebuild that state here; so this connection is invalid"),
-            ));
-            return false;
+            )));
         }
         if !native {
             self.shadow_engines.entry(n).or_default().insert(e);
@@ -128,17 +136,15 @@ impl Placing<'_> {
             if let Some(owner) = self.states[n].owner
                 && owner != e
                 && native
-                && !self.dynamic[n].takes_words()
             {
-                self.errors.push(Invalid::unfit(
+                self.words.push((n, Invalid::unfit(
                     plan.name(n, f),
                     format!(
                         "invalid in {api}: this node's functions are asked to run in {}, called natively by the node using them, but its state lives in {}, kept in a layout only its component knows, and the component has no code to rebuild that state here; so this connection is invalid",
                         engine.on(),
                         self.engines[owner].on()
                     ),
-                ));
-                return false;
+                )));
             }
         } else if !native {
             if let Err(reason) = engine.backend.offers(plan, n, f) {

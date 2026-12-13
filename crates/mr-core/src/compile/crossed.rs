@@ -8,7 +8,7 @@ use super::{
     bind::output_of,
     failure::{Invalid, invalid},
     late::{LATE, Late, called_inputs},
-    nodes::{Making, open_functions},
+    nodes::{Making, Object, open_functions},
     system::{carried_node, empty_for},
 };
 
@@ -268,9 +268,8 @@ impl Crossing<'_, '_> {
         let own: Vec<usize> = open.iter().map(|&f| self.own_index(c, f)).collect();
         decl.functions = open.iter().map(|&f| decl.functions[f].clone()).collect();
         let knobs = self.m.nodes[c].knobs.clone();
-        let object = (decl.new)(&knobs);
         let id = gate::across(&self.m.nodes[c].id, &self.m.nodes[g].id);
-        let s = self.m.add(id, decl, knobs, object, self.m.exec[c].clone());
+        let s = self.m.add(id, decl, knobs, Object::Component, self.m.exec[c].clone());
         self.done.own.extend(own.into_iter().enumerate().map(|(h, t)| ((s, h), t)));
     }
 

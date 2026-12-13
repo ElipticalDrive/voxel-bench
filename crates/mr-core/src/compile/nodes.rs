@@ -26,17 +26,41 @@ pub(super) struct Given<'a> {
     pub(super) inputs: &'a [Input],
 }
 
-/// The nodes of a program being compiled, with their objects and engines.
+/// How a node's object is made, once every check of the program passed ([`Object::make`]).
+pub(super) enum Object {
+    /// By its component, from its knobs as they end (what its inputs offer among them).
+    Component,
+    /// Made already: a node of the system's own.
+    Made(Box<dyn DynNode>),
+    /// The receiver of what arrives from another program, the giver of an input node, a gate's
+    /// crossing (by index in [`Given`]'s).
+    Arrival(usize),
+    Input(usize),
+    Gate(usize),
+}
+
+impl Object {
+    /// The object of `node`. A gate's crossing opens its link, which may fail: compilation's
+    /// own failure, found only by making the object.
+    pub(super) fn make(self, node: &Node, given: Given) -> Result<Box<dyn DynNode>, Invalid> {
+        Ok(match self {
+            Object::Component => (node.decl.new)(&node.knobs),
+            Object::Made(object) => object,
+            Object::Arrival(a) => given.arrivals[a].receiver(),
+            Object::Input(i) => given.inputs[i].giver(),
+            Object::Gate(g) => given.gates[g].crossing().map_err(|e| invalid(&node.id, e))?,
+        })
+    }
+}
+
+/// The nodes of a program being compiled, with how their objects are made and their engines.
 pub(super) struct Making<'a> {
     pub(super) lib: &'a Library,
     pub(super) nodes: Vec<Node>,
-    /// Per node, its object.
-    pub(super) dynamic: Vec<Box<dyn DynNode>>,
+    /// Per node, how its object is made; none is made while the program is checked.
+    pub(super) objects: Vec<Object>,
     /// Per node, the engines it runs on.
     pub(super) exec: Vec<Vec<usize>>,
-    /// Per node, whether its component made its object (which chooses code by what its inputs
-    /// offer, so it is made again once that is known).
-    pub(super) by_component: Vec<bool>,
     pub(super) engines: Vec<Engine>,
     pub(super) slot_count: usize,
     /// Per slot that may hold its type's empty value, the node of that value.
@@ -48,13 +72,12 @@ pub(super) struct Making<'a> {
 
 impl Making<'_> {
     /// Adds a node, its inputs not bound yet; returns it.
-    pub(super) fn add(&mut self, id: String, decl: Component, knobs: Knobs, object: Box<dyn DynNode>, engines: Vec<usize>) -> usize {
+    pub(super) fn add(&mut self, id: String, decl: Component, knobs: Knobs, object: Object, engines: Vec<usize>) -> usize {
         let slots = (self.slot_count..self.slot_count + decl.outputs.len()).collect();
         self.slot_count += decl.outputs.len();
         self.nodes.push(Node { id, bound: vec![None; decl.inputs.len()], decl, knobs, slots });
-        self.dynamic.push(object);
+        self.objects.push(object);
         self.exec.push(engines);
-        self.by_component.push(true);
         self.nodes.len() - 1
     }
 
@@ -144,8 +167,8 @@ pub(crate) fn plan_nodes(
     if errors.is_empty() { Ok(planned) } else { Err(errors) }
 }
 
-/// Makes the nodes of `graph` as `planned` ([`plan_nodes`] of it), opening the engines they run
-/// on beside those of `reuse`.
+/// The nodes of `graph` as `planned` ([`plan_nodes`] of it), opening the engines they run on
+/// beside those of `reuse`; no object made ([`Object`]).
 pub(super) fn make_nodes<'a>(
     graph: &Graph,
     lib: &'a Library,
@@ -158,9 +181,8 @@ pub(super) fn make_nodes<'a>(
     let mut m = Making {
         lib,
         nodes: vec![],
-        dynamic: vec![],
+        objects: vec![],
         exec: vec![],
-        by_component: vec![],
         engines: reuse.to_vec(),
         slot_count: 0,
         empty: HashMap::new(),
@@ -179,7 +201,7 @@ pub(super) fn make_nodes<'a>(
         if !errors.is_empty() {
             continue;
         }
-        make_node(&mut m, given, spec, decl.clone(), knobs.clone(), engines, &mut errors);
+        add_node(&mut m, given, spec, decl.clone(), knobs.clone(), engines);
     }
     if errors.is_empty() { Ok(m) } else { Err(errors) }
 }
@@ -250,31 +272,18 @@ fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, err
     knobs
 }
 
-/// Makes node `spec`, declared as `decl` with `knobs`, on `engines`.
-fn make_node(
-    m: &mut Making,
-    given: Given,
-    spec: &NodeSpec,
-    decl: Component,
-    knobs: Knobs,
-    engines: Vec<usize>,
-    errors: &mut Vec<Invalid>,
-) {
-    let arrival = given.arrivals.iter().find(|a| a.node == spec.id);
-    let gate = given.gates.iter().find(|g| g.node == spec.id);
-    let input = given.inputs.iter().find(|i| i.node == spec.id);
+/// Adds node `spec`, declared as `decl` with `knobs`, on `engines`; its object is made later.
+fn add_node(m: &mut Making, given: Given, spec: &NodeSpec, decl: Component, knobs: Knobs, engines: Vec<usize>) {
     // As the declaration: an input node a producer reads arrives here as its values.
-    let object = match (arrival, input, gate) {
-        (Some(a), _, _) => a.receiver(),
-        (_, Some(i), _) => i.giver(),
-        (_, _, Some(g)) => match g.crossing() {
-            Ok(node) => node,
-            Err(e) => return errors.push(invalid(&spec.id, e)),
-        },
-        _ => (decl.new)(&knobs),
-    };
-    let n = m.add(spec.id.clone(), decl, knobs, object, engines);
-    m.by_component[n] = arrival.is_none() && gate.is_none() && input.is_none();
+    let object = given
+        .arrivals
+        .iter()
+        .position(|a| a.node == spec.id)
+        .map(Object::Arrival)
+        .or_else(|| given.inputs.iter().position(|i| i.node == spec.id).map(Object::Input))
+        .or_else(|| given.gates.iter().position(|g| g.node == spec.id).map(Object::Gate))
+        .unwrap_or(Object::Component);
+    m.add(spec.id.clone(), decl, knobs, object, engines);
 }
 
 /// What a component must say of itself for the system to drive it (in `lib`'s APIs).

@@ -6,8 +6,8 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use crate::{Component, DynNode, Library, asynchronous::Arrival, backend::Plan, gate, graph::Graph, input::InputElement};
-use super::{NodeState, Program, failure::{Invalid, invalid, panic_text}, options::Options};
+use crate::{Component, DynNode, Library, backend::Plan, graph::Graph, input::InputElement};
+use super::{NodeState, Program, failure::{Invalid, invalid, panic_text}};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
 /// takes over from ([`Program::mapping`]).
@@ -209,17 +209,17 @@ impl Program {
     }
 
     /// A producer's program compiled anew from its part `graph` (the same nodes, other
-    /// observations), its nodes `planned`, on its engines, made ready to take over what runs here
-    /// ([`Program::become_anew`]), which goes on unchanged; refused where it cannot.
+    /// observations), checked on its engines ([`Program::checked`]) and made by `make`, made
+    /// ready to take over what runs here ([`Program::become_anew`]), which goes on unchanged;
+    /// refused where it cannot.
     pub(crate) fn anew(
         &mut self,
         graph: &Graph,
         lib: &Library,
-        options: Options,
-        given: (&[Arrival], &[gate::Gate], &[crate::input::Input]),
-        planned: &[super::nodes::Planned],
+        given: super::program::Around,
+        make: super::program::Make,
     ) -> Result<(Program, Mapping), Vec<Invalid>> {
-        let mut program = Program::compile_unguarded(graph, lib, options, given, &self.engines, planned)?;
+        let mut program = make(graph, lib, given)?;
         let refused = |e| vec![invalid("the producer's program", e)];
         let map = program.mapping(self).map_err(refused)?;
         program.make_ready(self, &map).map_err(refused)?;

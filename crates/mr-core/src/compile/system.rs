@@ -1,7 +1,7 @@
 //! Nodes the system makes: the empty value of a type, a stored value that crossed or arrived.
 
 use crate::{Component, DynNode, FnDecl, Io, Knobs, Library, Port, model::{Domain, Need, Out, Write}};
-use super::nodes::Making;
+use super::nodes::{Making, Object};
 
 /// A node made only by the system and never called natively: what native code needs of it,
 /// the system gives without it.
@@ -71,7 +71,7 @@ pub(super) fn carried_node(m: &mut Making, id: String, port: Port, beside: usize
         ..FnDecl::new("give", Domain::Once)
     };
     let decl = system_component("Gives a stored value open functions read, as it crossed or arrived.", port.clone(), give, vec![]);
-    m.add(id, decl, Knobs::default(), Box::new(Carried { port, words: vec![] }), m.exec[beside].clone())
+    m.add(id, decl, Knobs::default(), Object::Made(Box::new(Carried { port, words: vec![] })), m.exec[beside].clone())
 }
 
 /// Makes the node of the empty value of the type of `port` (which states one) for `slot`, run
@@ -82,7 +82,7 @@ pub(super) fn empty_for(m: &mut Making, slot: usize, port: &Port, beside: usize)
         return;
     }
     let decl = empty_node(port, value, m.lib);
-    let z = m.add(format!("the empty {}", port.category_name()), decl, Knobs::default(), Box::new(NotCalled), m.exec[beside].clone());
+    let z = m.add(format!("the empty {}", port.category_name()), decl, Knobs::default(), Object::Made(Box::new(NotCalled)), m.exec[beside].clone());
     m.empty.insert(slot, z);
 }
 

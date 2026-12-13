@@ -452,23 +452,35 @@ fn two_unrelated_faults_are_refused_together() {
     assert!(Program::refused(&parse(&two_by(1, "blind")), &lib, options).is_empty());
 }
 
-/// A producer's fault (a knob its node does not have, in a part run asynchronously) beside an
-/// output lacking support: both named, by the gathering alone (which makes no code, no node
-/// object of the producer) as by compiling.
+/// A producer's fault (in a part run asynchronously) beside an output lacking support, for each
+/// check a producer's part passes: both named, by the gathering alone (which makes no code, no
+/// node object of the producer) as by compiling.
 #[test]
 fn a_producers_fault_is_refused_beside_another() {
     let mut lib = planted_library(&Arc::default());
     lib.components_mut().extend([("opens", mr_core::component_maker(opens)), ("asks", mr_core::component_maker(asks))]);
-    let produced = "node o = opens zz=1\nnode t = asks\nedge v -> o.view\nedge o.f -> t.f async\noutput c = t.out\n";
-    let g = parse(&format!("{}{produced}", two(1)));
+    let produced = |knobs: &str, edge: &str| {
+        format!("node o = opens{knobs}\nnode t = asks\nedge v -> o.view{edge}\nedge o.f -> t.f async\noutput c = t.out\n")
+    };
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    let gathered: Vec<String> = Program::refused(&g, &lib, options).iter().map(|e| e.to_string()).collect();
-    let e = gathered.join("; ");
-    assert!(e.contains("support is lost at `s.out -> b.x`"), "{e}");
-    assert!(e.contains("o: `opens` has no knob `zz`"), "{e}");
-    assert_eq!(gathered.len(), 2, "{e}");
-    assert_eq!(refused(&g, &lib), e);
-    let fine = format!("{}{}", two_by(1, "blind"), produced.replace(" zz=1", ""));
+    // Per check (its nodes, edge binding, what is observed, fusion marks): the producer's fault
+    // (on its node, on the edge into it) and what names it.
+    let faults = [
+        (" zz=1", "", "o: `opens` has no knob `zz`"),
+        ("", "\nedge v -> o.view", "v.value -> o.view: o.view is already bound"),
+        ("", " observe c", "v.value -> o.view: observed as `c`, a name another output has"),
+        ("", " fuse", "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index"),
+    ];
+    for (knobs, edge, named) in faults {
+        let g = parse(&format!("{}{}", two(1), produced(knobs, edge)));
+        let gathered: Vec<String> = Program::refused(&g, &lib, options).iter().map(|e| e.to_string()).collect();
+        let e = gathered.join("; ");
+        assert!(e.contains("support is lost at `s.out -> b.x`"), "{e}");
+        assert!(e.contains(named), "{e}");
+        assert_eq!(gathered.len(), 2, "{e}");
+        assert_eq!(refused(&g, &lib), e);
+    }
+    let fine = format!("{}{}", two_by(1, "blind"), produced("", ""));
     assert!(Program::refused(&parse(&fine), &lib, options).is_empty());
 }
 
