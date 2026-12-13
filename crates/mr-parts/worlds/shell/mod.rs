@@ -6,7 +6,14 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use crate::edges::the_world::lighting::lights::{self, Light};
 use crate::sphere::Sphere;
+
+/// The values of a turn of the point light round the shell's centre, its radius and its height
+/// above it, cells.
+const TURN: u32 = 24;
+const ORBIT: f64 = 8.0;
+const HEIGHT: f64 = 4.0;
 
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
@@ -72,4 +79,17 @@ pub fn world() -> crate::World {
 
 impl crate::edges::the_world::Own for Shape {
     const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
+
+    /// Beside the day's sun: a second, bluish direction light from the west-north-west and
+    /// above, and a warm point light circling the shell's centre above it, a turn every
+    /// `TURN` values.
+    fn beside(value: u32) -> Vec<Light> {
+        let angle = std::f64::consts::TAU * f64::from(value % TURN) / f64::from(TURN);
+        let c = f64::from(crate::sphere::CENTRE);
+        let at = [c + ORBIT * angle.cos(), c + HEIGHT, c + ORBIT * angle.sin()].map(|x| x as f32);
+        vec![
+            Light::direction(lights::unit([-0.8, 0.5, -0.3]), [0.25, 0.3, 0.45], 0.1),
+            Light::point(at, [900.0, 720.0, 540.0]),
+        ]
+    }
 }

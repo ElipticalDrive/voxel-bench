@@ -67,3 +67,21 @@ fn the_shell_is_hollow_and_closed() {
         assert!(d < (r - s.thickness).pow(2));
     }
 }
+
+#[test]
+fn its_lights_are_the_sun_the_second_direction_light_and_a_point_light_circling() {
+    use mr_core::Element;
+    let mut feed = lights::feed::<Shape>(&defaults());
+    let list = |words: Vec<u32>| words.chunks(Light::WORDS).map(Light::read).collect::<Vec<_>>();
+    let first = list(feed());
+    assert_eq!(first.iter().map(|l| l.kind).collect::<Vec<_>>(), [lights::Kind::Direction, lights::Kind::Direction, lights::Kind::Point]);
+    assert_eq!(first[0], lights::day::sun_light(&lights::day::Day { hour: 12.0, latitude: 45.0, day: 80.0 }, 0.0));
+    let rest: Vec<Vec<Light>> = (1..TURN).map(|_| list(feed())).collect();
+    assert!(rest.iter().all(|l| l[..2] == first[..2] && l.len() == 3), "the sun and the second light are the same each value");
+    let mut at: Vec<_> = rest.iter().map(|l| l[2].at).collect();
+    assert!(at.iter().all(|&a| a != first[2].at), "the point light moves each value");
+    at.push(first[2].at);
+    at.dedup();
+    assert_eq!(at.len(), TURN as usize, "a place each value of a turn");
+    assert_eq!(list(feed()), first, "a turn later, where it began");
+}

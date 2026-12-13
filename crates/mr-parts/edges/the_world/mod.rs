@@ -48,6 +48,12 @@ pub trait Own: materials::Coloured + lighting::sky::Lighting + Sized + 'static {
     const PICTURES: crate::NewFeed = materials::patterned::feed::<Self>;
     /// Its media ([`lighting::media`]): by default none.
     const MEDIA: &'static [lighting::media::Medium] = &[];
+
+    /// The lights it states beside the day's sun at its value number `value` (0 the first
+    /// value it is fed): by default none.
+    fn beside(_value: u32) -> Vec<lighting::lights::Light> {
+        vec![]
+    }
 }
 
 /// The value of a world stating `W` of its own, as its members' values ([`crate::World::feed`]).

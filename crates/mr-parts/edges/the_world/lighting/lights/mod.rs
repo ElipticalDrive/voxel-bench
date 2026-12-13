@@ -346,6 +346,19 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
     Box::new(Arc::new(list) as Value)
 }
 
+/// A world's lights each value: the sun of its day ([`day::feed`]) and then the lights it states
+/// beside it ([`super::super::Own::beside`]), the list as long as they make it.
+pub fn feed<W: crate::edges::the_world::Own>(values: &[f64]) -> crate::Feed {
+    let mut sun = day::feed(values);
+    let mut value = 0;
+    Box::new(move || {
+        let mut words = sun();
+        W::beside(value).iter().for_each(|l| l.write(&mut words));
+        value += 1;
+        words
+    })
+}
+
 /// A port carrying lights; stored, one `Light` per item, declaring [`WGSL`].
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name)

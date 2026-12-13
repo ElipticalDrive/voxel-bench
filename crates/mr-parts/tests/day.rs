@@ -101,8 +101,10 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
             let mut fed = w.member_of(sun).unwrap()(&values);
             let knobs = [("hour", hour), ("latitude", latitude), ("day", day)];
             let at = at_the_day(w, &lights, fed(), &knobs);
-            assert_eq!(at, want, "{name} at hour {hour}, latitude {latitude}, day {day}");
-            assert_eq!(at_the_day(w, &lights, at.clone(), &knobs), want, "{name}: made twice, the same");
+            // The sun is the list's first light; a world may state more beside it.
+            let sun = |words: &[u32]| words[..want.len()].to_vec();
+            assert_eq!(sun(&at), want, "{name} at hour {hour}, latitude {latitude}, day {day}");
+            assert_eq!(sun(&at_the_day(w, &lights, at.clone(), &knobs)), want, "{name}: made twice, the same");
         }
     }
 }
@@ -131,4 +133,48 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     let mut point = vec![0u32; n];
     point[1..7].copy_from_slice(&[1.0f32, 2.0, 3.0, 0.5, 0.5, 0.5].map(f32::to_bits));
     assert_eq!(at_the_day(w, &lights, point.clone(), &[("hour", 9.0)]), point, "a point light moved by the day");
+}
+
+/// A world whose lights move by its feed (a light of its list differing from one value to the
+/// next, the sun apart: it moves by the day's knobs): the lit frame of a shipped graph changes
+/// from frame to frame with it, the world's geometry fixed, and agrees with its reference.
+#[test]
+fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-shadow-rays.graph"));
+    let shown = &inputs.iter().find(|i| i.0 == "world.lighting.lights").expect("its lights").1;
+    let lights = mr_core::input::stored_type(&lib, shown).expect("a stored type");
+    let n = lights.stored.expect("stored").words;
+    let moving: Vec<&str> = mr_parts::worlds()
+        .iter()
+        .filter_map(|(name, w)| {
+            let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+            let mut feed = w.member_of(lights.ty)?(&values);
+            let (a, b) = (feed(), feed());
+            assert_eq!(a.len() % n, 0, "{name}: whole lights");
+            let moved = a.chunks(n).zip(b.chunks(n)).filter(|(x, y)| x != y).count();
+            (moved > 0).then_some(*name)
+        })
+        .collect();
+    assert_eq!(moving.len(), 1, "one world's lights move by its feed: {moving:?}");
+    let world = moving[0];
+    let g = mr_testing::graph("spine-shadow-rays.graph");
+    let options = mr_core::Options { builds: mr_core::Builds::Wait, ..Default::default() };
+    if let Some(program) = mr_testing::compiled(&g, &lib, options) {
+        let mut fed = mr_parts::Fed::with(program.unwrap_or_else(|e| panic!("{e:?}")), world).unwrap();
+        mr_parts::set_size(&mut fed, SCREEN).unwrap();
+        let mut frame = || mr_parts::images(&fed.frame().unwrap(), Some(SCREEN)).remove(0).1;
+        let (_, second, third) = (frame(), frame(), frame());
+        assert_ne!(second.rgb, third.rgb, "{world}: a light moved, the frame did not");
+    }
+    for (name, reference) in [("spine-shadow-rays", "reference-shadow-rays"), ("spine-soft-shadows", "reference-soft-shadows")] {
+        let r = mr_testing::graph(&format!("{reference}.graph"));
+        // Under a point light the f32 hit point of the technique and the f64 one of the
+        // reference part by up to MOST steps (the light's inverse-square term magnifies it).
+        const MOST: u64 = 24;
+        if let Some(ran) = mr_testing::as_reference_within(&format!("{name}.graph"), &r, world, &[], SCREEN, 3, MOST) {
+            ran.unwrap_or_else(|e| panic!("{name} on {world}: {e}"));
+        }
+    }
 }

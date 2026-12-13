@@ -32,10 +32,11 @@ pub fn members() -> Port {
 }
 
 /// The lighting of a world stating `W` of its own, as its members' values: its sky
-/// ([`sky::feed`]), its lights, the sun of the world's day ([`lights::day::feed`]), and its media
+/// ([`sky::feed`]), its lights, the sun of the world's day and what it states beside it ([`lights::feed`]), and its media
 /// ([`media::feed`]).
 pub fn member<W: super::Own>(path: &str) -> Option<crate::NewFeed> {
+    let lights = |p: &str| crate::feed::leaf(p, lights::feed::<W>);
     let sky = |p: &str| crate::feed::leaf(p, sky::feed::<W>);
     let media = |p: &str| crate::feed::leaf(p, media::feed::<W>);
-    crate::feed::member(path, PARTS, &[sky, |p| crate::feed::leaf(p, lights::day::feed), media])
+    crate::feed::member(path, PARTS, &[sky, lights, media])
 }
