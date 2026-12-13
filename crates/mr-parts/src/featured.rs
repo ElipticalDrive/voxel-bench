@@ -68,6 +68,16 @@ pub const MESH_TEXTURES: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Mip levels: with textures, a texture seen far away or aslant shows the mean of its texels
+/// under the pixel, from the texture's level of means whose texels the pixel covers about one
+/// of; without it (or no levels fed): the nearest texel. A port reading levels exists only with
+/// it and with textures.
+pub const MIP_LEVELS: Feature = Feature {
+    name: "mip_levels",
+    doc: "with textures, a texture far away or aslant showing the mean of its texels under the pixel (its level of means by the pixel's footprint); without it: the nearest texel",
+    concerns: &[COLOUR],
+};
+
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
 pub const fn part(f: Feature) -> TypePart {

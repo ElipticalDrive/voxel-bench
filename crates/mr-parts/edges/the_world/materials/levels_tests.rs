@@ -1,0 +1,44 @@
+use super::*;
+
+/// A 3 by 2 texture: level 1 is 2 by 1 (the odd last column averaged alone), level 2 one texel;
+/// the stored form read back is the same.
+#[test]
+fn levels_of_a_small_texture_are_the_means() {
+    let t = |v: f32| [v, 2.0 * v, 0.0];
+    let p = Picture { size: [3, 2], texels: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(t).to_vec() };
+    let l = made(&Textures::packed(&[p], &[[Some(0), None, None, None, None, None]]));
+    assert_eq!(l.textures[0].len(), 2);
+    assert_eq!((l.textures[0][0].size, l.textures[0][0].texels.clone()), ([2, 1], vec![t(3.0), t(4.5)]));
+    assert_eq!((l.textures[0][1].size, l.textures[0][1].texels.clone()), ([1, 1], vec![t(3.75)]));
+    assert_eq!(Levels::of(&l.words()), l);
+}
+
+/// Two textures packed side by side: each one's levels are its own rectangle's, nothing of the
+/// other's; level 0 reads the map as without levels.
+#[test]
+fn levels_of_packed_textures_are_each_its_own() {
+    let a = Picture { size: [2, 2], texels: vec![[1.0; 3]; 4] };
+    let b = Picture { size: [2, 1], texels: vec![[0.0; 3], [0.5; 3]] };
+    let t = Textures::packed(&[a, b], &[[Some(0), Some(1), None, None, None, None]]);
+    let l = made(&t);
+    assert_eq!(l.textures[0], vec![Picture { size: [1, 1], texels: vec![[1.0; 3]] }]);
+    assert_eq!(l.textures[1], vec![Picture { size: [1, 1], texels: vec![[0.25; 3]] }]);
+    assert_eq!(l.texel(&t, 1, 1, [0.9, 0.0], |_| 0.5), t.texel(1, 1, [0.9, 0.0]));
+    assert_eq!(l.texel(&t, 1, 1, [0.9, 0.0], |_| 2.0), Some([0.25; 3]));
+    assert_eq!(l.texel(&t, 1, 2, [0.9, 0.0], |_| 2.0), None);
+}
+
+/// A field of view of 90 degrees over 20 pixels: a pixel spans 0.1 across per unit of distance.
+/// Straight on, 1 away, 0.8 texels of a texture 8 wide (level 0); 10 away, 8 (level 3); 50 away
+/// at 60 degrees off the normal (t 25 along a direction of length 2), twice 40: 80. In f64 alike.
+#[test]
+fn the_footprint_chooses_the_stated_level() {
+    let n = [0.0, 0.0, -1.0];
+    let f = |t: f32, dir: [f32; 3]| footprint(8, t, dir, n, 90.0, 20);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-4 * b;
+    assert!(near(f(1.0, [0.0, 0.0, 1.0]), 0.8));
+    assert!(near(f(10.0, [0.0, 0.0, 1.0]), 8.0));
+    assert!(near(f(25.0, [0.0, 3f32.sqrt(), 1.0]), 80.0), "{}", f(25.0, [0.0, 3f32.sqrt(), 1.0]));
+    assert!((footprint64(8, 25.0, [0.0, 3f64.sqrt(), 1.0], [0.0, 0.0, -1.0], 90.0, 20) - 80.0).abs() < 1e-9);
+    assert_eq!((level(0.8, 5), level(8.0, 5), level(7.9, 5), level(1e9, 5), level(f64::NAN, 5)), (0, 3, 2, 5, 0));
+}

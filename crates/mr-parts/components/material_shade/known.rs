@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::edges::{
     field::{self, Field},
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, Material, pictures::{self, Picture, Textures}},
+    the_world::materials::{self, Material, levels, pictures::{self, Picture, Textures}},
     ray_query::{Hit, Full, Place},
 };
 use mr_core::known::{Expect, Frame, Known, given};
@@ -42,7 +42,14 @@ fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[R
     Known {
         name,
         frames: vec![Frame {
-            inputs: vec![given(hits), given(screen), given(list), given(LIGHTS), given(Arc::new(pics) as pictures::Value)],
+            inputs: vec![
+                given(hits),
+                given(screen),
+                given(list),
+                given(LIGHTS),
+                given(Arc::new(pics) as pictures::Value),
+                given(Arc::new(levels::Levels::default()) as levels::Value),
+            ],
             expect: vec![Some(Expect::stored(want))],
         }],
     }

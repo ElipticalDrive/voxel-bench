@@ -349,9 +349,9 @@ const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "
 /// The one word of an item (what it means is stated by its place in the list).
 const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
 
-/// A port carrying a world's textures, existing only with [`TEXTURES`] and optional (left unconnected,
-/// the graph does not use textures); stored, one word per item; its WGSL readers given
-/// `ray_query_side`.
+/// A port carrying a world's textures, whatever the features (a reader taking them only with
+/// [`TEXTURES`] states so on its own port, optional: left unconnected, the graph does not use
+/// textures); stored, one word per item; its WGSL readers given `ray_query_side`.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(
         "pictures",
@@ -359,8 +359,6 @@ pub fn port(name: &'static str) -> Port {
     ))
         .stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(1, upload, download) })
         .code("wgsl", crate::side::WGSL)
-        .only_with(TEXTURES)
-        .optional()
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {
