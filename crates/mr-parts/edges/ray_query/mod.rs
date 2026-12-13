@@ -777,10 +777,12 @@ impl<S: Set> mr_core::InFamily for Hit<S> {
     }
 }
 
-/// Hit `e` as one holding the parts of `B`, for built code whose reader takes fewer parts than
-/// an element computed in place holds ([`narrow`] for a whole query).
-pub fn to<A: Set, B: Set>(e: &Hit<A>) -> Hit<B> {
-    e.to()
+/// The query `q` (its hits holding `W`) as one of hits holding any set, each hit it gives passed
+/// through the hit's `to`: for built code whose reader takes fewer parts than a provider's own
+/// query computed in place holds ([`narrow`] for a carried value).
+#[inline]
+pub fn to<W: Set, Q: RayQuery<W>>(q: Q) -> Narrowed<Q, W> {
+    Narrowed(q, PhantomData)
 }
 
 struct HitsPort<C>(PhantomData<C>);
@@ -1121,10 +1123,11 @@ pub fn port(name: &'static str) -> Port {
     Port { name, ..query_variant(0) }
 }
 
-/// A query of hits holding `W` asked as one holding `O`.
-struct Narrowed<W>(Value<W>);
+/// A query `Q` of hits holding `W` asked as one holding any set ([`to`]).
+pub struct Narrowed<Q, W>(Q, PhantomData<fn() -> W>);
 
-impl<W: Set, O: Set> RayQuery<O> for Narrowed<W> {
+impl<W: Set, O: Set, Q: RayQuery<W>> RayQuery<O> for Narrowed<Q, W> {
+    #[inline]
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
         self.0.cast(ray, tmax).map(Hit::to)
     }
@@ -1136,7 +1139,7 @@ struct Narrow<'a, O>(&'a (dyn std::any::Any + Send + Sync), PhantomData<O>);
 impl<O: Set> PickParts for Narrow<'_, O> {
     type Out = Option<Value<O>>;
     fn make<W: Set>(self) -> Option<Value<O>> {
-        self.0.downcast_ref::<Value<W>>().map(|w| Arc::new(Narrowed(w.clone())) as Value<O>)
+        self.0.downcast_ref::<Value<W>>().map(|w| Arc::new(to(w.clone())) as Value<O>)
     }
 }
 

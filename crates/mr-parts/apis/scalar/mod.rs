@@ -61,7 +61,10 @@
 //!   differ;
 //! - an open edge type: `open(&V) -> &dyn Trait`, the carried value as its dynamic form, for an
 //!   open read the build does not make in place (its trait implemented for `&T`, so a value
-//!   made in place is passed by reference).
+//!   made in place is passed by reference); `to(T) -> U`, open functions `T` as ones holding
+//!   any set (`U` implementing its trait for each), each element they give passed through the
+//!   element's `to`, for open functions made in place holding more parts than their caller
+//!   takes.
 #[cfg(test)]
 mod tests;
 pub mod extension;
@@ -276,19 +279,25 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             format!("n{k}")
         }
         /// The value in `slot` as its reader's code takes it: the value bound there, or the
-        /// element `inlined` (a local) its writer computes in place; where it holds more parts
-        /// than taken (`held`, `took`), narrowed to those (a value by its type's `narrow`, an
-        /// element by its `to`, pinned by the `at` of the type holding the parts taken), as its
-        /// node's own code narrows it.
+        /// element or open functions `inlined` (a local) its writer computes in place; where it
+        /// holds more parts than taken (`held`, `took`), narrowed to those (a value by its
+        /// type's `narrow`; an element by its `to`, pinned by the `at` of the type holding the
+        /// parts taken; open functions, made before the loop, by their type's `to`, a wrapper
+        /// passing each element they give through the element's, pinned by the reader's
+        /// bound), as its node's own code narrows it.
         fn taken(&mut self, slot: usize, get: &str, (held, took): (u32, u32), optional: bool, inlined: Option<(&str, &mut String)>) -> Result<String, String> {
             match inlined {
                 Some((e, _)) if held == took => Ok(e.to_string()),
                 Some((e, body)) => {
                     let to = port_fn(self.plan, slot, "to")?;
-                    let at = named_fn(&self.plan.ports[slot].holding(took), "at")?;
                     let k = self.locals;
                     self.locals += 1;
-                    writeln!(body, "        let a{k} = typed({at}, {to}(&{e}));").unwrap();
+                    if open(self.plan, slot) {
+                        writeln!(self.pre, "    let a{k} = {to}(&{e});").unwrap();
+                    } else {
+                        let at = named_fn(&self.plan.ports[slot].holding(took), "at")?;
+                        writeln!(body, "        let a{k} = typed({at}, {to}(&{e}));").unwrap();
+                    }
                     Ok(format!("a{k}"))
                 }
                 None if held == took => Ok(self.var(Bind::Input(slot), get)),
@@ -332,11 +341,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 args.push(if plan.inline.contains(&(n, f, input)) {
                     let (p, g) = plan.writer[&slot];
                     let value = self.value(p, g, body)?;
-                    // Open functions are made whole before the loop, an element in it.
-                    let value = match plan.nodes[p].decl.functions[g].domain == Domain::Open {
-                        true => value,
-                        false => self.taken(slot, get, (held, took), optional, Some((&value, &mut *body)))?,
-                    };
+                    let value = self.taken(slot, get, (held, took), optional, Some((&value, &mut *body)))?;
                     if optional { format!("Some(&{value})") } else { format!("&{value}") }
                 } else if how == Access::AtOwn {
                     // At its index of the value as its code takes it: the `at` of the type

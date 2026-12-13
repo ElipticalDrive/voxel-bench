@@ -847,10 +847,11 @@ pub mod parts {
         fn look(&self, i: u32, extent: [u32; 2]) -> One<T>;
     }
 
-    /// Gives as [`give`] does, counting in its node's [`Counts`].
-    struct Looker(Arc<Counts>);
+    /// Gives as [`give`] does holding `T`, counting in its node's [`Counts`]: the value of
+    /// `looks`, its node object's and its scalar code's ([`LOOKS`]).
+    pub struct Looker<T>(Arc<Counts>, std::marker::PhantomData<fn() -> T>);
 
-    impl<T: Opt> Look<T> for Looker {
+    impl<T: Opt> Look<T> for Looker<T> {
         fn look(&self, i: u32, extent: [u32; 2]) -> One<T> {
             give(&Run(|_, _| {}, self.0.clone()), [i % extent[0].max(1), i / extent[0].max(1)], extent)
         }
@@ -859,23 +860,41 @@ pub mod parts {
     /// What an edge of `Look` holding `T` carries.
     pub type Looks<T> = Arc<dyn Look<T>>;
 
-    /// A `Look` holding `S` asked as one holding `D`.
-    struct Looking<S>(Looks<S>);
-
-    impl<S: Opt, D: Opt> Look<D> for Looking<S> {
-        fn look(&self, i: u32, extent: [u32; 2]) -> One<D> {
-            let one = self.0.look(i, extent);
-            One { v: one.v, twice: one.twice.to() }
+    /// A reference to one calls it (built code holds a provider's own value so).
+    impl<T, L: Look<T> + ?Sized> Look<T> for &L {
+        fn look(&self, i: u32, extent: [u32; 2]) -> One<T> {
+            (**self).look(i, extent)
         }
     }
 
-    /// Scalar code of the type `Look` states: its `narrow`, `to` of the element it gives, and
-    /// its dynamic form `open`.
+    /// A shared one calls it.
+    impl<T, L: Look<T> + ?Sized> Look<T> for Arc<L> {
+        fn look(&self, i: u32, extent: [u32; 2]) -> One<T> {
+            (**self).look(i, extent)
+        }
+    }
+
+    /// A `Look` `L` holding `S` asked as one holding any set ([`look::to`]).
+    pub struct Looking<L, S>(L, std::marker::PhantomData<fn() -> S>);
+
+    impl<S: Opt, D: Opt, L: Look<S>> Look<D> for Looking<L, S> {
+        fn look(&self, i: u32, extent: [u32; 2]) -> One<D> {
+            to_one(&self.0.look(i, extent))
+        }
+    }
+
+    /// Scalar code of the type `Look` states: its `narrow`, its `to` and its dynamic form `open`.
     pub const LOOK_CODE: &str = concat!(module_path!(), "::{look::narrow, look::to, look::open}");
 
-    /// The `narrow` of a `Look`, the `to` of the element it gives, and its dynamic form.
+    /// The `narrow` of a `Look`, its `to` (of open functions) and its dynamic form.
     pub mod look {
-        pub use super::to_one as to;
+        /// The `Look` `l` (holding `S`) as one holding any set, each element it gives passed
+        /// through the element's `to`: built code narrowing a provider's own value computed in
+        /// place.
+        #[inline]
+        pub fn to<S: super::Opt, L: super::Look<S>>(l: L) -> super::Looking<L, S> {
+            super::Looking(l, std::marker::PhantomData)
+        }
 
         /// [`super::narrowed`] of a `Look`.
         pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
@@ -896,12 +915,44 @@ pub mod parts {
         type Of<A: Opt, B: Opt> = Looks<A>;
         fn to<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &Looks<A>) -> Looks<P> {
             let same = (v as &dyn std::any::Any).downcast_ref::<Looks<P>>().cloned();
-            same.unwrap_or_else(|| Arc::new(Looking(v.clone())) as Looks<P>)
+            same.unwrap_or_else(|| Arc::new(look::to(v.clone())) as Looks<P>)
         }
     }
 
     fn looks_run<T: Opt>(r: &Run, io: &mut Io) {
-        io.put(0, Arc::new(Looker(r.1.clone())) as Looks<T>);
+        io.put(0, Arc::new(looks::<T>(r)) as Looks<T>);
+    }
+
+    /// The open functions `looks` gives holding `T`.
+    fn looks<T: Opt>(r: &Run) -> Looker<T> {
+        Looker(r.1.clone(), std::marker::PhantomData)
+    }
+
+    /// Scalar code of `looks` (its element function per set its output `out` holds).
+    pub const LOOKS: &str = concat!(
+        "$holds out.twice\n",
+        module_path!(),
+        "::{looked::twice::looks}\n$else\n",
+        module_path!(),
+        "::{looked::plain::looks}\n$end\n"
+    );
+
+    /// `looks` per set held, each a concrete type as a build names it.
+    pub mod looked {
+        /// Holding `twice`.
+        pub mod twice {
+            /// [`super::super::looks`] holding `twice`.
+            pub fn looks(r: &super::super::Run) -> super::super::Looker<super::super::W> {
+                super::super::looks(r)
+            }
+        }
+        /// Holding no part.
+        pub mod plain {
+            /// [`super::super::looks`] holding no part.
+            pub fn looks(r: &super::super::Run) -> super::super::Looker<()> {
+                super::super::looks(r)
+            }
+        }
     }
 
     /// The provider of `Look` (its function 0 writes the open output 0), counting in `counts`.
@@ -921,6 +972,41 @@ pub mod parts {
         Q: Opt,
     {
         x.look(px[1] * extent[0] + px[0], extent).v + y.v + y.a.word()
+    }
+
+    /// Scalar code of a reader of `Look` taking `twice`, and of `Two`.
+    pub const SAMPLE_SUM_A: &str = concat!(module_path!(), "::{sample_sum_a}");
+
+    /// `v` + `twice` of the element `x` gives at index `px` + `v` + `a` of `y`.
+    #[inline]
+    pub fn sample_sum_a<L, P, Q>(_: &Run, px: [u32; 2], extent: [u32; 2], x: &L, y: &Two<P, Q>) -> u32
+    where
+        L: Look<W> + ?Sized,
+        P: Opt,
+        Q: Opt,
+    {
+        let e = x.look(px[1] * extent[0] + px[0], extent);
+        e.v + e.twice.word() + y.v + y.a.word()
+    }
+
+    fn sample_sum_a_run(_: &Run, io: &mut Io) {
+        let (extent, rows) = (io.extent, io.rows);
+        let x = io.input::<Looks<W>>(1).clone();
+        let y = words_a(io, 2);
+        let at = |[c, r]: [u32; 2]| r * extent[0] + c;
+        let v: Vec<u32> = pixels(extent[0], rows)
+            .map(|p| {
+                let e = x.look(at(p), extent);
+                e.v + e.twice.word() + y[at(p) as usize]
+            })
+            .collect();
+        io.put(0, v);
+    }
+
+    /// [`sample_sum_a`]'s node object: it asks whether `x` holds `twice` and `y` holds `a`.
+    pub fn new_sample_sum_a(k: &Knobs) -> Box<dyn DynNode> {
+        let _ = (k.input_holds(1, "twice"), k.input_holds(2, "a"));
+        uncounted(sample_sum_a_run)
     }
 
     /// Takes no part of `x` (its value narrowed as built code narrows it), `a` of `y`.
