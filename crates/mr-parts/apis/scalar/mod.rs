@@ -1059,7 +1059,10 @@ fn type_checked(units: &[(String, String)]) -> Vec<(String, String)> {
         text.push_str(&source.replace("#[unsafe(no_mangle)]\n", ""));
         text.push_str("}\n");
     }
-    let dir = std::env::temp_dir().join(format!("mr_checked_{}", std::process::id()));
+    // Its own place per call: calls run at once (tests of one process) must not share a file.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mr_checked_{}_{call}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let src = dir.join("checked.rs");
     if let Err(e) = std::fs::write(&src, &text) {
