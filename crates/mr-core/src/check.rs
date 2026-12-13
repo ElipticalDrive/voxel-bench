@@ -792,7 +792,7 @@ pub fn check_all_of(lib: &Library, sampling: &Sampling, divided: bool) -> (Vec<S
     let made = lib.made();
     let (covered, uncovered): (Vec<_>, Vec<_>) =
         made.parts.iter().filter(|p| checked_by_all(&made, p)).partition(|p| !references_in(&made, &p.component).is_empty());
-    let covered = if divided { my_share("check_all components", &covered) } else { covered };
+    let covered = if divided { my_share("check_all components", &covered, |i, _| i) } else { covered };
     let each = |p: &&crate::meta::Part| check(lib, p.name, sampling);
     let scores = in_spans(&covered, |some| each_at_once(some, each)).into_iter().flatten().collect();
     (scores, uncovered.iter().map(|p| p.name).collect(), covered.iter().map(|p| p.name).collect())
@@ -807,18 +807,34 @@ pub fn part() -> Option<(usize, usize)> {
     (n > 0 && i < n).then_some((i, n))
 }
 
-/// The indices of `len` items share `part` runs: those with index modulo N equal to I; all of
-/// them when `part` is none. The N shares' slices are disjoint and together every index.
-pub fn slice_of(len: usize, part: Option<(usize, usize)>) -> Vec<usize> {
-    (0..len).filter(|i| part.is_none_or(|(k, n)| i % n == k)).collect()
+/// The indices of the items (item `i` has key `keys[i]`) share `part` runs. The distinct keys
+/// are numbered in the order they first appear, and the items of key number g go to share
+/// g modulo N, so the items of one key are never split; all of them when `part` is none. The
+/// N shares' slices are disjoint and together every index. Keys differing per item (the
+/// indices) divide the items one by one.
+pub fn slice_of<K: PartialEq>(keys: &[K], part: Option<(usize, usize)>) -> Vec<usize> {
+    let mut seen: Vec<&K> = vec![];
+    let mut mine = vec![];
+    for (i, key) in keys.iter().enumerate() {
+        let g = seen.iter().position(|k| *k == key).unwrap_or_else(|| {
+            seen.push(key);
+            seen.len() - 1
+        });
+        if part.is_none_or(|(k, n)| g % n == k) {
+            mine.push(i);
+        }
+    }
+    mine
 }
 
-/// The items of `items` this share runs ([`part`], [`slice_of`]), in their order; says how many
-/// it runs of how many, under `what`. An empty slice is a pass: the caller checks nothing of it.
-/// Every test dividing itself over CI's shares uses this (and `scripts/check.py` runs a test
-/// that does in every share: its `DIVIDED` list).
-pub fn my_share<T: Clone>(what: &str, items: &[T]) -> Vec<T> {
-    let mine: Vec<T> = slice_of(items.len(), part()).into_iter().map(|i| items[i].clone()).collect();
+/// The items of `items` this share runs ([`part`], [`slice_of`]) in their order, the key of
+/// item `i` being `key(i, item)` (`|i, _| i`: each item alone); says how many it runs of how
+/// many, under `what`. An empty slice is a pass: the caller checks nothing of it. Every test
+/// dividing itself over CI's shares uses this (and `scripts/check.py` runs a test that does in
+/// every share: its `DIVIDED` list).
+pub fn my_share<T: Clone, K: PartialEq>(what: &str, items: &[T], key: impl Fn(usize, &T) -> K) -> Vec<T> {
+    let keys: Vec<K> = items.iter().enumerate().map(|(i, t)| key(i, t)).collect();
+    let mine: Vec<T> = slice_of(&keys, part()).into_iter().map(|i| items[i].clone()).collect();
     match part() {
         Some((i, n)) => println!("{what}: share {i}/{n} ran {} of {} items", mine.len(), items.len()),
         None => println!("{what}: ran {} of {} items", mine.len(), items.len()),

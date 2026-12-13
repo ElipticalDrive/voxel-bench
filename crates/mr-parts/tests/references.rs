@@ -170,7 +170,7 @@ fn every_technique_scores_against_its_reference() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
-    assert!(!scores.is_empty() || !whole);
+    assert!(!scores.is_empty() || ran.is_empty());
     let lib = mr_parts::library();
     assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
     println!("stated unchecked (their metadata carries no meaning to the checks): {:?}", mr_core::check::unchecked(&lib));
@@ -874,7 +874,8 @@ fn a_planted_bug_is_caught() {
     let lib = mr_parts::library();
     let candidates = plantable(&lib);
     assert!(!candidates.is_empty(), "no technique with a state update to plant a bug in");
-    let candidates = mr_core::check::my_share("a_planted_bug_is_caught", &candidates);
+    let candidates = mr_core::check::my_share("a_planted_bug_is_caught", &candidates, |i, _| i);
+    let none = candidates.is_empty();
     let sampling = Sampling::default();
     let both = mr_core::check::each_at_once(&candidates, |&(name, f)| {
         let mut lib = lib.clone();
@@ -898,7 +899,8 @@ fn a_planted_bug_is_caught() {
         });
         assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");
     }
-    assert!(checked > 0 || mr_core::check::part().is_some(), "no planted technique could be checked");
+    // Per share too: its slice has items to check unless it is empty.
+    assert!(checked > 0 || none, "no planted technique could be checked");
 }
 
 /// Technique `make` with the state its once-a-frame function `function` writes moved on: its
@@ -2366,7 +2368,10 @@ fn values_made_for_a_case_meet_it() {
         });
         compared.map(|(technique, _, _)| technique)
     };
-    let mut jobs: Vec<(&'static str, SetAs)> = vec![];
+    // Each job under the key of its group, which stays in one share: the jobs of one planted
+    // mode (what its `differs` is judged on), and of a case's techniques.
+    type Group = (&'static str, &'static str, &'static str);
+    let mut jobs: Vec<(Group, (&'static str, SetAs))> = vec![];
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
         for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
@@ -2375,19 +2380,19 @@ fn values_made_for_a_case_meet_it() {
                 knob.modes.iter().filter(|m| case.any.is_none_or(|a| a.name != m.name)).copied().collect();
             for planted in &modes {
                 for stated in modes.iter().filter(|m| m.name != planted.name) {
-                    jobs.push((name, Some((case.knob, *planted, stated.name))));
+                    jobs.push(((name, case.knob, planted.name), (name, Some((case.knob, *planted, stated.name)))));
                 }
             }
             for technique in compares(name) {
-                if !jobs.contains(&(technique, None)) {
-                    jobs.push((technique, None));
+                if !jobs.contains(&((name, case.knob, ""), (technique, None))) {
+                    jobs.push(((name, case.knob, ""), (technique, None)));
                 }
             }
         }
     }
-    let jobs = mr_core::check::my_share("values_made_for_a_case_meet_it", &jobs);
+    let jobs = mr_core::check::my_share("values_made_for_a_case_meet_it", &jobs, |_, j| j.0);
     let whole = mr_core::check::part().is_none();
-    let each = |&(name, set_as): &(&'static str, SetAs)| match set_as {
+    let each = |&(_, (name, set_as)): &(Group, (&'static str, SetAs))| match set_as {
         Some((knob, mode, said)) => {
             let mut with = lib.clone();
             with.components_mut().push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
@@ -2397,7 +2402,7 @@ fn values_made_for_a_case_meet_it() {
     };
     let checked = mr_core::check::in_spans(&jobs, |some| mr_core::check::each_at_once(some, each));
     // None: the job is another share's.
-    let scores_of = |job| jobs.iter().position(|j| *j == job).map(|i| checked[i].clone());
+    let scores_of = |group, job| jobs.iter().position(|j| *j == (group, job)).map(|i| checked[i].clone());
     let (mut tried, mut met_only_there, mut stated) = (0, 0, 0);
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
@@ -2408,14 +2413,15 @@ fn values_made_for_a_case_meet_it() {
             let modes: Vec<Mode> =
                 knob.modes.iter().filter(|m| case.any.is_none_or(|a| a.name != m.name)).copied().collect();
             let mut usual_alike = true;
+            let mut case_held = false;
             for planted in &modes {
                 let mut differs = false;
-                let mut all_ran = true;
+                let mut held = false;
                 for stated in modes.iter().filter(|m| m.name != planted.name) {
-                    let Some(scores) = scores_of((name, Some((case.knob, *planted, stated.name)))) else {
-                        all_ran = false;
+                    let Some(scores) = scores_of((name, case.knob, planted.name), (name, Some((case.knob, *planted, stated.name)))) else {
                         continue;
                     };
+                    held = true;
                     let both = scores.iter().any(on_made) && !scores.iter().all(on_made);
                     assert!(both, "{name}: {} not sampled both ways", case.knob);
                     for s in scores {
@@ -2432,13 +2438,14 @@ fn values_made_for_a_case_meet_it() {
                     }
                 }
                 let (case, mode) = (case.knob, planted.name);
-                // A slice of the jobs may hold only some of the modes set against each other.
-                assert!(differs || !all_ran, "{name}: the values made for {case} tell {mode} from no other mode");
+                // The jobs of one planted mode are one group, in one share: all here or none.
+                case_held |= held;
+                assert!(differs || !held, "{name}: the values made for {case} tell {mode} from no other mode");
             }
-            tried += 1;
             met_only_there += usize::from(usual_alike);
             for technique in compares(name) {
-                let Some(mut scores) = scores_of((technique, None)) else { continue };
+                let Some(mut scores) = scores_of((name, case.knob, ""), (technique, None)) else { continue };
+                case_held = true;
                 scores.retain(|s| s.reference == name);
                 for s in &scores {
                     println!("{s}");
@@ -2456,9 +2463,13 @@ fn values_made_for_a_case_meet_it() {
                 let there = scores.iter().any(|s| on_made(s) && s.outcome.is_ok());
                 assert!(scores.is_empty() || there, "{technique}: not scored on made {}", case.knob);
             }
+            tried += usize::from(case_held);
         }
     }
-    assert!(tried > 0 || !whole, "no case of the library has values made for it");
+    // Per share: each holds some group or none; tried counts the cases it held a group of.
+    assert!(tried > 0 || jobs.is_empty(), "no case of the library has values made for it");
+    // Judged by the whole run only: no share holds every case's techniques, so these two
+    // (across the library) cannot hold per share.
     assert!(stated > 0 || !whole, "no technique stating a case was scored on its made values");
     assert!(met_only_there > 0 || !whole, "every case is met by values sampled as usual");
 }
