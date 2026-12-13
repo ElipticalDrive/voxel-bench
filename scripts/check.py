@@ -171,6 +171,17 @@ LONGEST = ("references", "swaps", "fuzz", "sampled", "spine", "cases")
 SHARD = int(os.environ.get("MR_CHECK_SHARD", "0"))
 
 
+# Tests that divide themselves over CI's shares (`mr_core::check::my_share`: each runs its
+# slice of its items, by MR_CHECK_PART): every share runs each of them, in a process of its own,
+# and the dealing of the other test processes leaves them out. Declare a test that divides
+# itself here.
+DIVIDED = {
+    "every_technique_scores_against_its_reference",
+    "a_planted_bug_is_caught",
+    "values_made_for_a_case_meet_it",
+}
+
+
 def shards(flags, name):
     """The test-name lists of `name`'s processes under `SHARD` ([None]: one process, all)."""
     if SHARD <= 0:
@@ -180,8 +191,10 @@ def shards(flags, name):
     tests = [l[:-len(": test")] for l in out.splitlines() if l.endswith(": test")]
     if len(tests) <= SHARD:
         return [None]
+    divided = [[t] for t in tests if t in DIVIDED]
+    tests = [t for t in tests if t not in DIVIDED]
     k = -(-len(tests) // SHARD)
-    return [tests[i::k] for i in range(k)]
+    return [tests[i::k] for i in range(k)] + divided
 
 
 # One machine of CI cannot run every test inside its time (on lavapipe `references` alone took
@@ -278,11 +291,13 @@ def run_tests(files):
     jobs.sort(key=lambda j: j[0])
     which = lambda job: job[1][1] if job[1][0] == "--test" else job[1][-1]
     count = collections.Counter(map(which, jobs))
-    every = jobs
-    jobs = every[PART[0]::PART[1]]
+    # What divides itself runs in every share; the rest is dealt.
+    divided = [j for j in jobs if "--exact" in j[1] and set(j[1][j[1].index("--exact") + 1:]) <= DIVIDED]
+    every = [j for j in jobs if j not in divided]
+    jobs = every[PART[0]::PART[1]] + divided
     def one(job):
         binary = which(job)
-        part = job[1][:2] + ([f"part{every.index(job)}"] if count[binary] > 1 else [])
+        part = job[1][:2] + ([f"part{(every + divided).index(job)}"] if count[binary] > 1 else [])
         name = re.sub(r"[^\w]+", "-", " ".join(part)).strip("-")
         opens = logs / f"opens-{name}.txt"
         opens.unlink(missing_ok=True)

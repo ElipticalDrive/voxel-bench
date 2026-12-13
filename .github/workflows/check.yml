@@ -63,11 +63,14 @@ jobs:
           # trims the heap after every 4 components: lavapipe holds memory per open device.
           MR_CHECK_SPAN: "4"
           # What a check holds while it works (~1 GB on lavapipe) closing devices cannot give
-          # back: each_at_once runs one item at a time (the trio of references' share: peak
-          # 4.5 GB over 10 min, a saw-tooth; four at once: 6 GB in 90 s). One at a time held the
-          # memory but not the time (shares 1 and 7 over 2 h, each by one test of references):
-          # two at a time, of the runner's 16 GB.
-          MR_CHECK_AT_ONCE: "2"
+          # back: each_at_once runs one item at a time. Measured (B266): one at a time, share 1
+          # took 230 min (every_technique_scores_against_its_reference alone) and share 7 130 min;
+          # two at a time (run 49117809936) share 7 was killed at 67 min (exit 143, the runner's
+          # memory) and shares 1 and 2 ran past 70 min. So neither setting helps alone: the three
+          # long tests of `references` divide themselves over the shares (mr_core::check::my_share,
+          # by MR_CHECK_PART; scripts/check.py DIVIDED), each share running a slice of their items.
+          # timeout-minutes stays 240 until a run shows the times of the slices.
+          MR_CHECK_AT_ONCE: "1"
       - if: always()
         run: free -m; df -h .; sudo dmesg | grep -iE 'killed process|out of memory|oom' | tail -20
       - if: always()

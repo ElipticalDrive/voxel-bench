@@ -782,12 +782,48 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
 /// The scores in the library's order, as checked one after the other: the components are
 /// checked at once on [`each_at_once`]'s threads.
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
+    let (scores, uncovered, _) = check_all_of(lib, sampling, false);
+    (scores, uncovered)
+}
+
+/// [`check_all`], and the names of the components it ran: with `divided`, only this share's
+/// slice of them ([`my_share`]), the other shares' components not run.
+pub fn check_all_of(lib: &Library, sampling: &Sampling, divided: bool) -> (Vec<Score>, Vec<&'static str>, Vec<&'static str>) {
     let made = lib.made();
     let (covered, uncovered): (Vec<_>, Vec<_>) =
         made.parts.iter().filter(|p| checked_by_all(&made, p)).partition(|p| !references_in(&made, &p.component).is_empty());
+    let covered = if divided { my_share("check_all components", &covered) } else { covered };
     let each = |p: &&crate::meta::Part| check(lib, p.name, sampling);
     let scores = in_spans(&covered, |some| each_at_once(some, each)).into_iter().flatten().collect();
-    (scores, uncovered.iter().map(|p| p.name).collect())
+    (scores, uncovered.iter().map(|p| p.name).collect(), covered.iter().map(|p| p.name).collect())
+}
+
+/// The share `MR_CHECK_PART=I/N` names (CI's machines each run one; `scripts/check.py` says the
+/// same of the test processes): `(I, N)`, none when unset (everything is run, as locally).
+pub fn part() -> Option<(usize, usize)> {
+    let v = std::env::var("MR_CHECK_PART").ok()?;
+    let (i, n) = v.split_once('/')?;
+    let (i, n): (usize, usize) = (i.parse().ok()?, n.parse().ok()?);
+    (n > 0 && i < n).then_some((i, n))
+}
+
+/// The indices of `len` items share `part` runs: those with index modulo N equal to I; all of
+/// them when `part` is none. The N shares' slices are disjoint and together every index.
+pub fn slice_of(len: usize, part: Option<(usize, usize)>) -> Vec<usize> {
+    (0..len).filter(|i| part.is_none_or(|(k, n)| i % n == k)).collect()
+}
+
+/// The items of `items` this share runs ([`part`], [`slice_of`]), in their order; says how many
+/// it runs of how many, under `what`. An empty slice is a pass: the caller checks nothing of it.
+/// Every test dividing itself over CI's shares uses this (and `scripts/check.py` runs a test
+/// that does in every share: its `DIVIDED` list).
+pub fn my_share<T: Clone>(what: &str, items: &[T]) -> Vec<T> {
+    let mine: Vec<T> = slice_of(items.len(), part()).into_iter().map(|i| items[i].clone()).collect();
+    match part() {
+        Some((i, n)) => println!("{what}: share {i}/{n} ran {} of {} items", mine.len(), items.len()),
+        None => println!("{what}: ran {} of {} items", mine.len(), items.len()),
+    }
+    mine
 }
 
 /// `f` of `items` in spans, their results in order, the devices programs open kept open

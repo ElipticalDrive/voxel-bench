@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use mr_core::check::{Sampling, Score, check, check_all, has_reference, policies, policy};
+use mr_core::check::{Sampling, Score, check, has_reference, policies, policy};
 use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
 use mr_core::backend::{Backend, Bind, Buf, Built, Calls, Plan};
@@ -151,7 +151,8 @@ fn an_untrusted_reference_scores_nothing() {
 fn every_technique_scores_against_its_reference() {
     let lib = mr_parts::library();
     let made = lib.components_made();
-    let (scores, uncovered) = check_all(&lib, &Sampling::default());
+    let (scores, uncovered, ran) = mr_core::check::check_all_of(&lib, &Sampling::default(), true);
+    let whole = mr_core::check::part().is_none();
     let made = lib.components_made() - made;
     for s in &scores {
         println!("{s}");
@@ -159,7 +160,9 @@ fn every_technique_scores_against_its_reference() {
     let components = lib.components().len();
     println!("check_all made {made} component declarations ({components} components)");
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
-    let judged = mr_core::guard::Records::load(&path).unwrap().judge_whole(&lib, &scores);
+    let records = mr_core::guard::Records::load(&path).unwrap();
+    // A share judges what it ran: the records of the components of the others' slices stay.
+    let judged = if whole { records.judge_whole(&lib, &scores) } else { records.judge_of(&lib, &scores, &ran) };
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
         println!("guard: {j}");
     }
@@ -167,13 +170,13 @@ fn every_technique_scores_against_its_reference() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
-    assert!(!scores.is_empty());
+    assert!(!scores.is_empty() || !whole);
     let lib = mr_parts::library();
     assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
     println!("stated unchecked (their metadata carries no meaning to the checks): {:?}", mr_core::check::unchecked(&lib));
     assert!(uncovered.is_empty(), "techniques no reference of their type covers (to be compared, or stated unchecked): {uncovered:?}");
     // Everything checked is scored somewhere, not only what gave a score.
-    for name in mr_core::check::checked(&lib) {
+    for name in mr_core::check::checked(&lib).into_iter().filter(|n| ran.contains(n)) {
         assert!(
             scores.iter().any(|s| s.component == name && s.outcome.is_ok()),
             "{name} was not scored anywhere: {:?}",
@@ -871,6 +874,7 @@ fn a_planted_bug_is_caught() {
     let lib = mr_parts::library();
     let candidates = plantable(&lib);
     assert!(!candidates.is_empty(), "no technique with a state update to plant a bug in");
+    let candidates = mr_core::check::my_share("a_planted_bug_is_caught", &candidates);
     let sampling = Sampling::default();
     let both = mr_core::check::each_at_once(&candidates, |&(name, f)| {
         let mut lib = lib.clone();
@@ -894,7 +898,7 @@ fn a_planted_bug_is_caught() {
         });
         assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");
     }
-    assert!(checked > 0, "no planted technique could be checked");
+    assert!(checked > 0 || mr_core::check::part().is_some(), "no planted technique could be checked");
 }
 
 /// Technique `make` with the state its once-a-frame function `function` writes moved on: its
@@ -2381,6 +2385,8 @@ fn values_made_for_a_case_meet_it() {
             }
         }
     }
+    let jobs = mr_core::check::my_share("values_made_for_a_case_meet_it", &jobs);
+    let whole = mr_core::check::part().is_none();
     let each = |&(name, set_as): &(&'static str, SetAs)| match set_as {
         Some((knob, mode, said)) => {
             let mut with = lib.clone();
@@ -2390,7 +2396,8 @@ fn values_made_for_a_case_meet_it() {
         None => check(&lib, name, &sampling),
     };
     let checked = mr_core::check::in_spans(&jobs, |some| mr_core::check::each_at_once(some, each));
-    let scores_of = |job| checked[jobs.iter().position(|j| *j == job).expect("checked")].clone();
+    // None: the job is another share's.
+    let scores_of = |job| jobs.iter().position(|j| *j == job).map(|i| checked[i].clone());
     let (mut tried, mut met_only_there, mut stated) = (0, 0, 0);
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
@@ -2403,8 +2410,12 @@ fn values_made_for_a_case_meet_it() {
             let mut usual_alike = true;
             for planted in &modes {
                 let mut differs = false;
+                let mut all_ran = true;
                 for stated in modes.iter().filter(|m| m.name != planted.name) {
-                    let scores = scores_of((name, Some((case.knob, *planted, stated.name))));
+                    let Some(scores) = scores_of((name, Some((case.knob, *planted, stated.name)))) else {
+                        all_ran = false;
+                        continue;
+                    };
                     let both = scores.iter().any(on_made) && !scores.iter().all(on_made);
                     assert!(both, "{name}: {} not sampled both ways", case.knob);
                     for s in scores {
@@ -2421,12 +2432,13 @@ fn values_made_for_a_case_meet_it() {
                     }
                 }
                 let (case, mode) = (case.knob, planted.name);
-                assert!(differs, "{name}: the values made for {case} tell {mode} from no other mode");
+                // A slice of the jobs may hold only some of the modes set against each other.
+                assert!(differs || !all_ran, "{name}: the values made for {case} tell {mode} from no other mode");
             }
             tried += 1;
             met_only_there += usize::from(usual_alike);
             for technique in compares(name) {
-                let mut scores = scores_of((technique, None));
+                let Some(mut scores) = scores_of((technique, None)) else { continue };
                 scores.retain(|s| s.reference == name);
                 for s in &scores {
                     println!("{s}");
@@ -2446,7 +2458,7 @@ fn values_made_for_a_case_meet_it() {
             }
         }
     }
-    assert!(tried > 0, "no case of the library has values made for it");
-    assert!(stated > 0, "no technique stating a case was scored on its made values");
-    assert!(met_only_there > 0, "every case is met by values sampled as usual");
+    assert!(tried > 0 || !whole, "no case of the library has values made for it");
+    assert!(stated > 0 || !whole, "no technique stating a case was scored on its made values");
+    assert!(met_only_there > 0 || !whole, "every case is met by values sampled as usual");
 }
