@@ -16,9 +16,6 @@ use mr_core::{Component, DynNode, Io};
 fn outline(colours: &[Rgb], px: [u32; 2], size: [u32; 2], strength: f32) -> Rgb {
     let window = field::window::gather(colours, px, size);
     let c = window[4];
-    if strength == 0.0 {
-        return c;
-    }
     let l = window.map(field::luma);
     let gx = ((l[2] - l[0]) + 2.0 * (l[5] - l[3])) + (l[8] - l[6]);
     let gy = ((l[6] - l[0]) + 2.0 * (l[7] - l[1])) + (l[8] - l[2]);
@@ -32,9 +29,6 @@ const WGSL: &str = concat!(
     "fn $self.outlined(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let c = $self.at(px, 0, 0, screen);
     let strength = f32($knob.strength);
-    if strength == 0.0 {
-        return Rgb(c.x, c.y, c.z);
-    }
     var l: array<f32, 9>;
     for (var i = 0; i < 9; i++) {
         l[i] = $self.luma(px, i % 3 - 1, i / 3 - 1, screen);
