@@ -62,6 +62,10 @@ jobs:
           # check_all (the one test of references holding the library) closes its devices and
           # trims the heap after every 4 components: lavapipe holds memory per open device.
           MR_CHECK_SPAN: "4"
+          # What a check holds while it works (~1 GB on lavapipe) closing devices cannot give
+          # back: each_at_once runs one item at a time (the trio of references' share: peak
+          # 4.5 GB over 10 min, a saw-tooth; four at once: 6 GB in 90 s).
+          MR_CHECK_AT_ONCE: "1"
       - if: always()
         run: free -m; df -h .; sudo dmesg | grep -iE 'killed process|out of memory|oom' | tail -20
       - if: always()

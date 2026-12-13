@@ -858,7 +858,10 @@ pub fn each_at_once_in<T: Sync, R: Send>(
     f: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let threads = pool.size().min(items.len());
+    // `MR_CHECK_AT_ONCE=N`: at most N items at once (CI's lavapipe holds ~1 GB of host memory per
+    // check at work, which closing devices cannot give back).
+    let at_most = std::env::var("MR_CHECK_AT_ONCE").ok().and_then(|n| n.parse().ok()).filter(|&n: &usize| n > 0).unwrap_or(usize::MAX);
+    let threads = pool.size().min(items.len()).min(at_most);
     let mut done: Vec<(usize, R)> = crate::cores::Pool::waiting(|| {
         std::thread::scope(|s| {
             let work = || {
