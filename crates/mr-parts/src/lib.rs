@@ -193,6 +193,7 @@ pub mod frames;
 pub mod image;
 pub mod indirect;
 pub mod blend;
+pub mod double;
 pub mod paced;
 pub mod pipeline;
 pub mod real;

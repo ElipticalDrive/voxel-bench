@@ -7,42 +7,53 @@
 //! ([`crate::FAR`] where sigma is 0 and v not), and `h = mu + v / k` where `k > 1`, else `h = last`.
 //! Then each channel goes to `h + w (c - h)`, rounded once ([`crate::blend::blend`]). Its
 //! reference is variance_clip_reference (subtype `rejection` `variance_clip`), worked in f64;
-//! the root and the divisions here round in f32. Reads the colours at any index (`Access::AtAny`).
+//! here the mean, the variance (as the mean squared distance from the mean), its root and `h`
+//! are taken in double-f32 ([`crate::double`]), as one f32 loses the variance of nearly equal
+//! colours (a difference of nearly equal sums), so `h` is the f64 one to about an f32 step. Reads the colours at any index (`Access::AtAny`).
 
 use crate::blend::blend;
+use crate::double::{self, Double};
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
-/// The history `last` clipped into the box `mu +- gamma sigma` of the 9 colours, towards `mu`.
+/// The history `last` clipped into the box `mu +- gamma sigma` of the 9 colours, towards `mu`:
+/// `k` the largest `|v| / (gamma sigma)` over the channels (taken in f32: it only chooses the
+/// channel `a` and whether `k > 1`), then `h = mu + v gamma sigma_a / |v_a|` in double-f32, on
+/// channel `a` the face itself (0 where `sigma_a` is: `mu`).
 #[inline]
-fn clip(mean: [f32; 3], sigma: [f32; 3], last: &Rgb, gamma: f32) -> Rgb {
-    let v = [0, 1, 2].map(|k| last[k] - mean[k]);
-    let mut k = 0.0_f32;
+fn clip(mean: [Double; 3], sigma: [Double; 3], last: &Rgb, gamma: f32) -> Rgb {
+    let v = [0, 1, 2].map(|k| double::add_f32(double::neg(mean[k]), last[k]));
+    let d = sigma.map(|s| double::mul(s, Double::of(gamma)));
+    let (mut k, mut a) = (0.0_f32, 0);
     for i in 0..3 {
-        let d = gamma * sigma[i];
-        let u = if d == 0.0 { if v[i] == 0.0 { 0.0 } else { crate::FAR } } else { v[i].abs() / d };
-        k = k.max(u);
+        let u = if d[i].hi == 0.0 { if v[i].hi == 0.0 { 0.0 } else { crate::FAR } } else { v[i].hi.abs() / d[i].hi };
+        if u > k {
+            k = u;
+            a = i;
+        }
     }
-    if k > 1.0 { Rgb([0, 1, 2].map(|i| mean[i] + v[i] / k)) } else { *last }
+    if k <= 1.0 {
+        return *last;
+    }
+    let far = double::abs(v[a]);
+    Rgb([0, 1, 2].map(|i| double::narrow(double::add(mean[i], double::mul(d[a], double::quotient(v[i], far))))))
 }
 
 /// The pixel `px` of a `size` frame blended with `last` clipped to its 3x3 neighbourhood.
 #[inline]
 fn clipped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32, gamma: f32) -> Rgb {
-    let mut sum = [0.0_f32; 3];
-    let mut sq = [0.0_f32; 3];
+    let mut near = [[0.0_f32; 9]; 3];
     for dy in -1..=1 {
         for dx in -1..=1 {
             let c = field::clamped_at(colours, px, [dx, dy], size);
             for k in 0..3 {
-                sum[k] += c[k];
-                sq[k] += c[k] * c[k];
+                near[k][(3 * (dy + 1) + dx + 1) as usize] = c[k];
             }
         }
     }
-    let mean = sum.map(|s| s / 9.0);
-    let sigma = [0, 1, 2].map(|k| (sq[k] / 9.0 - mean[k] * mean[k]).max(0.0).sqrt());
+    let mean = near.map(|n| double::mean(&n));
+    let sigma = [0, 1, 2].map(|k| double::sqrt(double::variance(&near[k], mean[k])));
     let h = clip(mean, sigma, last, gamma);
     let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
     Rgb([0, 1, 2].map(|k| blend(own[k], h[k], w)))
@@ -50,6 +61,7 @@ fn clipped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32, ga
 
 const WGSL: &str = concat!(
     crate::blend::blend_wgsl!(),
+    crate::double::double_wgsl!(9),
     "
 fn $self.colour_at(x: u32, y: u32, screen: vec2<u32>) -> vec3<f32> {
     let i = y * screen.x + x;
@@ -60,32 +72,44 @@ fn $self.colour_at(x: u32, y: u32, screen: vec2<u32>) -> vec3<f32> {
 fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     let w = f32($knob.weight);
     let gamma = f32($knob.gamma);
-    var sum = vec3<f32>(0.0);
-    var sq = vec3<f32>(0.0);
+    var near: array<array<f32, 9>, 3>;
     for (var j = 0; j < 3; j++) {
         for (var i = 0; i < 3; i++) {
             let q = clamped_px(px, vec2<i32>(i - 1, j - 1), screen);
             let c = $self.colour_at(q.x, q.y, screen);
-            sum = sum + c;
-            sq = sq + c * c;
+            for (var k = 0; k < 3; k++) {
+                near[k][3 * j + i] = c[k];
+            }
         }
     }
-    let mean = sum / 9.0;
-    let sigma = sqrt(max(sq / 9.0 - mean * mean, vec3<f32>(0.0)));
+    var mean: array<vec2<f32>, 3>;
+    var d: array<vec2<f32>, 3>;
+    var v: array<vec2<f32>, 3>;
     let l = vec3<f32>(last.x, last.y, last.z);
-    let v = l - mean;
-    let d = gamma * sigma;
     var k = 0.0;
-    for (var a = 0; a < 3; a++) {
-        var u = abs(v[a]) / d[a];
-        if d[a] == 0.0 {
+    var a = 0;
+    for (var i = 0; i < 3; i++) {
+        mean[i] = $self.df_mean(near[i]);
+        let sigma = $self.df_sqrt($self.df_variance(near[i], mean[i]));
+        d[i] = $self.df_mul(sigma, vec2<f32>(gamma, 0.0));
+        v[i] = $self.df_add_f32($self.df_neg(mean[i]), l[i]);
+        var u = abs(v[i].x) / d[i].x;
+        if d[i].x == 0.0 {
             u = 0.0;
-            if v[a] != 0.0 { u = FAR; }
+            if v[i].x != 0.0 { u = FAR; }
         }
-        k = max(k, u);
+        if u > k {
+            k = u;
+            a = i;
+        }
     }
     var h = l;
-    if k > 1.0 { h = mean + v / k; }
+    if k > 1.0 {
+        let far = $self.df_abs(v[a]);
+        for (var i = 0; i < 3; i++) {
+            h[i] = $self.df_narrow($self.df_add(mean[i], $self.df_mul(d[a], $self.df_quotient(v[i], far))));
+        }
+    }
     let own = $self.colour_at(px.x, px.y, screen);
     return Rgb($self.blend(own.x, h.x, w), $self.blend(own.y, h.y, w), $self.blend(own.z, h.z, w));
 }
@@ -129,7 +153,9 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
         meta: &[("is", "technique"), ("rejection", "variance_clip")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 234), ("gpu", 490)]),
+        // Rounding: `h` in double-f32 lies about 2^-44 from the f64 one, a step off where that
+        // straddles an f32 rounding boundary (every key equal on cpu and gpu when stated).
+        loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 1)]),
         ..Component::new(
             "Temporal accumulation with variance clipping: last frame's colour clipped towards the 3x3 mean into mean +- gamma sigma, blended in by weight.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32, gamma: k.get("gamma") as f32 })),

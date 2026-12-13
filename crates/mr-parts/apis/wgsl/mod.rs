@@ -102,6 +102,8 @@
 //! the types its nodes' ports carry.
 mod gpu;
 #[cfg(test)]
+mod double_on_gpu;
+#[cfg(test)]
 mod naga_patches;
 pub mod extension;
 
