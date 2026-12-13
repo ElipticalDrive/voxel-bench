@@ -211,6 +211,11 @@ pub struct Graph {
     /// Per output, the parts of its type it asks, where not every one ([`crate::parts`]); set by
     /// the system, never written in the text.
     pub asked: Vec<(String, Vec<String>)>,
+    /// Per generator's output feeding an input node of a graph compiled with its generators
+    /// ([`crate::feed::Fed::joined`]), the fields that input node was given (the parts of its
+    /// type it states held, as the input node would); set by the system, never written in the
+    /// text.
+    pub stated: Vec<(End, Vec<(String, f64)>)>,
     /// Per gate's node, the gate it stands for; set by the compiler, never written in the text.
     pub gated: Vec<(String, Through)>,
     /// A check's graph: a value made inside it says each knob needing recompilation of its type

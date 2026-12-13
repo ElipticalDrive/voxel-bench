@@ -215,6 +215,15 @@ impl<'g> Table<'g> {
                 out.insert((first + k, 0), bits);
             }
         }
+        // A generator's output states what the input node it feeds would.
+        for (end, fields) in &self.graph.stated {
+            let Some(o) = self.output_at(end) else { continue };
+            let Some(parts) = self.out_port(o).parts.as_ref() else { continue };
+            let bits = parts.bits(fields.iter().filter(|(f, v)| *v == 1.0 && parts.stated.contains(&f.as_str())).map(|(f, _)| f.as_str()));
+            if bits != 0 {
+                *out.entry(o).or_default() |= bits;
+            }
+        }
         // Held forward; supported (read) backward.
         let mut held_in: HashMap<At, u32> = HashMap::new();
         let mut read_in: HashMap<At, u32> = HashMap::new();

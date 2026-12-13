@@ -79,7 +79,6 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps
 
 /// The same per pixel, in WGSL.
 const WGSL: &str = concat!(
-    crate::image::at_wgsl!(),
     crate::mean::exact_wgsl!(),
     sky::sun::shadow_wgsl!("query"),
     "
