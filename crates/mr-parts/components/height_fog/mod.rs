@@ -1,13 +1,14 @@
 //! Rendering, not a post effect (it reads the world's lights): fog thinning with height over the
 //! shaded colours, each pixel's colour seen through it towards the lights' sky colour along its
-//! ray (`sky::seen_through::through`). The fog's density at height y is `density` exp(-`falloff` (y -
+//! ray (`sky::seen_through::seen`). The fog's density at height y is `density` exp(-`falloff` (y -
 //! `base`)), heights counted up from where the ray starts (the hits tell a ray's direction, not
 //! its start). Along a ray of direction d met at t (its length L = t |d|, its rise r = t d_y)
 //! the optical depth is tau = `density` L exp(`falloff` `base`) g(`falloff` r),
 //! g(x) = (1 - exp(-x)) / x (g(0) = 1), here g(x) = `sky::seen_through::share`(x) / x for x > 0 and
 //! exp(-x) share(-x) / (-x) for x < 0, the exponents joined into one exp; the colour becomes
-//! c + (sky - c) (1 - exp(-tau)). A miss (material 0), `density` 0 or a hit at t 0 gives the
-//! colour back. Each step an f32 one, alike in scalar code and WGSL but for exp, which WGSL need
+//! c + (sky - c) (1 - exp(-tau)), the factor the smaller of the share and the part kept (no
+//! cancellation where the colour or the sky is 0). A miss (material 0), `density` 0 or a hit at
+//! t 0 gives the colour back. Each step an f32 one, alike in scalar code and WGSL but for exp, which WGSL need
 //! not round correctly; against the reference (f64, rounded once) within a few tens of rounding
 //! steps (the f32 exps and share's series, carried through the blend).
 use std::sync::Arc;
@@ -56,7 +57,7 @@ fn fog<S: Set>(node: &Node, c: Rgb, h: &Hit<S>, sky: Rgb) -> Rgb {
     if tau == 0.0 {
         return c;
     }
-    Rgb(sky::seen_through::through([tau; 3], 1.0, *c, *sky))
+    Rgb(sky::seen_through::seen(tau, *c, *sky))
 }
 
 const WGSL: &str = "
@@ -81,7 +82,7 @@ fn $self.fogged(px: vec2<u32>, screen: vec2<u32>, c: Rgb, h: $type.hits) -> Rgb 
         return c;
     }
     let l = $any.lights(0u);
-    let o = lights_through(vec3<f32>(c.x, c.y, c.z), vec3<f32>(l.r, l.g, l.b), vec3<f32>(tau), 1.0);
+    let o = lights_seen(vec3<f32>(c.x, c.y, c.z), vec3<f32>(l.r, l.g, l.b), tau);
     return Rgb(o.x, o.y, o.z);
 }
 ";

@@ -40,6 +40,22 @@ pub fn share(x: f32) -> f32 {
     }
 }
 
+/// Colour `c` seen through optical depth `tau` (at least 0) towards `sky`, without cancellation:
+/// below 1/2 c + (sky - c) [`share`](tau), from 1/2 on sky + (c - sky) exp(-tau), the factor
+/// always the smaller of the share taken and the part kept (at most 0.61), so a colour or a sky
+/// of 0 leaves the other's product within a few steps; each step an f32 one, as [`WGSL`]'s
+/// `lights_seen`.
+#[inline]
+pub fn seen(tau: f32, c: Vec3, sky: Vec3) -> Vec3 {
+    if tau < 0.5 {
+        let s = share(tau);
+        [0, 1, 2].map(|i| c[i] + (sky[i] - c[i]) * s)
+    } else {
+        let kept = (-tau).exp();
+        [0, 1, 2].map(|i| sky[i] + (c[i] - sky[i]) * kept)
+    }
+}
+
 /// The knobs of a medium thinning with height, density `density` exp(-`falloff` (y - `base`)) at
 /// height y counted up from where the ray starts.
 pub const HEIGHT_KNOBS: [KnobDecl; 3] = [
@@ -88,7 +104,7 @@ pub fn port(name: &'static str) -> Port {
 
 /// The same as [`through`] in WGSL: `lights_through(c, sky, density, t)`, `c` seen through the
 /// medium at distance `t` towards the in-scattered colour `sky`; and [`share`],
-/// `lights_share(x)`.
+/// `lights_share(x)`; and [`seen`], `lights_seen(c, sky, tau)`.
 pub const WGSL: &str = "
 fn lights_through(c: vec3<f32>, sky: vec3<f32>, density: vec3<f32>, t: f32) -> vec3<f32> {
     let share = vec3<f32>(1.0) - exp(-density * t);
@@ -104,6 +120,15 @@ fn lights_share(x: f32) -> f32 {
         return x * s;
     }
     return 1.0 - exp(-x);
+}
+
+fn lights_seen(c: vec3<f32>, sky: vec3<f32>, tau: f32) -> vec3<f32> {
+    if (tau < 0.5) {
+        let s = lights_share(tau);
+        return c + (sky - c) * s;
+    }
+    let kept = exp(-tau);
+    return sky + (c - sky) * kept;
 }
 ";
 
@@ -136,5 +161,34 @@ mod tests {
             }
         }
         assert!(worst.0 <= 3, "{worst:?}");
+    }
+
+    /// [`seen`] against c + (sky - c) (1 - exp(-tau)) in f64 (by `exp_m1`, or sky + (c - sky)
+    /// exp(-tau) where that is smaller) over 100000 made depths from 2^-40 to 60, colours and
+    /// skies of 0 among them: within 6 steps everywhere (share's 3 or exp's, the product and the
+    /// sum), however small the result.
+    #[test]
+    fn seen_within_steps_where_colour_or_sky_is_0() {
+        let mut s = 11u64;
+        let mut worst = (0, 0.0f32);
+        for i in 0..100_000 {
+            let r = mr_seeded::next(&mut s);
+            let tau = f32::from_bits(0x2b80_0000 + r % (0x4270_0000 - 0x2b80_0000));
+            let v = (mr_seeded::next(&mut s) >> 8) as f32 / 16_777_216.0;
+            let (a, b) = ([0.0, v, 1.0], [v, 0.0, 0.5]);
+            let (c, sky) = if i % 2 == 0 { (a, b) } else { (b, a) };
+            let got = seen(tau, c, sky);
+            let (share, kept) = (-(-f64::from(tau)).exp_m1(), (-f64::from(tau)).exp());
+            for k in 0..3 {
+                let (c, sky) = (f64::from(c[k]), f64::from(sky[k]));
+                let want =
+                    if share < kept { c + (sky - c) * share } else { sky + (c - sky) * kept };
+                let d = steps(got[k], want);
+                if d > worst.0 {
+                    worst = (d, tau);
+                }
+            }
+        }
+        assert!(worst.0 <= 6, "{worst:?}");
     }
 }
