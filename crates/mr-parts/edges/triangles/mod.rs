@@ -615,7 +615,7 @@ impl PickParts for TrianglesPort {
     type Out = Port;
     fn make<S: Set>(self) -> Port {
         let w = words::<S>();
-        Port::of::<Value<S>>("").code("wgsl", WGSL).code("scalar", concat!(module_path!(), "::{narrow, to}")).stored(Stored {
+        Port::of::<Value<S>>("").code("wgsl", WGSL).code("scalar", concat!(module_path!(), "::{narrow, to, at, len}")).stored(Stored {
             types: w.types,
             measure: measure_of::<Triangle<S>>(),
             fields: w.fields,
@@ -699,6 +699,18 @@ pub fn input(io: &mr_core::Io, i: usize) -> Value {
         return t.clone();
     }
     pick((1 << PARTS.len()) - 1, Narrow(&**v)).unwrap_or_else(|| panic!("input {i} is no triangles"))
+}
+
+/// Triangle `i` of `v`, for built code reading triangles at their own index.
+#[inline]
+pub fn at<S: Set>(v: &Value<S>, i: usize) -> &Triangle<S> {
+    &v[i]
+}
+
+/// How many triangles `v` holds, for built code running over them.
+#[inline]
+pub fn len<S: Set>(v: &Value<S>) -> usize {
+    v.len()
 }
 
 /// Triangle `e` as one holding the parts of `B`, the parts both hold kept, for built code whose

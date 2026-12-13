@@ -67,8 +67,8 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     _: u32,
     _: u32,
     screen: [u32; 2],
-    cam: &C,
     tri: &Triangle,
+    cam: &C,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
 ) {
     let [x0, y0, x1, y1] = cam.bounds(&tri.corners, screen);
@@ -86,8 +86,8 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
         }
     }
 }
-ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u32; 2], cam: &C,
-    tri: &Triangle, hits: &mut Vec<(u32, f32, Hit<O>)>));
+ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u32; 2],
+    tri: &Triangle, cam: &C, hits: &mut Vec<(u32, f32, Hit<O>)>));
 
 impl ray_query::Holding for Node {
     fn run<O: Set>(&mut self, io: &mut Io) {
@@ -96,7 +96,7 @@ impl ray_query::Holding for Node {
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
         let (values, near) = ray_query::nearest_wins::<O, _>(size, tris.iter(), |i, count, tri, landed| {
-            hits(self, i, count, screen, &**cam, tri, landed)
+            hits(self, i, count, screen, tri, &**cam, landed)
         });
         io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
         ray_query::put_distances(io, &near);
