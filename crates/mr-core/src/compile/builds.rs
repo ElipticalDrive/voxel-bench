@@ -200,6 +200,15 @@ fn build_apart(
 }
 
 impl Program {
+    /// The plan of the fused form: its fused reads in place, also while its builds are made
+    /// apart (as the plan, once the fused form runs).
+    pub fn fused_plan(&self) -> Plan {
+        match &self.pending {
+            Some(p) => Plan { inline: p.form.inline.clone(), ..self.plan.clone() },
+            None => self.plan.clone(),
+        }
+    }
+
     /// Starts building `keys` for `form` apart, with the knobs as they are now.
     pub(super) fn build_later(&mut self, form: Form, keys: Vec<(usize, usize, usize)>) {
         let plan = Plan { inline: form.inline.clone(), ..self.plan.clone() };

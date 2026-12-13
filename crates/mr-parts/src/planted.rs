@@ -1106,6 +1106,56 @@ pub mod once {
     }
 }
 
+/// Open functions made from a list and another's open functions (`relay`), and the same with
+/// its two arguments the other way round (`swapped`: the scalar API passes them in input order,
+/// so the build of a caller of it does not compile).
+pub mod relay {
+    use mr_core::{DynNode, Io};
+
+    use super::once::{Pick, Value};
+    use crate::indirect;
+
+    /// The relay's node.
+    pub struct Relay;
+
+    pub const GIVE: &str = concat!(module_path!(), "::{relay}");
+
+    /// Its table: the table it relays shifted by the list's first word.
+    pub struct Shifted(pub u32);
+
+    impl Pick for Shifted {
+        #[inline]
+        fn pick(&self, k: u32) -> u32 {
+            self.0 + k
+        }
+    }
+
+    /// The table `p` gives at 1, and `b`'s first word, shifted.
+    #[inline]
+    pub fn relay<P: Pick + ?Sized>(_: &Relay, b: &Vec<u32>, p: &P) -> Shifted {
+        Shifted(p.pick(1) + b[0])
+    }
+
+    impl DynNode for Relay {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let b: Vec<u32> = io.input::<Vec<u32>>(0).clone();
+            let p: Value = io.input::<Value>(1).clone();
+            io.put::<Value>(0, indirect::shared(relay(self, &b, &*p), io.open_calls()));
+        }
+    }
+
+    pub mod swapped {
+        use super::{Pick, Relay, Shifted};
+
+        pub const GIVE: &str = concat!(module_path!(), "::{relay}");
+
+        #[inline]
+        pub fn relay<P: Pick + ?Sized>(node: &Relay, p: &P, b: &Vec<u32>) -> Shifted {
+            super::relay(node, b, p)
+        }
+    }
+}
+
 /// A planted component supporting two planted features inside itself, written once for every
 /// set of them (`tests/parts.rs`): its input `x` plus, made with `shine`, twice its input `glow`
 /// and, made with `gleam`, 100 times its input `gleam` (each input existing only with its

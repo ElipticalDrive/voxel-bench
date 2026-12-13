@@ -2367,6 +2367,26 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
 /// the generators feeding its input nodes: the program holds the plan its node is built from. An
 /// error says why the component has no such graph (the reasons a check leaves it unscored for).
 pub fn check_program(lib: &Library, name: &str) -> Result<crate::Program, String> {
+    Ok(first_way(lib, name, false)?.0)
+}
+
+/// The plan of the same graph as [`check_program`] makes, compiled fused as a run makes it:
+/// the plan its fused functions are built from (an open function of a node inside the build of
+/// its caller, whichever node that is). The builds the compile starts are waited for (a build
+/// that fails is not this function's failure: the sources of the plan are type checked by
+/// [`crate::Backend::type_checked`]), so none runs on after.
+pub fn fused_check_plan(lib: &Library, name: &str) -> Result<crate::backend::Plan, String> {
+    let (_, fed) = first_way(lib, name, true)?;
+    let fed = fed.expect("made for a fused program");
+    let mut program = Program::compile_fed(&fed, lib, Options::default()).map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))?;
+    let plan = program.fused_plan();
+    program.finish_builds();
+    Ok(plan)
+}
+
+/// The first way of the check of `name` ([`check_program`]) compiled unfused, and where `fed`
+/// the graph it was made from.
+fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Option<Fed>), String> {
     let c = lib.component(name).ok_or_else(|| format!("no component `{name}`"))?;
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return Err(why);
@@ -2380,7 +2400,9 @@ pub fn check_program(lib: &Library, name: &str) -> Result<crate::Program, String
     let _keep = crate::Keep::new();
     let options = Options { fuse: false, ..Options::default() };
     let ways = ways(lib, &c, &modes, &candidates, options).map_err(|u| u.why)?;
-    ways.into_iter().find_map(|w| w.program).ok_or_else(|| "no way compiles".to_string())
+    let way = ways.into_iter().find(|w| w.program.is_some()).ok_or_else(|| "no way compiles".to_string())?;
+    let made = fed.then(|| candidates.fed_leaving(lib, &c, &modes, way.k, &way.leave));
+    Ok((way.program.expect("found"), made))
 }
 
 #[cfg(test)]

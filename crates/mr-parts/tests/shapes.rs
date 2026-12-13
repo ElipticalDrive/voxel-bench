@@ -388,6 +388,37 @@ fn tally_swapped() -> Component {
     c
 }
 
+/// The table type's port (its open functions, in the native API).
+fn table_port(name: &'static str) -> Port {
+    Port::of::<planted::once::Value>(name).code(apis().0, planted::once::OPEN)
+}
+
+/// The provider of a table: an open function reading nothing.
+fn table() -> Component {
+    let f = decl("table", Domain::Open, vec![], vec![out(0, Out::Callable)]);
+    native(vec![], vec![table_port("table")], vec![f], |_| Box::new(planted::once::Giver), planted::once::GIVE)
+}
+
+/// An open function of a list (read at any index) and the table it calls, giving a table: the
+/// list's input first.
+fn relay() -> Component {
+    let f = decl("relay", Domain::Open, vec![at(0, Access::AtAny), at(1, Access::Calls)], vec![out(0, Out::Callable)]);
+    native(vec![list("b"), table_port("table")], vec![table_port("out")], vec![f], |_| Box::new(planted::relay::Relay), planted::relay::GIVE)
+}
+
+/// `relay` whose function takes its arguments in another order than its inputs (planted).
+fn relay_swapped() -> Component {
+    let mut c = relay();
+    c.code = vec![(apis().0, planted::relay::swapped::GIVE)];
+    c
+}
+
+/// The caller of a table's open functions over once.
+fn asker() -> Component {
+    let f = decl("ask", Domain::Once, vec![at(0, Access::Calls)], vec![out(0, Out::One)]);
+    native(vec![table_port("table")], vec![list("out")], vec![f], |_| Box::new(planted::once::Asker), planted::once::ASK)
+}
+
 /// The wgsl of `spread`; `SKEW` added to `u1` (a planted mismatch when not 0).
 const SPREAD: &str = "
 fn $self.spread(px: vec2<u32>, extent: vec2<u32>, v: u32) {
@@ -628,6 +659,10 @@ fn library() -> mr_core::Library {
         ("skewed", mr_core::component_maker(skewed)),
         ("tally", mr_core::component_maker(tally)),
         ("tally_swapped", mr_core::component_maker(tally_swapped)),
+        ("table", mr_core::component_maker(table)),
+        ("relay", mr_core::component_maker(relay)),
+        ("relay_swapped", mr_core::component_maker(relay_swapped)),
+        ("asker", mr_core::component_maker(asker)),
         ("spread", mr_core::component_maker(spread)),
         ("spread_skewed", mr_core::component_maker(spread_skewed)),
         ("hand", mr_core::component_maker(hand)),
@@ -980,4 +1015,24 @@ fn a_scalar_function_with_swapped_arguments_is_named() {
     let failed = backend.type_checked(&units);
     let names: Vec<&str> = failed.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["t.tally"], "{failed:?}");
+}
+
+/// An open function taking its arguments in another order than its inputs is named by the type
+/// check of the fused graph's builds, inside the build of its caller (`a.ask`): the same graph
+/// with the ordinary `relay` checks, and the swapped one does not.
+#[test]
+fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
+    let lib = library();
+    let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
+    let checked = |relay: &str| {
+        let text = format!("node s = seed\nnode t = table\nnode r = {relay}\nnode a = asker\nedge s.b -> r.b\nedge t.table -> r.table\nedge r.out -> a.table\noutput ask = a.out\n");
+        let mut program = Program::compile_with(&Graph::parse(&text).unwrap(), &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let plan = program.fused_plan();
+        program.finish_builds();
+        let units: Vec<(String, String)> = ["s", "t", "r", "a"].iter().flat_map(|n| backend.sources_of(&plan, n).0).collect();
+        assert!(units.iter().any(|(n, text)| n == "a.ask" && text.contains("relay(")), "{units:?}");
+        backend.type_checked(&units).into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+    };
+    assert_eq!(checked("relay"), Vec::<String>::new());
+    assert_eq!(checked("relay_swapped"), ["a.ask"]);
 }
