@@ -40,7 +40,7 @@ fn table(white: f64, size: usize, range: f64) -> Vec<f32> {
         .collect()
 }
 
-pub struct Node<const H: u32> {
+pub struct Node {
     /// The knob `white`, squared.
     w2: f32,
     /// The knob `range`.
@@ -50,14 +50,14 @@ pub struct Node<const H: u32> {
 }
 
 /// `toned` per pixel, for scalar code built together.
-impl<const H: u32> Node<H> {
+impl Node {
     #[inline]
     pub fn toned(node: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-        Rgb::at::<H>(c.map(|c| channel(c, &node.t, node.range, node.w2)))
+        Rgb(c.map(|c| channel(c, &node.t, node.range, node.w2)))
     }
 }
 
-impl<const H: u32> DynNode for Node<H> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
@@ -73,7 +73,7 @@ pub fn component() -> Component {
             KnobDecl { name: "range", default: 16.0, doc: "the brightness the table reaches", ..Default::default() },
         ],
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],
-        code: vec![("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
+        code: vec![("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         loss: mr_core::Loss::Design,
         ..Component::new(
@@ -81,7 +81,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 let (w, size, range) = (k.get("white"), (k.get("size") as usize).clamp(2, 4096), k.get("range"));
                 let t = table(w, size, range);
-                crate::image::formed!(k, H => Box::new(Node::<H> { w2: (w * w) as f32, range: range as f32, t }))
+                Box::new(Node { w2: (w * w) as f32, range: range as f32, t })
             }),
         )
     }

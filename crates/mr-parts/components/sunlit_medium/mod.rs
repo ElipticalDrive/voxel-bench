@@ -50,8 +50,8 @@ const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 {
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read), seen through the medium of `node`.
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F, const H: u32>(
-    h: &Hit<S>, ray: &Ray, node: &Node<F, H>, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
+    h: &Hit<S>, ray: &Ray, node: &Node<F>, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     let (c, length) = if h.material == 0 {
         (Rgb(l.sky), FAR)
@@ -124,13 +124,13 @@ fn $self.shafts(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
         $self.exact_add(&eg, s.y * scattered, 1);
         $self.exact_add(&eb, s.z * scattered, 1);
     }
-    return $self.at(vec3<f32>($self.exact_sum(&er), $self.exact_sum(&eg), $self.exact_sum(&eb)));
+    return Rgb($self.exact_sum(&er), $self.exact_sum(&eg), $self.exact_sum(&eb));
 }
 "
 );
 
 /// The node: the parts its hits hold, the medium's density and the parts of a ray.
-pub struct Node<F, const H: u32> {
+pub struct Node<F> {
     held: u32,
     density: f32,
     steps: u32,
@@ -142,8 +142,8 @@ pub struct Node<F, const H: u32> {
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shafts<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set, const H: u32>(
-    node: &Node<F, H>,
+pub fn shafts<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
+    node: &Node<F>,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -155,34 +155,34 @@ pub fn shafts<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     _: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    Rgb::at::<H>(shade(h, &cam.ray(px, extent), node, list, l, ls, query, pics.map(|p| &**p)).0)
+    Rgb(shade(h, &cam.ray(px, extent), node, list, l, ls, query, pics.map(|p| &**p)).0)
 }
-ray_query::holdings!(shafts<C: Camera, Q: RayQuery<I>>(node: &Node<F, headroom>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(shafts<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]; const [headroom]);
+    [textures: Textured => ref pics: Option<&pictures::Value>]);
 
-impl<F: Set, const H: u32> DynNode for Node<F, H> {
+impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.held;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set, const H: u32> ray_query::Holding for Node<F, H> {
+impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let node = &*self;
-        sunlit_shading::run::<S, F, H>(io, |_, h, ray, i: &Inputs| shade(h, ray, node, i.list, &i.sky, i.lights, i.query, i.pics));
+        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, node, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
 /// Makes its node with the features it is given, from its fields.
-struct Make(Node<(), 0>);
+struct Make(Node<()>);
 
-impl crate::image::PickFormed for Make {
+impl mr_core::PickParts for Make {
     type Out = Box<dyn DynNode>;
-    fn make<F: Set, const H: u32>(self) -> Box<dyn DynNode> {
+    fn make<F: Set>(self) -> Box<dyn DynNode> {
         let Node { held, density, steps, .. } = self.0;
-        Box::new(Node::<F, H> { held, density, steps, features: PhantomData })
+        Box::new(Node::<F> { held, density, steps, features: PhantomData })
     }
 }
 
@@ -194,7 +194,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl { name: "shafts", ..sunlit_shading::function(vec!["scalar", "wgsl"]) }],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("shafts", "hits", "query"; [textures]; const [headroom])),
+            ("scalar", ray_query::holdings_code!("shafts", "hits", "query"; [textures])),
         ],
         meta: &[("is", "technique"), ("light", "seen_through")],
         // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density L
@@ -207,7 +207,7 @@ pub fn component() -> Component {
             "The surface as one shadow ray shows it, seen through a uniform medium: times exp(-density t), plus the sun's strength times the shares of 1 - exp(-density t) of the ray's parts whose middle sees the sun; sky on a miss, through the medium up to a far distance.",
             mr_core::node_maker(|k| {
                 let density = (k.get("density") as f32).max(0.0);
-                crate::image::pick_formed::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), density, steps: (k.get("steps") as u32).clamp(1, MOST), features: PhantomData }))
+                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), density, steps: (k.get("steps") as u32).clamp(1, MOST), features: PhantomData }))
             }),
         )
     })

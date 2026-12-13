@@ -9,7 +9,7 @@ use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node<const H: u32>;
+struct Node;
 
 const INSET: [[f64; 3]; 3] = [
     [0.842479062253094, 0.0784335999999992, 0.0792237451477643],
@@ -39,9 +39,9 @@ fn agx(c: Rgb) -> mr_core::Vec3 {
     by(&OUTSET, s).map(|v| v.max(0.0).powf(2.2) as f32)
 }
 
-impl<const H: u32> DynNode for Node<H> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| Rgb::at::<H>(agx(*c)));
+        field::map::run(io, |_, c: &Rgb| Rgb(agx(*c)));
     }
 }
 
@@ -54,7 +54,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: AgX tone mapping, its matrices, log2 encoding, polynomial sigmoid and power 2.2 in f64.",
-            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H>))),
+            mr_core::node_maker(|_| Box::new(Node)),
         )
     }
 }

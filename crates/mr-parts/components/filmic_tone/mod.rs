@@ -32,21 +32,21 @@ fn $self.channel(c: f32) -> f32 {
     field::map::channels!("toned")
 );
 
-pub struct Node<const H: u32> {
+pub struct Node {
     exposure: f32,
     /// f(white).
     top: f32,
 }
 
 /// `toned` per pixel, for scalar code built together.
-impl<const H: u32> Node<H> {
+impl Node {
     #[inline]
     pub fn toned(node: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-        Rgb::at::<H>(c.map(|c| channel(c, node.exposure, node.top)))
+        Rgb(c.map(|c| channel(c, node.exposure, node.top)))
     }
 }
 
-impl<const H: u32> DynNode for Node<H> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
@@ -58,13 +58,13 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: field::exposure::FILMIC.to_vec(),
         functions: vec![field::map::function("toned", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "filmic")],
         ..Component::new(
             "Hable's filmic curve: each channel c >= 0 times exposure to f(x) / f(white), f(x) = x (0.042 x + 0.005) / (x (0.045 x + 0.15) + 0.018), the published constants' fraction.",
             mr_core::node_maker(|k| {
                 let white = k.get("white") as f32;
-                crate::image::formed!(k, H => Box::new(Node::<H> { exposure: k.get("exposure") as f32, top: curve(white) }))
+                Box::new(Node { exposure: k.get("exposure") as f32, top: curve(white) })
             }),
         )
     }

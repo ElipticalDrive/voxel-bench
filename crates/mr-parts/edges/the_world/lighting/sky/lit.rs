@@ -24,20 +24,20 @@ pub fn face(c: Vec3, n: impl FnOnce() -> [f32; 3], lit: Option<Lights>) -> Vec3 
 
 /// The colour of a hit of `material` (0: a miss) under the lights `lit`: lit, `miss(sky)` on a
 /// miss and on a hit `then(c, lights)` of `c` the surface's colour `surface()` by [`face`]
-/// (orientation `n()`); unlit, black on a miss and `surface()` as it is; each in the form at a
-/// headroom of `H` bits ([`Rgb::at`](crate::image::Rgb::at)).
+/// (orientation `n()`); unlit, black on a miss and `surface()` as it is; each bare (the system puts it in
+/// its form).
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn colour<const H: u32>(
+pub fn colour(
     material: u16, lit: Option<Lights>,
     miss: impl FnOnce(Vec3) -> Vec3, surface: impl FnOnce() -> Vec3,
     n: impl FnOnce() -> [f32; 3], then: impl FnOnce(Vec3, &Lights) -> Vec3,
 ) -> crate::image::Rgb {
     if material == 0 {
-        return crate::image::Rgb::at::<H>(lit.map_or([0.0; 3], |l| miss(l.sky)));
+        return crate::image::Rgb(lit.map_or([0.0; 3], |l| miss(l.sky)));
     }
     let c = face(surface(), n, lit);
-    crate::image::Rgb::at::<H>(match lit {
+    crate::image::Rgb(match lit {
         Some(l) => then(c, &l),
         None => c,
     })
@@ -45,7 +45,7 @@ pub fn colour<const H: u32>(
 
 /// The same as [`colour`] per pixel in WGSL, for a shader whose input ports are named `hits`
 /// (holding their orientation when lit, and their place with textures), `materials`, `lights`
-/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` in the form ([`crate::image::at_wgsl!`]), black
+/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` black
 /// without materials; `$miss` a
 /// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
 /// the colour on a hit (of `c` the surface's colour times the light on its side, `l`, `h`).
@@ -54,13 +54,13 @@ pub fn colour<const H: u32>(
 macro_rules! colour_wgsl {
     ($miss:literal, $then:literal) => {
         concat!(
-            $crate::image::at_wgsl!(),
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 $with lighting
     let l = $any.lights(0u);
     if (h.material == 0u) {
-        return $self.at(", $miss, ");
+        let o = ", $miss, ";
+        return Rgb(o.x, o.y, o.z);
     }
 $else
     if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
@@ -74,9 +74,10 @@ $with textures
 $end
 $with lighting
     let c = s * lights_side(l, vec3<f32>(h.nx, h.ny, h.nz));
-    return $self.at(", $then, ");
+    let o = ", $then, ";
+    return Rgb(o.x, o.y, o.z);
 $else
-    return $self.at(s);
+    return Rgb(s.x, s.y, s.z);
 $end
 }
 "

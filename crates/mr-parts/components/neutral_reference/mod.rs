@@ -13,13 +13,13 @@ use crate::image::Rgb;
 use crate::real::Real;
 use mr_core::{Component, DynNode, FnDecl, Io};
 
-struct Node<const H: u32> {
+struct Node {
     exposure: f64,
 }
 
-impl<const H: u32> Node<H> {
+impl Node {
     fn colour<R: Real>(&self, c: &Rgb) -> Rgb {
-        Rgb::at::<H>(self.unformed::<R>(c))
+        Rgb(self.unformed::<R>(c))
     }
 
     fn unformed<R: Real>(&self, c: &Rgb) -> mr_core::Vec3 {
@@ -41,7 +41,7 @@ impl<const H: u32> Node<H> {
     }
 }
 
-impl<const H: u32> DynNode for Node<H> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         field::map::run_with_truth(io, |_, c: &Rgb| (self.colour::<f32>(c), self.colour::<f64>(c)));
     }
@@ -57,7 +57,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: Khronos PBR Neutral, its offset, compression and desaturation in f32 operation by operation; its truth in f64.",
-            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H> { exposure: k.get("exposure") }))),
+            mr_core::node_maker(|k| Box::new(Node { exposure: k.get("exposure") })),
         )
     }
 }

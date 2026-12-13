@@ -52,9 +52,7 @@ fn agx(c: Rgb) -> mr_core::Vec3 {
     times(&OUTSET, s).map(|v| if v > 0.0 { v.powf(2.2) } else { 0.0 })
 }
 
-const WGSL: &str = concat!(
-    crate::image::at_wgsl!(),
-    "
+const WGSL: &str = "
 fn $self.row(r: vec3<f32>, c: vec3<f32>) -> f32 {
     return r.x * c.x + r.y * c.y + r.z * c.z;
 }
@@ -78,26 +76,26 @@ fn $self.toned(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
         $self.sigmoid($self.row(vec3<f32>(0.042328242, 0.87846863, 0.07916613), k)),
         $self.sigmoid($self.row(vec3<f32>(0.042375654, 0.0784336, 0.879143), k)),
     );
-    return $self.at(vec3<f32>(
+    let o = vec3<f32>(
         $self.power($self.row(vec3<f32>(1.196879, -0.09802088, -0.09902974), s)),
         $self.power($self.row(vec3<f32>(-0.052896854, 1.1519032, -0.098961174), s)),
         $self.power($self.row(vec3<f32>(-0.052971635, -0.09804345, 1.1510737), s)),
-    ));
+    );
+    return Rgb(o.x, o.y, o.z);
 }
-"
-);
+";
 
-pub struct Node<const H: u32>;
+pub struct Node;
 
 /// `toned` per pixel, for scalar code built together.
-impl<const H: u32> Node<H> {
+impl Node {
     #[inline]
     pub fn toned(_: &Self, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
-        Rgb::at::<H>(agx(*c))
+        Rgb(agx(*c))
     }
 }
 
-impl<const H: u32> DynNode for Node<H> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
     }
@@ -108,13 +106,13 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         functions: vec![field::map::function("toned", camera_data::pixels)],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::<$knob.headroom>::toned}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "agx")],
         // Rounding on a GPU: 135 steps seen on NVIDIA, 143 on llvmpipe.
         loss: mr_core::Loss::Rounding(&[("cpu", 124), ("gpu", 143)]),
         ..Component::new(
             "AgX tone mapping: into the inset space, log2 within 16.5 stops, a polynomial sigmoid, back out and to linear by the power 2.2.",
-            mr_core::node_maker(|k| crate::image::formed!(k, H => Box::new(Node::<H>))),
+            mr_core::node_maker(|_| Box::new(Node)),
         )
     }
 }

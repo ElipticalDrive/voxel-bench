@@ -70,7 +70,7 @@ fn oriented(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 }
 
 /// The node: the parts its hits hold, its seed and the frame's number.
-pub struct Node<F, const H: u32> {
+pub struct Node<F> {
     held: u32,
     seed: u32,
     frame: u32,
@@ -79,7 +79,7 @@ pub struct Node<F, const H: u32> {
 
 /// A new frame begins.
 #[inline]
-pub fn advance<F, const H: u32>(node: &mut Node<F, H>) {
+pub fn advance<F>(node: &mut Node<F>) {
     node.frame = node.frame.wrapping_add(1);
 }
 
@@ -87,8 +87,8 @@ pub fn advance<F, const H: u32>(node: &mut Node<F, H>) {
 /// holding of its hits and of the query it calls: [`holds`]) and the node object alike.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set, const H: u32>(
-    node: &Node<F, H>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
+    node: &Node<F>,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -101,7 +101,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     pics: Option<&pictures::Value>,
 ) -> Rgb {
     if h.material == 0 {
-        return Rgb::at::<H>(l.sky);
+        return Rgb(l.sky);
     }
     let ray = cam.ray(px, extent);
     let n = h.part::<Orientation>();
@@ -122,13 +122,13 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
             *lit(pictures::surface(list, pics, b.material, at), q, m, l, ls, query).0
         }
     };
-    Rgb::at::<H>([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
+    Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F, headroom>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]; const [headroom]);
+    [textures: Textured => ref pics: Option<&pictures::Value>]);
 
-impl<F: Set, const H: u32> DynNode for Node<F, H> {
+impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             advance(self);
@@ -139,7 +139,7 @@ impl<F: Set, const H: u32> DynNode for Node<F, H> {
     }
 }
 
-impl<F: Set, const H: u32> ray_query::Holding for Node<F, H> {
+impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
@@ -162,13 +162,13 @@ impl<F: Set, const H: u32> ray_query::Holding for Node<F, H> {
 }
 
 /// Makes its node with the features it is given, from its fields.
-struct Make(Node<(), 0>);
+struct Make(Node<()>);
 
-impl crate::image::PickFormed for Make {
+impl mr_core::PickParts for Make {
     type Out = Box<dyn DynNode>;
-    fn make<F: Set, const H: u32>(self) -> Box<dyn DynNode> {
+    fn make<F: Set>(self) -> Box<dyn DynNode> {
         let Node { held, seed, frame, .. } = self.0;
-        Box::new(Node::<F, H> { held, seed, frame, features: PhantomData })
+        Box::new(Node::<F> { held, seed, frame, features: PhantomData })
     }
 }
 
@@ -185,14 +185,14 @@ pub fn component() -> Component {
                 colour
             },
         ],
-        code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]; const [headroom]))],
+        code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]))],
         meta: &[("is", "reference"), ("light", "bounced")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the lit colour of the hit (the material times the side's light, plus times the sun's strength and n . toward where the way to the sun is free) plus the material times what a bounce ray drawn per pixel and frame brings; sky on a miss.",
             mr_core::node_maker(|k| {
                 let node = Node { held: ray_query::held_in(k, 0), seed: k.get("seed") as u32, frame: 0, features: PhantomData };
-                crate::image::pick_formed::<holds::Features, _>(k, Make(node))
+                mr_core::pick_with::<holds::Features, _>(k, Make(node))
             }),
         )
     })

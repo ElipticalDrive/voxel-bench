@@ -70,7 +70,7 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// named `$hits` (hits holding their orientation), `$materials`, `$sky` (the sky's light),
 /// `$lights` (the list of lights, declaring `lights::WGSL`) and `$camera`:
 /// `fn $self.shaded(px, screen, h) -> Rgb`, the sky on a miss, black without materials, and
-/// `fn $self.colour(px, screen, h) -> Rgb`, that in the form ([`crate::image::at_wgsl!`]); the
+/// `fn $self.colour(px, screen, h) -> Rgb`, the
 /// hit point from the camera's ray at the hit's `t`. It calls the node's own
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the
 /// side's light) and
@@ -84,11 +84,10 @@ macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $sky:literal, $lights:literal, $camera:literal) => {
         concat!(
             crate::mean::exact_wgsl!(),
-            crate::image::at_wgsl!(),
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let c = $self.shaded(px, screen, h);
-    return $self.at(vec3<f32>(c.x, c.y, c.z));
+    return c;
 }
 
 fn $self.shaded(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
