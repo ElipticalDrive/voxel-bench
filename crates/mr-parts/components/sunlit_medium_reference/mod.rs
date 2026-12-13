@@ -13,7 +13,7 @@
 //! that the in-scattered light sums to the closed form 1 - exp(-density S) where the whole span
 //! sees the light is its unit test's. Without the feature `media` the colour as it is.
 //! A medium holding what it does not render (emission, an uneven phase, thinning with height,
-//! refraction) it refuses ([`renders`]), rather than ignore it.
+//! refraction) it refuses ([`medium::renders`]), rather than ignore it.
 mod known;
 #[cfg(test)]
 mod tests;
@@ -39,19 +39,6 @@ fn at(ray: &Ray, t: f64) -> [f32; 3] {
     [0, 1, 2].map(|k| (f64::from(ray.origin[k]) + f64::from(ray.dir[k]) * t) as f32)
 }
 
-/// The span of `ray` from 0 to `length` the box of `m` holds, in f64, where it holds some.
-fn span(m: &Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
-    let (mut from, mut to) = (0.0f64, length);
-    for k in 0..3 {
-        let d = f64::from(ray.dir[k]);
-        let a = (f64::from(m.lo[k]) - f64::from(ray.origin[k])) / d;
-        let b = (f64::from(m.hi[k]) - f64::from(ray.origin[k])) / d;
-        from = from.max(a.min(b));
-        to = to.min(a.max(b));
-    }
-    (from < to).then_some((from, to))
-}
-
 /// The share of the light scattered into `ray` over the span from `a` of length `s` through a
 /// medium of `density`, by the parts of `steps` whose middle sees `light` by one shadow ray, in
 /// f64.
@@ -70,7 +57,7 @@ fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, a: f64, s: f64, density
 /// The colour `c` seen along `ray`, reaching `length`, through the medium `m` lit by `ls`.
 fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &Medium, steps: u32, ls: &[Light], query: &Q) -> Rgb {
     let density = m.extinction.map(|e| f64::from(e.max(0.0)));
-    let Some((a, b)) = span(m, ray, length) else { return c };
+    let Some((a, b)) = medium::span_exact(m, ray, length) else { return c };
     if density == [0.0; 3] {
         return c;
     }
@@ -87,17 +74,9 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &
     Rgb(out.map(|x| x as f32))
 }
 
-/// Whether `m` holds nothing this reference does not render: no emission, an even phase, the
-/// same at every height and an index of refraction of 1 (the world describes more: it refuses
-/// what it would otherwise ignore).
-fn renders(m: &Medium) -> bool {
-    let none = Medium::everywhere(0.0);
-    (m.emission, m.anisotropy, m.halving, m.ior) == (none.emission, none.anisotropy, none.halving, none.ior)
-}
-
 /// The colour `c` seen along `ray` through every medium of `ms` in turn.
 fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], query: &Q) -> Rgb {
-    if let Some(m) = ms.iter().find(|m| !renders(m)) {
+    if let Some(m) = ms.iter().find(|m| !medium::renders(m)) {
         panic!("refused: a medium this reference does not render (emission, anisotropy, thinning with height or refraction): {m:?}");
     }
     let length = f64::from(medium::length(query, ray));
