@@ -381,6 +381,13 @@ fn tally() -> Component {
     )
 }
 
+/// `tally` whose function takes its arguments in another order than its inputs (planted).
+fn tally_swapped() -> Component {
+    let mut c = tally();
+    c.code = vec![(apis().0, planted::swapped::TALLY)];
+    c
+}
+
 /// The wgsl of `spread`; `SKEW` added to `u1` (a planted mismatch when not 0).
 const SPREAD: &str = "
 fn $self.spread(px: vec2<u32>, extent: vec2<u32>, v: u32) {
@@ -620,6 +627,7 @@ fn library() -> mr_core::Library {
         ("picky", mr_core::component_maker(|| picky(Arc::default()))),
         ("skewed", mr_core::component_maker(skewed)),
         ("tally", mr_core::component_maker(tally)),
+        ("tally_swapped", mr_core::component_maker(tally_swapped)),
         ("spread", mr_core::component_maker(spread)),
         ("spread_skewed", mr_core::component_maker(spread_skewed)),
         ("hand", mr_core::component_maker(hand)),
@@ -951,4 +959,25 @@ fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
         e[0].reason.clone()
     });
     assert_eq!(refused[0], refused[1], "alike in every API");
+}
+
+/// A function taking its arguments in another order than its inputs is named by the type check
+/// of every scalar function's build (unfused, none made): the planted `tally_swapped` is, its
+/// sibling `tally` and the others of the graph are not.
+#[test]
+fn a_scalar_function_with_swapped_arguments_is_named() {
+    let lib = library();
+    let text = fused_graph("apart", "split").to_string().replace("= tally", "= tally_swapped");
+    let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
+    let program = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let (mut units, mut left) = (vec![], vec![]);
+    for node in ["t", "sp", "d"] {
+        let (made, not) = backend.sources_of(program.plan(), node);
+        units.extend(made);
+        left.extend(not);
+    }
+    assert!(units.iter().any(|(n, _)| n == "t.tally") && units.len() >= 3, "{left:?}");
+    let failed = backend.type_checked(&units);
+    let names: Vec<&str> = failed.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["t.tally"], "{failed:?}");
 }

@@ -204,6 +204,14 @@ struct NodeState {
     changes: u64,
 }
 
+impl Program {
+    /// The plan its code is built from: its nodes (the checked node of a check's graph is
+    /// `c`), their functions and the slots between them.
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+}
+
 /// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
 pub struct Program {
     plan: Plan,

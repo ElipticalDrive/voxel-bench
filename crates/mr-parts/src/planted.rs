@@ -75,9 +75,14 @@ pub mod grid {
     }
 }
 
-/// Scalar code of a list of `u32` over a grid, row by row (written, not read at an index).
+/// Scalar code of a list of `u32` over a grid, row by row (read at its own index, and written).
 pub mod frame {
-    pub const CODE: &str = concat!(module_path!(), "::{collect}");
+    pub const CODE: &str = concat!(module_path!(), "::{at, collect}");
+
+    #[inline]
+    pub fn at(v: &Vec<u32>, i: usize) -> &u32 {
+        &v[i]
+    }
 
     #[inline]
     pub fn collect(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> u32) -> Vec<u32> {
@@ -171,6 +176,17 @@ pub fn tally(node: &mut Tally, px: [u32; 2], extent: [u32; 2], v: &u32, b: &Vec<
         node.odd += 1;
     }
     out
+}
+
+/// [`tally`] with its two inputs' arguments the other way round (`b` before `v`: the scalar
+/// API passes them in input order, so a build of it does not compile).
+pub mod swapped {
+    pub const TALLY: &str = concat!(module_path!(), "::{tally}");
+
+    #[inline]
+    pub fn tally(node: &mut super::Tally, px: [u32; 2], extent: [u32; 2], b: &Vec<u32>, v: &u32, odd: &mut Vec<u32>) -> u32 {
+        super::tally(node, px, extent, v, b, odd)
+    }
 }
 
 impl DynNode for Tally {

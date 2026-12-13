@@ -73,6 +73,9 @@ pub struct Reach {
     pub host: bool,
 }
 
+/// Names, each with a text: a function and its source, or a unit and what is said of it.
+pub type Named = Vec<(String, String)>;
+
 /// Opens a back end on the device slot named.
 pub type OpenApi = Arc<dyn Fn(&str) -> Result<Box<dyn Backend>, String> + Send + Sync>;
 
@@ -366,6 +369,19 @@ pub trait Backend: Send + Sync {
     fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
         let _ = (plan, n, f);
         None
+    }
+    /// For an API that builds native code from sources: the source of the build of every
+    /// function of node `node` that is built (as [`Backend::source`] gives it, each named), and
+    /// each function with none, with why. Nothing by default.
+    fn sources_of(&self, plan: &Plan, node: &str) -> (Named, Named) {
+        let _ = (plan, node);
+        (vec![], vec![])
+    }
+    /// Type checks the sources `units` (each a name and the text of [`Backend::sources_of`])
+    /// without making code, as one; the name and the messages of each that does not check.
+    fn type_checked(&self, units: &[(String, String)]) -> Named {
+        let _ = units;
+        vec![]
     }
     /// What making `built` took, in a few words for the build's cost as shown (compiled,
     /// found in a cache and which).

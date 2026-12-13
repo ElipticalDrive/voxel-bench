@@ -825,3 +825,11 @@ pub fn feeding(lib: &Library, graph: &Graph) -> mr_core::feed::Fed {
 pub fn compile_feeding(graph: &Graph, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
     Program::compile_fed(&feeding(lib, graph), lib, options)
 }
+
+/// The back end, opened on the host, of the library's native API that fuses (the one that builds
+/// native code from sources): the first such, or why there is none.
+pub fn fusing_backend(lib: &mr_core::Library) -> Result<Box<dyn mr_core::Backend>, String> {
+    let (_, decl) = lib.apis().iter().find(|(_, d)| d.facts.native && d.facts.fuses).ok_or("no native API that fuses")?;
+    let reach = (decl.reaches)().into_iter().find(|r| r.host).ok_or("it reaches no host")?;
+    (decl.open)(reach.device)
+}

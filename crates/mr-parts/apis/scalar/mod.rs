@@ -934,6 +934,12 @@ impl Backend for Scalar {
     fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
         source(plan, n, f).ok().map(|(src, _)| src)
     }
+    fn sources_of(&self, plan: &Plan, node: &str) -> (Named, Named) {
+        sources_of(plan, node)
+    }
+    fn type_checked(&self, units: &[(String, String)]) -> Named {
+        type_checked(units)
+    }
     fn can_fuse(&self, plan: &Plan, (n, f): (usize, usize), (p, g): (usize, usize)) -> Result<(), String> {
         // The slot the reader reads in place: the one the writer writes.
         let shared = plan.nodes[p].decl.functions[g].writes.iter().find_map(|w| match *w {
@@ -1002,4 +1008,101 @@ pub fn api() -> ApiDecl {
         cache: Cache::Kept { list: kept, remove, clear },
         forms: extension::FORMS,
     }
+}
+
+use mr_core::backend::Named;
+
+/// The sources of the build of every scalar function of node `node` of `plan`, as named
+/// `NODE.FUNCTION`, for [`type_checked`], and each function that has none with why: an open
+/// function is computed only inside its callers' builds, a refused one says why.
+fn sources_of(plan: &Plan, node: &str) -> (Named, Named) {
+    let (mut made, mut left) = (vec![], vec![]);
+    let Some(n) = plan.nodes.iter().position(|p| p.id == node) else { return (made, left) };
+    for f in 0..plan.nodes[n].decl.functions.len() {
+        if plan.nodes[n].decl.code("scalar").is_none() {
+            continue;
+        }
+        let name = plan.name(n, f);
+        if plan.nodes[n].decl.functions[f].domain == Domain::Open {
+            left.push((name, "open: built only inside its callers".into()));
+            continue;
+        }
+        // As the declaration check says: built are functions over a grid and those calling
+        // open functions; any other runs by its node's object.
+        let decl = &plan.nodes[n].decl.functions[f];
+        let calls = decl.reads.iter().any(|r| matches!(r, Read::Input { how: Access::Calls, .. }));
+        if !calls && !matches!(decl.domain, Domain::Grid(_)) {
+            left.push((name, "never built: not over a grid and calling no open function".into()));
+            continue;
+        }
+        match source(plan, n, f) {
+            Ok((text, _)) => made.push((name, text)),
+            Err(why) => left.push((name, why)),
+        }
+    }
+    (made, left)
+}
+
+/// Type checks (no code made, nothing run) the builds `units` (a name and the source of
+/// [`sources_of`] each) as one crate, one module each, with rustc: the name and the messages of
+/// each unit that does not check.
+fn type_checked(units: &[(String, String)]) -> Vec<(String, String)> {
+    let t = match toolchain() {
+        Ok(t) => t,
+        Err(e) => return vec![("toolchain".into(), e)],
+    };
+    let mut text = String::new();
+    let mut at = vec![];
+    for (k, (_, source)) in units.iter().enumerate() {
+        text.push_str(&format!("mod m{k} {{\n"));
+        at.push(text.lines().count() + 1);
+        text.push_str(&source.replace("#[unsafe(no_mangle)]\n", ""));
+        text.push_str("}\n");
+    }
+    let dir = std::env::temp_dir().join(format!("mr_checked_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let src = dir.join("checked.rs");
+    if let Err(e) = std::fs::write(&src, &text) {
+        return vec![("crate".into(), e.to_string())];
+    }
+    let mut cmd = std::process::Command::new(&t.rustc);
+    cmd.args(["--edition", "2024", "--crate-type", "lib", "--crate-name", "mr_checked", "--emit=metadata"])
+        .args(["-A", "non_upper_case_globals", "-A", "warnings", "--error-format=short"]);
+    for d in &t.deps {
+        cmd.arg("-L").arg(format!("dependency={}", d.display()));
+    }
+    cmd.arg("--extern")
+        .arg(format!("mr_core={}", t.core.path.display()))
+        .arg("--extern")
+        .arg(format!("mr_parts={}", t.parts.path.display()))
+        .arg("--out-dir")
+        .arg(&dir)
+        .arg(&src);
+    let out = cmd.output();
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => return vec![("crate".into(), e.to_string())],
+    };
+    if out.status.success() {
+        return vec![];
+    }
+    let mut found: Vec<(String, String)> = vec![];
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines().filter(|l| l.contains("checked.rs:")) {
+        // Short form: `PATH:LINE:COL: error[..]: message`.
+        let line_of = line.split_once("checked.rs:").and_then(|(_, r)| r.split(':').next()?.parse::<usize>().ok());
+        let name = match line_of.and_then(|l| at.iter().rposition(|&a| a <= l)) {
+            Some(k) => units[k].0.clone(),
+            None => "crate".into(),
+        };
+        match found.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, m)) => m.push_str(&format!("\n{line}")),
+            None => found.push((name, line.to_string())),
+        }
+    }
+    if found.is_empty() {
+        found.push(("crate".into(), stderr.lines().take(10).collect::<Vec<_>>().join("\n")));
+    }
+    found
 }

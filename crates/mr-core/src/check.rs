@@ -2362,6 +2362,27 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
     Ok(kept)
 }
 
+/// The graph of the checks of component `name` as its first check makes it (its first modes,
+/// placement and policy, the first seed, the node whole, the node `c`), compiled unfused, with
+/// the generators feeding its input nodes: the program holds the plan its node is built from. An
+/// error says why the component has no such graph (the reasons a check leaves it unscored for).
+pub fn check_program(lib: &Library, name: &str) -> Result<crate::Program, String> {
+    let c = lib.component(name).ok_or_else(|| format!("no component `{name}`"))?;
+    if let Some(why) = crate::meta::refusal(lib, name, &c) {
+        return Err(why);
+    }
+    let place = placements(lib, &c).into_iter().next().ok_or_else(|| unplaced(lib, &c))?;
+    let policy = policies(lib, &c, Some(place.api)).into_iter().next().ok_or("no reference of its type")?;
+    let r = decl(lib, policy.reference).ok_or("its reference is not listed")?;
+    let modes = mode_sets(&c).into_iter().next().unwrap_or_default();
+    let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &[] };
+    let candidates = graphs(lib, name, &c, policy.reference, &r, &place, 0, Sampling::WAYS, true, &modes, &setup)?;
+    let _keep = crate::Keep::new();
+    let options = Options { fuse: false, ..Options::default() };
+    let ways = ways(lib, &c, &modes, &candidates, options).map_err(|u| u.why)?;
+    ways.into_iter().find_map(|w| w.program).ok_or_else(|| "no way compiles".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
