@@ -62,7 +62,7 @@ fn a_whole_run_asserts_a_count_at_once() {
 #[test]
 fn the_counts_of_eight_shares_are_summed_by_check_py() {
     let (a, b) = ("values_made: technique stating a case scored on made values", "values_made: case met by values sampled as usual");
-    // The two other counts check.py sums, reported by every share as one.
+    // Two more counts check.py has no list of, reported by every share as one.
     let rest = "every_technique: knob modes tried\t1\na_planted_bug: techniques checked with a bug planted\t1\n";
     let dir = std::env::temp_dir().join(format!("shares-counts-{}", std::process::id()));
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/check.py");
@@ -89,6 +89,30 @@ fn the_counts_of_eight_shares_are_summed_by_check_py() {
     write(&killed, Some(6), false, None);
     let (ok, out) = run(&killed);
     assert!(!ok && out.contains("share 6/8: no counts file"), "{out}");
+    // A name the script has never heard of is a count too: summed when all eight write it, red
+    // and named when it is zero everywhere, red naming the share when one share lacks it.
+    let new = "a_fifth: something nobody listed";
+    let write_new = |dir: &std::path::Path, one: usize, lack: Option<usize>| {
+        write(dir, None, false, None);
+        for i in (0..8).filter(|i| Some(*i) != lack) {
+            let file = dir.join(format!("counts-{i}-of-8.txt"));
+            let mut text = std::fs::read_to_string(&file).unwrap();
+            text.push_str(&format!("{new}\t{}\n", usize::from(i == 4) * one));
+            std::fs::write(file, text).unwrap();
+        }
+    };
+    let fifth = dir.join("fifth");
+    write_new(&fifth, 2, None);
+    let (ok, out) = run(&fifth);
+    assert!(ok && out.contains(&format!("{new} = 2")), "{out}");
+    let fifth_zero = dir.join("fifth_zero");
+    write_new(&fifth_zero, 0, None);
+    let (ok, out) = run(&fifth_zero);
+    assert!(!ok && out.contains(&format!("count '{new}' is zero")), "{out}");
+    let fifth_lacking = dir.join("fifth_lacking");
+    write_new(&fifth_lacking, 2, Some(7));
+    let (ok, out) = run(&fifth_lacking);
+    assert!(!ok && out.contains(&format!("share 7/8: reported no count '{new}'")), "{out}");
     let lacking = dir.join("lacking");
     write(&lacking, None, false, Some(2));
     let (ok, out) = run(&lacking);

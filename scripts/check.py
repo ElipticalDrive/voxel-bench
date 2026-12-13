@@ -53,9 +53,9 @@ names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as pro
 most N tests each. `MR_CHECK_PART=I/N` (CI sets it): every N-th of the test processes, from the
 I-th, so N machines hold the whole run between them. `counts [DIR...]` (CI's last job, over the
 shares' uploaded logs; locally over target/logs): the counts divided tests report
-(`mr_core::check::whole_count`, `COUNTED` below) summed over the N shares' files `counts-I-of-N.txt`
-found under the directories; it fails naming a count that sums to zero, a share without its file
-or without a count (a killed or red share), and a directory with no counts at all."""
+(`mr_core::check::whole_count`; every name found in any share's file) summed over the N shares'
+files `counts-I-of-N.txt` found under the directories; it fails naming a count that sums to zero, a share without its file
+or without a count another share has (a killed or red share), and a directory with no counts at all."""
 import collections
 import concurrent.futures
 import os
@@ -103,15 +103,6 @@ if missing := [f for f in files if f not in known]:
 
 START = time.monotonic()
 
-# The counts divided tests report (`mr_core::check::whole_count`): each must be in every share's
-# file, and sum to more than zero over the shares.
-COUNTED = [
-    "values_made: technique stating a case scored on made values",
-    "values_made: case met by values sampled as usual",
-    "every_technique: knob modes tried",
-    "a_planted_bug: techniques checked with a bug planted",
-]
-
 
 def summed(dirs):
     """The problems of the counts under `dirs` (files `counts-I-of-N.txt`, lines `name<TAB>n`),
@@ -128,24 +119,28 @@ def summed(dirs):
         return [f"shares of different divisions: {sorted(files)}"], {}
     (n, held), = files.items()
     problems = [f"share {i}/{n}: no counts file (killed, or red before reporting)" for i in range(n) if i not in held]
-    sums = {c: 0 for c in COUNTED}
+    reported = {}
     for i, fs in sorted(held.items()):
         got = {}
         for f in fs:
             for line in f.read_text().splitlines():
                 name, _, v = line.rpartition("\t")
                 got[name] = got.get(name, 0) + int(v)
-        for c in COUNTED:
-            if c not in got:
-                problems.append(f"share {i}/{n}: reported no count '{c}'")
-            sums[c] += got.get(c, 0)
+        reported[i] = got
+    # Every name found in any share's file is a count: each share must have written it (a share
+    # that ran no item of it writes 0), and it must sum to more than zero.
+    sums = {c: sum(got.get(c, 0) for got in reported.values()) for got in reported.values() for c in got}
+    if not sums:
+        problems.append("no count in any share's file")
+    for i, got in reported.items():
+        problems += [f"share {i}/{n}: reported no count '{c}'" for c in sums if c not in got]
     problems += [f"count '{c}' is zero over all {n} shares" for c, v in sums.items() if v == 0 and not any(c in p for p in problems)]
     return problems, sums
 
 
 if what[0] == "counts":
     problems, sums = summed(what[1:] or [logs])
-    print("counts: " + ", ".join(f"{v}" for v in sums.values()) if sums else "counts: none")
+    print("counts: " + "; ".join(f"{c} = {v}" for c, v in sums.items()) if sums else "counts: none")
     for p in problems:
         print(f"!!! {p}")
     sys.exit(1 if problems else 0)
