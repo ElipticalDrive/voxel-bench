@@ -851,10 +851,13 @@ is checked at compile time.
     its default, the reference fed the same value. Knobs are varied one at a time from the
     defaults (the modes' combinations as above), never as a product of numbers: a component
     gains at most two settings per such knob, each scored under a key of its own naming the
-    end. A value inside the range (an off-value such as `grow` 0) is checked only where the
-    declaration names it as a mode. **◇** A setting leaving out a feature is judged as a
+    end. No value inside a range is special (owner, 2026-12-13): a knob has no on/off
+    value of its own, and a setting at which a technique does nothing (`grow` 0) is a value
+    like any other, the compiler taking the settings as they are and removing whatever they
+    leave without effect. On/off exists only as a truly boolean knob, where it is the knob's
+    whole content. **◇** A setting leaving out a feature is judged as a
     knob's end is: an output giving its input back is no failure there, the reference at the
-    same setting judging it (derived, 2026-12-12).
+    same setting judging it (derived, 2026-12-12; owner, 2026-12-13).
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
     knob, and the test of membership and the generator staying inside receive the knob's
     value, so the region follows the variant; the number written in the node is only the
@@ -1144,6 +1147,10 @@ is checked at compile time.
   do not break its validity, which is known before anything runs. The editor uses that
   knowledge to offer the features the user may request, and the viewer needs no mechanism of
   its own for it.
+- Every refusal that can be known without making code is given before any code is made, all
+  of them together, none hiding another. What only making the code can find (a backend's
+  failure to build it, a mark read from the built code) is compilation's own failure and no
+  validity check of the graph (owner, 2026-12-13).
 - A world able to give more than the view requests is no misfit: validity is judged against
   what is requested (owner, 2026-12-07).
 - One rule for every world (owner, 2026-12-07): the world states the features it uses, the
