@@ -47,6 +47,30 @@ pub enum Use {
     Requires,
 }
 
+/// The item `code` (`MODULE::{a, b}`, over any lines) names `name`, as a full path, if it names
+/// it: a name may be a path in MODULE ending in it (`TYPE::<A, B>::name`).
+pub fn code_item(code: Option<&str>, name: &str) -> Option<String> {
+    let code: String = code?.split_whitespace().collect();
+    let (module, names) = code.split_once("::{")?;
+    let names = names.strip_suffix('}')?;
+    // The names are split at the commas outside `<>`.
+    let (mut depth, mut start, mut found) = (0, 0, vec![]);
+    for (i, c) in names.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                found.push(&names[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(&names[start..]);
+    let named = |n: &&str| n.rsplit("::").next() == Some(name);
+    found.into_iter().find(named).map(|n| format!("::{module}::{n}"))
+}
+
 /// `src` with each choice resolved: a line `$if INPUT.NAME` keeps the lines up to the matching
 /// `$else` (or `$end`) when `offered(INPUT, NAME)` and those after `$else` up to `$end`
 /// otherwise (choices nest); the marking lines and the code not chosen are left out. A line

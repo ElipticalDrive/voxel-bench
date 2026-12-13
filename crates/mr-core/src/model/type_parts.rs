@@ -92,12 +92,46 @@ impl Parts {
 pub trait Family: 'static {
     /// The parts, in the order of their bits.
     const PARTS: &'static [TypePart];
+    /// The set of all its parts: the shape the sets of parts held are picked by ([`pick_parts`]).
+    type Shape: Set;
+    /// The element holding the parts of set `S`.
+    type Of<S: Set>: Element;
     /// The port of container `C` of the element holding the parts whose bits are set in `held`.
     fn port<C: Container>(held: u32) -> Port;
+    /// Element `e` holding the parts of `A` as one holding those of `B` (the parts both hold
+    /// kept).
+    fn to<A: Set, B: Set>(e: &Self::Of<A>) -> Self::Of<B>;
 }
 
 /// A container type generic over its element ([`Family`]).
 pub trait Container {
     /// Its port (unnamed) holding elements `T`.
     fn port<T: Element>() -> Port;
+    /// The value `v`, if it is a container of elements `A`, as one of the elements `to` makes of
+    /// them, in the same places.
+    fn map<A: Element, B: Element>(v: &Value, to: fn(&A) -> B) -> Option<Value>;
+}
+
+/// The value `v` of container `C` of elements of family `F` (holding any set of its parts) as
+/// one of the elements holding the parts whose bits are set in `taken`: the scalar `narrow` of
+/// any container of a family, for built code whose reader takes fewer parts than the value holds.
+pub fn narrow_family<F: Family, C: Container>(v: &Value, taken: u32) -> Value {
+    struct Taken<'a, F, C>(&'a Value, std::marker::PhantomData<(F, C)>);
+    struct Held<'a, F, C, O>(&'a Value, std::marker::PhantomData<(F, C, O)>);
+    impl<F: Family, C: Container> PickParts for Taken<'_, F, C> {
+        type Out = Value;
+        fn make<O: Set>(self) -> Value {
+            let held = (0..1u32 << F::PARTS.len()).find_map(|w| {
+                pick_parts::<F::Shape, _>(w, Held::<F, C, O>(self.0, std::marker::PhantomData))
+            });
+            held.expect("a container of the family's elements")
+        }
+    }
+    impl<F: Family, C: Container, O: Set> PickParts for Held<'_, F, C, O> {
+        type Out = Option<Value>;
+        fn make<W: Set>(self) -> Option<Value> {
+            C::map::<F::Of<W>, F::Of<O>>(self.0, F::to::<W, O>)
+        }
+    }
+    pick_parts::<F::Shape, _>(taken, Taken::<F, C>(v, std::marker::PhantomData))
 }

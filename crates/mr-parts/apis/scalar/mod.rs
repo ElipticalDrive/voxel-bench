@@ -86,29 +86,7 @@ type Entry = for<'a, 'b> fn(&'a mut Group<'b>);
 /// A loaded build's entry, and how it was found or made. Builds are never unloaded.
 struct Loaded(Entry, Origin);
 
-/// The item `code` (`MODULE::{a, b}`, over any lines) names `name`, as a full path, if it names
-/// it: a name may be a path in MODULE ending in it (`TYPE::<A, B>::name`).
-fn item(code: Option<&str>, name: &str) -> Option<String> {
-    let code: String = code?.split_whitespace().collect();
-    let (module, names) = code.split_once("::{")?;
-    let names = names.strip_suffix('}')?;
-    // The names are split at the commas outside `<>`.
-    let (mut depth, mut start, mut found) = (0, 0, vec![]);
-    for (i, c) in names.char_indices() {
-        match c {
-            '<' => depth += 1,
-            '>' => depth -= 1,
-            ',' if depth == 0 => {
-                found.push(&names[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    found.push(&names[start..]);
-    let named = |n: &&str| n.rsplit("::").next() == Some(name);
-    found.into_iter().find(named).map(|n| format!("::{module}::{n}"))
-}
+use mr_core::code_item as item;
 
 /// The element function of function `f` of node `n` (its code's lines chosen by the features
 /// the node is made with: `$with FEATURE`, `$else`, `$end`; `$knob.NAME` the value of a knob
@@ -148,8 +126,8 @@ fn choices(plan: &Plan, n: usize) -> String {
 /// Edge type function `name` (`at` or `collect`) of the type in `slot`.
 fn port_fn(plan: &Plan, slot: usize, name: &str) -> Result<String, String> {
     let port = &plan.ports[slot];
-    let code = port.code.iter().find(|(a, _)| *a == "scalar").map(|(_, c)| *c);
-    item(code, name).ok_or(format!("type `{}` states no scalar `{name}`", port.category_name()))
+    let found = port.code.iter().filter(|(a, _)| *a == "scalar").find_map(|(_, c)| item(Some(c), name));
+    found.ok_or(format!("type `{}` states no scalar `{name}`", port.category_name()))
 }
 
 /// Whether `slot` holds a value of open functions.

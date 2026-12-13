@@ -505,9 +505,10 @@ pub mod parts {
 
     /// Scalar code of a grid of elements of one holding (`Vec<E>`, row by row).
     macro_rules! grid {
-        ($name:ident, $e:ty) => {
+        ($name:ident, $e:ty, $narrow:ident) => {
             pub mod $name {
-                pub const CODE: &str = concat!(module_path!(), "::{at, collect}");
+                pub const CODE: &str = concat!(module_path!(), "::{at, collect, narrow}");
+                pub use super::$narrow as narrow;
                 #[inline]
                 pub fn at(v: &Vec<$e>, i: usize) -> &$e {
                     &v[i]
@@ -519,12 +520,54 @@ pub mod parts {
             }
         };
     }
-    grid!(one0, super::One<()>);
-    grid!(one1, super::One<super::W>);
-    grid!(two0, super::Two<(), ()>);
-    grid!(two1, super::Two<super::W, ()>);
-    grid!(two2, super::Two<(), super::W>);
-    grid!(two3, super::Two<super::W, super::W>);
+    grid!(one0, super::One<()>, narrow_one);
+    grid!(one1, super::One<super::W>, narrow_one);
+    grid!(two0, super::Two<(), ()>, narrow_two);
+    grid!(two1, super::Two<super::W, ()>, narrow_two);
+    grid!(two2, super::Two<(), super::W>, narrow_two);
+    grid!(two3, super::Two<super::W, super::W>, narrow_two);
+
+    /// The elements of `One` in `v` (holding either set) as ones holding `D`.
+    fn ones<D: Opt>(v: &mr_core::Value) -> Vec<One<D>> {
+        if let Some(x) = v.downcast_ref::<Vec<One<()>>>() {
+            // No part is held: none can be taken.
+            return x.iter().map(|e| One { v: e.v, twice: D::make(|| 0) }).collect();
+        }
+        let x = v.downcast_ref::<Vec<One<W>>>().expect("elements of One");
+        x.iter().map(|e| One { v: e.v, twice: e.twice.to() }).collect()
+    }
+
+    /// The elements of `One` in `v` holding the parts set in `taken` (bit 0: `twice`), for built
+    /// code whose reader takes fewer parts than the value holds.
+    pub fn narrow_one(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+        match taken & 1 {
+            0 => Box::new(ones::<()>(v)),
+            _ => Box::new(ones::<W>(v)),
+        }
+    }
+
+    /// The elements of `Two` in `v` (holding any set) as twos holding `P` and `Q`.
+    fn twos<P: Opt, Q: Opt>(v: &mr_core::Value) -> Vec<Two<P, Q>> {
+        fn from<A: Opt, B: Opt, P: Opt, Q: Opt>(v: &mr_core::Value) -> Option<Vec<Two<P, Q>>> {
+            let x = v.downcast_ref::<Vec<Two<A, B>>>()?;
+            Some(x.iter().map(|e| Two { v: e.v, a: e.a.to(), b: e.b.to() }).collect())
+        }
+        from::<(), (), P, Q>(v)
+            .or_else(|| from::<W, (), P, Q>(v))
+            .or_else(|| from::<(), W, P, Q>(v))
+            .or_else(|| from::<W, W, P, Q>(v))
+            .expect("elements of Two")
+    }
+
+    /// The elements of `Two` in `v` holding the parts set in `taken` (bit 0: `a`, bit 1: `b`).
+    pub fn narrow_two(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+        match taken & 3 {
+            0 => Box::new(twos::<(), ()>(v)),
+            1 => Box::new(twos::<W, ()>(v)),
+            2 => Box::new(twos::<(), W>(v)),
+            _ => Box::new(twos::<W, W>(v)),
+        }
+    }
 
     /// The base word at pixel `px` of a grid `extent` wide.
     #[inline]
@@ -749,6 +792,33 @@ pub mod parts {
 
     /// What an edge of `Look` holding `T` carries.
     pub type Looks<T> = Arc<dyn Look<T>>;
+
+    /// A `Look` holding `S` asked as one holding `D`.
+    struct Looking<S>(Looks<S>);
+
+    impl<S: Opt, D: Opt> Look<D> for Looking<S> {
+        fn look(&self, i: u32, extent: [u32; 2]) -> One<D> {
+            let one = self.0.look(i, extent);
+            One { v: one.v, twice: one.twice.to() }
+        }
+    }
+
+    /// Scalar code of the type `Look` states: its `narrow`.
+    pub const LOOK_CODE: &str = concat!(module_path!(), "::{narrow_look}");
+
+    /// The `Look` in `v` (holding either set) holding the parts set in `taken`.
+    pub fn narrow_look(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+        let held = |v: &mr_core::Value| match v.downcast_ref::<Looks<W>>() {
+            Some(l) => Err(l.clone()),
+            None => Ok(v.downcast_ref::<Looks<()>>().expect("a Look").clone()),
+        };
+        match (held(v), taken & 1) {
+            (Ok(l), 0) => Box::new(l),
+            (Ok(l), _) => Box::new(Arc::new(Looking(l)) as Looks<W>),
+            (Err(l), 0) => Box::new(Arc::new(Looking(l)) as Looks<()>),
+            (Err(l), _) => Box::new(l),
+        }
+    }
 
     fn looks_run<T: Opt>(r: &Run, io: &mut Io) {
         io.put(0, Arc::new(Looker(r.1.clone())) as Looks<T>);
@@ -1024,6 +1094,21 @@ pub mod sight {
     pub const SIGHT_PARTS: &[TypePart] =
         &[TypePart { name: "shine", doc: "planted", needs: &[] }, TypePart { name: "gleam", doc: "planted", needs: &[] }];
 
+    /// The views in `v` (holding any set) holding the parts whose bits are set in `taken`, for built
+    /// code whose reader takes fewer parts than the value holds.
+    pub fn narrow(v: &mr_core::Value, taken: u32) -> Value {
+        fn of<const B: u32>(v: &Value) -> Option<Vec<u32>> {
+            Some(v.downcast_ref::<Vec<Sight<B>>>()?.iter().map(|s| s.0).collect())
+        }
+        let words = of::<0>(v).or_else(|| of::<1>(v)).or_else(|| of::<2>(v)).or_else(|| of::<3>(v)).expect("a view");
+        match taken & 3 {
+            0 => sight_download::<0>(&words, None),
+            1 => sight_download::<1>(&words, None),
+            2 => sight_download::<2>(&words, None),
+            _ => sight_download::<3>(&words, None),
+        }
+    }
+
     /// The stored type of the API `words` (one `u32`), made once per API.
     fn types(words: &'static str) -> &'static [ApiType] {
         static MADE: OnceLock<Mutex<HashMap<&'static str, &'static [ApiType]>>> = OnceLock::new();
@@ -1031,9 +1116,11 @@ pub mod sight {
         made.entry(words).or_insert_with(|| Box::leak(Box::new([ApiType { api: words, name: "u32", decls: "" }])))
     }
 
-    /// The port of `Vec<Sight<B>>`, stored for the API `words`.
-    pub fn sight_of<const B: u32>(words: &'static str) -> Port {
+    /// The port of `Vec<Sight<B>>`, stored for the API `words`, its `narrow` stated for the
+    /// native API `native`.
+    pub fn sight_of<const B: u32>(native: &'static str, words: &'static str) -> Port {
         Port::of::<Vec<Sight<B>>>("")
+            .code(native, concat!(module_path!(), "::{narrow}"))
             .stored(Stored {
                 types: types(words),
                 input_knobs: &[PRECISION],
@@ -1041,21 +1128,23 @@ pub mod sight {
             })
     }
 
-    /// The port of the type holding the parts whose bits are `held`, stored for the API `words`.
-    pub fn sight_variant(words: &'static str, held: u32) -> Port {
+    /// The port of the type holding the parts whose bits are `held`, stored for the API `words`
+    /// (its `narrow` stated for the native API `native`).
+    pub fn sight_variant(native: &'static str, words: &'static str, held: u32) -> Port {
         let port = match held {
-            0 => sight_of::<0>(words),
-            1 => sight_of::<1>(words),
-            2 => sight_of::<2>(words),
-            _ => sight_of::<3>(words),
+            0 => sight_of::<0>(native, words),
+            1 => sight_of::<1>(native, words),
+            2 => sight_of::<2>(native, words),
+            _ => sight_of::<3>(native, words),
         };
-        let variant = mr_core::variant(move |held| sight_variant(words, held));
+        let variant = mr_core::variant(move |held| sight_variant(native, words, held));
         port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"], members: false, input_knobs: &[] })
     }
 
-    /// A port named `name` of the view as declared (holding none), stored for the API `words`.
-    pub fn sight(name: &'static str, words: &'static str) -> Port {
-        Port { name, ..sight_variant(words, 0) }
+    /// A port named `name` of the view as declared (holding none), stored for the API `words`
+    /// (its `narrow` stated for the native API `native`).
+    pub fn sight(name: &'static str, native: &'static str, words: &'static str) -> Port {
+        Port { name, ..sight_variant(native, words, 0) }
     }
 }
 

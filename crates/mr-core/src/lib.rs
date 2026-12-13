@@ -42,10 +42,10 @@ pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Container, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Func, Group, InPort, Io, Kind, NodeRef,
     Field, Keeps, KnobDecl, Knobs, Library, Loss, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, OutPort, Parts, Port, Rank, Read, Region, InputKnob, Samplings, Stored, Takes, Tested, TypeFn, TypePart, Use, Value, Within, Write,
-    Variant, chosen, chosen_code, component_maker, known_maker, measure_of, Form, FormCode, NativeForm, node_maker, variant,
+    Variant, chosen, chosen_code, code_item, component_maker, known_maker, measure_of, Form, FormCode, NativeForm, node_maker, variant,
 };
 pub use model::{Choices, No, Off, On, Pick, is_on, offers_chosen, pick};
-pub use model::{ElementPart, Has, Nil, Not, PickParts, Set, holds, named, pick_parts, pick_with, with_bits};
+pub use model::{ElementPart, Has, Nil, Not, PickParts, Set, holds, named, narrow_family, pick_parts, pick_with, with_bits};
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Restarted, Shot, Status, Unmade};

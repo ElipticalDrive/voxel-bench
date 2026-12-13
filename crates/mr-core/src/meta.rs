@@ -280,7 +280,23 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// it reads a part only with a feature none of its ports declares, or it names an API
 /// wrongly ([`api_misfit`]), if so.
 fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
-    api_misfit(apis, name, c).or_else(|| misfit_in_type(made, name, c))
+    api_misfit(apis, name, c).or_else(|| narrow_misfit(apis, name, c)).or_else(|| misfit_in_type(made, name, c))
+}
+
+/// Why component `name` (`c`) has a port of a type with parts that states no `narrow` in its code
+/// for a native API that fuses ([`ApiFacts::fuses`](crate::ApiFacts::fuses)), if it has one: the API's
+/// builds narrow a value to the parts its reader takes, which only the type can do. A type of
+/// members is never held whole, so nothing narrows it.
+fn narrow_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
+    let parted = c.inputs.iter().chain(&c.outputs).filter(|p| p.parts.as_ref().is_some_and(|q| !q.members));
+    apis.iter().filter(|(_, d)| d.facts.native && d.facts.fuses).find_map(|(api, _)| {
+        parted.clone().find_map(|p| {
+            let states = p.code.iter().filter(|(a, _)| a == api).any(|(_, code)| crate::code_item(Some(code), "narrow").is_some());
+            (!states).then(|| {
+                format!("component `{name}`: its port `{}` is of type `{}`, which has parts and states no `narrow` in its code for API `{api}`: a build narrows a value to the parts its reader takes", p.name, p.category_name())
+            })
+        })
+    })
 }
 
 /// Why component `name` (`c`) names an API wrongly, if it does: a function, a code entry (its

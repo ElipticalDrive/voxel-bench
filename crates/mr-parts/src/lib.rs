@@ -185,6 +185,7 @@ pub mod chain;
 pub mod display;
 pub mod divide;
 pub mod mean;
+pub mod narrowing;
 pub mod edits;
 pub mod feed;
 pub(crate) mod featured;

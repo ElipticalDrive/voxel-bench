@@ -85,7 +85,7 @@ fn size() -> Component {
 }
 
 fn view(name: &'static str) -> Port {
-    planted::sight::sight(name, apis().1)
+    planted::sight::sight(name, apis().0, apis().1)
 }
 
 fn component(inputs: Vec<Port>, f: FnDecl, new: fn(&Knobs) -> Box<dyn DynNode>, scalar: &'static str, wgsl: &'static str) -> Component {

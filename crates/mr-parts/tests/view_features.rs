@@ -34,7 +34,7 @@ fn apis() -> (&'static str, &'static str) {
 // ---- The planted types.
 
 fn sight(name: &'static str) -> Port {
-    planted::sight::sight(name, apis().1)
+    planted::sight::sight(name, apis().0, apis().1)
 }
 
 fn list_upload(v: &Value) -> Vec<u32> {

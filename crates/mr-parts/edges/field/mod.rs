@@ -15,7 +15,9 @@ pub mod exposure;
 pub use crate::mean;
 pub mod window;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::image::{Image, Rgb};
 use mr_core::{Category, Element, Family, Parts, Port, Stored};
@@ -73,10 +75,34 @@ impl mr_core::Container for Fields {
     fn port<T: Element>() -> Port {
         port::<T>("")
     }
+    fn map<A: Element, B: Element>(v: &mr_core::Value, to: fn(&A) -> B) -> Option<mr_core::Value> {
+        let held = v.downcast_ref::<Value<A>>()?;
+        Some(Box::new(Arc::new(Field { values: held.values.iter().map(to).collect() }) as Value<B>))
+    }
+}
+
+/// The fields of the elements of family `F` (holding any set of its parts) as fields of those
+/// holding fewer: their scalar `narrow` ([`mr_core::narrow_family`]).
+pub struct Parted<F>(PhantomData<F>);
+
+impl<F: Family> Parted<F> {
+    /// The field `v` as one of elements holding the parts whose bits are set in `taken`.
+    pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+        mr_core::narrow_family::<F, Fields>(v, taken)
+    }
+}
+
+/// The scalar code naming [`Parted::<F>::narrow`], made once per family.
+fn parted_code<F: Family>() -> &'static str {
+    static MADE: OnceLock<Mutex<HashMap<std::any::TypeId, &'static str>>> = OnceLock::new();
+    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let name = std::any::type_name::<F>();
+    let code = || &*Box::leak(format!("{}::{{Parted::<{name}>::narrow}}", module_path!()).into_boxed_str());
+    made.entry(std::any::TypeId::of::<F>()).or_insert_with(code)
 }
 
 fn parted_variant<F: Family>(held: u32) -> Port {
-    F::port::<Fields>(held).parts(Parts { parts: F::PARTS, variant: mr_core::variant(parted_variant::<F>), stated: &[], members: false, input_knobs: &[] })
+    F::port::<Fields>(held).code("scalar", parted_code::<F>()).parts(Parts { parts: F::PARTS, variant: mr_core::variant(parted_variant::<F>), stated: &[], members: false, input_knobs: &[] })
 }
 
 /// A port carrying fields of the elements of family `F` (as declared: holding no part): each

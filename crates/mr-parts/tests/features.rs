@@ -280,7 +280,8 @@ fn holding(lib: &Library) -> &'static str {
 
 /// The input `view` of a featured part, reading the features `features`.
 fn view(features: &[Feature]) -> Port {
-    let port = planted::sight::sight("view", holding(&mr_parts::library()));
+    let lib = mr_parts::library();
+    let port = planted::sight::sight("view", native(&lib), holding(&lib));
     features.iter().fold(port, |p, f| p.reads(f.name))
 }
 

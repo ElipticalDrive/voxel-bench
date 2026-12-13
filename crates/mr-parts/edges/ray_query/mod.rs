@@ -756,8 +756,13 @@ pub struct Hits;
 
 impl Family for Hits {
     const PARTS: &'static [TypePart] = PARTS;
+    type Shape = Full;
+    type Of<S: Set> = Hit<S>;
     fn port<C: Container>(held: u32) -> Port {
         pick(held, HitsPort::<C>(PhantomData))
+    }
+    fn to<A: Set, B: Set>(e: &Hit<A>) -> Hit<B> {
+        e.to()
     }
 }
 
@@ -1074,7 +1079,7 @@ impl PickParts for QueryPort {
         let w = words(S::BITS);
         let hits = Stored { types: w.types, fields: w.fields, measure: mr_core::measure_of::<Hit<S>>(), ..Stored::new(Hit::<S>::WORDS, upload::<S>, download::<S>) };
         Port::of::<Value<S>>("")
-            .code("scalar", concat!(module_path!(), "::{open}"))
+            .code("scalar", concat!(module_path!(), "::{open, narrow}"))
             .code("wgsl", WGSL)
             .code("wgsl", SIDE_WGSL)
             .code("wgsl", PLACE_WGSL)
@@ -1122,7 +1127,11 @@ impl<O: Set> PickParts for Narrow<'_, O> {
 /// where it holds more (a reader whose own output holds less than another reader of the same
 /// value asks; or less by what a caster's hits give themselves, [`CAST`]).
 pub fn input<O: Set>(io: &Io, i: usize) -> Value<O> {
-    let v = io.value(i).expect("a query bound");
+    narrowed(&**io.value(i).expect("a query bound"))
+}
+
+/// The query `v` (of any set held) as one whose hits hold `O`.
+fn narrowed<O: Set>(v: &(dyn std::any::Any + Send + Sync)) -> Value<O> {
     if let Some(q) = v.downcast_ref::<Value<O>>() {
         return q.clone();
     }
@@ -1130,7 +1139,22 @@ pub fn input<O: Set>(io: &Io, i: usize) -> Value<O> {
     let cast = PARTS.iter().enumerate().filter(|(_, p)| CAST.contains(&p.name)).fold(0, |a, (b, _)| a | 1 << b);
     let need = O::BITS & !cast;
     let wider = (0..1u32 << PARTS.len()).filter(|w| w & need == need);
-    wider.into_iter().find_map(|w| pick(w, Narrow::<O>(&**v, PhantomData))).expect("a query holds what any reader asks")
+    wider.into_iter().find_map(|w| pick(w, Narrow::<O>(v, PhantomData))).expect("a query holds what any reader asks")
+}
+
+/// The query `v` (of any set held) whose hits hold the parts set in `taken`, for built code
+/// whose reader takes fewer parts than the query holds ([`input`] for its node's own code).
+pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
+    pick(taken, Taking(&**v))
+}
+
+struct Taking<'a>(&'a (dyn std::any::Any + Send + Sync));
+
+impl PickParts for Taking<'_> {
+    type Out = mr_core::Value;
+    fn make<O: Set>(self) -> mr_core::Value {
+        Box::new(narrowed::<O>(self.0))
+    }
 }
 
 /// A cell and its material.

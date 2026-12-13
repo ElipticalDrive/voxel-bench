@@ -40,6 +40,8 @@ pub struct ApiFacts {
     /// A native API that fuses builds each function with fused reads ([`Backend::build`]) and
     /// runs it through [`Backend::call_built`]; its other functions are called as the node's
     /// object.
+    /// A build narrows each value to the parts its reader takes, through the `narrow` its type
+    /// states in its code for the API (every type with parts does: the declaration check).
     pub fuses: bool,
     /// How each combine it implements decides a tie ([`Tie`]); a component scattering through
     /// one of them keeps that mode of that case.

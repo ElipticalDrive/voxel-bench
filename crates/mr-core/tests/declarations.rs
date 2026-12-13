@@ -168,3 +168,51 @@ fn a_declared_range_reaches_the_library_and_clamps_nothing() {
         assert_eq!(g.nodes[0].knobs, [("k".to_string(), v.parse().unwrap())]);
     }
 }
+
+struct Idle;
+impl mr_core::Backend for Idle {}
+
+/// An API that fuses, as the scalar one does.
+fn fusing() -> Vec<(&'static str, mr_core::ApiDecl)> {
+    let facts = mr_core::ApiFacts { native: true, allocates: true, fuses: true, ties: &[], repeats: &[] };
+    let decl = mr_core::ApiDecl {
+        facts,
+        reaches: || vec![mr_core::Reach { device: "host", host: true }],
+        open: mr_core::opener(|_| Ok(Box::new(Idle))),
+        cache: mr_core::Cache::None("a test's"),
+        forms: &[],
+    };
+    vec![("host", decl)]
+}
+
+/// A port of a type with parts, its scalar code `code`.
+fn parted(code: &'static str) -> Port {
+    fn variant(_: u32) -> Port {
+        Port::of::<u32>("").category(mr_core::Category::new("tinted numbers", "A number, tinted where asked."))
+    }
+    let parts = mr_core::Parts {
+        parts: &[mr_core::TypePart { name: "tint", doc: "a tint", needs: &[] }],
+        variant: mr_core::variant(variant),
+        stated: &[],
+        members: false,
+        input_knobs: &[],
+    };
+    Port { name: "out", ..variant(0) }.code("host", code).parts(parts)
+}
+
+fn tinted() -> NodeType {
+    NodeType { doc: "Gives a tinted number.", outputs: vec![EdgeOf::of::<u32>()], form: &[MetaField::IS_COMPARED], ..Default::default() }
+}
+
+/// A type with parts is refused, by name, where its scalar code states no `narrow`: a build
+/// narrows a value to the parts its reader takes, and without it the node would run unfused.
+#[test]
+fn a_type_with_parts_without_narrow_is_refused_with_its_name() {
+    let giving = |code: &'static str| Component { outputs: vec![parted(code)], meta: &[("is", "technique")], ..Component::new("Gives a number.", maker()) };
+    let lib = |code: &'static str| Library::new(vec![("tinted", mr_core::component_maker(move || giving(code)))], vec![("tinted", tinted)], fusing());
+    let refused = meta::refused(&lib("m::{at}"));
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("`tinted numbers`") && refused[0].contains("`narrow`"), "{refused:?}");
+    let none = meta::refused(&lib("m::{at, narrow}"));
+    assert!(none.is_empty(), "{none:?}");
+}

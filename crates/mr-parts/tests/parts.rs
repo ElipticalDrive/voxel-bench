@@ -154,12 +154,12 @@ fn two(name: &'static str) -> Port {
 fn look_variant(held: u32) -> Port {
     static E: [OnceLock<[(&'static str, &'static str); 1]>; 2] = [OnceLock::new(), OnceLock::new()];
     let port = match held {
-        0 => Port::of::<p::Looks<()>>("").code(apis().1, "struct One0 { v: u32 }").empty(mr_core::Empty {
+        0 => Port::of::<p::Looks<()>>("").code(apis().0, p::LOOK_CODE).code(apis().1, "struct One0 { v: u32 }").empty(mr_core::Empty {
             native: || Box::new(std::sync::Arc::new(Shifted(None)) as p::Looks<()>),
             code: E[0].get_or_init(|| [(apis().1, "fn $self.value.look(i: u32, extent: vec2<u32>) -> One0 { return One0(0u); }\n")]),
             offers: &[],
         }),
-        _ => Port::of::<p::Looks<W>>("").code(apis().1, "struct One1 { v: u32, twice: u32 }").empty(mr_core::Empty {
+        _ => Port::of::<p::Looks<W>>("").code(apis().0, p::LOOK_CODE).code(apis().1, "struct One1 { v: u32, twice: u32 }").empty(mr_core::Empty {
             native: || Box::new(std::sync::Arc::new(Shifted(None)) as p::Looks<W>),
             code: E[1].get_or_init(|| [(apis().1, "fn $self.value.look(i: u32, extent: vec2<u32>) -> One1 { return One1(0u, 0u); }\n")]),
             offers: &[],
@@ -333,7 +333,7 @@ $end
 fn lit() -> Component {
     let mut f = over_frame("lit", Some(Access::AtOwn), Out::One);
     f.reads.push(Read::Input { input: 2, how: Access::AtAny });
-    let view = planted::sight::sight("view", apis().1).reads("shine");
+    let view = planted::sight::sight("view", apis().0, apis().1).reads("shine");
     component(
         vec![list("size"), one("x").reads_with("twice", SHINE), list("glow").optional().only_with(SHINE), view],
         vec![list("out")],
