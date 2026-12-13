@@ -1,13 +1,13 @@
 //! Shades a view's hits with materials and lights. Its components share their first inputs
 //! ([`ports`]), their function's reads ([`function`]), the run over a node's rows ([`run`]), the
-//! surface's colour of a hit ([`surface`]) and the WGSL around their colour ([`wgsl!`]).
+//! surface's colour of a hit ([`surface`], seen with levels [`surface_seen`]) and the WGSL around their colour ([`wgsl!`]).
 use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    the_world::{self, lighting::sky::{self, Lights}, materials::{self, pictures::{self, Textures, Textured}}},
-    ray_query::{self, Hit, Orientation, Place, Set},
+    the_world::{self, lighting::sky::{self, Lights}, materials::{self, levels::{self, Levels}, pictures::{self, Textures, Textured}}},
+    ray_query::{self, Direction, Hit, Orientation, Place, Set},
 };
 use crate::image::Rgb;
 use mr_core::{
@@ -65,6 +65,25 @@ pub fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Option<&T
     pictures::surface(list, pics, h.material, at)
 }
 
+/// The colour of the surface hit seen with `mips`, the levels of `pics` and the view: the texel
+/// of the level the pixel's footprint at the hit chooses, the footprint in `f64` by its
+/// definition ([`levels::footprint64`]), level 0 the nearest texel; without textures or levels
+/// [`surface`].
+#[inline]
+pub fn surface_seen<S: Set>(
+    h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>, mips: Option<(&Levels, &camera_data::View)>,
+) -> Vec3 {
+    match (pics, mips) {
+        (Some(p), Some((l, v))) => {
+            let n = h.part::<Orientation>();
+            let d = h.part::<Direction>().map(f64::from);
+            let foot = |size| levels::footprint64(size, f64::from(h.t), d, n.map(f64::from), f64::from(v.fov), v.h);
+            l.texel(p, h.material, ray_query::side(n), h.part::<Place>(), foot).unwrap_or_else(|| materials::colour(list, h.material))
+        }
+        _ => surface(h, list, pics),
+    }
+}
+
 /// Runs a node's rows with hits holding `S`, made with the features `F`: `shade(px, hit, list,
 /// features, pictures)` per pixel, read from [`ports`], written to the output `colour`.
 pub fn run<S: Set, F: Set>(
@@ -95,3 +114,4 @@ macro_rules! wgsl {
     };
 }
 pub(crate) use wgsl;
+

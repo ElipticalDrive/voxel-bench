@@ -15,7 +15,7 @@ use crate::edges::{
     the_world::lighting::sky,
     camera_data::View,
     the_world::materials::{self, levels::{self, Levels, Mipped}, pictures::{Textures, Textured}},
-    ray_query::{self, Direction, Hit, Orientation, Place, Set},
+    ray_query::{self, Hit, Orientation, Set},
 };
 use mr_core::{Access, Component, DynNode, Has, Io, Nil, Read};
 use crate::image::Rgb;
@@ -30,16 +30,7 @@ type Features = Has<sky::Lit, Has<Textured, Has<Mipped, Nil>>>;
 fn colour<S: Set, F: Set>(
     h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>, mips: Option<(&Levels, &View)>,
 ) -> Rgb {
-    let surface = || match (pics, mips) {
-        (Some(p), Some((l, v))) => {
-            let n = h.part::<Orientation>();
-            let d = h.part::<Direction>().map(f64::from);
-            let foot = |size| levels::footprint64(size, f64::from(h.t), d, n.map(f64::from), f64::from(v.fov), v.h);
-            let side = ray_query::side(n);
-            l.texel(p, h.material, side, h.part::<Place>(), foot).unwrap_or_else(|| materials::colour(list, h.material))
-        }
-        _ => shading::surface(h, list, pics),
-    };
+    let surface = || shading::surface_seen(h, list, pics, mips);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
     sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c)
