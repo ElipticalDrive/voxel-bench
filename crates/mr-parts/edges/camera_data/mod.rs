@@ -186,7 +186,7 @@ pub const HEADROOM: InputKnob = InputKnob {
     name: "headroom",
     default: 0.0,
     doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
-    apply: |_, _| {},
+    apply: |_, _, _| {},
     member: "",
     recompiles: true,
     most: crate::image::HIGHEST as f64,
@@ -197,7 +197,7 @@ pub const PRECISION: InputKnob = InputKnob {
     name: "precision",
     default: 8.0,
     doc: "The bits after the point the colour given out holds at least.",
-    apply: |_, _| {},
+    apply: |_, _, _| {},
     member: "",
     recompiles: true,
     most: f64::INFINITY,
@@ -209,7 +209,7 @@ pub const WHITE: InputKnob = InputKnob {
     name: "white",
     default: 0.0,
     doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
-    apply: |_, _| {},
+    apply: |_, _, _| {},
     member: "",
     recompiles: false,
     most: f64::INFINITY,
@@ -224,7 +224,7 @@ pub const LEVEL: InputKnob = InputKnob {
     name: "level",
     default: 0.0,
     doc: "At 1, makes every view level: the eye's height kept, looking up or down by lens shift only.",
-    apply: |words, knobs| {
+    apply: |words, _, knobs| {
         if knobs.iter().all(|&(n, v)| n != "level" || v == 0.0) {
             return;
         }

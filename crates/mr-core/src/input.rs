@@ -189,7 +189,7 @@ pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u
     }
     let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.name, *v)).collect();
     for (k, _) in knobs.iter().filter(|(k, _)| !k.recompiles && k.member.is_empty()) {
-        words.chunks_mut(n).for_each(|e| (k.apply)(e, &values));
+        words.chunks_mut(n).enumerate().for_each(|(at, e)| (k.apply)(e, at, &values));
     }
     words
 }

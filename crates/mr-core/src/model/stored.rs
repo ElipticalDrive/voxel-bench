@@ -148,6 +148,9 @@ pub struct Stored {
     pub form: Option<Form>,
 }
 
+/// How an [`InputKnob`] makes one element, the `at`th the node hands on, at its node's knobs.
+pub type Apply = fn(element: &mut [u32], at: usize, knobs: &[(&str, f64)]);
+
 /// A knob of an input node of a stored type, stated once by the type (`input NAME : TYPE
 /// KNOB=V`): no part of the value the node hands in. A knob that does not recompile is read only
 /// by the node's code outside the graph, never received by the graph's nodes: at a value other
@@ -163,10 +166,11 @@ pub struct InputKnob {
     pub default: f64,
     /// What it does, in one sentence (the knob's hint).
     pub doc: &'static str,
-    /// Makes one element in its stored form what the node hands on at the values `knobs` of
-    /// every knob of its node (each by name), in place; one already so made is unchanged. It runs
-    /// when any of them is off its default, so it reads its own value to know whether to act.
-    pub apply: fn(element: &mut [u32], knobs: &[(&str, f64)]),
+    /// Makes one element in its stored form, the `at`th of those the node hands on (0 the
+    /// first), what the node hands on at the values `knobs` of every knob of its node (each by
+    /// name), in place; one already so made is unchanged. It runs when any of them is off its
+    /// default, so it reads its own value to know whether to act.
+    pub apply: Apply,
     /// The member it acts on, by its path (`PART.SUB`), for a knob a type of members states
     /// ([`crate::Parts::input_knobs`]): `apply` is given that member's elements. Empty: the
     /// type's own elements.

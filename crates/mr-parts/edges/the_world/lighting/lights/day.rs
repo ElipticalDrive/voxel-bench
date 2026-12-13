@@ -40,12 +40,13 @@ const fn input_knob(i: usize) -> InputKnob {
     InputKnob { name, default, doc, apply: follow, member: "lighting.lights", recompiles: false, most: f64::INFINITY }
 }
 
-/// One light of a world's list in its stored form as the day of `knobs` makes it: a direction
-/// light (the sun, of any size) made the whole [`sun_light`] of that day at its own size; any
-/// other light left as it is. Made from the knobs' values alone, so made twice it is the same.
-fn follow(words: &mut [u32], knobs: &[(&str, f64)]) {
+/// One light of a world's list in its stored form as the day of `knobs` makes it: the light the
+/// day feeds, the list's first ([`super::feed`]) where it is a direction light, made the whole
+/// [`sun_light`] of that day at its own size; every other light, the world's own of any kind,
+/// left as it is. Made from the knobs' values alone, so made twice it is the same.
+fn follow(words: &mut [u32], at: usize, knobs: &[(&str, f64)]) {
     let light = Light::read(words);
-    if light.kind != Kind::Direction {
+    if at != 0 || light.kind != Kind::Direction {
         return;
     }
     let of = |i: usize| knobs.iter().find(|k| k.0 == DAY[i].0).map_or(DAY[i].1, |k| k.1);

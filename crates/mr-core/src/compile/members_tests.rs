@@ -322,7 +322,7 @@ const NEST_KNOBS: &[crate::InputKnob] = &[
         name: "set",
         default: 0.0,
         doc: "u made this plus ten times `also`",
-        apply: |w, knobs| {
+        apply: |w, _, knobs| {
             let of = |name: &str| knobs.iter().find(|k| k.0 == name).map_or(0.0, |k| k.1);
             w[0] = (of("set") + 10.0 * of("also")) as u32;
         },
@@ -330,7 +330,7 @@ const NEST_KNOBS: &[crate::InputKnob] = &[
         recompiles: false,
         most: f64::INFINITY,
     },
-    crate::InputKnob { name: "also", default: 0.0, doc: "read by `set`", apply: |_, _| {}, member: "inner.u", recompiles: false, most: f64::INFINITY },
+    crate::InputKnob { name: "also", default: 0.0, doc: "read by `set`", apply: |_, _, _| {}, member: "inner.u", recompiles: false, most: f64::INFINITY },
 ];
 
 /// Reads one value (`U`, `V`, `Plain` as their word, `PlainExtra` as ten times the word and

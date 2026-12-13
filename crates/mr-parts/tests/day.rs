@@ -135,6 +135,35 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     assert_eq!(at_the_day(w, &lights, point.clone(), &[("hour", 9.0)]), point, "a point light moved by the day");
 }
 
+/// The day's knobs move the light the day feeds, the first of a world's list, alone: a world
+/// stating direction lights of its own beside it is fed them unmoved at an hour off the
+/// default, its first light the day's sun at that hour.
+#[test]
+fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-shadow-rays.graph"));
+    let shown = &inputs.iter().find(|i| i.0 == "world.lighting.lights").expect("its lights").1;
+    let lights = mr_core::input::stored_type(&lib, shown).expect("a stored type");
+    let n = lights.stored.expect("stored").words;
+    let nine = generated(9.0, 45.0, 80.0);
+    let direction = |l: &[u32]| l[0] == nine[0];
+    let mut stating = 0;
+    for (name, w) in mr_parts::worlds().iter() {
+        let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+        let Some(feed) = w.member_of(lights.ty) else { continue };
+        let fed = feed(&values)();
+        if !fed.chunks(n).skip(1).any(direction) {
+            continue;
+        }
+        stating += 1;
+        let at = at_the_day(w, &lights, fed.clone(), &[("hour", 9.0)]);
+        assert_eq!(at[n..], fed[n..], "{name}: its own lights moved by the day");
+        assert_eq!(at[1..4], nine[1..4], "{name}: the day's sun at hour 9");
+    }
+    assert!(stating > 0, "no world states a direction light of its own");
+}
+
 /// A world whose lights move by its feed (a light of its list differing from one value to the
 /// next, the sun apart: it moves by the day's knobs): the lit frame of a shipped graph changes
 /// from frame to frame with it, the world's geometry fixed, and agrees with its reference.
@@ -168,13 +197,37 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
         let (_, second, third) = (frame(), frame(), frame());
         assert_ne!(second.rgb, third.rgb, "{world}: a light moved, the frame did not");
     }
-    for (name, reference) in [("spine-shadow-rays", "reference-shadow-rays"), ("spine-soft-shadows", "reference-soft-shadows")] {
+    let pairs = [("shadow-rays", "shadow-rays"), ("soft-shadows", "soft-shadows"), ("sunlit-medium", "sunlit-medium")];
+    for (name, reference) in pairs.map(|(n, r)| (format!("spine-{n}"), format!("reference-{r}"))) {
         let r = mr_testing::graph(&format!("{reference}.graph"));
-        // Under a point light the f32 hit point of the technique and the f64 one of the
-        // reference part by up to MOST steps (the light's inverse-square term magnifies it).
-        const MOST: u64 = 24;
-        if let Some(ran) = mr_testing::as_reference_within(&format!("{name}.graph"), &r, world, &[], SCREEN, 3, MOST) {
-            ran.unwrap_or_else(|e| panic!("{name} on {world}: {e}"));
+        // Both fed the reference's camera: what is compared is the technique, within the bound
+        // its own components state given equal inputs.
+        let g = with_the_camera_of(&mr_testing::graph_text(&format!("{name}.graph")), &r);
+        let steps = mr_testing::rounding_bound(&lib, &g);
+        if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
+            ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));
         }
     }
+}
+
+/// The graph `text` with each node it feeds from its inputs alone that `reference` holds under
+/// the same name (the point of view both render from) made the reference's component there.
+fn with_the_camera_of(text: &str, reference: &Graph) -> Graph {
+    let g = Graph::parse(text).unwrap();
+    let sources = |g: &Graph| -> Vec<mr_core::graph::NodeSpec> {
+        let fed_by_a_node = |n: &&mr_core::graph::NodeSpec| {
+            g.edges.iter().any(|e| e.to.node == n.id && g.nodes.iter().any(|m| m.id == e.from.node))
+        };
+        g.nodes.iter().filter(|n| !fed_by_a_node(n)).cloned().collect()
+    };
+    let theirs = sources(reference);
+    let mut made = text.to_string();
+    for ours in sources(&g) {
+        let Some(t) = theirs.iter().find(|t| t.id == ours.id) else { continue };
+        let line = |c: &str| format!("node {} = {c}", ours.id);
+        assert!(text.lines().any(|l| l == line(&ours.component)), "{}: not a line of its own", ours.id);
+        made = made.replace(&line(&ours.component), &line(&t.component));
+    }
+    assert_ne!(made, text, "no source shared with the reference");
+    Graph::parse(&made).unwrap()
 }
