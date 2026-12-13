@@ -57,6 +57,41 @@ const LEFT_OUT: &[Held] = &[
 
 /// Graphs that once found something: they stay tests.
 const REPLAY: &[Held] = &[
+r#"found: runs unfused, a fused frame failed: n1.hits failed: panicked: binding 1 is not a alloc::sync::Arc<alloc::vec::Vec<mr_parts::edges::triangles::Triangle>>
+seed: 144
+sizes: i0 12x16, i2 12x16; i0 26x6, i2 7x11; i0 5x22, i2 5x22
+input i0 : camera data
+input i1 : world
+input i2 : camera data
+node n0 = shadow_rays
+node n1 = triangle_rays edge=0 tie=1 plane=0
+node n2 = orthographic_reference
+node n3 = height_march
+node n4 = faces_to_triangles
+node n5 = height_mips
+node n6 = met_faces
+edge n1.hits -> n0.hits
+edge i0.value -> n0.view
+edge i1.value -> n0.materials
+edge i1.value -> n0.sky
+edge i1.value -> n0.lights
+edge n2.camera -> n0.camera
+edge n3.query -> n0.query
+edge n4.triangles -> n1.triangles
+edge n2.camera -> n1.camera
+edge i0.value -> n1.view
+edge i2.value -> n2.view
+edge n5.heightfield -> n3.heightfield
+edge n6.faces -> n4.faces
+edge i1.value -> n5.changes async
+edge n1.hits -> n6.hits late
+edge n6.faces -> n6.last late
+edge n5.filled -> n6.volume
+edge n1.hits -> n6.drawn late
+output n0_colour = n0.colour
+output n4_triangles = n4.triangles
+"#,
+
     r#"found: a GPU node bound to an empty state buffer smaller than one element the shader declares
 seed: 153
 sizes: i0 13x25; i0 19x24; i0 25x8

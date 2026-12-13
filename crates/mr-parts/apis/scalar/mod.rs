@@ -162,6 +162,14 @@ fn open(plan: &Plan, slot: usize) -> bool {
 /// that its parts do not state. `reader`: the function built, whose writes the build makes
 /// (a writer computed in place writes only its one returned value); `fused`: the slot of a read
 /// asked to be fused, not yet in [`Plan::inline`].
+/// A part input `input` of `node` holds that the node neither reads nor carries to an output.
+fn unread(node: &mr_core::PlanNode, input: usize) -> Option<&'static str> {
+    let port = &node.decl.inputs[input];
+    let carried = node.decl.outputs.iter().any(|o| o.carries.contains(&port.name));
+    let mut held = node.knobs.held_in.iter().filter(|&&(i, _)| i == input).map(|&(_, p)| p);
+    held.find(|p| !carried && !port.reads.iter().any(|(r, _)| r == p))
+}
+
 fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>) -> Result<(), String> {
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
@@ -183,6 +191,13 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         if opened && how == Access::AtOwn {
             let name = plan.name(n, f);
             return Err(format!("`{name}` gives open functions and reads at its own index"));
+        }
+        // Its code takes an input's value holding the parts it reads or carries on, as its node
+        // is made; one holding more (another reader of the value asks for them) only its node
+        // narrows, so it runs as its node.
+        if let Some(part) = unread(node, input) {
+            let name = plan.name(n, f);
+            return Err(format!("`{name}` is given the part `{part}`, which it neither reads nor carries"));
         }
         if plan.inline.contains(&(n, f, input)) || fused == Some(slot) {
             continue;
