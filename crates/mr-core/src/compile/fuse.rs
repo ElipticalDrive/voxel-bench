@@ -56,7 +56,12 @@ pub(super) fn fusions(
                         Ok(()) if full.contains(&plan.writer[&slot]) => {
                             out.insert((n, f, input));
                         }
-                        Ok(()) | Err(None) => {}
+                        Ok(()) => {
+                            let (p, g) = plan.writer[&slot];
+                            let reason = format!("`{}` is not among the functions run", plan.name(p, g));
+                            why.entry((n, input)).or_insert(reason);
+                        }
+                        Err(None) => {}
                         Err(Some(reason)) => {
                             why.entry((n, input)).or_insert(reason);
                         }
@@ -78,7 +83,7 @@ pub(super) fn fusions(
             }
         }
     }
-    open_kept(plan, &mut out, full, kept);
+    open_kept(plan, &mut out, &mut why, full, kept);
     (out, why)
 }
 
@@ -95,7 +100,9 @@ fn unfit_why(plan: &Plan, n: usize, slot: usize, apart: &HashSet<usize>) -> Stri
 /// the two together. A value the system gives (one that may hold its type's empty value, or
 /// one of a node standing for another's state or for what arrived) is called at run time. On
 /// an API that is not native an open function is compiled into its caller by the API's own
-/// code. Not compiled in: why, where the caller's API compiles code together (none where not).
+/// code. Not compiled in: why, where the caller's API compiles code together (none where not;
+/// one compiled in here may still be called at run time: [`open_kept`] and a writer not run
+/// say why).
 fn open_compiled_in(
     plan: &Plan,
     engines: &[Engine],
@@ -105,12 +112,17 @@ fn open_compiled_in(
     (n, f, input): (usize, usize, usize),
     slot: usize,
 ) -> Result<(), Option<String>> {
-    let Some(&(p, g)) = plan.writer.get(&slot) else { return Err(None) };
-    let w = &plan.nodes[p].decl.functions[g];
     let engine = &engines[exec[n][0]];
-    if !(exec[n].len() == 1 && exec[p] == exec[n] && engine.facts.native && engine.facts.fuses) {
+    if !(exec[n].len() == 1 && engine.facts.native && engine.facts.fuses) {
         return Err(None);
     }
+    let Some(&(p, g)) = plan.writer.get(&slot) else {
+        return Err(Some("its value is given by the system, made by no function".into()));
+    };
+    if exec[p] != exec[n] {
+        return Err(Some(format!("`{}` does not run on its caller's one back end", plan.name(p, g))));
+    }
+    let w = &plan.nodes[p].decl.functions[g];
     let made_apart = plan.late.contains_key(&slot)
         || plan.copies.contains_key(&slot)
         || plan.empty.contains_key(&slot)
@@ -127,21 +139,27 @@ fn open_compiled_in(
 }
 
 /// Drops from `inline` the open reads of open functions that still run with it (some reader
-/// calls them at run time, or the system reads their value): an open function runs in place
-/// only inside its callers, so one made at run time is made from what it reads, stored.
+/// calls them at run time, or the system reads their value), each with why into `why`: an open
+/// function runs in place only inside its callers, so one made at run time is made from what it
+/// reads, stored.
 fn open_kept(
     plan: &Plan,
     inline: &mut HashSet<(usize, usize, usize)>,
+    why: &mut Refusals,
     full: &[Call],
     kept: &[usize],
 ) {
     loop {
         let runs = fused_schedule(plan, inline, full, kept);
         let open = |n: usize, f: usize| plan.nodes[n].decl.functions[f].domain == Domain::Open;
-        let before = inline.len();
-        inline.retain(|&(n, f, _)| !(open(n, f) && runs.contains(&(n, f))));
-        if inline.len() == before {
+        let dropped: Vec<_> = inline.iter().copied().filter(|&(n, f, _)| open(n, f) && runs.contains(&(n, f))).collect();
+        if dropped.is_empty() {
             return;
+        }
+        for (n, f, input) in dropped {
+            inline.remove(&(n, f, input));
+            let reason = format!("its caller `{}` is itself made at run time, from what it reads", plan.name(n, f));
+            why.entry((n, input)).or_insert(reason);
         }
     }
 }

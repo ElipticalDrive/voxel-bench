@@ -97,7 +97,12 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
 /// The spine shaded by shadow rays, its query `query` (`walk` the primary rays' own, its hits
 /// holding the orientation the shading reads; `plain` another, holding no part).
 fn shadowed(query: &str) -> Graph {
-    let text = format!(
+    Graph::parse(&shadowed_text(query)).unwrap()
+}
+
+/// [`shadowed`]'s text.
+fn shadowed_text(query: &str) -> String {
+    format!(
         "input view : camera data w=320 h=200
 node cam = pinhole_camera
 edge view -> cam.view
@@ -123,8 +128,7 @@ edge view -> prim.view
 edge view -> shade.view
 output image = shade.colour
 "
-    );
-    Graph::parse(&text).unwrap()
+    )
 }
 
 /// A caller reading hits apart from the query it calls is built for each holding of both: its
@@ -140,5 +144,25 @@ fn a_caller_of_a_query_holding_fewer_parts_than_its_hits_is_built() {
         let (compiled, left) = counted(&g, built);
         assert_eq!(left, 0, "{query}: calls through dynamic forms in the built form");
         assert!(dynamic == compiled, "{query}: the built form gives the dynamic form's image");
+    }
+}
+
+/// Every open read called at run time where its caller's API compiles code together says why it
+/// is not compiled in: here a join of two queries observed on its way to the primary rays is made
+/// at run time, so the queries it calls, though fit to be compiled into it, are called at run time too.
+#[test]
+fn an_open_read_called_at_run_time_by_a_fusing_caller_says_why() {
+    let text = shadowed_text("walk").replace(
+        "edge walk.query -> prim.query\n",
+        "node join = nearest_of\nedge walk.query -> join.first\nedge plain.query -> join.second\n\
+         edge join.query -> prim.query observe joined\n",
+    );
+    let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+    let p = mr_testing::compile_feeding(&g, &mr_parts::library(), Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let called: Vec<_> = p.edges().iter().filter(|e| matches!(e.how, mr_core::EdgeHow::Called(_))).collect();
+    let joined = called.iter().find(|e| e.edge == "walk.query -> join.first").expect("the join's call of the walk at run time");
+    assert!(joined.to_string().contains("made at run time"), "{joined}");
+    for e in called {
+        assert!(matches!(&e.how, mr_core::EdgeHow::Called(Some(_))), "called without its reason: {e}");
     }
 }
