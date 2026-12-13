@@ -1133,6 +1133,10 @@ is checked at compile time.
   do not break its validity, which is known before anything runs. The editor uses that
   knowledge to offer the features the user may request, and the viewer needs no mechanism of
   its own for it.
+- Every refusal that can be known without making code is given before any code is made, all
+  of them together, none hiding another. What only making the code can find (a backend's
+  failure to build it, a mark read from the built code) is compilation's own failure and no
+  validity check of the graph (owner, 2026-12-13).
 - A world able to give more than the view requests is no misfit: validity is judged against
   what is requested (owner, 2026-12-07).
 - One rule for every world (owner, 2026-12-07): the world states the features it uses, the
