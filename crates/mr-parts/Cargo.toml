@@ -13,7 +13,8 @@ libloading.workspace = true
 pollster.workspace = true
 # Decodes the PNG files a world's pictures are made of.
 png.workspace = true
-wgpu.workspace = true
+# `naga-ir`: a folded shader goes to the device as naga's module (apis/wgsl/fold.rs).
+wgpu = { workspace = true, features = ["naga-ir"] }
 # The shader translator wgpu uses (the workspace's patched copy): the wgsl part reads the least
 # size of each binding its shaders declare.
 naga = { version = "30", features = ["wgsl-in"] }
@@ -31,4 +32,5 @@ mr-parts = { path = ".", features = ["planted"] }
 mr-seeded.workspace = true
 mr-testing.workspace = true
 # The shader translator wgpu uses (the workspace's patched copy), to validate shaders without a GPU.
-naga = { version = "30", features = ["wgsl-in", "spv-out"] }
+# `wgsl-out`: a folded shader written back as text (apis/wgsl/fold_planted.rs).
+naga = { version = "30", features = ["wgsl-in", "spv-out", "wgsl-out"] }

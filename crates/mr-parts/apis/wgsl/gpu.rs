@@ -26,8 +26,9 @@ pub struct Gpu {
     built: Mutex<HashMap<Made, Arc<Mutex<Option<Pipeline>>>>>,
 }
 
-/// What a pipeline is built from: shader text, bindings, raster or not.
-type Made = (String, Vec<Binding>, bool);
+/// What a pipeline is built from: shader text, bindings, raster or not, folded or not
+/// ([`crate::folding`]).
+type Made = (String, Vec<Binding>, bool, bool);
 
 /// How a binding of a pipeline is bound.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -299,7 +300,13 @@ impl Gpu {
     /// A compute pipeline from `src`, entry `main`, with bindings `0..writable.len()` (storage
     /// buffers, read-write where `writable`). Validation errors are returned, not raised.
     pub fn pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
-        self.build(src, bindings, false)
+        self.build(src, bindings, false, crate::folding::on())
+    }
+
+    /// [`Gpu::pipeline`] folded or not, whatever [`crate::folding::on`] says.
+    #[cfg(test)]
+    pub fn pipeline_folded(&self, src: &str, bindings: &[Binding], fold: bool) -> Result<Pipeline, String> {
+        self.build(src, bindings, false, fold)
     }
 
     /// A raster pipeline from `src`: compute entry `main` (run by [`Gpu::dispatch`]) and
@@ -307,34 +314,41 @@ impl Gpu {
     /// writes nothing to, its fragments writing storage), with bindings as [`Gpu::pipeline`]'s;
     /// read-write ones are not seen by the vertex stage.
     pub fn render_pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
-        self.build(src, bindings, true)
+        self.build(src, bindings, true, crate::folding::on())
     }
 
     /// A pipeline built before from the same text, bindings and kind is given again (a
     /// failed one is built again: its error is told each time).
-    fn build(&self, src: &str, bindings: &[Binding], render: bool) -> Result<Pipeline, String> {
-        let key = (src.to_owned(), bindings.to_vec(), render);
+    fn build(&self, src: &str, bindings: &[Binding], render: bool, fold: bool) -> Result<Pipeline, String> {
+        let key = (src.to_owned(), bindings.to_vec(), render, fold);
         let slot = self.built.lock().unwrap_or_else(PoisonError::into_inner).entry(key).or_default().clone();
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = &*slot {
             return Ok(p.clone());
         }
-        let made = mr_core::tally::time("gpu.pipeline", Some(mr_core::tally::key(src)), || self.build_anew(src, bindings, render))?;
+        let made = mr_core::tally::time("gpu.pipeline", Some(mr_core::tally::key(src)), || {
+            self.build_anew(src, bindings, render, fold)
+        })?;
         *slot = Some(made.clone());
         Ok(made)
     }
 
-    fn build_anew(&self, src: &str, bindings: &[Binding], render: bool) -> Result<Pipeline, String> {
+    /// Folded (`fold`), the module goes to the device as naga's module; a text that does not
+    /// parse or validate goes as text, for the device's build to tell why.
+    fn build_anew(&self, src: &str, bindings: &[Binding], render: bool, fold: bool) -> Result<Pipeline, String> {
         if !self.ray_query && bindings.contains(&Binding::Boxes) {
             return Err("this device offers no hardware ray queries".into());
         }
+        let source = match fold.then(|| super::fold::folded(src)) {
+            Some(Ok((module, removed))) => {
+                crate::folding::add(removed);
+                wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module))
+            }
+            Some(Err(e)) if e.starts_with("folded") => return Err(format!("folding broke the shader: {e}")),
+            _ => wgpu::ShaderSource::Wgsl(src.into()),
+        };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: None,
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            });
+        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source });
         let entries: Vec<_> = bindings
             .iter()
             .enumerate()

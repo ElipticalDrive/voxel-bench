@@ -190,6 +190,7 @@ pub mod edits;
 pub mod feed;
 pub(crate) mod featured;
 pub mod flown;
+pub mod folding;
 pub mod frames;
 pub mod image;
 pub mod indirect;

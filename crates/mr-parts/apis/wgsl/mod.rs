@@ -100,9 +100,12 @@
 //! API implements none that does. An open function has the name and
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
 //! the types its nodes' ports carry.
+mod fold;
 mod gpu;
 #[cfg(test)]
 mod double_on_gpu;
+#[cfg(test)]
+mod fold_planted;
 #[cfg(test)]
 mod naga_patches;
 pub mod extension;
