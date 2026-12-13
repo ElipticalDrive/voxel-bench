@@ -665,6 +665,15 @@ fn sample_sum() -> Component {
     component(vec![list("size"), look("x").reads("twice")], vec![list("out")], f, |k| p::new_sample(k, true), "", SAMPLE_SUM)
 }
 
+/// `sample_plain` beside `read_a` of a second input (scalar code only).
+fn sample_plain_a() -> Component {
+    let mut f = over_frame("sample_plain_a", Some(Access::Calls), Out::One);
+    f.reads.push(Read::Input { input: 2, how: Access::AtOwn });
+    f.apis = vec![apis().0];
+    let ports = vec![list("size"), look("x"), two("y").reads("a")];
+    component(ports, vec![list("out")], f, p::new_sample_plain_a, p::SAMPLE_PLAIN_A, "")
+}
+
 // ---- Items over rounds.
 
 /// The items `roots` gives.
@@ -862,6 +871,7 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("looks", counting_in(looks)),
         ("sample_plain", mr_core::component_maker(sample_plain)),
         ("sample_sum", mr_core::component_maker(sample_sum)),
+        ("sample_plain_a", mr_core::component_maker(sample_plain_a)),
         ("roots", counting_in(roots)),
         ("halve", counting_in(halve)),
         ("again", mr_core::component_maker(again)),
@@ -1104,6 +1114,35 @@ fn an_element_computed_in_place_is_narrowed_in_a_build() {
             let all = sources.join("\n");
             assert!(all.contains("two3::to(&a") && all.contains("typed(::"), "{all}");
             assert!(!all.contains("two3::narrow("), "the element alone is narrowed: {all}");
+        }
+    }
+    assert_eq!(frames[0], frames[1], "built and unbuilt");
+}
+
+/// A caller of open functions held with more parts than it takes (its writer, stating no scalar
+/// code, runs alone; another caller takes the part), built for a fused read of another input:
+/// the built caller narrows the value by its type's `narrow` before calling it through the
+/// `open` of the type holding the parts taken, and gives what the node objects alone give.
+#[test]
+fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
+    let seen = Arc::<Seen>::default();
+    let body = "node z = size\nnode l = looks\nnode s = sample_sum\nnode g = give_two\nnode r = sample_plain_a\n\
+        edge z.size -> s.size\nedge z.size -> g.size\nedge z.size -> r.size\n\
+        edge l.out -> s.x\nedge l.out -> r.x\nedge g.out -> r.y fuse\noutput s = s.out\noutput r = r.out\n";
+    let g = Graph::parse(body).unwrap_or_else(|e| panic!("{e}"));
+    let mut frames = vec![];
+    for fuse in [false, true] {
+        let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
+        let mut prog = Program::compile_with(&g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}"));
+        let sources = seen.recorded();
+        assert_eq!(holds(&prog, "l.out -> r.x"), ["twice"], "fuse {fuse}");
+        let f = frame(&mut prog);
+        assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 5 * v), "fuse {fuse}");
+        frames.push(f);
+        if fuse {
+            let all = sources.join("\n");
+            let wanted = ["sample_plain_a(", "look::narrow(v, 0)", "look::open(n"];
+            assert!(wanted.iter().all(|w| all.contains(w)), "{all}");
         }
     }
     assert_eq!(frames[0], frames[1], "built and unbuilt");

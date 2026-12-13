@@ -842,12 +842,20 @@ pub mod parts {
         }
     }
 
-    /// Scalar code of the type `Look` states: its `narrow`, and `to` of the element it gives.
-    pub const LOOK_CODE: &str = concat!(module_path!(), "::{narrow_look, look::to}");
+    /// Scalar code of the type `Look` states: its `narrow`, `to` of the element it gives, and
+    /// its dynamic form `open`.
+    pub const LOOK_CODE: &str = concat!(module_path!(), "::{look::narrow, look::to, look::open}");
 
-    /// The `to` of the element a `Look` gives.
+    /// The `narrow` of a `Look`, the `to` of the element it gives, and its dynamic form.
     pub mod look {
+        pub use super::narrow_look as narrow;
         pub use super::to_one as to;
+
+        /// The carried `Look` holding `T` as its dynamic form.
+        #[inline]
+        pub fn open<T: super::Opt>(v: &super::Looks<T>) -> &dyn super::Look<T> {
+            &**v
+        }
     }
 
     /// The `Look` in `v` (holding either set) holding the parts set in `taken`.
@@ -871,6 +879,37 @@ pub mod parts {
     /// The provider of `Look` (its function 0 writes the open output 0), counting in `counts`.
     pub fn new_looks(k: &Knobs, counts: &Arc<Counts>) -> Box<dyn DynNode> {
         Box::new(Run(if k.output_holds(0, "twice") { looks_run::<W> } else { looks_run::<()> }, counts.clone()))
+    }
+
+    /// Scalar code of a reader of `Look` and of `Two`.
+    pub const SAMPLE_PLAIN_A: &str = concat!(module_path!(), "::{sample_plain_a}");
+
+    /// `v` of the element `x` gives at index `px`, taking no part, + `v` + `a` of `y`.
+    #[inline]
+    pub fn sample_plain_a<L, P, Q>(_: &Run, px: [u32; 2], extent: [u32; 2], x: &L, y: &Two<P, Q>) -> u32
+    where
+        L: Look<()> + ?Sized,
+        P: Opt,
+        Q: Opt,
+    {
+        x.look(px[1] * extent[0] + px[0], extent).v + y.v + y.a.word()
+    }
+
+    /// Takes no part of `x` (its value narrowed as built code narrows it), `a` of `y`.
+    fn sample_plain_a_run(_: &Run, io: &mut Io) {
+        let (extent, rows) = (io.extent, io.rows);
+        let x = narrow_look(io.value(1).expect("an input bound"), 0);
+        let x = x.downcast_ref::<Looks<()>>().expect("narrowed");
+        let y = words_a(io, 2);
+        let at = |[c, r]: [u32; 2]| r * extent[0] + c;
+        let v: Vec<u32> = pixels(extent[0], rows).map(|p| x.look(at(p), extent).v + y[at(p) as usize]).collect();
+        io.put(0, v);
+    }
+
+    /// [`sample_plain_a`]'s node object: it asks whether `y` holds `a`, never what `x` holds.
+    pub fn new_sample_plain_a(k: &Knobs) -> Box<dyn DynNode> {
+        let _ = k.input_holds(2, "a");
+        uncounted(sample_plain_a_run)
     }
 
     fn sample_run<T: Opt>(io: &mut Io, f: fn(One<T>) -> u32) {
