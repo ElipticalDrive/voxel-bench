@@ -1872,6 +1872,8 @@ fn of_input(choices: &[(crate::Choice, bool)], i: usize) -> Choices {
 fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates: &Candidates, options: Options) -> Result<Vec<Run>, Unscored> {
     let mut refusals = vec![];
     let faulted = std::cell::Cell::new(false);
+    // The last refusal's text, for the search below to read while `compile` holds the list.
+    let last = std::cell::RefCell::new(String::new());
     let mut tried = std::collections::BTreeSet::new();
     let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
         if !tried.insert((k, leave.to_vec())) {
@@ -1882,6 +1884,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             Err(e) => {
                 faulted.set(faulted.get() || Refused::of(&e) == Refused::Fault);
                 refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")));
+                *last.borrow_mut() = refusals.last().map_or(String::new(), |(_, e)| e.clone());
                 None
             }
         }
@@ -1898,7 +1901,50 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // refuses the check whatever else compiles (below), and where it is in the node's own code
     // every candidate meets it, so the search would walk the whole product of the inputs' ways.
     let mut first = None;
-    for k in 0..candidates.len() {
+    // Each input's ways alone first, the others at their first: where every way of one input is
+    // refused for parts it does not give what is read of it (the provider's port against the
+    // reader's, the same whatever the other inputs are fed), no candidate of that base can
+    // compile, and the search ends there, failed, naming the input and the parts.
+    let mut lacking: Vec<Option<String>> = vec![];
+    'sets: for (s, (_, feeds)) in candidates.sets.iter().enumerate() {
+        let mut lack = None;
+        for (f, feed) in feeds.iter().enumerate() {
+            let tag = format!("which `i{}w", feed.input);
+            let mut said: Option<String> = None;
+            for w in 0..feed.ways.len() {
+                let mut picks = vec![0; feeds.len()];
+                picks[f] = w;
+                let j = candidates.index(s, &picks);
+                last.borrow_mut().clear();
+                if let Some(p) = compile(j, &[]) {
+                    first = Some((j, p));
+                    break 'sets;
+                }
+                // Refused for what this way gives, or for its own nodes: it cannot feed the input.
+                let text = last.borrow().clone();
+                let own = format!("i{}w{w}_", feed.input);
+                let gives = text.split("; ").find(|e| e.contains(&tag) && e.contains("does not give on demand"));
+                if !text.split("; ").any(|e| e.contains(&own)) {
+                    said = None;
+                    break;
+                }
+                said = said.or(gives.map(str::to_string));
+                if gives.is_none() && w + 1 == feed.ways.len() && said.is_none() {
+                    break;
+                }
+            }
+            if let Some(e) = said {
+                lack = Some(format!("input `{}`: no way of feeding it gives the parts read of it ({e})", feed.c));
+                break;
+            }
+        }
+        lacking.push(lack);
+    }
+    if first.is_none() && !lacking.is_empty() && lacking.iter().all(Option::is_some) {
+        let said: Vec<String> = lacking.into_iter().flatten().collect();
+        return Err(Unscored::failed(said.join("; ")));
+    }
+    for k in (0..candidates.len()).filter(|_| first.is_none()) {
         if let Some(p) = compile(k, &[]) {
             first = Some((k, p));
             break;
