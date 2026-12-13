@@ -24,15 +24,8 @@ pub const SOFT_SHADOWS: [KnobDecl; 1] = [
     },
 ];
 
-/// The knobs of a sunlit medium.
-pub const SUNLIT_MEDIUM: [KnobDecl; 2] = [
-    KnobDecl {
-        name: "density",
-        default: 0.02,
-        doc: "how thick the medium is, per unit of distance along the ray (0: none, the surface as one shadow ray shows it)",
-        modes: &[],
-        range: None,
-    },
+/// The knobs of a sunlit medium (its density the world's media's).
+pub const SUNLIT_MEDIUM: [KnobDecl; 1] = [
     KnobDecl {
         name: "steps",
         default: 8.0,

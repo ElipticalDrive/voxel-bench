@@ -280,9 +280,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let (medium, shade, rays) = (graph(MEDIUM), "density", "tmax");
+    let (medium, shade, rays) = (graph(MEDIUM), "steps", "tmax");
     let (rays_id, shade_id) = ("prim".to_string(), mr_testing::shown(&medium).id.clone());
-    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 0.2)];
+    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 2.0)];
     let (expected, plain) = {
         let mut p = failing_spine(&steer).unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
@@ -305,7 +305,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         .wait()
         .unwrap();
     assert_eq!(shot.refused.len(), 1);
-    r.ask({ let shade_id = shade_id.clone(); move |p| p.set_knob(&shade_id, "density", 0.2) }).wait().unwrap().unwrap();
+    r.ask({ let shade_id = shade_id.clone(); move |p| p.set_knob(&shade_id, "steps", 2.0) }).wait().unwrap().unwrap();
     assert_eq!(frames(&r), expected);
 
     // A crash in a node: failed with the same failure until restarted.
@@ -369,7 +369,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     // A knob refused at a restart is said, and set again by the next.
     steer.making.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap().refused;
-    assert!(refused.len() == 1 && refused[0].contains("no node `shade`"), "{refused:?}");
+    assert!(refused.len() == 1 && refused[0].contains(&format!("no node `{shade_id}`")), "{refused:?}");
     r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.unwrap();
     steer.making.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));

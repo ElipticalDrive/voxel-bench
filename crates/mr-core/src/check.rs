@@ -123,7 +123,8 @@ pub struct Score {
     /// give); none where it lacks none.
     pub variant: Vec<String>,
     /// Whether it was made at an end of a knob's declared range ([`crate::KnobDecl::range`],
-    /// named among its modes): an output giving its input back is then no failure.
+    /// named among its modes) or leaving out a feature (mode `without`): an output giving its
+    /// input back is then no failure, its reference at the same setting judging it.
     pub end: bool,
     /// Its ideal-ness, or why none was made there ([`Unscored`]).
     pub outcome: Result<Ideal, Unscored>,
@@ -1620,11 +1621,13 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         }
     }
     let scored = |(i, w): &(usize, Result<Score, Judged>)| -> Vec<Score> {
-        let at_end = *i >= ended;
         let (modes, place, policy) = match w {
             Ok(s) => return vec![s.clone()],
             Err(w) => w,
         };
+        // A setting leaving out a feature is judged as a knob's end is: without it the technique
+        // may rightly give its input back, its reference at the same setting judging that.
+        let at_end = as_an_end(&c, modes, *i >= ended);
         let r = decl(lib, policy.reference).expect("listed");
         let mut scores = vec![];
         {
@@ -1711,6 +1714,13 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     sets
 }
 
+/// Whether a score of `c` at `modes` is judged as one at a knob's end (`end`: it is one): so is
+/// one leaving out a feature (a mode naming no knob of `c`), where giving the input back may be
+/// what leaving it out means, its reference at the same setting judging it.
+fn as_an_end(c: &Component, modes: &[(&'static str, Mode)], end: bool) -> bool {
+    end || modes.iter().any(|(k, _)| !c.knobs.iter().any(|d| d.name == *k))
+}
+
 /// The knob settings among `modes` (the others are features left out).
 fn knob_modes(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
     modes.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)).map(|(k, m)| (k.to_string(), m.value)).collect()
@@ -1774,6 +1784,109 @@ fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g:
 fn new_answer(answers: &[&[u32]], k: usize, words: usize) -> bool {
     let Some(of_k) = answers.get(k) else { return false };
     of_k.chunks(words).enumerate().any(|(i, x)| answers[..k].iter().all(|a| a.chunks(words).nth(i) != Some(x)))
+}
+
+/// What the walk over a check's candidates found ([`walk`]).
+struct Walked<P> {
+    first: Option<(usize, P)>,
+    built: usize,
+    skipped: usize,
+    failure: Option<String>,
+}
+
+/// The first of `len` candidates `build` makes (`Err(Some(text))`: refused, the text its errors,
+/// `; ` between; `Err(None)`: a fault, ending the walk), `locate` giving each candidate's base
+/// and the (input, way) pairs it holds. A refusal concerns the ways its errors name
+/// ([`ways_named`]); every later candidate of the same base holding the ways one error names is
+/// refused alike and skipped unbuilt, so the walk costs about the sum of the inputs' ways, not
+/// their product; an error naming none concerns them all, skipping nothing. Where nothing was
+/// made, every refusal traced and none a fault: the failure, naming what was not given and the
+/// ways' inputs ([`without_ways`]).
+fn walk<P>(
+    len: usize, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<String>>,
+) -> Walked<P> {
+    let mut lacks: Vec<(usize, Vec<(usize, usize)>)> = vec![];
+    let (mut traced, mut faulted) = (true, false);
+    let (mut skipped, mut built) = (0usize, 0usize);
+    let mut said: Vec<String> = vec![];
+    for k in 0..len {
+        let (s, held) = locate(k);
+        if lacks.iter().any(|(t, set)| *t == s && set.iter().all(|w| held.contains(w))) {
+            skipped += 1;
+            continue;
+        }
+        built += 1;
+        let text = match build(k) {
+            Ok(p) => return Walked { first: Some((k, p)), built, skipped, failure: None },
+            Err(None) => {
+                faulted = true;
+                break;
+            }
+            Err(Some(text)) => text,
+        };
+        for one in text.split("; ").map(without_ways) {
+            if !said.contains(&one) {
+                said.push(one);
+            }
+        }
+        let sets: Vec<Vec<(usize, usize)>> = text.split("; ").map(ways_named).collect();
+        if text.is_empty() || sets.iter().any(Vec::is_empty) {
+            traced = false;
+        } else {
+            lacks.extend(sets.into_iter().map(|set| (s, set)));
+        }
+    }
+    let failure = (traced && !faulted && built > 0).then(|| {
+        format!("no way of feeding its inputs meets to give what is read (each refusal of the ways named): {}", said.join("; "))
+    });
+    Walked { first: None, built, skipped, failure }
+}
+
+/// The (input, way) pairs an error's text names: the leading `iINPUTwWAY_` of each node name
+/// (one spliced into a way keeps its way's prefix first).
+fn ways_named(e: &str) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let b = e.as_bytes();
+    for (at, _) in e.match_indices('i') {
+        if at > 0 && !matches!(b[at - 1], b'`' | b' ') {
+            continue;
+        }
+        let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let n = digits(at + 1);
+        if n == 0 || b.get(at + 1 + n) != Some(&b'w') {
+            continue;
+        }
+        let m = digits(at + 2 + n);
+        if m == 0 || b.get(at + 2 + n + m) != Some(&b'_') {
+            continue;
+        }
+        let pair = (e[at + 1..at + 1 + n].parse().unwrap_or(0), e[at + 2 + n..at + 2 + n + m].parse().unwrap_or(0));
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
+/// An error's text with its ways' numbers left out (`i0w3_p` as `i0w*_p`): one per input.
+fn without_ways(e: &str) -> String {
+    let mut out = String::new();
+    let mut rest = e;
+    while let Some(at) = rest.find('w') {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let n = tail[1..].bytes().take_while(u8::is_ascii_digit).count();
+        let input = head.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+        if n > 0 && tail.as_bytes().get(1 + n) == Some(&b'_') && input.starts_with('i') && input[1..].bytes().all(|c| c.is_ascii_digit()) && input.len() > 1 {
+            out.push_str("w*");
+            rest = &tail[1 + n..];
+        } else {
+            out.push('w');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Why one way of a check was refused, by the kinds its errors carry ([`crate::Invalid`]): for a
@@ -1861,6 +1974,9 @@ fn of_input(choices: &[(crate::Choice, bool)], i: usize) -> Choices {
 /// combination is among those tried.
 fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates: &Candidates, options: Options) -> Result<Vec<Run>, Unscored> {
     let mut refusals = vec![];
+    let faulted = std::cell::Cell::new(false);
+    // The last refusal's text, for the search below to read while `compile` holds the list.
+    let last = std::cell::RefCell::new(String::new());
     let mut tried = std::collections::BTreeSet::new();
     let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
         if !tried.insert((k, leave.to_vec())) {
@@ -1869,7 +1985,9 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         match Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options) {
             Ok(p) => Some(p),
             Err(e) => {
+                faulted.set(faulted.get() || Refused::of(&e) == Refused::Fault);
                 refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")));
+                *last.borrow_mut() = refusals.last().map_or(String::new(), |(_, e)| e.clone());
                 None
             }
         }
@@ -1882,7 +2000,36 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             kept.push(Run { k, leave, choices, program: Some(p) });
         }
     };
-    let Some((k0, p0)) = (0..candidates.len()).find_map(|k| compile(k, &[]).map(|p| (k, p))) else {
+    // The first candidate compiling, sought until one is found or a refusal is a fault: a fault
+    // refuses the check whatever else compiles (below), and where it is in the node's own code
+    // every candidate meets it, so the search would walk the whole product of the inputs' ways.
+    // A refusal concerns the ways of the inputs its errors name (the nodes of a way are named
+    // `iINPUTwWAY_...`); every candidate holding the ways one error names is refused alike and
+    // is skipped unbuilt, so the walk costs about the sum of the inputs' ways, not their product.
+    // An error naming no way concerns them all: nothing is skipped for it.
+    let walked = walk(
+        candidates.len(),
+        |k| {
+            let (s, picks) = candidates.locate(k);
+            (s, candidates.sets[s].1.iter().zip(picks).map(|(f, w)| (f.input, w)).collect())
+        },
+        |k| {
+            last.borrow_mut().clear();
+            match compile(k, &[]) {
+                Some(p) => Ok(p),
+                None if faulted.get() => Err(None),
+                None => Err(Some(last.borrow().clone())),
+            }
+        },
+    );
+    if std::env::var_os("MR_CHECK_WAYS").is_some() {
+        eprintln!("check ways: built {}, skipped {}, found {}", walked.built, walked.skipped, walked.first.is_some());
+    }
+    if let Some(why) = walked.failure {
+        return Err(Unscored::failed(why));
+    }
+    let first = walked.first;
+    let Some((k0, p0)) = first else {
         return Err(refused(&refusals));
     };
     let (s, picks) = candidates.locate(k0);
@@ -2146,6 +2293,78 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part given only where two inputs' ways meet is found in few builds, the candidates
+    /// holding a way already refused skipped unbuilt; a part no way gives fails once each way was
+    /// tried, naming the part and the inputs.
+    #[test]
+    fn the_walk_skips_what_was_refused_and_names_what_never_meets() {
+        let (ways, inputs) = (40usize, [0usize, 6]);
+        let locate = |k: usize| (0, vec![(inputs[0], k / ways), (inputs[1], k % ways)]);
+        // Input 0 carries the planted part only on way 31, input 6 gives it only on way 17.
+        let refusal = |k: usize, carried: usize, given: usize| {
+            let (a, b) = (k / ways, k % ways);
+            let mut e = vec![];
+            if a != carried {
+                e.push(format!("c.planted_in: reads the part(s) planted_part, which `i0w{a}_p` does not give on demand"));
+            }
+            if b != given {
+                e.push(format!("c.planted_other: reads the part(s) planted_part, which `i6w{b}_p` does not give on demand"));
+            }
+            e
+        };
+        let met = walk(ways * ways, locate, |k| match refusal(k, 31, 17) {
+            e if e.is_empty() => Ok(k),
+            e => Err(Some(e.join("; "))),
+        });
+        assert_eq!(met.first.map(|(k, _)| k), Some(31 * ways + 17));
+        assert!(met.built <= 2 * ways, "built {}", met.built);
+        let never = walk(ways * ways, locate, |k| Err::<usize, _>(Some(refusal(k, ways, ways).join("; "))));
+        assert!(never.first.is_none() && never.built <= 2 * ways, "built {}", never.built);
+        let why = never.failure.expect("a failure");
+        assert!(why.contains("planted_part") && why.contains("`i0w*_p`") && why.contains("`i6w*_p`"), "{why}");
+        let untraced = walk(4, |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some("c: runs nowhere".into())));
+        assert!(untraced.failure.is_none() && untraced.built == 4);
+    }
+
+    /// A refusal's errors name the ways they concern by the leading prefix of each node name
+    /// (a node spliced into a way keeps its way's prefix first); one naming none concerns all.
+    #[test]
+    fn a_refusal_names_the_ways_it_concerns() {
+        let hits = "c.hits: reads the part(s) planted_part of planted type, which `i0w3_p` does not give on demand";
+        let carried = "i0w2_p.hits: carries to a reader the part(s) planted_part, which `i0w2_i6w0_p` does not give on demand";
+        let query = "r.query: reads the part(s) planted_part, which `i6w1_p` does not give on demand";
+        assert_eq!(ways_named(hits), [(0, 3)]);
+        assert_eq!(ways_named(carried), [(0, 2)]);
+        assert_eq!(ways_named(query), [(6, 1)]);
+        assert_eq!(ways_named("c: runs on `cpu` and has no `scalar` code"), []);
+        assert_eq!(without_ways(hits), without_ways(&hits.replace("i0w3_p", "i0w7_p")));
+        assert!(without_ways(carried).contains("`i0w*_i6w*_p`"), "{}", without_ways(carried));
+    }
+
+    /// A setting leaving out a feature is judged as a knob's end: an output giving its input
+    /// back passes by its reference there, one worse than its record against the reference
+    /// still fails; a setting of a knob alone is no end.
+    #[test]
+    fn a_feature_left_out_is_judged_as_an_end() {
+        let knob = crate::KnobDecl { name: "level", default: 1.0, ..Default::default() };
+        let c = Component { knobs: vec![knob], ..Component::new("", crate::node_maker(|_| unreachable!())) };
+        const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
+        let left_out = [("planted_feature", WITHOUT)];
+        assert!(as_an_end(&c, &left_out, false));
+        assert!(!as_an_end(&c, &[("level", Mode { value: 2.0, name: "two" })], false));
+        assert!(as_an_end(&c, &[("level", Mode { value: 2.0, name: "two" })], true));
+        let stored = Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let mut out = Compared::new("out", &stored);
+        out.add_any(&[1, 2], &[&[1, 2]]);
+        out.add_changed("in", &[1, 2], &[1, 2]);
+        let identity = Ideal { equal: 2, total: 2, outputs: vec![out], ..Default::default() };
+        let (_, v) = crate::guard::verdict_of(None, &Ok(identity), as_an_end(&c, &left_out, false));
+        assert!(matches!(v, crate::guard::Verdict::New), "{v:?}");
+        let (was, _) = crate::guard::verdict_of(None, &Ok(score(100, None)), true);
+        let (_, v) = crate::guard::verdict_of(was.as_ref(), &Ok(score(90, Some(3))), as_an_end(&c, &left_out, false));
+        assert!(matches!(v, crate::guard::Verdict::Worse(_)), "{v:?}");
+    }
 
     /// A score of `equal` of 100 elements equal, the others differing by `steps` steps each
     /// (by nothing counted in steps where `None`).

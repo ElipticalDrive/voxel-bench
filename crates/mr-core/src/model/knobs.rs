@@ -135,6 +135,12 @@ impl Knobs {
         let asked = |n: &str| list.iter().any(|c| matches!(c, Choice::Recompiled(m) if m == n));
         self.recompiling.iter().copied().filter(|(n, _)| asked(n)).collect()
     }
+    /// Whether its code asked whether the value on input `input` holds the part `part`
+    /// ([`Knobs::input_holds`]): code not asking takes the value as holding no such part.
+    pub fn asked_input(&self, input: usize, part: &str) -> bool {
+        let list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        list.iter().any(|c| matches!(c, Choice::InputHolds(i, p) if *i == input && p == part))
+    }
     /// Whether the value on input `input` holds the part `part` of its type.
     pub fn input_holds(&self, input: usize, part: &str) -> bool {
         self.tested.add(Choice::InputHolds(input, part.into()));

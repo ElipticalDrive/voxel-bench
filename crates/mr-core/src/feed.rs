@@ -70,8 +70,8 @@ impl Fed {
         if !self.feeds.iter().any(|(n, _)| *n == name) {
             let component = &self.generators.iter().find(|(_, n)| n.id == from.node).expect("a generator").1.component;
             let made = lib.made();
-            let ty = made.part(component).and_then(|p| p.component.outputs.iter().find(|o| o.name == from.port)).map_or("", |o| o.ty_name);
-            self.graph.inputs.push(InputSpec { name: name.clone(), ty: ty.into(), fields: vec![], knobs: vec![] });
+            let ty = made.part(component).and_then(|p| p.component.outputs.iter().find(|o| o.name == from.port)).map_or(String::new(), |o| o.category_name());
+            self.graph.inputs.push(InputSpec { name: name.clone(), ty, fields: vec![], knobs: vec![] });
             self.feeds.push((name.clone(), from.clone()));
         }
         End { node: name, port: INPUT_PORT.into() }
@@ -100,6 +100,11 @@ impl Fed {
     pub fn joined(&self) -> Graph {
         let mut g = self.graph.clone();
         let fed = |end: &End| self.feeds.iter().find(|(n, _)| *n == end.node).map(|(_, from)| from.clone());
+        for i in &g.inputs {
+            if let Some(from) = fed(&End { node: i.name.clone(), port: INPUT_PORT.into() }).filter(|_| !i.fields.is_empty()) {
+                g.stated.push((from, i.fields.clone()));
+            }
+        }
         g.inputs.retain(|i| fed(&End { node: i.name.clone(), port: INPUT_PORT.into() }).is_none());
         for e in &mut g.edges {
             if let Some(from) = fed(&e.from) {
