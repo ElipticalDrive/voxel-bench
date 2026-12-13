@@ -7,8 +7,9 @@
 //! times the medium's scattering share in that channel (`sky::seen_through::seen`: below tau
 //! 1/2 c + (sky - c) (1 - exp(-tau)), from 1/2 on sky + (c - sky) exp(-tau), the factor the
 //! smaller of the share and the part kept, so a colour or a sky of 0 leaves the other's product
-//! within a few steps). Of the medium it reads only the box, the extinction and the scattering
-//! share. An extinction of 0 (or a box the ray misses) gives the colour back bit for bit.
+//! within a few steps). The extinction is the one at the medium's `base` height, halving over
+//! `halving` of height going up (`sky::seen_through::depth`; 0: even). Of the medium it reads
+//! only the box, the extinction, the halving, the base and the scattering share. An extinction of 0 (or a box the ray misses) gives the colour back bit for bit.
 //! Each step an f32 one, alike in scalar code and WGSL but for exp, which WGSL need not round
 //! correctly; against the reference (f64, rounded once) within a few steps. Without the
 //! feature `media` the colour as it is.
@@ -28,7 +29,9 @@ use mr_core::{Component, DynNode, Io, Ray};
 /// The colour `c` seen along `ray`, reaching `length`, through the medium `m` towards `sky`.
 fn through(c: Rgb, ray: &Ray, length: f32, m: &Medium, sky: [f32; 3]) -> Rgb {
     let Some((a, b)) = medium::span(m, ray, length) else { return c };
-    let tau = m.extinction.map(|e| e.max(0.0) * (b - a));
+    let tau = m.extinction.map(|e| {
+        sky::seen_through::depth(e, m.halving, m.base, ray.origin[1], ray.dir[1], a, b)
+    });
     Rgb(sky::seen_through::seen(tau, *c, [0, 1, 2].map(|k| sky[k] * m.scattering[k])))
 }
 
@@ -60,7 +63,10 @@ $with media
             b = min(b, max(lo[k], hi[k]));
         }
         if (!(a < b)) { continue; }
-        let tau = max(vec3<f32>(me.extinction_r, me.extinction_g, me.extinction_b), vec3<f32>(0.0)) * (b - a);
+        let tau = vec3<f32>(
+            lights_depth(me.extinction_r, me.halving, me.base, r.origin.y, r.dir.y, a, b),
+            lights_depth(me.extinction_g, me.halving, me.base, r.origin.y, r.dir.y, a, b),
+            lights_depth(me.extinction_b, me.halving, me.base, r.origin.y, r.dir.y, a, b));
         o = lights_seen(o, sky * vec3<f32>(me.scattering_r, me.scattering_g, me.scattering_b), tau);
     }
 $end

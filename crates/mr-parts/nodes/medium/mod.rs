@@ -140,11 +140,11 @@ pub fn span_exact(m: &Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
 }
 
 /// Whether `m` holds nothing a reference of this type does not render: no emission, an even
-/// phase, the same at every height and an index of refraction of 1 (the world describes more
-/// than a technique renders: a reference refuses what it would otherwise ignore).
+/// phase and an index of refraction of 1 (the world describes more than a technique renders: a
+/// reference refuses what it would otherwise ignore; one that renders less also refuses that).
 pub fn renders(m: &Medium) -> bool {
     let none = Medium::everywhere(0.0);
-    (m.emission, m.anisotropy, m.halving, m.ior) == (none.emission, none.anisotropy, none.halving, none.ior)
+    (m.emission, m.anisotropy, m.ior) == (none.emission, none.anisotropy, none.ior)
 }
 
 /// What a node of this type reads for a pixel besides its colour and its ray.

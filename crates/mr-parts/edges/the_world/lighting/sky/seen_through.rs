@@ -3,9 +3,8 @@
 //! the distance t (Beer-Lambert), and of the light scattered into the ray (the sky's, the
 //! sun's, as the shader says) the rest; in Rust ([`seen`]) and in WGSL ([`WGSL`], declared by a shader's lights port through
 //! [`port`]). And the share of a stretch, 1 - exp(-x), without cancellation ([`share`]). And a
-//! medium thinning with height: its knobs ([`HEIGHT_KNOBS`]) and its optical depth along a ray
-//! exactly ([`height_depth`]).
-use mr_core::{KnobDecl, Port};
+//! medium thinning with height: its optical depth along a ray ([`depth`], in f64 [`depth_exact`]).
+use mr_core::Port;
 
 use mr_core::Vec3;
 
@@ -52,45 +51,38 @@ fn seen_channel(tau: f32, c: f32, sky: f32) -> f32 {
     }
 }
 
-/// The knobs of a medium thinning with height, density `density` exp(-`falloff` (y - `base`)) at
-/// height y counted up from where the ray starts.
-pub const HEIGHT_KNOBS: [KnobDecl; 3] = [
-    KnobDecl {
-        name: "density",
-        default: 0.05,
-        doc: "how thick the medium is at the height base, per unit of distance (0: none)",
-        modes: &[],
-        range: Some((0.0, 1.0)),
-    },
-    KnobDecl {
-        name: "base",
-        default: -2.0,
-        doc: "the height, counted up from where the ray starts, at which the medium is as thick as density",
-        modes: &[],
-        range: Some((-64.0, 64.0)),
-    },
-    KnobDecl {
-        name: "falloff",
-        default: 0.25,
-        doc: "how fast the medium thins with height: by e per 1 / falloff of height (0: as thick everywhere)",
-        modes: &[],
-        range: Some((0.0, 2.0)),
-    },
-];
-
-/// The optical depth of the medium of [`HEIGHT_KNOBS`] `[density, base, falloff]` along a ray of
-/// direction `d` from its start to `t`, in f64: the integral of the density over the ray's
-/// length L = t |d|, `density` L exp(`falloff` `base`) (1 - exp(-x)) / x with x = `falloff` t
-/// d_y (by `exp_m1`; x 0: 1); 0 for density 0 or less or L 0.
-pub fn height_depth(knobs: [f64; 3], t: f64, d: [f64; 3]) -> f64 {
-    let [density, base, falloff] = knobs;
-    let length = t * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    if density <= 0.0 || length == 0.0 {
+/// The optical depth, in one colour channel, of a medium of extinction `e` at height `base`,
+/// halving over `halving` of height going up (0 or less: even at every height), along the
+/// ray from height `y` with the direction's height `dy` (the direction a unit one) between t =
+/// `a` and `b`: the integral of e exp(-k (height - base)), k = ln 2 / `halving`, which is
+/// e (b - a) exp(-k (y + dy a - base)) (1 - exp(-x)) / x with x = k dy (b - a) (x 0: 1); each
+/// factor taken without cancellation ([`share`]); 0 for an extinction of 0 or less. For an
+/// even medium bit for bit e (b - a). As [`WGSL`]'s `lights_depth`.
+pub fn depth(e: f32, halving: f32, base: f32, y: f32, dy: f32, a: f32, b: f32) -> f32 {
+    if e <= 0.0 {
         return 0.0;
     }
-    let x = falloff * t * d[1];
+    let k = if halving > 0.0 { std::f32::consts::LN_2 / halving } else { 0.0 };
+    let (x, at) = (k * (dy * (b - a)), -(k * (y + dy * a - base)));
+    let g = if x > 0.0 {
+        at.exp() * (share(x) / x)
+    } else if x < 0.0 {
+        (at - x).exp() * (share(-x) / -x)
+    } else {
+        at.exp()
+    };
+    e * (b - a) * g
+}
+
+/// [`depth`] in f64, rounded once: the reference's.
+pub fn depth_exact(e: f64, halving: f64, base: f64, y: f64, dy: f64, a: f64, b: f64) -> f64 {
+    if e <= 0.0 {
+        return 0.0;
+    }
+    let k = if halving > 0.0 { std::f64::consts::LN_2 / halving } else { 0.0 };
+    let x = k * dy * (b - a);
     let g = if x == 0.0 { 1.0 } else { -(-x).exp_m1() / x };
-    density * length * (falloff * base).exp() * g
+    e * (b - a) * (-k * (y + dy * a - base)).exp() * g
 }
 
 /// A lights port of a shader seen through a medium: [`super::lit::port`] declaring [`WGSL`].
@@ -110,6 +102,21 @@ fn lights_share(x: f32) -> f32 {
         return x * s;
     }
     return 1.0 - exp(-x);
+}
+
+fn lights_depth(e: f32, halving: f32, base: f32, y: f32, dy: f32, a: f32, b: f32) -> f32 {
+    if (e <= 0.0) { return 0.0; }
+    var k = 0.0;
+    if (halving > 0.0) { k = 0.6931472 / halving; }
+    let x = k * (dy * (b - a));
+    let at = -(k * (y + dy * a - base));
+    var g = exp(at);
+    if (x > 0.0) {
+        g = exp(at) * (lights_share(x) / x);
+    } else if (x < 0.0) {
+        g = exp(at - x) * (lights_share(-x) / -x);
+    }
+    return e * (b - a) * g;
 }
 
 fn lights_seen_channel(c: f32, sky: f32, tau: f32) -> f32 {
@@ -185,5 +192,34 @@ mod tests {
             }
         }
         assert!(worst.0 <= 6, "{worst:?}");
+    }
+
+    /// [`depth`] against [`depth_exact`] over 100000 made media (extinctions, halvings 0 and
+    /// from 0.25 to 16, bases, heights, slopes up and down and level) and spans: within 4 steps
+    /// everywhere, and for an even medium bit for bit e (b - a).
+    #[test]
+    fn depth_within_steps_of_its_integral() {
+        let mut s = 5u64;
+        let mut r = move || (mr_seeded::next(&mut s) >> 8) as f32 / 16_777_216.0;
+        let mut worst = (0, [0.0f32; 7]);
+        for i in 0..100_000 {
+            let e = r() * 0.5;
+            let halving = [0.0, 0.25 + r() * 16.0][i % 2];
+            let (base, y) = (r() * 16.0 - 8.0, r() * 16.0 - 8.0);
+            let dy = [0.0, r() * 2.0 - 1.0][(i / 2) % 2];
+            let a = r() * 8.0;
+            let b = a + r() * 64.0;
+            let got = depth(e, halving, base, y, dy, a, b);
+            if halving == 0.0 {
+                assert_eq!(got.to_bits(), (e * (b - a)).to_bits());
+            }
+            let args = [e, halving, base, y, dy, a, b];
+            let [e, h, base, y, dy, a, b] = args.map(f64::from);
+            let d = steps(got, depth_exact(e, h, base, y, dy, a, b));
+            if d > worst.0 {
+                worst = (d, args);
+            }
+        }
+        assert!(worst.0 <= 4, "{worst:?}");
     }
 }

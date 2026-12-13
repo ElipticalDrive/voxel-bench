@@ -76,7 +76,7 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &
 
 /// The colour `c` seen along `ray` through every medium of `ms` in turn.
 fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], query: &Q) -> Rgb {
-    if let Some(m) = ms.iter().find(|m| !medium::renders(m)) {
+    if let Some(m) = ms.iter().find(|m| !medium::renders(m) || m.halving != 0.0) {
         panic!("refused: a medium this reference does not render (emission, anisotropy, thinning with height or refraction): {m:?}");
     }
     let length = f64::from(medium::length(query, ray));

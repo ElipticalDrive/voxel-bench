@@ -1,0 +1,29 @@
+# The reference renderer under the world's lights with shadows, seen through the world's media
+# towards its sky: the reference of fog. What a pipeline with fog is checked against.
+input view : camera data w=320 h=200 media=1
+node cam = pinhole_reference
+edge view -> cam.view
+input world : world
+node cells = cell_walk
+node rays = pixel_rays
+node shade = shadow_reference
+node seen = fog_reference
+edge world -> cells.changes
+edge cam.camera -> rays.camera
+edge cells.query -> rays.query
+edge view -> rays.view
+edge rays.hits -> shade.hits
+edge world -> shade.materials
+edge world -> shade.sky
+edge world -> shade.lights
+edge cam.camera -> shade.camera
+edge cells.query -> shade.query
+edge view -> shade.view
+edge shade.colour -> seen.colour
+edge view -> seen.view
+edge world -> seen.sky
+edge world -> seen.lights
+edge world -> seen.media
+edge cam.camera -> seen.camera
+edge cells.query -> seen.query
+output image = seen.colour

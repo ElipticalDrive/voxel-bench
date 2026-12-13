@@ -45,10 +45,14 @@ pub fn answers() -> Vec<Known> {
     // A slab holding z 1 to 3 only: 2 of medium. Half scattered: the sky's half.
     let slab = [Medium { lo: [-10.0, -10.0, 1.0], hi: [10.0, 10.0, 3.0], ..Medium::everywhere(0.02) }];
     let dim = [Medium { scattering: [0.5; 3], ..Medium::everywhere(0.02) }];
+    // Thinning: the ray stays at height 0.5, 2 above the base -1.5, the halving 2: half the
+    // extinction, 0.01.
+    let thin = [Medium { halving: 2.0, base: -1.5, ..Medium::everywhere(0.02) }];
     vec![
         case("a face through 4 of medium", &[0], &everywhere, vec![seen(SURFACE, 4.0, 0.02, 1.0)]),
         case("the sky stays the sky through 128", &[2], &everywhere, vec![LIGHTS.sky.map(f64::from)]),
         case("a box holding part of the ray", &[1], &slab, vec![seen(SURFACE, 2.0, 0.02, 1.0)]),
+        case("thinning by half over its halving", &[0], &thin, vec![seen(SURFACE, 4.0, 0.01, 1.0)]),
         case("half scattered", &[0], &dim, vec![seen(SURFACE, 4.0, 0.02, 0.5)]),
     ]
 }
