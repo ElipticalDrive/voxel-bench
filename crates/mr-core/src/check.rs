@@ -1861,6 +1861,7 @@ fn of_input(choices: &[(crate::Choice, bool)], i: usize) -> Choices {
 /// combination is among those tried.
 fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates: &Candidates, options: Options) -> Result<Vec<Run>, Unscored> {
     let mut refusals = vec![];
+    let faulted = std::cell::Cell::new(false);
     let mut tried = std::collections::BTreeSet::new();
     let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
         if !tried.insert((k, leave.to_vec())) {
@@ -1869,6 +1870,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         match Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options) {
             Ok(p) => Some(p),
             Err(e) => {
+                faulted.set(faulted.get() || Refused::of(&e) == Refused::Fault);
                 refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")));
                 None
             }
@@ -1882,7 +1884,20 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             kept.push(Run { k, leave, choices, program: Some(p) });
         }
     };
-    let Some((k0, p0)) = (0..candidates.len()).find_map(|k| compile(k, &[]).map(|p| (k, p))) else {
+    // The first candidate compiling, sought until one is found or a refusal is a fault: a fault
+    // refuses the check whatever else compiles (below), and where it is in the node's own code
+    // every candidate meets it, so the search would walk the whole product of the inputs' ways.
+    let mut first = None;
+    for k in 0..candidates.len() {
+        if let Some(p) = compile(k, &[]) {
+            first = Some((k, p));
+            break;
+        }
+        if faulted.get() {
+            break;
+        }
+    }
+    let Some((k0, p0)) = first else {
         return Err(refused(&refusals));
     };
     let (s, picks) = candidates.locate(k0);
