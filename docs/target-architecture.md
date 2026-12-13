@@ -1089,17 +1089,16 @@ is checked at compile time.
     rather than generic (owner, 2026-12-08).
   - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
     see [The graph](#the-graph), the boundary.
-- Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted): every
-  output of a node states the features its value uses, every input the features it does not
-  support, and an edge joining an output using a feature to an input not supporting it makes
-  the graph invalid, the reason at that edge. The same holds at every interface (a graph's
-  inputs and outputs, a gate, what the editor feeds and takes). **◇** What an output uses
-  follows from what its node was requested through its view, so the lists are part of the
-  edge's type, beside the parts it holds, and the rule is the rule of types fitting.
-- The statement is exhaustive (owner, 2026-12-07): the type of an edge defines, in one
-  place, the full set of features an edge of that type can hold, and every port of that type
-  states its support for every one of them, one by one. A node leaving any feature of the
-  full set unstated is not valid; nothing is supported, or unsupported, by silence.
+- Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted; worded
+  since 2026-12-13 by the rule of 2026-12-12 below): what an output's value uses follows from
+  what its node was requested through its view; the input on the other side of the edge asks
+  for support, and an edge at which a feature asked for is not supported makes the graph
+  invalid, the reason at that edge. The same holds at every interface (a graph's inputs and
+  outputs, a gate, what the editor feeds and takes). No port carries a list of features.
+- Nothing by silence (owner, 2026-12-07; worded since 2026-12-13 by the rule of 2026-12-12):
+  the type of an edge declares, in one place, the kinds of information its values carry, and
+  every feature states the kinds it concerns, so whether support is asked at an edge is
+  decided for every feature and every edge. Nothing is supported, or unsupported, by silence.
 - So a request is no rule of its own: the features requested are what the view fed to the
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
