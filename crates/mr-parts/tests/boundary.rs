@@ -99,7 +99,19 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
         let empty = input::empty(port);
         assert_eq!(*output(&mut p), empty, "{name}: unset, the empty value");
         let stored = port.stored.unwrap();
-        let canonical = |w: &[u32]| (stored.upload)(&(stored.download)(w, None));
+        // What a type stating a form gives out: the canonical words put in the form by the
+        // system's own function for it in the native API, the knobs at their values where the
+        // view requests none; a type stating none, the canonical words.
+        let native = lib.apis().iter().find(|(_, a)| a.facts.native).expect("a native API").1.forms;
+        let canonical = |w: &[u32]| {
+            let mut v = (stored.download)(w, None);
+            if let Some(form) = stored.form {
+                let Some(mr_core::FormCode::Native(code)) = form.in_api(native) else { panic!("{name}: no native form") };
+                let knobs: Vec<f64> = form.knobs.iter().map(|k| k.1).collect();
+                (form.apply)(&mut v, &knobs, code);
+            }
+            (stored.upload)(&v)
+        };
         let (a, b) = (value(port, 0), value(port, 3));
         let element = InputElement::of(name, &[]);
         p.set_input("i", &element, a.clone()).unwrap();
@@ -123,6 +135,11 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
                 canonical(&e)[f.word]
             };
             assert_eq!(words[f.word], kept(3.0), "{name}: field given in the text");
+            // A value already in the form is left unchanged, bit for bit.
+            if stored.form.is_some() {
+                let once = canonical(&value(port, 2));
+                assert_eq!(canonical(&once), once, "{name}: a value in the form is kept");
+            }
             p.set_input_field("i", f.name, 4.0).unwrap();
             assert_eq!(output(&mut p)[f.word], kept(4.0), "{name}: field set");
         }
