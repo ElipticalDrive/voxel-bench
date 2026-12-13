@@ -177,7 +177,7 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         && reader
     {
         let slot = node.bound[input].ok_or(format!("`{}` runs over no items", plan.name(n, f)))?;
-        port_fn(plan, slot, "len")?;
+        stated(slot, "len");
     }
     for r in &decl.reads {
         let Read::Input { input, how } = *r else { continue };

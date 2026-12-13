@@ -330,10 +330,12 @@ fn api_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
 
 /// Why component `name` (`c`) has a function listing a native API that fuses
 /// ([`ApiFacts::fuses`](crate::ApiFacts::fuses)) whose uses its code does not state, if it has
-/// one. A build of the API takes a function over a grid or an open one, of a component
-/// stating code for the API (one stating none runs by its node's object alone), and calls the
-/// function's element item, named as the function, under every choice of that code; and per use of a port, the item of the port's type that use
-/// takes: `at` of an input read at its own index, `open` of one
+/// one. A build of the API takes a function over a grid, an open one or, over any domain, one
+/// calling open functions, of a component stating code for the API (one stating none runs by
+/// its node's object alone), and calls the function's
+/// element item, named as the function, under every choice of that code; and per use of a
+/// port, the item of the port's type that use takes: `len` of the input a function over items
+/// runs over, `at` of an input read at its own index, `open` of one
 /// it calls, `collect` of an output it writes one value or emits to, `scattered` of one it
 /// scatters to. A build computes open functions only in place inside their callers, so an open
 /// function reading at its own index, or a function not open writing open functions, is refused
@@ -343,9 +345,12 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
     let fusing = |a: &str| apis.iter().any(|(n, d)| *n == a && d.facts.native && d.facts.fuses);
     c.functions.iter().find_map(|f| {
         let api = *f.apis.iter().find(|a| fusing(a))?;
-        // Built are functions over a grid (fused readers and writers) and open ones (in place in
-        // their callers); a component stating no code for the API runs by its node's object alone.
-        let code = c.code(api).filter(|_| matches!(f.domain, Domain::Grid(_) | Domain::Open))?;
+        // Built are functions over a grid (fused readers and writers), open ones (in place in
+        // their callers) and, over any domain, one calling open functions (compiled into it); a
+        // component stating no code for the API runs by its node's object alone.
+        let calls = f.reads.iter().any(|r| matches!(r, Read::Input { how: Access::Calls, .. }));
+        let built = calls || matches!(f.domain, Domain::Grid(_) | Domain::Open);
+        let code = c.code(api).filter(|_| built)?;
         let said = |what: String| {
             format!("component `{name}`: its function `{}` lists API `{api}`, which builds functions together, and {what}", f.name)
         };
@@ -354,6 +359,12 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
         }
         let open = f.domain == Domain::Open;
         let mut uses: Vec<(&crate::Port, &str)> = vec![];
+        // An index past its ports is another check's to refuse.
+        if let Domain::Items { input } = f.domain
+            && let Some(port) = c.inputs.get(input)
+        {
+            uses.push((port, "len"));
+        }
         for r in &f.reads {
             // An index past its ports is another check's to refuse.
             let &Read::Input { input, how } = r else { continue };

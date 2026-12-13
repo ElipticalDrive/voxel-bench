@@ -271,3 +271,38 @@ fn a_function_whose_build_lacks_an_item_is_refused_naming_it() {
         assert!(refused[0].contains("function `f`") && refused[0].contains(why), "{why}: {refused:?}");
     }
 }
+
+/// Every function a build makes is held to what its build takes, over any domain: one calling
+/// open functions once a frame lacking a use's item, one over items lacking the `len` of the
+/// input it runs over, are refused naming the function and the item; each stating them is not,
+/// nor one once a frame calling none (never built).
+#[test]
+fn every_domain_built_is_refused_lacking_what_its_build_takes() {
+    let lib = |c: Component| {
+        let c = Arc::new(c);
+        Library::new(vec![("user", mr_core::component_maker(move || (*c).clone()))], vec![("passing", passing)], fusing())
+    };
+    let calling = |domain: Domain, port: &'static str| {
+        let mut c = user(domain, Out::One, "m::{f}", port);
+        c.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+        c
+    };
+    let items = Domain::Items { input: 0 };
+    let cases = [
+        (calling(Domain::Once, "t::{open}"), Some("states no `collect`")),
+        (calling(Domain::Once, "t::{open, collect}"), None),
+        (calling(items, "t::{open, collect}"), Some("states no `len`")),
+        (calling(items, "t::{open, len, collect}"), None),
+        (user(Domain::Once, Out::One, "m::{f}", "t::{at}"), None),
+    ];
+    for (c, why) in cases {
+        let refused = meta::refused(&lib(c));
+        match why {
+            Some(why) => {
+                assert_eq!(refused.len(), 1, "{why}: {refused:?}");
+                assert!(refused[0].contains("function `f`") && refused[0].contains(why), "{why}: {refused:?}");
+            }
+            None => assert!(refused.is_empty(), "{refused:?}"),
+        }
+    }
+}
