@@ -469,6 +469,8 @@ fn a_producers_fault_is_refused_beside_another() {
         ("tied_stored", mr_core::component_maker(|| tied(Access::AtAny, false, None))),
         ("tied_requires", mr_core::component_maker(|| tied(Access::Calls, true, None))),
         ("tied_nowhere", mr_core::component_maker(|| tied(Access::Calls, false, Some("unopenable")))),
+        ("relay", mr_core::component_maker(|| relay(Access::Calls))),
+        ("relay_stored", mr_core::component_maker(|| relay(Access::AtAny))),
     ]);
     let produced = |knobs: &str, edge: &str, plant: &str| {
         format!("node o = opens{knobs}\nnode t = asks\nedge v -> o.view{edge}\nedge o.f -> t.f async\n{plant}output c = t.out\n")
@@ -493,6 +495,14 @@ fn a_producers_fault_is_refused_beside_another() {
         ("", "", format!("{reads}{base}").replace("tied", "tied_requires"), "requires `top` of u.f, which its provider does not offer", 2),
         ("", "", reads.to_string(), "u: needs input `x`, which is not connected", 2),
         ("", "", format!("{reads}{base}node w = tied\nedge ub.out -> w.f\nedge ub.out -> w.x\n"), "mismatched types", 3),
+        ("", "", format!("{reads}{base}edge u.out -> u.x iterated\nedge u.out -> u.x iterated\n"), "already has an iterated edge", 2),
+        ("", "", format!("{reads}{base}node r = relay\nedge o.f -> r.f\nedge r.g -> r.h late\n"), "a self-reference", 2),
+        ("", "", format!("{reads}{base}node r = relay\nedge o.f -> r.f\nedge r.g -> r.h gate\n"), "call themselves across gates", 2),
+        ("", "", format!("{reads}{base}node r = relay_stored\nedge o.f -> r.f\nedge r.g -> r.h gate\n"), "open functions carried across a gate read", 2),
+        ("", "", format!("{reads}{base}kernel k = nowhere\n"), "no device `nowhere` in this run", 2),
+        ("", "", format!("{reads}{base}kernel k = cpu,cpu\n"), "device `cpu` given twice", 2),
+        ("", "", format!("{reads}{base}kernel k = cpu\nkernel k = cpu\n"), "a second kernel with this name", 2),
+        ("", "", format!("{reads}{base}node u2 = tied\nedge o.f -> u2.f\nedge u2.out -> u2.x iterated\n"), "has no value for the first round", 3),
     ];
     for (knobs, edge, plant, named, refusals) in faults {
         let g = parse(&format!("{}{}", two(1), produced(knobs, edge, &plant)));
@@ -799,6 +809,14 @@ fn tied(how: Access, requires: bool, apis: Option<&'static str>) -> Component {
     }
     let c = planted(vec![f, words("x")], vec![words("out")], vec![tie], |_| Box::new(Tied));
     Component { code: apis.map(|api| (api, "")).into_iter().collect(), ..c }
+}
+
+/// A planted node with open inputs `f` and `h`, giving the open value `g`, whose function reads
+/// `f` by calling it and `h` as `how` says.
+fn relay(how: Access) -> Component {
+    let mut g = FnDecl { domain: Domain::Open, writes: vec![Write::Output { port: 0, how: Out::Callable }], ..once("relay", &[], &[]) };
+    g.reads = vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how }];
+    planted(vec![opened("f"), opened("h")], vec![opened("g")], vec![g], |_| Box::new(Opens))
 }
 
 /// The edge timings an open function crosses.
