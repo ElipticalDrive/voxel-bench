@@ -233,6 +233,13 @@ impl<'a> Group<'a> {
     pub fn probing(&self) -> bool {
         self.probe
     }
+    /// The value bound at `k` as given, of whatever type, if its input is connected.
+    pub fn value_if(&self, k: usize) -> Option<&'a Value> {
+        match self.binds[k] {
+            Bound::Input(v) => v,
+            _ => panic!("binding {k} is not an input"),
+        }
+    }
     /// The value bound at `k` ([`crate::Bind::Input`]).
     pub fn input<T: Any>(&self, k: usize) -> &'a T {
         self.input_if(k)

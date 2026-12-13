@@ -615,7 +615,7 @@ impl PickParts for TrianglesPort {
     type Out = Port;
     fn make<S: Set>(self) -> Port {
         let w = words::<S>();
-        Port::of::<Value<S>>("").code("wgsl", WGSL).stored(Stored {
+        Port::of::<Value<S>>("").code("wgsl", WGSL).code("scalar", concat!(module_path!(), "::{narrow}")).stored(Stored {
             types: w.types,
             measure: measure_of::<Triangle<S>>(),
             fields: w.fields,
@@ -699,6 +699,17 @@ pub fn input(io: &mr_core::Io, i: usize) -> Value {
         return t.clone();
     }
     pick((1 << PARTS.len()) - 1, Narrow(&**v)).unwrap_or_else(|| panic!("input {i} is no triangles"))
+}
+
+/// The triangles `v` (of any set held) holding the parts set in `held` alone, for built code
+/// whose reader takes fewer parts than the value holds ([`input`] for its node's own code).
+pub fn narrow(v: &mr_core::Value, held: u32) -> mr_core::Value {
+    assert_eq!(held, 0, "triangles narrowed to parts they hold");
+    let t: Value = match v.downcast_ref::<Value>() {
+        Some(t) => t.clone(),
+        None => pick((1 << PARTS.len()) - 1, Narrow(&**v)).expect("triangles"),
+    };
+    Box::new(t)
 }
 
 /// [`input`] for the wider set held.

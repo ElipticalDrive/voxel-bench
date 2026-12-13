@@ -158,18 +158,25 @@ fn open(plan: &Plan, slot: usize) -> bool {
     plan.writer.get(&slot).is_some_and(|&(p, g)| plan.out_kind(p, g, port) == Out::Callable)
 }
 
+/// The bits of the parts input `input` of `node` holds, and of those its code takes: those it
+/// asked for ([`mr_core::Knobs::asked_input`]) and those stated (features, on for it where
+/// held: [`mr_core::Parts::stated`]), all where it carries the value on. Code not
+/// asking takes the value as holding no part (an observed edge or another reader asks for more
+/// than the node reads), as its node's own code narrows it.
+fn taken(node: &mr_core::PlanNode, input: usize) -> (u32, u32) {
+    let port = &node.decl.inputs[input];
+    let Some(parts) = &port.parts else { return (0, 0) };
+    let carried = node.decl.outputs.iter().any(|o| o.carries.contains(&port.name));
+    let held: Vec<&str> = node.knobs.held_in.iter().filter(|&&(i, _)| i == input).map(|&(_, p)| p).collect();
+    let taken = held.iter().copied().filter(|p| carried || node.knobs.asked_input(input, p));
+    let held = parts.bits(held.iter().copied());
+    (held, parts.bits(taken) | held & parts.stated_bits())
+}
+
 /// Why function `f` of node `n` cannot be built together, if it cannot: what the build needs
 /// that its parts do not state. `reader`: the function built, whose writes the build makes
 /// (a writer computed in place writes only its one returned value); `fused`: the slot of a read
 /// asked to be fused, not yet in [`Plan::inline`].
-/// A part input `input` of `node` holds that the node neither reads nor carries to an output.
-fn unread(node: &mr_core::PlanNode, input: usize) -> Option<&'static str> {
-    let port = &node.decl.inputs[input];
-    let carried = node.decl.outputs.iter().any(|o| o.carries.contains(&port.name));
-    let mut held = node.knobs.held_in.iter().filter(|&&(i, _)| i == input).map(|&(_, p)| p);
-    held.find(|p| !carried && !port.reads.iter().any(|(r, _)| r == p))
-}
-
 fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>) -> Result<(), String> {
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
@@ -192,12 +199,9 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
             let name = plan.name(n, f);
             return Err(format!("`{name}` gives open functions and reads at its own index"));
         }
-        // Its code takes an input's value holding the parts it reads or carries on, as its node
-        // is made; one holding more (another reader of the value asks for them) only its node
-        // narrows, so it runs as its node.
-        if let Some(part) = unread(node, input) {
-            let name = plan.name(n, f);
-            return Err(format!("`{name}` is given the part `{part}`, which it neither reads nor carries"));
+        let (held, taken) = taken(node, input);
+        if held != taken && !open(plan, slot) {
+            port_fn(plan, slot, "narrow")?;
         }
         if plan.inline.contains(&(n, f, input)) || fused == Some(slot) {
             continue;
@@ -283,6 +287,16 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             };
             format!("b{k}")
         }
+        /// A local holding the value bound to `slot` narrowed by `narrow` to the parts `taken`
+        /// (an `Option` where `optional`), made once.
+        fn narrowed(&mut self, slot: usize, narrow: &str, taken: u32, optional: bool) -> String {
+            let b = self.var(Bind::Input(slot), "value_if");
+            let k = &b[1..];
+            let got = if optional { "" } else { ".expect(\"a value this frame\")" };
+            writeln!(self.pre, "    let n{k} = g.value_if({k}).map(|v| {narrow}(v, {taken}));").unwrap();
+            writeln!(self.pre, "    let n{k} = n{k}.as_ref().map(|v| v.downcast_ref().expect(\"narrowed\")){got};").unwrap();
+            format!("n{k}")
+        }
         /// The arguments of function `f` of node `n` after its node and index, one per input
         /// it reads; a fused read's value made by a statement pushed onto `body` first.
         fn args(&mut self, n: usize, f: usize, body: &mut String) -> Result<Vec<String>, String> {
@@ -313,6 +327,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     continue;
                 };
                 let get = if optional { "input_if" } else { "input" };
+                let (held, took) = taken(node, input);
                 args.push(if plan.inline.contains(&(n, f, input)) {
                     let (p, g) = plan.writer[&slot];
                     let value = self.value(p, g, body)?;
@@ -330,6 +345,10 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                         true => format!("{v}.map({dynamic})"),
                         false => format!("{dynamic}({v})"),
                     }
+                } else if held != took {
+                    // Narrowed to the parts its code takes, as its node's own code narrows it.
+                    let narrow = port_fn(plan, slot, "narrow")?;
+                    self.narrowed(slot, &narrow, took, optional)
                 } else {
                     self.var(Bind::Input(slot), get)
                 });
