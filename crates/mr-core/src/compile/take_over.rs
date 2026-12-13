@@ -209,18 +209,17 @@ impl Program {
     }
 
     /// A producer's program compiled anew from its part `graph` (the same nodes, other
-    /// observations) on its engines, made ready to take over what runs here
+    /// observations), its nodes `planned`, on its engines, made ready to take over what runs here
     /// ([`Program::become_anew`]), which goes on unchanged; refused where it cannot.
     pub(crate) fn anew(
         &mut self,
         graph: &Graph,
         lib: &Library,
         options: Options,
-        arrivals: &[Arrival],
-        gates: &[gate::Gate],
-        inputs: &[crate::input::Input],
+        given: (&[Arrival], &[gate::Gate], &[crate::input::Input]),
+        planned: &[super::nodes::Planned],
     ) -> Result<(Program, Mapping), Vec<Invalid>> {
-        let mut program = Program::compile_unguarded(graph, lib, options, arrivals, gates, inputs, &self.engines)?;
+        let mut program = Program::compile_unguarded(graph, lib, options, given, &self.engines, planned)?;
         let refused = |e| vec![invalid("the producer's program", e)];
         let map = program.mapping(self).map_err(refused)?;
         program.make_ready(self, &map).map_err(refused)?;

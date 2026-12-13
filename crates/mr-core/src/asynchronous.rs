@@ -78,7 +78,7 @@ use std::{
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
     check::Stated,
-    compile::{EdgeShown, Failure, Invalid, Mapping, Options, Program, panic_text},
+    compile::{EdgeShown, Failure, Invalid, Mapping, Options, Planned, Program, panic_text, plan_nodes},
     input::InputElement,
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -135,6 +135,7 @@ pub(crate) struct Remade {
     gates: Vec<Gate>,
     inputs: Vec<crate::input::Input>,
     changed: HashSet<String>,
+    planned: Vec<Planned>,
 }
 
 /// A change and where its answer goes.
@@ -743,7 +744,7 @@ impl Producer {
         if seen == self.compiled || !self.fed.is_empty() {
             return Ok(None);
         }
-        let Part { graph, edges, arrivals, sources, .. } = part;
+        let Part { graph, edges, arrivals, sources, planned, .. } = part;
         let (back, answer) = mpsc::channel();
         let (tell, _) = mpsc::channel();
         {
@@ -751,7 +752,7 @@ impl Producer {
             if let Some(f) = &line.failed {
                 return Err(vec![invalid(&f.at, &f.reason)]);
             }
-            let remade = Remade { graph, arrivals, sources: sources.clone(), gates: gates.to_vec(), inputs: inputs.to_vec(), changed };
+            let remade = Remade { graph, arrivals, sources: sources.clone(), gates: gates.to_vec(), inputs: inputs.to_vec(), changed, planned };
             line.changes.push_back((Change::Remake(Box::new(remade), back), tell));
             line.asked();
             self.shared.rouse(&mut line);
@@ -1104,6 +1105,8 @@ struct Part {
     arrivals: Vec<Arrival>,
     sources: Vec<Given>,
     shared: Arc<Shared>,
+    /// Its nodes checked in the gathering of the graph's refusals ([`Split::plan_parts`]).
+    planned: Vec<Planned>,
 }
 
 /// A source node read asynchronously: its id, the outputs read so and how each is written,
@@ -1374,6 +1377,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             },
             edges: vec![],
             arrivals: vec![],
+            planned: vec![],
             sources: sources
                 .iter()
                 .map(|(n, ports, _, readers, closures)| {
@@ -1629,6 +1633,19 @@ impl Split {
         Ok(paused)
     }
 
+    /// The nodes of every producer's part checked ([`plan_nodes`]), no object made: what each
+    /// is made of kept in its part, or every refusal found.
+    pub(crate) fn plan_parts(&mut self, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Vec<Invalid> {
+        let mut refused = vec![];
+        for part in &mut self.parts {
+            match plan_nodes(&part.graph, lib, (&part.arrivals, gates, inputs)) {
+                Ok(planned) => part.planned = planned,
+                Err(e) => refused.extend(e),
+            }
+        }
+        refused
+    }
+
     /// Starts every producer on a thread of its own, its program compiled there; every
     /// problem any of them found if one did not compile.
     pub(crate) fn start(
@@ -1670,6 +1687,7 @@ fn start(
         arrivals,
         sources,
         shared,
+        planned,
     } = part;
     // Its own nodes, not the arriving ones standing for the producers it reads.
     let nodes: HashSet<String> = graph
@@ -1717,7 +1735,7 @@ fn start(
         .spawn(move || {
             crate::gate::opened_into(opened);
             let made = catch_unwind(AssertUnwindSafe(|| {
-                Program::compile_unguarded(&graph, &lib, options, &arrivals, &gates, &inputs, &[])
+                Program::compile_unguarded(&graph, &lib, options, (&arrivals, &gates, &inputs), &[], &planned)
             }))
             .unwrap_or_else(|panic| {
                 Err(vec![invalid(
@@ -1742,7 +1760,7 @@ fn start(
             };
             let remake = |program: &mut Program, remade: &Remade| {
                 let made = catch_unwind(AssertUnwindSafe(|| {
-                    program.anew(&remade.graph, &lib, options, &remade.arrivals, &remade.gates, &remade.inputs)
+                    program.anew(&remade.graph, &lib, options, (&remade.arrivals, &remade.gates, &remade.inputs), &remade.planned)
                 }));
                 made.unwrap_or_else(|panic| Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))]))
             };

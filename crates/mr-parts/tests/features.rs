@@ -450,6 +450,26 @@ fn two_unrelated_faults_are_refused_together() {
     assert!(Program::refused(&parse(&two_by(1, "blind")), &lib, options).is_empty());
 }
 
+/// A producer's fault (a knob its node does not have, in a part run asynchronously) beside an
+/// output lacking support: both named, by the gathering alone (which makes no code, no node
+/// object of the producer) as by compiling.
+#[test]
+fn a_producers_fault_is_refused_beside_another() {
+    let mut lib = planted_library(&Arc::default());
+    lib.components_mut().extend([("opens", mr_core::component_maker(opens)), ("asks", mr_core::component_maker(asks))]);
+    let produced = "node o = opens zz=1\nnode t = asks\nedge v -> o.view\nedge o.f -> t.f async\noutput c = t.out\n";
+    let g = parse(&format!("{}{produced}", two(1)));
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    let gathered: Vec<String> = Program::refused(&g, &lib, options).iter().map(|e| e.to_string()).collect();
+    let e = gathered.join("; ");
+    assert!(e.contains("support is lost at `s.out -> b.x`"), "{e}");
+    assert!(e.contains("o: `opens` has no knob `zz`"), "{e}");
+    assert_eq!(gathered.len(), 2, "{e}");
+    assert_eq!(refused(&g, &lib), e);
+    let fine = format!("{}{}", two_by(1, "blind"), produced.replace(" zz=1", ""));
+    assert!(Program::refused(&parse(&fine), &lib, options).is_empty());
+}
+
 /// The view not requesting `shine`: the output says it left out, the glow's input node is
 /// dropped and no edge binds it.
 #[test]

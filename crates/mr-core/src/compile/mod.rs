@@ -137,6 +137,7 @@ pub use frame::{Lives, Output, StoredOutput};
 pub use keep::Keep;
 pub use options::{Builds, OptionDecl, Options};
 pub(crate) use arrived::arrived_id;
+pub(crate) use nodes::{Planned, plan_nodes};
 use engines::Engine;
 pub(crate) use failure::panic_text;
 pub(crate) use late::{carried_late, late_id};

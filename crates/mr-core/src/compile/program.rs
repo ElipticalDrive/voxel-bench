@@ -20,7 +20,7 @@ use super::{
     failure::{Invalid, Refusals, invalid, panic_text},
     fuse::{fused_schedule, fusions},
     late::{Late, shadow_copies},
-    nodes::{Given, Making, make_nodes},
+    nodes::{Given, Making, Planned, make_nodes, plan_nodes},
     options::{Builds, Options},
     order::order,
     place::{handles, host_reads, place},
@@ -154,11 +154,13 @@ impl Program {
             let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
             let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines))?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
+            // The nodes of every producer's part and of the frame checked, no object made: what
+            // each is made of, kept for where it is made.
+            refused.add(split.plan_parts(lib, &gated.gates, inputs));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
-            let make_frame = refused.of(Program::checked(&split.frame, lib, options, given, &reuse))?;
-            // Directly before any code is made: every refusal of the graph, or none. (A
-            // producer's part is checked where it starts, after the frame's code is made: its
-            // check makes its node objects.)
+            let planned = refused.of(plan_nodes(&split.frame, lib, given))?;
+            let make_frame = refused.of(Program::checked(&split.frame, lib, options, given, &reuse, &planned))?;
+            // Directly before any code is made: every refusal of the graph, or none.
             refused.done()?;
             if !make {
                 return Ok(None);
@@ -227,18 +229,17 @@ impl Program {
     }
 
     /// [`Program::compile_with`] of a part of a graph (its frame's, a producer's), expanded and
-    /// split, its arrivals, gates and input nodes given, on the engines `reuse` where it runs on
-    /// them; a crash not contained.
+    /// split, its arrivals, gates and input nodes given, its nodes `planned` ([`plan_nodes`]),
+    /// on the engines `reuse` where it runs on them; a crash not contained.
     pub(crate) fn compile_unguarded(
         graph: &Graph,
         lib: &Library,
         options: Options,
-        arrivals: &[Arrival],
-        gates: &[gate::Gate],
-        inputs: &[crate::input::Input],
+        given: (&[Arrival], &[gate::Gate], &[crate::input::Input]),
         reuse: &[Engine],
+        planned: &[Planned],
     ) -> Result<Program, Vec<Invalid>> {
-        Program::checked(graph, lib, options, (arrivals, gates, inputs), reuse)?()
+        Program::checked(graph, lib, options, given, reuse, planned)?()
     }
 
     /// A part of a graph checked as [`Program::compile_unguarded`] compiles it, no code made: every
@@ -250,9 +251,10 @@ impl Program {
         options: Options,
         (arrivals, gates, inputs): (&'a [Arrival], &'a [gate::Gate], &'a [crate::input::Input]),
         reuse: &[Engine],
+        planned: &[Planned],
     ) -> Result<impl FnOnce() -> Result<Program, Vec<Invalid>> + use<'a>, Vec<Invalid>> {
         let given = Given { arrivals, gates, inputs };
-        let mut m = make_nodes(graph, lib, given, reuse)?;
+        let mut m = make_nodes(graph, lib, given, reuse, planned)?;
         let mut errors = vec![];
         let mut bound = bind_edges(&mut m, graph, arrivals, &mut errors);
         let MadeAgain { arriving, crossings, shadow } = made_again(&mut m, given, &mut bound.late, &mut errors);
