@@ -1786,6 +1786,53 @@ fn new_answer(answers: &[&[u32]], k: usize, words: usize) -> bool {
     of_k.chunks(words).enumerate().any(|(i, x)| answers[..k].iter().all(|a| a.chunks(words).nth(i) != Some(x)))
 }
 
+/// The (input, way) pairs an error's text names: the leading `iINPUTwWAY_` of each node name
+/// (one spliced into a way keeps its way's prefix first).
+fn ways_named(e: &str) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let b = e.as_bytes();
+    for (at, _) in e.match_indices('i') {
+        if at > 0 && !matches!(b[at - 1], b'`' | b' ') {
+            continue;
+        }
+        let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let n = digits(at + 1);
+        if n == 0 || b.get(at + 1 + n) != Some(&b'w') {
+            continue;
+        }
+        let m = digits(at + 2 + n);
+        if m == 0 || b.get(at + 2 + n + m) != Some(&b'_') {
+            continue;
+        }
+        let pair = (e[at + 1..at + 1 + n].parse().unwrap_or(0), e[at + 2 + n..at + 2 + n + m].parse().unwrap_or(0));
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
+/// An error's text with its ways' numbers left out (`i0w3_p` as `i0w*_p`): one per input.
+fn without_ways(e: &str) -> String {
+    let mut out = String::new();
+    let mut rest = e;
+    while let Some(at) = rest.find('w') {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let n = tail[1..].bytes().take_while(u8::is_ascii_digit).count();
+        let input = head.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+        if n > 0 && tail.as_bytes().get(1 + n) == Some(&b'_') && input.starts_with('i') && input[1..].bytes().all(|c| c.is_ascii_digit()) && input.len() > 1 {
+            out.push_str("w*");
+            rest = &tail[1 + n..];
+        } else {
+            out.push('w');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Why one way of a check was refused, by the kinds its errors carry ([`crate::Invalid`]): for a
 /// fault where any error is neither unreachable nor unfit; else for what cannot be reached here
 /// where any is unreachable; else as not fitting.
@@ -1901,50 +1948,24 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // refuses the check whatever else compiles (below), and where it is in the node's own code
     // every candidate meets it, so the search would walk the whole product of the inputs' ways.
     let mut first = None;
-    // Each input's ways alone first, the others at their first: where every way of one input is
-    // refused for parts it does not give what is read of it (the provider's port against the
-    // reader's, the same whatever the other inputs are fed), no candidate of that base can
-    // compile, and the search ends there, failed, naming the input and the parts.
-    let mut lacking: Vec<Option<String>> = vec![];
-    'sets: for (s, (_, feeds)) in candidates.sets.iter().enumerate() {
-        let mut lack = None;
-        for (f, feed) in feeds.iter().enumerate() {
-            let tag = format!("which `i{}w", feed.input);
-            let mut said: Option<String> = None;
-            for w in 0..feed.ways.len() {
-                let mut picks = vec![0; feeds.len()];
-                picks[f] = w;
-                let j = candidates.index(s, &picks);
-                last.borrow_mut().clear();
-                if let Some(p) = compile(j, &[]) {
-                    first = Some((j, p));
-                    break 'sets;
-                }
-                // Refused for what this way gives, or for its own nodes: it cannot feed the input.
-                let text = last.borrow().clone();
-                let own = format!("i{}w{w}_", feed.input);
-                let gives = text.split("; ").find(|e| e.contains(&tag) && e.contains("does not give on demand"));
-                if !text.split("; ").any(|e| e.contains(&own)) {
-                    said = None;
-                    break;
-                }
-                said = said.or(gives.map(str::to_string));
-                if gives.is_none() && w + 1 == feed.ways.len() && said.is_none() {
-                    break;
-                }
-            }
-            if let Some(e) = said {
-                lack = Some(format!("input `{}`: no way of feeding it gives the parts read of it ({e})", feed.c));
-                break;
-            }
+    // A refusal concerns the ways of the inputs its errors name (the nodes of a way are named
+    // `iINPUTwWAY_...`); every candidate holding the ways one error names is refused alike and
+    // is skipped unbuilt, so the walk costs about the sum of the inputs' ways, not their product.
+    // An error naming no way concerns them all: nothing is skipped for it.
+    let mut lacks: Vec<(usize, Vec<(usize, usize)>)> = vec![];
+    let mut traced = true;
+    let (mut skipped, mut built) = (0usize, 0usize);
+    let mut said: Vec<String> = vec![];
+    for k in 0..candidates.len() {
+        let (s, picks) = candidates.locate(k);
+        let feeds = &candidates.sets[s].1;
+        let held = |set: &[(usize, usize)]| set.iter().all(|&(input, w)| feeds.iter().zip(&picks).any(|(f, &p)| f.input == input && p == w));
+        if lacks.iter().any(|(t, set)| *t == s && held(set)) {
+            skipped += 1;
+            continue;
         }
-        lacking.push(lack);
-    }
-    if first.is_none() && !lacking.is_empty() && lacking.iter().all(Option::is_some) {
-        let said: Vec<String> = lacking.into_iter().flatten().collect();
-        return Err(Unscored::failed(said.join("; ")));
-    }
-    for k in (0..candidates.len()).filter(|_| first.is_none()) {
+        last.borrow_mut().clear();
+        built += 1;
         if let Some(p) = compile(k, &[]) {
             first = Some((k, p));
             break;
@@ -1952,6 +1973,24 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         if faulted.get() {
             break;
         }
+        let text = last.borrow().clone();
+        for one in text.split("; ").map(without_ways) {
+            if !said.contains(&one) {
+                said.push(one);
+            }
+        }
+        let sets: Vec<Vec<(usize, usize)>> = text.split("; ").map(ways_named).collect();
+        if text.is_empty() || sets.iter().any(Vec::is_empty) {
+            traced = false;
+        } else {
+            lacks.extend(sets.into_iter().map(|set| (s, set)));
+        }
+    }
+    if std::env::var_os("MR_CHECK_WAYS").is_some() {
+        eprintln!("check ways: built {built}, skipped {skipped}, found {}", first.is_some());
+    }
+    if first.is_none() && traced && !faulted.get() && built > 0 {
+        return Err(Unscored::failed(format!("no way of feeding its inputs meets to give what is read (each refusal of the ways named): {}", said.join("; "))));
     }
     let Some((k0, p0)) = first else {
         return Err(refused(&refusals));
@@ -2217,6 +2256,21 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal's errors name the ways they concern by the leading prefix of each node name
+    /// (a node spliced into a way keeps its way's prefix first); one naming none concerns all.
+    #[test]
+    fn a_refusal_names_the_ways_it_concerns() {
+        let hits = "c.hits: reads the part(s) planted_part of planted type, which `i0w3_p` does not give on demand";
+        let carried = "i0w2_p.hits: carries to a reader the part(s) planted_part, which `i0w2_i6w0_p` does not give on demand";
+        let query = "r.query: reads the part(s) planted_part, which `i6w1_p` does not give on demand";
+        assert_eq!(ways_named(hits), [(0, 3)]);
+        assert_eq!(ways_named(carried), [(0, 2)]);
+        assert_eq!(ways_named(query), [(6, 1)]);
+        assert_eq!(ways_named("c: runs on `cpu` and has no `scalar` code"), []);
+        assert_eq!(without_ways(hits), without_ways(&hits.replace("i0w3_p", "i0w7_p")));
+        assert!(without_ways(carried).contains("`i0w*_i6w*_p`"), "{}", without_ways(carried));
+    }
 
     /// A setting leaving out a feature is judged as a knob's end: an output giving its input
     /// back passes by its reference there, one worse than its record against the reference
