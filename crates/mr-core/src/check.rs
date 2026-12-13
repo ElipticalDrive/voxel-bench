@@ -842,6 +842,26 @@ pub fn my_share<T: Clone, K: PartialEq>(what: &str, items: &[T], key: impl Fn(us
     mine
 }
 
+/// A count a divided test reports whose sum over the whole library must not be zero (something
+/// exists somewhere in it): asserted at once when the run is whole; under a share
+/// ([`part`]) written as the line `what<TAB>n` into `counts-I-of-N.txt` of the directory
+/// `MR_CHECK_COUNTS` names (`scripts/check.py` sets it to its logs; unset, only said), for
+/// `scripts/check.py counts` to sum over the N shares and fail naming a count that is zero or
+/// a share that did not report it. `what` holds no tab or line break.
+pub fn whole_count(what: &str, n: usize) {
+    let Some((i, total)) = part() else {
+        assert!(n > 0, "{what}: zero over the whole run");
+        return;
+    };
+    println!("{what}: share {i}/{total} counts {n}");
+    if let Some(dir) = std::env::var_os("MR_CHECK_COUNTS") {
+        use std::io::Write;
+        let path = std::path::Path::new(&dir).join(format!("counts-{i}-of-{total}.txt"));
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).expect("the counts file");
+        writeln!(file, "{what}\t{n}").expect("the counts file");
+    }
+}
+
 /// `f` of `items` in spans, their results in order, the devices programs open kept open
 /// ([`crate::Keep`]) through each span. Under `MR_CHECK_SPAN=N` a span is N items, the devices
 /// closed after each and the memory freed given back to the system: a software GPU driver

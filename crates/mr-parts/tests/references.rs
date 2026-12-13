@@ -2391,7 +2391,6 @@ fn values_made_for_a_case_meet_it() {
         }
     }
     let jobs = mr_core::check::my_share("values_made_for_a_case_meet_it", &jobs, |_, j| j.0);
-    let whole = mr_core::check::part().is_none();
     let each = |&(_, (name, set_as)): &(Group, (&'static str, SetAs))| match set_as {
         Some((knob, mode, said)) => {
             let mut with = lib.clone();
@@ -2468,8 +2467,8 @@ fn values_made_for_a_case_meet_it() {
     }
     // Per share: each holds some group or none; tried counts the cases it held a group of.
     assert!(tried > 0 || jobs.is_empty(), "no case of the library has values made for it");
-    // Judged by the whole run only: no share holds every case's techniques, so these two
-    // (across the library) cannot hold per share.
-    assert!(stated > 0 || !whole, "no technique stating a case was scored on its made values");
-    assert!(met_only_there > 0 || !whole, "every case is met by values sampled as usual");
+    // Across the library: no share holds every case's techniques, so the whole run asserts
+    // these at once and CI's shares report them for `scripts/check.py counts` to sum.
+    mr_core::check::whole_count("values_made: technique stating a case scored on made values", stated);
+    mr_core::check::whole_count("values_made: case met by values sampled as usual", met_only_there);
 }

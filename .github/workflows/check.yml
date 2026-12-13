@@ -78,3 +78,17 @@ jobs:
         with:
           name: logs-${{ matrix.part }}
           path: target/logs/
+  # The counts the divided tests report (something exists somewhere in the library, which no
+  # share holds whole), summed over the shares' uploaded logs; runs after a red share too, which
+  # then shows as the share missing its counts.
+  counts:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: logs-*
+          path: shares
+      - run: python3 scripts/check.py counts shares

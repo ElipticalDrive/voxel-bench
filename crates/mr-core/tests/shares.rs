@@ -44,3 +44,54 @@ fn the_items_of_one_key_are_never_split() {
         }
     }
 }
+
+#[test]
+fn a_whole_run_asserts_a_count_at_once() {
+    use mr_core::check::{part, whole_count};
+    if part().is_some() {
+        return;
+    }
+    whole_count("something", 1);
+    let zero = std::panic::catch_unwind(|| whole_count("nothing", 0));
+    assert!(zero.is_err(), "a zero count of a whole run passed");
+}
+
+/// `scripts/check.py counts` over made-up files of eight shares: green when each reports every
+/// count and the sums are over zero, red naming the count that is zero, the share that sent no
+/// file and the share lacking a count.
+#[test]
+fn the_counts_of_eight_shares_are_summed_by_check_py() {
+    let (a, b) = ("values_made: technique stating a case scored on made values", "values_made: case met by values sampled as usual");
+    let dir = std::env::temp_dir().join(format!("shares-counts-{}", std::process::id()));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/check.py");
+    let run = |dir: &std::path::Path| {
+        let o = std::process::Command::new("python3").args([script, "counts"]).arg(dir).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let write = |dir: &std::path::Path, skip: Option<usize>, zero: bool, lack: Option<usize>| {
+        std::fs::create_dir_all(dir).unwrap();
+        for i in (0..8).filter(|i| Some(*i) != skip) {
+            let one = if zero { 0 } else { usize::from(i == 3) };
+            let text = if Some(i) == lack { format!("{a}\t{one}\n") } else { format!("{a}\t{one}\n{b}\t{}\n", usize::from(i == 5)) };
+            std::fs::write(dir.join(format!("counts-{i}-of-8.txt")), text).unwrap();
+        }
+    };
+    let green = dir.join("green");
+    write(&green, None, false, None);
+    assert!(run(&green).0, "{}", run(&green).1);
+    let zero = dir.join("zero");
+    write(&zero, None, true, None);
+    let (ok, out) = run(&zero);
+    assert!(!ok && out.contains(&format!("count '{a}' is zero")), "{out}");
+    let killed = dir.join("killed");
+    write(&killed, Some(6), false, None);
+    let (ok, out) = run(&killed);
+    assert!(!ok && out.contains("share 6/8: no counts file"), "{out}");
+    let lacking = dir.join("lacking");
+    write(&lacking, None, false, Some(2));
+    let (ok, out) = run(&lacking);
+    assert!(!ok && out.contains(&format!("share 2/8: reported no count '{b}'")), "{out}");
+    let (ok, out) = run(&dir.join("nothing"));
+    assert!(!ok && out.contains("no counts"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

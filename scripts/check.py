@@ -9,6 +9,7 @@ exists yet.
   scripts/check.py one NAME
   scripts/check.py component NAME [--no-record]
   scripts/check.py records [--self-check]
+  scripts/check.py counts [DIR...]
 
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
@@ -50,7 +51,11 @@ binary's lines, on made lines, alone.
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as processes of at
 most N tests each. `MR_CHECK_PART=I/N` (CI sets it): every N-th of the test processes, from the
-I-th, so N machines hold the whole run between them."""
+I-th, so N machines hold the whole run between them. `counts [DIR...]` (CI's last job, over the
+shares' uploaded logs; locally over target/logs): the counts divided tests report
+(`mr_core::check::whole_count`, `COUNTED` below) summed over the N shares' files `counts-I-of-N.txt`
+found under the directories; it fails naming a count that sums to zero, a share without its file
+or without a count (a killed or red share), and a directory with no counts at all."""
 import collections
 import concurrent.futures
 import os
@@ -97,6 +102,51 @@ if missing := [f for f in files if f not in known]:
 
 
 START = time.monotonic()
+
+# The counts divided tests report (`mr_core::check::whole_count`): each must be in every share's
+# file, and sum to more than zero over the shares.
+COUNTED = [
+    "values_made: technique stating a case scored on made values",
+    "values_made: case met by values sampled as usual",
+]
+
+
+def summed(dirs):
+    """The problems of the counts under `dirs` (files `counts-I-of-N.txt`, lines `name<TAB>n`),
+    one line each, and the sums by name: shares missing, counts missing from a share, counts
+    summing to zero."""
+    files = {}
+    for d in dirs:
+        for f in pathlib.Path(d).rglob("counts-*-of-*.txt"):
+            m = re.fullmatch(r"counts-(\d+)-of-(\d+)\.txt", f.name)
+            files.setdefault(int(m[2]), {}).setdefault(int(m[1]), []).append(f)
+    if not files:
+        return ["no counts-I-of-N.txt file at all: no share reported (the shares were killed or ran no test)"], {}
+    if len(files) > 1:
+        return [f"shares of different divisions: {sorted(files)}"], {}
+    (n, held), = files.items()
+    problems = [f"share {i}/{n}: no counts file (killed, or red before reporting)" for i in range(n) if i not in held]
+    sums = {c: 0 for c in COUNTED}
+    for i, fs in sorted(held.items()):
+        got = {}
+        for f in fs:
+            for line in f.read_text().splitlines():
+                name, _, v = line.rpartition("\t")
+                got[name] = got.get(name, 0) + int(v)
+        for c in COUNTED:
+            if c not in got:
+                problems.append(f"share {i}/{n}: reported no count '{c}'")
+            sums[c] += got.get(c, 0)
+    problems += [f"count '{c}' is zero over all {n} shares" for c, v in sums.items() if v == 0 and not any(c in p for p in problems)]
+    return problems, sums
+
+
+if what[0] == "counts":
+    problems, sums = summed(what[1:] or [logs])
+    print("counts: " + ", ".join(f"{v}" for v in sums.values()) if sums else "counts: none")
+    for p in problems:
+        print(f"!!! {p}")
+    sys.exit(1 if problems else 0)
 
 
 def took():
@@ -275,6 +325,8 @@ def run_tests(files):
     if s != 0:
         return s, t
     names = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
+    for old in logs.glob("counts-*-of-*.txt"):
+        old.unlink()
     if not files or HEAVY & set(files):
         slot()
     # The longest first, by this machine's history (a binary started late that takes as long as
@@ -303,7 +355,7 @@ def run_tests(files):
         opens.unlink(missing_ok=True)
         began = time.monotonic()
         s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log",
-                     {"MR_OPENS": str(opens)})
+                     {"MR_OPENS": str(opens), "MR_CHECK_COUNTS": str(logs)})
         # A binary far over its usual time is said (scripts/checktimes.py keeps the history).
         # (A part's time is no binary's usual time.)
         took_s = time.monotonic() - began
