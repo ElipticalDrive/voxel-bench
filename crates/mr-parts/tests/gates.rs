@@ -709,7 +709,7 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
                 let mut p = compile(&with, &lib).unwrap().unwrap_or_else(|e| panic!("{name}, {edge} gated: {e:?}"));
                 let report = p.edge_shown(k).unwrap().clone();
                 assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
-                assert!(matches!(report.how, EdgeHow::Called | EdgeHow::CompiledIn), "{name}, {edge}: {report}");
+                assert!(matches!(report.how, EdgeHow::Called(_) | EdgeHow::CompiledIn), "{name}, {edge}: {report}");
                 assert!(same(&frames(&mut p), &want), "{name}, {edge} gated at {latency} ms: frames differ");
                 assert!(p.traffic().relayed() > 0, "{name}, {edge}: the relay passed nothing");
                 // From the frame before, through the gate: as the late edge ungated, or refused

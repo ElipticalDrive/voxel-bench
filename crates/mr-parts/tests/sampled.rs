@@ -421,7 +421,7 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
         .edges()
         .iter()
         .filter_map(|e| match &e.how {
-            EdgeHow::Stored(why) => Some(format!("{} ({why})", e.edge)),
+            EdgeHow::Stored(why) | EdgeHow::Called(Some(why)) => Some(format!("{} ({why})", e.edge)),
             _ => None,
         })
         .collect();

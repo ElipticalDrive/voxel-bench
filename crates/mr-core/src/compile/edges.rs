@@ -15,8 +15,9 @@ pub enum EdgeHow {
     /// An open function, compiled into its caller (the caller's API compiles code together; a
     /// native one where the fusion rule's conditions for open functions hold).
     CompiledIn,
-    /// An open function, called through its value at run time (a native caller).
-    Called,
+    /// An open function, called through its value at run time (a native caller); `.0` says why
+    /// it is not compiled in, where its caller's API could compile it in (none: it cannot).
+    Called(Option<String>),
     /// Marked `iterated`: stored, read in the next round of its cycle.
     Iterated,
     /// Marked `late`: stored, read in the next frame.
@@ -125,7 +126,8 @@ impl EdgeShown {
             EdgeHow::Fused => write!(f, "{}: fused", self.edge),
             EdgeHow::Stored(why) => write!(f, "{}: stored ({why})", self.edge),
             EdgeHow::CompiledIn => write!(f, "{}: compiled into its caller", self.edge),
-            EdgeHow::Called => write!(f, "{}: called at run time", self.edge),
+            EdgeHow::Called(None) => write!(f, "{}: called at run time", self.edge),
+            EdgeHow::Called(Some(why)) => write!(f, "{}: called at run time (not compiled in: {why})", self.edge),
             EdgeHow::Iterated => write!(f, "{}: iterated, read in the next round", self.edge),
             EdgeHow::Late => write!(f, "{}: late, read in the next frame", self.edge),
             EdgeHow::Asynchronous { waiting } => write!(
@@ -147,7 +149,7 @@ pub(super) fn check_marks(graph: &Graph, shown: &[EdgeShown], fuse: bool) -> Res
             (EdgeHow::Stored(reason), Some(true)) if fuse => {
                 errors.push(invalid(&shown.edge, format!("marked `fuse`, and it cannot be: {reason}")))
             }
-            (EdgeHow::CompiledIn | EdgeHow::Called, Some(_)) => errors.push(invalid(
+            (EdgeHow::CompiledIn | EdgeHow::Called(_), Some(_)) => errors.push(invalid(
                 &shown.edge,
                 "marked `fuse` or `apart`, and it carries an open function, which always runs where its caller runs",
             )),
@@ -188,14 +190,14 @@ pub(super) fn edge_report(
             } else if e.asynchronous {
                 let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
                 EdgeHow::Asynchronous { waiting }
-            } else if let Some(reason) = why.get(&(n, input)) {
+            } else if let Some(reason) = why.get(&(n, input)).filter(|_| !calls) {
                 EdgeHow::Stored(reason.clone())
             } else if !calls && inline.iter().any(|&(m, _, i)| (m, i) == (n, input)) {
                 EdgeHow::Fused
             } else if calls {
                 let compiled_in = inline.iter().any(|&(m, _, i)| (m, i) == (n, input));
                 if !compiled_in && exec[n].iter().all(|&x| engines[x].facts.native) {
-                    EdgeHow::Called
+                    EdgeHow::Called(why.get(&(n, input)).cloned())
                 } else {
                     EdgeHow::CompiledIn
                 }

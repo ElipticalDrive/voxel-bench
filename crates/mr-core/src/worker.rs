@@ -498,7 +498,7 @@ fn edge_out(m: Out, e: &EdgeShown) -> Out {
         EdgeHow::Fused => m.u32(0),
         EdgeHow::Stored(why) => m.u32(1).str(why),
         EdgeHow::CompiledIn => m.u32(2),
-        EdgeHow::Called => m.u32(3),
+        EdgeHow::Called(why) => option(m.u32(3), why, |m, w| m.str(w)),
         EdgeHow::Iterated => m.u32(4),
         EdgeHow::Late => m.u32(5),
         EdgeHow::Asynchronous { waiting } => option(m.u32(6), waiting, |m, w| m.u64(*w)),
@@ -523,7 +523,7 @@ fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
         0 => EdgeHow::Fused,
         1 => EdgeHow::Stored(m.str()?),
         2 => EdgeHow::CompiledIn,
-        3 => EdgeHow::Called,
+        3 => EdgeHow::Called(optional(m, |m| m.str())?),
         4 => EdgeHow::Iterated,
         5 => EdgeHow::Late,
         6 => EdgeHow::Asynchronous {

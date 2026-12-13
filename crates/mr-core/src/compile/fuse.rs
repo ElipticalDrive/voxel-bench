@@ -52,10 +52,14 @@ pub(super) fn fusions(
                     continue;
                 }
                 if how == Access::Calls {
-                    if open_compiled_in(plan, engines, exec, marks, on, (n, f, input), slot)
-                        && full.contains(&plan.writer[&slot])
-                    {
-                        out.insert((n, f, input));
+                    match open_compiled_in(plan, engines, exec, marks, on, (n, f, input), slot) {
+                        Ok(()) if full.contains(&plan.writer[&slot]) => {
+                            out.insert((n, f, input));
+                        }
+                        Ok(()) | Err(None) => {}
+                        Err(Some(reason)) => {
+                            why.entry((n, input)).or_insert(reason);
+                        }
                     }
                     continue;
                 }
@@ -91,7 +95,7 @@ fn unfit_why(plan: &Plan, n: usize, slot: usize, apart: &HashSet<usize>) -> Stri
 /// the two together. A value the system gives (one that may hold its type's empty value, or
 /// one of a node standing for another's state or for what arrived) is called at run time. On
 /// an API that is not native an open function is compiled into its caller by the API's own
-/// code.
+/// code. Not compiled in: why, where the caller's API compiles code together (none where not).
 fn open_compiled_in(
     plan: &Plan,
     engines: &[Engine],
@@ -100,22 +104,26 @@ fn open_compiled_in(
     on: bool,
     (n, f, input): (usize, usize, usize),
     slot: usize,
-) -> bool {
-    let Some(&(p, g)) = plan.writer.get(&slot) else { return false };
+) -> Result<(), Option<String>> {
+    let Some(&(p, g)) = plan.writer.get(&slot) else { return Err(None) };
     let w = &plan.nodes[p].decl.functions[g];
     let engine = &engines[exec[n][0]];
-    on && !plan.late.contains_key(&slot)
-        && !plan.copies.contains_key(&slot)
-        && !plan.empty.contains_key(&slot)
-        && !plan.shadow.contains_key(&p)
-        && marks.get(&(n, input)) != Some(&false)
-        && exec[n].len() == 1
-        && exec[p] == exec[n]
-        && engine.facts.native
-        && engine.facts.fuses
-        && w.pure
-        && w.writes == [Write::Output { port: plan.writer_port(slot), how: Out::Callable }]
-        && engine.backend.can_fuse(plan, (n, f), (p, g)).is_ok()
+    if !(exec[n].len() == 1 && exec[p] == exec[n] && engine.facts.native && engine.facts.fuses) {
+        return Err(None);
+    }
+    let made_apart = plan.late.contains_key(&slot)
+        || plan.copies.contains_key(&slot)
+        || plan.empty.contains_key(&slot)
+        || plan.shadow.contains_key(&p);
+    if !on {
+        Err(Some("fusion is off".into()))
+    } else if made_apart || marks.get(&(n, input)) == Some(&false) {
+        Err(Some(format!("`{}` is made apart from its caller", plan.name(p, g))))
+    } else if !w.pure || w.writes != [Write::Output { port: plan.writer_port(slot), how: Out::Callable }] {
+        Err(Some(format!("`{}` is not pure or writes more than its open functions", plan.name(p, g))))
+    } else {
+        engine.backend.can_fuse(plan, (n, f), (p, g)).map_err(Some)
+    }
 }
 
 /// Drops from `inline` the open reads of open functions that still run with it (some reader

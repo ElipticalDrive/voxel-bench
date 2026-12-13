@@ -212,7 +212,7 @@ pub(crate) fn outcome(how: &EdgeHow) -> Option<&'static str> {
         EdgeHow::Fused => Some(OUTCOME.fused),
         EdgeHow::Stored(_) => Some(OUTCOME.stored),
         EdgeHow::CompiledIn => Some(OUTCOME.compiled_in),
-        EdgeHow::Called => Some(OUTCOME.called),
+        EdgeHow::Called(_) => Some(OUTCOME.called),
         EdgeHow::Iterated | EdgeHow::Late | EdgeHow::Asynchronous { .. } => None,
     }
 }

@@ -1015,7 +1015,7 @@ fn the_graph_marks_fusion_per_edge() {
         ..Options::default()
     };
     let p = Program::compile_with(&graph("spine.graph"), &lib, off).map(mr_testing::fed).unwrap();
-    assert_eq!(how(&p, &s.camera_in), EdgeHow::Called);
+    assert_eq!(how(&p, &s.camera_in), EdgeHow::Called(Some("fusion is off".into())));
     let p = Program::compile_with(&marked("spine.graph", &s.hits_in, true), &lib, off).map(mr_testing::fed).unwrap();
     assert_eq!(
         how(&p, &s.hits_in),

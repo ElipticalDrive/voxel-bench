@@ -105,7 +105,7 @@ fn a_late_edge_carries_the_previous_frame() {
             let mut plain = plain.unwrap();
             // The edges carrying open functions: called or compiled into their callers.
             let opens: Vec<usize> = (0..g.edges.len())
-                .filter(|&k| plain.edge_shown(k).is_some_and(|e| matches!(e.how, EdgeHow::Called | EdgeHow::CompiledIn)))
+                .filter(|&k| plain.edge_shown(k).is_some_and(|e| matches!(e.how, EdgeHow::Called(_) | EdgeHow::CompiledIn)))
                 .collect();
             let plain = frames(&mut plain, SCREEN, FRAMES);
             let (mut carried, mut opened) = (0, 0);

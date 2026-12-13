@@ -539,7 +539,8 @@ fn how(h: &EdgeHow) -> String {
         EdgeHow::Fused => "fused".into(),
         EdgeHow::Stored(why) => format!("stored: {why}"),
         EdgeHow::CompiledIn => "compiled into its caller".into(),
-        EdgeHow::Called => "called at run time".into(),
+        EdgeHow::Called(None) => "called at run time".into(),
+        EdgeHow::Called(Some(why)) => format!("called at run time, not compiled in: {why}"),
         EdgeHow::Iterated => "iterated: read in the next round".into(),
         EdgeHow::Late => "late: read in the next frame".into(),
         EdgeHow::Asynchronous { waiting } => format!(

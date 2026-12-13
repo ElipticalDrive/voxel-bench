@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, Extent, Feature, FnDecl, Graph, InputElement, Io,
+    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl, Graph, InputElement, Io,
     Library, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted;
@@ -1136,6 +1136,14 @@ fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
         let mut prog = Program::compile_with(&g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}"));
         let sources = seen.recorded();
         assert_eq!(holds(&prog, "l.out -> r.x"), ["twice"], "fuse {fuse}");
+        // Called at run time, not compiled in (its writer states no scalar code), saying why.
+        let edge = prog.edges().iter().find(|e| e.edge == "l.out -> r.x").expect("the edge").clone();
+        match (fuse, &edge.how) {
+            (false, EdgeHow::Called(Some(why))) => assert_eq!(why, "fusion is off"),
+            (true, EdgeHow::Called(Some(why))) => assert!(why.contains("looks"), "{why}"),
+            _ => panic!("not called, or without its reason: {edge}"),
+        }
+        assert!(edge.to_string().contains("not compiled in: "), "{edge}");
         let f = frame(&mut prog);
         assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 5 * v), "fuse {fuse}");
         frames.push(f);
