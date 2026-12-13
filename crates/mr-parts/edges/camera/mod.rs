@@ -418,4 +418,58 @@ mod tests {
         assert_eq!(steps([4.0, 0.0, f32::NAN], [4.0, 0.0, 1.0]), Some(u64::MAX));
         assert_eq!(steps([4.0, 0.0, 1.0], [4.0, 0.0, 1.0]), None);
     }
+
+    /// The WGSL's form of a pinhole's direction in Rust (`PINHOLE_WGSL`, operation by operation).
+    fn wgsl_form(c: &Pinhole, px: [u32; 2], screen: [u32; 2]) -> Vec3 {
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
+        let u = (px[0] as f32 * 2.0 + 1.0 - w) / h * c.half;
+        let v = ((h - 1.0 - px[1] as f32 * 2.0) / h + c.shift) * c.half;
+        let dir = math::add(c.forward, math::add(math::scale(c.right, u), math::scale(c.up, v)));
+        math::scale(dir, 1.0 / math::dot(dir, dir).sqrt())
+    }
+
+    /// The direction in `f64` from the same `f32` axes, rounded once to `f32`.
+    fn exact_direction(c: &Pinhole, px: [u32; 2], screen: [u32; 2]) -> Vec3 {
+        let (w, h) = (f64::from(screen[0]), f64::from(screen[1]));
+        let half = f64::from(c.half);
+        let u = (f64::from(px[0]) * 2.0 + 1.0 - w) / h * half;
+        let v = ((h - 1.0 - f64::from(px[1]) * 2.0) / h + f64::from(c.shift)) * half;
+        let d: Vec<f64> = (0..3)
+            .map(|k| f64::from(c.forward[k]) + f64::from(c.right[k]) * u + f64::from(c.up[k]) * v)
+            .collect();
+        let n = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+        [(d[0] / n) as f32, (d[1] / n) as f32, (d[2] / n) as f32]
+    }
+
+    /// The largest rounding distance per element of each form from the exact direction, over a
+    /// spread of pixels, sizes and fields of view (printed with `--nocapture`).
+    #[test]
+    fn ray_direction_forms_against_f64() {
+        let mut worst = [[0u64; 3]; 2];
+        let mut absolute = [0.0f64; 2];
+        for (eye, target) in [([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), ([3.7, 1.2, -5.3], [0.0, 0.0, 0.0]), ([1.0, 9.0, 2.0], [1.5, 0.0, 2.2])] {
+            for fov in [20.0, 60.0, 90.0, 120.0] {
+                for shift in [0.0, 0.3] {
+                    let c = Pinhole::looking(eye, target, fov, shift);
+                    for screen in [[64, 48], [640, 480], [1920, 1080], [301, 997]] {
+                        for k in 0..4000u32 {
+                            let px = [k.wrapping_mul(2_654_435_761) % screen[0], k.wrapping_mul(40_503) % screen[1]];
+                            let want = exact_direction(&c, px, screen);
+                            let forms = [c.ray(px, screen).dir, wgsl_form(&c, px, screen)];
+                            for (f, got) in forms.iter().enumerate() {
+                                for e in 0..3 {
+                                    worst[f][e] = worst[f][e].max(math::rounding_steps(got[e], want[e]));
+                                    let d = (f64::from(got[e]) - f64::from(want[e])).abs();
+                                    absolute[f] = absolute[f].max(d / math::UNIT_STEP);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("ulp of the element itself from f64: cpu form {:?}, wgsl form {:?}", worst[0], worst[1]);
+        assert!(absolute[0] <= 4.0 && absolute[1] <= 3.0, "{absolute:?}");
+        eprintln!("steps of 2^-24 from f64: cpu form {:.1}, wgsl form {:.1}", absolute[0], absolute[1]);
+    }
 }
