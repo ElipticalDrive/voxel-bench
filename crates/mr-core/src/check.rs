@@ -123,7 +123,8 @@ pub struct Score {
     /// give); none where it lacks none.
     pub variant: Vec<String>,
     /// Whether it was made at an end of a knob's declared range ([`crate::KnobDecl::range`],
-    /// named among its modes): an output giving its input back is then no failure.
+    /// named among its modes) or leaving out a feature (mode `without`): an output giving its
+    /// input back is then no failure, its reference at the same setting judging it.
     pub end: bool,
     /// Its ideal-ness, or why none was made there ([`Unscored`]).
     pub outcome: Result<Ideal, Unscored>,
@@ -1620,11 +1621,13 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         }
     }
     let scored = |(i, w): &(usize, Result<Score, Judged>)| -> Vec<Score> {
-        let at_end = *i >= ended;
         let (modes, place, policy) = match w {
             Ok(s) => return vec![s.clone()],
             Err(w) => w,
         };
+        // A setting leaving out a feature is judged as a knob's end is: without it the technique
+        // may rightly give its input back, its reference at the same setting judging that.
+        let at_end = as_an_end(&c, modes, *i >= ended);
         let r = decl(lib, policy.reference).expect("listed");
         let mut scores = vec![];
         {
@@ -1709,6 +1712,13 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
         sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| [set.clone(), set.into_iter().chain([(f, WITHOUT)]).collect()]).collect();
     }
     sets
+}
+
+/// Whether a score of `c` at `modes` is judged as one at a knob's end (`end`: it is one): so is
+/// one leaving out a feature (a mode naming no knob of `c`), where giving the input back may be
+/// what leaving it out means, its reference at the same setting judging it.
+fn as_an_end(c: &Component, modes: &[(&'static str, Mode)], end: bool) -> bool {
+    end || modes.iter().any(|(k, _)| !c.knobs.iter().any(|d| d.name == *k))
 }
 
 /// The knob settings among `modes` (the others are features left out).
@@ -2161,6 +2171,30 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A setting leaving out a feature is judged as a knob's end: an output giving its input
+    /// back passes by its reference there, one worse than its record against the reference
+    /// still fails; a setting of a knob alone is no end.
+    #[test]
+    fn a_feature_left_out_is_judged_as_an_end() {
+        let knob = crate::KnobDecl { name: "level", default: 1.0, ..Default::default() };
+        let c = Component { knobs: vec![knob], ..Component::new("", crate::node_maker(|_| unreachable!())) };
+        const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
+        let left_out = [("planted_feature", WITHOUT)];
+        assert!(as_an_end(&c, &left_out, false));
+        assert!(!as_an_end(&c, &[("level", Mode { value: 2.0, name: "two" })], false));
+        assert!(as_an_end(&c, &[("level", Mode { value: 2.0, name: "two" })], true));
+        let stored = Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let mut out = Compared::new("out", &stored);
+        out.add_any(&[1, 2], &[&[1, 2]]);
+        out.add_changed("in", &[1, 2], &[1, 2]);
+        let identity = Ideal { equal: 2, total: 2, outputs: vec![out], ..Default::default() };
+        let (_, v) = crate::guard::verdict_of(None, &Ok(identity), as_an_end(&c, &left_out, false));
+        assert!(matches!(v, crate::guard::Verdict::New), "{v:?}");
+        let (was, _) = crate::guard::verdict_of(None, &Ok(score(100, None)), true);
+        let (_, v) = crate::guard::verdict_of(was.as_ref(), &Ok(score(90, Some(3))), as_an_end(&c, &left_out, false));
+        assert!(matches!(v, crate::guard::Verdict::Worse(_)), "{v:?}");
+    }
 
     /// A score of `equal` of 100 elements equal, the others differing by `steps` steps each
     /// (by nothing counted in steps where `None`).

@@ -172,8 +172,10 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("medium", "seen_through")],
         // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 density S
         // (scalar, `BOUND`); on a GPU a few more (its exp and division not correctly rounded),
-        // and under a point light's inverse-square term the point's other rounding there.
-        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 124)]),
+        // and under a point light's inverse-square term the point's other rounding there. On
+        // the CPU 3 steps under a point light (light_mix): conditioning, not rounding, the
+        // inverse-square term magnifying the f32 rounding of the march's point.
+        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 124)]),
         ..Component::new(
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-density span), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-density span) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {

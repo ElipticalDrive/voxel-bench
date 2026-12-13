@@ -852,7 +852,9 @@ is checked at compile time.
     defaults (the modes' combinations as above), never as a product of numbers: a component
     gains at most two settings per such knob, each scored under a key of its own naming the
     end. A value inside the range (an off-value such as `grow` 0) is checked only where the
-    declaration names it as a mode.
+    declaration names it as a mode. **◇** A setting leaving out a feature is judged as a
+    knob's end is: an output giving its input back is no failure there, the reference at the
+    same setting judging it (derived, 2026-12-12).
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
     knob, and the test of membership and the generator staying inside receive the knob's
     value, so the region follows the variant; the number written in the node is only the
