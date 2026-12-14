@@ -49,9 +49,10 @@ fn count : {Any} -> Nat
 sort Technique, Result
 enum Direction = Breadth | Depth
 enum WorldKind = Voxels | Meshes | Splats | DistanceFields | NeuralFields
+enum WorldSize = WorldsBeyondMemory
 enum RendererTrait = Lossy | NoMeshes | NoLighting | NotRealTime | OutOfCore
 enum Platform = IntelCpu | AmdCpu | NvidiaGpu | AmdGpu | IntelIntegrated | Windows | Linux | X11 | Wayland
-enum LongRange = AsLibrary | MachineModel | CompiledOnTheMachine | PrecompiledSubset | BestBuildMode | BeyondMemory | NodeOverDevices
+enum LongRange = AsLibrary | MachineModel | CompiledOnTheMachine | PrecompiledSubset | BestBuildMode | NodeOverDevices
 rel in_scope(Any), supported(Platform), useful(Result), explores(Any, Direction)
 fn performance, speed, quality : Any -> Any
 
@@ -63,6 +64,7 @@ V5  o  must   goal(Project, "understanding how techniques behave") and not goal(
 V6  o  must   all r: Result | useful(r)                      -- a slow technique, a negative result
 V7  o  must   in_scope(Voxels) and in_scope(Meshes)          -- very large, mostly static worlds; fair amounts of mesh animation
 V8  o  must   all t: RendererTrait | in_scope(t)             -- OutOfCore: needs the disk or the network
+V8b o:12-13 must in_scope(WorldsBeyondMemory)                -- held whole by no renderer and no one machine; how it arrives: open
 V9  o  never  in_scope(Splats) or in_scope(DistanceFields) or in_scope(NeuralFields)   -- as the world
 V10 o  must   all p: Platform | supported(p)
 V11 o  never  some c | knows(c, IntelIntegrated)             -- it runs through the standard APIs

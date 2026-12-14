@@ -43,6 +43,10 @@ mesh animation. Renderers that are lossy or cut corners, that have no meshes or 
 that are not real-time, or that need the disk or the network because their data exceeds
 memory.
 
+Worlds larger than memory are in scope (owner, 2026-12-13): a world need not be held whole
+by the renderer or by any one machine. How such a world reaches a renderer (in blocks around
+a viewer, from a server) is an open question below.
+
 **Out of scope.** Other scene representations as the world (splats, signed distance fields,
 neural fields).
 
@@ -58,7 +62,6 @@ hostile to other instruction sets or platforms without a technical reason.
 - every pipeline compiled on the user's machine (the compiler ships with the product), a
   common subset shipped precompiled, and a user-started mode that spends as long as it needs
   on the best build;
-- worlds larger than memory;
 - one node's work split over several devices.
 
 ## Values
@@ -1216,5 +1219,8 @@ is checked at compile time.
 
 ## Open questions
 
+- Worlds larger than memory (in scope, owner 2026-12-13): how a world arrives in pieces, what
+  a renderer may assume of the part it does not hold, and how much of the relation between a
+  server holding the world and the clients viewing it the architecture describes.
 - The form of the world's lighting part: the kinds of light in its list beside direction
   lights (point and area lights, for one).
