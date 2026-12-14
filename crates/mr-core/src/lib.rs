@@ -9,6 +9,7 @@ pub mod check;
 pub mod sample;
 pub mod compile;
 pub mod cores;
+pub mod derive;
 pub mod features;
 pub mod feed;
 pub mod fuzz;

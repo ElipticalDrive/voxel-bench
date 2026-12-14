@@ -146,6 +146,12 @@ pub struct Stored {
     pub input_knobs: &'static [InputKnob],
     /// The form each value written to a port of the type is put in ([`Form`]); `None`: none.
     pub form: Option<Form>,
+    /// A value's elements, for a dynamic form the system makes reading them one per index
+    /// ([`crate::derive`]); `None`: not read so.
+    pub elements: Option<crate::derive::Elements>,
+    /// A value from its elements, for a dynamic form the system makes writing one per index;
+    /// `None`: not written so.
+    pub collect: Option<crate::derive::Collect>,
 }
 
 /// How an [`InputKnob`] makes one element, the `at`th the node hands on, at its node's knobs.
@@ -244,13 +250,14 @@ impl Field {
 impl Stored {
     /// The stored form of `words` words per element, crossing by `upload` and `download`,
     /// stating nothing else: no type in any API's code, no shared name, compared by equality
-    /// only, no fields (`..Stored::new(words, upload, download)`).
+    /// only, no fields, its elements not read nor written one by one
+    /// (`..Stored::new(words, upload, download)`).
     pub fn new(
         words: usize,
         upload: fn(&Value) -> Vec<u32>,
         download: fn(&[u32], Option<Value>) -> Value,
     ) -> Stored {
-        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[], form: None }
+        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[], form: None, elements: None, collect: None }
     }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {

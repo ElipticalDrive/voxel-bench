@@ -64,8 +64,22 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         measure: mr_core::measure_of::<T>(),
         fields: T::FIELDS,
         form: T::FORM.map(|knobs| mr_core::Form { name: T::SHARED.unwrap_or(std::any::type_name::<T>()), apply: form::<T>, knobs }),
+        elements: Some(elements::<T>),
+        collect: Some(collected::<T>),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
     })
+}
+
+/// The values of the field `v`, for a dynamic form the system makes ([`mr_core::derive`]).
+fn elements<T: Element>(v: &mr_core::Value) -> (&dyn std::any::Any, usize) {
+    let f = v.downcast_ref::<Value<T>>().expect("a field of its type");
+    (&f.values, f.values.len())
+}
+
+/// The field of `values` (a `Vec<T>`, the rows written in order), as [`collect`] writes it.
+fn collected<T: Element>(_: [u32; 2], _: [u32; 2], values: Box<dyn std::any::Any>) -> mr_core::Value {
+    let values = *values.downcast::<Vec<T>>().expect("values of the field's type");
+    Box::new(Arc::new(Field { values }) as Value<T>)
 }
 
 /// Fields as a container of elements ([`mr_core::Container`]).

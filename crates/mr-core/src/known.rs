@@ -179,8 +179,20 @@ fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], input
     let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
     for &f in order {
         let extent = extent(c, f, inputs);
-        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![], open_calls: Default::default() };
-        catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
+        let facts = crate::derive::Facts {
+            decl: &c.functions[f],
+            args: crate::derive::arguments(&c.functions[f], c.inputs.len(), &[]),
+            inputs: c.inputs.iter().map(|p| p.stored.as_ref()).collect(),
+            outputs: c.outputs.iter().map(|p| p.stored.as_ref()).collect(),
+        };
+        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![], open_calls: Default::default(), facts };
+        // Its dynamic form made by the system where it has one, else the node's own call.
+        let mut call = |io: &mut Io| {
+            if !c.functions[f].dynamic.is_some_and(|run| run(&mut *node, io)) {
+                node.call(f, io)
+            }
+        };
+        catch_unwind(AssertUnwindSafe(|| call(&mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
         for (p, v) in io.outputs.into_iter().enumerate() {
             if let Some(v) = v {
                 if !c.functions[f].writes_output(p) {

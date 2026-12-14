@@ -144,6 +144,9 @@ pub struct FnDecl {
     /// For a once-a-frame function writing only state: that state only chooses among samplings
     /// the checks hold equally good ([`Samplings`]).
     pub chooses: Option<Samplings>,
+    /// Its dynamic form, made by the system from its element code and these facts
+    /// ([`crate::derived!`]); `None`: its node's own [`DynNode::call`].
+    pub dynamic: Option<crate::derive::Runner>,
 }
 
 /// A once-a-frame function's write of state that only chooses among samplings the checks hold
@@ -160,9 +163,10 @@ pub struct Samplings {
 
 impl FnDecl {
     /// The function `name` over `domain`, stating nothing else: no reads, no writes, not pure,
-    /// code for no API, choosing no sampling (`..FnDecl::new(name, domain)`).
+    /// code for no API, choosing no sampling, its dynamic form its node's own `call`
+    /// (`..FnDecl::new(name, domain)`).
     pub fn new(name: &'static str, domain: Domain) -> FnDecl {
-        FnDecl { name, domain, reads: vec![], writes: vec![], pure: false, apis: vec![], chooses: None }
+        FnDecl { name, domain, reads: vec![], writes: vec![], pure: false, apis: vec![], chooses: None, dynamic: None }
     }
     /// Whether it writes the node's state.
     pub fn writes_state(&self) -> bool {

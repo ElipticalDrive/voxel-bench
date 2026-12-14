@@ -110,13 +110,24 @@ impl Program {
             }).collect(),
             keys: (0..node.slots.len()).map(|_| None).collect(),
             open_calls: self.open_calls.clone(),
+            facts: crate::derive::Facts {
+                decl: &node.decl.functions[f],
+                args: crate::derive::arguments(&node.decl.functions[f], node.bound.len(), &node.knobs.members_in),
+                inputs: node.bound.iter().map(|s| s.and_then(|s| self.plan.ports[s].stored.as_ref())).collect(),
+                outputs: node.slots.iter().map(|&s| self.plan.ports[s].stored.as_ref()).collect(),
+            },
         };
         for (i, m) in crate::members::standing(&node.knobs.members_in) {
             io.inputs[i] = io.inputs[m];
+            io.facts.inputs[i] = io.facts.inputs[m];
         }
-        self.engines[e]
-            .backend
-            .call(self.dynamic[n].as_mut(), self.own_fn.get(&(n, f)).copied().unwrap_or(f), &mut io);
+        // Its dynamic form made by the system where it has one, else its node's own call.
+        let made = node.decl.functions[f].dynamic.is_some_and(|run| run(self.dynamic[n].as_mut(), &mut io));
+        if !made {
+            self.engines[e]
+                .backend
+                .call(self.dynamic[n].as_mut(), self.own_fn.get(&(n, f)).copied().unwrap_or(f), &mut io);
+        }
         // What it wrote on a port of members standing as one member is that member's value.
         for (o, m) in crate::members::standing(&node.knobs.members_out) {
             if io.outputs[m].is_none() {

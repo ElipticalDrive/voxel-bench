@@ -106,6 +106,8 @@ pub struct Io<'a> {
     pub(crate) keys: Vec<Option<Vec<u32>>>,
     /// The program's count of calls through open values' dynamic forms.
     pub(crate) open_calls: std::sync::Arc<crate::OpenCalls>,
+    /// What a dynamic form the system makes reads besides values ([`crate::derive`]).
+    pub(crate) facts: crate::derive::Facts<'a>,
 }
 
 impl Io<'_> {

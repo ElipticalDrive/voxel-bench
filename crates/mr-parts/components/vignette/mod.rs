@@ -6,11 +6,9 @@
 //! quotient, product and sum one correctly rounded operation (in WGSL the quotients by `divide`
 //! and the sums by `exact_sum2`, which no compiler fuses into a product): the words of its
 //! reference.
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -51,12 +49,13 @@ pub fn vignetted(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb) -> Rgb {
     Rgb(c.map(|c| c * k))
 }
 
+/// `vignetted`'s scalar code entry and its dynamic form, made by the system.
+const VIGNETTED: (&str, mr_core::derive::Runner) = crate::apis::scalar::scalar!(vignetted);
+
 impl DynNode for Node {
+    /// Called only through a node wrapping it: its dynamic form is made by the system.
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let (size, w) = (io.extent, io.extent[0]);
-        let out = Field::from_fn(size, io.rows, |px| vignetted(self, px, size, &colours.values[(px[1] * w + px[0]) as usize]));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        (VIGNETTED.1)(self, io);
     }
 }
 
@@ -70,9 +69,10 @@ pub fn component() -> Component {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: true,
             apis: vec!["scalar", "wgsl"],
+            dynamic: Some(VIGNETTED.1),
             ..FnDecl::new("vignetted", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{vignetted}"))],
+        code: vec![("wgsl", WGSL), ("scalar", VIGNETTED.0)],
         meta: &[("is", "technique"), ("effect", "vignetting")],
         ..Component::new(
             "A vignette: each pixel's colour scaled by max(0, 1 - strength · d²), d² 1 at the corners.",

@@ -66,6 +66,17 @@
 mod tests;
 pub mod extension;
 
+/// The code entry of element function `f` (a path to it in the module of the macro's caller,
+/// `scalar!(Node::toned)`) for this API, as a component states it (`("scalar", ENTRY)`), and its
+/// dynamic form made by the system from it ([`mr_core::derived!`], for its declaration's
+/// `dynamic`): the function named once.
+macro_rules! scalar {
+    ($f:path) => {
+        (concat!(module_path!(), "::{", stringify!($f), "}"), ::mr_core::derived!($f))
+    };
+}
+pub(crate) use scalar;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};

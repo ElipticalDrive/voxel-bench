@@ -68,6 +68,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
             pure: false,
             apis: vec![],
             chooses: None,
+            dynamic: None,
         }],
         new,
         code: vec![],
@@ -79,13 +80,13 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     assert!(same(&short, &full));
     let read = Read::Input { input: 0, how: Access::AtOwn };
     let f = FnDecl { reads: vec![read], pure: true, ..FnDecl::new("f", Domain::Once) };
-    let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None };
+    let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, dynamic: None };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
     let u = NodeType { doc: "A type.", inputs: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
-    let full = Stored { words: 2, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[], form: None };
+    let full = Stored { words: 2, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[], form: None, elements: None, collect: None };
     assert_eq!(format!("{s:?}"), format!("{full:?}"));
 }
 

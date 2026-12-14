@@ -565,6 +565,9 @@ fn mark : Edge -> Mark
 fn outcome : Edge -> Outcome
 fn writer : (Function, Input) -> Function
 fn dynamic_form : Any -> Program           -- inputs called indirectly, every output stored
+rel has_code(Function, Any)                -- f states code for the API named
+fn facts : Function -> Any                 -- its domain, reads and writes, as it states them
+fn made : (Any, Any, Any) -> Program       -- what x makes from y and z
 fn build_mode : Program -> BuildMode
 fn comparisons : Any -> Nat                -- frames run beside what is replaced
 fn instruction_set : Build -> Any
@@ -621,6 +624,8 @@ C12a p never  looks_inside(System, "functions") unless "a measured gap demands i
 C13 o  must   all c: Component | "c ships compiled once as dynamic_form(c)"
 C13a o must   all g: Graph | valid(g) => runs(dynamic_form(g), g)          -- at once
 C13b o must   all b: Build | "b is the optimised build, checked against the dynamic form" and ready(b) => replaces(b, dynamic_form(g))
+C13d p must   all f: Function | has_code(f, "the scalar API") => dynamic_form(f) = made(System, element(f), facts(f))
+                and no x | "x is f's own loop, read or write"   -- [A4a] [C13]
 C14 p  default all p: Program | build_mode(p) = Background
               -- the dynamic form runs at once; the built form replaces it between two frames when every build is ready
 C14a p must   all b: Build | failed(b) => shows(System, b) and "the dynamic form runs on"
