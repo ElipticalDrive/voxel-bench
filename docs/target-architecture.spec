@@ -249,6 +249,7 @@ G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it sto
 G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no lighting part"
 G8k o:12-08 never "an edge type for lights or lighting of any kind"   -- light reaches a node only as the world edge's lighting part
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
+G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
 G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
               -- the program's way of talking to the renderer, in the graph's own representation

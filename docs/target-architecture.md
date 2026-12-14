@@ -245,6 +245,11 @@ hostile to other instruction sets or platforms without a technical reason.
   this part of the world edge: there is no edge type for lights or lighting of any kind. The
   part holds a list of lights; a sun is a direction light with an angular size in it, and
   sunlight is no concept within the graph.
+  A light's size is one feature, extent, stated by the view beside lighting and read only by
+  the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
+  it every light is seen at its centre, one ray along the one reduction of a light to a
+  point. A view asking it is refused for a graph holding any reader that sees lights only at
+  their centre, a medium included.
   Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
   world's media, as data of the world beside its lights: each a participating medium fully
   described, where it lies (a box), what it takes away of the light per unit of distance and
