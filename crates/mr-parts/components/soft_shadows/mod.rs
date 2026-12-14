@@ -5,7 +5,8 @@
 //! direction light's disc of its angular size, an area's edges), (x, y) the pixel's place i on
 //! the light's shape (`lights::Shape::place`, divided by 2048), each step an f32 one; the share
 //! k / rays correctly rounded (in WGSL by `field::map::quotient_wgsl!`). A light of no extent (angular
-//! size 0, a point): one ray along d, the shading of one shadow ray bit for bit. Scalar by its
+//! size 0, a point), or made without the feature `extent` (its lights read `lights::across`):
+//! one ray along d, the shading of one shadow ray bit for bit. Scalar by its
 //! node object (its query read as one of plain hits) and built together by its element function
 //! (per holding of its hits and of its query); WGSL calling the query as primary rays do.
 use std::marker::PhantomData;
@@ -13,7 +14,7 @@ use std::marker::PhantomData;
 use crate::edges::{
     camera::Camera,
     field,
-    the_world::lighting::{lights::{self, Light}, sky::{self, sun, Lights}},
+    the_world::lighting::{lights::{self, Extended, Light}, sky::{self, sun, Lights}},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
 };
@@ -25,8 +26,13 @@ use crate::image::Rgb;
 const MOST: u32 = 16;
 
 /// The share of `light` seen from `origin` along `d` at pixel `px` by `rays` rays across its
-/// extent, by a query of hits holding `I`.
-fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32) -> f32 {
+/// extent where `across` (made with the feature `extent`), else by one ray along `d`, by a query
+/// of hits holding `I`.
+#[allow(clippy::too_many_arguments)]
+fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32, across: bool) -> f32 {
+    if !across {
+        return sunlit_shading::shadow(query, origin, light, d);
+    }
     let (u, v) = lights::extent(light, origin);
     if u.iter().chain(&v).all(|&c| c == 0.0) {
         return sunlit_shading::shadow(query, origin, light, d);
@@ -44,17 +50,17 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Li
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, by a query of hits holding `I` (none
-/// of its parts read).
+/// of its parts read), each light across its extent where `across`.
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
-    sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, o, li, d, px, rays))
+    sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, o, li, d, px, rays, across))
 }
 
 /// The same per pixel, in WGSL: the side's light unoccluded, each light seen by the share of
@@ -72,11 +78,16 @@ fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.
 
 // A light of no extent: one ray along d (one cast site only: a second one beside the loop's
 // kept the GPU from ending).
+// Made without the feature extent: the same, every light of no extent.
 fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
     let e = light_extent(l, origin);
     let u = e[0];
     let v = e[1];
+$with extent
     let none = all(u == vec3<f32>(0.0)) && all(v == vec3<f32>(0.0));
+$else
+    let none = true;
+$end
     let reach = light_reach(l, origin);
     let rays = select(clamp(u32($knob.rays), 1u, 16u), 1u, none);
     var free = 0;
@@ -118,11 +129,12 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     _: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), px, node.rays, list, l, ls, query, pics.map(|p| &**p)).0)
+    let across = mr_core::holds::<F, Extended>();
+    Rgb(shade(h, &cam.ray(px, extent), px, node.rays, across, list, l, ls, query, pics.map(|p| &**p)).0)
 }
 ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    [textures: Textured => ref pics: Option<&pictures::Value>, extent: Extended]);
 
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -133,8 +145,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let rays = self.rays;
-        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, i.list, &i.sky, i.lights, i.query, i.pics));
+        let (rays, across) = (self.rays, mr_core::holds::<F, Extended>());
+        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
@@ -151,13 +163,13 @@ impl mr_core::PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
+        inputs: sunlit_shading::ports_reading(sunlit_shading::hits(), sky::lit::port("sky"), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.to_vec(),
         functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),
+            ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, extent])),
         ],
         meta: &[("is", "technique"), ("light", "soft")],
         // Rounding: exact on the CPU; on a GPU the hit point rounds otherwise (the camera's ray

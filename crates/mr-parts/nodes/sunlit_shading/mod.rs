@@ -53,12 +53,17 @@ pub fn node_type() -> NodeType {
 /// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`), `lights` (the list,
 /// declaring `lights::WGSL`), `camera`, `query`, `pictures` (only with textures).
 pub fn ports(hits: Port, sky: Port) -> Vec<Port> {
+    ports_reading(hits, sky, lights::reading("lights"))
+}
+
+/// [`ports`], the lights read by `lights` (a port of [`lights::reading`] or [`lights::across`]).
+pub fn ports_reading(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
     vec![
         hits,
         camera_data::port("view"),
         the_world::port("materials").reads("materials.colours"),
         sky,
-        lights::reading("lights"),
+        lights,
         camera::port("camera"),
         ray_query::port("query"),
         the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),

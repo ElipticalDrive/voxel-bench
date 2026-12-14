@@ -1,7 +1,7 @@
 # The reference renderer under the world's lights with soft shadows: the reference renderer's
 # camera, cells and rays, shaded by the reference of soft shadows. What a pipeline shading by
 # soft shadows is checked against.
-input view : camera data w=320 h=200
+input view : camera data w=320 h=200 extent=1
 node cam = pinhole_reference
 edge view -> cam.view
 input world : world

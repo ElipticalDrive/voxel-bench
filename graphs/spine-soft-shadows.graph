@@ -1,6 +1,6 @@
 # The spine shaded under the world's lights by soft shadows: shadow rays towards places across
 # each light's extent through the same walk, the sky the world's.
-input view : camera data w=320 h=200
+input view : camera data w=320 h=200 extent=1
 node cam = pinhole_camera
 edge view -> cam.view
 input world : world

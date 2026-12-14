@@ -78,6 +78,16 @@ pub const MIP_LEVELS: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Extent: a light's size, a direction light's disc and an area light's parallelogram alike,
+/// shadow rays cast towards places across it. Without it every light is seen at its centre (one
+/// ray along `lights::toward`, the hard shadow); a port reading lights across their extent
+/// declares it.
+pub const EXTENT: Feature = Feature {
+    name: "extent",
+    doc: "a light's size (a direction light's disc, an area light's parallelogram), shadow rays towards places across it; without it: each light seen at its centre, one ray towards it",
+    concerns: &[COLOUR],
+};
+
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
 pub const fn part(f: Feature) -> TypePart {

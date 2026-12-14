@@ -13,12 +13,26 @@
 //! the point (0, 0), its centre), and meets the light at `t` = [`reach`] in units of that
 //! direction; the light's direct term applies where it meets nothing before. A direction
 //! light's extent is 0 at angular size 0, so every such ray is `toward` itself: the hard shadow
-//! exactly.
+//! exactly. [`toward`] is the one reduction of a light to a point: a reader casting rays across
+//! its extent does so only with the feature [`EXTENT`] (its lights input [`across`]); every other
+//! reader, and that one without the feature, sees each light at its centre, one ray along
+//! [`toward`].
 pub mod day;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Number, Port, Stored, TypePart, Vec3, measure_of};
+
+pub use crate::featured::EXTENT;
+
+/// [`EXTENT`] as a member of the set of features a node is made with (`crate::featured`).
+pub struct Extended;
+
+impl ElementPart for Extended {
+    const PART: TypePart = crate::featured::part(EXTENT);
+    type Value = ();
+    const NONE: () = ();
+}
 
 /// How far a shadow ray towards a direction light goes, in units of its direction.
 pub const FAR: f32 = 1000.0;
@@ -371,6 +385,12 @@ pub fn port(name: &'static str) -> Port {
 /// functions of a light in WGSL: declaring [`WGSL`].
 pub fn reading(name: &'static str) -> Port {
     crate::edges::the_world::port(name).reads("lighting.lights").code("wgsl", WGSL)
+}
+
+/// [`reading`], of a shader casting rays across each light's extent only with [`EXTENT`]: the
+/// lights read with it, declaring the feature.
+pub fn across(name: &'static str) -> Port {
+    reading(name).reads_with("lighting.lights", EXTENT)
 }
 
 #[cfg(test)]

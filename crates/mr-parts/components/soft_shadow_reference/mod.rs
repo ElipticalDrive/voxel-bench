@@ -4,7 +4,8 @@
 //! i towards d + x u + y v, d the light's direction and (u, v) its `lights::extent`, (x, y) the
 //! pixel's place i on the light's shape (`lights::Shape::place` over 2048), the direction
 //! computed in f64, rounded to f32 only as the ray is cast; the share k / rays in f64, rounded
-//! to f32. A light of no extent: one ray along d. It takes the technique's own places, so its
+//! to f32. A light of no extent, or made without the feature `extent` (its lights read
+//! `lights::across`): one ray along d. It takes the technique's own places, so its
 //! score shows f32 rounding alone, nothing of the sampling error: that the places sample the
 //! shape rightly is shown against [`seen_fraction`], the seen fraction of the shape itself (its
 //! unit tests).
@@ -18,7 +19,7 @@ use crate::edges::{
     the_world::lighting::sky::{self, sun, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
     ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
-    the_world::lighting::lights::{self, Light},
+    the_world::lighting::lights::{self, Extended, Light},
 };
 use mr_core::{Component, DynNode, Io, Ray};
 use crate::image::Rgb;
@@ -59,9 +60,9 @@ pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3
 
 /// The share of `rays` rays from `origin` towards `light`'s shape meeting nothing
 /// of `query`, ray i at `place(i)` (on the shape in units of 1 / `sky::sun::HALF`), its
-/// direction in f64 ([`towards`]), the share in f64; no extent: one ray along d.
-fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, rays: u32, place: impl Fn(u32) -> [i32; 2]) -> f64 {
-    let one = narrow(light, origin);
+/// direction in f64 ([`towards`]), the share in f64; no extent, or not `across`: one ray along d.
+fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, rays: u32, across: bool, place: impl Fn(u32) -> [i32; 2]) -> f64 {
+    let one = !across || narrow(light, origin);
     let rays = if one { 1 } else { rays };
     let reach = lights::reach(light, origin);
     let free = (0..rays)
@@ -81,7 +82,7 @@ fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: 
 /// The colour of hit `h`, met along `ray` at pixel `px`, by a query of hits holding `I` (none
 /// of its parts read).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F: Set>(
     h: &Hit<S>, ray: &Ray, px: [u32; 2], node: &Node<F>, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
@@ -89,7 +90,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F>(
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
-    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, |i| lights::shape(li).place(px, i)) as f32)
+    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, mr_core::holds::<F, Extended>(), |i| lights::shape(li).place(px, i)) as f32)
 }
 
 /// The node: the parts its hits hold and its rays per hit and light.
@@ -121,7 +122,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
 }
 ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    [textures: Textured => ref pics: Option<&pictures::Value>, extent: Extended]);
 
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -150,11 +151,11 @@ impl mr_core::PickParts for Make {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
+        inputs: sunlit_shading::ports_reading(sunlit_shading::hits(), sky::lit::port("sky"), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.to_vec(),
         functions: vec![sunlit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]))],
+        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, extent]))],
         meta: &[("is", "reference"), ("light", "soft")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
