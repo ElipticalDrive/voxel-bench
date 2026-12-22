@@ -23,6 +23,9 @@ pub struct Port {
     /// The type's stored form, if it has one: values as words, how they cross between
     /// devices and how code of an API that holds words sees them.
     pub stored: Option<Stored>,
+    /// How values of the type divide into pieces and join back, if it states so
+    /// ([`crate::Split`]).
+    pub splitting: Option<crate::Splitting>,
     /// For a type of open functions answering with elements of a stored type (a ray query's
     /// hits): the stored form of a container of them, so code names the element as a stored
     /// port's (its declarations are the port's).
@@ -186,6 +189,7 @@ impl Port {
             ty_name: std::any::type_name::<T>(),
             code: vec![],
             stored: None,
+            splitting: None,
             element: None,
             need: Need::Always,
             asynchronous: false,
@@ -214,6 +218,12 @@ impl Port {
     /// A port of a type of category `category` (for the edge type's constructor).
     pub fn category(mut self, category: Category) -> Port {
         self.category = Some(category);
+        self
+    }
+    /// A port of a type whose values divide into pieces as `S` states (for the edge type's
+    /// constructor).
+    pub fn splits<S: crate::Split>(mut self) -> Port {
+        self.splitting = Some(crate::Splitting::of::<S>());
         self
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
@@ -340,6 +350,7 @@ impl Port {
             ty_name: v.ty_name,
             code,
             stored: v.stored,
+            splitting: v.splitting,
             element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,
@@ -366,6 +377,7 @@ impl Port {
             ty_name: v.ty_name,
             code: v.code,
             stored: v.stored,
+            splitting: v.splitting,
             element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,

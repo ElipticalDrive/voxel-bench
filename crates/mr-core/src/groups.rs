@@ -145,7 +145,7 @@ pub(crate) fn outputs(graph: &Graph) -> Vec<(String, End)> {
 }
 
 /// The port of output `end` as declared, or why there is none.
-fn output(graph: &Graph, lib: &Library, end: &End) -> Result<Port, String> {
+pub(crate) fn output(graph: &Graph, lib: &Library, end: &End) -> Result<Port, String> {
     let of_type = |ty: &str| crate::input::stored_type(lib, ty);
     if let Some(i) = graph.inputs.iter().find(|i| i.name == end.node) {
         return of_type(&i.ty);

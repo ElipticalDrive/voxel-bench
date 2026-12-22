@@ -104,9 +104,9 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     writeln!(out, "pub fn program(s: &Structure) {{").unwrap();
     // A unit driven by one stated later is given it once every unit is there.
     let topology = &graph.topology;
-    for UnitSpec { name, devices, cores, driver, .. } in &topology.units {
+    for UnitSpec { name, devices, cores, driver, .. } in topology.units.iter().filter(|u| !u.is_group()) {
         let refers = graph.nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
-        let used = refers.flatten().any(|u| u == name) || driver.is_some();
+        let used = refers.flatten().chain(topology.units.iter().flat_map(|u| &u.members)).any(|u| u == name) || driver.is_some();
         let lead = format!("{}s.unit({})", bound(used, of(&units, "unit", name)?), list(devices));
         let named = [format!(".named({name:?})")].into_iter();
         statement(&mut out, &lead, &named.chain(cores.map(|n| format!(".cores({n})"))).collect::<Vec<_>>());
@@ -114,6 +114,12 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     for UnitSpec { name, driver, .. } in &topology.units {
         let Some(driver) = driver else { continue };
         statement(&mut out, &of(&units, "unit", name)?, &[format!(".driven_by({})", of(&units, "unit", driver)?)]);
+    }
+    for group in topology.units.iter().filter(|u| u.is_group()) {
+        let members = group.members.iter().map(|m| of(&units, "unit", m)).collect::<Result<Vec<_>, _>>()?;
+        let used = graph.nodes.iter().any(|n| n.unit.as_ref() == Some(&group.name));
+        let lead = format!("{}s.work_group(&[{}])", bound(used, of(&units, "unit", &group.name)?), members.join(", "));
+        statement(&mut out, &lead, &[format!(".named({:?})", group.name)]);
     }
     if let Some(name) = &topology.default {
         statement(&mut out, &format!("s.default_unit({})", of(&units, "unit", name)?), &[]);

@@ -482,6 +482,7 @@ impl Program {
         for (m, _) in nodes {
             let p = &self.plan.nodes[m];
             self.dynamic[m] = (p.decl.new)(&p.knobs);
+            self.mates.remove(&m);
         }
         Ok(())
     }

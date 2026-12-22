@@ -31,6 +31,7 @@ pub mod renderer;
 pub mod requested;
 mod scheduler;
 pub mod speed;
+pub mod split;
 pub mod structure;
 pub mod tally;
 pub mod topology;
@@ -44,6 +45,7 @@ pub use backend::{
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Options, Program, REPLACES, SwapCheck, refuse};
 pub use graph::Graph;
 pub use open_calls::OpenCalls;
+pub use split::{Across, Split, Splitting};
 pub use structure::Structure;
 pub use math::{Ray, Vec3};
 pub use model::{

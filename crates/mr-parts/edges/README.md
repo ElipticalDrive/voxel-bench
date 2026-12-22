@@ -26,3 +26,8 @@ default that is always right, and perhaps an adapter giving it from the type's o
 (slower). A provider offers it (`Port::offers`); a reader has code with it and code without
 (`Port::chooses`, chosen at compile time from what its input offers) or requires it
 (`Port::requires`: the provider's own, else the adapter). `show` says per edge which came.
+
+A type whose values can be worked on in pieces states how, once (`mr_core::Split`, on its port by
+`Port::splits`): how a value divides among the members of a work group, how the pieces join back,
+and how far a piece reads into its neighbours. The generic parts `split` and `join` then work on
+it, as does splitting a node across devices; a type stating none is not split.

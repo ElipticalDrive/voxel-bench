@@ -134,6 +134,10 @@ impl Program {
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut refused = Refusals::default();
             refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
+            // The generic parts made for the types bound to them; the graph as given is kept.
+            let given_graph = graph;
+            let (typed, made_with) = refused.of(crate::split::typed(graph, lib))?;
+            let (graph, lib) = (&*typed, &*made_with);
             let (mut featured, features, origins, lacking) = refused.of(crate::features::apply_with_origins(graph, lib))?;
             refused.add(lacking);
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
@@ -231,7 +235,7 @@ impl Program {
             }
             program.joins = joined.into_iter().map(|j| j.join).collect();
             program.edge_of = origins;
-            program.source = Some((graph.clone(), options));
+            program.source = Some((given_graph.clone(), options));
             program.features = features;
             Ok(Some(program))
         }))
@@ -286,7 +290,7 @@ impl Program {
         let Edges { iterated, ends, .. } = bound;
         let Making { nodes, objects, exec, engines, slot_count, empty, feature_own, .. } = m;
         let is_gate = |n: &Node| gates.iter().any(|g| g.node == n.id) && !arrivals.iter().any(|a| a.node == n.id);
-        let hands_on = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
+        let mut hands_on: HashSet<usize> = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
         let mut plan = Plan {
             nodes,
             writer,
@@ -331,6 +335,14 @@ impl Program {
         };
         let by_id: HashMap<String, Placed> = graph.nodes.iter().filter_map(place).collect();
         let places: Vec<Option<Placed>> = plan.nodes.iter().map(|n| by_id.get(&n.id).cloned()).collect();
+        // Where each member of a work group runs its share of a node on the group.
+        let shared = |spec: &crate::graph::NodeSpec| {
+            let group = graph.topology.unit(spec.unit.as_deref()?).filter(|u| u.is_group())?;
+            let members = group.members.iter().map(|m| scheduler.placed(&spec.id, Some(m), false)).collect();
+            Some((spec.id.clone(), members))
+        };
+        let by_id: HashMap<String, Vec<Placed>> = graph.nodes.iter().filter_map(shared).collect();
+        let members: Vec<Vec<Placed>> = plan.nodes.iter().map(|n| by_id.get(&n.id).cloned().unwrap_or_default()).collect();
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -359,6 +371,7 @@ impl Program {
                 return Err(refused);
             }
             let mut dynamic = made;
+            hands_on.extend((0..dynamic.len()).filter(|&n| dynamic[n].hands_on()));
             let refused = words_refused(wanted, &dynamic);
             if !refused.is_empty() {
                 return Err(refused);
@@ -400,6 +413,9 @@ impl Program {
                 dynamic,
                 exec,
                 places,
+                members,
+                mates: HashMap::new(),
+                pieces: HashMap::new(),
                 scheduler,
                 engines,
                 schedule: form.schedule,

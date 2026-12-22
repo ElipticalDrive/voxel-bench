@@ -40,7 +40,7 @@
 //!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for as a graph, after what it is: a node after its component, an input node after
-//! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), an output
+//! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), a work group `work_group`, an output
 //! after the port it shows (an input node's or a whole group's: that one). Where that name is taken a number
 //! follows it, the first free from 2; objects named so are named in the order they were created,
 //! after every name given. Two objects given one name are refused, for a name says which is
@@ -113,6 +113,7 @@ struct MadeUnit {
     devices: Vec<String>,
     cores: Option<usize>,
     driver: Option<usize>,
+    members: Vec<usize>,
 }
 
 struct MadeInput {
@@ -253,7 +254,22 @@ impl Structure {
     /// CPU unless [`Unit::cores`] says how many; on any other it is driven by a unit that does.
     pub fn unit(&self, devices: &[&str]) -> Unit<'_> {
         let all = &mut self.made.borrow_mut().units;
-        all.push(MadeUnit { name: None, devices: owned(devices), cores: None, driver: None });
+        all.push(MadeUnit { name: None, devices: owned(devices), cores: None, driver: None, members: vec![] });
+        Unit { of: self, at: all.len() - 1 }
+    }
+
+    /// A work group: `units` standing together in the place of one. A node put on it
+    /// ([`Node::within`]) is run by each of them, over a piece of what it reads, which a node
+    /// `split` makes of a value; a node `join` makes one value of what they write
+    /// ([`crate::split`]).
+    pub fn work_group<'s>(&'s self, units: &[Unit<'s>]) -> Unit<'s> {
+        units.iter().for_each(|u| self.own(u.of, "a work group is given"));
+        if units.is_empty() {
+            self.made.borrow_mut().wrong.push("a work group of no unit".into());
+        }
+        let members = units.iter().map(|u| u.at).collect();
+        let all = &mut self.made.borrow_mut().units;
+        all.push(MadeUnit { name: None, devices: vec![], cores: None, driver: None, members });
         Unit { of: self, at: all.len() - 1 }
     }
 
@@ -318,7 +334,7 @@ impl Structure {
         if let Some(wrong) = made.wrong.first() {
             return Err(wrong.clone());
         }
-        let given = made.units.iter().map(|k| (k.name.as_ref(), k.devices.join("_")));
+        let given = made.units.iter().map(|k| (k.name.as_ref(), if k.members.is_empty() { k.devices.join("_") } else { "work_group".into() }));
         let units = names("unit", given, [])?;
         // Input nodes, nodes and groups are named together, in that order.
         let words = |ty: &str| ty.split_whitespace().collect::<Vec<_>>().join("_");
@@ -342,7 +358,8 @@ impl Structure {
         let mut g = Graph::default();
         for (k, name) in made.units.iter().zip(&units) {
             let driver = k.driver.map(|d| units[d].clone());
-            g.topology.units.push(UnitSpec { name: name.clone(), devices: k.devices.clone(), cores: k.cores, driver, ..UnitSpec::default() });
+            let members = k.members.iter().map(|&m| units[m].clone()).collect();
+            g.topology.units.push(UnitSpec { name: name.clone(), devices: k.devices.clone(), cores: k.cores, driver, members, ..UnitSpec::default() });
         }
         g.topology.default = made.default.map(|d| units[d].clone());
         for (i, name) in made.inputs.iter().zip(&inputs) {

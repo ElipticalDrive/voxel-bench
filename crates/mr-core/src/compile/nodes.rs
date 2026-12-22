@@ -117,15 +117,18 @@ pub(super) fn default_knobs(decl: &Component) -> Knobs {
 /// The devices of each unit by name, those of the default unit under no name; and the host's, where
 /// the nodes the system itself makes run.
 struct Units<'a> {
-    by_name: HashMap<Option<&'a str>, Vec<usize>>,
-    host: Vec<usize>,
+    /// A work group's are those of each of its members, apart; any other's are one list.
+    by_name: HashMap<Option<&'a str>, Vec<Vec<usize>>>,
+    host: Vec<Vec<usize>>,
 }
 
 /// The devices (indices) of the units of `graph`.
 fn units<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> Units<'a> {
-    let host: Vec<usize> = devices.host.into_iter().collect();
-    let mut by_name: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
-    for UnitSpec { name, devices: list, .. } in &graph.topology.units {
+    let host: Vec<Vec<usize>> = vec![devices.host.into_iter().collect()];
+    let mut by_name: HashMap<Option<&str>, Vec<Vec<usize>>> = HashMap::new();
+    // Work groups last: made of the others.
+    let (groups, single): (Vec<_>, Vec<_>) = graph.topology.units.iter().partition(|u| u.is_group());
+    for UnitSpec { name, devices: list, members, .. } in single.into_iter().chain(groups) {
         let mut ds = vec![];
         for d in list {
             match devices.slots.iter().position(|s| s.name == d) {
@@ -137,7 +140,10 @@ fn units<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> 
                 }
             }
         }
-        if by_name.insert(Some(name), ds).is_some() {
+        // A member that is not there is refused with the topology.
+        let apart = members.iter().filter_map(|m| by_name.get(&Some(m.as_str()))?.first().cloned());
+        let all = if members.is_empty() { vec![ds] } else { apart.collect() };
+        if by_name.insert(Some(name), all).is_some() {
             errors.push(invalid(name, "a second unit with this name"));
         }
     }
@@ -252,9 +258,23 @@ fn checked(
     let (decl, own) = crate::features::strip(decl, &graph.without(id));
     let unit = if given.systems(id) { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
     let unit = unit.ok_or_else(|| wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())))?;
-    let chosen = choose(lib, devices, unit, spec, &decl)?;
-    if chosen.len() > 1 {
-        splits(&decl).map_err(|e| Invalid::unfit(id, e))?;
+    let group = !given.systems(id) && spec.unit.as_deref().and_then(|u| graph.topology.unit(u)).is_some_and(UnitSpec::is_group);
+    let mut chosen = vec![];
+    for member in unit {
+        let on = choose(lib, devices, member, spec, &decl)?;
+        if group && on.len() > 1 {
+            return Err(wrong("is on a work group, whose members each run it on one device; it names several".into()));
+        }
+        chosen.extend(on);
+    }
+    if group || chosen.len() > 1 {
+        splits(&decl, group).map_err(|e| Invalid::unfit(id, e))?;
+    }
+    if group && chosen.len() > 1
+        && let Some(f) = decl.functions.iter().find(|f| matches!(f.domain, Domain::Items { .. }))
+        && let Some((name, _)) = chosen.iter().map(|&(_, a)| &lib.apis()[a]).find(|(_, a)| !a.facts.native)
+    {
+        return Err(Invalid::unfit(id, format!("is on a work group, and `{}` runs over the items of a piece, which `{name}` has no way to be given", f.name)));
     }
     Ok((decl, own, chosen))
 }

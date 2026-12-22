@@ -20,7 +20,7 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::image::{Image, Rgb};
-use mr_core::{Category, Element, Family, Parts, Port, Stored};
+use mr_core::{Across, Category, Element, Family, Parts, Port, Split, Stored};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field<T> {
@@ -67,6 +67,40 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         elements: Some(elements::<T>),
         collect: Some(collected::<T>),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
+    }).splits::<Field<T>>()
+}
+
+/// How a field divides: into tiles, each the whole width of some rows (what a function over a
+/// grid can be asked to cover, [`mr_core::Io::rows`]), joined row after row. A tile reads any
+/// distance into its neighbours: the tile a cell lies in answers for it.
+impl<T: Element> Split for Field<T> {
+    type Value = Value<T>;
+    const REACH: Across = Across::Anywhere;
+    fn count(v: &Value<T>) -> usize {
+        v.values.len()
+    }
+    fn piece(v: &Value<T>, [first, end]: [u32; 2]) -> Value<T> {
+        Arc::new(Field { values: copies(&v.values[first as usize..end as usize]).collect() })
+    }
+    fn join(pieces: Vec<Value<T>>) -> Value<T> {
+        let mut values = Vec::with_capacity(pieces.iter().map(|p| p.values.len()).sum());
+        for piece in pieces {
+            match Arc::try_unwrap(piece) {
+                Ok(own) => values.extend(own.values),
+                Err(held) => values.extend(copies(&held.values)),
+            }
+        }
+        Arc::new(Field { values })
+    }
+}
+
+/// The elements `of` again, each through its words.
+fn copies<T: Element>(of: &[T]) -> impl Iterator<Item = T> {
+    let mut words = Vec::with_capacity(T::WORDS);
+    of.iter().map(move |e| {
+        words.clear();
+        e.write(&mut words);
+        T::read(&words)
     })
 }
 
@@ -301,13 +335,7 @@ fn form<T: Element>(v: &mut mr_core::Value, knobs: &[f64], code: mr_core::Native
     match Arc::get_mut(v) {
         Some(f) => f.values = std::mem::take(&mut f.values).into_iter().map(formed).collect(),
         None => {
-            let mut words = Vec::with_capacity(T::WORDS);
-            let values = v.values.iter().map(|e| {
-                words.clear();
-                e.write(&mut words);
-                formed(T::read(&words))
-            });
-            *v = Arc::new(Field { values: values.collect() });
+            *v = Arc::new(Field { values: copies(&v.values).map(formed).collect() });
         }
     }
 }

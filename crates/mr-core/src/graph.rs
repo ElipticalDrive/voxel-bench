@@ -464,7 +464,7 @@ impl std::fmt::Display for GroupSpec {
 }
 
 /// The text form [`Graph::parse`] reads back to the same graph, but for what the text cannot say
-/// of its units (cores, drivers, the default one), which stands in comments.
+/// of its units (cores, drivers, work groups, the default one), which stands in comments.
 impl std::fmt::Display for Graph {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let knobs = |f: &mut std::fmt::Formatter, ks: &[(String, f64)]| ks.iter().try_for_each(|(n, v)| write!(f, " {n}={v}"));
@@ -473,7 +473,7 @@ impl std::fmt::Display for Graph {
             knobs(f, &i.fields)?;
             writeln!(f)?;
         }
-        for u in &self.topology.units {
+        for u in self.topology.units.iter().filter(|u| !u.is_group()) {
             writeln!(f, "kernel {} = {}", u.name, u.devices.join(","))?;
         }
         // Said to a reader; the text does not read back to it.

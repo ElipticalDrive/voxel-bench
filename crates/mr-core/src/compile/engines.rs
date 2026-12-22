@@ -156,17 +156,20 @@ fn choose_among(
 /// Whether a node of component `c` can be split across devices: every function it runs is
 /// per index of a grid (each call's result depends on its own index only, so shares of the
 /// rows can run anywhere) and writes no state, and each output can be joined through its
-/// stored form.
-pub(super) fn splits(c: &crate::Component) -> Result<(), String> {
+/// stored form. On a work group (`group`; [`crate::split`] says whether its outputs can be joined
+/// there), per item of a set too: a piece of one is a set.
+pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
+    let how = if group { "is put on a work group" } else { "is split across devices" };
+    let over = if group { "a grid or a set" } else { "a grid" };
     for f in &c.functions {
-        let per_index = matches!(f.domain, Domain::Grid(_))
+        let per_index = (matches!(f.domain, Domain::Grid(_)) || group && matches!(f.domain, Domain::Items { .. }))
             && !f.writes_state()
             && f.writes
                 .iter()
                 .all(|w| matches!(w, Write::Output { how: Out::One, .. }));
         if f.domain != Domain::Open && !per_index {
             return Err(format!(
-                "is split across devices, and `{}` is not a function over a grid writing one value per index and no state",
+                "{how}, and `{}` is not a function over {over} writing one value per index and no state",
                 f.name
             ));
         }
@@ -175,10 +178,10 @@ pub(super) fn splits(c: &crate::Component) -> Result<(), String> {
                 port,
                 how: Out::One,
             } = *w
-                && c.outputs[port].stored.is_none()
+                && crate::split::Dividing::of(&c.outputs[port]).is_none()
             {
                 return Err(format!(
-                    "is split across devices, and its output {} has no stored form to join the shares",
+                    "{how}, and its output {} has no stored form to join the shares",
                     c.outputs[port].category_name()
                 ));
             }

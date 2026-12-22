@@ -7,7 +7,7 @@
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mr_core::{Access, Component, Domain, DynNode, ElementPart, FnDecl, Io, Number, Out, PickParts, Ray, Read, TypePart, Write};
+use mr_core::{Access, Component, Domain, DynNode, ElementPart, FnDecl, Io, KnobDecl, Number, Out, PickParts, Ray, Read, TypePart, Write};
 
 use super::{Hit, RayQuery, Set, Value};
 
@@ -174,5 +174,63 @@ pub fn reader() -> Component {
             "Planted: the hits of its query marked as the plane marks them.",
             mr_core::node_maker(|k| Box::new(ReaderNode { out: super::held_out(k, 0), read: super::held_in(k, 0) })),
         )
+    }
+}
+
+/// Gives the batch of `count` rays [`crate::random::ray`] draws, starting and aimed within 24
+/// cells of the origin.
+struct BatchNode(u32);
+
+impl DynNode for BatchNode {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let rays = (0..self.0).map(|i| crate::random::ray(i, 7, 24, false).0).collect();
+        io.put::<super::batch::Value>(0, std::sync::Arc::new(rays));
+    }
+}
+
+/// The planted batch of rays.
+pub fn batch() -> Component {
+    Component {
+        outputs: vec![super::batch::port("rays")],
+        knobs: vec![KnobDecl { name: "count", default: 100.0, ..Default::default() }],
+        functions: vec![FnDecl {
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["scalar"],
+            ..FnDecl::new("give", Domain::Once)
+        }],
+        ..Component::new("Planted: a batch of rays.", mr_core::node_maker(|k| Box::new(BatchNode(k.get("count") as u32))))
+    }
+}
+
+/// Casts every ray of its batch.
+struct CastNode;
+
+impl DynNode for CastNode {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let query = super::input::<super::Plain>(io, 1);
+        let met = |r: &Ray| {
+            let h = query.cast(r, 1000.0).unwrap_or(Hit::MISS);
+            Ray { origin: [h.t, h.material.into(), r.dir[0]], dir: h.cell.map(|c| c as f32) }
+        };
+        let met = io.input::<super::batch::Value>(0).iter().map(met).collect();
+        io.put::<super::batch::Value>(0, std::sync::Arc::new(met));
+    }
+}
+
+/// The planted caster of a batch, one call a ray; what each met is told as a ray: `t`, the
+/// material and the ray's own `dx`, then the cell. `how`: how it says it reads the batch.
+pub fn cast_batch(how: Access) -> Component {
+    Component {
+        inputs: vec![super::batch::port("rays"), super::port("query")],
+        outputs: vec![super::batch::port("met")],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how }, Read::Input { input: 1, how: Access::Calls }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: true,
+            apis: vec!["scalar"],
+            ..FnDecl::new("cast", Domain::Items { input: 0 })
+        }],
+        ..Component::new("Planted: what each ray of a batch meets.", mr_core::node_maker(|_| Box::new(CastNode)))
     }
 }

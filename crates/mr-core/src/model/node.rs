@@ -31,6 +31,11 @@ pub trait DynNode: Send + AsAny {
     fn extents(&self) -> Vec<Option<[u32; 2]>> {
         vec![]
     }
+    /// Whether it only hands on (the system's own nodes): the value on its one output is the one
+    /// on its one input, known to be written over the grid that one was.
+    fn hands_on(&self) -> bool {
+        false
+    }
     /// For the node's code in an API holding words: a number that changes whenever
     /// [`DynNode::words`] would.
     fn words_version(&self) -> u64 {

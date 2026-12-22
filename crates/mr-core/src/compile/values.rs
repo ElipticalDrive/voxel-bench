@@ -129,6 +129,10 @@ impl Program {
         if self.slots[slot].native.is_some() {
             return;
         }
+        if let Some(pieces) = self.pieces.remove(&slot) {
+            self.slots[slot].native = Some(self.joined(slot, pieces));
+            return;
+        }
         let stored = self.plan.ports[slot]
             .stored
             .expect("placement checked crossings");

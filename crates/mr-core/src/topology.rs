@@ -13,6 +13,10 @@
 //!   one it states ([`UnitSpec::driver`]), else the default unit; where that owns none, the
 //!   whole CPU.
 //!
+//! Units may stand together in the place of one, a work group ([`UnitSpec::members`]): it owns
+//! nothing itself, and a node placed on it is run by each member, on its own cores, over a piece
+//! of what it reads ([`crate::split`]).
+//!
 //! A node runs on the unit it is placed on; placed nowhere, on the default unit: the one the
 //! program states ([`Topology::default`]), else the whole CPU. No node knows its unit.
 use crate::{Invalid, Library};
@@ -39,9 +43,17 @@ pub struct UnitSpec {
     pub cores: Option<usize>,
     /// The unit driving it (`None`: the default one, where it owns no cores).
     pub driver: Option<String>,
+    /// For a work group, the units standing together in it, in the order of their pieces; it
+    /// states nothing else (empty: a unit of its own).
+    pub members: Vec<String>,
 }
 
 impl UnitSpec {
+    /// Whether it is a work group.
+    pub fn is_group(&self) -> bool {
+        !self.members.is_empty()
+    }
+
     /// The unit `name` living on `devices`, nothing more stated.
     pub fn on(name: &str, devices: &[&str]) -> UnitSpec {
         UnitSpec { name: name.into(), devices: devices.iter().map(|d| d.to_string()).collect(), ..UnitSpec::default() }
@@ -51,7 +63,8 @@ impl UnitSpec {
     pub(crate) fn beyond_text(&self) -> Option<String> {
         let cores = self.cores.map(|n| format!("owns {n} cores"));
         let driver = self.driver.as_ref().map(|d| format!("is driven by unit {d}"));
-        let said: Vec<String> = cores.into_iter().chain(driver).collect();
+        let group = self.is_group().then(|| format!("is the work group of {}", self.members.join(", ")));
+        let said: Vec<String> = cores.into_iter().chain(driver).chain(group).collect();
         (!said.is_empty()).then(|| format!("unit {} {}", self.name, said.join(" and ")))
     }
 }
@@ -71,10 +84,27 @@ impl Topology {
         self.units.iter().find(|u| u.name == name)
     }
 
-    /// As much of it as graph text says: units with their devices.
+    /// As much of it as graph text says: units with their devices, no work group.
     pub(crate) fn as_text_says(&self) -> Topology {
         let bare = |u: &UnitSpec| UnitSpec { cores: None, driver: None, ..u.clone() };
-        Topology { units: self.units.iter().map(bare).collect(), default: None }
+        Topology { units: self.units.iter().filter(|u| !u.is_group()).map(bare).collect(), default: None }
+    }
+
+    /// Why `group` is no work group.
+    fn no_group(&self, group: &UnitSpec) -> Vec<String> {
+        let mut out = vec![];
+        if group.cores.is_some() || group.driver.is_some() || !group.devices.is_empty() {
+            out.push("a work group owns no cores or devices and has no driver: its units do".into());
+        }
+        for (k, m) in group.members.iter().enumerate() {
+            match self.unit(m) {
+                None => out.push(format!("a work group of unit `{m}`, which is not there")),
+                Some(u) if u.is_group() => out.push(format!("a work group of `{m}`, which is one itself")),
+                Some(_) if group.members[..k].contains(m) => out.push(format!("unit `{m}` is given twice")),
+                Some(_) => {}
+            }
+        }
+        out
     }
 
     /// The cores its units run on, and which each runs on.
@@ -85,6 +115,10 @@ impl Topology {
         let mut out = Driven { groups: vec![Cores { units: vec![], size: machine }], of: vec![WHOLE; self.units.len()], default: WHOLE, refused: vec![] };
         for (k, u) in self.units.iter().enumerate() {
             let mut refuse = |why: String| out.refused.push(Invalid::new(&u.name, why));
+            if u.is_group() {
+                self.no_group(u).into_iter().for_each(refuse);
+                continue;
+            }
             match (owns(u), u.cores, &u.driver) {
                 (true, _, Some(d)) => refuse(format!("it runs on cores of its own, so unit `{d}` cannot drive it")),
                 (true, Some(0), _) => refuse("a unit owns one core at least".into()),
@@ -103,11 +137,14 @@ impl Topology {
         let at = |name: &str| self.units.iter().position(|u| u.name == name);
         if let Some(name) = &self.default {
             match at(name) {
+                Some(k) if self.units[k].is_group() => {
+                    out.refused.push(Invalid::new(name, "the default unit, and it is a work group: what is placed nowhere is in no pieces"));
+                }
                 Some(k) => out.default = out.of[k],
                 None => out.refused.push(Invalid::new(name, "the default unit, and there is no unit of this name")),
             }
         }
-        for (k, u) in self.units.iter().enumerate().filter(|(_, u)| !owns(u)) {
+        for (k, u) in self.units.iter().enumerate().filter(|(_, u)| !owns(u) && !u.is_group()) {
             out.of[k] = match &u.driver {
                 None => out.default,
                 Some(d) => match at(d) {
@@ -124,7 +161,13 @@ impl Topology {
         if let Some(k) = self.default.as_deref().and_then(at) {
             out.default = out.of[k];
         }
-        for (u, &of) in self.units.iter().zip(&out.of) {
+        // What waits on a work group's members waits where the first of them runs.
+        for (k, u) in self.units.iter().enumerate() {
+            if let Some(first) = u.members.first().and_then(|m| at(m)) {
+                out.of[k] = out.of[first];
+            }
+        }
+        for (u, &of) in self.units.iter().zip(&out.of).filter(|(u, _)| !u.is_group()) {
             out.groups[of].units.push(u.name.clone());
         }
         if self.default.is_none() {

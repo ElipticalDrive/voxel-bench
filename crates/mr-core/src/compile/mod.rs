@@ -223,6 +223,15 @@ pub struct Program {
     exec: Vec<Vec<usize>>,
     /// Per node, where its calls run (none: a node of the system's own, where the part runs).
     places: Vec<Option<Placed>>,
+    /// Per node on a work group, where each member runs its share, in the order of its engines;
+    /// empty for any other.
+    members: Vec<Vec<Placed>>,
+    /// Per node on a work group, an object of it for each member, made when first run: it holds
+    /// no state, so its knobs are all they are.
+    mates: HashMap<usize, Vec<Box<dyn DynNode>>>,
+    /// Per slot written in pieces and read by a joining part alone, the pieces, until it joins
+    /// them.
+    pieces: HashMap<usize, Vec<Value>>,
     /// What runs its producers, and its nodes' calls on their units' cores.
     scheduler: std::sync::Arc<Scheduler>,
     engines: Vec<Engine>,

@@ -159,3 +159,72 @@ fn a_reader_of_the_mark_bound_to_a_query_not_giving_it_is_refused() {
     }
     assert!(compiled(graph(TRIANGLES, true, false, How::CpuApart)).is_some_and(|p| p.is_ok()), "the orientation alone is given");
 }
+
+/// A world stored and walked, and a batch of `count` rays cast into it: by the program's one
+/// thread, or split over a work group of `members` units of one core each.
+fn batch_cast(caster: &str, count: u32, members: usize) -> Graph {
+    built_in(&batches(), |s| {
+        let store = s.node("dense_grid").named("store");
+        store.read("changes", s.input("world").named("world"));
+        let walk = s.node("dda").named("walk");
+        walk.read("volume", store.out("volume"));
+        let rays = s.node("planted_batch").named("rays").knob("count", count as i32);
+        let cast = s.node(caster).named("cast");
+        cast.read("query", walk.out("query"));
+        if members == 0 {
+            cast.read("rays", rays.out("rays"));
+            s.output(cast.out("met")).named("met");
+            return;
+        }
+        let units: Vec<_> = (0..members).map(|k| s.unit(&["cpu"]).cores(1).named(&format!("u{k}"))).collect();
+        let (split, join) = (s.node("split"), s.node("join"));
+        split.read("whole", rays.out("rays"));
+        cast.within(s.work_group(&units).named("all")).read("rays", split.out("pieces"));
+        join.read("pieces", cast.out("met"));
+        s.output(join.out("whole")).named("met");
+    })
+}
+
+fn batches() -> Library {
+    let mut lib = library();
+    lib.components_mut().extend([
+        ("planted_batch", mr_core::component_maker(batch)),
+        ("planted_cast", mr_core::component_maker(|| cast_batch(mr_core::Access::AtOwn))),
+        ("planted_cast_any", mr_core::component_maker(|| cast_batch(mr_core::Access::AtAny))),
+    ]);
+    lib
+}
+
+#[test]
+fn a_batch_of_rays_split_over_a_work_group_meets_what_it_meets_whole() {
+    // Fewer rays than members, none, one share longer than another.
+    for count in [0, 1, 2, 1000, 1001] {
+        let met = |members: usize, deterministic: bool| {
+            let options = Options { deterministic, ..Options::default() };
+            let p = Program::compile_with(&batch_cast("planted_cast", count, members), &batches(), options);
+            let mut p = mr_testing::fed(p.unwrap_or_else(|e| panic!("{e:?}")));
+            let met: Vec<Vec<u32>> = (0..3).map(|_| p.frame_stored().unwrap_or_else(|f| panic!("{f}"))[0].1.to_vec()).collect();
+            for k in 0..members {
+                let ran = p.ran_on();
+                let unit = ran.iter().find(|r| r.units == [format!("u{k}")]).expect("the unit ran something");
+                assert!(unit.calls.iter().any(|c| c.0 == "cast"), "{ran:?}");
+            }
+            met
+        };
+        let whole = met(0, false);
+        assert_eq!(whole[2].len(), 6 * count as usize);
+        assert!(count < 1000 || whole[2].chunks(6).filter(|r| f32::from_bits(r[1]) > 0.0).count() > 100, "the rays meet the world");
+        for (members, deterministic) in [(1, false), (2, false), (3, false), (2, true), (3, true)] {
+            assert!(met(members, deterministic) == whole, "{count} rays over {members} units, deterministic {deterministic}");
+        }
+    }
+}
+
+/// A piece of a batch reads nothing of its neighbours: a reader asking for more is refused.
+#[test]
+fn a_reader_of_a_batch_at_any_index_is_refused_in_pieces() {
+    let e = Program::refused(&batch_cast("planted_cast_any", 10, 2), &batches(), Options::default());
+    let said: Vec<String> = e.iter().map(|e| e.to_string()).collect();
+    assert_eq!(said, ["cast: on work group `all`: `rays` is read at any index, and a piece of `rays` reads nothing of its neighbours"]);
+    assert!(Program::refused(&batch_cast("planted_cast_any", 10, 0), &batches(), Options::default()).is_empty(), "whole, it may");
+}
