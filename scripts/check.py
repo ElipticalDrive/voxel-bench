@@ -6,6 +6,7 @@ expected time (the median of its last passing runs); before one not run yet, tha
 exists yet.
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
+  (a FILE named `units`: every library's and binary's own unit tests, which no tests/ file runs)
   scripts/check.py one NAME
   scripts/check.py component NAME [--no-record]
   scripts/check.py records [--self-check]
@@ -96,7 +97,7 @@ for i, w in enumerate(what):
         files.append(w)
 what = [w for w in what if w not in files]
 files = [os.path.basename(f).removesuffix(".rs") for f in files]
-known = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
+known = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]} | {"units"}
 if missing := [f for f in files if f not in known]:
     sys.exit(f"no such test file: {' '.join(missing)}")
 
@@ -335,8 +336,12 @@ def run_tests(files):
     jobs = [(weight(n), ["--test", n, *(["--", "--exact", *part] if part else [])])
             for n in sorted(names) if (not files or n in files) and n not in ALONE
             for part in shards(flags, n)]
+    # `units` among the files: every library's and binary's own unit tests (what a change to a
+    # library's insides, such as mr-core's compiler, is first checked by).
+    if not files or "units" in files:
+        jobs += [(weight("bins"), ["--lib", "--bins"])]
     if not files:
-        jobs += [(weight("bins"), ["--lib", "--bins"]), (weight("doc"), ["--doc"])]
+        jobs += [(weight("doc"), ["--doc"])]
     jobs.sort(key=lambda j: j[0])
     which = lambda job: job[1][1] if job[1][0] == "--test" else job[1][-1]
     count = collections.Counter(map(which, jobs))
