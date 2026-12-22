@@ -1,0 +1,41 @@
+## Gates and isolation
+
+- A **gate** can sit on any edge whose value is bytes, in one place or several. What crosses
+  is serialized, and latency, bandwidth and loss act on the bytes as over a real network;
+  serialization cost is part of the simulation.
+  - A gate sends bytes, and a value is bytes only in its type's stored form (an open
+    function's being the state it runs over, below). A gate on a value with none is a type
+    mismatch (owner, 2026-12-01).
+- An edge carrying an open function is gated like any other: what crosses is the state the
+  function runs over (the words of its node and of every node it calls), rebuilt on the far
+  side, where the function then runs over it (owner, 2026-11-30). A stored value such a
+  function reads is part of that state: its stored words cross beside the nodes' words
+  (owner, 2026-12-01).
+- Network emulation goes through the network stack itself, to emulate fully what networking is
+  like: a local server and a local client actually run on the machine and talk over real
+  connections, on any platform, not one operating system's stack in particular. **◇** Latency,
+  bandwidth and loss are applied by a relay of the bench's own between them, which needs no
+  administrator rights.
+- There are no per-type safeguards against what loss does. Renderers need not share a server
+  side.
+- A gate is, for all intents and purposes, a network with a loss emulator on it: everything
+  sent through is really serialized, sent to itself through a local server and a local
+  client, and deserialized, by standard network programming. A lost piece leaves a hole of
+  zeros; a type's encoding and decoding may do what they please, but must work with those
+  zeros (owner, 2026-11-30). **◇** A knob of the gate chooses resending instead (the piece
+  arrives late, as over a reliable connection); further knobs (jitter, reordering) are added
+  as wanted.
+- A gate keeps its edge's timing: an in-frame edge waits for what crosses, so the gate's
+  latency is added to the frame; an asynchronous edge does not wait. Where possible, something
+  that would normally be in frame can be forced asynchronous, as an option (owner,
+  2026-11-30).
+- A gate's waits cannot be known in advance, so a gate needs an asynchronous input itself: a
+  gate and the node it gives values to are together simply an asynchronous node with an
+  asynchronous input (owner, 2026-12-02). So values a caller sets on an input led through a
+  gate to an asynchronous edge wait their turn as they would ungated: each arrives once, in
+  order, as many waiting as the edge's knob lets.
+- A renderer is isolated by a worker process or by a thread. Both remain choices: a process
+  survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
+  and a hard crash takes everything.
+- A worker that hangs is not timed out by the system (a frame may take any time); a limit, if
+  wanted, is the user's setting, never a number built in (owner, 2026-11-30).

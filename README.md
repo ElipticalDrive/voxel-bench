@@ -5,7 +5,7 @@ voxel worlds: the range of rendering techniques, and how fast each of them rende
 is a graph of nodes; any valid path from the inputs to the image is a pipeline.
 
 **State:** the foundation is being rebuilt from an empty skeleton to
-[docs/target-architecture.md](docs/target-architecture.md). The previous tree (its renderers,
+[docs/architecture/](docs/architecture/README.md). The previous tree (its renderers,
 GUI, tools and documents) is kept under the git tag `old-tree`.
 
 ## Layout
@@ -17,7 +17,7 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 - `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [GRAPH...]`):
   graphs built on a canvas or as text, every edit and knob live, several graphs run side by side
   and flown, any value looked into, with the boundary, status, library and log in panes.
-  Described in [docs/editor.md](docs/editor.md).
+  Described in [docs/editor/](docs/editor/README.md).
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
 - `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
   `time` and `fly` take a shipped renderer's name (`spine`) or a graph file (`fly` opens a window to fly in, its speeds and limits

@@ -1,6 +1,6 @@
 # Target architecture: symbolic form
 #
-# Derived from target-architecture.md, statement by statement, in its sections and its order.
+# Derived from the document in architecture/, statement by statement, in its sections and its order.
 # The prose is the authority. Where this file and the prose disagree, this file is wrong and
 # is corrected; a change of meaning is made in the prose first (by its rules) and then here.
 # Its use: a design, a step or a piece of code is held against rules by their ids, and a rule

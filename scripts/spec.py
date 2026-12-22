@@ -5,8 +5,9 @@
   scripts/spec.py ID...      print those rules (e.g. `spec.py G12 Q7`)
   scripts/spec.py symbols    print every declared symbol with the number of times it is used
 
-Checked: every section is a heading of docs/target-architecture.md, in the document's order,
-none missing; rule ids are unique; every `[ID]` names a rule; every rule has an author (o, p)
+Checked: every section is a heading of the document (the files of
+docs/architecture/, in the order its README.md lists them), in its order, none missing; no file of
+the folder is left out of that list; rule ids are unique; every `[ID]` names a rule; every rule has an author (o, p)
 and a mode; every word used outside quotes and comments is a keyword, a variable (one or two
 characters) or a declared symbol; every declared symbol but an enum and its values is used."""
 import pathlib
@@ -15,7 +16,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = ROOT / "docs/target-architecture.spec"
-DOC = ROOT / "docs/target-architecture.md"
+DOC = ROOT / "docs/architecture"
+LISTED = re.compile(r"^- \[[^\]]+\]\(([\w-]+\.md)\)", re.M)
 MODES = "is must never may default accept open"
 KEYWORDS = set(("all some no one in and or not if then else iff unless when where only true false "
                 "sort enum fn rel const " + MODES).split())
@@ -74,8 +76,13 @@ def declared(b):
 def main():
     text = SPEC.read_text()
     found = statements(text)
-    headings = [h[3:].strip() for h in DOC.read_text().splitlines() if h.startswith("## ")]
+    files = LISTED.findall((DOC / "README.md").read_text())
+    headings = [h[3:].strip() for f in files for h in (DOC / f).read_text().splitlines()
+                if h.startswith("## ")]
     problems, symbols, rules, uses, values = [], {}, {}, {}, set()
+    for f in sorted(p.name for p in DOC.glob("*.md")):
+        if f != "README.md" and f not in files:
+            problems.append(f"docs/architecture/{f} is not listed in its README.md")
     sections = [s[1] for s in found if s[2].startswith("## ")]
     own = [s for s in sections if s != "Notation"]
     for s in own:

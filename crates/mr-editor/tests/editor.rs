@@ -1638,16 +1638,19 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
     assert!(app.editor.shown().unwrap().around.typed.is_empty());
 }
 
-/// The document of the editor.
+/// The document of the editor: the files of its folder, one after the other.
 fn reference() -> String {
-    fs::read_to_string(format!("{ROOT}/docs/editor.md")).unwrap()
+    let folder = fs::read_dir(format!("{ROOT}/docs/editor")).unwrap();
+    let mut files: Vec<_> = folder.map(|f| f.unwrap().path()).collect();
+    files.sort();
+    files.iter().map(|f| fs::read_to_string(f).unwrap()).collect()
 }
 
 #[test]
 fn the_document_names_every_pane_key_and_command() {
     let text = reference();
     let lines: Vec<&str> = text.lines().collect();
-    let has = |line: String| assert!(lines.contains(&line.as_str()), "docs/editor.md lacks: {line}");
+    let has = |line: String| assert!(lines.contains(&line.as_str()), "docs/editor/ lacks: {line}");
     for p in Pane::all() {
         let about = p.about();
         assert!(lines.iter().any(|l| l.starts_with(&format!("| {} | ", about.title))), "no row of pane {}", about.title);
@@ -1660,9 +1663,9 @@ fn the_document_names_every_pane_key_and_command() {
     }
     // The table of marks is the generated one, whole: same rows, same order, no other.
     let generated = mr_editor::explain::table();
-    let at = lines.iter().position(|l| *l == "| Mark | Means |").expect("docs/editor.md has no table of marks");
+    let at = lines.iter().position(|l| *l == "| Mark | Means |").expect("docs/editor/ has no table of marks");
     let held = lines[at..].iter().take_while(|l| l.starts_with('|')).copied().collect::<Vec<_>>().join("\n");
-    assert_eq!(held, generated, "docs/editor.md's table of marks is not the generated one; paste:\n{generated}\n");
+    assert_eq!(held, generated, "docs/editor/'s table of marks is not the generated one; paste:\n{generated}\n");
     // Every command the text form shows is in the table, and the table has no other.
     let shown: std::collections::BTreeSet<&str> = documented().iter().map(|l| l.split(' ').next().unwrap().to_string()).map(|s| &*Box::leak(s.into_boxed_str())).collect();
     let table: std::collections::BTreeSet<&str> = script::COMMANDS.iter().map(|c| c.0).collect();

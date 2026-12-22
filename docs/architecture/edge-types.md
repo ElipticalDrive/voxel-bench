@@ -1,0 +1,115 @@
+## Edge types
+
+A new edge type is defined when there is a **class of data structures an algorithm requires to
+work at all**, and keeping it as that algorithm's own state would break the generic rules.
+Otherwise the structure stays the node's state.
+
+**The types of nodes and edges are never complete.** More techniques will need more of both,
+and scaling is expected to add them. Whatever is listed or built at any time is what has been
+needed so far.
+
+- **◇** Adding a type of node or edge is ordinary work, not a change of architecture: it touches
+  the new type and the components that use it, never the core or unrelated components.
+- **◇** The core and the compiler hold no list of types. What they need to know of a type, it
+  declares.
+- **◇** If a new type cannot be handled by the existing general rules, the missing rule is added
+  in general terms, speaking of declared properties and never of that type.
+
+**What a type is.**
+
+- Every edge type is a set of functions, each over a domain: once per frame, a finite grid, a
+  finite set of items, or open arguments such as a ray. A grid or item function can be stored
+  in a buffer or run inside its reader; an open one can only be called, compiled into its
+  caller. There is no separate kind of "code" edge.
+- An edge type is an interface, not one piece of data (owner, 2026-11-29). One node may give
+  several outputs, of several types, from one state; what no edge uses is optimised out at
+  compilation. **◇** Each API names a node's functions per output, so two of its types may
+  name the same function.
+- **◇** A type has one meaning. If a consumer would have to ask who produced a value, there are
+  two types.
+- **◇** A type is stated as what any future producer must provide, never as what today's one
+  producer happens to do.
+- Screen fields are one generic type with the value type as a parameter; each value type makes
+  a distinct type, and what is written once per type is written once for all of them.
+- **◇** Delay by a frame, transfer between devices, gating and conversion are written once per
+  type (or once for all types) and work on every edge carrying it.
+- **◇** A type may state the form its values are written in: a function of one value per API,
+  reading knobs needing recompilation that reach the writer, which leaves a value already in
+  the form unchanged. The type states once, beside itself, that it has a form and its knobs,
+  naming no API; the function's code for each API stands in an extension of that API, which
+  to the rest of the code is part of the API, so shared code holds no API's language for it. A
+  type stating a form that some API's extension lacks is refused, naming the type and the API
+  (the owner, 2026-12-12). Every value of the type a node writes passes through it, on an output
+  or to a reader fused with it, on every device; the system applies it knowing only that the
+  type states one, and no component writing the type does it itself (derived from the colour
+  form, 2026-12-11).
+
+**What crosses an edge.**
+
+- A node's state layout is private. A layout crosses an edge only where a type's function is
+  stored, taken from the type's element declaration, or where the type offers an optional
+  function giving a raw layout, which a consumer may use when it is present.
+- The mechanisms below (adapters, optional functions chosen at compile time, cursors), with
+  observing any edge, the frame cap and the judgements against a requested speed, and
+  meshes, are all proven while the foundation is built, before scaling (owner, 2026-11-30).
+- A node can be given a feature it lacks by an *adapter*, compile-time code that works even if
+  slower: good pairings are fast and poor ones still work. An adapter is never a fallback
+  chosen while running.
+- **◇** A query that only makes a structure faster (is this whole cube empty?) is an optional
+  function of its type, with a default; the consumer's code is chosen at compile time from what
+  its input offers. It is not a type of its own.
+- An edge type may state a capability function that not every provider gives. A consumer
+  states that it requires it; a graph binding it to a provider without it, and without an
+  adapter giving it, is refused with the reason (owner, 2026-12-01).
+- What a type tells that some providers must do extra work to give (the real orientation of
+  the surface a ray hit, for one) is paid for only where a consumer uses it: the work and
+  what carries it are removed at compilation from every pipeline that does not (owner,
+  2026-12-01).
+- A type may state parts that providers give on demand; an edge's value holds the parts its
+  readers state they read, traced back through the nodes that carry them; nothing else
+  holds or computes them (proposal accepted by the owner, 2026-12-01).
+  - **◇** An input node holds alike the parts its readers read: a value given it holding
+    more parts of its type is taken without them, dropped where it enters by the fields its
+    stored forms name, so a program hands each graph (and the chain of post effects) the one
+    value it holds, the frame's number in the view among its parts.
+  - A port read with a part by one reader and without it by another gives one value, with
+    the part; the reader that does not read it ignores it. Nothing is computed twice and
+    no node is made twice for it (proposal accepted by the owner, 2026-12-01).
+  - A part may name the parts of the same value it is computed from (a hit's place on the
+    face, from its orientation); asking it asks them too, on every edge that holds it, so
+    whoever asks it gets a right one (accepted by the owner, 2026-12-07).
+  - **◇** A type may hold its parts as members, each a value of its own with its own stored
+    form: a node reading a part is given that member alone, and a member no node reads is
+    neither fed, stored nor bound (derived from the world as one edge, 2026-12-08).
+  - **◇** A part may itself have parts, by the same rule: a member may be a type with parts
+    given on demand or with members of its own, read as `PORT.PART.PART`, to any depth
+    (derived from the world as one edge, 2026-12-08).
+- **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
+  again without looking inside, so walks through hierarchies do not restart at the top.
+
+**◇ A first taxonomy,** incomplete by nature and not yet checked against today's techniques:
+
+| Family | Types | What defines the family |
+|---|---|---|
+| Sources | camera, the world and its changes, chunk supply, mesh instances | Enters the system from outside |
+| Volumes | voxel volume, heightfield | Answers questions about space |
+| Primitive sets | quads, boxes, points, triangles | Things to enumerate, then draw or trace |
+| Queries | ray query | Asked along a ray, answers with a hit |
+| Screen fields | ray start, depth, hit, mask, tile set, colour | Values laid over the screen |
+
+**Splitting.**
+
+- Every type of data may implement its own splitting programs, to provide more specialised
+  units of work, as well as ways of executing on split types (owner, 2026-12-21). A type still
+  exists as a unit of the library, at a lower level than before (owner, 2026-12-21).
+- A group of CPUs may stand in the place of one, a work group: the code running on its members
+  is the same, and its input's type becomes the group type. An element of the system splits
+  work going in and joins it coming out, converting between the bundled and the unbundled
+  forms (owner, 2026-12-21).
+- **◇** Splitting and joining are generic parts over any type that states its split; the
+  automatic split of work that depends on its own index alone (Kernels of several devices,
+  below) stays as a compile option.
+- **◇** A split type states, beside splitting and joining, how far a piece reads into its
+  neighbours, and which piece answers a query that crosses pieces and what happens when the
+  answer lies in another. A world larger than memory is this case, so its difficulty falls on
+  the world type's own split and nowhere else.

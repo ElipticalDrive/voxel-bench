@@ -1,0 +1,143 @@
+## Features
+
+- Features (lighting, textures, meshes, levels of detail, transparency, animation, world
+  edits, debug views, HDR (a headroom above none, requested like any feature) and later ones)
+  need not be universal. Post effects are no feature of a renderer (owner, 2026-12-09): they
+  are library components the program runs after its graph (see [The graph](graph.md), the
+  boundary), and they keep being supported as such.
+- The set of features is in effect constant: the whole set supported now keeps being
+  supported (the list above, with animated non-voxel instances integrated with the world,
+  lighting integrated with meshes, and transparent meshes and voxels among them), and most
+  likely no more will be added.
+- Animation of meshes, lighting integrated with meshes, transparent meshes and transparent
+  voxels (transparent: conducting some amount of light, not necessarily all), the emulation
+  of refraction, and every other particular effect of light are each a feature (owner,
+  2026-11-30). So are bloom, the emulation of light's interaction with fluids (haze and fog,
+  the cyan tint under water) and every other interaction of light with a surface (owner,
+  2026-12-01).
+- Textures are a feature and one the bench cannot be without: every block must be able to
+  have a texture, a picture on its faces in place of one flat colour (owner, 2026-12-07).
+  Textures are two layers (owner, 2026-12-07): one texture map per world, a single picture
+  loaded once from an embedded file or generated, is a value of the world's materials part;
+  a block type's description holds, per face, ids into the map and, as a feature, the
+  coordinates of the face's corners in it (owner, 2026-12-08), and a shader reads a texture
+  only through that mapping. A face stating no coordinates is the unit square over its
+  picture, its corners at 0,0 1,0 1,1 and 0,1. Mip levels are levels of the map. Whether the map
+  is virtual (only the parts in use held) is decided by a measurement.
+  Textures are data as well as images (owner, 2026-12-08): a texture of the map may describe a
+  property of a material (the share of light it lets through) as well as an image mapped on a
+  block's face, and no separate list per material holds such a property.
+  Every mesh states coordinates into the same map for each corner of its triangles, never
+  optional (owner, 2026-12-08). Textures on meshes are a feature of their own (owner,
+  2026-12-07): the coordinates are a part of the triangles type held only with that feature;
+  the meshes made from blocks take them from the block type's face mapping. So a hit, on a
+  block or on a mesh, always has a place in the texture map.
+  Textures requested are met wherever the graph can do them (owner, 2026-12-08): a world
+  stating no textures does not lack them but counts as one whose every texture is its
+  material's plain colour, and is rendered with plain colours. Only a graph that cannot do
+  textures makes the request invalid.
+- While the foundation is built, the mechanism of features is built and proven (lighting
+  first) with one mesh path; the other features arrive in scaling, as additions of features.
+  The exception is a feature whose later addition would leave technical debt: where the debt
+  can only be avoided by supporting it now, it is supported now (owner, 2026-12-01).
+- A feature is supported either by nodes of its own or within nodes (owner, 2026-11-30).
+- What a pipeline supports is declared for that graph, including its devices and node
+  configuration. It is never asked for what it lacks, and reports name what was left out.
+- An unused feature is not built, bound or branched on.
+- Not every graph supports every feature. A graph's supported set is determined from the graph
+  at compile time, never stated by the user. **◇** It is worked out from what its nodes each
+  declare about themselves.
+- Support is inferred from the graph itself: the set can be traced through the graph, held
+  in the types of its edges. Two outputs of one graph may hold different sets (owner,
+  2026-11-30); since the features are owned by the view, each is then fed from a view input
+  of its own.
+- Nothing is made twice for a feature (owner, 2026-12-07, replacing the copies of
+  2026-12-01): a feature wanted both ways in one graph is two view inputs, and what follows
+  each is nodes of its own, written in the graph. The compiler copies no node for it, so no
+  node is refused for holding state.
+- Features are requested by one mechanism, the one everything else is set by: knobs, never a
+  mechanism of their own (owner, 2026-12-07). The features requested are owned by the view
+  (stated by the owner as probable): they are stated with the view, and the view's edge
+  carries them from there to every node that needs to know something about the view, and to
+  everything in the editor that needs to know which features are requested.
+  - A knob may need recompilation, a different kind of knob and no less a knob (owner,
+    2026-12-08): changing it is complete only once every node whose code it changes is
+    recompiled. A feature supported or requested is such a knob, boolean in most cases
+    rather than generic (owner, 2026-12-08).
+  - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
+    see [The graph](graph.md), the boundary.
+- Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted; worded
+  since 2026-12-13 by the rule of 2026-12-12 below): what an output's value uses follows from
+  what its node was requested through its view; the input on the other side of the edge asks
+  for support, and an edge at which a feature asked for is not supported makes the graph
+  invalid, the reason at that edge. The same holds at every interface (a graph's inputs and
+  outputs, a gate, what the editor feeds and takes). No port carries a list of features.
+- Nothing by silence (owner, 2026-12-07; worded since 2026-12-13 by the rule of 2026-12-12):
+  the type of an edge declares, in one place, the kinds of information its values carry, and
+  every feature states the kinds it concerns, so whether support is asked at an edge is
+  decided for every feature and every edge. Nothing is supported, or unsupported, by silence.
+- So a request is no rule of its own: the features requested are what the view fed to the
+  graph uses, and the graph's view input must support them, by the rule of every edge
+  (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
+  nodes it feeds.
+- Support is asked by the edge (owner, 2026-12-12): an output is asked to support a feature
+  only when the input on the other side of the edge asks for that support, and an input asks
+  for the features requested of it that concern a kind of information its type carries. A graph
+  whose output is asked a feature it does not support is refused before compilation, the reason
+  naming the output and the edge into the reader at which support is lost. **◇** An edge type
+  declares, once and knowing no node, the kinds of information its values carry; a feature
+  states the kinds of information it concerns (lighting concerns colour). At a graph's output,
+  which has no input on the other side, what shows or takes it asks, as any input does; an
+  output nobody asks is asked nothing. Nothing is stated per port.
+- What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is something
+  a renderer takes as input and makes use of, or an effect it can be asked for: texturing; lighting
+  (the world's lighting part read: the interaction of light with surfaces, the positions of lights,
+  or both); rendering voxels at all, a feature whose support is definitional; shadows and ambient
+  occlusion, effects with no input of their own. There is a list of them. The *type* of an edge
+  names the category of information flowing through it, and is the abstraction the user sees. A
+  *part* is one of the sub-types of information within a type. A *form* is the low-level interface
+  or data type by which a type's information is sent between two nodes; one type can have several (a
+  stored form is one). A feature is *requested* (the request starts at the view), *supported*
+  (stated per port) and *used* (what a value holds).
+- Every port, input and output alike, states two things: the set of features it supports,
+  and, for each feature it needs, the forms it has code for, in descending order of
+  preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
+  the features. A node asks for the features it needs and cannot make one up; its order says
+  how it is fed, or gives, most efficiently.
+- A node knows nothing of conversion (owner, 2026-12-07): the reader says which forms it
+  supports, the writer which it gives, and matching them is the compiler's work. The code
+  that adapts one form to another is a converter, inserted by the compiler; converters
+  are a library of their own and never part of a node, and what a port supports as seen
+  from outside is what it states together with what the library can convert to it.
+- The compiler chooses each edge's connection at compile time from these statements (owner,
+  2026-12-07). The choice is plain except where reader and writer rank differently; there
+  the costs given with the statements (what a conversion between two forms costs)
+  decide for the fastest, and where a cost is missing for want of measurement the choice is
+  a guess.
+- The choice is a property of the edge, and the user may override it on the edge; doing so
+  does not lower the level of the graph (owner, 2026-12-07).
+- Conversion is measured work (owner, 2026-12-07): an edge is an entity of the heat map like
+  a node, and benchmarks take what its conversion costs into account.
+- So the user chooses the world and configures the view, and needs no more (owner,
+  2026-12-07). A graph is agnostic to both for as long as the world and the view requested
+  do not break its validity, which is known before anything runs. The editor uses that
+  knowledge to offer the features the user may request, and the viewer needs no mechanism of
+  its own for it.
+- Every refusal that can be known without making code is given before any code is made, all
+  of them together, none hiding another. What only making the code can find (a backend's
+  failure to build it, a mark read from the built code) is compilation's own failure and no
+  validity check of the graph (owner, 2026-12-13).
+- A world able to give more than the view requests is no misfit: validity is judged against
+  what is requested (owner, 2026-12-07).
+- One rule for every world (owner, 2026-12-07): the world states the features it uses, the
+  request defaults to all of them, and validity is judged against the request. A world
+  using transparency fed to a graph without it is invalid until the user turns transparency
+  off, and the report names what was left out.
+- Stored forms that are types of their own today (an octree, a grid) stay separate types;
+  they are not merged into forms of one type now (owner, 2026-12-07).
+- The first feature built is lighting (lit or unlit). A node declares a feature as a fact on
+  the functions and outputs that exist only with it (proposal accepted by the owner,
+  2026-11-30).
+  - A port that reads a part only with a feature, where its providers give that part on
+    demand, declares that feature as well, as a port existing only with it does (owner,
+    2026-12-09).

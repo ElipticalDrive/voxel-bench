@@ -1,0 +1,91 @@
+## Devices, APIs and kernels
+
+**Topology.**
+
+- A topology states which specific machines and devices are used, how they are connected and
+  what data is transferred; it is described through the API (owner, 2026-12-21).
+- Its items are units of two kinds, CPUs and GPUs. A CPU unit is one CPU, or a group of CPUs
+  standing in its place (a work group, under Splitting in [Edge types](edge-types.md)) (owner,
+  2026-12-21). **◇** How many cores a unit owns is the program's choice.
+- GPU code invoked through draw calls is no breach of the architecture. Where GPU code has a
+  domain of control of its own, it runs as a different, very specialised unit of the
+  topology, the data bridge to it optimised in compilation. Persistent GPU kernels are not
+  relied on everywhere (owner, 2026-12-21).
+- **◇** Units on one machine share its memory; units on different machines are linked by the
+  network, an edge between them a gate with a real far end. The purposes a machine serves
+  (server, client, a farm) are no concepts of the system: they are programs and where their
+  parts are placed.
+
+**Devices.**
+
+- Devices are generic. CPUs and GPUs are merely different devices: apart from which APIs each
+  supports, the graph treats them all the same, even where that makes unwise things possible.
+- The architecture is implemented the exact same way on every device. There is no separate
+  architecture for CPUs: a CPU differs from a GPU only in the set of APIs through which the
+  graph can use it, and every rule (scheduling, state, growth, emission, crossings, fusion)
+  is stated over devices and APIs, never for one kind of device.
+- No component holds an opinion about hardware or opens a device; the host maps device slots to
+  hardware.
+- Edges may cross devices, and so kernels; the cost is known and accepted. **◇** Stored values
+  cross devices through their type's stored form.
+
+**APIs.**
+
+- A component has an implementation for each API it supports; an API is supported by some
+  devices and not others.
+- **◇** An API is a part of the library, like a component or an edge type: it states its facts
+  (whether values are its own language's values or words in the device's buffers; whether its
+  code can allocate while it runs; whether its code can be compiled together), the device
+  slots it reaches on the host, and how to open a back end on one. The core names no API and
+  no device; adding an API touches only its own files. Value types of the core itself are
+  declared by every API that needs them.
+- Some APIs share resources across APIs (CUDA with Vulkan, for example), so nodes of
+  different APIs in one kernel can share data.
+
+**Kernels.** The graph has the concept of a kernel: a domain of separate executive control,
+such as a coprocessor.
+
+- A kernel lives on one or more specific devices, and every node within it runs on that
+  kernel's devices. Nodes carry no device outside their kernel: inside it a node chooses its
+  API (how it interfaces with that kernel's hardware) and, when the kernel has several
+  devices, which of them it runs on.
+- **◇** A graph says which kernel drives which nodes, the compiler places control accordingly,
+  and no node knows which kernel drives it.
+- Rules may say which features of the graph a kind of kernel offers; a GPU kernel, for one, may
+  simply refuse something ("you can't do that here"). **◇** What a kernel offers follows from
+  the APIs its devices support, not from naming a kind of device.
+- **◇** An open function runs where its caller runs, compiled into it, whatever kernel its node
+  is in: its component needs code for the caller's API, and the state it reads reaches the
+  caller's device in a form the component itself gives (its layout stays private).
+- **◇** A kernel's control runs on its device: consecutive calls on one back end that holds
+  words run as one unit with no host step between them. A count the device wrote (items
+  emitted) is read there by the calls after it; the checks (an emission outgrowing its room, a
+  state needing to grow) are made once at the unit's end, in one wait, and the unit runs again
+  from the states it started with (the grown ones moved across by their own code) when one
+  fails. A node names the bindings its growth decides on, so they are read with that check.
+
+**Kernels of several devices** (may come later than the rest).
+
+- A node runs on any single one of the kernel's devices, chosen by the node, or is split
+  across several (screen tiles, ray batches).
+- **◇** A split node runs a share of its calls on each of its devices: a function over a grid
+  covers the part the system gives it and writes one value per index of it; the system joins
+  the shares through each output's stored form. Only work whose every call depends on its own
+  index alone and writes no state splits; open functions run where their callers run, so a
+  node of only those splits trivially.
+
+**Devices that cannot allocate while they work** (a GPU).
+
+- A node's state grows by readback: the node's code there says how much room it needs, the
+  system reads that back and, when more is needed, gives the node larger room with its old
+  contents moved across by the node's own code, then runs the call again. The cost is a wait
+  for the device when it checks.
+- **◇** Items a function emits there go into room the system gives; when a call emits more
+  than that room holds, the system gives more and runs the call again from the node's state
+  as it was before the call, so a call that writes state may emit too.
+- Every API whose values are words in the device's buffers runs by these two rules, whatever
+  its code can do. Whether an API's code can allocate while it runs matters only for an API
+  whose values are its own language's (owner, 2026-12-01).
+- APIs and nodes may hold state and memory of their own; some APIs rely on such things. A
+  node is agnostic to any state changing except that which an edge connecting it to that
+  state explicitly describes (owner, 2026-12-01).

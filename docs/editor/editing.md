@@ -1,0 +1,64 @@
+## Editing
+
+Every change is an edit of the graph's text, exactly as asked: nothing is filled in, dropped or
+rewritten. All edits of a graph are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y). Any
+edit other than a knob compiles the graph anew on the renderer's thread (the window does not
+stall); the new program replaces the old one when it gave its first frame.
+
+**On the canvas** (the full list of keys and gestures is under [Keys and
+gestures](keys-and-gestures.md)):
+
+- *Wires.* Drag from an output port to an input port, or the other way, to bind. A port already
+  bound is rebound (one edge per input, except that a wire which closes a cycle is bound beside
+  the first as an iterated edge). Drag a wire's end off its port and drop it on nothing to
+  unbind. Drop a new wire on empty canvas to open the picker of components with a port it fits,
+  and make a node there, bound. Esc lets go of the wire.
+- *Pickers.* One widget for every list of choices (components, stored types, outputs, units,
+  APIs, devices, graph files, worlds, where an output goes, the reference graph): a filter field
+  with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
+  by node type), an entry's documentation in its tip, ✔ at what is chosen now. What cannot fit comes
+  last, dim, with the reason in words, and so does a component whose description the library
+  refuses, with the library's reason; picking it still makes the edit, and the compile says what
+  is wrong. Up, Down, PageUp, PageDown move (in the tree of graph files Left and Right fold and
+  open), Enter or a click picks, Esc closes. The pickers of graph files are a window of their
+  own (📂 Open above); the others open where they were asked for.
+- *A component changed.* Click a node's component: another of the same node type is picked, and
+  the knobs it does not declare and the edges at ports it has not are dropped, which the log
+  says; an output node at a port it has not stays and says so.
+- *Background menu* (right click): add a node, add an input node (its type is picked), add an
+  output node (what it shows is picked), paste.
+- *Node menu:* component, unit, API and devices (each a picker; devices only where the
+  unit has several or some are stated), rename, copy, duplicate, remove (an output node has no
+  copy or duplicate). An input node's menu has its type; an output node's, what it shows.
+- *Edge menu:* timing and fusion, one entry per word a script has for them, each labelled
+  with its word and what it is (`late: handed on to the next frame`; an edge has one mark, so
+  a timing takes the place of a fusion mark and back), the edge's own knobs and each gate's knobs as rows, add a gate, a gate's ✖, `observe as` a name,
+  `show in the view`, `to X.port instead` / `from X.port instead` for the other ports the edge
+  fits, remove.
+- *Port menu:* on an output port, `output` (an output node of it) and `show in the view`; on any
+  port, each wire there moved to another port it fits, or unbound.
+- *Selecting.* A click selects, Shift+click adds or takes away, Shift+drag on the background
+  selects what a rectangle holds; dragging a selected node moves all that is selected.
+- *Copy, paste, duplicate, delete.* Ctrl+C copies the selected nodes with the units they use,
+  the edges among them and the output nodes showing them, as graph text on the clipboard.
+  Ctrl+V pastes text from the clipboard (from here or another editor), renaming what is named
+  alike with a number; the right-click paste puts it at the pointer. Ctrl+D duplicates;
+  Delete removes the selection with its edges. These keys are the window's while a text is
+  not being typed; a tile that has the keyboard keeps its own keys.
+- *The Text pane.* The graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
+  gives the graph's text back; a text that does not read is refused with its error in red, and
+  the graph stays as it was. When the graph changed meanwhile the pane says so.
+- *The Inspector.* What is selected in full: a node's component, node type, placement (unit,
+  devices and API asked for, what it runs in), ports with what is bound, knobs; an edge's type,
+  timing, fusion, whether observed, knobs, gates and how it came out; nothing selected: the
+  graph's own page (below).
+- *The Knobs pane.* Every knob of the shown graph without searching the canvas: a heading per
+  node (its name and component), per edge and per gate that has knobs, the rows under it as the
+  inspector draws them (below). A change there is the same edit as on the canvas, undone alike.
+  The filter on top keeps the headings and knob names that have each of its words.
+- *The Inputs pane.* Every input node of the shown graph without searching the canvas: a
+  heading per input (its name, type and what feeds it, as a folded node says it), its lines
+  under it as the inspector draws them (the boundary, below): each field with its mark, the
+  world, the world's settings, paused, `empty value`, `not read`. A change there is the same
+  command as on the node, undone alike. The filter on top keeps the headings and the lines
+  that have each of its words. `show inputs` brings it in front.

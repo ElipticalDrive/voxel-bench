@@ -2,7 +2,7 @@
 
 Ideas for the bench itself, none built or tried yet. Rendering techniques are covered by
 the encyclopedia [Onkographos](https://github.com/ElipticalDrive/onkographos); the target design is
-[docs/target-architecture.md](docs/target-architecture.md).
+[docs/architecture/](docs/architecture/README.md).
 
 ## A planner that learns the machine
 

@@ -204,13 +204,13 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| vec![
     Mark { key: Key::Nowhere, mark: "red text under the canvas's top edge", means: "a reason that names nothing drawn", sample: Sample::Words("reason"), look: Look { words: RED, ..Look::NONE } },
 ]);
 
-/// The table of marks as docs/editor.md holds it: every row of [`MARKS`], in order.
+/// The table of marks as docs/editor/ holds it: every row of [`MARKS`], in order.
 pub fn table() -> String {
     let rows = MARKS.iter().map(|m| format!("| {} | {} |", m.mark, m.means));
     ["| Mark | Means |".to_string(), "|---|---|".to_string()].into_iter().chain(rows).collect::<Vec<_>>().join("\n")
 }
 
-/// When an edge's value arrives, in words (docs/target-architecture.md, Timing).
+/// When an edge's value arrives, in words (docs/architecture/graph.md, Timing).
 pub fn timing(t: Timing) -> &'static str {
     match t {
         Timing::InFrame => "its value arrives in this frame",

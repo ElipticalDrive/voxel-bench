@@ -1,4 +1,4 @@
-//! The binding tests of `docs/target-architecture.md` ("Keeping to this document") that the
+//! The binding tests of `docs/architecture/` ("Keeping to this document") that the
 //! skeleton can already state:
 //! - code outside a part's directory never names it (an edge type may be named by components
 //!   and node types, an API by components and edge types, which state their code per API, a

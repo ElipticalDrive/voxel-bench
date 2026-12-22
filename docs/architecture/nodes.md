@@ -1,0 +1,65 @@
+## Nodes
+
+- A node owns state and exposes callable functions. It has no loop of its own and no executive
+  control: it never decides when it runs.
+- Its functions may loop. Every loop is bounded and every call finishes in finite time, so
+  control returns to the caller.
+- **◇** It knows its inputs only as things it can read or call through their types, never which
+  component is on the other end.
+- **◇** A node states what it needs of each input: always, optionally, or as one of a group of
+  alternatives of which at least one must be connected. It can tell which of its inputs are
+  connected, never what is on the other end.
+- **◇** A component declares itself entirely in data and its own code: adding one that uses
+  existing types touches no other file. No other part of the program names a component.
+
+**What a function states.** Each function states what the system needs to drive and fuse it:
+its domain (what one call covers); how it reads each input (at its own index, at any index, or
+by calling); what it writes (its own state, one value at its own index, a scatter with a
+combine such as unique or nearest-wins, or items emitted); whether it is pure; and its device
+and API pairs. The list may grow when a technique needs more.
+
+A function states what it reads, its own state included. One that writes its state without
+declaring that it reads it sets it from its declared reads alone, and the system relies on that:
+it does not run such a function again while those reads are unchanged. The checker shows one
+that does read it undeclared.
+
+- **◇** A scatter writes into a grid whose size it states for the frame from a value it reads
+  (the output's size the camera data carries: one element per pixel); the API gives every
+  index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing
+  but scatters; any other scatter may sit beside other writes (owner, 2026-11-30).
+- A once-a-frame function has no index: it reads the whole of an input (and may index it by
+  a counter of its own, an abstraction compilation removes); "at its own index" stated on
+  one is a mismatch of facts (owner, 2026-11-30).
+
+**Work that creates work** (a tile split into smaller tiles) is returned to the caller, which
+decides whether to call again.
+
+- **◇** In a graph: the node emits the new work into an output bound back to its input by an
+  edge marked `iterated`; that input takes its other edge's value in the first round and the
+  value the round before wrote in each round after. The system repeats the functions of the
+  cycle (those on a path from the input's readers to the value's writer) as one block until
+  the iterated edge carries no items.
+- An iterated edge carries a set of items; anything else on one is a type mismatch (owner,
+  2026-11-30).
+- **◇** A node states, on the write, that the items it emits are work that ends when fed back
+  (tiles that shrink to a pixel), apart from items merely emitted. An iterated edge carries
+  only such work: from items merely emitted it is a type mismatch, so a node whose output
+  type equals an input's (a filter of a set) is never fed back to itself by that alone.
+- An iterated edge closes a cycle of the frame: a way back from its reader to its writer
+  through edges that are not late or asynchronous. One closing none (the only way back is a
+  late or asynchronous edge, or there is none) is a type mismatch; feedback through late or
+  asynchronous edges stays valid (owner, 2026-12-02).
+- Cycles of iterated edges that share a function are one block, repeated until none of its
+  iterated edges carries items; each fed input takes its own edge's value of the round
+  before, empty when that round wrote none (owner, 2026-11-30).
+- An output of the cycle read after it holds every round's value joined, by the write's own
+  combine: emitted items one after the other, a unique scatter each index from the round
+  that wrote it, a nearest-wins scatter the nearest over all rounds; one value at its own
+  index and state are the last round's (owner, 2026-11-30).
+- An iterated edge, and a join after the rounds, need the stored form of what they carry or
+  join: the system counts, copies and joins values only through it. Without one it is a type
+  mismatch (owner, 2026-12-01).
+- **◇** Each round ends (calls are bounded); that the rounds end is the component's to ensure
+  (tiles shrink to a pixel).
+- Keeping the rounds and their joins on a device that holds the values, with no wait between
+  rounds, is an optimisation, made after correctness (owner, 2026-11-30).
