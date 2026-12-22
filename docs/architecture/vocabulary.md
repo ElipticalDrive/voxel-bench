@@ -10,7 +10,7 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 |---|---|
 | **Program** | Rust code that builds a graph through the library's API, written by hand or generated; the system sets it up and runs it (owner, 2026-12-21). Never the compiler's output. |
 | **Builder** | The API object a program calls to make nodes and edges. |
-| **Graph** | Nodes, edges and knobs: the whole structure a program builds, the description of a renderer. A graph file is one way of writing a program. |
+| **Graph** | Nodes, edges and knobs: the whole structure a program builds, the description of a renderer. Built by a Rust program only: graph files and graph text are retired (owner, 2026-12-21). |
 | **Component** | A kind of reusable unit: its state, its functions, its typed inputs and outputs, its knobs. Like a struct type. |
 | **Node** | An instance of a component in a graph, like an instance of a struct: it owns state and has callable functions. It has no control of its own. (*Part* in older lines.) |
 | **Port** | A named input or output of a node. |

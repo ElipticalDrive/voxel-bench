@@ -23,7 +23,7 @@ same API. The new statements stand in [Philosophy](philosophy.md) 1, the
 Splitting under [Edge types](edge-types.md), Topology under
 [Devices, APIs and kernels](devices-apis-and-kernels.md) and Control. Older lines are kept as
 they were said. **◇** Until each is restated, an older line is read thus: *the graph* is the
-structure a program builds (a graph file is one way of writing a program); *a kernel* is a
+structure a program builds (graph files and graph text are retired); *a kernel* is a
 unit of the topology; *a frame* is one value of the group the line's outputs travel in, and
 *the previous frame* that group's value before it; a line that holds only because frames are
 system-wide falls. The text before the revision is under the git tag `pre-rust-api`.

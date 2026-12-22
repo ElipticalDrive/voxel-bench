@@ -6,7 +6,8 @@
 - The API is the description, not a graph format. Being Rust, the program is never limited
   by what a graph can say, and problems such as worlds larger than memory are solved in it as
   in any Rust program (owner, 2026-12-21). **◇** What a program builds is the structure the
-  rest of this document calls the graph; a graph file is one way of writing a program.
+  rest of this document calls the graph; graph files and graph text, once ways of writing it, are
+  retired (owner, 2026-12-21).
 - A program may be written by hand or generated (owner, 2026-12-21).
 - A program needs no shape: no renderer function with fixed steps; some pipelines never have
   a step explicitly because they blur those lines (owner, 2026-12-21). **◇** The library names
