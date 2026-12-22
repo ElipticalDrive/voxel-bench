@@ -16,8 +16,20 @@ or a piece of code can be held against a rule by its id. This text is the author
 two disagree the symbolic form is wrong, and a change of meaning is made here first.
 `scripts/spec.py` checks its form and prints rules by id.
 
+**Revision of 2026-12-21.** The owner moved the architecture from a graph run in frames to a
+structure built by a Rust program, run asynchronously over a topology described through the
+same API. The new statements stand in [Philosophy](#philosophy) 1, the
+[Vocabulary](#vocabulary), [The program](#the-program), Timing under [The graph](#the-graph),
+Splitting under [Edge types](#edge-types), Topology under
+[Devices, APIs and kernels](#devices-apis-and-kernels) and Control. Older lines are kept as
+they were said. **◇** Until each is restated, an older line is read thus: *the graph* is the
+structure a program builds (a graph file is one way of writing a program); *a kernel* is a
+unit of the topology; *a frame* is one value of the group the line's outputs travel in, and
+*the previous frame* that group's value before it; a line that holds only because frames are
+system-wide falls. The text before the revision is under the git tag `pre-rust-api`.
+
 Contents: [Vision](#vision) · [Values](#values) · [Philosophy](#philosophy) ·
-[Vocabulary](#vocabulary) · [The graph](#the-graph) · [Edge types](#edge-types) ·
+[Vocabulary](#vocabulary) · [The program](#the-program) · [The graph](#the-graph) · [Edge types](#edge-types) ·
 [Nodes](#nodes) · [Devices, APIs and kernels](#devices-apis-and-kernels) ·
 [Control and compilation](#control-and-compilation) · [Speed](#speed) ·
 [Correctness and ideal-ness](#correctness-and-ideal-ness) ·
@@ -90,9 +102,13 @@ hostile to other instruction sets or platforms without a technical reason.
 
 ## Philosophy
 
-1. **A renderer is a graph of nodes, and nothing else.** There is no fixed list of stages and
-   no set of blessed shapes. Any valid path from the inputs to the image is a pipeline, and
-   every renderer fits the graph.
+1. **A renderer is a structure of parts, built by a Rust program, and nothing else.** The
+   program is ordinary Rust: it creates objects and hands them references to the objects they
+   read or contain, so the system sees the structure as the code describes it (owner,
+   2026-12-21). There is no fixed list of stages, no set of blessed shapes and no required
+   step: some pipelines never have a step another has, because they blur the lines (owner,
+   2026-12-21). Any valid structure from the inputs to the outputs is a pipeline, and every
+   renderer fits it.
 2. **Pipeline graphs are fully generic.** Something is not generic only when the owner says so,
    for that case.
 3. **Generic rules always win.** No special cases and no code written for a pair of
@@ -126,11 +142,41 @@ hostile to other instruction sets or platforms without a technical reason.
 | **API** | The interface by which software speaks to a device's hardware (scalar code, WGSL through wgpu, AVX2, AVX-512). Rasterisation is a technique, not an API: it is a node type or a group of them, whose code uses the hardware rasteriser through an API that reaches it (owner, 2026-11-29); **◇** likewise hardware ray queries. |
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. |
 | **Kernel** | A region of separate executive control, such as a coprocessor, living on one or more specific devices. (The word names only this: a node that walks rays through a structure is a *walk*.) |
+| **Program** | Rust code that builds a structure of parts, values and units through the library's API, written by hand or generated; the system sets it up and runs it (owner, 2026-12-21). |
+| **Group** | Values marked as arriving together: synchronous with respect to each other, asynchronous with respect to everything else, and compiled so (owner, 2026-12-21). |
+| **Topology** | The machines and devices a program uses, how they are connected and what crosses between them, described through the API (owner, 2026-12-21). |
+| **Unit** | An item of the topology: a CPU or a group of CPUs, or a GPU's domain of control (owner, 2026-12-21). **◇** The kernel of older lines. |
+| **Split** | A type's own way of dividing a value into pieces, joining pieces back, and running work on pieces (owner, 2026-12-21). |
 | **Gate** | A simulated gap between domains, placed on an edge. A gate and a kernel are separate concepts: a kernel places control, a gate simulates a gap for data; either can exist without the other. |
 | **Role** | A group of node types (storage, shading, walk, ...) for people: menus, documents, the editor. It belongs to the node type, so every component of that type shares it (owner, 2026-12-01). Roles have no behaviour in the system. |
-| **Frame** | One output set of data. A new one is requested when the previous one finishes, or, under a frame cap, when the previous one has finished and the next cap period begins. |
+| **Frame** | No concept of the system (owner, 2026-12-21): nothing is aware of timing except what actually uses it. Before 2026-12-21: one output set of data, a new one requested when the previous one finished. **◇** Older lines' frames are read as the revision note above says. |
 | **Ideal-ness** | The degree, as a percentage, to which a result matches what a guaranteed-correct reference gives. |
 | **◇ System** | Everything outside the nodes that drives them: the compiler and what runs its output. |
+
+## The program
+
+- A renderer is set up by a program: plain Rust calling the library through a formal API. It
+  creates objects (parts, values, units) and gives each references to the objects it reads or
+  contains, so the system sees the structure as the code describes it (owner, 2026-12-21).
+- The API is the description, not a graph format. Being Rust, the program is never limited
+  by what a graph can say, and problems such as worlds larger than memory are solved in it as
+  in any Rust program (owner, 2026-12-21). **◇** What a program builds is the structure the
+  rest of this document calls the graph; a graph file is one way of writing a program.
+- A program may be written by hand or generated (owner, 2026-12-21).
+- A program needs no shape: no renderer function with fixed steps; some pipelines never have
+  a step explicitly because they blur those lines (owner, 2026-12-21). **◇** The library names
+  no such step: a camera, an image and rays are types and parts that some programs use.
+- A hard-compiled program of the system runs on the CPU of each machine in the topology and
+  manages the renderer there: setting programs up and running them, compiling, swapping
+  built code, logging failures (owner, 2026-12-21).
+- What calls the renderer is in charge. The system may place work inside what it is given,
+  never beyond it (owner, 2026-12-21).
+- **◇** Rust the system cannot see into (streaming from disk, talking to a server) may stand
+  among the parts as an opaque part, joined to them by edges like any other: it is scheduled
+  but not looked into, so it is neither fused, nor checked part by part, nor moved to another
+  device.
+- **◇** A program may rebuild parts of its structure between values, as a knob needing
+  recompilation does; a decision inside the making of one value belongs to a part.
 
 ## The graph
 
@@ -350,10 +396,33 @@ hostile to other instruction sets or platforms without a technical reason.
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.
 
-**Timing.** Edges may run in both directions and form cycles. Each says when its value
-arrives: in this frame (possibly iterated), from the previous frame, or asynchronously.
+**Timing.** Edges may run in both directions and form cycles.
 
-- *In this frame* is the default.
+- Everything is made asynchronous as far as possible, so that nothing is aware of timing
+  except the things that actually use it, and everything timing-critical assumes nothing of
+  the timing of anything outside itself (owner, 2026-12-21). A frame is no system-wide
+  concept, and no part is given the role of providing a clock (owner, 2026-12-21).
+- Data that should arrive associated, and can be guaranteed to, is marked and compiled so:
+  several pieces of information are assigned to one group, everything in it synchronous with
+  respect to each other and asynchronous with respect to everything else (owner,
+  2026-12-21). **◇** A group is a type whose members travel together. Where its members are
+  made by different parts, one joining part assembles it, and that is the only place that
+  waits.
+- Readers wait as little as possible: only where a reader actually needs a value it does not
+  have. Several parts may share a process, where only one has execution at a time (owner,
+  2026-12-21). **◇** The runtime is the scheduler: a part runs when the inputs it needs are
+  there, on the cores its unit owns. Rust's async serves the waiting kinds of work (network,
+  disk, a device finishing); a part's own code is an ordinary function.
+- A chain whose parts provably run in lockstep (each reader waiting for exactly the value its
+  writer makes from the same inputs) is collapsed by the compiler into one synchronous block,
+  fused by the rules of fusion, so asynchrony in the description costs nothing where it is
+  not used (◇, agreed by the owner 2026-12-21).
+- **◇** A deterministic schedule is a run option: the same inputs give the same order, for
+  tests and for finding faults. Checks compare values matched by what they were made from;
+  that they hold may be shown empirically (owner, 2026-12-21).
+- The kinds of edge below (iterated, from the previous frame, asynchronous) are the older
+  lines' timings, read by the revision note; *in this frame* was the default before
+  2026-12-21 and is none now (owner, 2026-12-21).
 - *Iterated*: see work that creates work, under [Nodes](#nodes).
 - *From the previous frame*: the edge carries the value its output held at the end of the
   frame before; in the first frame, and in the first frame after the extent of its value's
@@ -501,6 +570,23 @@ needed so far.
 | Queries | ray query | Asked along a ray, answers with a hit |
 | Screen fields | ray start, depth, hit, mask, tile set, colour | Values laid over the screen |
 
+**Splitting.**
+
+- Every type of data may implement its own splitting programs, to provide more specialised
+  units of work, as well as ways of executing on split types (owner, 2026-12-21). A type still
+  exists as a unit of the library, at a lower level than before (owner, 2026-12-21).
+- A group of CPUs may stand in the place of one, a work group: the code running on its members
+  is the same, and its input's type becomes the group type. An element of the system splits
+  work going in and joins it coming out, converting between the bundled and the unbundled
+  forms (owner, 2026-12-21).
+- **◇** Splitting and joining are generic parts over any type that states its split; the
+  automatic split of work that depends on its own index alone (Kernels of several devices,
+  below) stays as a compile option.
+- **◇** A split type states, beside splitting and joining, how far a piece reads into its
+  neighbours, and which piece answers a query that crosses pieces and what happens when the
+  answer lies in another. A world larger than memory is this case, so its difficulty falls on
+  the world type's own split and nowhere else.
+
 ## Nodes
 
 - A node owns state and exposes callable functions. It has no loop of its own and no executive
@@ -568,6 +654,22 @@ decides whether to call again.
   rounds, is an optimisation, made after correctness (owner, 2026-11-30).
 
 ## Devices, APIs and kernels
+
+**Topology.**
+
+- A topology states which specific machines and devices are used, how they are connected and
+  what data is transferred; it is described through the API (owner, 2026-12-21).
+- Its items are units of two kinds, CPUs and GPUs. A CPU unit is one CPU, or a group of CPUs
+  standing in its place (a work group, under Splitting in [Edge types](#edge-types)) (owner,
+  2026-12-21). **◇** How many cores a unit owns is the program's choice.
+- GPU code invoked through draw calls is no breach of the architecture. Where GPU code has a
+  domain of control of its own, it runs as a different, very specialised unit of the
+  topology, the data bridge to it optimised in compilation. Persistent GPU kernels are not
+  relied on everywhere (owner, 2026-12-21).
+- **◇** Units on one machine share its memory; units on different machines are linked by the
+  network, an edge between them a gate with a real far end. The purposes a machine serves
+  (server, client, a farm) are no concepts of the system: they are programs and where their
+  parts are placed.
 
 **Devices.**
 
@@ -649,6 +751,8 @@ such as a coprocessor.
 
 - Control lies outside the nodes. **◇** The system decides what is called, when, in what order
   and where results are held.
+- What calls the renderer is in charge: the system's choices are made inside what it is given
+  (owner, 2026-12-21).
 - The compiled program may erase, merge or reorder across node boundaries as long as the
   system's outputs for its inputs are unchanged.
 
@@ -1218,6 +1322,11 @@ is checked at compile time.
 - **◇** Progress is never counted by cases made to work.
 
 ## Open questions
+
+- How the API exposes data types (owner, 2026-12-21: to be discussed).
+- How a topology is written through the API, and how much placement the system proposes.
+- How the editor shows and edits a structure built by a Rust program (a loop in Rust cannot be
+  edited as boxes).
 
 - Worlds larger than memory (in scope, owner 2026-12-13): how a world arrives in pieces, what
   a renderer may assume of the part it does not hold, and how much of the relation between a

@@ -108,10 +108,12 @@ fn compiled : Graph -> Program
 fn cost : (Any, Any) -> Any
 fn boundaries : Graph -> {Any}
 
-P1  o  is     all r: Renderer | r in Graph                   -- a renderer is a graph of nodes, and nothing else
+P1  o:12-21 is all r: Renderer | "r is a structure of parts built by a Rust program, and nothing else"
+              -- objects handed references to the objects they read or contain; the system sees the structure
 P1a o  never  knows(System, "a fixed list of stages") or knows(System, "a set of blessed shapes")
-P1b o  is     all p: Pipeline | p = "any valid path from the inputs to the image"
-P1c o  must   all r: Renderer | some g: Graph | r = g         -- every renderer fits the graph
+P1d o:12-21 never knows(System, "a required step")           -- some pipelines blur the lines between steps
+P1b o  is     all p: Pipeline | p = "any valid structure from the inputs to the outputs"
+P1c o  must   all r: Renderer | "r fits the structure"      -- every renderer fits the graph
 P2  o  must   all g: Graph | generic(g) unless decides(Owner, "this case is not generic")
 P3  o  never  some x | special_case(x) or pairing_code(x)     -- generic rules always win; fusion included
 P4  o  never  some n: Node | knows(n, "what lies outside it")
@@ -146,8 +148,7 @@ fn role : Any -> Role                     -- of a node type
 fn idealness : (Any, Any) -> Percent      -- of a result against a reference's result
 rel has_control(Any)                      -- decides itself when it runs
 rel behaviour(Role)
-rel finished(Frame), requested(Frame), cap_set(Any), cap_period_begun(Frame)
-fn next : Frame -> Frame
+rel requested(Frame)
 enum Hardware = Rasteriser | RayQueries
 
 O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs(c), knobs(c))   -- a reusable unit
@@ -169,11 +170,29 @@ O13 o  is     all g: Gate | g = "a simulated gap between domains, placed on an e
 O13a o must   "a kernel places control; a gate simulates a gap for data; either exists without the other"
 O14 o:12-01 is all r: Role | r = "a group of node types for people (menus, documents, the editor)" and not behaviour(r)
 O14a o:12-01 is all c: Component | role(c) = role(node_type(c))  -- storage, shading, walk, ..; of the type, shared by its components
-O15 o  is     all f: Frame | f = "one output set of data"
-O15a o must   all f: Frame | requested(next(f)) <=> finished(f) and (not cap_set(User) or cap_period_begun(next(f)))
+O15 o:12-21 never knows(System, Frame)                      -- no system-wide frame; before: "one output set of data"
+O15b p is     "an older line's frame is one value of the group its outputs travel in; the previous frame that group's value before it"
+O18 o:12-21 is "a program: Rust code building a structure of parts, values and units through the library's API, by hand or generated"
+O19 o:12-21 is "a group: values marked as arriving together, synchronous with each other, asynchronous with everything else, compiled so"
+O20 o:12-21 is "a topology: the machines and devices used, how they are connected, what crosses between them; described through the API"
+O21 o:12-21 is "a unit: an item of the topology, a CPU or a group of CPUs, or a GPU's domain of control"
+O21a p is     "the kernel of older lines is a unit"
+O22 o:12-21 is "a split: a type's own way of dividing a value into pieces, joining them, and running work on pieces"
 O16 o  is     idealness(x, y) = "the degree, as a percentage, to which x matches what a guaranteed-correct reference y gives"
 O17 p  is     System = "everything outside the nodes that drives them: the compiler and what runs its output"
 sort BackEnd
+
+## The program
+R1  o:12-21 must "a renderer is set up by a program: plain Rust calling the library through a formal API; the system sees the structure as the code describes it"
+R2  o:12-21 is "the API is the description, not a graph format; the program is never limited by what a graph can say"
+R2a p  is     "what a program builds is the structure the document calls the graph; a graph file is one way of writing a program"
+R3  o:12-21 may "a program is written by hand or generated"
+R4  o:12-21 never "a program needs a shape: a renderer function with fixed steps"
+R4a p  never  "the library names a camera, an image or rays as a step"
+R5  o:12-21 must "a hard-compiled program of the system on each machine's CPU sets programs up, runs them, compiles, swaps built code and logs failures"
+R6  o:12-21 must "what calls the renderer is in charge; the system places work inside what it is given, never beyond it"
+R7  p  may    "an opaque part: Rust the system schedules but does not look into, neither fused, checked part by part, nor moved"
+R8  p  may    "a program rebuilds parts of its structure between values; a decision inside one value's making belongs to a part"
 
 ## The graph
 enum Timing = InFrame | Iterated | Late | Async
@@ -291,7 +310,15 @@ G10c p never  output_of("a timing", g)                        -- timings are mea
 # Timing
 G11 o  may    "edges run in both directions and form cycles"
 G11a o must   all e: Edge | timing(e) in Timing               -- each edge says when its value arrives
-G12 o  default all e: Edge | timing(e) = InFrame
+G11b o:12-21 must "everything asynchronous as far as possible: nothing aware of timing but what uses it; the timing-critical assumes nothing of the timing outside itself"
+G11c o:12-21 never "a part given the role of providing a clock"
+G11d o:12-21 must "data that should arrive associated, and can be guaranteed to, is marked as one group and compiled so"
+G11e p  is    "a group is a type whose members travel together; members made by different parts are assembled by one joining part, the only place that waits"
+G11f o:12-21 must "readers wait as little as possible; several parts may share a process, where one has execution at a time"
+G11g p  must  "the runtime schedules: a part runs when the inputs it needs are there, on its unit's cores; async serves the waiting kinds of work"
+G11h p  must  "a chain whose parts provably run in lockstep is collapsed into one synchronous block, fused by the rules of fusion"   -- agreed by the owner 2026-12-21
+G11i p  may   "a deterministic schedule as a run option; checks compare values matched by what they were made from, shown empirically"
+G12 o:12-21 never "a default timing of in this frame"         -- InFrame was the default before 2026-12-21
 G13 o  is     timing(e) = Iterated => [N9]
 G14 o:11-30 is all e: Edge, f: Frame | timing(e) = Late =>
                 value(dst(e), f) = (if first(f) or resized(e, f) then empty(type(e)) else at_end(src(e), prev(f)))
@@ -402,6 +429,12 @@ T16b p is     family(t) = PrimitiveSets <=> "things to enumerate, then draw or t
 T16c p is     family(t) = Queries       <=> "asked along a ray, answers with a hit"     -- ray query
 T16d p is     family(t) = ScreenFields  <=> "values laid over the screen"               -- ray start, depth, hit, mask, tile set, colour
 
+# Splitting
+T20 o:12-21 may "every type implements its own splitting, to give specialised units of work, and ways of executing on split types"
+T21 o:12-21 may "a group of CPUs in the place of one (a work group): the same code on each member, its input of the group type, split going in and joined coming out"
+T21a p is     "splitting and joining are generic parts over any type stating its split; the automatic split stays a compile option"
+T22 p  must   "a split type states how far a piece reads into its neighbours, which piece answers a query crossing pieces, and what happens when the answer lies in another"
+
 ## Nodes
 enum Access = OwnIndex | AnyIndex | ByCall | ..
 enum Write = OwnState | OneAtOwnIndex | Scatter | Emit | ..
@@ -487,6 +520,14 @@ fn slots : Api -> {Device}
 fn room_needed : Node -> Nat
 fn room : Node -> Nat
 fn checks : Any -> Nat                     -- waits for the device made by a unit's checks
+
+# Topology
+D20 o:12-21 is "a topology states the machines and devices used, how they connect and what data is transferred, described through the API"
+D21 o:12-21 is "a unit is a CPU, a group of CPUs standing in its place, or a GPU"
+D22 o:12-21 may "GPU code invoked through draw calls"
+D22a o:12-21 must "GPU code with a domain of control of its own runs as a specialised unit, its data bridge optimised in compilation"
+D22b o:12-21 never "persistent GPU kernels relied on everywhere"
+D23 p  is     "units on one machine share its memory; across machines an edge is a gate with a real far end; purposes of machines are no concepts of the system"
 
 # Devices
 D1  o  must   all d: Device, e: Device | same_rules(d, e) and "d and e are told apart only by" (apis(d), apis(e))
@@ -578,6 +619,7 @@ fn kept_limit : Any -> Any
 # Control
 C1  o  never  some n: Node | has_control(n)                    -- control lies outside the nodes
 C1a p  must   decides(System, "what is called, when, in what order, and where results are held")
+C1b o:12-21 must "what calls the renderer is in charge; the system's choices are made inside what it is given"
 C2  o  may    all g: Graph, x | (erases(compiled(g), x) or merges(compiled(g), x) or reorders(compiled(g), x))
                 when same_behaviour(compiled(g), g)            -- across node boundaries; [P5]
 
@@ -943,4 +985,7 @@ K5c o:12-07 must all x | binding_test(x) => judges(x, "what a part's code refers
 K6  p  never  counted_by_cases("progress")                    -- never by cases made to work
 
 ## Open questions
+X2  o:12-21 open "how the API exposes data types"
+X3  p  open   "how a topology is written through the API, and how much placement the system proposes"
+X4  p  open   "how the editor shows and edits a structure built by a Rust program"
 X1  o:12-08 open "the form of the world's lighting part: the kinds of light in its list beside direction lights (point and area lights, for one)"   -- [G8g]
