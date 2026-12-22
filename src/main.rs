@@ -169,6 +169,9 @@ const USAGE: &str = "usage:
                                                the words changed since it was last written)
   --time-functions (anywhere)                  measure the wall time of each function a frame runs
                                                in the process's own code (Status times)
+  --deterministic (anywhere)                   run the producers of asynchronous edges in a fixed
+                                               order after each run of the caller's part (default:
+                                               each whenever what it needs is there)
   --cap=FPS (anywhere)                         time and fly: the next frame asked for when the last
                                                has finished and the next period of a fixed grid
                                                begins (fly: C cycles caps); time --want caps at
@@ -216,6 +219,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--join-on-host", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--write-whole", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--time-functions", &["run", "show", "compare", "fly", "time", "worker"]),
+    ("--deterministic", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--world=NAME", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
@@ -490,6 +494,7 @@ fn compile_graph_timed(path: &str, graph: &Graph, timed: bool) -> Result<Program
             join_on_device: !given("--join-on-host"),
             write_changed: !given("--write-whole"),
             time_functions: timed,
+            deterministic: given("--deterministic"),
         },
     )
     .map_err(|errs| {
@@ -1259,6 +1264,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     ("--join-on-host", "rounds joined on the host"),
                     ("--write-whole", "values written whole"),
                     ("--time-functions", "functions timed"),
+                    ("--deterministic", "deterministic schedule"),
                 ];
                 options.extend(off.iter().filter(|(flag, _)| given(flag)).map(|o| o.1));
                 let measured = paced::Measured {
