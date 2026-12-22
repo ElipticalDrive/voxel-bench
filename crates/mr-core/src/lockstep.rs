@@ -10,6 +10,9 @@
 //! there, on its input's empty value): whether and how often that happens is the schedule's, so
 //! no value is owed to it, and in lockstep it does not happen.
 //!
+//! Parts the program placed on units of different cores stay apart: each unit is a domain of
+//! control of its own.
+//!
 //! [`apart`] is the whole rule, read from the graph and from what its nodes state of themselves
 //! before anything is compiled. The graph is split again with the edges it lets go made ordinary
 //! ([`crate::asynchronous`]), so whatever holds within a part (order, placement, the rules of
@@ -42,6 +45,8 @@ pub(crate) struct Parts<'a> {
     pub(crate) component: &'a dyn Fn(usize) -> Option<Component>,
     pub(crate) is_gate: &'a dyn Fn(usize) -> bool,
     pub(crate) is_input: &'a dyn Fn(usize) -> bool,
+    /// The cores the producer of that index runs on ([`crate::scheduler`]).
+    pub(crate) home: &'a dyn Fn(usize) -> usize,
     /// The joining part joining what a node (by id) makes, if one does.
     pub(crate) joined: &'a dyn Fn(&str) -> Option<String>,
 }
@@ -68,9 +73,13 @@ pub(crate) fn apart(parts: &Parts, c: &Crossed) -> Option<String> {
     let graph = parts.graph;
     let id = |n: usize| &graph.nodes[n].id;
     let source = |c: &Crossed| &graph.edges[c.edge].from.node;
-    let (Some(_), Some(_)) = (c.from, c.to) else {
+    let (Some(from), Some(to)) = (c.from, c.to) else {
         return Some("the caller asks for its part's values at its own pace".into());
     };
+    // The program placed them apart: each runs under the control of its own unit.
+    if (parts.home)(from) != (parts.home)(to) {
+        return Some("its two parts run on the cores of two units".into());
+    }
     let gate = |part| parts.nodes(part).any(parts.is_gate);
     if gate(c.to) || parts.nodes(c.from).all(parts.is_gate) {
         return Some("it passes a gate, whose waits cannot be known in advance".into());

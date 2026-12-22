@@ -1,12 +1,12 @@
 //! What a picker lists and what picking an entry makes: components, stored types, outputs,
-//! kernels, APIs, devices, graph files. Entries that cannot fit come last, with why; they may
+//! units, APIs, devices, graph files. Entries that cannot fit come last, with why; they may
 //! be picked all the same, the compile saying what is wrong.
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
-use mr_core::{Graph, graph::{End, NodeSpec}};
+use mr_core::{Graph, UnitSpec, graph::{End, NodeSpec}};
 
 use mr_parts::sink::Sink;
 
@@ -33,13 +33,13 @@ pub enum Choice {
     /// What a new output node shows; one there.
     Output { at: [f32; 2] },
     OutputFrom { name: String },
-    Kernel { id: String },
+    Unit { id: String },
     Api { id: String },
     /// The devices a node runs on: each put in or taken out.
     Devices { id: String },
-    KernelDevices { name: String },
-    /// The first device of a new kernel.
-    NewKernel { name: String },
+    UnitDevices { name: String },
+    /// The first device of a new unit.
+    NewUnit { name: String },
     /// A graph file to open; `beside`: another time even if it is open.
     File { beside: bool },
     /// A graph file to open as a copy (no file of its own).
@@ -58,7 +58,7 @@ pub enum Choice {
 impl Choice {
     /// Whether an entry is put in or taken out, the picker staying open.
     pub fn several(&self) -> bool {
-        matches!(self, Choice::Devices { .. } | Choice::KernelDevices { .. })
+        matches!(self, Choice::Devices { .. } | Choice::UnitDevices { .. })
     }
 }
 
@@ -302,7 +302,7 @@ pub fn head(path: &Path) -> Result<Head, String> {
 }
 
 /// What a graph is made of, as the library knows its parts: the node types of its nodes, their
-/// components, the types of its inputs, its kernels' devices and the APIs it states, each
+/// components, the types of its inputs, its units' devices and the APIs it states, each
 /// sorted, once.
 pub fn facts(library: &Described, graph: &Graph) -> String {
     let said = facets_of(library, graph).into_iter().map(|(what, names)| format!("{what}: {}", names.join(", ")));
@@ -324,7 +324,7 @@ pub fn facets_of(library: &Described, graph: &Graph) -> Vec<(&'static str, Vec<S
     say("node types", graph.nodes.iter().filter_map(of).collect());
     say("components", graph.nodes.iter().map(|n| n.component.clone()).collect());
     say("inputs", graph.inputs.iter().map(|i| i.ty.clone()).collect());
-    say("devices", graph.kernels.iter().flat_map(|k| k.1.iter().cloned()).chain(graph.nodes.iter().flat_map(|n| n.on.iter().cloned())).collect());
+    say("devices", graph.topology.units.iter().flat_map(|u| u.devices.iter().cloned()).chain(graph.nodes.iter().flat_map(|n| n.on.iter().cloned())).collect());
     say("APIs", graph.nodes.iter().filter_map(|n| n.api.clone()).collect());
     said
 }
@@ -439,12 +439,12 @@ pub fn kinds(library: &Described, graph: &Graph) -> Vec<String> {
     let mut devices = BTreeSet::new();
     let mut apis = BTreeSet::new();
     for n in behind.iter().filter_map(|n| spec(n)) {
-        let kernel = n.kernel.as_ref().map(|k| graph.kernels.iter().find(|g| g.0 == *k).map_or(vec![k.clone()], |g| g.1.clone()));
-        let on: Vec<String> = kernel.unwrap_or_default().into_iter().chain(n.on.iter().cloned()).collect();
-        devices.extend(if on.is_empty() { vec!["default kernel".to_string()] } else { on });
+        let unit = n.unit.as_ref().map(|k| graph.topology.unit(k).map_or(vec![k.clone()], |u| u.devices.clone()));
+        let on: Vec<String> = unit.unwrap_or_default().into_iter().chain(n.on.iter().cloned()).collect();
+        devices.extend(if on.is_empty() { vec!["default unit".to_string()] } else { on });
         apis.extend(n.api.clone());
     }
-    let mut runs = words(devices.into_iter().collect(), "default kernel");
+    let mut runs = words(devices.into_iter().collect(), "default unit");
     if !apis.is_empty() {
         runs += &format!(" ({})", apis.into_iter().collect::<Vec<_>>().join(", "));
     }
@@ -655,27 +655,27 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
         }
         Choice::Output { .. } => outputs(o, None),
         Choice::OutputFrom { name } => outputs(o, o.graph.outputs.iter().find(|p| p.0 == *name).map(|p| &p.1)),
-        Choice::Kernel { id } => {
+        Choice::Unit { id } => {
             let Some(n) = node(o.graph, id) else { return vec![] };
             let about = o.library.component(&n.component);
-            let no = |kernel: Option<&str>| {
-                let devices = o.library.devices_of(o.graph, kernel);
+            let no = |unit: Option<&str>| {
+                let devices = o.library.devices_of(o.graph, unit);
                 let has = |a: &About| devices.iter().any(|d| d.apis.iter().any(|api| a.apis.contains(api)));
                 let of = devices.iter().map(|d| format!("{}: {}", d.name, d.apis.join(", "))).collect::<Vec<_>>().join("; ");
                 about.filter(|a| !has(a)).map(|_| format!("`{}` has code in none of its devices' APIs ({of})", n.component))
             };
             let host = o.library.host().map_or("", |d| d.name);
-            let default = Entry { now: n.kernel.is_none(), no: no(None), ..plain(NONE, "the default kernel".into(), format!("lives on the host's device, {host}")) };
-            let named = o.graph.kernels.iter().map(|(k, on)| Entry { now: n.kernel.as_ref() == Some(k), no: no(Some(k)), ..plain(k, k.clone(), format!("on {}", on.join(", "))) });
-            one("kernels", "a domain of separate control, on one or more devices", std::iter::once(default).chain(named).collect())
+            let default = Entry { now: n.unit.is_none(), no: no(None), ..plain(NONE, "the default unit".into(), format!("lives on the host's device, {host}")) };
+            let named = o.graph.topology.units.iter().map(|UnitSpec { name: k, devices: on, .. }| Entry { now: n.unit.as_ref() == Some(k), no: no(Some(k)), ..plain(k, k.clone(), format!("on {}", on.join(", "))) });
+            one("units", "a domain of separate control, on one or more devices", std::iter::once(default).chain(named).collect())
         }
         Choice::Api { id } => {
             let Some(n) = node(o.graph, id) else { return vec![] };
             let about = o.library.component(&n.component);
-            let devices = o.library.devices_of(o.graph, n.kernel.as_deref());
+            let devices = o.library.devices_of(o.graph, n.unit.as_deref());
             let no = |api: &&str| match () {
                 _ if about.is_some_and(|a| !a.apis.contains(api)) => Some(format!("`{}` has no code in it", n.component)),
-                _ if !devices.iter().any(|d| d.apis.contains(api)) => Some("no device of its kernel supports it".into()),
+                _ if !devices.iter().any(|d| d.apis.contains(api)) => Some("no device of its unit supports it".into()),
                 _ => None,
             };
             let default = Entry { now: n.api.is_none(), ..plain(NONE, "not stated".into(), "the one that fits, where one does".into()) };
@@ -685,11 +685,11 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
         }
         Choice::Devices { id } => {
             let Some(n) = node(o.graph, id) else { return vec![] };
-            let devices = o.library.devices_of(o.graph, n.kernel.as_deref());
+            let devices = o.library.devices_of(o.graph, n.unit.as_deref());
             let about = o.library.component(&n.component);
             let entry = |d: &crate::describe::Device| {
                 let no = match () {
-                    _ if !devices.iter().any(|e| e.name == d.name) => Some("not a device of its kernel".into()),
+                    _ if !devices.iter().any(|e| e.name == d.name) => Some("not a device of its unit".into()),
                     _ if about.is_some_and(|a| !d.apis.iter().any(|api| a.apis.contains(api))) => Some(format!("`{}` has code in none of its APIs", n.component)),
                     _ => None,
                 };
@@ -698,9 +698,9 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             let default = Entry { now: n.on.is_empty(), ..plain(NONE, "not stated".into(), "the one that fits, where one does".into()) };
             one("devices", "several: its calls are split across them", std::iter::once(default).chain(o.library.devices.iter().map(entry)).collect())
         }
-        Choice::KernelDevices { .. } | Choice::NewKernel { .. } => {
+        Choice::UnitDevices { .. } | Choice::NewUnit { .. } => {
             let now = match choice {
-                Choice::KernelDevices { name } => o.graph.kernels.iter().find(|k| k.0 == *name).map(|k| &k.1[..]),
+                Choice::UnitDevices { name } => o.graph.topology.unit(name).map(|u| &u.devices[..]),
                 _ => None,
             };
             let now = now.unwrap_or(&[]);
@@ -919,18 +919,18 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
             placed(Item::Output(name.clone()), *at, Edit::AddOutput { name, from: end() })
         }
         Choice::OutputFrom { name } => vec![edit(Edit::SetOutputFrom { name: name.clone(), from: end() })],
-        Choice::Kernel { id } => vec![edit(Edit::SetKernel { id: id.clone(), kernel: name })],
+        Choice::Unit { id } => vec![edit(Edit::SetUnit { id: id.clone(), unit: name })],
         Choice::Api { id } => vec![edit(Edit::SetApi { id: id.clone(), api: name })],
         Choice::Devices { id } => {
             let on = node(o.graph, id).map_or(&[][..], |n| &n.on);
             let on = name.map_or(vec![], |d| toggled(on, &d));
             vec![edit(Edit::SetDevices { id: id.clone(), on })]
         }
-        Choice::KernelDevices { name } => {
-            let on = o.graph.kernels.iter().find(|k| k.0 == *name).map_or(&[][..], |k| &k.1);
-            vec![edit(Edit::SetKernelDevices { name: name.clone(), devices: toggled(on, &key.to_string()) })]
+        Choice::UnitDevices { name } => {
+            let on = o.graph.topology.unit(name).map_or(&[][..], |u| &u.devices);
+            vec![edit(Edit::SetUnitDevices { name: name.clone(), devices: toggled(on, &key.to_string()) })]
         }
-        Choice::NewKernel { name } => vec![edit(Edit::AddKernel { name: name.clone(), devices: vec![key.into()] })],
+        Choice::NewUnit { name } => vec![edit(Edit::AddUnit { name: name.clone(), devices: vec![key.into()] })],
         Choice::File { .. } if key == NEW => vec![Command::New],
         Choice::File { .. } if key.starts_with(COPY) => vec![Command::OpenCopy(key[COPY.len()..].into())],
         Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],

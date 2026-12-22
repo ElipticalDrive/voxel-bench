@@ -16,7 +16,7 @@ fn graphs_reading_pictures_give_their_references_image() {
     let reads = |g: &mr_core::Graph| mr_testing::reads_part(&lib, g, PICTURES);
     let reference = |c: &str| lib.component(c).and_then(|c| mr_core::meta::meaning(&lib, &c)) == Some(mr_core::Meaning::Reference);
     let pipelines: Vec<_> = shipped().into_iter().filter(|(_, g)| reads(g) && !g.nodes.iter().all(|n| reference(&n.component))).collect();
-    let on_gpu = |g: &mr_core::Graph| !g.kernels.is_empty();
+    let on_gpu = |g: &mr_core::Graph| !g.topology.units.is_empty();
     assert!(pipelines.iter().any(|p| on_gpu(&p.1)) && pipelines.iter().any(|p| !on_gpu(&p.1)), "{:?}", pipelines.iter().map(|p| &p.0).collect::<Vec<_>>());
     let ty = mr_core::input::stored_type(&lib, PICTURES).expect("pictures").ty;
     let worlds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.member_of(ty).is_some()).map(|w| w.0).collect();
@@ -34,7 +34,7 @@ fn graphs_reading_pictures_give_their_references_image() {
         let device = if on_gpu(g) { "gpu" } else { "cpu" };
         // Both fed the reference's camera: what is compared is the technique, within the bound
         // its own components state given equal inputs. On the GPU the graph keeps its own: a
-        // reference has scalar code alone, and a kernel calls the camera in its own API.
+        // reference has scalar code alone, and a unit calls the camera in its own API.
         let fed = if on_gpu(g) { g.clone() } else { with_the_camera_of(&graph(name), &r) };
         match as_reference_at(&fed, &r, world, &[], SIZE, FRAMES, rounding_bound(&lib, &fed)) {
             None => eprintln!("SKIPPED: {name}: its devices cannot be opened here"),

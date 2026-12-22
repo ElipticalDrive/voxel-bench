@@ -45,7 +45,7 @@ pub fn type_colour(ty: Option<&str>) -> Color32 {
     ty.map_or(look(Key::Typed).line, |t| rgb(describe::colour(t)))
 }
 
-/// A kernel's colour, not a type's of the same name.
+/// A unit's colour, not a type's of the same name.
 /// The heat map's one ramp, from a share of 0 (a cool violet) through red to 1 (amber): its
 /// steps differ in lightness as well as hue, read on the canvas's dark ground.
 fn heat_colour(share: f32) -> Color32 {
@@ -54,8 +54,8 @@ fn heat_colour(share: f32) -> Color32 {
     if t < 0.5 { cool.lerp_to_gamma(mid, 2.0 * t) } else { mid.lerp_to_gamma(hot, 2.0 * t - 1.0) }
 }
 
-fn kernel_colour(name: &str) -> Color32 {
-    rgb(describe::colour(&format!("kernel {name}")))
+fn unit_colour(name: &str) -> Color32 {
+    rgb(describe::colour(&format!("unit {name}")))
 }
 
 /// What the canvas keeps of its own.
@@ -67,9 +67,9 @@ pub struct Canvas {
     from: Option<Pos2>,
     /// The node being renamed, and what is typed.
     renaming: Option<(Item, String)>,
-    /// A kernel's name being typed; a new one's.
-    kernel: (String, String),
-    new_kernel: String,
+    /// A unit's name being typed; a new one's.
+    unit: (String, String),
+    new_unit: String,
     /// The wire the pointer drags.
     held: Option<Held>,
     /// The ports drawn, with where.
@@ -255,7 +255,7 @@ impl Canvas {
         let menu = match &editor.asked {
             Some((_, Ask { asked: Asked::Menu(of), at: None, .. })) => Some(of.clone()),
             Some((_, Ask { asked: Asked::Pick(choice), at: None, .. })) => match choice {
-                Choice::Component { id } | Choice::Kernel { id } | Choice::Api { id } | Choice::Devices { id } => Some(Of::Item(Item::Node(id.clone()))),
+                Choice::Component { id } | Choice::Unit { id } | Choice::Api { id } | Choice::Devices { id } => Some(Of::Item(Item::Node(id.clone()))),
                 Choice::InputType { name } => Some(Of::Item(Item::Input(name.clone()))),
                 Choice::Goes { output: name } | Choice::OutputFrom { name } => Some(Of::Item(Item::Output(name.clone()))),
                 _ => None,
@@ -267,7 +267,7 @@ impl Canvas {
         let fits = |t: &Target| drag.as_ref().map(|d| gesture::fits(&editor.library, graph, &d.held, t));
         let mut done = Done::default();
         self.state(ui, (&state, timed), editor.paused, &scene, &mut done);
-        self.kernels(ui, &scene, &mut done);
+        self.units(ui, &scene, &mut done);
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
         self.asked = None;
@@ -327,65 +327,65 @@ impl Canvas {
         }
     }
 
-    /// The kernels, each with its colour and its devices: the default one first.
-    fn kernels(&mut self, ui: &mut Ui, scene: &Scene, done: &mut Done) {
+    /// The units, each with its colour and its devices: the default one first.
+    fn units(&mut self, ui: &mut Ui, scene: &Scene, done: &mut Done) {
         // A picker opened from the strip is under what opened it.
         let last = self.last;
         let under = |r: &egui::Response| last.map(|f| f.world(r.rect.left_bottom()).into());
         ui.horizontal_wrapped(|ui| {
             ui.add_space(4.0);
-            let why = "A node of no kernel of its own is in the default kernel. It lives on the host's device, the one the system itself runs on: the graph does not say it and cannot change it.";
+            let why = "A node of no unit of its own is in the default unit. It lives on the host's device, the one the system itself runs on: the graph does not say it and cannot change it.";
             let host = scene.host.as_deref().unwrap_or("none: no API of the library reaches the host");
-            ui.label(RichText::new(format!("default kernel = {host}")).color(knobs::DIM)).tip(why);
+            ui.label(RichText::new(format!("default unit = {host}")).color(knobs::DIM)).tip(why);
             ui.add_space(8.0);
-            for (name, on, reasons) in &scene.kernels {
-                let (title, devices) = (format!("kernel {name}"), format!("= {}", on.join(",")));
-                // A kernel goes to the next line whole.
+            for (name, on, reasons) in &scene.units {
+                let (title, devices) = (format!("unit {name}"), format!("= {}", on.join(",")));
+                // A unit goes to the next line whole.
                 let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::TextStyle::Button.resolve(ui.style()), TEXT).size().x + 2.0 * ui.spacing().button_padding.x;
                 if 10.0 + wide(&title) + wide(&devices) + 2.0 * ui.spacing().item_spacing.x > ui.available_size_before_wrap().x {
                     ui.end_row();
                 }
                 let (chip, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                ui.painter().rect_filled(chip, 2.0, kernel_colour(name));
+                ui.painter().rect_filled(chip, 2.0, unit_colour(name));
                 ui.menu_button(title, |ui| {
-                    if self.kernel.0 != *name {
-                        self.kernel = (name.clone(), name.clone());
+                    if self.unit.0 != *name {
+                        self.unit = (name.clone(), name.clone());
                     }
                     ui.horizontal(|ui| {
                         ui.weak("name");
-                        let field = ui.add(TextEdit::singleline(&mut self.kernel.1).desired_width(110.0));
-                        let to = self.kernel.1.trim().to_string();
+                        let field = ui.add(TextEdit::singleline(&mut self.unit.1).desired_width(110.0));
+                        let to = self.unit.1.trim().to_string();
                         if field.lost_focus() && ui.input(|i| keys::TAKE.pressed(i)) && !to.is_empty() {
                             if to != *name {
-                                done.edit(Edit::RenameKernel { name: name.clone(), to });
+                                done.edit(Edit::RenameUnit { name: name.clone(), to });
                             }
                             ui.close();
                         }
                     });
                     if ui.button("remove").tip("a node in it stays in it, and says so").clicked() {
-                        done.edit(Edit::RemoveKernel { name: name.clone() });
+                        done.edit(Edit::RemoveUnit { name: name.clone() });
                         ui.close();
                     }
                 });
                 let wrong = if reasons.is_empty() { knobs::BRIGHT } else { RED };
                 let devices = ui.button(RichText::new(devices).color(wrong)).tip("the devices driving it");
                 if devices.clicked() {
-                    done.0.push(Command::Ask(Ask::pick(Choice::KernelDevices { name: name.clone() }, under(&devices))));
+                    done.0.push(Command::Ask(Ask::pick(Choice::UnitDevices { name: name.clone() }, under(&devices))));
                 }
                 reasons.iter().for_each(|r| {
                     ui.label(RichText::new(r).color(RED));
                 });
                 ui.add_space(8.0);
             }
-            let button = ui.menu_button("+ kernel", |ui| {
-                let field = ui.add(TextEdit::singleline(&mut self.new_kernel).hint_text("name").desired_width(120.0));
+            let button = ui.menu_button("+ unit", |ui| {
+                let field = ui.add(TextEdit::singleline(&mut self.new_unit).hint_text("name").desired_width(120.0));
                 let enter = field.lost_focus() && ui.input(|i| keys::TAKE.pressed(i));
-                let named = !self.new_kernel.trim().is_empty();
+                let named = !self.new_unit.trim().is_empty();
                 (named && (ui.button("its device ⏵").clicked() || enter)).then(|| ui.close()).is_some()
             });
             if button.inner == Some(true) {
-                let name = std::mem::take(&mut self.new_kernel).trim().to_string();
-                done.0.push(Command::Ask(Ask::pick(Choice::NewKernel { name }, under(&button.response))));
+                let name = std::mem::take(&mut self.new_unit).trim().to_string();
+                done.0.push(Command::Ask(Ask::pick(Choice::NewUnit { name }, under(&button.response))));
             }
         });
         ui.add_space(2.0);
@@ -1016,8 +1016,8 @@ impl Canvas {
         }
         // The chips, from the right.
         let mut right = r.max.x - (PAD - 3.0) * z;
-        let kernel = node.kernel.iter().map(|k| (None, k, Look { line: kernel_colour(k), words: kernel_colour(k), ..look(Key::Kernel) }));
-        let chips = kernel.chain(node.chips.iter().map(|(c, text)| (Some(*c), text, look(Key::Chip))));
+        let unit = node.unit.iter().map(|k| (None, k, Look { line: unit_colour(k), words: unit_colour(k), ..look(Key::Unit) }));
+        let chips = unit.chain(node.chips.iter().map(|(c, text)| (Some(*c), text, look(Key::Chip))));
         for (what, text, l) in chips.collect::<Vec<_>>().into_iter().rev() {
             let g = painter.layout_no_wrap(text.clone(), frame.font(CHIP), l.words);
             let size = g.size() + Vec2::new(8.0, 2.0) * z;
@@ -1027,7 +1027,7 @@ impl Canvas {
             right = chip.min.x - 4.0 * z;
             let Item::Node(n) = &node.item else { continue };
             let choice = match what {
-                None => Choice::Kernel { id: n.clone() },
+                None => Choice::Unit { id: n.clone() },
                 Some(Chip::Api) => Choice::Api { id: n.clone() },
                 Some(Chip::Devices) => Choice::Devices { id: n.clone() },
                 Some(Chip::Reference) => continue,
@@ -1307,7 +1307,7 @@ pub fn sample(ui: &Ui, r: Rect, mark: &crate::explain::Mark) {
         Sample::Above(words) | Sample::Chip(words) | Sample::Beside(words) => {
             let (fill, colour) = match mark.sample {
                 Sample::Above(_) => (BACK, l.words),
-                Sample::Chip(_) if l.words == Color32::TRANSPARENT => (l.fill, kernel_colour(words)),
+                Sample::Chip(_) if l.words == Color32::TRANSPARENT => (l.fill, unit_colour(words)),
                 _ => (l.fill, l.words),
             };
             let edge = if matches!(mark.sample, Sample::Chip(_)) { colour } else { l.line };

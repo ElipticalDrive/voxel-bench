@@ -8,7 +8,7 @@ use mr_testing::{edge_mut, end, graph, on_gpu};
 const SCREEN: [u32; 2] = [64, 40];
 
 
-/// `g` with every node on the device (a kernel `gpu` added).
+/// `g` with every node on the device (a unit `gpu` added).
 fn all_on_gpu(g: &Graph) -> Graph {
     let mut g = g.clone();
     on_gpu(&mut g, |_| true);
@@ -36,7 +36,7 @@ fn sized_sun(g: &Graph) -> Graph {
     let mut g = g.clone();
     let knobs = vec![("hour".into(), 10.0), ("latitude".into(), 45.0), ("sun_size".into(), 0.3)];
     let (component, id) = ("day_sunlight".into(), "sun".into());
-    g.nodes.push(NodeSpec { id, component, knobs, kernel: None, api: None, on: vec![] });
+    g.nodes.push(NodeSpec { id, component, knobs, unit: None, api: None, on: vec![] });
     edge_mut(&mut g, "world", "shade.lights").from = end("sun.lights");
     g
 }

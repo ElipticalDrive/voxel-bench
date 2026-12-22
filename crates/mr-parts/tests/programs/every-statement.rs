@@ -3,9 +3,9 @@ use mr_core::structure::{Gate, Structure};
 
 /// Builds it in `s`.
 pub fn program(s: &Structure) {
-    s.kernel(&["dev"]).named("k");
-    let both_of = s.kernel(&["dev", "dev1"]).named("both-of");
-    s.kernel(&["dev2"]).named("idle");
+    s.unit(&["dev"]).named("k");
+    let both_of = s.unit(&["dev", "dev1"]).named("both-of");
+    s.unit(&["dev2"]).named("idle");
     let view = s.input("some category")
         .named("view")
         .field("x", 1)

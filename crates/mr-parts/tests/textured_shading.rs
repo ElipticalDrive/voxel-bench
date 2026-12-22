@@ -61,16 +61,16 @@ fn scene(
     knob: &str,
 ) -> Graph {
     built(|s| {
-        let kernel = gpu.then(|| s.kernel(&["gpu"]));
+        let unit = gpu.then(|| s.unit(&["gpu"]));
         let view = view(s, eye, at, textures(pictures, knob)).field("lighting", 1);
         let cells = s.input("world").named("cells");
         let [walk, prim, shade] = match shade {
             None => [("brute_walk", "walk"), ("pixel_rays", "prim"), ("material_shade", "shade")]
                 .map(|(component, id)| s.node(component).named(id)),
             Some((name, knobs)) => [
-                placed(s.node("dda").named("walk"), kernel),
-                placed(s.node("primary").named("prim"), kernel),
-                placed(knobbed(s, name, "shade", knobs), kernel),
+                placed(s.node("dda").named("walk"), unit),
+                placed(s.node("primary").named("prim"), unit),
+                placed(knobbed(s, name, "shade", knobs), unit),
             ],
         };
         let cam = s.node("pinhole_camera").named("cam");
@@ -264,7 +264,7 @@ fn sunlit(
     knob: &str,
 ) -> Graph {
     built(|s| {
-        let kernel = gpu.then(|| s.kernel(&["gpu"]));
+        let unit = gpu.then(|| s.unit(&["gpu"]));
         let view = view(s, eye, at, textures(pictures, knob));
         let sun = f64::from(SUN);
         let cells = [("kind", 1.0), ("x", 0.0), ("y", 0.0), ("z", -1.0)]
@@ -275,9 +275,9 @@ fn sunlit(
             });
         let cam = s.node("pinhole_camera").named("cam");
         let store = s.node("dense_grid").named("store");
-        let walk = placed(s.node("dda").named("walk"), kernel);
-        let prim = placed(s.node("primary").named("prim"), kernel);
-        let shade = placed(knobbed(s, shade, "shade", knobs), kernel);
+        let walk = placed(s.node("dda").named("walk"), unit);
+        let prim = placed(s.node("primary").named("prim"), unit);
+        let shade = placed(knobbed(s, shade, "shade", knobs), unit);
         spine(s, view, cells, [cam, store, walk, prim, shade]);
         shade.read("sky", cells);
         shade.read("camera", cam.out("camera"));

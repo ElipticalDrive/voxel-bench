@@ -5,8 +5,8 @@ pub mod recorded;
 
 use mr_core::compile::Output;
 use mr_core::graph::{EdgeSpec, End, INPUT_PORT, NodeSpec};
-use mr_core::structure::{Input, Kernel, Node, Structure};
-use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
+use mr_core::structure::{Input, Node, Structure, Unit};
+use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, UnitSpec, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
 
 /// The shipped renderer (`mr_parts::programs`) `name`, also said as its program's file
@@ -138,23 +138,23 @@ pub fn built_in(lib: &Library, program: impl FnOnce(&Structure)) -> Graph {
     s.graph_in(lib).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// `node` put in `kernel`, where there is one.
-pub fn placed<'s>(node: Node<'s>, kernel: Option<Kernel<'s>>) -> Node<'s> {
-    match kernel {
+/// `node` put in `unit`, where there is one.
+pub fn placed<'s>(node: Node<'s>, unit: Option<Unit<'s>>) -> Node<'s> {
+    match unit {
         Some(k) => node.within(k),
         None => node,
     }
 }
 
-/// Puts the nodes of `g` that `which` picks in a kernel `gpu` of the device `gpu`, added to it.
+/// Puts the nodes of `g` that `which` picks in a unit `gpu` of the device `gpu`, added to it.
 pub fn on_gpu(g: &mut Graph, which: impl Fn(&mr_core::graph::NodeSpec) -> bool) {
-    g.kernels.push(("gpu".into(), vec!["gpu".into()]));
-    g.nodes.iter_mut().filter(|n| which(n)).for_each(|n| n.kernel = Some("gpu".into()));
+    g.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
+    g.nodes.iter_mut().filter(|n| which(n)).for_each(|n| n.unit = Some("gpu".into()));
 }
 
-/// The node `id` of `component` as a graph holds one, no knob set, in the default kernel.
+/// The node `id` of `component` as a graph holds one, no knob set, in the default unit.
 pub fn node_of(id: &str, component: &str) -> NodeSpec {
-    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], kernel: None, api: None, on: vec![] }
+    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![] }
 }
 
 /// The edge `from -> to` ([`end`]) as a graph holds one, unmarked.
@@ -829,11 +829,11 @@ pub fn behind_the_output(g: &Graph, component: &str) -> Graph {
 
 /// The difference from its reference graph `g` is allowed, in rounding steps: the largest
 /// bound its components state ([`mr_core::Loss::Rounding`]) for the device each node runs on
-/// (its kernel's devices, else the CPU); 0, exact, where none states one.
+/// (its unit's devices, else the CPU); 0, exact, where none states one.
 pub fn rounding_bound(lib: &Library, g: &Graph) -> u64 {
     let devices = |n: &mr_core::graph::NodeSpec| -> Vec<&str> {
-        match &n.kernel {
-            Some(k) => g.kernels.iter().filter(|x| &x.0 == k).flat_map(|x| x.1.iter().map(String::as_str)).collect(),
+        match &n.unit {
+            Some(k) => g.topology.unit(k).map_or(vec![], |u| u.devices.iter().map(String::as_str).collect()),
             None => vec!["cpu"],
         }
     };

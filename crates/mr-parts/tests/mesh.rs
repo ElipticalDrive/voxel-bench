@@ -17,7 +17,7 @@ const SCREEN: [u32; 2] = [160, 100];
 const MESH: u32 = 7;
 
 /// Graph `name`, its primary hits also given as output `hits`; `gpu`: its walk, join, rays and
-/// shading in a kernel on the GPU (the triangle query's open function compiled into them with
+/// shading in a unit on the GPU (the triangle query's open function compiled into them with
 /// its state).
 fn graph(name: &str, gpu: bool) -> Graph {
     let mut g = mr_testing::graph(name);
@@ -200,7 +200,7 @@ fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_d
     let _keep = mr_core::Keep::new();
     let graph = |gpu: bool, seed: u32| {
         built(|s| {
-            let gpu = gpu.then(|| s.kernel(&["gpu"]));
+            let gpu = gpu.then(|| s.unit(&["gpu"]));
             let view = s.input("camera data").named("view").field("w", 64).field("h", 64);
             let q = [0, 1].map(|k| {
                 let m = s.node("random_triangles").named(&format!("m{k}"));

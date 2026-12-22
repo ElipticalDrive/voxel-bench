@@ -10,10 +10,10 @@ use mr_testing::unopened;
 use mr_testing::{built, placed};
 
 /// The scene: the eye at the origin looking aslant at one triangle across the plane z = 10, its
-/// primary rays' hits (on the GPU in kernel `gpu` where `gpu`) the output `hits`.
+/// primary rays' hits (on the GPU in unit `gpu` where `gpu`) the output `hits`.
 fn scene(gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let view = s.input("camera data").named("view").field("w", 16).field("h", 12);
         view.field("x", 0).field("y", 0).field("z", 0).field("tx", 0).field("ty", 5).field("tz", 10);
         let mut mesh = s.input("triangles").named("mesh");

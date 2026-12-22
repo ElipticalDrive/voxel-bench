@@ -21,7 +21,7 @@ fn graph(gpu: bool) -> Graph {
     let m = [0, 1, 2].map(|a| (c[0][a] + c[1][a] + c[2][a]) / 3.0);
     let eye = [m[0] - 12.0, m[1] + 1.0, m[2] + 0.5];
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let mut view = s.input("camera data").named("view").field("w", 1).field("h", 1);
         for (field, v) in ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(m)) {
             view = view.field(field, f64::from(v));

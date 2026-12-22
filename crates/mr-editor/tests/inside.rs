@@ -553,7 +553,7 @@ fn the_canvas_stays_where_it_is_when_the_program_lands() {
         time += 1.0 / 60.0;
         std::thread::sleep(Duration::from_millis(1));
         let texts = painted(app, &ctx, time, vec![]);
-        texts.iter().find(|x| x.0.starts_with("default kernel")).map(|x| x.1.min.y)
+        texts.iter().find(|x| x.0.starts_with("default unit")).map(|x| x.1.min.y)
     };
     let mut ys = vec![];
     while app.editor.shown().is_none() || !app.editor.compiled() {
@@ -806,10 +806,10 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     frame(&mut app, key(egui::Key::ArrowDown));
     frame(&mut app, key(egui::Key::ArrowRight));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▾ face_hits · exposed_faces  (3)") && has(&texts, "▸ default kernel + gpu · post  (2)"), "{texts:?}");
+    assert!(has(&texts, "▾ face_hits · exposed_faces  (3)") && has(&texts, "▸ default unit + gpu · post  (2)"), "{texts:?}");
     frame(&mut app, key(egui::Key::ArrowLeft));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▸ face_hits · exposed_faces  (3)") && !has(&texts, "▸ default kernel + gpu · post"), "{texts:?}");
+    assert!(has(&texts, "▸ face_hits · exposed_faces  (3)") && !has(&texts, "▸ default unit + gpu · post"), "{texts:?}");
     // Typed words open every branch of a match and hide the others.
     frame(&mut app, vec![egui::Event::Text("async".into())]);
     frame(&mut app, vec![]);

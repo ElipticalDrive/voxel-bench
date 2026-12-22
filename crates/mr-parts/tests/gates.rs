@@ -537,7 +537,7 @@ fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
         id: "pass".into(),
         component: "planted_pass".into(),
         knobs: vec![],
-        kernel: None,
+        unit: None,
         api: None,
         on: vec![],
     });

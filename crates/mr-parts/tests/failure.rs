@@ -862,7 +862,7 @@ fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
     let mut waits = vec![];
     for node in ["named", "beside"] {
         let g = built(|s| {
-            let gpu = s.kernel(&["gpu"]);
+            let gpu = s.unit(&["gpu"]);
             let m = s.node(node).named("m").within(gpu);
             s.output(m.out("out"));
         });

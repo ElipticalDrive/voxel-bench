@@ -348,11 +348,11 @@ fn library(seen: &Arc<Seen>) -> Library {
     lib
 }
 
-/// A graph of the planted parts over provider `table`, the readers in kernel `gpu` with it if
+/// A graph of the planted parts over provider `table`, the readers in unit `gpu` with it if
 /// `gpu`.
 fn planted_graph(table: &str, gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let n = s.node("size").named("n");
         let t = placed(s.node(table).named("t"), gpu);
         let seek = placed(s.node("seeker").named("s"), gpu);
@@ -511,7 +511,7 @@ fn an_empty_value_offers_what_its_type_says() {
     let own: Vec<u32> = (0..N).map(|k| !DATA.iter().enumerate().any(|(j, &v)| v != 0 && (k..k + 4).contains(&(j as u32))) as u32).collect();
     for (parts, empty) in [("late", 1), ("zero", 0)] {
         let text = |s: &Structure| {
-            let gpu = s.kernel(&["gpu"]);
+            let gpu = s.unit(&["gpu"]);
             let n = s.node("size").named("n");
             let t = s.node(&format!("{parts}_fast")).named("t").within(gpu);
             let z = s.node(&format!("{parts}_zeros")).named("z").within(gpu);
@@ -554,7 +554,7 @@ fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<
 }
 
 /// The library's walk over each storage that fits the spine, those offering `empty` and
-/// those not (as each declares), on the CPU and in one GPU kernel, fused and not: every image
+/// those not (as each declares), on the CPU and in one GPU unit, fused and not: every image
 /// equals the reference's; the edge into the walk says which code was chosen; on the GPU the
 /// walk's code asks `empty` only where offered.
 #[test]

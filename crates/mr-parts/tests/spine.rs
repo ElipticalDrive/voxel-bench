@@ -1,14 +1,14 @@
 //! The spine (camera and world, one voxel storage, a walk, primary rays, shading) against its
 //! reference graph (the brute-force reference walk), judged by the image: a smoke run of the
 //! graph as given, then the compiler's work on it (placements on devices, nodes split across
-//! devices, APIs chosen, one-unit kernels, live knobs, fusion), each variant matching the
+//! devices, APIs chosen, one-unit units, live knobs, fusion), each variant matching the
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
 use mr_testing::{unfed, edge_between, frame, graph, rays, shown, storage, unopened, walk};
 use std::sync::OnceLock;
 
 use mr_parts::image::Image;
-use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program};
+use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program, UnitSpec};
 
 const SCREEN: [u32; 2] = [160, 100];
 
@@ -173,9 +173,9 @@ fn scattered_faces_on_the_gpu_match_reference() {
     }
 }
 
-/// Every placement of the nodes of the spine and of the faces graph in the default kernel and a
-/// kernel on the device `gpu`, with every component that fits its node of the most alternatives
-/// ([`most_varied`]; in either kernel): each valid one
+/// Every placement of the nodes of the spine and of the faces graph in the default unit and a
+/// unit on the device `gpu`, with every component that fits its node of the most alternatives
+/// ([`most_varied`]; in either unit): each valid one
 /// matches the reference; an invalid one may only lack code for its back end, carry a type with
 /// no stored form across back ends, or ask for what a back end does not run yet. Skipped,
 /// saying so, where that device cannot be opened. The placements are listed ([`gpu_placements`])
@@ -223,8 +223,8 @@ static PLACEMENTS: OnceLock<Option<Placements>> = OnceLock::new();
 
 /// Every graph to try on the GPU: per graph file (its name), each variant of its node of the
 /// most alternatives ([`most_varied`]; a component of its node type) that compiles at all (one
-/// refused in both kernels for more than what cannot be reached here fails), each set of nodes
-/// in the `gpu` kernel.
+/// refused in both units for more than what cannot be reached here fails), each set of nodes
+/// in the `gpu` unit.
 /// `None` where `gpu` cannot be opened.
 fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
     let p = PLACEMENTS.get_or_init(find_placements).as_ref()?;
@@ -247,7 +247,7 @@ fn find_placements() -> Option<Placements> {
     let (mut all, mut wrong) = (vec![], vec![]);
     for name in ["spine", "faces.rs"] {
         let mut base = graph(name);
-        base.kernels.push(("gpu".into(), vec!["gpu".into()]));
+        base.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
         let n = base.nodes.len();
         let at = most_varied(&made, &base);
         let variants: Vec<Graph> = alternatives(&made, &base.nodes[at].component)
@@ -260,14 +260,14 @@ fn find_placements() -> Option<Placements> {
             })
             .filter(|g| {
                 let mut on_gpu = g.clone();
-                on_gpu.nodes[at].kernel = Some("gpu".into());
+                on_gpu.nodes[at].unit = Some("gpu".into());
                 compiled += 1;
                 let Err(host) = Program::compile(g, &lib).map(mr_testing::fed) else { return true };
                 compiled += 1;
                 let Err(gpu) = Program::compile(&on_gpu, &lib).map(mr_testing::fed) else { return true };
-                // Refused in both kernels: left out where one cannot be reached here, else wrong.
+                // Refused in both units: left out where one cannot be reached here, else wrong.
                 if !unopened(&host) && !unopened(&gpu) {
-                    wrong.push(format!("{name} with {}: {host:?}; in the gpu kernel: {gpu:?}", g.nodes[at].component));
+                    wrong.push(format!("{name} with {}: {host:?}; in the gpu unit: {gpu:?}", g.nodes[at].component));
                 }
                 false
             })
@@ -276,13 +276,13 @@ fn find_placements() -> Option<Placements> {
             for mask in 0..1u32 << n {
                 let mut g = variant.clone();
                 for (i, node) in g.nodes.iter_mut().enumerate() {
-                    node.kernel = (mask >> i & 1 == 1).then(|| "gpu".into());
+                    node.unit = (mask >> i & 1 == 1).then(|| "gpu".into());
                 }
                 all.push((name, g));
             }
         }
     }
-    assert!(wrong.is_empty(), "variants refused in both kernels for more than a device not reached:\n{}", wrong.join("\n"));
+    assert!(wrong.is_empty(), "variants refused in both units for more than a device not reached:\n{}", wrong.join("\n"));
     let made = lib.components_made() - made_before;
     Some(Placements { all, candidates, compiled, made })
 }
@@ -327,7 +327,7 @@ fn alternatives_are_of_the_slot_s_subtype() {
 }
 
 /// The placements are found once and only components of the type of the node of the most
-/// alternatives are compiled in its place: at most two compiles each (default kernel, then
+/// alternatives are compiled in its place: at most two compiles each (default unit, then
 /// `gpu`), fewer than trying every component of the library in each graph file.
 #[test]
 fn placements_are_found_once_from_components_of_the_slots_type() {
@@ -355,7 +355,7 @@ fn every_placement_matches_reference(chunk: usize) {
         let on_gpu: Vec<String> = g
             .nodes
             .iter()
-            .filter(|n| n.kernel.is_some())
+            .filter(|n| n.unit.is_some())
             .map(|n| format!("{} ({})", n.id, n.component))
             .collect();
         match Program::compile(g, &lib).map(mr_testing::fed) {
@@ -394,7 +394,7 @@ fn at_least_two_placements_of_each_graph_are_valid() {
     }
 }
 
-/// Nodes split across both devices of a kernel of two (each device running a share of the
+/// Nodes split across both devices of a unit of two (each device running a share of the
 /// rows), every other node on one of them, with every storage that fits: each valid graph
 /// matches the reference; an invalid one may only be split where its work is not per pixel,
 /// lack code or a stored form, or ask for what is not run yet. Skipped where `gpu` cannot be
@@ -413,9 +413,7 @@ fn nodes_split_across_devices_match_reference() {
         return;
     }
     let mut spine = graph("spine");
-    spine
-        .kernels
-        .push(("both".into(), vec!["cpu".into(), "gpu".into()]));
+    spine.topology.units.push(UnitSpec::on("both", &["cpu", "gpu"]));
     let n = spine.nodes.len();
     let made = lib.made();
     let store = most_varied(&made, &spine);
@@ -430,7 +428,7 @@ fn nodes_split_across_devices_match_reference() {
         for (split, rest) in (0..1u32 << n).flat_map(|m| [(m, "cpu"), (m, "gpu")]) {
             let mut g = g.clone();
             for (i, node) in g.nodes.iter_mut().enumerate() {
-                node.kernel = Some("both".into());
+                node.unit = Some("both".into());
                 node.on = match split >> i & 1 {
                     1 => vec!["cpu".into(), "gpu".into()],
                     _ => vec![rest.into()],
@@ -532,8 +530,8 @@ fn twice() -> (Library, &'static str, &'static str) {
     (lib, from, to)
 }
 
-/// The spine in a kernel on `gpu` with its API holding words given twice (two engines on that
-/// device), every node having code for it placed in either, the others in the default kernel,
+/// The spine in a unit on `gpu` with its API holding words given twice (two engines on that
+/// device), every node having code for it placed in either, the others in the default unit,
 /// with every storage that fits: each valid placement matches the reference, an open function
 /// called in one engine reading its node's state written in the other (copied across through
 /// the host whenever it changed) among them; an invalid one may only lack code or a stored
@@ -589,7 +587,7 @@ fn find_two_engines() -> Option<Vec<Graph>> {
     }
     let (lib, from, again) = twice();
     let mut spine = graph("spine");
-    spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    spine.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
     let mut all = vec![];
     let store = most_varied(&lib.made(), &spine);
     for (c, _) in lib.components() {
@@ -611,7 +609,7 @@ fn find_two_engines() -> Option<Vec<Graph>> {
             let mut g = base.clone();
             for (j, &i) in movable.iter().enumerate() {
                 let node = &mut g.nodes[i];
-                node.kernel = Some("gpu".into());
+                node.unit = Some("gpu".into());
                 node.api = Some(if mask >> j & 1 == 1 { again } else { from }.into());
             }
             all.push(g);
@@ -704,8 +702,8 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
     }
 }
 
-/// A node may choose its API; one no device of its kernel supports is refused for that alone.
-/// Every API the library has is tried on the walk, in the default kernel.
+/// A node may choose its API; one no device of its unit supports is refused for that alone.
+/// Every API the library has is tried on the walk, in the default unit.
 #[test]
 fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
     let lib = mr_parts::library();
@@ -721,7 +719,7 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
                 assert_eq!(e[0].at, walk);
                 assert!(
                     e[0].reason
-                        .starts_with(&format!("no device of its kernel supports API `{api}`")),
+                        .starts_with(&format!("no device of its unit supports API `{api}`")),
                     "{e:?}"
                 );
             }
@@ -729,13 +727,13 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
     }
 }
 
-/// The whole spine in a kernel on `gpu`, with every storage that fits: its calls run as one
+/// The whole spine in a unit on `gpu`, with every storage that fits: its calls run as one
 /// unit driven from the device, so a frame where nothing outgrows its room waits for the device
 /// at most once, checking the unit's end and reading the image back together (growing costs
 /// waits of its own; a frame in which nothing changed runs nothing and waits none); the images
 /// match the reference. Skipped where `gpu` cannot be opened.
 #[test]
-fn a_kernel_on_one_device_drives_itself() {
+fn a_unit_on_one_device_drives_itself() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
@@ -748,11 +746,11 @@ fn a_kernel_on_one_device_drives_itself() {
         return;
     }
     let mut spine = graph("spine");
-    spine.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    spine.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
     spine
         .nodes
         .iter_mut()
-        .for_each(|n| n.kernel = Some("gpu".into()));
+        .for_each(|n| n.unit = Some("gpu".into()));
     let mut tried = 0;
     let store = most_varied(&lib.made(), &spine);
     for (c, _) in lib.components() {
@@ -773,7 +771,7 @@ fn a_kernel_on_one_device_drives_itself() {
             waits[1..].iter().all(|&w| w <= 1),
             "store {c}: waits per frame {waits:?}"
         );
-        assert_matches(&g, &format!("store {c}, all in one kernel on the GPU"));
+        assert_matches(&g, &format!("store {c}, all in one unit on the GPU"));
     }
     assert!(tried >= 2, "{tried} storages fit");
 }
@@ -784,11 +782,11 @@ fn knobs_change_live() {
     let low = [("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
     let reference = &frames(&views(&graph("spine-reference"))[1])[1];
     let mut all_gpu = graph("spine");
-    all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    all_gpu.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
     all_gpu
         .nodes
         .iter_mut()
-        .for_each(|n| n.kernel = Some("gpu".into()));
+        .for_each(|n| n.unit = Some("gpu".into()));
     for (what, g) in [
         ("spine", graph("spine")),
         ("all on the GPU", all_gpu),
@@ -831,11 +829,11 @@ fn fusion_off_and_on_agree() {
     let lib = mr_parts::library();
     let s = Spine::of(&graph("spine"));
     let mut all_gpu = graph("spine");
-    all_gpu.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    all_gpu.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
     all_gpu
         .nodes
         .iter_mut()
-        .for_each(|n| n.kernel = Some("gpu".into()));
+        .for_each(|n| n.unit = Some("gpu".into()));
     // Per graph: whether prim.hits fuses, and how many functions the fused form does not run
     // (on the CPU the camera's, the store's and the walk's open functions are compiled into the
     // rays too).
@@ -1052,7 +1050,7 @@ fn the_graph_marks_fusion_per_edge() {
         .iter_mut()
         .find(|n| n.id == s.shade)
         .unwrap()
-        .kernel = None;
+        .unit = None;
     let refused = Program::compile(&split, &lib).map(mr_testing::fed).err().unwrap();
     assert!(
         refused

@@ -121,7 +121,7 @@ pub struct ApiAbout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
     pub name: &'static str,
-    /// Whether the default kernel lives on it.
+    /// Whether the default unit lives on it.
     pub host: bool,
     /// The APIs that reach it.
     pub apis: Vec<&'static str>,
@@ -191,7 +191,7 @@ impl WorldAbout {
 pub enum Place {
     /// A node or edge, and the port of it, if one is named.
     Item(Item, Option<String>),
-    Kernel(String),
+    Unit(String),
 }
 
 /// The library described.
@@ -212,7 +212,7 @@ pub struct Described {
     shown: HashSet<String>,
 }
 
-/// The device slots some API of `lib` reaches here, the default kernel's the first that is a host.
+/// The device slots some API of `lib` reaches here, the default unit's the first that is a host.
 fn devices(lib: &Library) -> Vec<Device> {
     let mut out: Vec<Device> = vec![];
     for (api, decl) in lib.apis() {
@@ -437,17 +437,17 @@ impl Described {
         self.dimensions(ty).filter(|d| d.fields.contains(&field)).map(|_| By::View)
     }
 
-    /// The device the default kernel lives on.
+    /// The device the default unit lives on.
     pub fn host(&self) -> Option<&Device> {
         self.devices.iter().find(|d| d.host)
     }
 
-    /// The devices of a node's kernel (those of them this host has).
-    pub fn devices_of(&self, graph: &Graph, kernel: Option<&str>) -> Vec<&Device> {
-        match kernel {
+    /// The devices of a node's unit (those of them this host has).
+    pub fn devices_of(&self, graph: &Graph, unit: Option<&str>) -> Vec<&Device> {
+        match unit {
             None => self.host().into_iter().collect(),
             Some(k) => {
-                let on = graph.kernels.iter().find(|(n, _)| n == k).map_or(&[][..], |k| &k.1);
+                let on = graph.topology.unit(k).map_or(&[][..], |u| &u.devices);
                 on.iter().filter_map(|d| self.devices.iter().find(|e| e.name == d)).collect()
             }
         }
@@ -542,7 +542,7 @@ impl Described {
 
 /// Where the place `at`, as the compiler or a failed program writes it, is in `graph`: an edge
 /// (`a.out -> b.in`), a node or a port or function of one (`a`, `a.x`), several of them
-/// between commas, an input or output node, a kernel or a device of kernels. Empty: nowhere.
+/// between commas, an input or output node, a unit or a device of units. Empty: nowhere.
 pub fn places(graph: &Graph, at: &str) -> Vec<Place> {
     if let Some((from, to)) = at.split_once(" -> ") {
         let edge = graph.edges.iter().find(|e| e.from.to_string() == from && e.to.to_string() == to);
@@ -563,7 +563,7 @@ pub fn places(graph: &Graph, at: &str) -> Vec<Place> {
         if graph.outputs.iter().any(|(o, _)| o == part) {
             out.push(Place::Item(Item::Output(part.into()), None));
         }
-        out.extend(graph.kernels.iter().filter(|(k, on)| k == part || on.iter().any(|d| d == part)).map(|(k, _)| Place::Kernel(k.clone())));
+        out.extend(graph.topology.units.iter().filter(|u| u.name == part || u.devices.iter().any(|d| d == part)).map(|u| Place::Unit(u.name.clone())));
     }
     out.dedup();
     out

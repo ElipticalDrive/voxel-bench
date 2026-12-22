@@ -210,7 +210,7 @@ impl Ui {
                 }
             });
             let mut all = editor.notes_all;
-            let tip = "beside each line of the text all the canvas shows of it (kernel, API and devices, knobs, what the last frame ran, cost), not only what is wrong and how its edges came out";
+            let tip = "beside each line of the text all the canvas shows of it (unit, API and devices, knobs, what the last frame ran, cost), not only what is wrong and how its edges came out";
             if ui.checkbox(&mut all, "all notes").tip(tip).changed() {
                 editor.push(Command::Notes(all));
             }

@@ -12,7 +12,7 @@ use std::{
 };
 
 use mr_core::{
-    Graph,
+    Graph, UnitSpec,
     graph::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
 };
 
@@ -268,7 +268,7 @@ pub enum Edit {
     /// The node alone (its component, place and knobs), bound to nothing.
     DuplicateNode { id: String, to: String },
     SetComponent { id: String, component: String },
-    SetKernel { id: String, kernel: Option<String> },
+    SetUnit { id: String, unit: Option<String> },
     SetApi { id: String, api: Option<String> },
     SetDevices { id: String, on: Vec<String> },
     SetKnob { id: String, knob: String, value: Option<f64> },
@@ -288,12 +288,12 @@ pub enum Edit {
     SetGateKnob { edge: EdgeId, gate: usize, knob: String, value: Option<f64> },
     Observe { edge: EdgeId, name: Option<String> },
 
-    AddKernel { name: String, devices: Vec<String> },
-    /// The kernel alone: a node in it still says so.
-    RemoveKernel { name: String },
+    AddUnit { name: String, devices: Vec<String> },
+    /// The unit alone: a node in it still says so.
+    RemoveUnit { name: String },
     /// The nodes in it follow.
-    RenameKernel { name: String, to: String },
-    SetKernelDevices { name: String, devices: Vec<String> },
+    RenameUnit { name: String, to: String },
+    SetUnitDevices { name: String, devices: Vec<String> },
 
     AddInput { name: String, ty: String },
     /// The input node and the edges from it.
@@ -310,7 +310,7 @@ pub enum Edit {
 
     /// The leading comment.
     Describe(String),
-    /// A graph's kernels, nodes, groups, edges and outputs beside those there, none of a name taken.
+    /// A graph's units, nodes, groups, edges and outputs beside those there, none of a name taken.
     Insert(Box<Graph>),
     /// The whole graph, read from text.
     Replace(String),
@@ -348,8 +348,8 @@ fn output<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut (String, End), Str
     found(&mut g.outputs, "output node", name, |o| o.0 == name)
 }
 
-fn kernel<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut (String, Vec<String>), String> {
-    found(&mut g.kernels, "kernel", name, |k| k.0 == name)
+fn unit<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut UnitSpec, String> {
+    found(&mut g.topology.units, "unit", name, |u| u.name == name)
 }
 
 fn edge<'a>(g: &'a mut Graph, id: &EdgeId) -> Result<&'a mut EdgeSpec, String> {
@@ -423,7 +423,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
     match edit {
         Edit::AddNode { id, component } => {
             free(g, id)?;
-            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], kernel: None, api: None, on: vec![] });
+            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![] });
         }
         Edit::RemoveNode { id } => {
             node(g, id)?;
@@ -445,7 +445,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
             g.nodes.insert(at + 1, spec);
         }
         Edit::SetComponent { id, component } => node(g, id)?.component = component.clone(),
-        Edit::SetKernel { id, kernel } => node(g, id)?.kernel = kernel.clone(),
+        Edit::SetUnit { id, unit } => node(g, id)?.unit = unit.clone(),
         Edit::SetApi { id, api } => node(g, id)?.api = api.clone(),
         Edit::SetDevices { id, on } => node(g, id)?.on = on.clone(),
         Edit::SetKnob { id, knob, value } => set(&mut node(g, id)?.knobs, knob, *value),
@@ -510,25 +510,25 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
         Edit::SetGateKnob { edge: id, gate: i, knob, value } => set(&mut gate(g, id, *i)?.knobs, knob, *value),
         Edit::Observe { edge: id, name } => edge(g, id)?.observe = name.clone(),
 
-        Edit::AddKernel { name, devices } => {
-            unused("a kernel", name, g.kernels.iter().map(|k| &k.0))?;
-            g.kernels.push((name.clone(), devices.clone()));
+        Edit::AddUnit { name, devices } => {
+            unused("a unit", name, g.topology.units.iter().map(|u| &u.name))?;
+            g.topology.units.push(UnitSpec { name: name.clone(), devices: devices.clone(), ..UnitSpec::default() });
         }
-        Edit::RemoveKernel { name } => {
-            kernel(g, name)?;
-            g.kernels.retain(|k| k.0 != *name);
+        Edit::RemoveUnit { name } => {
+            unit(g, name)?;
+            g.topology.units.retain(|u| u.name != *name);
         }
-        Edit::RenameKernel { name, to } => {
-            kernel(g, name)?;
+        Edit::RenameUnit { name, to } => {
+            unit(g, name)?;
             if name != to {
-                unused("a kernel", to, g.kernels.iter().map(|k| &k.0))?;
-                kernel(g, name)?.0 = to.clone();
-                for n in g.nodes.iter_mut().filter(|n| n.kernel.as_ref() == Some(name)) {
-                    n.kernel = Some(to.clone());
+                unused("a unit", to, g.topology.units.iter().map(|u| &u.name))?;
+                unit(g, name)?.name = to.clone();
+                for n in g.nodes.iter_mut().filter(|n| n.unit.as_ref() == Some(name)) {
+                    n.unit = Some(to.clone());
                 }
             }
         }
-        Edit::SetKernelDevices { name, devices } => kernel(g, name)?.1 = devices.clone(),
+        Edit::SetUnitDevices { name, devices } => unit(g, name)?.devices = devices.clone(),
 
         Edit::AddInput { name, ty } => {
             free(g, name)?;
@@ -572,9 +572,9 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
             c.header = text.trim().lines().map(line).collect();
         }
         Edit::Insert(more) => {
-            for k in &more.kernels {
-                unused("a kernel", &k.0, g.kernels.iter().map(|k| &k.0))?;
-                g.kernels.push(k.clone());
+            for k in &more.topology.units {
+                unused("a unit", &k.name, g.topology.units.iter().map(|u| &u.name))?;
+                g.topology.units.push(k.clone());
             }
             for i in &more.inputs {
                 free(g, &i.name)?;

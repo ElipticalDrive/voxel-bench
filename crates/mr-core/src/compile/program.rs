@@ -1,6 +1,6 @@
 //! Compiling: a graph and its library made into a program, step by step.
 
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use crate::{
     Library,
@@ -8,6 +8,7 @@ use crate::{
     backend::Plan,
     gate,
     graph::Graph,
+    scheduler::{Placed, Scheduler},
 };
 use super::{
     Call, Node, NodeState, Program, Slot, each_once,
@@ -155,8 +156,14 @@ impl Program {
             gated.counting_in(&traffic);
             // Compiled anew, the program goes on with the running one's producers' lines.
             let lines = match &old {
-                Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), options.deterministic),
-                None => Lines::new(options.deterministic),
+                Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), o.scheduler.clone()),
+                None => {
+                    let topology = &graph.topology;
+                    let mut driven = topology.driven(lib, crate::cores::Pool::machine().size());
+                    refused.add(std::mem::take(&mut driven.refused));
+                    let units = topology.units.iter().map(|u| &u.name);
+                    Lines::of(&[], None, Arc::new(Scheduler::new(driven, units, options.deterministic)))
+                }
             };
             let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together))?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
@@ -166,7 +173,7 @@ impl Program {
             refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
             let planned = refused.of(plan_nodes(&split.callers, lib, given))?;
-            let make_callers = refused.of(Program::checked(&split.callers, lib, options, given, &reuse, &planned))?;
+            let make_callers = refused.of(Program::checked(&split.callers, lib, options, given, &reuse, &planned, (lines.scheduler(), true)))?;
             // Directly before any code is made: every refusal of the graph, or none.
             refused.done()?;
             if !make {
@@ -250,7 +257,7 @@ impl Program {
 
     /// A part of a graph (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
-    /// `planned` ([`plan_nodes`]), on the engines `reuse` where it runs on them, no code and no node object made (the engines it runs on opened): every refusal
+    /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so), on the engines `reuse` where it runs on them, no code and no node object made (the engines it runs on opened): every refusal
     /// of it, or what makes its objects, its code and its program. Its making fails only where
     /// what is made says so: a backend's build, a mark read from built code, a node object not
     /// taking the words its placement gives it, a gate's link that cannot be opened.
@@ -261,6 +268,7 @@ impl Program {
         (arrivals, gates, inputs): Around,
         reuse: &[Engine],
         planned: &[Planned],
+        (scheduler, callers): (&Arc<Scheduler>, bool),
     ) -> Result<Checked, Vec<Invalid>> {
         let given = Given { arrivals, gates, inputs };
         let mut m = make_nodes(graph, lib, given, reuse, planned)?;
@@ -315,6 +323,14 @@ impl Program {
         // The slots read beside the functions' reads: what is watched, what rounds feed back.
         let kept: Vec<usize> =
             watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
+        let scheduler = scheduler.clone();
+        // Where the calls of the nodes the program placed run; the system's own run where their
+        // part does.
+        let place = |spec: &crate::graph::NodeSpec| {
+            (!given.systems(&spec.id)).then(|| (spec.id.clone(), scheduler.placed(&spec.id, spec.unit.as_deref(), callers)))
+        };
+        let by_id: HashMap<String, Placed> = graph.nodes.iter().filter_map(place).collect();
+        let places: Vec<Option<Placed>> = plan.nodes.iter().map(|n| by_id.get(&n.id).cloned()).collect();
         let marks: HashMap<(usize, usize), bool> = graph
             .edges
             .iter()
@@ -324,7 +340,7 @@ impl Program {
         let on = options.fuse;
         let shadow_copy = shadow_copies(&plan, &full, &rounds, &states, &shadow_engines);
         // The marks asked of the fused form as it stands before any build.
-        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), &HashSet::new());
+        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&HashSet::new(), &places));
         check_marks(graph, &edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why), options.fuse)?;
         let opened = engines.clone();
         let make = move |graph: &Graph, lib: &Library, (arrivals, gates, inputs): Around| {
@@ -352,7 +368,7 @@ impl Program {
             // made by other than its component's code: wrapped, substituted).
             let mut apart = HashSet::new();
             let (edges, form, pending, built, build_costs, fused_keys) = loop {
-                let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), &apart);
+                let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&apart, &places));
                 let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
                 check_marks(graph, &edges, options.fuse)?;
                 // The dynamic form runs every function something reads, every output stored.
@@ -383,6 +399,8 @@ impl Program {
                 plan,
                 dynamic,
                 exec,
+                places,
+                scheduler,
                 engines,
                 schedule: form.schedule,
                 rounds,

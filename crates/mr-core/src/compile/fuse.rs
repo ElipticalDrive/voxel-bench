@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{backend::Plan, model::{Access, Domain, Out, Read, Write}};
+use crate::{backend::Plan, model::{Access, Domain, Out, Read, Write}, scheduler::Placed};
 use super::{Call, bind::written, engines::Engine};
 
 /// Whether functions `a` and `b` (node, function) run over the same grid: both over a grid
@@ -25,7 +25,8 @@ pub(super) type Refusals = HashMap<(usize, usize), String>;
 /// and why each other read at its own index of a bound input is not. `marks` are the graph's
 /// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused. `full`:
 /// every function of a run, in order; `kept`: the slots read beside the functions' reads (the
-/// system's outputs, what is observed, what rounds feed back).
+/// system's outputs, what is observed, what rounds feed back). `places`: where each node's calls
+/// run; two on different cores are not fused (each unit runs its own).
 pub(super) fn fusions(
     plan: &Plan,
     engines: &[Engine],
@@ -33,7 +34,7 @@ pub(super) fn fusions(
     marks: &HashMap<(usize, usize), bool>,
     on: bool,
     (full, kept): (&[Call], &[usize]),
-    apart: &HashSet<usize>,
+    (apart, places): (&HashSet<usize>, &[Option<Placed>]),
 ) -> (HashSet<(usize, usize, usize)>, Refusals) {
     let mut out = HashSet::new();
     let mut why = Refusals::new();
@@ -71,7 +72,11 @@ pub(super) fn fusions(
                 if how != Access::AtOwn {
                     continue;
                 }
-                let refused = refused(plan, engines, exec, marks, on, (n, f, input), slot);
+                let refused = refused(plan, engines, exec, marks, on, (n, f, input), slot).or_else(|| {
+                    let writer = plan.writer[&slot].0;
+                    let one = places[n].as_ref().zip(places[writer].as_ref()).is_none_or(|(a, b)| a.beside(b));
+                    (!one).then(|| "reader and writer run on the cores of two units".to_string())
+                });
                 match refused {
                     None => {
                         out.insert((n, f, input));

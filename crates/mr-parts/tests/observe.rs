@@ -330,7 +330,7 @@ fn an_open_edge_is_called_from_outside() {
                     id: "q".into(),
                     component: probe_name.to_string(),
                     knobs: vec![],
-                    kernel: None,
+                    unit: None,
                     api: None,
                     on: vec![],
                 });

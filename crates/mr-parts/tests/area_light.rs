@@ -20,7 +20,7 @@ const LIGHTS: &str = "cells.lighting.lights";
 /// without which each light is seen at its centre.
 fn graph(shade: &str, gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
         let view = view.field("x", 3).field("y", 3).field("z", -1.5).field("tx", 2.5).field("ty", 0.8);
         let view = view.field("tz", 0.5).field("extent", 1);

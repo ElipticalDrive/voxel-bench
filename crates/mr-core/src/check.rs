@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use crate::feed::Fed;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -1046,12 +1046,12 @@ pub fn undeclared_state_reads(lib: &Library) -> Vec<(&'static str, Result<crate:
 }
 
 /// A node with the knobs it gets: `seed` where declared.
-pub(crate) fn node(id: &str, component: &str, c: &Component, kernel: Option<&str>, api: Option<&str>, seed: u32) -> NodeSpec {
+pub(crate) fn node(id: &str, component: &str, c: &Component, unit: Option<&str>, api: Option<&str>, seed: u32) -> NodeSpec {
     NodeSpec {
         id: id.into(),
         component: component.into(),
         knobs: c.knobs.iter().filter(|k| k.name == "seed").map(|k| (k.name.into(), seed as f64)).collect(),
-        kernel: kernel.map(Into::into),
+        unit: unit.map(Into::into),
         api: api.map(Into::into),
         on: vec![],
     }
@@ -1071,11 +1071,11 @@ pub(crate) fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
     }
 }
 
-/// Where a check puts the component: a kernel (`None`: the default one) and an API.
+/// Where a check puts the component: a unit (`None`: the default one) and an API.
 #[derive(Clone)]
 pub struct Place {
-    /// The kernel's name and its one device (`None`: the default kernel, on the host).
-    pub kernel: Option<(String, String)>,
+    /// The unit's name and its one device (`None`: the default unit, on the host).
+    pub unit: Option<(String, String)>,
     /// The API it runs in.
     pub api: &'static str,
     /// As a score's key shows it: `API on DEVICE`.
@@ -1094,8 +1094,8 @@ pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
             continue;
         }
         for reach in (decl.reaches)() {
-            let kernel = (!reach.host).then(|| (format!("k_{}", reach.device), reach.device.to_string()));
-            out.push(Place { kernel, api: name, shown: format!("{name} on {}", reach.device) });
+            let unit = (!reach.host).then(|| (format!("k_{}", reach.device), reach.device.to_string()));
+            out.push(Place { unit, api: name, shown: format!("{name} on {}", reach.device) });
         }
     }
     out
@@ -1190,7 +1190,7 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
     if let Some(ways) = known.get(&key) {
         return ways.clone();
     }
-    let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
+    let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
     let mut per: Vec<Vec<Way>> = vec![];
     // A generator reads only generators.
     let meanings: &[Meaning] = if for_generator { &[Meaning::Generator] } else { &[Meaning::Generator, Meaning::Reference, Meaning::Compared] };
@@ -1202,7 +1202,7 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
             let Some(p) = c.outputs.iter().position(|o| o.typed() == ty) else { continue };
             let Some(stay) = staying(&c.outputs[p], inside) else { continue };
             // At `place` only where it has code there: else no way, refused whatever the device.
-            let at_place = lib.has_code(c, place.api).then_some((kernel, Some(place.api)));
+            let at_place = lib.has_code(c, place.api).then_some((unit, Some(place.api)));
             for (k, api) in [(None, None)].into_iter().chain(at_place) {
                 let mut base = Fed::new(check_graph());
                 let mut n = node("p", name, c, k, api, seed);
@@ -1320,12 +1320,12 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         let sets = contract_graphs(lib, name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
         return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
-    let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
+    let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
     let mut base = Fed::new(check_graph());
-    if let Some((k, d)) = &place.kernel {
-        base.graph.kernels.push((k.clone(), vec![d.clone()]));
+    if let Some((k, d)) = &place.unit {
+        base.graph.topology.units.push(UnitSpec::on(k, &[d]));
     }
-    let mut n = if whole { node("c", name, c, kernel, Some(place.api), seed) } else { node("c", name, c, None, None, seed) };
+    let mut n = if whole { node("c", name, c, unit, Some(place.api), seed) } else { node("c", name, c, None, None, seed) };
     n.knobs.extend(knob_modes(c, modes));
     base.node(n, generator(lib, name));
     let refs: Vec<String> = (0..setup.ranks).map(ref_id).collect();
@@ -1390,12 +1390,12 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         // The probe asks inside the regions of a corner case made of what it asks.
         let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
         let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
-        let whos = std::iter::once(("c".to_string(), port.name, kernel, Some(place.api))).chain(refs.iter().map(|id| (id.clone(), ro, None, None)));
+        let whos = std::iter::once(("c".to_string(), port.name, unit, Some(place.api))).chain(refs.iter().map(|id| (id.clone(), ro, None, None)));
         let mut names = vec![];
-        for (k, (who, from, kernel, api)) in whos.enumerate() {
+        for (k, (who, from, unit, api)) in whos.enumerate() {
             let who = who.as_str();
             let id = format!("probe_{who}_{o}");
-            let mut n = node(&id, probe, &pc, kernel, api, seed);
+            let mut n = node(&id, probe, &pc, unit, api, seed);
             n.knobs.extend(stay.iter().cloned());
             base.node(n, generator(lib, probe));
             base.edge(lib, edge((who, from), (&id, pc.inputs[probed].name)));
@@ -1588,14 +1588,14 @@ impl Candidates {
 /// declaring a knob `seed` (a generator) is set to `seed`, as where it feeds another's check.
 #[allow(clippy::too_many_arguments)]
 fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Fed> {
-    let kernel = place.kernel.as_ref().map(|(k, _)| k.as_str());
-    let at = (kernel, Some(place.api));
+    let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
+    let at = (unit, Some(place.api));
     let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
     ways.into_iter()
         .map(|((ck, ca), (rk, ra))| {
             let mut g = Fed::new(check_graph());
-            if let Some((k, d)) = &place.kernel {
-                g.graph.kernels.push((k.clone(), vec![d.clone()]));
+            if let Some((k, d)) = &place.unit {
+                g.graph.topology.units.push(UnitSpec::on(k, &[d]));
             }
             let mut n = node("c", name, c, ck, ca, seed);
             n.knobs.extend(knob_modes(c, modes));

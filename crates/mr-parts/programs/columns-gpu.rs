@@ -5,7 +5,7 @@ use mr_core::structure::Structure;
 
 /// Builds it in `s`.
 pub fn program(s: &Structure) {
-    let gpu = s.kernel(&["gpu"]).named("gpu");
+    let gpu = s.unit(&["gpu"]).named("gpu");
     let view = s.input("camera data")
         .named("view")
         .field("w", 320)

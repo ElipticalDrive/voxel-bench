@@ -55,7 +55,7 @@ const JOINED: Query = |s| {
 /// at it: the lower rows meet it, the upper miss.
 fn graph(query: Query, lit: bool, marked: bool, how: How) -> Graph {
     built_in(&library(), |s| {
-        let gpu = matches!(how, How::GpuApart | How::GpuFused).then(|| s.kernel(&["gpu"]).named("gpu"));
+        let gpu = matches!(how, How::GpuApart | How::GpuFused).then(|| s.unit(&["gpu"]).named("gpu"));
         let mut view = s.input("camera data").named("view").field("w", 16).field("h", 12);
         view = view.field("x", 0).field("y", 4).field("z", -12).field("tx", 0).field("ty", 0).field("tz", 0);
         if lit {

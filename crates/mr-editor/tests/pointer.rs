@@ -1,7 +1,7 @@
 //! The editor by its pointer and keys, without a window: the canvas panned, zoomed, its nodes
 //! dragged, selected and renamed, its menus with every entry, wires and the picker, copying,
 //! values typed, a tile flown by every key, saving, tabs, the question before unsaved edits are
-//! dropped, the kernels' strip.
+//! dropped, the units' strip.
 use std::{
     fs,
     path::PathBuf,
@@ -215,7 +215,7 @@ fn the_menus_of_background_and_node_do_what_they_say() {
         h.menu(p);
         assert_eq!(h.asked(), Some(&Asked::Menu(Of::Item(node(n)))));
     };
-    for (entry, filter) in [(format!("component: {} ⏵", spine(mr_testing::walk).component), "ray"), ("kernel: the default one ⏵".into(), ""), ("API: not stated ⏵".into(), "")] {
+    for (entry, filter) in [(format!("component: {} ⏵", spine(mr_testing::walk).component), "ray"), ("unit: the default one ⏵".into(), ""), ("API: not stated ⏵".into(), "")] {
         menu(&mut h, &walk_id());
         h.press(&entry);
         assert!(matches!(h.asked(), Some(Asked::Pick(_))), "{entry}");
@@ -676,17 +676,17 @@ fn tabs_go_to_docks_and_the_centre() {
 }
 
 #[test]
-fn a_kernel_wraps_whole() {
+fn a_unit_wraps_whole() {
     let mut h = Hand::new("spine", "collapse right on\nwait compiled");
     h.size = vec2(700.0, 800.0);
     for k in ["gpu", "second", "third", "fourth", "fifth"] {
-        h.app.editor.push(Command::parse(&format!("add-kernel {k} gpu")).unwrap());
+        h.app.editor.push(Command::parse(&format!("add-unit {k} gpu")).unwrap());
     }
     h.frames(10);
     let names: Vec<&str> = vec!["gpu", "second", "third", "fourth", "fifth"];
     let mut rows = vec![];
     for k in names {
-        let name = h.find(&format!("kernel {k}"));
+        let name = h.find(&format!("unit {k}"));
         // Its devices are right of its name, on its line.
         let devices = h.texts.iter().filter(|t| t.0 == "= gpu" && t.1.min.x > name.max.x && (t.1.center().y - name.center().y).abs() < 6.0);
         assert!(devices.count() > 0, "{k}");
@@ -1243,8 +1243,8 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::Observed], &["observe cam.camera prim.camera seen"], wire),
         (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"], wire),
         (&[Mark::Dropped], &["unbind world store.changes", "unbind world shade.materials", "unbind world shade.lights"], |h| h.node_box("world")),
-        (&[Mark::Kernel], &["add-kernel k0 0", "kernel prim k0"], node),
-        (&[Mark::Nowhere], &["add-kernel k0 nodevice"], |h| h.window()),
+        (&[Mark::Unit], &["add-unit k0 0", "unit prim k0"], node),
+        (&[Mark::Nowhere], &["add-unit k0 nodevice"], |h| h.window()),
     ];
     for (keys, lines, on) in by_script {
         let mut h = Hand::new("spine", &format!("{CANVAS}\nzoom 1"));

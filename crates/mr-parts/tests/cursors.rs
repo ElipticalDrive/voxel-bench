@@ -372,10 +372,10 @@ fn library(seen: &Arc<Seen>) -> Library {
 }
 
 /// Readers `reader` over each provider of `tables` (nodes `tK`, readers `sK`, outputs
-/// `seekK`), the readers and providers in kernel `gpu` if `gpu`.
+/// `seekK`), the readers and providers in unit `gpu` if `gpu`.
 fn planted_graph(tables: &[&str], reader: &str, gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let n = s.node("size").named("n");
         for (k, table) in tables.iter().enumerate() {
             let t = placed(s.node(table).named(&format!("t{k}")), gpu);

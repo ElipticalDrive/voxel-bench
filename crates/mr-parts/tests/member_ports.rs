@@ -2,7 +2,7 @@
 //! functions (`get(k)`) and its member `inner` a type of members again, whose member `u` is
 //! such a value. A provider gives each member's functions where it is held, named in its WGSL
 //! as `$self.out.a.get` and `$self.out.inner.u.get`; one reader calls `$t.a.get`, another
-//! `$t.inner.u.get`, over a grid. On the CPU and in a kernel on the GPU, every value equals.
+//! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
 use mr_testing::unopened;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -216,10 +216,10 @@ fn library() -> Library {
     lib
 }
 
-/// The planted graph, its provider and readers in kernel `gpu` if `gpu`; `readers` of them.
+/// The planted graph, its provider and readers in unit `gpu` if `gpu`; `readers` of them.
 fn graph(gpu: bool, readers: &[&str]) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let n = s.node("size").named("n");
         let t = placed(s.node("give_nest").named("t"), gpu);
         for r in readers {

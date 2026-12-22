@@ -237,7 +237,7 @@ enum How {
 const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
 
 /// The graph `body` builds, as `how` says: on the GPU the readers of the frame (`ramp`,
-/// `glint`, `vglint`) in kernel `gpu`.
+/// `glint`, `vglint`) in unit `gpu`.
 fn as_how(how: How, body: impl FnOnce(&Structure)) -> Graph {
     let mut g = built(body);
     if matches!(how, How::GpuApart | How::GpuFused) {

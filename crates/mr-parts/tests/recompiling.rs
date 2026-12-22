@@ -143,7 +143,7 @@ enum How {
 
 fn graph(precision: u32, how: How) -> Graph {
     built(|s| {
-        let gpu = (how == How::Gpu).then(|| s.kernel(&["gpu"]));
+        let gpu = (how == How::Gpu).then(|| s.unit(&["gpu"]));
         let view = s.input("Vec<Sight<0>>").named("view").field("precision", f64::from(precision));
         let z = s.node("size").named("z");
         let a = placed(s.node("asker").named("a"), gpu);

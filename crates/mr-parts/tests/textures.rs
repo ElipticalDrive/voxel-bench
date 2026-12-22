@@ -15,13 +15,13 @@ use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
 use mr_core::graph::InputSpec;
-use mr_core::structure::{Input, Kernel, Node, Structure};
+use mr_core::structure::{Input, Unit, Node, Structure};
 use mr_testing::{built, link, placed, set_field};
 
 const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;
 
-/// A scene's camera and storage, the inputs they read, and the kernel the stages after them run
+/// A scene's camera and storage, the inputs they read, and the unit the stages after them run
 /// in.
 #[derive(Clone, Copy)]
 struct Scene<'s> {
@@ -30,13 +30,13 @@ struct Scene<'s> {
     cells: Input<'s>,
     cam: Node<'s>,
     store: Node<'s>,
-    kernel: Option<Kernel<'s>>,
+    unit: Option<Unit<'s>>,
 }
 
 impl<'s> Scene<'s> {
-    /// The node `id` of `component`, in the scene's kernel.
+    /// The node `id` of `component`, in the scene's unit.
     fn stage(self, component: &str, id: &str) -> Node<'s> {
-        placed(self.s.node(component).named(id), self.kernel)
+        placed(self.s.node(component).named(id), self.unit)
     }
 
     /// `prim` casting the camera's rays through the walk of the storage, `walk`.
@@ -49,9 +49,9 @@ impl<'s> Scene<'s> {
 }
 
 /// The camera at `eye` looking at `at` over the storage of the world input `cells`; on the GPU
-/// (`gpu`) the stages in kernel `gpu`.
+/// (`gpu`) the stages in unit `gpu`.
 fn viewing(s: &Structure, eye: [f32; 3], at: [f32; 3], gpu: bool) -> Scene<'_> {
-    let kernel = gpu.then(|| s.kernel(&["gpu"]));
+    let unit = gpu.then(|| s.unit(&["gpu"]));
     let [x, y, z] = eye.map(f64::from);
     let [tx, ty, tz] = at.map(f64::from);
     let side = f64::from(SIDE);
@@ -65,7 +65,7 @@ fn viewing(s: &Structure, eye: [f32; 3], at: [f32; 3], gpu: bool) -> Scene<'_> {
     let store = s.node("dense_grid").named("store");
     cam.read("view", view);
     store.read("changes", cells);
-    Scene { s, view, cells, cam, store, kernel }
+    Scene { s, view, cells, cam, store, unit }
 }
 
 /// The block at cell (0, 0, 0), the eye looking at the point `at` of a side, its hits the output
@@ -189,7 +189,7 @@ fn world() -> &'static str {
 
 /// The world's scene seen from `eye` at `at`, its view lit and requesting textures where
 /// `textures`, shaded by what `body` adds (the shading node it returns), pictures fed to it where
-/// `pictures`; on the GPU (`gpu`) the stages in kernel `gpu`.
+/// `pictures`; on the GPU (`gpu`) the stages in unit `gpu`.
 fn world_scene(
     eye: [f32; 3],
     at: [f32; 3],

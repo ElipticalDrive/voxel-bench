@@ -54,14 +54,14 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
     let plain = id(g.edges.iter().find(|e| e.fuse.is_none() && Timing::of(e) == Timing::InFrame).unwrap());
     let (i, o) = (g.inputs[0].name.clone(), g.outputs[0].0.clone());
     let gate = Edit::AddGate { edge: e.clone() };
-    let kernel = Edit::AddKernel { name: s("kk"), devices: vec![s("a"), s("b")] };
+    let unit = Edit::AddUnit { name: s("kk"), devices: vec![s("a"), s("b")] };
     vec![
         vec![Edit::AddNode { id: s("nn"), component: s("some_component") }],
         vec![Edit::RemoveNode { id: n.clone() }],
         vec![Edit::RenameNode { id: n.clone(), to: s("nn") }],
         vec![Edit::DuplicateNode { id: n.clone(), to: s("nn") }],
         vec![Edit::SetComponent { id: n.clone(), component: s("some_component") }],
-        vec![Edit::SetKernel { id: n.clone(), kernel: Some(s("kk")) }, Edit::SetKernel { id: n.clone(), kernel: None }],
+        vec![Edit::SetUnit { id: n.clone(), unit: Some(s("kk")) }, Edit::SetUnit { id: n.clone(), unit: None }],
         vec![Edit::SetApi { id: n.clone(), api: Some(s("aa")) }, Edit::SetApi { id: n.clone(), api: None }],
         vec![Edit::SetDevices { id: n.clone(), on: vec![s("a"), s("b")] }, Edit::SetDevices { id: n.clone(), on: vec![] }],
         vec![
@@ -80,9 +80,9 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
         vec![gate.clone(), Edit::RemoveGate { edge: e.clone(), gate: 0 }],
         vec![gate, Edit::SetGateKnob { edge: e.clone(), gate: 0, knob: s("latency"), value: Some(20.0) }],
         vec![Edit::Observe { edge: e.clone(), name: Some(s("seen")) }, Edit::Observe { edge: e, name: None }],
-        vec![kernel.clone(), Edit::SetKernel { id: n.clone(), kernel: Some(s("kk")) }, Edit::RenameKernel { name: s("kk"), to: s("ll") }],
-        vec![kernel.clone(), Edit::SetKernelDevices { name: s("kk"), devices: vec![s("c")] }],
-        vec![kernel, Edit::RemoveKernel { name: s("kk") }],
+        vec![unit.clone(), Edit::SetUnit { id: n.clone(), unit: Some(s("kk")) }, Edit::RenameUnit { name: s("kk"), to: s("ll") }],
+        vec![unit.clone(), Edit::SetUnitDevices { name: s("kk"), devices: vec![s("c")] }],
+        vec![unit, Edit::RemoveUnit { name: s("kk") }],
         vec![Edit::AddInput { name: s("ii"), ty: s("SomeType") }],
         vec![Edit::RemoveInput { name: i.clone() }],
         vec![Edit::RenameInput { name: i.clone(), to: s("ii") }],
@@ -93,7 +93,7 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
         vec![Edit::RemoveOutput { name: o.clone() }],
         vec![Edit::SetOutputFrom { name: o, from: end(&n, "x") }],
         vec![Edit::Insert(Box::new(mr_testing::built(|s| {
-            let kk = s.kernel(&["a"]).named("kk");
+            let kk = s.unit(&["a"]).named("kk");
             let ii = s.input("T").named("ii");
             let nn = s.node("c").named("nn").within(kk);
             nn.read("x", ii).late();
@@ -738,7 +738,7 @@ fn reasons_land_on_the_nodes_and_edges_at_fault() {
         let wrong = Edit::Rebind { edge: id(kept), to: EdgeId { from: other.from.clone(), to: kept.to.clone() } };
         let mut broken: Vec<(Edit, Item)> = vec![
             (wrong, Item::Edge(EdgeId { from: other.from.clone(), to: kept.to.clone() })),
-            (Edit::SetKernel { id: node.clone(), kernel: Some("nowhere".into()) }, Item::Node(node.clone())),
+            (Edit::SetUnit { id: node.clone(), unit: Some("nowhere".into()) }, Item::Node(node.clone())),
             (Edit::SetComponent { id: node.clone(), component: "some_component".into() }, Item::Node(node.clone())),
             (Edit::SetKnob { id: node.clone(), knob: "some_knob".into(), value: Some(1.0) }, Item::Node(node.clone())),
             (Edit::SetEdgeKnob { edge: id(kept), knob: "some_knob".into(), value: Some(1.0) }, Item::Edge(id(kept))),
@@ -939,7 +939,7 @@ fn step(app: &mut App, line: &str) {
 /// `g` with its parts in an order of their own.
 fn sorted(g: &Graph) -> Graph {
     let mut g = g.clone();
-    g.kernels.sort();
+    g.topology.units.sort();
     g.inputs.sort_by_key(|i| i.name.clone());
     g.nodes.sort_by_key(|n| n.id.clone());
     g.edges.sort_by_key(|e| id(e).to_string());
@@ -953,8 +953,8 @@ fn built(g: &Graph) -> Graph {
     let s = &mut |app: &mut App, line: String| step(app, &line);
     s(&mut app, "new".into());
     let now = |app: &App| app.editor.shown().unwrap().doc.graph().clone();
-    for (k, on) in &g.kernels {
-        s(&mut app, format!("ask new-kernel {k}"));
+    for mr_core::UnitSpec { name: k, devices: on, .. } in &g.topology.units {
+        s(&mut app, format!("ask new-unit {k}"));
         s(&mut app, format!("choose {}", on[0]));
         for d in &on[1..] {
             s(&mut app, format!("ask devices {k}"));
@@ -993,8 +993,8 @@ fn built(g: &Graph) -> Graph {
                 s(&mut app, format!("rewire {} {} {} {}", bound.from, bound.to, e.from, e.to));
             }
         }
-        if let Some(k) = &n.kernel {
-            s(&mut app, format!("ask kernel {}", n.id));
+        if let Some(k) = &n.unit {
+            s(&mut app, format!("ask unit {}", n.id));
             s(&mut app, format!("choose {k}"));
         }
         for (k, v) in &n.knobs {
@@ -1034,7 +1034,7 @@ fn graphs_are_built_anew_from_nothing() {
     gated.edges[edge].gates.push(mr_core::graph::GateSpec { knobs: vec![("latency".into(), 20.0)] });
     assert!(gated.edges.iter().any(|e| e.iterated));
     let gpu = graph("spine-gpu");
-    assert!(!gpu.kernels.is_empty());
+    assert!(!gpu.topology.units.is_empty());
     for g in [graph("spine"), gpu, gated] {
         assert_eq!(sorted(&built(&g)).to_string(), sorted(&g).to_string());
     }
@@ -1126,7 +1126,7 @@ fn a_component_changed_keeps_what_both_have() {
                 let now = apply(&content, &edit).unwrap().graph;
                 let kept: Vec<_> = n.knobs.iter().filter(|k| to.knobs.iter().any(|d| d.name == k.0)).cloned().collect();
                 let node = now.nodes.iter().find(|m| m.id == n.id).unwrap();
-                assert_eq!((node.component.as_str(), &node.knobs, &node.kernel), (other, &kept, &n.kernel));
+                assert_eq!((node.component.as_str(), &node.knobs, &node.unit), (other, &kept, &n.unit));
                 let has = |list: &[describe::PortAbout], e: &End| e.node != n.id || list.iter().any(|p| p.name == e.port);
                 let edges: Vec<_> = g.edges.iter().filter(|e| has(&to.inputs, &e.to) && has(&to.outputs, &e.from)).cloned().collect();
                 assert_eq!((&now.edges, &now.outputs, &now.inputs), (&edges, &g.outputs, &g.inputs));
@@ -1199,7 +1199,7 @@ fn copied_nodes_are_pasted_under_names_of_their_own() {
         step(&mut app, line);
     }
     let now = app.editor.shown().unwrap().doc.graph().clone();
-    assert_eq!((now.nodes.len(), now.edges.len(), &now.kernels), (g.nodes.len() + 4, g.edges.len() + 2, &g.kernels));
+    assert_eq!((now.nodes.len(), now.edges.len(), &now.topology.units), (g.nodes.len() + 4, g.edges.len() + 2, &g.topology.units));
     for (k, id) in nodes.iter().enumerate() {
         let of = |id: &str| now.nodes.iter().find(|n| n.id == id).unwrap().clone();
         for n in [2, 3] {
@@ -1214,12 +1214,12 @@ fn copied_nodes_are_pasted_under_names_of_their_own() {
     app.editor.push(Command::Duplicate);
     assert_eq!(app.editor.frame(), Vec::<String>::new());
     assert_eq!(app.editor.shown().unwrap().doc.graph().nodes.len(), now.nodes.len() + 4);
-    // Into another graph, with its kernel; what is no graph is refused.
+    // Into another graph, with its unit; what is no graph is refused.
     step(&mut app, "new");
     step(&mut app, "paste");
     let other = app.editor.shown().unwrap().doc.graph().clone();
     assert_eq!((other.nodes.len(), other.edges.len()), (2, 1));
-    assert!(other.nodes.iter().all(|n| n.kernel.as_ref().is_none_or(|k| other.kernels.iter().any(|o| o.0 == *k))));
+    assert!(other.nodes.iter().all(|n| n.unit.as_ref().is_none_or(|k| other.topology.unit(k).is_some())));
     app.editor.push(Command::Paste { text: Some("not a graph".into()), at: None });
     assert_eq!(app.editor.frame().len(), 1);
 }

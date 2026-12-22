@@ -7,7 +7,7 @@
 //! bound to an output of its type, an existing node's or a new node's, and a new node with an
 //! input taking an existing node's output is added reading it, until a size is reached (inputs
 //! left then are bound to existing nodes, or to new ones up to twice the size where needed, or
-//! stay unbound). Each node is placed in the default kernel or at an API its code offers on a
+//! stay unbound). Each node is placed in the default unit or at an API its code offers on a
 //! device that API reaches here ([`crate::check`]'s placements), with a mode of each knob
 //! declaring modes; a new node feeding an input that accepts only a region is mostly set to
 //! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
@@ -27,7 +27,7 @@
 use std::any::TypeId;
 
 use crate::{
-    Access, Component, Domain, Failure, InputElement, InputValue, Library, Meaning, Mode, Need, Out, Program, Read, Write,
+    Access, Component, Domain, Failure, InputElement, InputValue, Library, Meaning, Mode, Need, Out, Program, Read, UnitSpec, Write,
     check::{Place, components, edge, node, placements, regions, staying},
     graph::{EdgeSpec, End, Graph, INPUT_PORT, InputSpec},
 };
@@ -60,7 +60,7 @@ impl Rng {
 }
 
 /// A node being sampled: its component (index into the parts), the modes it is made with and
-/// where it is placed (kernel and API; none: the default kernel).
+/// where it is placed (unit and API; none: the default unit).
 struct Made {
     part: usize,
     modes: Vec<(&'static str, Mode)>,
@@ -205,7 +205,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
         let modes: Vec<(&'static str, Mode)> = c.knobs.iter().filter_map(|d| rng.pick(d.modes).map(|m| (d.name, *m))).collect();
         let places = placements(lib, c);
         let at = rng.below(places.len() + 1).checked_sub(1).map(|i| &places[i]);
-        let same = |p: &&Place, like: &(Option<String>, &'static str)| (p.kernel.as_ref().map(|(k, _)| k), p.api) == (like.0.as_ref(), like.1);
+        let same = |p: &&Place, like: &(Option<String>, &'static str)| (p.unit.as_ref().map(|(k, _)| k), p.api) == (like.0.as_ref(), like.1);
         let at = match beside.map(|b| &made[b].place) {
             Some(like) if joined && !rng.one_in(8) => match like {
                 Some(like) => places.iter().find(|p| same(p, like)).or(at),
@@ -213,13 +213,13 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
             },
             _ => at,
         };
-        if let Some((k, d)) = at.and_then(|p| p.kernel.as_ref())
-            && !g.kernels.iter().any(|(n, _)| n == k)
+        if let Some((k, d)) = at.and_then(|p| p.unit.as_ref())
+            && !g.topology.units.iter().any(|u| u.name == *k)
         {
-            g.kernels.push((k.clone(), vec![d.clone()]));
+            g.topology.units.push(UnitSpec::on(k, &[d]));
         }
-        let kernel = at.and_then(|p| p.kernel.as_ref().map(|(k, _)| k.as_str()));
-        let mut n = node(&id, name, c, kernel, at.map(|p| p.api), rng.below(1 << 16) as u32);
+        let unit = at.and_then(|p| p.unit.as_ref().map(|(k, _)| k.as_str()));
+        let mut n = node(&id, name, c, unit, at.map(|p| p.api), rng.below(1 << 16) as u32);
         n.knobs.extend(modes.iter().map(|(k, m)| (k.to_string(), m.value)));
         g.nodes.push(n);
         // The inputs it gets: every needed one, an optional one sometimes, one of each group.
@@ -243,7 +243,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
                 pending.push((k, i, None));
             }
         }
-        made.push(Made { part, modes, place: at.map(|p| (p.kernel.as_ref().map(|(k, _)| k.clone()), p.api)) });
+        made.push(Made { part, modes, place: at.map(|p| (p.unit.as_ref().map(|(k, _)| k.clone()), p.api)) });
         k
     };
 

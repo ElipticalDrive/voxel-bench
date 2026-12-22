@@ -388,7 +388,7 @@ fn library() -> mr_core::Library {
     lib
 }
 
-/// `g` with the planted nodes (all but the seed) in kernel `gpu` if `gpu`.
+/// `g` with the planted nodes (all but the seed) in unit `gpu` if `gpu`.
 fn graph(g: &Graph, gpu: bool) -> Graph {
     let mut g = g.clone();
     if gpu {

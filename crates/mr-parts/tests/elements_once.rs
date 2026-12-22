@@ -151,7 +151,7 @@ fn library() -> Library {
 
 fn graph(gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let t = placed(s.node("table").named("t"), gpu);
         let a = placed(s.node("asker").named("a"), gpu);
         a.read("table", t.out("table"));
@@ -200,7 +200,7 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
 
 fn hoisted(gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let t = placed(s.node("table").named("t"), gpu);
         let count = s.node("count").named("s");
         let h = placed(s.node("hoister").named("h"), gpu);

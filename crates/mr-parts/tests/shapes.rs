@@ -679,7 +679,7 @@ fn library() -> mr_core::Library {
 
 fn graph(gpu: bool, gathered: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
         let part = |component: &str, name: &str| placed(s.node(component).named(name), gpu);
         let (g, c, p) = (part("gather", "g"), part("scatters", "c"), part("paint", "p"));
@@ -884,10 +884,10 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
 }
 
 /// The grid reader `spread` (or another of its shape) fed by the pure grid writer, the edge
-/// marked `mark`, both in kernel `gpu` if `gpu`.
+/// marked `mark`, both in unit `gpu` if `gpu`.
 fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
         let rg = placed(s.node("ramp_grid").named("rg"), gpu);
         let d = placed(s.node(spread).named("d"), gpu);
@@ -929,10 +929,10 @@ fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
 }
 
 /// The drawn functions over the seed's `a`, handed on as emitted items if `counted`, both in
-/// kernel `gpu` if `gpu`.
+/// unit `gpu` if `gpu`.
 fn drawn_graph(gpu: bool, counted: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
         let items = if counted {
             let h = placed(s.node("hand").named("h"), gpu);
@@ -998,7 +998,7 @@ fn what_a_drawn_function_cannot_write_is_refused() {
         ),
     ] {
         let g = built(|s| {
-            let gpu = s.kernel(&["gpu"]);
+            let gpu = s.unit(&["gpu"]);
             let (seed, d) = (s.node("seed").named("s"), s.node(component).named("d").within(gpu));
             d.read("v", seed.out("a"));
             d.read("size", seed.out("size"));
@@ -1020,7 +1020,7 @@ fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
     let lib = library();
     let refused = [false, true].map(|gpu| {
         let g = built(|s| {
-            let gpu = gpu.then(|| s.kernel(&["gpu"]));
+            let gpu = gpu.then(|| s.unit(&["gpu"]));
             let (seed, d) = (s.node("seed").named("s"), placed(s.node("once_own").named("d"), gpu));
             d.read("v", seed.out("a"));
         });

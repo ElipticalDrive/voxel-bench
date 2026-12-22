@@ -276,6 +276,14 @@ impl Program {
         self.producers.iter().filter(|p| p.is_task()).count()
     }
 
+    /// What ran on the cores of each of its units so far: its nodes', each call where the program
+    /// placed its node. What the caller's thread ran itself (the caller's part, but for nodes
+    /// placed on other cores than the default unit's) is on none. Producers may be running: what
+    /// they do meanwhile may be counted or not.
+    pub fn ran_on(&self) -> Vec<crate::RanOn> {
+        self.scheduler.ran_on()
+    }
+
     /// What the relays of its gates did so far, its producers' and those of the programs it
     /// was compiled from included: shared, so read while it runs.
     pub fn traffic(&self) -> std::sync::Arc<crate::gate::Traffic> {
@@ -363,7 +371,7 @@ impl Program {
                 let mut calls = vec![(n, f)];
                 while i < span.end {
                     let (m, g) = self.schedule[i];
-                    if self.unit_engine(m, g) == Some(e) {
+                    if self.unit_engine(m, g) == Some(e) && self.runs_beside(&calls, m) {
                         calls.push((m, g));
                     } else if !self.compiled_in(m, g) {
                         break;
@@ -379,7 +387,7 @@ impl Program {
                 }
                 self.keep_starts(&calls);
                 self.running = calls.clone();
-                self.unit(e, &calls, ALL);
+                self.placed(self.lead(&calls), calls.len(), |p| p.unit(e, &calls, ALL));
                 if self.options.time_functions {
                     // Run on a device: the host's wait for a unit is no function's time.
                     calls.iter().for_each(|&c| self.add_time(c, None));
@@ -394,18 +402,40 @@ impl Program {
                 self.keep_starts(&[(n, f)]);
                 self.running = vec![(n, f)];
                 let native = self.engines[e].facts.native;
-                self.timed((n, f), native, |p| match p.crossings.iter().position(|c| c.gate == n) {
+                self.placed(n, 1, |p| p.timed((n, f), native, |p| match p.crossings.iter().position(|c| c.gate == n) {
                     Some(k) => p.cross_closure(k, f, e),
                     None => p.run_on(n, f, e, ALL),
-                });
+                }));
             } else {
                 self.runs_now(n, f);
                 self.fit_late(n, f);
                 self.running = vec![(n, f)];
                 let native = self.exec[n].iter().all(|&e| self.engines[e].facts.native);
-                self.timed((n, f), native, |p| p.split_call(n, f));
+                self.placed(n, 1, |p| p.timed((n, f), native, |p| p.split_call(n, f)));
             }
             self.running.clear();
+        }
+    }
+
+    /// Runs `run`, `calls` calls of node `n` (and of those beside it), on a core of its unit; of
+    /// a node of the system's own, where the part runs.
+    fn placed(&mut self, n: usize, calls: usize, run: impl FnOnce(&mut Program)) {
+        match self.places[n].clone() {
+            Some(place) => place.run(calls, || run(self)),
+            None => run(self),
+        }
+    }
+
+    /// The node of `calls` that says where they run: the first the program placed.
+    fn lead(&self, calls: &[(usize, usize)]) -> usize {
+        calls.iter().find(|c| self.places[c.0].is_some()).unwrap_or(&calls[0]).0
+    }
+
+    /// Whether the calls of node `m` run where `calls` do.
+    fn runs_beside(&self, calls: &[(usize, usize)], m: usize) -> bool {
+        match (&self.places[self.lead(calls)], &self.places[m]) {
+            (Some(a), Some(b)) => a.beside(b),
+            _ => true,
         }
     }
 

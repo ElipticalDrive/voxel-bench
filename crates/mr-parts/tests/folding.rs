@@ -44,7 +44,7 @@ fn sharpening() -> String {
     found.expect("a sharpening technique").to_string()
 }
 
-/// `g` with every node on the device (a kernel `gpu` added).
+/// `g` with every node on the device (a unit `gpu` added).
 fn on_the_device(mut g: Graph) -> Graph {
     mr_testing::on_gpu(&mut g, |_| true);
     g
@@ -54,7 +54,7 @@ fn on_the_device(mut g: Graph) -> Graph {
 fn three_graphs_give_the_same_words_folded_and_not() {
     let mut off = behind_the_output(&graph("spine-gpu"), &sharpening());
     let post = off.nodes.iter_mut().find(|n| n.id == "post").expect("the post effect");
-    post.kernel = Some("gpu".into());
+    post.unit = Some("gpu".into());
     post.knobs.push(("strength".into(), 0.0));
     let graphs = [
         ("a post effect at its off value", off),

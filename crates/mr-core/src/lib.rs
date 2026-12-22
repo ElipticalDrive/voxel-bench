@@ -33,6 +33,7 @@ mod scheduler;
 pub mod speed;
 pub mod structure;
 pub mod tally;
+pub mod topology;
 pub mod wire;
 pub mod worker;
 
@@ -55,6 +56,7 @@ pub use model::{ElementPart, Has, InFamily, Nil, Not, PickParts, Set, family_to,
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Restarted, Shot, Status, Unmade};
+pub use topology::{Machine, RanOn, Topology, UnitSpec};
 pub use worker::Worker;
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only

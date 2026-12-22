@@ -6,7 +6,7 @@
 //! part on no edge and hands out the same words on a still view while the number advances.
 use std::sync::Arc;
 
-use mr_core::{Graph, Library, Program, graph::INPUT_PORT};
+use mr_core::{Graph, Library, Program, UnitSpec, graph::INPUT_PORT};
 use mr_testing::{graph, outputs_at, unopened};
 
 const SCREEN: [u32; 2] = [40, 25];
@@ -67,7 +67,7 @@ fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
     let lib = mr_parts::library();
     let first = lib.components().iter().map(|(c, _)| *c).find(|c| reads_the_number(&lib, c) && refines(&lib, c)).expect("a reader of the number");
     let mut base = mr_testing::behind_the_output(&graph("spine"), first);
-    base.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    base.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
     let at = base.nodes.iter().position(|n| reads_the_number(&lib, &n.component)).unwrap();
     let readers: Vec<&str> = lib.components().iter().map(|(c, _)| *c).filter(|c| reads_the_number(&lib, c)).collect();
     let mut seen: Option<(String, Frames)> = None;
@@ -77,7 +77,7 @@ fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
             let native = lib.apis().iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
             let mut g = base.clone();
             let node = &mut g.nodes[at];
-            (node.component, node.api, node.kernel) = (c.to_string(), Some(api.into()), (!native).then(|| "gpu".into()));
+            (node.component, node.api, node.unit) = (c.to_string(), Some(api.into()), (!native).then(|| "gpu".into()));
             let what = format!("{c} on {api}");
             assert!(!holding_the_number(&g, &lib).is_empty(), "{what}: the number held");
             let mut p = match Program::compile(&g, &lib) {

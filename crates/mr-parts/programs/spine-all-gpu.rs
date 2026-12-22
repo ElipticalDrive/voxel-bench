@@ -1,9 +1,9 @@
-//! The whole spine in one GPU kernel: the world the caller gives stored, walked and shaded on the device.
+//! The whole spine in one GPU unit: the world the caller gives stored, walked and shaded on the device.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.
 pub fn program(s: &Structure) {
-    let gpu = s.kernel(&["gpu"]).named("gpu");
+    let gpu = s.unit(&["gpu"]).named("gpu");
     let view = s.input("camera data")
         .named("view")
         .field("w", 320)

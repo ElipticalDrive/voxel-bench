@@ -277,11 +277,12 @@ impl Unchanged {
 }
 
 impl Shared {
-    fn new(scheduler: &Arc<Scheduler>) -> Arc<Shared> {
+    /// A part's, run on the group of cores `home` of `scheduler`.
+    fn new(scheduler: &Arc<Scheduler>, home: usize) -> Arc<Shared> {
         Arc::new(Shared {
             line: Mutex::default(),
             running: Mutex::default(),
-            task: Task::default(),
+            task: Task::on(home),
             scheduler: scheduler.clone(),
             readers: Mutex::default(),
         })
@@ -797,21 +798,14 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
-    /// A new program's: none yet, its scheduler `deterministic` or not.
-    pub(crate) fn new(deterministic: bool) -> Lines {
-        let scheduler = if deterministic { Scheduler::deterministic() } else { Scheduler::free() };
-        Lines { parts: vec![], callers: None, scheduler: Arc::new(scheduler) }
+    /// Those `producers` and `gives` run on, and those to come, on `scheduler`.
+    pub(crate) fn of(producers: &[Producer], gives: Option<&Gives>, scheduler: Arc<Scheduler>) -> Lines {
+        let parts = producers.iter().map(|p| (p.nodes.clone(), p.shared.clone())).collect();
+        Lines { parts, callers: gives.map(|g| g.shared.clone()), scheduler }
     }
 
-    /// Those `producers` and `gives` run on; where neither is there, new ones.
-    pub(crate) fn of(producers: &[Producer], gives: Option<&Gives>, deterministic: bool) -> Lines {
-        let mut lines = Lines::new(deterministic);
-        lines.parts = producers.iter().map(|p| (p.nodes.clone(), p.shared.clone())).collect();
-        lines.callers = gives.map(|g| g.shared.clone());
-        if let Some(there) = lines.parts.first().map(|p| &p.1).or(lines.callers.as_ref()) {
-            lines.scheduler = there.scheduler.clone();
-        }
-        lines
+    pub(crate) fn scheduler(&self) -> &Arc<Scheduler> {
+        &self.scheduler
     }
 }
 
@@ -1496,13 +1490,20 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     let is_gate = |n: usize| gates.iter().any(|g| g.node == graph.nodes[n].id);
     let crossed: Vec<Crossed> =
         taken.iter().map(|t| Crossed { edge: t.0, from: reader(t.1), to: reader(t.2), waiting: t.5 }).collect();
+    let is_input = |n: usize| inputs.iter().any(|i| i.node == graph.nodes[n].id);
+    // The cores a part runs on: those of its first node that is the program's.
+    let home = |k: usize| {
+        let mut own = (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k) && !is_gate(n) && !is_input(n));
+        lines.scheduler.group(own.next().and_then(|n| graph.nodes[n].unit.as_deref()))
+    };
     let judged = lockstep::Parts {
         graph,
         of: &part_of,
         crossed: &crossed,
         component: &|n| component(&graph.nodes[n]),
         is_gate: &is_gate,
-        is_input: &|n| inputs.iter().any(|i| i.node == graph.nodes[n].id),
+        is_input: &is_input,
+        home: &home,
         joined: &|node| together.iter().find_map(|(j, set)| j.clone().filter(|_| set.iter().any(|n| n == node))),
     };
     let mut lockstep = vec![None; graph.edges.len()];
@@ -1584,7 +1585,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // A producer part made only of gates (the part of an asynchronous gated edge's gates).
     let gates_only = |k: usize| (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k)).all(is_gate);
     let mut callers = Graph {
-        kernels: graph.kernels.clone(),
+        topology: graph.topology.clone(),
         outputs: graph.outputs.clone(),
         without: graph.without.clone(),
         held: graph.held.clone(),
@@ -1593,7 +1594,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     };
     let mut callers_arrivals = vec![];
     let mut queues = vec![];
-    let callers_shared = lines.callers.clone().unwrap_or_else(|| Shared::new(&lines.scheduler));
+    let callers_shared = lines.callers.clone().unwrap_or_else(|| Shared::new(&lines.scheduler, lines.scheduler.group(None)));
     let gives = (!producers[the_callers].is_empty()).then(|| Gives {
         shared: callers_shared.clone(),
         sources: producers[the_callers]
@@ -1612,7 +1613,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         .enumerate()
         .map(|(k, sources)| Part {
             graph: Graph {
-                kernels: graph.kernels.clone(),
+                topology: graph.topology.clone(),
                 without: graph.without.clone(),
                 held: graph.held.clone(),
                 gated: graph.gated.clone(),
@@ -1635,7 +1636,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             // A running program's line of the producer of the same nodes goes on.
             shared: {
                 let own: HashSet<String> = (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k)).map(|n| graph.nodes[n].id.clone()).collect();
-                lines.parts.iter().find(|(nodes, _)| *nodes == own).map_or_else(|| Shared::new(&lines.scheduler), |(_, s)| s.clone())
+                lines.parts.iter().find(|(nodes, _)| *nodes == own).map_or_else(|| Shared::new(&lines.scheduler, home(k)), |(_, s)| s.clone())
             },
         })
         .collect();
@@ -1685,7 +1686,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     id: node.clone(),
                     component: String::new(),
                     knobs: vec![],
-                    kernel: None,
+                    unit: None,
                     api: None,
                     on: vec![],
                 });
@@ -1754,7 +1755,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             to_gates: false,
         };
         queues.push((parts[k].shared.clone(), (node.clone(), None), queue));
-        callers.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], kernel: None, api: None, on: vec![] });
+        callers.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], unit: None, api: None, on: vec![] });
         if out == Out::One {
             callers.outputs.push((name.clone(), End { node: node.clone(), port: port.name.into() }));
         }
@@ -1923,7 +1924,7 @@ impl Split {
             let reuse = producers.iter().find(|p| p.nodes == own).map_or(&[][..], |p| &p.engines[..]);
             let given = (&part.arrivals[..], gates, inputs);
             let checked = plan_nodes(&part.graph, lib, given)
-                .and_then(|planned| Program::checked(&part.graph, lib, options, given, reuse, &planned));
+                .and_then(|planned| Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, false)));
             match checked {
                 Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
@@ -1998,7 +1999,7 @@ fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Inpu
     };
     if producer.fed.is_empty() {
         let shared = &producer.shared;
-        shared.scheduler.staffed().map_err(|e| vec![invalid("a producer", e)])?;
+        shared.scheduler.staffed(&shared.task).map_err(|e| vec![invalid("a producer", e)])?;
         if on_arrival {
             arrivals.iter().for_each(|a| a.shared.read_by(shared));
         }

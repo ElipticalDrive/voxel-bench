@@ -226,8 +226,8 @@ const FRAMES: usize = 2;
 const LASTING: &[(&str, &[&str])] = &[
     ("mismatched types", &["mismatched types"]),
     ("a node missing an input it needs", &["needs input", "needs one of its inputs"]),
-    ("no implementation for a node's kernel devices and API", &["runs on", "no implementation in ", "invalid in "]),
-    ("a feature its kernel does not offer", &[]),
+    ("no implementation for a node's unit devices and API", &["runs on", "no implementation in ", "invalid in "]),
+    ("a feature its unit does not offer", &[]),
     ("a cycle with no timing to break it", &["a cycle with no timing to break it"]),
     ("a self-reference", &["a self-reference"]),
 ];

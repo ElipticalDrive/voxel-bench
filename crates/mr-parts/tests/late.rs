@@ -17,7 +17,7 @@
 use mr_testing::{compiled, frame, frame_stored, graph, unopened};
 
 use mr_parts::{Fed, image::Image};
-use mr_core::{Builds, EdgeHow, Graph, Options, Program};
+use mr_core::{Builds, EdgeHow, Graph, Options, Program, UnitSpec};
 use mr_testing::built;
 
 const SCREEN: [u32; 2] = [80, 50];
@@ -228,7 +228,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     // The edges into the shown node, again into the second; the one from a node, from the first.
     let mut colour_in = String::new();
     let mut g = one.clone();
-    g.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    g.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
     g.nodes.push(mr_testing::node_of("again", component));
     for e in one.edges.iter().filter(|e| e.to.node == post_id) {
         let from = if one.nodes.iter().any(|n| n.id == e.from.node) {
@@ -248,7 +248,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
         let native = lib.apis().iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
         for n in g.nodes.iter_mut().filter(|n| [post_id, "again"].contains(&n.id.as_str())) {
             n.api = Some(api.into());
-            n.kernel = (!native).then(|| "gpu".into());
+            n.unit = (!native).then(|| "gpu".into());
         }
         let (Some(fused), Some(apart)) = (compile(&g, true), compile(&g, false)) else {
             eprintln!("SKIPPED: {api}");

@@ -337,7 +337,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
         });
         match made {
             Ok((given, port, element, knobs)) => {
-                g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], kernel: None, api: None, on: vec![] });
+                g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![] });
                 inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
             }
             Err(e) => errors.push(invalid(&spec.name, e)),

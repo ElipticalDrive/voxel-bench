@@ -1,5 +1,5 @@
 //! The compiler: checks a graph against what its parts declare, orders every node's functions
-//! from the facts they state, places them on back ends (an API on one of its kernel's devices),
+//! from the facts they state, places them on back ends (an API on one of its unit's devices),
 //! fuses what the general rules allow, and runs the rest with every output stored.
 //!
 //! The order is the general rule: a function runs after the writers of what it reads (the
@@ -27,7 +27,7 @@
 //! over a grid reading an input at its own index computes it in place, calling the writer
 //! compiled in, when the writer is a pure function over the same grid (its extent stated by the
 //! same shape from the same value) writing that one value and reading nothing but at its own
-//! index or by calling, both run on the same one back end, and
+//! index or by calling, both run on the same one back end and the same unit's cores, and
 //! its API states it can (`ApiFacts::fuses`). A fused value is still stored for every other
 //! reader and output; a writer whose every read is fused is not run. The graph decides per
 //! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
@@ -122,6 +122,7 @@ use crate::{
     graph::Graph,
     input::InputSet,
     renderer::Knob,
+    scheduler::{Placed, Scheduler},
 };
 use self::{
     arrived::Arriving,
@@ -220,6 +221,10 @@ pub struct Program {
     dynamic: Vec<Box<dyn DynNode>>,
     /// Per node, the engines its functions run on: one, or several sharing its calls (split).
     exec: Vec<Vec<usize>>,
+    /// Per node, where its calls run (none: a node of the system's own, where the part runs).
+    places: Vec<Option<Placed>>,
+    /// What runs its producers, and its nodes' calls on their units' cores.
+    scheduler: std::sync::Arc<Scheduler>,
     engines: Vec<Engine>,
     /// (node, function) in the order a run calls them.
     schedule: Vec<(usize, usize)>,

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use mr_core::check::{Compared, Place};
 use mr_core::guard::Records;
 use mr_core::meta::Made;
-use mr_core::{Component, DynNode, Graph, Io, Library, Meaning, Options, Program};
+use mr_core::{Component, DynNode, Graph, Io, Library, Meaning, Options, Program, UnitSpec};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
@@ -57,19 +57,19 @@ fn swapped(g: &Graph, at: usize, was: &Component, (name, c): (&str, &Component),
     g
 }
 
-/// `g` with node `at` placed at `place`: in a kernel of `g` on its device (one added where `g`
-/// has none), in the default kernel where it is the host's.
+/// `g` with node `at` placed at `place`: in a unit of `g` on its device (one added where `g`
+/// has none), in the default unit where it is the host's.
 fn placed(g: &Graph, at: usize, place: &Place) -> Graph {
     let mut g = g.clone();
-    let kernel = place.kernel.as_ref().map(|(name, device)| match g.kernels.iter().find(|(_, d)| d == std::slice::from_ref(device)) {
-        Some((n, _)) => n.clone(),
+    let unit = place.unit.as_ref().map(|(name, device)| match g.topology.units.iter().find(|u| u.devices == std::slice::from_ref(device)) {
+        Some(u) => u.name.clone(),
         None => {
-            g.kernels.push((name.clone(), vec![device.clone()]));
+            g.topology.units.push(UnitSpec::on(name, &[device]));
             name.clone()
         }
     });
     let node = &mut g.nodes[at];
-    (node.kernel, node.api, node.on) = (kernel, Some(place.api.to_string()), vec![]);
+    (node.unit, node.api, node.on) = (unit, Some(place.api.to_string()), vec![]);
     g
 }
 
@@ -77,7 +77,7 @@ fn placed(g: &Graph, at: usize, place: &Place) -> Graph {
 fn unplaced(g: &Graph, at: usize) -> Graph {
     let mut g = g.clone();
     let node = &mut g.nodes[at];
-    (node.kernel, node.api, node.on) = (None, None, vec![]);
+    (node.unit, node.api, node.on) = (None, None, vec![]);
     g
 }
 
@@ -204,7 +204,7 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
             t.lacking += 1;
             return;
         }
-        Err(e) => return t.failed.push(format!("{file}: node `{id}` as `{}` placed {:?} {:?}: {}", q.name, g.nodes[at].kernel, g.nodes[at].api, said(&e))),
+        Err(e) => return t.failed.push(format!("{file}: node `{id}` as `{}` placed {:?} {:?}: {}", q.name, g.nodes[at].unit, g.nodes[at].api, said(&e))),
     };
     if seen.contains(&place) {
         return;

@@ -58,7 +58,7 @@ fn everything_graph_text_says_a_program_says() {
 #[test]
 fn the_example_builds_what_it_says() {
     let s = Structure::default();
-    let k = s.kernel(&["dev", "dev1"]);
+    let k = s.unit(&["dev", "dev1"]);
     let view = s.input("some category").named("view").field("x", 1);
     let cam = s.node("some_camera").named("cam").knob("tilt", 0.5);
     let walk = s.node("some_walk").within(k).api("some_api").on(&["dev1"]);
@@ -80,7 +80,7 @@ fn the_example_builds_what_it_says() {
 #[test]
 fn an_object_given_no_name_is_named_after_what_it_is() {
     let s = Structure::default();
-    let k = s.kernel(&["dev", "dev1"]);
+    let k = s.unit(&["dev", "dev1"]);
     let view = s.input("some category");
     let a = s.node("walk").within(k);
     let b = s.node("walk");
@@ -125,7 +125,7 @@ fn what_no_structure_is_is_refused() {
         assert!(e.contains(says), "{e}");
     };
     refused(&|s| { s.node("a").named("x"); s.input("b").named("x"); }, "more than one input node, node or group named `x`");
-    refused(&|s| { s.kernel(&["a"]).named("x"); s.kernel(&["b"]).named("x"); }, "more than one kernel named `x`");
+    refused(&|s| { s.unit(&["a"]).named("x"); s.unit(&["b"]).named("x"); }, "more than one unit named `x`");
     refused(
         &|s| {
             let n = s.node("a");
@@ -146,7 +146,7 @@ fn what_no_structure_is_is_refused() {
     // A graph naming what is not there is no structure's.
     for (text, says) in [
         ("node a = b\nedge c.d -> a.e", "no node is named `c`"),
-        ("node a = b in k", "no kernel is named `k`"),
+        ("node a = b in k", "no unit is named `k`"),
         ("node a = b\nnode a = b", "more than one input node, node or group named `a`"),
     ] {
         let e = written(&Graph::parse(text).unwrap(), "").unwrap_err();

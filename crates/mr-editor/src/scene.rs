@@ -2,7 +2,7 @@
 //! it gives how large text comes out.
 use std::{collections::VecDeque, time::Duration};
 
-use mr_core::{EdgeHow, EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeTime, Status, graph::End};
+use mr_core::{EdgeHow, EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeTime, Status, UnitSpec, graph::End};
 use mr_parts::flown::Pose;
 
 use crate::{
@@ -161,8 +161,8 @@ pub struct Node {
     pub under: String,
     /// What its component or type declares of itself.
     pub doc: String,
-    /// Chips of its header: the kernel, the API and devices, others.
-    pub kernel: Option<String>,
+    /// Chips of its header: the unit, the API and devices, others.
+    pub unit: Option<String>,
     pub chips: Vec<(Chip, String)>,
     /// Whether the library has its component.
     pub known: bool,
@@ -242,7 +242,7 @@ impl Line {
 }
 
 /// What the canvas shows of a node or a wire, in words: `first` what is wrong with it and how
-/// its edges came out; `rest` the others (kernel and chips, knobs, building, what the last frame
+/// its edges came out; `rest` the others (unit and chips, knobs, building, what the last frame
 /// ran of it and what it cost; a wire's type and badges).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
@@ -254,9 +254,9 @@ pub struct Facts {
 pub struct Scene {
     pub nodes: Vec<Node>,
     pub lines: Vec<Line>,
-    /// The kernels: name, devices, reasons naming them.
-    pub kernels: Vec<(String, Vec<String>, Vec<String>)>,
-    /// The device of the default kernel, if this host has one.
+    /// The units: name, devices, reasons naming them.
+    pub units: Vec<(String, Vec<String>, Vec<String>)>,
+    /// The device of the default unit, if this host has one.
     pub host: Option<String>,
     /// The reasons and failures that belong to nothing drawn.
     pub nowhere: Vec<String>,
@@ -396,7 +396,7 @@ impl Shown<'_> {
     }
 }
 
-/// A node's chips beside its kernel.
+/// A node's chips beside its unit.
 fn chips(n: &mr_core::graph::NodeSpec, reference: bool) -> Vec<(Chip, String)> {
     let on = (!n.on.is_empty()).then(|| (Chip::Devices, format!("on {}", n.on.join(","))));
     let api = n.api.clone().map(|a| (Chip::Api, a));
@@ -448,7 +448,7 @@ impl Scene {
             }
             let contents = Contents {
                 doc: about.component.as_ref().map_or("the library has no such component", |c| c.doc).to_string(),
-                kernel: n.kernel.clone(),
+                unit: n.unit.clone(),
                 chips: chips(n, about.component.as_ref().is_some_and(|c| c.reference)),
                 known: about.component.is_some(),
                 refused: shown.library.component(&n.component).and_then(|c| c.refused.clone()),
@@ -469,13 +469,13 @@ impl Scene {
         let mut scene = Scene { nodes, host, ..Scene::default() };
         scene.wire(shown);
         scene.arrange(shown.layout, route);
-        for (name, on) in &g.kernels {
-            let here = |at: &str| describe::places(g, at).contains(&Place::Kernel(name.clone()));
+        for UnitSpec { name, devices: on, .. } in &g.topology.units {
+            let here = |at: &str| describe::places(g, at).contains(&Place::Unit(name.clone()));
             let reasons = shown.reasons.iter().filter(|r| here(&r.at)).map(|r| r.reason.clone()).collect();
-            scene.kernels.push((name.clone(), on.clone(), reasons));
+            scene.units.push((name.clone(), on.clone(), reasons));
         }
         let drawn = |at: &str| describe::places(g, at).iter().any(|p| match p {
-            Place::Kernel(_) => true,
+            Place::Unit(_) => true,
             Place::Item(i, _) => scene.nodes.iter().any(|n| n.item == *i) || scene.lines.iter().any(|l| l.item == *i),
         });
         let nowhere = shown.reasons.iter().filter(|r| !drawn(&r.at)).map(Invalid::to_string);
@@ -512,7 +512,7 @@ impl Scene {
                 Item::Edge(_) => "",
             };
             let rest = &mut facts.rest;
-            rest.extend(n.kernel.iter().cloned().chain(n.chips.iter().map(|c| c.1.clone())));
+            rest.extend(n.unit.iter().cloned().chain(n.chips.iter().map(|c| c.1.clone())));
             rest.extend(n.knobs.iter().map(|k| format!("{}={}", k.name, number(k.value))));
             rest.extend(n.building.then(|| BUILDING.to_string()));
             rest.extend(ran.iter().filter(|r| r.0 == id).filter_map(|r| match r.1 {
@@ -639,7 +639,7 @@ impl Node {
 /// What is in a box.
 struct Contents {
     doc: String,
-    kernel: Option<String>,
+    unit: Option<String>,
     chips: Vec<(Chip, String)>,
     known: bool,
     inputs: Vec<PortAbout>,
@@ -653,7 +653,7 @@ struct Contents {
 
 impl Default for Contents {
     fn default() -> Contents {
-        Contents { doc: String::new(), kernel: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], lines: vec![], dropped: false, refused: None }
+        Contents { doc: String::new(), unit: None, chips: vec![], known: true, inputs: vec![], outputs: vec![], knobs: vec![], lines: vec![], dropped: false, refused: None }
     }
 }
 
@@ -782,7 +782,7 @@ pub fn ran(graph: &Graph, status: &Status) -> Vec<(String, usize)> {
 
 /// A box with `contents`, sized to them.
 fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Contents, measure: &mut Measure) -> Node {
-    let Contents { doc, kernel, chips, known, inputs, outputs, mut knobs, mut lines, dropped, refused } = contents;
+    let Contents { doc, unit, chips, known, inputs, outputs, mut knobs, mut lines, dropped, refused } = contents;
     let here = |f: &String| describe::places(shown.graph, f).iter().any(|p| matches!(p, Place::Item(i, _) if *i == item));
     let building = matches!(item, Item::Node(_)) && shown.building.iter().any(here);
     let full = shown.form == Form::Full;
@@ -812,7 +812,7 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         (cut(&whole, CHIP, SUMMARY, measure), whole)
     });
     let mut wide = |text: &str, size: f32| measure(text, size * k, f32::INFINITY)[0] / k;
-    let chip_room: f32 = if shown.form == Form::Header { 0.0 } else { kernel.iter().chain(chips.iter().map(|c| &c.1)).map(|c| wide(c, CHIP) + 13.0).sum() };
+    let chip_room: f32 = if shown.form == Form::Header { 0.0 } else { unit.iter().chain(chips.iter().map(|c| &c.1)).map(|c| wide(c, CHIP) + 13.0).sum() };
     let mut width = wide(title, TITLE) + chip_room + if faulty || !known { 17.0 } else { 0.0 };
     width = width.max(wide(&under, BODY));
     if shown.form != Form::Header && !margin {
@@ -898,7 +898,7 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         subtitle: subtitle.into(),
         under,
         doc,
-        kernel,
+        unit,
         chips,
         known,
         building,

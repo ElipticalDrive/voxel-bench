@@ -1784,7 +1784,7 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
                 let mut text = body(how, mark);
                 for (id, here) in ["k", "s"].into_iter().zip(placed) {
                     if !here {
-                        node_mut(&mut text, id).kernel = None;
+                        node_mut(&mut text, id).unit = None;
                     }
                 }
                 let Some((mut p, _)) = compiled(&seen, &text) else { continue };
@@ -1844,7 +1844,7 @@ fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
             }
         });
         let here = |n: &mut NodeSpec| n.component == "hand" || n.component == "counting";
-        g.nodes.iter_mut().filter_map(|n| here(n).then_some(n)).for_each(|n| n.kernel = None);
+        g.nodes.iter_mut().filter_map(|n| here(n).then_some(n)).for_each(|n| n.unit = None);
         g
     };
     for how in [How::CpuApart, How::GpuApart] {
@@ -1895,7 +1895,7 @@ fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
     let seen = Arc::<Seen>::default();
     for (late, timing) in [(0, ""), (1, "late")] {
         let text = built(|s| {
-            let gpu = s.kernel(&["gpu"]);
+            let gpu = s.unit(&["gpu"]);
             let z = s.node("size").named("z");
             let k = s.node("counting").named("k").within(gpu);
             let [r, sum] = nodes_of(s, [("r", "any_plain"), ("s", "sample_plain")]);
@@ -2062,7 +2062,7 @@ fn a_provider_split_over_two_devices_joins_the_element_held() {
     let seen = Arc::<Seen>::default();
     for reader in ["sum", "plain"] {
         let body = built(|s| {
-            let both = s.kernel(&["cpu", "gpu"]).named("both");
+            let both = s.unit(&["cpu", "gpu"]).named("both");
             let z = s.node("size").named("z");
             let g = s.node("give").named("g").within(both).on(&["cpu", "gpu"]);
             let sum = s.node(reader).named("s");

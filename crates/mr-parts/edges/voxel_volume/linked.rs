@@ -206,7 +206,7 @@ impl Spine {
                 id: "count".into(),
                 component: c.into(),
                 knobs: vec![],
-                kernel: None,
+                unit: None,
                 api: None,
                 on: vec![],
             });

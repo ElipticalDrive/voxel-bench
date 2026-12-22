@@ -187,7 +187,7 @@ impl Inspector {
                     None => said(ui, &[format!("the library has no component `{}`", n.component)]),
                 }
                 head(ui, "placement");
-                line(ui, "kernel", n.kernel.as_deref().unwrap_or("the default one"));
+                line(ui, "unit", n.unit.as_deref().unwrap_or("the default one"));
                 if !n.on.is_empty() {
                     line(ui, "devices asked for", n.on.join(", "));
                 }

@@ -69,7 +69,8 @@ pub struct Tie {
 pub struct Reach {
     /// The device slot's name (`cpu`, `gpu`, ...).
     pub device: &'static str,
-    /// The device the system itself runs on: the one a graph's default kernel lives on.
+    /// The device the system itself runs on: the one the default unit lives on, unless the
+    /// program states another, and the only one with cores a unit owns ([`crate::topology`]).
     pub host: bool,
 }
 
@@ -337,7 +338,7 @@ pub trait Backend: Send + Sync {
     fn device_name(&self) -> String {
         String::new()
     }
-    /// Whether it runs function `f` of node `n` as placed: a refusal is a feature its kernel
+    /// Whether it runs function `f` of node `n` as placed: a refusal is a feature its unit
     /// does not offer (or not yet), said in the reason; always a way that does not fit
     /// ([`crate::Invalid::unfit`]), never a fault, since another placement may fit.
     fn offers(&self, plan: &Plan, n: usize, f: usize) -> Result<(), String> {

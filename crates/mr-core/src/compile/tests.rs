@@ -546,7 +546,7 @@ fn invalid_graphs_say_why_where() {
     );
     // So too where the API holds words: one reason for one fault.
     let r = reasons(|s: &Structure| {
-        let k = s.kernel(&["dev"]).named("k");
+        let k = s.unit(&["dev"]).named("k");
         let a = s.node("text_source").named("a").within(k);
         s.output(a.out("out")).named("shown");
     });
@@ -554,30 +554,30 @@ fn invalid_graphs_say_why_where() {
 }
 
 #[test]
-fn devices_apis_and_kernels_are_chosen_or_refused_generically() {
-    // The default kernel lives on the host's device, whose only API is `native`.
+fn devices_apis_and_units_are_chosen_or_refused_generically() {
+    // The default unit lives on the host's device, whose only API is `native`.
     assert_eq!(run(|s: &Structure| {
         s.node("source").named("a").api("native");
     }, "a"), 1);
-    // An API is refused only for want of a device of the kernel supporting it.
+    // An API is refused only for want of a device of the unit supporting it.
     assert_eq!(
         reasons(|s: &Structure| {
             s.node("source").named("a").api("text");
         }),
-        ["a: no device of its kernel supports API `text` (`host` supports native)"]
+        ["a: no device of its unit supports API `text` (`host` supports native)"]
     );
     // On a device supporting it, what is missing is the component's code.
     assert_eq!(
         reasons(|s: &Structure| {
-            let k = s.kernel(&["dev"]).named("k");
+            let k = s.unit(&["dev"]).named("k");
             s.node("source").named("a").within(k);
         }),
         ["a.f: runs on `dev` and has no `text` code"]
     );
-    // A kernel of two devices: the API decides the device where only one supports it.
+    // A unit of two devices: the API decides the device where only one supports it.
     let both = |on: &'static [&'static str]| {
         move |s: &Structure| {
-            let k = s.kernel(&["host", "dev"]).named("k");
+            let k = s.unit(&["host", "dev"]).named("k");
             s.node("source").named("a").within(k).on(on);
         }
     };
@@ -600,7 +600,7 @@ fn devices_apis_and_kernels_are_chosen_or_refused_generically() {
     );
     assert_eq!(
         reasons(|s: &Structure| {
-            s.kernel(&["elsewhere"]).named("k");
+            s.unit(&["elsewhere"]).named("k");
         }),
         ["k: no device `elsewhere` in this run (there are: host, dev)"]
     );
@@ -799,7 +799,7 @@ fn a_node_has_code_where_it_runs_its_functions_and_its_open_ones_run_where_calle
     assert_eq!(apis(&open), ["native", "text"]);
     // The compiler refuses the node put there whole by the same decision.
     let text = |s: &Structure| {
-        let k = s.kernel(&["dev"]).named("k");
+        let k = s.unit(&["dev"]).named("k");
         s.node("only_open").named("a").within(k);
     };
     let r = Program::compile(&built(text), &lib);

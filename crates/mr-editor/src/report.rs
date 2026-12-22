@@ -50,7 +50,7 @@ impl Cell {
     pub fn at(graph: &Graph, at: &str) -> Cell {
         let item = describe::places(graph, at).into_iter().find_map(|p| match p {
             Place::Item(i, _) => Some(i),
-            Place::Kernel(_) => None,
+            Place::Unit(_) => None,
         });
         Cell { item, ..Cell::new(at) }
     }
@@ -214,12 +214,12 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
 
     let placed = |(id, engines): &(String, Vec<String>)| {
         let node = graph.nodes.iter().find(|n| n.id == *id);
-        let kernel = node.map(|n| n.kernel.clone().unwrap_or_else(|| "default".into()));
+        let unit = node.map(|n| n.unit.clone().unwrap_or_else(|| "default".into()));
         let given = graph.inputs.iter().any(|i| i.name == *id);
         let component = node.map_or(Cell::weak(if given { "input" } else { "-" }), |n| Cell { tip: library.component(&n.component).map_or("", |c| c.doc).into(), ..Cell::new(&n.component) });
-        vec![Cell::at(graph, id), component, kernel.map_or(Cell::weak("-"), Cell::new), Cell::new(engines.join(", "))]
+        vec![Cell::at(graph, id), component, unit.map_or(Cell::weak("-"), Cell::new), Cell::new(engines.join(", "))]
     };
-    const PLACED: &[Column] = &[("node", false), ("component", false), ("kernel", false), ("runs in", false)];
+    const PLACED: &[Column] = &[("node", false), ("component", false), ("unit", false), ("runs in", false)];
     out.push(Group::new("placement", "placement", PLACED, placement.iter().map(placed).collect()));
 
     let mut rows: Vec<Vec<Cell>> = vec![];

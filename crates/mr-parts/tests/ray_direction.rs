@@ -9,27 +9,27 @@
 use mr_testing::{recorded, unopened};
 
 use mr_core::{Builds, Component, Graph, Library, Options, Program};
-use mr_core::structure::{Input, Kernel, Node, Output, Structure};
+use mr_core::structure::{Input, Unit, Node, Output, Structure};
 use mr_testing::{built, placed};
 
 /// The part's name, as the parts of hits state it.
 const DIRECTION: &str = "direction";
 
-/// The scene's inputs and its camera, and the kernel the rays and what follows run in.
+/// The scene's inputs and its camera, and the unit the rays and what follows run in.
 #[derive(Clone, Copy)]
 struct Scene<'s> {
     view: Input<'s>,
     mesh: Input<'s>,
     world: Input<'s>,
     cam: Node<'s>,
-    kernel: Option<Kernel<'s>>,
+    unit: Option<Unit<'s>>,
 }
 
 /// The scene: the eye at the origin looking at `at`, one triangle facing it across the plane
 /// z = `z` (wide enough to fill the frame).
 fn scene(s: &Structure, at: [f32; 3], z: f32, gpu: bool) -> Scene<'_> {
     let [tx, ty, tz] = at.map(f64::from);
-    let kernel = gpu.then(|| s.kernel(&["gpu"]));
+    let unit = gpu.then(|| s.unit(&["gpu"]));
     let view = [("w", 16.0), ("h", 12.0), ("x", 0.0), ("y", 0.0), ("z", 0.0)]
         .into_iter()
         .chain([("tx", tx), ("ty", ty), ("tz", tz), ("lighting", 1.0)])
@@ -43,14 +43,14 @@ fn scene(s: &Structure, at: [f32; 3], z: f32, gpu: bool) -> Scene<'_> {
     let world = s.input("world").named("world");
     let cam = s.node("pinhole_camera").named("cam");
     cam.read("view", view);
-    Scene { view, mesh, world, cam, kernel }
+    Scene { view, mesh, world, cam, unit }
 }
 
 /// The rays and their shading: `prim` and `shade`.
 fn chain<'s>(s: &'s Structure, scene: Scene<'s>) -> (Node<'s>, Node<'s>) {
     let tris = s.node("triangle_query").named("tris");
-    let prim = placed(s.node("primary").named("prim"), scene.kernel);
-    let shade = placed(s.node("face_shade").named("shade"), scene.kernel);
+    let prim = placed(s.node("primary").named("prim"), scene.unit);
+    let shade = placed(s.node("face_shade").named("shade"), scene.unit);
     tris.read("triangles", scene.mesh);
     prim.read("camera", scene.cam.out("camera"));
     prim.read("query", tris.out("query"));
@@ -102,7 +102,7 @@ fn post(at: [f32; 3], z: f32, gpu: bool, name: &str, c: &Component, knobs: &[(&s
     built(|s| {
         let scene = scene(s, at, z, gpu);
         let (prim, shade) = chain(s, scene);
-        let post = placed(s.node(name).named("post"), scene.kernel);
+        let post = placed(s.node(name).named("post"), scene.unit);
         let post = knobs.iter().fold(post, |post, &(knob, v)| post.knob(knob, v));
         for p in &c.inputs {
             let source: Output = match p.name {

@@ -3,7 +3,7 @@
 //! as any picker's entries are.
 //! A command with arguments asks for each in turn, offering the choices the editor knows (the
 //! panes, places, sides, groups of tabs, the words a command takes, the open graphs, the
-//! commands, the log's kinds, edges' timings, fusions and knobs, gates' knobs, the compile options, the shown graph's nodes, inputs, outputs, ports, kernels, an
+//! commands, the log's kinds, edges' timings, fusions and knobs, gates' knobs, the compile options, the shown graph's nodes, inputs, outputs, ports, units, an
 //! input's fields, a node's knobs and a knob's modes, the library's components, worlds and
 //! their settings, APIs, devices and stored types) and what is typed;
 //! whole, the line is made as the script makes it.
@@ -129,7 +129,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         }
         "COMMAND" => COMMANDS.iter().map(|c| (c.0.to_string(), c.2.to_string())).collect(),
         "KIND" => Kind::ALL.iter().map(|k| (k.name().to_string(), k.doc().to_string())).collect(),
-        "KERNEL" => o.graph.kernels.iter().map(|(k, on)| (k.clone(), format!("a kernel on {}", on.join(", ")))).collect(),
+        "UNIT" => o.graph.topology.units.iter().map(|u| (u.name.clone(), format!("a unit on {}", u.devices.join(", ")))).collect(),
         "API" => o.library.apis.iter().map(|a| (a.to_string(), "an API a node's code may be in".to_string())).collect(),
         "DEV,DEV" => o.library.devices.iter().map(|d| (d.name.to_string(), format!("a device; APIs: {}", d.apis.join(", ")))).collect(),
         "TYPE" => o.library.stored_types().into_iter().map(|(t, f)| (t.to_string(), format!("fields: {}", f.join(", ")))).collect(),

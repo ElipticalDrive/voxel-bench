@@ -1,19 +1,28 @@
-//! The scheduler of a program: what runs when, and on which cores.
+//! The scheduler of a program: what runs when, and on which of its units' cores.
 //!
 //! What it runs are tasks ([`Work`]): the parts a graph falls into at its asynchronous edges
 //! ([`crate::asynchronous`]). A task is roused when something changed for it (a value came or
-//! was taken, the caller set something); it then does one step on a core of the program's unit,
-//! which looks whether what it needs is there, and is ready again for as long as its steps do
+//! was taken, the caller set something); it then does one step on a core of its unit, which
+//! looks whether what it needs is there, and is ready again for as long as its steps do
 //! something. No task has a thread of its own: as many threads as the unit has cores, at most,
 //! run the ready ones, oldest first, a thread started only where a task is ready, a core free
 //! and no thread idle.
+//!
+//! Every unit's work runs on one group of cores ([`crate::topology`]: its own, or those of the
+//! unit driving it), each group scheduled by itself, all by the same rules. A task's unit is
+//! that of the first node of its part that is the program's; what the system adds to a part
+//! (what arrives, joined or not, a gate, an input node) runs there. A call of a node on another
+//! group runs on a core of that group, the task's own core another task's meanwhile
+//! ([`Placed::run`]): so a value crosses between units within a part as it does between devices,
+//! by one run going on there, and no group ever runs more than its cores.
 //!
 //! A step that waits for what no core works on (a device, a gate's gap) says so ([`waiting`]):
 //! its core is another task's meanwhile, and it takes one again before it goes on, before any
 //! ready task does.
 //!
 //! The caller's part is run by the caller, on the thread it asks on, when it asks for values: it
-//! is there already, so nothing is handed over and no core of the scheduler is taken.
+//! is there already, so nothing is handed over and no core is taken for what is on the default
+//! unit; a node of it placed on other cores runs on those.
 //!
 //! Deterministic ([`crate::Options::deterministic`]), it has no threads: roused tasks only stand
 //! ready, and each time the caller asked they run on its thread, each once at most, in the order
@@ -21,10 +30,12 @@
 
 use std::{
     cell::RefCell,
-    collections::VecDeque,
+    collections::{BTreeMap, HashMap, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicU64, Ordering}},
 };
+
+use crate::topology::{Driven, RanOn};
 
 /// What a step of a task did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,17 +70,26 @@ enum At {
     Roused,
 }
 
-/// Where a task stands with its scheduler: changed only with the scheduler's state locked.
+/// Where a task stands with its scheduler (changed only with the state of its group of cores
+/// locked) and the group it runs on.
 #[derive(Debug, Default)]
-pub(crate) struct Task(Mutex<At>);
+pub(crate) struct Task {
+    at: Mutex<At>,
+    home: usize,
+}
 
 impl Task {
+    /// A task of the group `home` ([`Scheduler::group`]).
+    pub(crate) fn on(home: usize) -> Task {
+        Task { home, ..Task::default() }
+    }
+
     fn at(&self) -> At {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+        *self.at.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn set(&self, at: At) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = at;
+        *self.at.lock().unwrap_or_else(|e| e.into_inner()) = at;
     }
 }
 
@@ -86,12 +106,21 @@ struct State {
     back: usize,
     /// Threads started, idle ones among them.
     threads: usize,
+    /// The most cores threads held at once.
+    most: usize,
     /// The scheduler was dropped: its threads end.
     closed: bool,
 }
 
-/// What the threads of a scheduler share.
+/// A group of cores, as the threads on it share it.
 struct Cores {
+    /// The units whose work it runs.
+    units: Vec<String>,
+    size: usize,
+    /// No thread of its own: its work runs where the caller asks.
+    deterministic: bool,
+    /// Per node run on it, how many calls.
+    calls: Mutex<BTreeMap<String, Arc<AtomicU64>>>,
     state: Mutex<State>,
     /// A core was handed to an idle thread.
     called: Condvar,
@@ -101,8 +130,63 @@ struct Cores {
 
 /// The scheduler of a program (see the module's documentation).
 pub(crate) struct Scheduler {
-    /// None: deterministic, its tasks run where the caller asks.
-    cores: Option<Arc<Cores>>,
+    groups: Vec<Arc<Cores>>,
+    /// Per unit, by name, its group.
+    of: HashMap<String, usize>,
+    /// The default unit's.
+    default: usize,
+    /// Its tasks run where the caller asks.
+    deterministic: bool,
+}
+
+/// Where a node's calls run.
+#[derive(Clone)]
+pub(crate) struct Placed {
+    cores: Arc<Cores>,
+    calls: Arc<AtomicU64>,
+    /// On the default unit and in the caller's part: the caller's thread is what runs it.
+    callers: bool,
+}
+
+impl Placed {
+    /// Whether both run on the same cores.
+    pub(crate) fn beside(&self, other: &Placed) -> bool {
+        Arc::ptr_eq(&self.cores, &other.cores)
+    }
+
+    /// Runs `run`, `calls` calls of the node's, on a core of its own: the one the thread holds,
+    /// or else one it takes for as long, giving up the one it holds.
+    pub(crate) fn run<T>(&self, calls: usize, run: impl FnOnce() -> T) -> T {
+        /// Gives the core back when dropped and takes one of those before, on a panic too.
+        struct Back(Option<Arc<Cores>>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                give();
+                if let Some(from) = &self.0 {
+                    from.take();
+                }
+            }
+        }
+        if self.callers {
+            return run();
+        }
+        self.calls.fetch_add(calls as u64, Ordering::Relaxed);
+        let here = ON.with_borrow(|on| on.as_ref().is_some_and(|on| Arc::ptr_eq(on, &self.cores)));
+        if here || self.cores.deterministic {
+            return run();
+        }
+        let from = give();
+        self.cores.take();
+        let _back = Back(from);
+        run()
+    }
+}
+
+/// The thread calling gives up the core it holds, if any; which group's it was.
+fn give() -> Option<Arc<Cores>> {
+    let on = ON.take()?;
+    on.leave(&mut on.lock());
+    Some(on)
 }
 
 thread_local! {
@@ -117,27 +201,35 @@ pub(crate) fn waiting<T>(wait: impl FnOnce() -> T) -> T {
     struct Back(Arc<Cores>);
     impl Drop for Back {
         fn drop(&mut self) {
-            let mut state = self.0.lock();
-            state.back += 1;
-            while state.free == 0 {
-                state = self.0.freed.wait(state).unwrap_or_else(|e| e.into_inner());
-            }
-            state.back -= 1;
-            state.free -= 1;
-            drop(state);
-            ON.set(Some(self.0.clone()));
+            self.0.take();
         }
     }
-    let _back = ON.take().map(|cores| {
-        cores.leave(&mut cores.lock());
-        Back(cores)
-    });
+    let _back = give().map(Back);
     wait()
 }
 
 impl Cores {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The thread calling holds one of them from here on, once one is free.
+    fn take(self: &Arc<Self>) {
+        let mut state = self.lock();
+        state.back += 1;
+        while state.free == 0 {
+            state = self.freed.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        state.back -= 1;
+        self.held(&mut state);
+        drop(state);
+        ON.set(Some(self.clone()));
+    }
+
+    /// One more of them is held.
+    fn held(&self, state: &mut State) {
+        state.free -= 1;
+        state.most = state.most.max(self.size - state.free);
     }
 
     /// The thread calling holds its core no longer.
@@ -159,7 +251,7 @@ impl Cores {
             }
             state.idle -= 1;
             state.handed += 1;
-            state.free -= 1;
+            self.held(state);
             self.called.notify_one();
         }
     }
@@ -219,27 +311,49 @@ fn stepped(work: &dyn Work) -> Step {
 }
 
 impl Scheduler {
-    /// A scheduler on as many cores as the machine has ([`crate::cores::Pool::machine`]).
-    pub(crate) fn free() -> Scheduler {
-        Scheduler::on(crate::cores::Pool::machine().size())
+    /// A scheduler of the groups of cores `driven` says, for the units named `units`; `deterministic`:
+    /// tasks run only in its rounds ([`Scheduler::round`]).
+    pub(crate) fn new<'a>(driven: Driven, units: impl Iterator<Item = &'a String>, deterministic: bool) -> Scheduler {
+        let mut of = HashMap::new();
+        for (name, &group) in units.zip(&driven.of) {
+            of.entry(name.clone()).or_insert(group);
+        }
+        let group = |c: crate::topology::Cores| {
+            let state = Mutex::new(State { free: c.size, ..State::default() });
+            let (calls, called, freed) = (Mutex::default(), Condvar::new(), Condvar::new());
+            Arc::new(Cores { units: c.units, size: c.size, deterministic, calls, state, called, freed })
+        };
+        Scheduler { groups: driven.groups.into_iter().map(group).collect(), of, default: driven.default, deterministic }
     }
 
-    /// A scheduler on `cores` cores.
-    fn on(cores: usize) -> Scheduler {
-        let state = Mutex::new(State { free: cores.max(1), ..State::default() });
-        Scheduler { cores: Some(Arc::new(Cores { state, called: Condvar::new(), freed: Condvar::new() })) }
+    /// The group of cores running the work of unit `unit` (none: of the default one).
+    pub(crate) fn group(&self, unit: Option<&str>) -> usize {
+        unit.and_then(|u| self.of.get(u)).copied().unwrap_or(self.default)
     }
 
-    /// The deterministic one: tasks run only in its rounds ([`Scheduler::round`]).
-    pub(crate) fn deterministic() -> Scheduler {
-        Scheduler { cores: None }
+    /// Where the calls of node `node`, on unit `unit`, run; `callers`: it is of the caller's part.
+    pub(crate) fn placed(&self, node: &str, unit: Option<&str>, callers: bool) -> Placed {
+        let group = self.group(unit);
+        let cores = self.groups[group].clone();
+        let calls = cores.calls.lock().unwrap_or_else(|e| e.into_inner()).entry(node.into()).or_default().clone();
+        Placed { cores, calls, callers: callers && group == self.default }
     }
 
-    /// Sees that a thread is there to step tasks; why there is none otherwise.
-    pub(crate) fn staffed(&self) -> Result<(), String> {
-        let Some(cores) = &self.cores else { return Ok(()) };
+    /// What each group with a unit ran so far.
+    pub(crate) fn ran_on(&self) -> Vec<RanOn> {
+        let ran = |c: &Arc<Cores>| {
+            let calls = c.calls.lock().unwrap_or_else(|e| e.into_inner());
+            let calls = calls.iter().map(|(n, k)| (n.clone(), k.load(Ordering::Relaxed))).filter(|c| c.1 > 0).collect();
+            RanOn { units: c.units.clone(), cores: c.size, at_once: c.lock().most, calls }
+        };
+        self.groups.iter().filter(|c| !c.units.is_empty()).map(ran).collect()
+    }
+
+    /// Sees that a thread is there to step `task`; why there is none otherwise.
+    pub(crate) fn staffed(&self, task: &Task) -> Result<(), String> {
+        let cores = &self.groups[task.home];
         let mut state = cores.lock();
-        match state.threads > 0 || cores.start(&mut state) {
+        match self.deterministic || state.threads > 0 || cores.start(&mut state) {
             true => Ok(()),
             false => Err("no thread to run it could start".into()),
         }
@@ -247,7 +361,10 @@ impl Scheduler {
 
     /// Something changed for `work`: it is ready to step.
     pub(crate) fn rouse(&self, work: Arc<dyn Work>) {
-        let Some(cores) = &self.cores else { return };
+        if self.deterministic {
+            return;
+        }
+        let cores = &self.groups[work.task().home];
         let mut state = cores.lock();
         match work.task().at() {
             At::Idle => {
@@ -263,15 +380,15 @@ impl Scheduler {
     /// Whether none of `tasks` is ready or stepping, seen at one moment: they do nothing until
     /// something from outside them rouses one.
     pub(crate) fn settled<'a>(&self, mut tasks: impl Iterator<Item = &'a Task>) -> bool {
-        let Some(cores) = &self.cores else { return true };
-        let _state = cores.lock();
-        tasks.all(|t| t.at() == At::Idle)
+        // Nothing else holds two groups' states at once.
+        let _states: Vec<_> = self.groups.iter().map(|c| c.lock()).collect();
+        self.deterministic || tasks.all(|t| t.at() == At::Idle)
     }
 
     /// Deterministic: runs each of `works` once at most, in their order, those that wait for
     /// another's run after it, until none left can run. With threads of its own, nothing.
     pub(crate) fn round(&self, mut works: Vec<&dyn Work>) {
-        if self.cores.is_some() {
+        if !self.deterministic {
             return;
         }
         loop {
@@ -291,21 +408,22 @@ impl Scheduler {
 impl Drop for Scheduler {
     /// Its threads end, each after the step it is in.
     fn drop(&mut self) {
-        let Some(cores) = &self.cores else { return };
-        let left = {
-            let mut state = cores.lock();
-            state.closed = true;
-            std::mem::take(&mut state.ready)
-        };
-        cores.called.notify_all();
-        drop(left);
+        for cores in &self.groups {
+            let left = {
+                let mut state = cores.lock();
+                state.closed = true;
+                std::mem::take(&mut state.ready)
+            };
+            cores.called.notify_all();
+            drop(left);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{atomic::{AtomicUsize, Ordering}, mpsc};
+    use std::sync::{atomic::AtomicUsize, mpsc};
     use std::time::Duration;
 
     /// Steps `left` times; each step does `each`.
@@ -330,6 +448,12 @@ mod tests {
         }
     }
 
+    /// One group of `cores` cores.
+    fn on(cores: usize) -> Scheduler {
+        let groups = vec![crate::topology::Cores { units: vec![], size: cores }];
+        Scheduler::new(Driven { groups, of: vec![], default: 0, refused: vec![] }, [].into_iter(), false)
+    }
+
     fn counted<F: Fn() + Send + Sync + 'static>(times: usize, each: F) -> Arc<Counted<F>> {
         Arc::new(Counted { task: Task::default(), left: AtomicUsize::new(times), each })
     }
@@ -345,7 +469,7 @@ mod tests {
     /// Twenty tasks on two cores: every step done, never more than two at once, on two threads.
     #[test]
     fn many_tasks_share_the_cores() {
-        let scheduler = Scheduler::on(2);
+        let scheduler = on(2);
         let (now, most, done) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let works: Vec<Arc<dyn Work>> = (0..20)
             .map(|_| {
@@ -362,13 +486,13 @@ mod tests {
         settle(&scheduler, &works);
         assert_eq!(done.load(Ordering::SeqCst), 20 * 50);
         assert!(most.load(Ordering::SeqCst) <= 2);
-        assert!(scheduler.cores.as_ref().unwrap().lock().threads <= 2);
+        assert!(scheduler.groups[0].lock().threads <= 2);
     }
 
     /// On one core, a step waiting for what another task does leaves it the core.
     #[test]
     fn a_step_that_waits_leaves_its_core() {
-        let scheduler = Scheduler::on(1);
+        let scheduler = on(1);
         let (tell, told) = mpsc::channel();
         let told = Mutex::new(told);
         let waits = counted(1, move || {

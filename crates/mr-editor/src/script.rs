@@ -71,11 +71,11 @@
 //! ask input-type i
 //! ask output 300 0
 //! ask output-from o
-//! ask kernel n
+//! ask unit n
 //! ask api n
 //! ask on n
 //! ask devices k
-//! ask new-kernel k
+//! ask new-unit k
 //! ask file filter some
 //! ask file-beside
 //! ask copy
@@ -117,7 +117,7 @@
 //! rename-node n m
 //! duplicate-node n m
 //! component n some_component
-//! kernel n k
+//! unit n k
 //! api n -
 //! on n dev,dev1
 //! knob n size 3.5
@@ -131,9 +131,9 @@
 //! remove-gate a.out b.in 0
 //! gate-knob a.out b.in 0 latency 20
 //! observe a.out b.in seen
-//! add-kernel k dev,dev1
-//! remove-kernel k
-//! rename-kernel k l
+//! add-unit k dev,dev1
+//! remove-unit k
+//! rename-unit k l
 //! devices k dev
 //! add-input i SomeType
 //! remove-input i
@@ -216,8 +216,8 @@
 //! `ask` opens a picker (`filter` and the words typed in it last): of the component of a new
 //! node at a place, bound by a wire from an output or into an input; of another component of a
 //! node; of a new input node's type or one's there; of what a new output node or one there
-//! shows; of a node's kernel, API or devices; of a kernel's devices, or the first of a new
-//! kernel; of a graph file; of the one world; of where an output goes; of the reference
+//! shows; of a node's unit, API or devices; of a unit's devices, or the first of a new
+//! unit; of a graph file; of the one world; of where an output goes; of the reference
 //! graph. `choose` picks one of its entries by its key (its name; `-`: none
 //! stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes either. `connect` binds
 //! as a wire dropped on an input does (what is bound there gives way); `rewire` takes an edge
@@ -307,7 +307,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("zoom", "N [ITEM]", "show an item, or the graph, in the canvas's middle at a zoom"),
     ("look", "X Y ZOOM", "show a point of the canvas"),
     ("fit", "", "the whole graph, until the next"),
-    ("ask", "WHAT [filter WORDS]", "open a picker (component, input, kernel, api, world, ...)"),
+    ("ask", "WHAT [filter WORDS]", "open a picker (component, input, unit, api, world, ...)"),
     ("choose", "KEY", "pick an entry of the open picker by its key (`-`: none stated)"),
     ("menu", "WHERE", "open a menu: background X Y, node, input, output, edge, out A.out, in B.in"),
     ("dismiss", "", "close the open picker or menu"),
@@ -331,7 +331,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("rename-node", "ID NEW", "rename a node"),
     ("duplicate-node", "ID NEW", "a copy of a node under another id"),
     ("component", "ID COMPONENT", "change a node's component"),
-    ("kernel", "ID KERNEL or -", "put a node in a kernel (`-`: the default one)"),
+    ("unit", "ID UNIT or -", "put a node in a unit (`-`: the default one)"),
     ("api", "ID API or -", "state a node's API (`-`: none)"),
     ("on", "ID DEV,DEV or -", "state the devices a node runs on (`-`: none)"),
     ("knob", "ID NAME VALUE or -", "set a node's knob (`-`: its default); VALUE is a number or the name of one of the knob's modes"),
@@ -345,10 +345,10 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("remove-gate", "A.out B.in N", "remove gate N (counted from 0)"),
     ("gate-knob", "A.out B.in N KNOB VALUE or -", "set a gate's knob"),
     ("observe", "A.out B.in NAME or -", "observe an edge under a name (`-`: stop)"),
-    ("add-kernel", "NAME DEV,DEV", "add a kernel with its devices"),
-    ("remove-kernel", "KERNEL", "remove a kernel"),
-    ("rename-kernel", "KERNEL NEW", "rename a kernel"),
-    ("devices", "KERNEL DEV,DEV or -", "a kernel's devices"),
+    ("add-unit", "NAME DEV,DEV", "add a unit with its devices"),
+    ("remove-unit", "UNIT", "remove a unit"),
+    ("rename-unit", "UNIT NEW", "rename a unit"),
+    ("devices", "UNIT DEV,DEV or -", "a unit's devices"),
     ("add-input", "NAME TYPE", "add an input node"),
     ("remove-input", "INPUT", "remove an input node"),
     ("rename-input", "INPUT NEW", "rename an input node"),

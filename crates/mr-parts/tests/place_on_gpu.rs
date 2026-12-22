@@ -30,7 +30,7 @@ fn base(lib: &Library) -> (String, Graph, (String, String)) {
     let shipped = shipped();
     let reads = |g: &Graph| mr_testing::reads_part(lib, g, PICTURES);
     let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(name, g)| {
-        let reader = g.nodes.iter().filter(|n| n.kernel.is_some()).find_map(|n| {
+        let reader = g.nodes.iter().filter(|n| n.unit.is_some()).find_map(|n| {
             let c = mr_core::parts::component(lib, g, n)?;
             let port = c.inputs.iter().find(|p| p.reads.iter().any(|r| r.0 == "place"))?;
             Some((n.id.clone(), port.name.to_string()))
@@ -47,7 +47,7 @@ fn inputs_by_type(lib: &Library, g: &Graph) -> Vec<(TypeId, String)> {
 
 /// Whether `c`'s code (its open functions' too) offers a place on a device in API `api`.
 fn offers(lib: &Library, c: &Component, api: &str) -> bool {
-    mr_core::check::placements(lib, c).iter().any(|p| p.api == api && p.kernel.is_some())
+    mr_core::check::placements(lib, c).iter().any(|p| p.api == api && p.unit.is_some())
 }
 
 /// A producer by name, with its graph or why none was made.
@@ -133,7 +133,7 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
     let (base_name, g, (reader, port)) = base(lib);
     let reader_c = mr_core::parts::component(lib, &g, g.nodes.iter().find(|n| n.id == reader).unwrap()).unwrap();
     let hits = reader_c.inputs.iter().find(|p| p.name == port).unwrap().ty;
-    let api = mr_core::check::placements(lib, &reader_c).into_iter().find(|p| p.kernel.is_some()).expect("a device").api;
+    let api = mr_core::check::placements(lib, &reader_c).into_iter().find(|p| p.unit.is_some()).expect("a device").api;
     let made: Vec<(&'static str, Component)> = lib.components().iter().map(|(n, _)| (*n, lib.component(n).expect("made"))).collect();
     let producers: Vec<_> = made
         .iter()
@@ -150,7 +150,7 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
         let c = mr_core::parts::component(lib, &g, n).unwrap();
         inputs.extend(c.outputs.iter().filter(|p| p.ty != hits).map(|p| (p.ty, format!("{}.{}", n.id, p.name))));
     }
-    let kernel = g.kernels.first().expect("a kernel").0.clone();
+    let unit = g.topology.units.first().expect("a unit").name.clone();
     let each = producers
         .iter()
         .map(|(name, c)| {
@@ -161,7 +161,7 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
                     edges.push((chain.source(p.ty, DEPTH).ok_or(format!("nothing makes its input `{}`", p.name))?, p.name));
                 }
                 let graph = &mut chain.graph;
-                graph.nodes.push(NodeSpec { kernel: Some(kernel.clone()), ..node_of("producer", name) });
+                graph.nodes.push(NodeSpec { unit: Some(unit.clone()), ..node_of("producer", name) });
                 for (from, to) in edges {
                     graph.edges.push(link(&from, &format!("producer.{to}")));
                 }

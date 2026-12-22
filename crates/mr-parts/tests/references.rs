@@ -16,7 +16,7 @@ use mr_core::{
     Access, Cases, Component, Domain, DynNode, FnDecl, Graph, Io, Keeps, Library, Mode, Need, Out, Port, Read, Region, Takes,
     Write,
 };
-use mr_core::{Meaning, MakeComponent};
+use mr_core::{Meaning, MakeComponent, Topology, UnitSpec};
 use mr_core::meta::meaning;
 use mr_core::graph::NodeSpec;
 use mr_testing::{link, node_of, show};
@@ -504,14 +504,14 @@ fn fed(g: &mut Graph, lib: &Library, into: &str, c: &Component, but: Option<usiz
     }
 }
 
-/// A graph of the one kernel `k`, on the device `device`.
+/// A graph of the one unit `k`, on the device `device`.
 fn on_device(device: &str) -> Graph {
-    Graph { kernels: vec![("k".into(), vec![device.into()])], ..Graph::default() }
+    Graph { topology: Topology { units: vec![UnitSpec::on("k", &[device])], default: None }, ..Graph::default() }
 }
 
-/// The node `id` of `component`, in the kernel `k`.
+/// The node `id` of `component`, in the unit `k`.
 fn in_k(id: &str, component: &str) -> NodeSpec {
-    NodeSpec { kernel: Some("k".into()), ..node_of(id, component) }
+    NodeSpec { unit: Some("k".into()), ..node_of(id, component) }
 }
 
 /// Three frames of the first output of `g`; `None` where the device does not open.
@@ -530,9 +530,9 @@ fn probed(
     (generator, port): (&str, &str),
     (name, probe): (&str, &Component),
     at: usize,
-    kernel: &str,
+    unit: &str,
 ) -> Option<Vec<Shown>> {
-    let mut g = on_device(kernel);
+    let mut g = on_device(unit);
     g.nodes.extend([node_of("g", generator), in_k("p", name)]);
     g.edges.push(link(&format!("g.{port}"), &format!("p.{}", probe.inputs[at].name)));
     fed(&mut g, lib, "p", probe, Some(at));
@@ -563,7 +563,7 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
                 .find_map(|(n, p, _)| Some((*n, p, p.inputs.iter().position(|i| i.typed() == port.typed())?)))
                 .expect("a probe of the generator's open type");
             found += 1;
-            let on = |kernel| probed(&lib, (generator, port.name), (name, probe), at, kernel);
+            let on = |unit| probed(&lib, (generator, port.name), (name, probe), at, unit);
             let native = on("cpu").expect("the CPU");
             let Some(gpu) = on("gpu") else {
                 eprintln!("SKIPPED: {generator} on the GPU");
@@ -691,9 +691,9 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
     assert!(differing.iter().any(|d| d.starts_with(&format!("{name}."))), "{name} planted otherwise on the GPU was not found");
 }
 
-fn probed_inside(probe: (&str, &Component), feeds: &[Feed], kernel: &str) -> Option<Vec<Shown>> {
+fn probed_inside(probe: (&str, &Component), feeds: &[Feed], unit: &str) -> Option<Vec<Shown>> {
     let (name, c) = probe;
-    let mut g = on_device(kernel);
+    let mut g = on_device(unit);
     g.nodes.push(in_k("p", name));
     for (i, (generator, port, knobs)) in feeds.iter().enumerate() {
         let knobs = knobs.iter().map(|&(k, v)| (k.to_string(), v)).collect();
@@ -1155,9 +1155,9 @@ struct Made {
 
 impl<'a> Wiring<'a> {
     fn new(lib: &'a Library, parts: &'a [Part], places: &'a [Place], sharing: bool) -> Wiring<'a> {
-        let kernel = |(i, p): (usize, &Place)| (format!("k{i}"), vec![p.device.to_string()]);
-        let kernels = places.iter().enumerate().map(kernel).collect();
-        let graph = Graph { kernels, ..Graph::default() };
+        let unit = |(i, p): (usize, &Place)| UnitSpec::on(&format!("k{i}"), &[p.device]);
+        let units = places.iter().enumerate().map(unit).collect();
+        let graph = Graph { topology: Topology { units, default: None }, ..Graph::default() };
         Wiring { lib, parts, places, sharing, graph, nodes: 0, made: vec![] }
     }
     /// What is kept to undo the nodes made since.
@@ -1186,7 +1186,7 @@ impl<'a> Wiring<'a> {
         let id = format!("n{}", self.nodes);
         self.nodes += 1;
         self.graph.nodes.push(NodeSpec {
-            kernel: Some(format!("k{k}")),
+            unit: Some(format!("k{k}")),
             api: Some(place.api.into()),
             knobs: knobs.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
             ..node_of(&id, name)

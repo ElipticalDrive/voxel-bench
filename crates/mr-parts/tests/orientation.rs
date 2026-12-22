@@ -9,7 +9,7 @@ use mr_testing::{recorded, unopened};
 
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
-use mr_core::structure::{Edge, Gate, Input, Kernel, Node, Structure};
+use mr_core::structure::{Edge, Gate, Input, Unit, Node, Structure};
 use mr_testing::{built, placed, show};
 
 const SIZE: [u32; 2] = [16, 12];
@@ -51,14 +51,14 @@ const TRIANGLE: [(&str, i32); 10] = [
     ("material", 6),
 ];
 
-/// The scene's inputs and its camera, the kernel the rays and the shading run in, and how.
+/// The scene's inputs and its camera, the unit the rays and the shading run in, and how.
 #[derive(Clone, Copy)]
 struct Scene<'s> {
     view: Input<'s>,
     mesh: Input<'s>,
     world: Input<'s>,
     cam: Node<'s>,
-    kernel: Option<Kernel<'s>>,
+    unit: Option<Unit<'s>>,
     how: How,
 }
 
@@ -78,12 +78,12 @@ fn view_at<'s>(s: &'s Structure, name: &str) -> Input<'s> {
     POSE.iter().fold(view, |view, &(field, v)| view.field(field, v))
 }
 
-/// The graph `body` adds to the scene, as `how` says: on the GPU its kernel `gpu` for the rays
+/// The graph `body` adds to the scene, as `how` says: on the GPU its unit `gpu` for the rays
 /// and the shading (the triangle query's open function compiled into the rays with its state);
 /// `lit`: the view requests lighting.
 fn scened(how: How, lit: bool, body: impl for<'s> FnOnce(&'s Structure, Scene<'s>)) -> Graph {
     built(|s| {
-        let kernel = matches!(how, How::GpuApart | How::GpuFused).then(|| s.kernel(&["gpu"]));
+        let unit = matches!(how, How::GpuApart | How::GpuFused).then(|| s.unit(&["gpu"]));
         let view = view_at(s, "view");
         if lit {
             view.field("lighting", 1);
@@ -93,7 +93,7 @@ fn scened(how: How, lit: bool, body: impl for<'s> FnOnce(&'s Structure, Scene<'s
         let cam = s.node("pinhole_camera").named("cam");
         cam.read("view", view);
         let world = s.input("world").named("world");
-        body(s, Scene { view, mesh, world, cam, kernel, how });
+        body(s, Scene { view, mesh, world, cam, unit, how });
     })
 }
 
@@ -108,8 +108,8 @@ fn sloped() -> [f32; 3] {
 /// the output `image`. Returns the rays.
 fn chain<'s>(s: &'s Structure, scene: Scene<'s>, hits: impl FnOnce(Edge<'s>)) -> Node<'s> {
     let tris = s.node("triangle_query").named("tris");
-    let prim = placed(s.node("primary").named("prim"), scene.kernel);
-    let shade = placed(s.node("face_shade").named("shade"), scene.kernel);
+    let prim = placed(s.node("primary").named("prim"), scene.unit);
+    let shade = placed(s.node("face_shade").named("shade"), scene.unit);
     tris.read("triangles", scene.mesh);
     prim.read("camera", scene.cam.out("camera"));
     prim.read("query", tris.out("query"));
@@ -222,11 +222,11 @@ fn branches(how: How) -> Graph {
     scened(how, true, |s, scene| {
         let plain = view_at(s, "plain");
         let tris = s.node("triangle_query").named("tris");
-        let prim = placed(s.node("primary").named("prim"), scene.kernel);
-        let shade = placed(s.node("face_shade").named("shade"), scene.kernel);
+        let prim = placed(s.node("primary").named("prim"), scene.unit);
+        let shade = placed(s.node("face_shade").named("shade"), scene.unit);
         let lens = s.node("triangle_query").named("lens");
-        let rays = placed(s.node("primary").named("rays"), scene.kernel);
-        let flat = placed(s.node("face_shade").named("flat"), scene.kernel);
+        let rays = placed(s.node("primary").named("rays"), scene.unit);
+        let flat = placed(s.node("face_shade").named("flat"), scene.unit);
         tris.read("triangles", scene.mesh);
         lens.read("triangles", scene.mesh);
         prim.read("camera", scene.cam.out("camera"));

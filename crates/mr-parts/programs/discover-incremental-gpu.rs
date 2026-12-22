@@ -9,7 +9,7 @@ use mr_core::structure::Structure;
 
 /// Builds it in `s`.
 pub fn program(s: &Structure) {
-    let g = s.kernel(&["gpu"]).named("g");
+    let g = s.unit(&["gpu"]).named("g");
     let view = s.input("camera data")
         .named("view")
         .field("w", 320)

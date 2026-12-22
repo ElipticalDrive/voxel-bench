@@ -396,14 +396,14 @@ fn extra_of(s: &Structure, shine: i32) -> Node<'_> {
     e
 }
 
-/// `v` requesting `shine` and `gleam`, and `e`, the node of `glimmers` (on the GPU, in kernel
+/// `v` requesting `shine` and `gleam`, and `e`, the node of `glimmers` (on the GPU, in unit
 /// `words`, where `gpu`), its inputs from `base` and the inputs `g`, `h` and `k`: `e`.
 fn glimmering(s: &Structure, shine: i32, gleam: i32, gpu: bool) -> Node<'_> {
-    let kernel = gpu.then(|| s.kernel(&["gpu"]).named("words"));
+    let unit = gpu.then(|| s.unit(&["gpu"]).named("words"));
     let v = requesting(s, &[("shine", shine), ("gleam", gleam)]);
     let [g, h, k] = ["g", "h", "k"].map(|name| s.input("Words").named(name));
     let base = s.node("base").named("base");
-    let e = placed(s.node("glimmers").named("e"), kernel);
+    let e = placed(s.node("glimmers").named("e"), unit);
     e.read("view", v);
     e.read("x", base.out("out"));
     e.read("glow", g);
@@ -605,9 +605,9 @@ fn a_producers_fault_is_refused_beside_another() {
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).late(); }, as_built, "a self-reference", 2),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).gate(Gate::default()); }, as_built, "call themselves across gates", 2),
         (|f| { let r = relayed(f, "relay_stored"); r.read("h", r.out("g")).gate(Gate::default()); }, as_built, "open functions carried across a gate read", 2),
-        (|f| { based(f, "tied"); f.s.kernel(&["nowhere"]).named("k"); }, as_built, "no device `nowhere` in this run", 2),
-        (|f| { based(f, "tied"); f.s.kernel(&["cpu", "cpu"]).named("k"); }, as_built, "device `cpu` given twice", 2),
-        (|f| { based(f, "tied"); }, twice, "a second kernel with this name", 2),
+        (|f| { based(f, "tied"); f.s.unit(&["nowhere"]).named("k"); }, as_built, "no device `nowhere` in this run", 2),
+        (|f| { based(f, "tied"); f.s.unit(&["cpu", "cpu"]).named("k"); }, as_built, "device `cpu` given twice", 2),
+        (|f| { based(f, "tied"); }, twice, "a second unit with this name", 2),
         (|f| {
             based(f, "tied");
             let u = reading(f, "u2", "tied");
@@ -826,7 +826,7 @@ fn a_port_existing_with_two_features_is_built_and_bound_only_with_both() {
 }
 
 /// An output no edge reads, not shown and not observed: the function writing only it is neither
-/// built (no kernel of its own) nor called, its feature requested by the view or not, natively and on the GPU.
+/// built (no unit of its own) nor called, its feature requested by the view or not, natively and on the GPU.
 #[test]
 fn a_function_writing_only_an_output_nothing_reads_is_neither_built_nor_called() {
     let seen = Arc::<Seen>::default();
@@ -859,7 +859,7 @@ fn a_function_writing_only_an_output_nothing_reads_is_neither_built_nor_called()
         };
         let sources = seen.recorded();
         assert!(!p.calls().contains(&"e.spark".to_string()), "{at}: {:?}", p.calls());
-        // One kernel on the GPU, `paint`'s: none is built for `spark`.
+        // One unit on the GPU, `paint`'s: none is built for `spark`.
         let shaders = sources.iter().filter(|s| s.contains("@compute")).count();
         assert_eq!(shaders, usize::from(device == "gpu"), "{at}: {sources:?}");
         for (name, v) in [("g", 10), ("h", 300), ("k", 1000)] {

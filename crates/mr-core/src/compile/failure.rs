@@ -5,7 +5,7 @@ use super::Program;
 /// Why a graph cannot run, attached to the node or edge at fault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invalid {
-    /// The node, edge, kernel or device at fault, as the graph names it.
+    /// The node, edge, unit or device at fault, as the graph names it.
     pub at: String,
     /// What is wrong there.
     pub reason: String,

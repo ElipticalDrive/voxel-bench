@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::{
-    Component, DynNode, Knobs, Library,
+    Component, DynNode, Knobs, Library, UnitSpec,
     asynchronous::Arrival,
     gate::Gate,
     graph::{Graph, NodeSpec},
@@ -24,6 +24,15 @@ pub(super) struct Given<'a> {
     pub(super) arrivals: &'a [Arrival],
     pub(super) gates: &'a [Gate],
     pub(super) inputs: &'a [Input],
+}
+
+impl Given<'_> {
+    /// Whether node `node` is one of them: on the device the system itself runs on, whatever the
+    /// program places where.
+    pub(super) fn systems(&self, node: &str) -> bool {
+        let arrives = self.arrivals.iter().any(|a| a.node == node);
+        arrives || self.gates.iter().any(|g| g.node == node) || self.inputs.iter().any(|i| i.node == node)
+    }
 }
 
 /// How a node's object is made, once every check of the program passed ([`Object::make`]).
@@ -105,11 +114,18 @@ pub(super) fn default_knobs(decl: &Component) -> Knobs {
     Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() }
 }
 
-/// The devices of each kernel by name; the default kernel has no name.
-fn kernels<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> HashMap<Option<&'a str>, Vec<usize>> {
-    let mut kernels: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
-    kernels.insert(None, devices.host.into_iter().collect());
-    for (name, list) in &graph.kernels {
+/// The devices of each unit by name, those of the default unit under no name; and the host's, where
+/// the nodes the system itself makes run.
+struct Units<'a> {
+    by_name: HashMap<Option<&'a str>, Vec<usize>>,
+    host: Vec<usize>,
+}
+
+/// The devices (indices) of the units of `graph`.
+fn units<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> Units<'a> {
+    let host: Vec<usize> = devices.host.into_iter().collect();
+    let mut by_name: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
+    for UnitSpec { name, devices: list, .. } in &graph.topology.units {
         let mut ds = vec![];
         for d in list {
             match devices.slots.iter().position(|s| s.name == d) {
@@ -121,11 +137,14 @@ fn kernels<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -
                 }
             }
         }
-        if kernels.insert(Some(name), ds).is_some() {
-            errors.push(invalid(name, "a second kernel with this name"));
+        if by_name.insert(Some(name), ds).is_some() {
+            errors.push(invalid(name, "a second unit with this name"));
         }
     }
-    kernels
+    // A default unit that is not there is refused with the topology.
+    let default = graph.topology.default.as_deref().and_then(|d| by_name.get(&Some(d)));
+    by_name.insert(None, default.unwrap_or(&host).clone());
+    Units { by_name, host }
 }
 
 /// What a node of a graph is made of, every check of it passed and nothing made: its
@@ -149,14 +168,14 @@ pub(crate) fn plan_nodes(
     let given = Given { arrivals, gates, inputs };
     let devices = Devices::of(lib);
     let mut errors = vec![];
-    let kernels = kernels(graph, &devices, &mut errors);
+    let units = units(graph, &devices, &mut errors);
     let mut planned = vec![];
     for (k, spec) in graph.nodes.iter().enumerate() {
         if graph.nodes[..k].iter().any(|n| n.id == spec.id) {
             errors.push(invalid(&spec.id, "a second node with this id"));
             continue;
         }
-        match checked(graph, lib, given, &kernels, &devices, spec) {
+        match checked(graph, lib, given, &units, &devices, spec) {
             Ok((decl, own, chosen)) => {
                 let knobs = knobs_of(lib, graph, spec, &decl, &mut errors);
                 planned.push(Planned { decl, own, chosen, knobs });
@@ -214,7 +233,7 @@ fn checked(
     graph: &Graph,
     lib: &Library,
     given: Given,
-    kernels: &HashMap<Option<&str>, Vec<usize>>,
+    units: &Units,
     devices: &Devices,
     spec: &NodeSpec,
 ) -> Result<Checked, Invalid> {
@@ -231,10 +250,9 @@ fn checked(
         .ok_or_else(|| wrong(format!("no component `{}` in the library", spec.component)))?;
     check_declaration(&decl, lib).map_err(|e| wrong(format!("component `{}` declares itself wrongly: {e}", spec.component)))?;
     let (decl, own) = crate::features::strip(decl, &graph.without(id));
-    let kernel = kernels
-        .get(&spec.kernel.as_deref())
-        .ok_or_else(|| wrong(format!("no kernel `{}`", spec.kernel.as_deref().unwrap_or_default())))?;
-    let chosen = choose(lib, devices, kernel, spec, &decl)?;
+    let unit = if given.systems(id) { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
+    let unit = unit.ok_or_else(|| wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())))?;
+    let chosen = choose(lib, devices, unit, spec, &decl)?;
     if chosen.len() > 1 {
         splits(&decl).map_err(|e| Invalid::unfit(id, e))?;
     }

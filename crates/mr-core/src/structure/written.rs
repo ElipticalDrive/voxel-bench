@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, fmt::Write};
 
 use super::said_by_text;
 use crate::{
-    Graph,
+    Graph, UnitSpec,
     graph::{End, INPUT_PORT},
 };
 
@@ -75,7 +75,7 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     let objects = graph.inputs.iter().map(|i| &i.name).chain(graph.nodes.iter().map(|n| &n.id));
     let objects = objects.chain(graph.groups.iter().map(|g| &g.name)).collect();
     let objects = named("input node, node or group", objects)?;
-    let kernels = named("kernel", graph.kernels.iter().map(|k| &k.0).collect())?;
+    let units = named("unit", graph.topology.units.iter().map(|u| &u.name).collect())?;
     let of = |all: &[(String, String)], what: &str, name: &str| {
         let found = all.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
         found.ok_or_else(|| format!("no {what} is named `{name}`"))
@@ -102,10 +102,21 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     writeln!(out, "use mr_core::structure::{};\n", if gated { "{Gate, Structure}" } else { "Structure" }).unwrap();
     writeln!(out, "/// Builds it in `s`.").unwrap();
     writeln!(out, "pub fn program(s: &Structure) {{").unwrap();
-    for (name, devices) in &graph.kernels {
-        let used = graph.nodes.iter().any(|n| n.kernel.as_ref() == Some(name));
-        let lead = format!("{}s.kernel({})", bound(used, of(&kernels, "kernel", name)?), list(devices));
-        statement(&mut out, &lead, &[format!(".named({name:?})")]);
+    // A unit driven by one stated later is given it once every unit is there.
+    let topology = &graph.topology;
+    for UnitSpec { name, devices, cores, driver, .. } in &topology.units {
+        let refers = graph.nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
+        let used = refers.flatten().any(|u| u == name) || driver.is_some();
+        let lead = format!("{}s.unit({})", bound(used, of(&units, "unit", name)?), list(devices));
+        let named = [format!(".named({name:?})")].into_iter();
+        statement(&mut out, &lead, &named.chain(cores.map(|n| format!(".cores({n})"))).collect::<Vec<_>>());
+    }
+    for UnitSpec { name, driver, .. } in &topology.units {
+        let Some(driver) = driver else { continue };
+        statement(&mut out, &of(&units, "unit", name)?, &[format!(".driven_by({})", of(&units, "unit", driver)?)]);
+    }
+    if let Some(name) = &topology.default {
+        statement(&mut out, &format!("s.default_unit({})", of(&units, "unit", name)?), &[]);
     }
     for i in &graph.inputs {
         let variable = bound(used.contains(i.name.as_str()), of(&objects, "input node", &i.name)?);
@@ -115,8 +126,8 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     for n in &graph.nodes {
         let variable = bound(used.contains(n.id.as_str()), of(&objects, "node", &n.id)?);
         let mut calls = vec![format!(".named({:?})", n.id)];
-        if let Some(k) = &n.kernel {
-            calls.push(format!(".within({})", of(&kernels, "kernel", k)?));
+        if let Some(k) = &n.unit {
+            calls.push(format!(".within({})", of(&units, "unit", k)?));
         }
         calls.extend(n.api.iter().map(|a| format!(".api({a:?})")));
         if !n.on.is_empty() {

@@ -205,11 +205,11 @@ fn node(ui: &mut Ui, graph: &Graph, item: &Item, at: Option<[f32; 2]>, given: &m
             let Some(n) = graph.nodes.iter().find(|n| n.id == *id) else { return };
             let id = || id.clone();
             given.pick(ui, &format!("component: {}", n.component), Choice::Component { id: id() }, at);
-            given.pick(ui, &format!("kernel: {}", n.kernel.as_deref().unwrap_or("the default one")), Choice::Kernel { id: id() }, at);
+            given.pick(ui, &format!("unit: {}", n.unit.as_deref().unwrap_or("the default one")), Choice::Unit { id: id() }, at);
             given.pick(ui, &format!("API: {}", n.api.as_deref().unwrap_or("not stated")), Choice::Api { id: id() }, at);
-            let kernel = n.kernel.as_ref().and_then(|k| graph.kernels.iter().find(|g| g.0 == *k));
+            let unit = n.unit.as_ref().and_then(|k| graph.topology.unit(k));
             // Where there is no choice, what is stated stays to be taken out.
-            if kernel.is_some_and(|k| k.1.len() > 1) || !n.on.is_empty() {
+            if unit.is_some_and(|u| u.devices.len() > 1) || !n.on.is_empty() {
                 let on = if n.on.is_empty() { "not stated".into() } else { n.on.join(",") };
                 given.pick(ui, &format!("devices: {on}"), Choice::Devices { id: id() }, at);
             }

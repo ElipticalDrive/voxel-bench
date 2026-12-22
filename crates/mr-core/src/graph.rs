@@ -37,12 +37,14 @@
 //! whole, `NAME.MEMBER` that member alone, the output it was given; when it is read is its
 //! reader's edge's to say, so its statement has no mark (see [`crate::groups`]).
 //!
-//! A kernel is a domain of separate control living on one or more devices, named by the slots
-//! of the run's device configuration: `kernel NAME = DEVICE[,DEVICE...]`. A node without
-//! `in KERNEL` is in the default kernel, which lives on the host's device. Inside its kernel a
-//! node may state its API (`api NAME`) and, when the kernel has several devices, the device it
-//! runs on (`on DEVICE`); each defaults only where there is one choice. A node given several
-//! devices (`on DEVICE,DEVICE`) is split across them, each running a share of its calls.
+//! A unit is a domain of control living on one or more devices, named by the slots of the run's
+//! device configuration ([`crate::topology`]); the text writes it with the older word:
+//! `kernel NAME = DEVICE[,DEVICE...]`. How many cores a unit owns, what drives it and which is
+//! the default one, a program says through the API; the text cannot. A node without `in UNIT`
+//! is on the default unit. On its unit a node may state its API (`api NAME`) and, when the
+//! unit has several devices, the device it runs on (`on DEVICE`); each defaults only where there
+//! is one choice. A node given several devices (`on DEVICE,DEVICE`) is split across them, each
+//! running a share of its calls.
 //!
 //! Fusion is an input to the compiler, given on the graph: an edge marked `fuse` must be fused
 //! (the graph is refused, with the reason, where the general rules do not allow it), one
@@ -75,7 +77,7 @@
 //! where fusion would erase it (see [`crate::Program::observe`]). An edge left out by a feature
 //! its view does not request is not made, so not observed ([`crate::features`]).
 
-use crate::{KnobDecl, Library, asynchronous};
+use crate::{KnobDecl, Library, Topology, UnitSpec, asynchronous};
 
 #[derive(Clone, Debug, PartialEq)]
 /// A node as a graph file states it.
@@ -86,11 +88,11 @@ pub struct NodeSpec {
     pub component: String,
     /// The knob values set, by name; the others stay at their defaults.
     pub knobs: Vec<(String, f64)>,
-    /// The kernel driving it (`None`: the default kernel).
-    pub kernel: Option<String>,
+    /// The unit it runs on (`None`: the default one).
+    pub unit: Option<String>,
     /// The API it runs in (`None`: the only one that fits).
     pub api: Option<String>,
-    /// Its devices, among its kernel's (empty: the kernel's only one); several split it.
+    /// Its devices, among its unit's (empty: the unit's only one); several split it.
     pub on: Vec<String>,
 }
 
@@ -208,10 +210,10 @@ pub struct GroupSpec {
 pub const INPUT_PORT: &str = "value";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-/// The whole of a graph file: kernels, input nodes, nodes, groups, edges and outputs, by names.
+/// The whole of a graph file: units, input nodes, nodes, groups, edges and outputs, by names.
 pub struct Graph {
-    /// Kernels by name, with their devices.
-    pub kernels: Vec<(String, Vec<String>)>,
+    /// The units it runs on.
+    pub topology: Topology,
     /// Input nodes, set by the program's caller.
     pub inputs: Vec<InputSpec>,
     /// The nodes, in the order the file gives.
@@ -354,16 +356,15 @@ impl Graph {
                         members: rest[words..].iter().map(member).collect::<Result<_, String>>()?,
                     })
                 }
-                ["kernel", name, "=", devices] => g.kernels.push((
-                    name.to_string(),
-                    devices.split(',').map(str::to_string).collect(),
-                )),
+                ["kernel", name, "=", devices] => {
+                    g.topology.units.push(UnitSpec::on(name, &devices.split(',').collect::<Vec<_>>()));
+                }
                 ["node", id, "=", component, rest @ ..] => {
-                    let (mut kernel, mut api, mut device) = (None, None, None);
+                    let (mut unit, mut api, mut device) = (None, None, None);
                     let mut rest = rest;
                     while let [word @ ("in" | "api" | "on"), value, more @ ..] = rest {
                         let place = match *word {
-                            "in" => &mut kernel,
+                            "in" => &mut unit,
                             "api" => &mut api,
                             _ => &mut device,
                         };
@@ -378,7 +379,7 @@ impl Graph {
                         id: id.to_string(),
                         component: component.to_string(),
                         knobs: ks,
-                        kernel,
+                        unit,
                         api,
                         on: device
                             .map(|d| d.split(',').map(str::to_string).collect())
@@ -433,7 +434,7 @@ impl Graph {
                 }
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `group NAME : TYPE [member=A.out]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out`"
+                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in UNIT] [api API] [on DEVICE] [knob=value]...`, `group NAME : TYPE [member=A.out]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out`"
                     ));
                 }
             }
@@ -462,7 +463,8 @@ impl std::fmt::Display for GroupSpec {
     }
 }
 
-/// The text form [`Graph::parse`] reads back to the same graph.
+/// The text form [`Graph::parse`] reads back to the same graph, but for what the text cannot say
+/// of its units (cores, drivers, the default one), which stands in comments.
 impl std::fmt::Display for Graph {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let knobs = |f: &mut std::fmt::Formatter, ks: &[(String, f64)]| ks.iter().try_for_each(|(n, v)| write!(f, " {n}={v}"));
@@ -471,12 +473,19 @@ impl std::fmt::Display for Graph {
             knobs(f, &i.fields)?;
             writeln!(f)?;
         }
-        for (name, devices) in &self.kernels {
-            writeln!(f, "kernel {name} = {}", devices.join(","))?;
+        for u in &self.topology.units {
+            writeln!(f, "kernel {} = {}", u.name, u.devices.join(","))?;
+        }
+        // Said to a reader; the text does not read back to it.
+        for beyond in self.topology.units.iter().filter_map(UnitSpec::beyond_text) {
+            writeln!(f, "# not said by graph text: {beyond}")?;
+        }
+        if let Some(name) = &self.topology.default {
+            writeln!(f, "# not said by graph text: the default unit is {name}")?;
         }
         for n in &self.nodes {
             write!(f, "node {} = {}", n.id, n.component)?;
-            if let Some(k) = &n.kernel {
+            if let Some(k) = &n.unit {
                 write!(f, " in {k}")?;
             }
             if let Some(a) = &n.api {

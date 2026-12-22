@@ -1,12 +1,12 @@
 //! A renderer's structure as a Rust program builds it: the program creates objects (input
-//! nodes, nodes, kernels, outputs) and hands each a reference to the objects it reads; the
+//! nodes, nodes, units, outputs) and hands each a reference to the objects it reads; the
 //! structure it built is a [`Graph`], the same as graph text saying it reads to.
 //!
 //! ```
 //! use mr_core::structure::{Gate, Structure};
 //!
 //! let s = Structure::default();
-//! let k = s.kernel(&["dev", "dev1"]);
+//! let k = s.unit(&["dev", "dev1"]);
 //! let view = s.input("some category").named("view").field("x", 1);
 //! let cam = s.node("some_camera").named("cam").knob("tilt", 0.5);
 //! let walk = s.node("some_walk").within(k).api("some_api").on(&["dev1"]);
@@ -40,17 +40,17 @@
 //!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for as a graph, after what it is: a node after its component, an input node after
-//! its type (its words joined by `_`), a group likewise, a kernel after its devices (joined by `_`), an output
+//! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), an output
 //! after the port it shows (an input node's or a whole group's: that one). Where that name is taken a number
 //! follows it, the first free from 2; objects named so are named in the order they were created,
 //! after every name given. Two objects given one name are refused, for a name says which is
-//! read: input nodes, nodes and groups share theirs, outputs and observed edges theirs, kernels have
+//! read: input nodes, nodes and groups share theirs, outputs and observed edges theirs, units have
 //! their own.
 
 use std::{cell::RefCell, collections::BTreeSet};
 
 use crate::{
-    Graph, KnobDecl, Library, asynchronous,
+    Graph, KnobDecl, Library, UnitSpec, asynchronous,
     graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec},
     model::knob_value,
 };
@@ -108,9 +108,11 @@ enum Source {
     Group(usize, Option<String>),
 }
 
-struct MadeKernel {
+struct MadeUnit {
     name: Option<String>,
     devices: Vec<String>,
+    cores: Option<usize>,
+    driver: Option<usize>,
 }
 
 struct MadeInput {
@@ -123,7 +125,7 @@ struct MadeNode {
     name: Option<String>,
     component: String,
     knobs: Settings,
-    kernel: Option<usize>,
+    unit: Option<usize>,
     api: Option<String>,
     on: Vec<String>,
 }
@@ -160,7 +162,9 @@ enum Mark {
 
 #[derive(Default)]
 struct Made {
-    kernels: Vec<MadeKernel>,
+    units: Vec<MadeUnit>,
+    /// The unit of the nodes put on none.
+    default: Option<usize>,
     inputs: Vec<MadeInput>,
     nodes: Vec<MadeNode>,
     groups: Vec<MadeGroup>,
@@ -176,9 +180,9 @@ pub struct Structure {
     made: RefCell<Made>,
 }
 
-/// A kernel of a [`Structure`].
+/// A unit of a [`Structure`].
 #[derive(Clone, Copy)]
-pub struct Kernel<'s> {
+pub struct Unit<'s> {
     of: &'s Structure,
     at: usize,
 }
@@ -244,11 +248,19 @@ fn owned(names: &[&str]) -> Vec<String> {
 }
 
 impl Structure {
-    /// A kernel living on `devices` (slots of the run's device configuration).
-    pub fn kernel(&self, devices: &[&str]) -> Kernel<'_> {
-        let all = &mut self.made.borrow_mut().kernels;
-        all.push(MadeKernel { name: None, devices: owned(devices) });
-        Kernel { of: self, at: all.len() - 1 }
+    /// A unit of the topology ([`crate::topology`]) living on `devices` (slots of the run's
+    /// device configuration). On the device the system itself runs on it owns cores, the whole
+    /// CPU unless [`Unit::cores`] says how many; on any other it is driven by a unit that does.
+    pub fn unit(&self, devices: &[&str]) -> Unit<'_> {
+        let all = &mut self.made.borrow_mut().units;
+        all.push(MadeUnit { name: None, devices: owned(devices), cores: None, driver: None });
+        Unit { of: self, at: all.len() - 1 }
+    }
+
+    /// Makes `unit` the default one: that of every node put on none ([`Node::within`]).
+    pub fn default_unit(&self, unit: Unit) {
+        self.own(unit.of, "the default unit is");
+        self.made.borrow_mut().default = Some(unit.at);
     }
 
     /// An input node of the type named `ty` ([`crate::Port::category_name`]).
@@ -262,7 +274,7 @@ impl Structure {
     pub fn node(&self, component: &str) -> Node<'_> {
         let all = &mut self.made.borrow_mut().nodes;
         let component = component.into();
-        all.push(MadeNode { name: None, component, knobs: vec![], kernel: None, api: None, on: vec![] });
+        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![] });
         Node { of: self, at: all.len() - 1 }
     }
 
@@ -306,8 +318,8 @@ impl Structure {
         if let Some(wrong) = made.wrong.first() {
             return Err(wrong.clone());
         }
-        let given = made.kernels.iter().map(|k| (k.name.as_ref(), k.devices.join("_")));
-        let kernels = names("kernel", given, [])?;
+        let given = made.units.iter().map(|k| (k.name.as_ref(), k.devices.join("_")));
+        let units = names("unit", given, [])?;
         // Input nodes, nodes and groups are named together, in that order.
         let words = |ty: &str| ty.split_whitespace().collect::<Vec<_>>().join("_");
         let given = made.inputs.iter().map(|i| (i.name.as_ref(), words(&i.ty)));
@@ -328,9 +340,11 @@ impl Structure {
         let outputs = names("output or observed edge", given, made.edges.iter().filter_map(|e| e.observe.as_ref()))?;
 
         let mut g = Graph::default();
-        for (k, name) in made.kernels.iter().zip(&kernels) {
-            g.kernels.push((name.clone(), k.devices.clone()));
+        for (k, name) in made.units.iter().zip(&units) {
+            let driver = k.driver.map(|d| units[d].clone());
+            g.topology.units.push(UnitSpec { name: name.clone(), devices: k.devices.clone(), cores: k.cores, driver, ..UnitSpec::default() });
         }
+        g.topology.default = made.default.map(|d| units[d].clone());
         for (i, name) in made.inputs.iter().zip(&inputs) {
             let fields = numbers(&i.fields, &[]).map_err(|e| format!("input node `{name}`: {e}"))?;
             g.inputs.push(InputSpec { name: name.clone(), ty: i.ty.clone(), fields, knobs: vec![] });
@@ -341,7 +355,7 @@ impl Structure {
                 id: name.clone(),
                 component: n.component.clone(),
                 knobs: numbers(&n.knobs, &decls).map_err(|e| format!("node `{name}`: {e}"))?,
-                kernel: n.kernel.map(|k| kernels[k].clone()),
+                unit: n.unit.map(|k| units[k].clone()),
                 api: n.api.clone(),
                 on: n.on.clone(),
             });
@@ -380,8 +394,10 @@ impl Structure {
 }
 
 /// Refuses a graph its own text does not read back to: one holding a name graph text cannot
-/// (with a space in it, say), or something only the system sets.
+/// (with a space in it, say), or something only the system sets. What the text cannot say of
+/// its units is no such thing: the API says it.
 fn said_by_text(g: &Graph) -> Result<(), String> {
+    let g = &Graph { topology: g.topology.as_text_says(), ..g.clone() };
     let text = g.to_string();
     match Graph::parse(&text) {
         Ok(read) if read == *g => Ok(()),
@@ -416,11 +432,27 @@ fn names<'a>(
     Ok(made.into_iter().map(&mut name).collect())
 }
 
-impl Kernel<'_> {
+impl<'s> Unit<'s> {
+    fn with(self, set: impl FnOnce(&mut MadeUnit)) -> Self {
+        set(&mut self.of.made.borrow_mut().units[self.at]);
+        self
+    }
+
     /// Names it.
     pub fn named(self, name: &str) -> Self {
-        self.of.made.borrow_mut().kernels[self.at].name = Some(name.into());
-        self
+        self.with(|u| u.name = Some(name.into()))
+    }
+
+    /// How many cores it owns, no other unit's.
+    pub fn cores(self, cores: usize) -> Self {
+        self.with(|u| u.cores = Some(cores))
+    }
+
+    /// The unit whose cores its work is submitted from (else the default one's), where it owns
+    /// none.
+    pub fn driven_by(self, unit: Unit<'s>) -> Self {
+        self.of.own(unit.of, "a unit is driven by");
+        self.with(|u| u.driver = Some(unit.at))
     }
 }
 
@@ -487,10 +519,10 @@ impl<'s> Node<'s> {
         self.with(|n| n.knobs.push((name.into(), value.into())))
     }
 
-    /// Puts it in the kernel `kernel` (else it is in the default one).
-    pub fn within(self, kernel: Kernel<'s>) -> Self {
-        self.of.own(kernel.of, "a node is put in");
-        self.with(|n| n.kernel = Some(kernel.at))
+    /// Puts it on the unit `unit` (else it is on the default one).
+    pub fn within(self, unit: Unit<'s>) -> Self {
+        self.of.own(unit.of, "a node is put on");
+        self.with(|n| n.unit = Some(unit.at))
     }
 
     /// States the API it runs in.
@@ -498,7 +530,7 @@ impl<'s> Node<'s> {
         self.with(|n| n.api = Some(name.into()))
     }
 
-    /// States its devices, among its kernel's; several split it.
+    /// States its devices, among its unit's; several split it.
     pub fn on(self, devices: &[&str]) -> Self {
         self.with(|n| n.on = owned(devices))
     }

@@ -166,7 +166,7 @@ text, editable as in the Text pane (`form text`, `form graph`; per open graph; g
 text when the preference `open graphs as text` is on, `open-as-text on`). Beside a node's,
 input's, output's or edge's line, greyed, a note of what the canvas shows of it: first what is
 wrong with it and how its edges came out (fused, stored and why, ...); with `all notes` beside
-the switch (`notes all`) also its kernel, API and devices, knobs, type and badges, what the last
+the switch (`notes all`) also its unit, API and devices, knobs, type and badges, what the last
 frame ran of it and what it cost. The notes are painted beside the text, not in it: never saved,
 copied or moving the caret; the Text pane shows them too.
 
@@ -197,8 +197,8 @@ background, or `fit`, shows the whole graph. A fit never goes below a zoom at wh
 readable (0.75) nor above 1.25; a graph too large for that is shown from its input nodes on.
 
 **A node** is a box. Its header holds its id (a double click renames), its component (a click
-opens the picker of components of the same node type), and chips: its kernel (coloured per
-kernel, when not the default one), its API and devices when stated (a click picks them). Input
+opens the picker of components of the same node type), and chips: its unit (coloured per
+unit, when not the default one), its API and devices when stated (a click picks them). Input
 ports are on its left edge, output ports on its right, each a dot in its edge type's colour
 with its name; over a port the hint line says its type and what its declaration says. Its knobs are rows
 under the ports. Where a function of it is being built, `◔ building` is on its upper edge.
@@ -281,7 +281,7 @@ the canvas, the legend and this document read one table of marks.
 | `◔ building` in green over a node's top, edged in green at 0.6 | code of it is being built |
 | `↻ ×K` in orange over a node's top, edged in orange at 0.6 | the last frame ran it K rounds |
 | `◌ unchanged` in grey over a node's top, edged in grey at 0.6, the node dimmed | the last frame ran nothing of it |
-| a chip at the right of a node's header in its kernel's colour | the kernel it runs (click: choose another) |
+| a chip at the right of a node's header in its unit's colour | the unit it runs (click: choose another) |
 | grey chips beside it | the API and the devices it runs on (click: choose), or `reference` |
 | a port's name in dark grey and its dot dimmed while a wire is dragged | the dragged wire cannot be bound there |
 | a wire from a port to the pointer in its type's colour, a dot at its end | a wire being dragged |
@@ -298,10 +298,10 @@ the port, the edge, the knob row, or, where it names nothing drawn, under the ca
 Nothing is only on hover. A graph that does not compile is shown as it is, with the program of
 the last graph that did compile still running (the state says so).
 
-**The kernels strip** is at the canvas's top: `default kernel = DEVICE` (the host's device, which
-the graph cannot change), then each kernel as `kernel NAME = devices` with its colour chip.
-Clicking a kernel's name renames it or removes it (a node in a removed kernel stays in it, and
-says so); clicking its devices edits them; `+ kernel` adds one by a name and a picker of the
+**The units strip** is at the canvas's top: `default unit = DEVICE` (the host's device, which
+the graph cannot change), then each unit as `unit NAME = devices` with its colour chip.
+Clicking a unit's name renames it or removes it (a node in a removed unit stays in it, and
+says so); clicking its devices edits them; `+ unit` adds one by a name and a picker of the
 first device.
 
 **Input and output nodes** are boxes of their own shape holding the rows of the boundary (below).
@@ -322,7 +322,7 @@ gestures](#keys-and-gestures)):
   the first as an iterated edge). Drag a wire's end off its port and drop it on nothing to
   unbind. Drop a new wire on empty canvas to open the picker of components with a port it fits,
   and make a node there, bound. Esc lets go of the wire.
-- *Pickers.* One widget for every list of choices (components, stored types, outputs, kernels,
+- *Pickers.* One widget for every list of choices (components, stored types, outputs, units,
   APIs, devices, graph files, worlds, where an output goes, the reference graph): a filter field
   with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
   by node type), an entry's documentation in its tip, ✔ at what is chosen now. What cannot fit comes
@@ -336,8 +336,8 @@ gestures](#keys-and-gestures)):
   says; an output node at a port it has not stays and says so.
 - *Background menu* (right click): add a node, add an input node (its type is picked), add an
   output node (what it shows is picked), paste.
-- *Node menu:* component, kernel, API and devices (each a picker; devices only where the
-  kernel has several or some are stated), rename, copy, duplicate, remove (an output node has no
+- *Node menu:* component, unit, API and devices (each a picker; devices only where the
+  unit has several or some are stated), rename, copy, duplicate, remove (an output node has no
   copy or duplicate). An input node's menu has its type; an output node's, what it shows.
 - *Edge menu:* timing and fusion, one entry per word a script has for them, each labelled
   with its word and what it is (`late: handed on to the next frame`; an edge has one mark, so
@@ -348,7 +348,7 @@ gestures](#keys-and-gestures)):
   port, each wire there moved to another port it fits, or unbound.
 - *Selecting.* A click selects, Shift+click adds or takes away, Shift+drag on the background
   selects what a rectangle holds; dragging a selected node moves all that is selected.
-- *Copy, paste, duplicate, delete.* Ctrl+C copies the selected nodes with the kernels they use,
+- *Copy, paste, duplicate, delete.* Ctrl+C copies the selected nodes with the units they use,
   the edges among them and the output nodes showing them, as graph text on the clipboard.
   Ctrl+V pastes text from the clipboard (from here or another editor), renaming what is named
   alike with a number; the right-click paste puts it at the pointer. Ctrl+D duplicates;
@@ -357,7 +357,7 @@ gestures](#keys-and-gestures)):
 - *The Text pane.* The graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
   gives the graph's text back; a text that does not read is refused with its error in red, and
   the graph stays as it was. When the graph changed meanwhile the pane says so.
-- *The Inspector.* What is selected in full: a node's component, node type, placement (kernel,
+- *The Inspector.* What is selected in full: a node's component, node type, placement (unit,
   devices and API asked for, what it runs in), ports with what is bound, knobs; an edge's type,
   timing, fusion, whether observed, knobs, gates and how it came out; nothing selected: the
   graph's own page (below).
@@ -490,7 +490,7 @@ per second, mean, 99th percentile, worst, count, and a plot of the last 10 secon
 wanted marked); `against the rate wanted` (the judgements per circumstance: speed, lateness,
 interval); `counts` (device waits, functions run and units run in the last frame, bytes passed
 on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
-component, kernel and what it runs in); `builds` (function, API, when, seconds, size, how;
+component, unit and what it runs in); `builds` (function, API, when, seconds, size, how;
 failures and those under way); `swap checks`; `joining parts` (of the graph's groups, where there are any); `features` (per output: supported, left out,
 unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
 API, with the limit, and `clear`); `check against the reference` (per output, the equal share
@@ -695,7 +695,7 @@ waits, `window`, `shot` and `quit`; they are for checks and for showing how thin
 script whole before the window opens; a command that cannot be made is said in the log and on
 the error output, and the script goes on. In arguments, `-` takes a value out (its default, or
 none); `ITEM` is `node ID`, `input NAME`, `output NAME` or `edge A.out B.in`; `A.out` is a node's
-port (a bare name is an input node); a node's or a kernel's devices are comma-separated.
+port (a bare name is an input node); a node's or a unit's devices are comma-separated.
 A `PATH` read is a graph file's or a shipped renderer's name (always opened as a copy).
 
 | Command | Arguments | Does |
@@ -752,7 +752,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `zoom` | `N [ITEM]` | show an item, or the graph, in the canvas's middle at a zoom |
 | `look` | `X Y ZOOM` | show a point of the canvas |
 | `fit` |  | the whole graph, until the next |
-| `ask` | `WHAT [filter WORDS]` | open a picker (component, input, kernel, api, world, ...) |
+| `ask` | `WHAT [filter WORDS]` | open a picker (component, input, unit, api, world, ...) |
 | `choose` | `KEY` | pick an entry of the open picker by its key (`-`: none stated) |
 | `menu` | `WHERE` | open a menu: background X Y, node, input, output, edge, out A.out, in B.in |
 | `dismiss` |  | close the open picker or menu |
@@ -776,7 +776,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `rename-node` | `ID NEW` | rename a node |
 | `duplicate-node` | `ID NEW` | a copy of a node under another id |
 | `component` | `ID COMPONENT` | change a node's component |
-| `kernel` | `ID KERNEL or -` | put a node in a kernel (`-`: the default one) |
+| `unit` | `ID UNIT or -` | put a node in a unit (`-`: the default one) |
 | `api` | `ID API or -` | state a node's API (`-`: none) |
 | `on` | `ID DEV,DEV or -` | state the devices a node runs on (`-`: none) |
 | `knob` | `ID NAME VALUE or -` | set a node's knob (`-`: its default); VALUE is a number or the name of one of the knob's modes |
@@ -790,10 +790,10 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `remove-gate` | `A.out B.in N` | remove gate N (counted from 0) |
 | `gate-knob` | `A.out B.in N KNOB VALUE or -` | set a gate's knob |
 | `observe` | `A.out B.in NAME or -` | observe an edge under a name (`-`: stop) |
-| `add-kernel` | `NAME DEV,DEV` | add a kernel with its devices |
-| `remove-kernel` | `KERNEL` | remove a kernel |
-| `rename-kernel` | `KERNEL NEW` | rename a kernel |
-| `devices` | `KERNEL DEV,DEV or -` | a kernel's devices |
+| `add-unit` | `NAME DEV,DEV` | add a unit with its devices |
+| `remove-unit` | `UNIT` | remove a unit |
+| `rename-unit` | `UNIT NEW` | rename a unit |
+| `devices` | `UNIT DEV,DEV or -` | a unit's devices |
 | `add-input` | `NAME TYPE` | add an input node |
 | `remove-input` | `INPUT` | remove an input node |
 | `rename-input` | `INPUT NEW` | rename an input node |

@@ -117,7 +117,7 @@ fn world() -> &'static str {
 /// dda, or (`reference`) the reference rays, walk and shading; on the GPU when `gpu`.
 fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
     built(|s| {
-        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
         let mut view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
         for (field, v) in ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(at)) {
             view = view.field(field, f64::from(v));

@@ -17,7 +17,7 @@ fn run(gpu: bool) -> Option<Vec<Frame>> {
     let mut out = vec![];
     for seed in 1..=3u32 {
         let g = built(|s| {
-            let gpu = gpu.then(|| s.kernel(&["gpu"]));
+            let gpu = gpu.then(|| s.unit(&["gpu"]));
             let view = s.input("camera data").named("view");
             view.field("w", f64::from(SIZE[0])).field("h", f64::from(SIZE[1]));
             let m = s.node("random_triangles").named("m");

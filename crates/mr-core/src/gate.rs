@@ -414,7 +414,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 id: node.clone(),
                 component: String::new(),
                 knobs: vec![],
-                kernel: None,
+                unit: None,
                 api: None,
                 on: vec![],
             });

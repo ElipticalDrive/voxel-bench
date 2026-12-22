@@ -1,0 +1,167 @@
+//! The topology a program runs over: the units it uses, stated through the API
+//! ([`crate::structure`]) as every other object is.
+//!
+//! A unit is a domain of control: some cores of the machine's CPU (a number of them, or the
+//! whole CPU), or the domain of control of a device the system does not run on itself. One rule
+//! says what drives every unit, read from the devices it lives on ([`crate::Reach`]) and never
+//! from their kind:
+//!
+//! - A unit living on the device the system itself runs on owns cores of it: as many as it
+//!   states ([`UnitSpec::cores`]), of its own; stating none, the whole CPU, which is the same
+//!   cores for every unit that does.
+//! - Any other unit owns none. Its work is submitted from the cores of the unit driving it: the
+//!   one it states ([`UnitSpec::driver`]), else the default unit; where that owns none, the
+//!   whole CPU.
+//!
+//! A node runs on the unit it is placed on; placed nowhere, on the default unit: the one the
+//! program states ([`Topology::default`]), else the whole CPU. No node knows its unit.
+use crate::{Invalid, Library};
+
+/// A machine a unit is part of. There is one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Machine {
+    /// The one the program runs on.
+    #[default]
+    This,
+}
+
+/// A unit as a program states it (see the module's documentation).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnitSpec {
+    /// Its name in the graph.
+    pub name: String,
+    /// The machine it is part of.
+    pub machine: Machine,
+    /// The devices it lives on, by the slots of the run's device configuration.
+    pub devices: Vec<String>,
+    /// How many cores it owns (`None`: the whole CPU, where it lives on it).
+    pub cores: Option<usize>,
+    /// The unit driving it (`None`: the default one, where it owns no cores).
+    pub driver: Option<String>,
+}
+
+impl UnitSpec {
+    /// The unit `name` living on `devices`, nothing more stated.
+    pub fn on(name: &str, devices: &[&str]) -> UnitSpec {
+        UnitSpec { name: name.into(), devices: devices.iter().map(|d| d.to_string()).collect(), ..UnitSpec::default() }
+    }
+
+    /// What graph text cannot say of it, in words; none where it says it all.
+    pub(crate) fn beyond_text(&self) -> Option<String> {
+        let cores = self.cores.map(|n| format!("owns {n} cores"));
+        let driver = self.driver.as_ref().map(|d| format!("is driven by unit {d}"));
+        let said: Vec<String> = cores.into_iter().chain(driver).collect();
+        (!said.is_empty()).then(|| format!("unit {} {}", self.name, said.join(" and ")))
+    }
+}
+
+/// The units a program uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Topology {
+    /// Its units, in the order they were created.
+    pub units: Vec<UnitSpec>,
+    /// The unit of the nodes placed nowhere (`None`: the whole CPU).
+    pub default: Option<String>,
+}
+
+impl Topology {
+    /// The unit named `name`.
+    pub fn unit(&self, name: &str) -> Option<&UnitSpec> {
+        self.units.iter().find(|u| u.name == name)
+    }
+
+    /// As much of it as graph text says: units with their devices.
+    pub(crate) fn as_text_says(&self) -> Topology {
+        let bare = |u: &UnitSpec| UnitSpec { cores: None, driver: None, ..u.clone() };
+        Topology { units: self.units.iter().map(bare).collect(), default: None }
+    }
+
+    /// The cores its units run on, and which each runs on.
+    pub(crate) fn driven(&self, lib: &Library, machine: usize) -> Driven {
+        let hosts: Vec<&str> = lib.apis().iter().flat_map(|(_, a)| (a.reaches)()).filter(|r| r.host).map(|r| r.device).collect();
+        // The device the system runs on: the first an API of the library reaches so.
+        let owns = |u: &UnitSpec| hosts.first().is_some_and(|h| u.devices.iter().any(|d| d == h));
+        let mut out = Driven { groups: vec![Cores { units: vec![], size: machine }], of: vec![WHOLE; self.units.len()], default: WHOLE, refused: vec![] };
+        for (k, u) in self.units.iter().enumerate() {
+            let mut refuse = |why: String| out.refused.push(Invalid::new(&u.name, why));
+            match (owns(u), u.cores, &u.driver) {
+                (true, _, Some(d)) => refuse(format!("it runs on cores of its own, so unit `{d}` cannot drive it")),
+                (true, Some(0), _) => refuse("a unit owns one core at least".into()),
+                (true, Some(n), _) if n > machine => refuse(format!("it is given {n} cores, and there are {machine}")),
+                (true, Some(size), _) => {
+                    out.of[k] = out.groups.len();
+                    out.groups.push(Cores { units: vec![], size });
+                }
+                (false, Some(_), _) => refuse(format!(
+                    "it is given cores, and lives on no device the system runs on (it lives on {})",
+                    u.devices.join(", ")
+                )),
+                _ => {}
+            }
+        }
+        let at = |name: &str| self.units.iter().position(|u| u.name == name);
+        if let Some(name) = &self.default {
+            match at(name) {
+                Some(k) => out.default = out.of[k],
+                None => out.refused.push(Invalid::new(name, "the default unit, and there is no unit of this name")),
+            }
+        }
+        for (k, u) in self.units.iter().enumerate().filter(|(_, u)| !owns(u)) {
+            out.of[k] = match &u.driver {
+                None => out.default,
+                Some(d) => match at(d) {
+                    Some(by) if owns(&self.units[by]) => out.of[by],
+                    found => {
+                        let why = if found.is_some() { "owns no cores" } else { "is not there" };
+                        out.refused.push(Invalid::new(&u.name, format!("driven by unit `{d}`, which {why}")));
+                        WHOLE
+                    }
+                },
+            };
+        }
+        // A default unit owning no cores is driven as it states.
+        if let Some(k) = self.default.as_deref().and_then(at) {
+            out.default = out.of[k];
+        }
+        for (u, &of) in self.units.iter().zip(&out.of) {
+            out.groups[of].units.push(u.name.clone());
+        }
+        if self.default.is_none() {
+            out.groups[WHOLE].units.push("the default unit".into());
+        }
+        out
+    }
+}
+
+/// The group of cores that is the whole CPU.
+const WHOLE: usize = 0;
+
+/// A group of cores and the units whose work it runs: those owning it, those it drives.
+pub(crate) struct Cores {
+    pub(crate) units: Vec<String>,
+    pub(crate) size: usize,
+}
+
+/// A topology's groups of cores.
+pub(crate) struct Driven {
+    pub(crate) groups: Vec<Cores>,
+    /// Per unit, the group running its work.
+    pub(crate) of: Vec<usize>,
+    /// The default unit's.
+    pub(crate) default: usize,
+    pub(crate) refused: Vec<Invalid>,
+}
+
+/// What a group of cores ran for a program so far ([`crate::Program::ran_on`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RanOn {
+    /// The units whose work it runs: those owning it, those it drives.
+    pub units: Vec<String>,
+    /// How many cores it is.
+    pub cores: usize,
+    /// The most threads that ran on it at once.
+    pub at_once: usize,
+    /// Per node with work run on it, how many calls of its functions it ran, by name.
+    pub calls: Vec<(String, u64)>,
+}

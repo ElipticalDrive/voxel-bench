@@ -204,7 +204,7 @@ fn graph(name: &str) -> Graph {
             e.from.node = "world_fed".into();
         }
     }
-    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], kernel: None, api: None, on: vec![] });
+    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], unit: None, api: None, on: vec![] });
     g
 }
 
@@ -661,7 +661,7 @@ fn relayed(g: &Graph, lib: &mut Library, slow: &Arc<Slow>) -> (Graph, usize, [us
         id: "relay".into(),
         component: "relay".into(),
         knobs: vec![],
-        kernel: None,
+        unit: None,
         api: None,
         on: vec![],
     });
@@ -2706,7 +2706,7 @@ fn open_functions_arrive_at_the_output_they_left() {
         for outputs in [&["g"][..], &["f"], &["g", "f"], &["f", "g"]] {
             for gpu in [false, true] {
                 let text = built(|s| {
-                    let at = gpu.then(|| s.kernel(&["gpu"]));
+                    let at = gpu.then(|| s.unit(&["gpu"]));
                     let two = s.node("two").named("s");
                     for &o in outputs {
                         let t = placed(s.node("take").named(&format!("t{o}")), at);
