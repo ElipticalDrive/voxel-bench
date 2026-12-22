@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Domain, Read}, scheduler::Placed};
+use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Domain, Read}, scheduler::{self, Placed}};
 use super::{ALL, Program, Slot, bind::written, failure::Failure, native::{called, io_of}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
@@ -99,6 +99,7 @@ impl Program {
     /// gives the producers reading it theirs, and gives each output asked for as `of` says it
     /// (its name and slot). Where the schedule is deterministic, its producers run after it.
     fn next_as<T>(&mut self, mut of: impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
+        self.producers_turn();
         crate::tally::time("run", None, || {
             self.parts.clear();
             self.part("feed the producers", Program::feed_producers);
@@ -306,7 +307,16 @@ impl Program {
     /// asks for values or sets something): each waits, seen at one moment, and none roused
     /// another. What the producers did so far is then all they do.
     pub fn settled(&self) -> bool {
+        self.producers_turn();
         asynchronous::settled(&self.producers)
+    }
+
+    /// Asked from work holding a core (a check), its producers may need that core: they have a
+    /// turn on it.
+    fn producers_turn(&self) {
+        if !self.producers.is_empty() && !self.options.deterministic {
+            scheduler::turn();
+        }
     }
 
     /// Runs one run: every function of the schedule.
@@ -632,24 +642,13 @@ impl Program {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let rows = shares[k].map(|r| r.min(extent[1]));
             let io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, &self.open_calls);
-            calls.push((member, &*self.engines[self.exec[n][k]].backend, mate, io));
+            calls.push((member.share().clone(), (member, &*self.engines[self.exec[n][k]].backend, mate, io)));
         }
         let run = |(member, backend, mate, mut io): (&Placed, &dyn Backend, &mut Box<dyn DynNode>, Io)| {
             member.run(1, || called(decl, function, backend, mate.as_mut(), &mut io));
             io.outputs
         };
-        let gave: Vec<Vec<Option<Value>>> = if self.options.deterministic {
-            calls.into_iter().map(run).collect()
-        } else {
-            crate::scheduler::waiting(|| {
-                std::thread::scope(|s| {
-                    let run = &run;
-                    let running: Vec<_> = calls.into_iter().map(|c| s.spawn(move || run(c))).collect();
-                    let ended: Vec<_> = running.into_iter().map(|r| r.join()).collect();
-                    ended.into_iter().map(|e| e.unwrap_or_else(|crash| std::panic::resume_unwind(crash))).collect()
-                })
-            })
-        };
+        let gave: Vec<Vec<Option<Value>>> = scheduler::at_once(calls, usize::MAX, run);
         self.mates.insert(n, mates);
         let own = |(k, gave): (usize, Vec<Option<Value>>)| {
             let gave = gave.into_iter().enumerate().filter_map(|(p, v)| Some(self.checked_output((n, f), self.exec[n][k], p, v?)));

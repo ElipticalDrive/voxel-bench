@@ -8,7 +8,7 @@
 //!
 //! - A unit living on the device the system itself runs on owns cores of it: as many as it
 //!   states ([`UnitSpec::cores`]), of its own; stating none, the whole CPU, which is the same
-//!   cores for every unit that does.
+//!   cores for every unit that does, of every program of the process.
 //! - Any other unit owns none. Its work is submitted from the cores of the unit driving it: the
 //!   one it states ([`UnitSpec::driver`]), else the default unit; where that owns none, the
 //!   whole CPU.
@@ -178,7 +178,7 @@ impl Topology {
 }
 
 /// The group of cores that is the whole CPU.
-const WHOLE: usize = 0;
+pub(crate) const WHOLE: usize = 0;
 
 /// A group of cores and the units whose work it runs: those owning it, those it drives.
 pub(crate) struct Cores {

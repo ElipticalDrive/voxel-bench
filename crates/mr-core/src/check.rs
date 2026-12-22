@@ -780,7 +780,7 @@ pub fn checked(lib: &Library) -> Vec<&'static str> {
 /// type declares what checks it (generators too: by each of [`policies`]), at every placement
 /// its code offers; and lists the techniques no reference covers.
 /// The scores in the library's order, as checked one after the other: the components are
-/// checked at once on [`each_at_once`]'s threads.
+/// checked at once by [`each_at_once`].
 pub fn check_all(lib: &Library, sampling: &Sampling) -> (Vec<Score>, Vec<&'static str>) {
     let (scores, uncovered, _) = check_all_of(lib, sampling, false);
     (scores, uncovered)
@@ -911,49 +911,36 @@ fn give_back_freed() {
     }
 }
 
-/// `f` of each of `items`, in their order, computed at once on as many threads as the machine
-/// runs (each taking the next item not yet taken, so a slow one holds up no other), each
-/// holding a [`crate::Keep`] while it works: what is shown is what one thread doing them one
-/// after the other would show, sooner. Each item is worked on holding a token of the machine's
-/// cores ([`crate::cores::Pool::machine`]), so all the calls of every process of the user do
-/// no more at once than the machine has cores; [`each_at_once_in`] takes them from another
-/// pool. A panic of `f` is raised again here.
+/// `f` of each of `items`, in their order, computed at once on the cores of the machine
+/// ([`crate::cores::Pool::machine`]), those a program's default unit runs on, by their threads and
+/// the one calling: each takes the next item not yet taken, so a slow one holds up no other, and
+/// holds a [`crate::Keep`] while it works. What is shown is what one thread doing them one
+/// after the other would show, sooner. Each item is worked on holding a token of the pool, so all
+/// the calls of every process of the user do no more at once than the machine has cores;
+/// [`each_at_once_in`] takes them from another pool. A panic of `f` is raised again here.
 pub fn each_at_once<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     each_at_once_in(&crate::cores::Pool::machine(), items, f)
 }
 
-/// [`each_at_once`] with the tokens of `pool`: as many threads as it has tokens, each holding one
-/// while it works on an item and giving it back between items. The calling thread waits holding
-/// none: where it held one (a call made inside a piece of work), it gives it back meanwhile.
+/// [`each_at_once`] on the cores of `pool`, with its tokens. A call made inside an item is done by
+/// the thread doing that item, with those that have nothing else to do; waiting for them it holds
+/// neither core nor token, so it ends even where the pool has one.
 pub fn each_at_once_in<T: Sync, R: Send>(
     pool: &std::sync::Arc<crate::cores::Pool>,
     items: &[T],
     f: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
     // `MR_CHECK_AT_ONCE=N`: at most N items at once (CI's lavapipe holds ~1 GB of host memory per
     // check at work, which closing devices cannot give back).
     let at_most = std::env::var("MR_CHECK_AT_ONCE").ok().and_then(|n| n.parse().ok()).filter(|&n: &usize| n > 0).unwrap_or(usize::MAX);
-    let threads = pool.size().min(items.len()).min(at_most);
-    let mut done: Vec<(usize, R)> = crate::cores::Pool::waiting(|| {
-        std::thread::scope(|s| {
-            let work = || {
-                let _keep = crate::Keep::new();
-                let mut mine = vec![];
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(item) = items.get(i) else { return mine };
-                    mine.push((i, pool.run(|| f(item))));
-                }
-            };
-            let asker = std::thread::current().name().unwrap_or("").to_string();
-            let spawn = |_| std::thread::Builder::new().name(asker.clone()).spawn_scoped(s, work);
-            let all: Vec<_> = (0..threads).map(|i| spawn(i).expect("a thread")).collect();
-            all.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
-        })
-    });
-    done.sort_by_key(|d| d.0);
-    done.into_iter().map(|d| d.1).collect()
+    // The devices stay open from item to item, whichever threads do them.
+    let _keep = crate::Keep::new();
+    let share = crate::scheduler::Share::of(pool.group());
+    let work = |item: &T| {
+        let _keep = crate::Keep::new();
+        pool.run(|| f(item))
+    };
+    crate::scheduler::at_once(items.iter().map(|i| (share.clone(), i)).collect(), at_most, work)
 }
 
 /// One line of the tally ([`crate::tally::line`]) for a check: the component, the library's
@@ -978,7 +965,7 @@ fn tally_line(lib: &Library, name: &str, sampling: &Sampling, seconds: f64) {
         lib.types().iter().map(|(n, t)| (*n, *t as usize)).collect::<Vec<_>>(),
         lib.apis().iter().map(|a| a.0).collect::<Vec<_>>(),
     ));
-    let asker = std::thread::current().name().unwrap_or("?").to_string();
+    let asker = crate::scheduler::asker();
     crate::tally::line(&format!(
         "{name}\t{}\t{content:016x}\t{:?}/{}/{}\t{asker}\t{seconds:.2}",
         lib.identity(),

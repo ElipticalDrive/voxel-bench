@@ -1,7 +1,9 @@
 //! The machine's cores as tokens (`mr_core::cores`): several calls of `each_at_once` at once,
 //! from threads of their own, never do more pieces of work at the same moment than the pool has
 //! tokens, and give the results in their items' order; a call made inside a piece of work gives
-//! its token back while it waits, so it ends even where the pool holds one token. Each test
+//! its token back while it waits, so it ends even where the pool holds one token or every token
+//! is held; calls nested three deep, from many threads, start no more threads than the pool has
+//! cores. Each test
 //! takes its tokens from a directory of its own, so other processes do not disturb it.
 use mr_core::check::each_at_once_in;
 use mr_core::cores::Pool;
@@ -67,4 +69,88 @@ fn a_test_body_holding_a_token_runs_a_call_inside_it() {
     let items: Vec<usize> = (0..5).collect();
     let got = pool.run(|| each_at_once_in(&pool, &items, |&i| i * i));
     assert_eq!(got, vec![0, 1, 4, 9, 16]);
+}
+
+/// The threads of this process whose name begins with `name` (Linux: `/proc/self/task/*/comm`,
+/// which keeps 15 characters).
+#[cfg(target_os = "linux")]
+fn threads_named(name: &str) -> usize {
+    let tasks = std::fs::read_dir("/proc/self/task").expect("the process's threads");
+    let comm = |t: std::fs::DirEntry| std::fs::read_to_string(t.path().join("comm")).ok();
+    tasks.flatten().filter_map(comm).filter(|c| c.starts_with(name)).count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn calls_nested_three_deep_from_many_threads_start_no_more_threads_than_cores() {
+    const TOKENS: usize = 4;
+    // The pool's threads are called as its directory is.
+    let pool = own_pool("peak", TOKENS);
+    let most = AtomicUsize::new(0);
+    let items: Vec<usize> = (0..8).collect();
+    let sum = |v: Vec<usize>| v.into_iter().sum::<usize>();
+    let call = || {
+        each_at_once_in(&pool, &items, |&a| {
+            sum(each_at_once_in(&pool, &items, |&b| {
+                sum(each_at_once_in(&pool, &items, |&c| {
+                    most.fetch_max(threads_named("mr-cores-test-p"), Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_micros(100));
+                    a * 64 + b * 8 + c
+                }))
+            }))
+        })
+    };
+    let wanted: Vec<usize> = items.iter().map(|a| 64 * 64 * a + 8 * 8 * 28 + 8 * 28).collect();
+    std::thread::scope(|s| {
+        let calls: Vec<_> = (0..3).map(|_| s.spawn(call)).collect();
+        for c in calls {
+            assert_eq!(c.join().unwrap(), wanted, "the results in order");
+        }
+    });
+    let most = most.into_inner();
+    assert!((1..=TOKENS).contains(&most), "{most} threads alive at once on {TOKENS} cores");
+}
+
+#[test]
+fn a_call_nested_while_every_token_is_held_finishes() {
+    const TOKENS: usize = 2;
+    let pool = own_pool("held", TOKENS);
+    let all_held = Arc::new(std::sync::Barrier::new(TOKENS));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for t in 0..TOKENS {
+        let (pool, all_held, tx) = (pool.clone(), all_held.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let got = pool.run(|| {
+                all_held.wait();
+                let items: Vec<usize> = (0..8).collect();
+                each_at_once_in(&pool, &items, |&i| {
+                    each_at_once_in(&pool, &items, |&j| i * 8 + j).iter().sum::<usize>()
+                })
+            });
+            tx.send((t, got)).unwrap();
+        });
+    }
+    for _ in 0..TOKENS {
+        let (t, got) = rx.recv_timeout(Duration::from_secs(60)).expect("the nested calls end");
+        let wanted: Vec<usize> = (0..8).map(|i| 64 * i + 28).collect();
+        assert_eq!(got, wanted, "call {t}'s results");
+    }
+}
+
+/// A crash in an item is raised in the thread that called, once the others have ended; the pool
+/// works on.
+#[test]
+fn a_crash_in_an_item_is_raised_in_the_caller_after_the_others_end() {
+    let pool = own_pool("crash", 2);
+    let items: Vec<usize> = (0..6).collect();
+    let ended = AtomicUsize::new(0);
+    let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        each_at_once_in(&pool, &items, |&i| {
+            assert!(i != 1, "item one");
+            ended.fetch_add(1, Ordering::SeqCst);
+        })
+    }));
+    assert_eq!(crashed.unwrap_err().downcast_ref::<&str>(), Some(&"item one"));
+    assert_eq!(ended.into_inner(), items.len() - 1);
+    assert_eq!(each_at_once_in(&pool, &items, |&i| i), items);
 }

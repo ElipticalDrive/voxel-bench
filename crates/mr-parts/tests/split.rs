@@ -188,6 +188,31 @@ fn a_knob_set_reaches_every_member_of_the_group() {
     assert!(gave(&split(&g, "after", "colour", gives("binomial_blur"), 3)) == whole);
 }
 
+/// The members' runs start no thread of their own: over many runs each unit's one core has one
+/// thread at most (threads are called as their units; Linux: `/proc/self/task/*/comm`).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_members_run_on_the_threads_of_their_units() {
+    let g = then(&graph("spine"), "fxaa");
+    let mut cut = split(&g, "after", "colour", gives("fxaa"), 3);
+    // Names no other test's units have.
+    for u in &mut cut.topology.units {
+        u.members.iter_mut().for_each(|m| *m = format!("member-{m}"));
+        if !u.is_group() {
+            u.name = format!("member-{}", u.name);
+        }
+    }
+    let mut p = mr_testing::fed(made(&cut, &mr_parts::library(), false));
+    let of_a_member = |t: &std::fs::DirEntry| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.starts_with("member-"));
+    let mut threads = std::collections::HashSet::new();
+    for k in 0..12 {
+        frame_stored(&mut p, [SIZE[0] + k, SIZE[1]]).unwrap();
+        let alive = std::fs::read_dir("/proc/self/task").expect("the process's threads").flatten();
+        threads.extend(alive.filter(of_a_member).map(|t| t.file_name()));
+    }
+    assert!((1..=3).contains(&threads.len()), "{} threads over twelve runs on three units", threads.len());
+}
+
 /// Crashes when called.
 struct Planted;
 

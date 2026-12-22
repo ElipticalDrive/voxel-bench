@@ -1,7 +1,12 @@
 //! The machine's cores as tokens shared by every process of the user: a thread holds one while
 //! it does a piece of work, so the work done at once by all the threads of all the processes
 //! asking (several tests of a binary, several binaries, several checkouts checking) stays
-//! within the cores, the rest waiting without spinning.
+//! within the cores, the rest waiting without spinning. Within the process the threads are those
+//! of one group of cores ([`crate::scheduler`]), the pool's: a program's units stating no cores
+//! run on the machine's.
+//!
+//! A thread waiting for a token holds no core of the group, and one waiting for a core may hold a
+//! token: always in this order, so neither waits for the other.
 //!
 //! A token is a lock on one of the files `0.lock`.. of a directory (`mr-cores` in the runtime
 //! directory, else the temporary one), one file per core. Where the directory cannot be made
@@ -13,12 +18,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// A pool of tokens: the files of a directory, one per token.
+use crate::scheduler::{Group, waiting};
+
+/// A pool of tokens: the files of a directory, one per token; and the group of as many cores
+/// whose threads do the work.
 #[derive(Debug)]
 pub struct Pool {
     dir: Option<PathBuf>,
     size: usize,
     next: AtomicUsize,
+    group: Arc<Group>,
 }
 
 /// A token taken from a [`Pool`], given back when dropped.
@@ -46,7 +55,7 @@ impl Pool {
                 let at = at.map_or_else(std::env::temp_dir, PathBuf::from);
                 let cores = std::thread::available_parallelism().map_or(1, usize::from);
                 match std::env::var("MR_CORES").ok().and_then(|n| n.parse().ok()) {
-                    Some(0) => Arc::new(Pool { dir: None, size: cores, next: AtomicUsize::new(0) }),
+                    Some(0) => Arc::new(Pool::of(None, cores, "mr-cores")),
                     n => Arc::new(Pool::at(&at.join("mr-cores"), n.unwrap_or(cores))),
                 }
             })
@@ -56,8 +65,18 @@ impl Pool {
     /// A pool of `size` tokens in the directory `dir` (made if missing; where it cannot be,
     /// one sharing nothing).
     pub fn at(dir: &Path, size: usize) -> Pool {
-        let dir = std::fs::create_dir_all(dir).ok().map(|()| dir.to_path_buf());
-        Pool { dir, size: size.max(1), next: AtomicUsize::new(0) }
+        let name = dir.file_name().map_or("".into(), |n| n.to_string_lossy());
+        Pool::of(std::fs::create_dir_all(dir).ok().map(|()| dir.to_path_buf()), size.max(1), &name)
+    }
+
+    /// A pool of `size` tokens in `dir`, its threads called `name`.
+    fn of(dir: Option<PathBuf>, size: usize, name: &str) -> Pool {
+        Pool { dir, size, next: AtomicUsize::new(0), group: Group::new(name, size) }
+    }
+
+    /// The group of its cores.
+    pub(crate) fn group(&self) -> &Arc<Group> {
+        &self.group
     }
 
     /// The number of tokens.
@@ -68,7 +87,7 @@ impl Pool {
     /// A token: the first free one, else, waiting, the first to come free. The threads waiting,
     /// of every process, queue on one more file (`wait.lock`), blocked in the system; the first
     /// of them looks for a free token every millisecond, so a token given back anywhere is taken
-    /// at once and no other thread spins.
+    /// at once and no other thread spins. A thread waiting gives up the core it holds.
     pub fn take(self: &Arc<Self>) -> Token {
         let token = |file| Token { _file: file, pool: self.clone() };
         let Some(dir) = &self.dir else { return token(None) };
@@ -82,7 +101,7 @@ impl Pool {
         let n = slots.len();
         let free =
             |slots: &[File]| (0..n).map(|k| (first + k) % n).find(|&k| slots[k].try_lock().is_ok());
-        let found = free(&slots).unwrap_or_else(|| {
+        let wait = || {
             let _queue = open("wait.lock").ok().filter(|q| q.lock().is_ok());
             loop {
                 if let Some(k) = free(&slots) {
@@ -90,7 +109,8 @@ impl Pool {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
-        });
+        };
+        let found = free(&slots).unwrap_or_else(|| waiting(wait));
         token(Some(slots.swap_remove(found)))
     }
 

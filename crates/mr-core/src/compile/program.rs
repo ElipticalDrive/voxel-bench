@@ -163,10 +163,11 @@ impl Program {
                 Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), o.scheduler.clone()),
                 None => {
                     let topology = &graph.topology;
-                    let mut driven = topology.driven(lib, crate::cores::Pool::machine().size());
+                    let machine = crate::cores::Pool::machine();
+                    let mut driven = topology.driven(lib, machine.size());
                     refused.add(std::mem::take(&mut driven.refused));
                     let units = topology.units.iter().map(|u| &u.name);
-                    Lines::of(&[], None, Arc::new(Scheduler::new(driven, units, options.deterministic)))
+                    Lines::of(&[], None, Arc::new(Scheduler::new(driven, units, options.deterministic).sharing(machine.group())))
                 }
             };
             let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together))?;

@@ -77,7 +77,7 @@ use std::{
     any::TypeId,
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{Arc, Mutex, MutexGuard, TryLockError, Weak},
 };
 
 use crate::{
@@ -89,7 +89,7 @@ use crate::{
     graph::{EdgeSpec, End, Graph, NodeSpec},
     lockstep::{self, Crossed},
     model::{KnobDecl, Out, Write},
-    scheduler::{Scheduler, Step, Task, Work},
+    scheduler::{Scheduler, Step, Task, Work, waiting as waiting_for},
 };
 
 /// The knobs an asynchronous edge has.
@@ -292,8 +292,15 @@ impl Shared {
         self.line.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// What runs it, once no other holds it: its holder may need a core to go on, so waiting
+    /// for it holds none.
     fn running(&self) -> MutexGuard<'_, Option<Running>> {
-        self.running.lock().unwrap_or_else(|e| e.into_inner())
+        let locked = || self.running.lock().unwrap_or_else(|e| e.into_inner());
+        match self.running.try_lock() {
+            Ok(running) => running,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => waiting_for(locked),
+        }
     }
 
     /// Something changed for the producer, `line` its line locked: the scheduler steps it.
