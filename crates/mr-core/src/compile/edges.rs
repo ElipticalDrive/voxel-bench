@@ -45,6 +45,9 @@ pub struct EdgeShown {
     /// An asynchronous edge from the caller's part into a producer: when `waiting` values wait
     /// untaken, the newest replaces the oldest, counted ([`Program::replaced`]).
     pub replaces: bool,
+    /// For an asynchronous edge between two parts: how it came out within the one part its two
+    /// ends are run as, being in lockstep, or why they run apart; none for any other edge.
+    pub lockstep: Option<Result<EdgeHow, String>>,
     /// Observed under this name ([`Program::observe`]).
     pub observed: Option<String>,
     /// Per optional function of its type its reader uses ([`crate::Use`]), how it is given.
@@ -92,9 +95,12 @@ impl std::fmt::Display for FnGiven {
 
 impl std::fmt::Display for EdgeShown {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        self.how_shown(f)?;
+        write!(f, "{}: {}", self.edge, self.how)?;
         if self.replaces {
             write!(f, "; {REPLACES}")?;
+        }
+        if let Some(said) = self.lockstep_said() {
+            write!(f, "; {said}")?;
         }
         for g in &self.functions {
             write!(f, "; {g}")?;
@@ -125,20 +131,29 @@ pub const REPLACES: &str =
     "from the frame: when `waiting` values wait untaken, its newest replaces the oldest, the number replaced counted";
 
 impl EdgeShown {
-    /// The edge and how it came out, without what else is shown of it.
-    fn how_shown(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match &self.how {
-            EdgeHow::Fused => write!(f, "{}: fused", self.edge),
-            EdgeHow::Stored(why) => write!(f, "{}: stored ({why})", self.edge),
-            EdgeHow::CompiledIn => write!(f, "{}: compiled into its caller", self.edge),
-            EdgeHow::Called(None) => write!(f, "{}: called at run time", self.edge),
-            EdgeHow::Called(Some(why)) => write!(f, "{}: called at run time (not compiled in: {why})", self.edge),
-            EdgeHow::Iterated => write!(f, "{}: iterated, read in the next round", self.edge),
-            EdgeHow::Late => write!(f, "{}: late, read in the next frame", self.edge),
+    /// Whether the two parts an asynchronous edge joins run as one, and how it came out there, or
+    /// why not ([`EdgeShown::lockstep`]).
+    pub fn lockstep_said(&self) -> Option<String> {
+        Some(match self.lockstep.as_ref()? {
+            Ok(how) => format!("in lockstep, one part with its writer: {how}"),
+            Err(why) => format!("not one part with its writer: {why}"),
+        })
+    }
+}
+
+impl std::fmt::Display for EdgeHow {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            EdgeHow::Fused => write!(f, "fused"),
+            EdgeHow::Stored(why) => write!(f, "stored ({why})"),
+            EdgeHow::CompiledIn => write!(f, "compiled into its caller"),
+            EdgeHow::Called(None) => write!(f, "called at run time"),
+            EdgeHow::Called(Some(why)) => write!(f, "called at run time (not compiled in: {why})"),
+            EdgeHow::Iterated => write!(f, "iterated, read in the next round"),
+            EdgeHow::Late => write!(f, "late, read in the next frame"),
             EdgeHow::Asynchronous { waiting } => write!(
                 f,
-                "{}: asynchronous, each value read in the frame it arrives, waiting={}",
-                self.edge,
+                "asynchronous, each value read in the frame it arrives, waiting={}",
                 waiting.map_or("inf".into(), |n| n.to_string())
             ),
         }
@@ -233,6 +248,7 @@ pub(super) fn edge_report(
                 gates: vec![],
                 forced: None,
                 replaces: false,
+                lockstep: None,
                 observed: e.observe.clone(),
                 functions,
                 parts,

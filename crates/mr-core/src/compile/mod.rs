@@ -64,7 +64,9 @@
 //! asynchronous edges as the caller's part does, one value a run of its program. The input must
 //! declare it takes one. Open functions arrive as the state words of the nodes they are made
 //! over, which the reading program makes again (`arrived_shadows`). See the `asynchronous`
-//! module.
+//! module. Two producers provably in lockstep are one part, the edges between them ordinary ones
+//! inside it, which the rules above then fuse or store; [`EdgeShown::lockstep`] shows the outcome,
+//! or why the two stay apart (the `lockstep` module).
 //!
 //! Observed edges (`observe NAME` in the graph, or [`Program::observe`] on a running
 //! program): the slot an observed edge's input reads (a late edge's own slot, an arriving

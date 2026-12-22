@@ -15,7 +15,7 @@ use super::{
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{BuildWhen, Form, build_now, to_build, unfit},
     crossed::{Crossings, crossed_shadows, given_after},
-    edges::{EdgeShown, check_marks, edge_report},
+    edges::{EdgeHow, EdgeShown, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, Refusals, invalid, panic_text},
     fuse::{fused_schedule, fusions},
@@ -178,6 +178,7 @@ impl Program {
                 program.open_calls = o.open_calls.clone();
             }
             let gives = split.gives.take();
+            let split_lockstep = std::mem::take(&mut split.lockstep);
             let in_callers = std::mem::take(&mut split.edges);
             let old_gives = match old {
                 Some(old) => {
@@ -208,6 +209,14 @@ impl Program {
             if let Some(gives) = gives {
                 // Taken over, the old program's queues to its producers go on.
                 program.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph, &mut shown);
+            }
+            // An edge in lockstep is shown as asked, with how it came out within its part.
+            for ((e, shown), lockstep) in gated.graph.edges.iter().zip(&mut shown).zip(split_lockstep) {
+                let (Some(shown), Some(lockstep)) = (shown, lockstep) else { continue };
+                shown.lockstep = Some(lockstep.map(|()| {
+                    let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
+                    std::mem::replace(&mut shown.how, EdgeHow::Asynchronous { waiting })
+                }));
             }
             program.edges = gated.show(shown);
             for j in &joined {

@@ -493,9 +493,8 @@ fn pairs_in(m: &mut In) -> io::Result<Vec<(String, String)>> {
     list(m, |m| Ok((m.str()?, m.str()?)))
 }
 
-fn edge_out(m: Out, e: &EdgeShown) -> Out {
-    let m = m.str(&e.edge);
-    let m = match &e.how {
+fn how_out(m: Out, how: &EdgeHow) -> Out {
+    match how {
         EdgeHow::Fused => m.u32(0),
         EdgeHow::Stored(why) => m.u32(1).str(why),
         EdgeHow::CompiledIn => m.u32(2),
@@ -503,9 +502,15 @@ fn edge_out(m: Out, e: &EdgeShown) -> Out {
         EdgeHow::Iterated => m.u32(4),
         EdgeHow::Late => m.u32(5),
         EdgeHow::Asynchronous { waiting } => option(m.u32(6), waiting, |m, w| m.u64(*w)),
-    };
+    }
+}
+
+fn edge_out(m: Out, e: &EdgeShown) -> Out {
+    let m = m.str(&e.edge);
+    let m = how_out(m, &e.how);
     let m = strings_out(m, &e.gates);
     let m = option(m, &e.forced, |m, r| result(m, r, |m, _| m, |m, why| m.str(why)));
+    let m = option(m, &e.lockstep, |m, r| result(m, r, how_out, |m, why| m.str(why)));
     let m = option(m.u32(e.replaces as u32), &e.observed, |m, o| m.str(o));
     let m = count(m, &e.functions, |m, f| {
         let how = match f.how {
@@ -518,9 +523,8 @@ fn edge_out(m: Out, e: &EdgeShown) -> Out {
     option(names_out(m, &e.parts), &e.joined, |m, j| m.str(j))
 }
 
-fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
-    let edge = m.str()?;
-    let how = match m.u32()? {
+fn how_in(m: &mut In) -> io::Result<EdgeHow> {
+    Ok(match m.u32()? {
         0 => EdgeHow::Fused,
         1 => EdgeHow::Stored(m.str()?),
         2 => EdgeHow::CompiledIn,
@@ -531,9 +535,15 @@ fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
             waiting: optional(m, |m| m.u64())?,
         },
         _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "an edge's way")),
-    };
+    })
+}
+
+fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
+    let edge = m.str()?;
+    let how = how_in(m)?;
     let gates = strings_in(m)?;
     let forced = optional(m, |m| results(m, |_| Ok(()), |m| m.str()))?;
+    let lockstep = optional(m, |m| results(m, how_in, |m| m.str()))?;
     let replaces = m.u32()? != 0;
     let observed = optional(m, |m| m.str())?;
     let functions = list(m, |m| {
@@ -554,6 +564,7 @@ fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
         gates,
         forced,
         replaces,
+        lockstep,
         observed,
         functions,
         parts,

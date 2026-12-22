@@ -1145,6 +1145,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     if e.replaces {
                         said += &format!("; {}", mr_core::REPLACES);
                     }
+                    if let Some(lockstep) = e.lockstep_said() {
+                        said += &format!("; {lockstep}");
+                    }
                     for f in &e.functions {
                         said += &format!("; {f}");
                     }

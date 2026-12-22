@@ -3,7 +3,8 @@
 //!
 //! The system keeps a count per slot (its writer's runs) and per node (the runs of its
 //! functions writing its state; an input node's value set to other words than it held). A
-//! function's mark is what it reads: per input the count of the slot read (of a slot whose
+//! function's mark is what it reads: per input, one stating its grid's extent or a scatter's
+//! among them, the count of the slot read (of a slot whose
 //! writer runs only inside its callers, fused or open, that writer's own mark), and its node's
 //! state count when it reads its state (a function states what it reads, its state included: one
 //! that writes its state without reading it sets it from its other reads alone, and the checker
@@ -106,9 +107,9 @@ impl Program {
     fn mark(&self, n: usize, f: usize, depth: usize) -> Vec<u64> {
         let decl = &self.plan.nodes[n].decl.functions[f];
         let mut mark = vec![self.unchanged.epoch];
-        for r in &decl.reads {
-            if let Read::Input { input, .. } = *r {
-                mark.push(self.plan.nodes[n].bound[input].map_or(0, |s| self.slot_count(s, depth)));
+        for (input, slot) in self.plan.nodes[n].bound.iter().enumerate() {
+            if decl.reads_input(input) {
+                mark.push(slot.map_or(0, |s| self.slot_count(s, depth)));
             }
         }
         if decl.reads.contains(&Read::State) {

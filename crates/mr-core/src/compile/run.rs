@@ -270,6 +270,12 @@ impl Program {
         per_source(all, u64::min)
     }
 
+    /// How many tasks its scheduler runs: its producers, those made only of input nodes (which
+    /// run nothing) left out. Parts in lockstep are one.
+    pub fn tasks(&self) -> usize {
+        self.producers.iter().filter(|p| p.is_task()).count()
+    }
+
     /// What the relays of its gates did so far, its producers' and those of the programs it
     /// was compiled from included: shared, so read while it runs.
     pub fn traffic(&self) -> std::sync::Arc<crate::gate::Traffic> {

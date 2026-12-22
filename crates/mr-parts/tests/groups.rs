@@ -134,6 +134,15 @@ impl DynNode for Sum {
     }
 }
 
+/// Gives the number it reads.
+struct Passes;
+impl DynNode for Passes {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let n = *io.input::<u32>(0);
+        io.put(0, n);
+    }
+}
+
 fn named(p: Port, name: &'static str) -> Port {
     Port { name, ..p }
 }
@@ -156,6 +165,7 @@ fn library() -> Library {
         ("read_u", count(|| once(vec![named(word::<U>(), "u")], vec![number("out")], true, |_| Box::new(Sum(vec![0]))))),
         ("read_inner", count(|| read_inner(inner("p")))),
         ("read_arriving", count(|| read_inner(Port { need: Need::Always, ..inner("p").asynchronous() }))),
+        ("read_number", count(|| once(vec![number("n").asynchronous()], vec![number("out")], true, |_| Box::new(Passes)))),
         ("read_part", count(|| once(vec![inner("p").reads("v")], vec![number("out")], true, |k| Box::new(Sum(vec![k.member_in(0, "v").unwrap()]))))),
         ("read_nest", count(|| once(vec![nest("p").reads("inner.u").reads("inner.v").reads("plain")], vec![number("out")], true, |k| {
             let i = k.member_in(0, "inner").unwrap();
@@ -351,6 +361,19 @@ fn a_group_read_asynchronously_arrives_whole() {
     arrive_together(&read(""));
     arrive_together(&read(" waiting=3"));
     arrive_together(&read(" gate latency=1"));
+}
+
+/// A joining part is the one place that waits: a producer reading what one joins stays a part of
+/// its own, though nothing else keeps it from running in lockstep with the makers; its members
+/// arrive together.
+#[test]
+fn a_producer_reading_a_joined_group_is_not_in_lockstep_with_its_makers() {
+    let text = "node a = count_u\nnode b = count_v\nnode q = read_arriving\nnode r = read_number\ngroup g : nest inner u=a.out v=b.out\nedge g -> q.p async\nedge q.out -> r.n async\noutput shown = r.out\n";
+    let p = compile(&Graph::parse(text).unwrap());
+    assert_eq!(p.tasks(), 2);
+    let said: Vec<_> = p.edges().iter().filter(|e| e.edge.ends_with("-> q.p") || e.edge.contains("-> q.p.")).collect();
+    assert!(!said.is_empty() && said.iter().all(|e| matches!(&e.lockstep, Some(Err(why)) if why.contains("join of g"))), "{said:?}");
+    arrive_together(text);
 }
 
 #[test]

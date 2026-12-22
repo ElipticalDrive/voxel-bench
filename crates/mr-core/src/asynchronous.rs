@@ -15,6 +15,9 @@
 //! part feeding itself, a producer feeding itself) is a late edge of that program: each value its
 //! source finishes reaches the input in the program's next run, the empty value in its first.
 //!
+//! Two producers provably in lockstep are one: the asynchronous edges between them are ordinary
+//! ones of one part, fused by the rules of fusion ([`crate::lockstep`]).
+//!
 //! How many finished values may wait is a knob of each asynchronous edge, `waiting`
 //! ([`KNOBS`]): a producer starts its next run only while, for every edge from it, fewer values
 //! than that wait for the part reading it (several edges from one source into one part share the
@@ -84,6 +87,7 @@ use crate::{
     input::InputElement,
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
+    lockstep::{self, Crossed},
     model::{KnobDecl, Out, Write},
     scheduler::{Scheduler, Step, Task, Work},
 };
@@ -147,6 +151,8 @@ struct Line {
     paused: bool,
     /// A run of the producer is under way.
     running: bool,
+    /// How many runs of the producer began.
+    begun: u64,
     /// Changes asked of the producer while a run of its was under way.
     asked_in_runs: u64,
 }
@@ -428,6 +434,7 @@ impl Running {
             return Step::Waits;
         }
         line.running = true;
+        line.begun += 1;
         drop(line);
         let out = self.run();
         let mut line = shared.lock();
@@ -746,6 +753,8 @@ pub(crate) struct Producer {
     /// such input node, its type's port and its value now.
     fed: HashMap<String, (Port, Vec<u32>)>,
     sources: Vec<Given>,
+    /// Its nodes read asynchronously within it, in lockstep.
+    inside: Vec<String>,
     /// The observations of its part's edges and what the graph's ports hold, as its program
     /// was compiled.
     compiled: Compiled,
@@ -825,9 +834,17 @@ impl Producer {
         self.nodes.contains(node) || self.inputs.iter().any(|(n, _)| n == node)
     }
 
-    /// Per source node, the values every part reading it took so far.
+    /// Per source node, the values every part reading it took so far; of one read in lockstep
+    /// within it, one a run.
     pub(crate) fn arrived(&self) -> Vec<(String, u64)> {
-        self.shared.arrived()
+        let begun = self.shared.lock().begun;
+        let inside = self.inside.iter().map(|n| (n.clone(), begun));
+        self.shared.arrived().into_iter().chain(inside).collect()
+    }
+
+    /// Whether the scheduler runs it: not a part made only of input nodes.
+    pub(crate) fn is_task(&self) -> bool {
+        self.fed.is_empty()
     }
 
     /// Changes a knob of one of its nodes, between two of its runs.
@@ -1285,6 +1302,8 @@ struct Part {
     edges: Vec<usize>,
     arrivals: Vec<Arrival>,
     sources: Vec<Given>,
+    /// Its nodes read asynchronously within it ([`Producer::inside`]).
+    inside: Vec<String>,
     shared: Arc<Shared>,
     /// It checked in the gathering of the graph's refusals ([`Split::check_parts`]).
     checked: Option<Checked>,
@@ -1313,6 +1332,9 @@ pub(crate) struct Split {
     pub(crate) arrivals: Vec<Arrival>,
     /// What the caller's part gives the producers reading it, if any does.
     pub(crate) gives: Option<Gives>,
+    /// Per edge of the graph split, where it is asynchronous between two parts: collapsed, its two
+    /// parts run as one, or why not ([`lockstep::apart`]).
+    pub(crate) lockstep: Vec<Option<Result<(), String>>>,
     parts: Vec<Part>,
     /// Every queue of the lines, on its line: made where it is not yet there.
     queues: Vec<(Arc<Shared>, (String, Reader), Queue)>,
@@ -1331,6 +1353,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         edges: (0..graph.edges.len()).collect(),
         arrivals: vec![],
         gives: None,
+        lockstep: vec![None; graph.edges.len()],
         parts: vec![],
         queues: vec![],
     };
@@ -1469,6 +1492,26 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // An edge whose source's program reads it is a late edge of that program, its value kept
     // across a change of size; it stays in the program's graph.
     taken.retain(|&(_, rf, rt, ..)| reader(rf) != reader(rt));
+    let part_of: Vec<Reader> = (0..graph.nodes.len()).map(|n| reader(root(&mut parent, n))).collect();
+    let is_gate = |n: usize| gates.iter().any(|g| g.node == graph.nodes[n].id);
+    let crossed: Vec<Crossed> =
+        taken.iter().map(|t| Crossed { edge: t.0, from: reader(t.1), to: reader(t.2), waiting: t.5 }).collect();
+    let judged = lockstep::Parts {
+        graph,
+        of: &part_of,
+        crossed: &crossed,
+        component: &|n| component(&graph.nodes[n]),
+        is_gate: &is_gate,
+        is_input: &|n| inputs.iter().any(|i| i.node == graph.nodes[n].id),
+        joined: &|node| together.iter().find_map(|(j, set)| j.clone().filter(|_| set.iter().any(|n| n == node))),
+    };
+    let mut lockstep = vec![None; graph.edges.len()];
+    for c in &crossed {
+        lockstep[c.edge] = Some(lockstep::apart(&judged, c).map_or(Ok(()), Err));
+    }
+    if errors.is_empty() && lockstep.contains(&Some(Ok(()))) {
+        return collapsed(graph, lib, gates, inputs, lines, together, &lockstep);
+    }
     // Open functions cross as the nodes they are made over: known once it is known which
     // asynchronous edges arrive from another program (the rest are late in theirs).
     let arriving: HashSet<usize> = taken.iter().map(|t| t.0).collect();
@@ -1537,12 +1580,9 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             None => readers.push((reader(rt), most, in_cycle)),
         }
     }
-    let part_of: Vec<Reader> = (0..graph.nodes.len())
-        .map(|n| reader(root(&mut parent, n)))
-        .collect();
     let in_part = |e: &End| at(e).and_then(|n| part_of[n]);
     // A producer part made only of gates (the part of an asynchronous gated edge's gates).
-    let gates_only = |k: usize| (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k)).all(|n| gates.iter().any(|g| g.node == graph.nodes[n].id));
+    let gates_only = |k: usize| (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k)).all(is_gate);
     let mut callers = Graph {
         kernels: graph.kernels.clone(),
         outputs: graph.outputs.clone(),
@@ -1581,6 +1621,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             edges: vec![],
             arrivals: vec![],
             checked: None,
+            inside: vec![],
             sources: sources
                 .iter()
                 .map(|(n, ports, _, readers, closures)| {
@@ -1728,9 +1769,39 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         edges: in_callers,
         arrivals: callers_arrivals,
         gives,
+        lockstep,
         parts,
         queues,
     })
+}
+
+/// `graph` split with the edges `lockstep` lets go made ordinary ones, their parts one.
+fn collapsed(
+    graph: &Graph,
+    lib: &Library,
+    gates: &[Gate],
+    inputs: &[crate::input::Input],
+    lines: &Lines,
+    together: &[Together],
+    lockstep: &[Option<Result<(), String>>],
+) -> Result<Split, Vec<Invalid>> {
+    let gone: Vec<usize> = (0..lockstep.len()).filter(|&k| lockstep[k] == Some(Ok(()))).collect();
+    let mut one = graph.clone();
+    for &k in &gone {
+        one.edges[k].asynchronous = false;
+        // The knobs of an asynchronous edge: an ordinary one has none.
+        one.edges[k].knobs.clear();
+    }
+    let mut split = split(&one, lib, gates, inputs, lines, together)?;
+    for k in gone {
+        split.lockstep[k] = Some(Ok(()));
+        let node = &graph.edges[k].from.node;
+        let part = split.parts.iter_mut().find(|p| own_nodes(p).contains(node)).expect("a producer's still");
+        if !part.inside.contains(node) {
+            part.inside.push(node.clone());
+        }
+    }
+    Ok(split)
 }
 
 impl Split {
@@ -1891,7 +1962,7 @@ impl Split {
 fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Producer, Vec<Invalid>> {
     // Its own nodes, not the arriving ones standing for the producers it reads.
     let nodes = own_nodes(&part);
-    let Part { graph, edges, arrivals, sources, shared, checked } = part;
+    let Part { graph, edges, arrivals, sources, inside, shared, checked } = part;
     let Checked { engines, make } = checked.expect("checked in the gathering");
     let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flat_map(|c| &c.nodes)).map(|c| c.origin.clone()).collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
@@ -1920,6 +1991,7 @@ fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Inpu
         stated: program.stated(),
         fed,
         sources: sources.clone(),
+        inside,
         compiled: compiled(&graph),
         engines,
         shared,
