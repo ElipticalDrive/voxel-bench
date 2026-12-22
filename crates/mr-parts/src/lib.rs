@@ -37,10 +37,16 @@ impl Written {
         s.graph_in(&library())
     }
 
-    /// The graph it builds as graph text, its head comment (what it is) as the leading one.
-    pub fn graph_text(&self) -> Result<String, String> {
-        let head: String = self.text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
-        Ok(format!("{head}{}", self.graph()?))
+    /// What its head comment says it is.
+    pub fn description(&self) -> String {
+        let lines = self.text.lines().map_while(|l| l.strip_prefix("//!"));
+        lines.map(|l| l.strip_prefix(' ').unwrap_or(l)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Its text as written anew from the graph it builds ([`mr_core::structure::written`]),
+    /// under its head comment.
+    pub fn rewritten(&self) -> Result<String, String> {
+        mr_core::structure::written(&self.graph()?, &self.description())
     }
 }
 
@@ -49,16 +55,8 @@ pub fn program(name: &str) -> Option<Written> {
     programs().into_iter().find(|p| p.name == name)
 }
 
-/// The graph text of the renderer at `at`: the name of one of [`programs`], or the path of a
-/// file, holding graph text or (`.rs`) the text of one of them.
-pub fn graph_text(at: impl AsRef<std::path::Path>) -> Result<String, String> {
-    match program_at(&at)? {
-        Some(p) => p.graph_text(),
-        None => std::fs::read_to_string(at).map_err(|e| e.to_string()),
-    }
-}
-
-/// The renderer at `at`, as [`graph_text`] takes it; `None` where that is a file of graph text.
+/// The renderer at `at`: the name of one of [`programs`], or the path of a file (`.rs`) holding
+/// the text of one; `None` where that is a file of anything else.
 pub fn program_at(at: impl AsRef<std::path::Path>) -> Result<Option<Written>, String> {
     let at = at.as_ref();
     if let Some(p) = at.to_str().and_then(program) {

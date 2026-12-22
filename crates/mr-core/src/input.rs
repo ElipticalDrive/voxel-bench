@@ -2,7 +2,7 @@
 //! (see [`crate::graph`]). An input node is a system node of a stored type the library
 //! carries: one function, once a run, handing on the value its caller set last (in its
 //! stored form, so it crosses to a worker process like everything else), else the value the
-//! graph text gives. Setting it remakes no node and builds nothing: it is a value, not a knob.
+//! graph gives. Setting it remakes no node and builds nothing: it is a value, not a knob.
 use std::{any::TypeId, sync::Arc};
 
 use crate::{
@@ -92,7 +92,7 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     out
 }
 
-/// The stored type named `name` in graph text, as the port of an input node of it.
+/// The stored type named `name` in a graph, as the port of an input node of it.
 pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
     let types = stored_types(lib);
     types.iter().find(|(n, _)| n == name).map(|(_, p)| p.clone()).ok_or_else(|| {
@@ -206,7 +206,7 @@ pub fn of_member(knobs: &[(crate::InputKnob, f64)], part: &str) -> Vec<(crate::I
     knobs.iter().filter_map(|(k, v)| Some((crate::InputKnob { member: within(k.member)?, ..*k }, *v))).collect()
 }
 
-/// What a value set at an input node is made of: its type, by the name graph text gives it
+/// What a value set at an input node is made of: its type, by the name a graph gives it
 /// ([`Port::category_name`]), and the parts of it each element holds ([`crate::Parts`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputElement {

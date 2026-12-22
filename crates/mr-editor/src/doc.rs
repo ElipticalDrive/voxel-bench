@@ -38,11 +38,11 @@ impl Content {
         Ok(Content { header, graph })
     }
 
-    /// Read from `path`, a graph file or a shipped renderer ([`mr_parts::graph_text`]: its name,
+    /// Read from `path`, a graph file or a shipped renderer ([`graph_text`]: its name,
     /// or its program's file), a program's head comment as the leading comment; with how many
     /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        let text = mr_parts::graph_text(path)?;
+        let text = graph_text(path)?;
         let mut content = Content::parse(&text)?;
         // The graph as the program built it: the same, and it knows where each node was made.
         if let Some(p) = mr_parts::program_at(path)? {
@@ -53,7 +53,7 @@ impl Content {
 
     /// The file's text.
     pub fn text(&self) -> String {
-        format!("{}{}", self.header, self.graph)
+        format!("{}{}", self.header, self.graph.text())
     }
 
     /// What the leading comment says, without its marks.
@@ -61,6 +61,16 @@ impl Content {
         let lines = self.header.lines().map(|l| l.trim_start().strip_prefix('#').unwrap_or("").trim());
         lines.collect::<Vec<_>>().join("\n").trim().to_string()
     }
+}
+
+/// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
+/// holding graph text or (`.rs`) the text of a shipped one.
+pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
+    let Some(program) = mr_parts::program_at(&at)? else {
+        return fs::read_to_string(at).map_err(|e| e.to_string());
+    };
+    let head: String = program.text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
+    Ok(format!("{head}{}", program.graph()?.text()))
 }
 
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's
@@ -410,7 +420,7 @@ fn drop_edges(g: &mut Graph, id: &str) {
 
 /// Whether the text form says `g`: reads back to it.
 fn said(g: &Graph) -> bool {
-    Graph::parse(&g.to_string()).is_ok_and(|back| back == *g)
+    Graph::parse(&g.text()).is_ok_and(|back| back == *g)
 }
 
 /// `content` with `edit` made, or why it cannot be made.

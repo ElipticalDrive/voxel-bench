@@ -1,11 +1,14 @@
-//! Everything graph text can say of a renderer, by made-up names (never compiled).
+//! Everything a program can state of a renderer, by made-up names (never compiled).
 use mr_core::structure::{Gate, Structure};
 
 /// Builds it in `s`.
 pub fn program(s: &Structure) {
-    s.unit(&["dev"]).named("k");
+    let k = s.unit(&["dev"]).named("k").cores(2);
     let both_of = s.unit(&["dev", "dev1"]).named("both-of");
-    s.unit(&["dev2"]).named("idle");
+    let idle = s.unit(&["dev2"]).named("idle");
+    idle.driven_by(k);
+    let all = s.work_group(&[k, both_of]).named("all");
+    s.default_unit(k);
     let view = s.input("some category")
         .named("view")
         .field("x", 1)
@@ -30,7 +33,7 @@ pub fn program(s: &Structure) {
         .knob("e", 5)
         .knob("f", 6)
         .knob("g", 7);
-    s.node("some_walk").named("alone").api("some_api");
+    s.node("some_walk").named("alone").within(all).api("some_api");
     let lit = s.group("some members").named("lit");
     let both = s.group("other members").named("both").member("a", split.out("out"));
     s.group("other").named("unread-too");

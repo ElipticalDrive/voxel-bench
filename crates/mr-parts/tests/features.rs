@@ -14,14 +14,14 @@
 //! the GPU, are bound and built only with both; open functions of a node made with a feature or
 //! without it cross every timing of an edge as themselves, and a node made again for its open
 //! functions is made with the features its view requests.
-use mr_testing::{graph_text, recorded};
+use mr_testing::{gated, group_of, input_node, recorded, show, wired};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
     Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Io, Kind,
-    Library, Options, Out, Port, Program, Read, Stored, Value, Write,
+    Library, Options, Out, Port, Program, Read, Stored, UnitSpec, Value, Write,
 };
 use mr_parts::planted;
 use mr_parts::pipeline::Checked;
@@ -47,10 +47,6 @@ impl Seen {
 
 fn library(seen: &Arc<Seen>) -> Library {
     recorded::recording(mr_parts::library(), &seen.sources, |_| true)
-}
-
-fn parse(text: &str) -> Graph {
-    Graph::parse(text).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
@@ -145,25 +141,31 @@ fn show_lists_each_outputs_features() {
         .status()
         .unwrap();
     assert!(built.success());
-    let dir = std::env::temp_dir().join(format!("mr-features-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("two.graph");
-    let text = graph_text("spine");
-    let show = |text: String| {
-        std::fs::write(&path, text).unwrap();
-        let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
+    let show = |field: Option<&str>| {
+        let out = Command::new(target.join("verify/multirenderer")).args(["show", "spine"]).args(field).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
         said
     };
-    let said = show(text.clone());
-    assert!(said.contains("# output node image features: supported lighting; left out none; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
-    // The view not requesting lighting: left out; an output beside it supporting none (lit, the
-    // hits would be refused: support holds per output).
-    let said = show(format!("{}output hits = prim.hits\n", text.replacen(" lighting=1", " lighting=0", 1)));
-    assert!(said.contains("# output node image features: supported lighting; left out lighting; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
-    assert!(said.contains("# output node hits features: supported none; left out none; does not apply extent, lighting, media, mip_levels, textures, transparency; not supported none\n"), "{said}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    let said = show(None);
+    assert!(said.contains("// output node image features: supported lighting; left out none; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+    // The view not requesting lighting: left out.
+    let said = show(Some("view.lighting=0"));
+    assert!(said.contains("// output node image features: supported lighting; left out lighting; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+}
+
+/// An output beside the picture supporting no feature the picture leaves out: support holds per
+/// output.
+#[test]
+fn each_output_says_its_own_features() {
+    let mut g = mr_testing::graph("spine");
+    mr_testing::set_field(&mut g, "view", "lighting", Some(0.0));
+    mr_testing::show(&mut g, "hits", "prim.hits");
+    let p = compiled(&g, &mr_parts::library()).unwrap();
+    let said: Vec<_> = p.features().iter().map(|f| (f.output.as_str(), f.supported.clone(), f.left_out.clone(), f.unsupported.clone())).collect();
+    let image = ("image", vec!["lighting"], vec!["lighting"], vec!["extent", "media", "mip_levels", "textures", "transparency"]);
+    assert_eq!(said, [image, ("hits", vec![], vec![], vec![])]);
+    assert_eq!(p.features()[1].does_not_apply, ["extent", "lighting", "media", "mip_levels", "textures", "transparency"]);
 }
 
 /// Every shipped graph supports, at each of its outputs, every feature its views
@@ -511,8 +513,6 @@ struct Faulty<'s> {
 
 /// Puts a fault into a producer's part.
 type Plant = for<'s> fn(Faulty<'s>);
-/// What is done to a graph once built, where only its text can say it.
-type Rewrite = fn(Graph) -> Graph;
 
 /// A node `id` of `component` in the producer, reading `o.f`.
 fn reading<'s>(f: Faulty<'s>, id: &str, component: &str) -> Node<'s> {
@@ -563,85 +563,148 @@ fn faulty_library() -> Library {
 fn a_fault_of_each_check_is_refused_beside_every_other() {
     mr_testing::refused_beside_each_other(&faulty_library(), &[
         // A generic part of no type.
-        ("node bare = join\nnode bp = pass\nedge bare.whole -> bp.x\n", &["bare: nothing is bound to its input `pieces`"]),
+        (
+            wired(&[("bare", "join"), ("bp", "pass")], &[("bare.whole", "bp.x")], |_| {}),
+            &["bare: nothing is bound to its input `pieces`"],
+        ),
         // The features: an output made without one.
         (
-            "input fv : Vec<Sight<0>>\nnode fb = base\nnode fe = extra\nnode fp = pass\n\
-             edge fb.out -> fe.x\nedge fv -> fe.view\nedge fe.sparkle -> fp.x\n",
+            wired(&[("fb", "base"), ("fe", "extra"), ("fp", "pass")], &[("fb.out", "fe.x"), ("fv", "fe.view"), ("fe.sparkle", "fp.x")], |g| g.inputs.push(input_node("fv", "Vec<Sight<0>>", &[]))),
             &["fp.x: reads `fe.sparkle`, which exists only with `shine`"],
         ),
         // Groups, and what an input node states.
-        ("node ga = base\nnode gp = pass\ngroup g : Words x=ga.out\nedge g -> gp.x\n", &["g: `Words` is no type of members"]),
         (
-            "input kv : Vec<Sight<0>> shine=2\nnode kb = base\nnode ke = extra\nedge kb.out -> ke.x\nedge kv -> ke.view\n",
+            wired(&[("ga", "base"), ("gp", "pass")], &[("g", "gp.x")], |g| g.groups.push(group_of("g", "Words", &[("x", "ga.out")]))),
+            &["g: `Words` is no type of members"],
+        ),
+        (
+            wired(&[("kb", "base"), ("ke", "extra")], &[("kb.out", "ke.x"), ("kv", "ke.view")], |g| g.inputs.push(input_node("kv", "Vec<Sight<0>>", &[("shine", 2.0)]))),
             &["kv: knob `shine` requests a feature, 1 (requested) or 0, not 2"],
         ),
         // Input nodes: of no type, two of a name, of no such field.
-        ("input it : Nothing\nnode ip = pass\nedge it -> ip.x\noutput io = it\n", &["it: no stored type `Nothing`"]),
-        ("input dt : Words\ninput dt : Words\nnode dp = pass\nedge dt -> dp.x\n", &["dt: a second input node", "dt: a second input node"]),
-        ("input ff : Words zz=1\nnode fq = pass\nedge ff -> fq.x\n", &["ff: `Words` states no fields"]),
-        // Gates, and the split into programs.
-        ("node tb = base\nnode tp = pass\nedge tb.out -> tp.x gate loss=2\n", &["tb.out -> tp.x: a gate's `loss` is a share from 0 to 1"]),
-        ("node sb = base\nnode sp = pass\nedge sb.out -> sp.x async\n", &["sb.out -> sp.x: mismatched types: sp.x does not take"]),
-        // Nodes: of no component, one declaring itself wrongly, two of a name.
-        ("node ub = nothing\nnode up = pass\nedge ub.out -> up.x\noutput uo = ub.out\n", &["ub: no component `nothing` in the library"]),
-        ("node wd = unwritten\nnode wp = pass\nedge wd.out -> wp.x\n", &["wd: component `unwritten` declares itself wrongly"]),
-        ("node nn = base\nnode nn = base\nnode np = pass\nedge nn.out -> np.x\n", &["nn: a second node with this id"]),
-        // Binding: unbound, of another type, bound twice, late in a circle.
-        ("node mb = pass\n", &["mb: needs input `x`, which is not connected"]),
         (
-            "node xb = base\nnode xm = blind\nnode xp = pass\nedge xb.out -> xm.x\nedge xm.out -> xp.x\n",
+            wired(&[("ip", "pass")], &[("it", "ip.x")], |g| {
+                g.inputs.push(input_node("it", "Nothing", &[]));
+                show(g, "io", "it");
+            }),
+            &["it: no stored type `Nothing`"],
+        ),
+        (
+            wired(&[("dp", "pass")], &[("dt", "dp.x")], |g| {
+                g.inputs.push(input_node("dt", "Words", &[]));
+                g.inputs.push(input_node("dt", "Words", &[]));
+            }),
+            &["dt: a second input node", "dt: a second input node"],
+        ),
+        (
+            wired(&[("fq", "pass")], &[("ff", "fq.x")], |g| g.inputs.push(input_node("ff", "Words", &[("zz", 1.0)]))),
+            &["ff: `Words` states no fields"],
+        ),
+        // Gates, and the split into programs.
+        (
+            wired(&[("tb", "base"), ("tp", "pass")], &[("tb.out", "tp.x")], |g| g.edges[0].gates.push(gated(&[("loss", 2.0)]))),
+            &["tb.out -> tp.x: a gate's `loss` is a share from 0 to 1"],
+        ),
+        (
+            wired(&[("sb", "base"), ("sp", "pass")], &[("sb.out", "sp.x")], |g| g.edges[0].asynchronous = true),
+            &["sb.out -> sp.x: mismatched types: sp.x does not take"],
+        ),
+        // Nodes: of no component, one declaring itself wrongly, two of a name.
+        (
+            wired(&[("ub", "nothing"), ("up", "pass")], &[("ub.out", "up.x")], |g| show(g, "uo", "ub.out")),
+            &["ub: no component `nothing` in the library"],
+        ),
+        (
+            wired(&[("wd", "unwritten"), ("wp", "pass")], &[("wd.out", "wp.x")], |_| {}),
+            &["wd: component `unwritten` declares itself wrongly"],
+        ),
+        (
+            wired(&[("nn", "base"), ("nn", "base"), ("np", "pass")], &[("nn.out", "np.x")], |_| {}),
+            &["nn: a second node with this id"],
+        ),
+        // Binding: unbound, of another type, bound twice, late in a circle.
+        (
+            wired(&[("mb", "pass")], &[], |_| {}),
+            &["mb: needs input `x`, which is not connected"],
+        ),
+        (
+            wired(&[("xb", "base"), ("xm", "blind"), ("xp", "pass")], &[("xb.out", "xm.x"), ("xm.out", "xp.x")], |_| {}),
             &["xm.out -> xp.x: mismatched types", "xp: needs input `x`"],
         ),
-        ("node ya = base\nnode yp = pass\nedge ya.out -> yp.x\nedge ya.out -> yp.x\n", &["ya.out -> yp.x: yp.x is already bound"]),
         (
-            "node lw = wordless\nnode lr = relay\nnode lk = asks\nedge lw.f -> lr.f\nedge lr.g -> lr.h late\nedge lr.g -> lk.f\n",
+            wired(&[("ya", "base"), ("yp", "pass")], &[("ya.out", "yp.x"), ("ya.out", "yp.x")], |_| {}),
+            &["ya.out -> yp.x: yp.x is already bound"],
+        ),
+        (
+            wired(&[("lw", "wordless"), ("lr", "relay"), ("lk", "asks")], &[("lw.f", "lr.f"), ("lr.g", "lr.h"), ("lr.g", "lk.f")], |g| g.edges[1].late = true),
             &["lr.h: a self-reference"],
         ),
         (
-            "node vw = wordless\nnode vr = relay\nnode vk = asks\nedge vw.f -> vr.f\nedge vr.g -> vr.h gate\nedge vr.g -> vk.f\n",
+            wired(&[("vw", "wordless"), ("vr", "relay"), ("vk", "asks")], &[("vw.f", "vr.f"), ("vr.g", "vr.h"), ("vr.g", "vk.f")], |g| g.edges[1].gates.push(gated(&[]))),
             &["gate 1 of vr.g -> vr.h: its open functions call themselves across gates"],
         ),
         // A device not opened, and placement.
         (
-            "node of = wordless\nnode ob = base\nnode ot = tied_nowhere\nnode op = pass\n\
-             edge of.f -> ot.f\nedge ob.out -> ot.x\nedge ot.out -> op.x fuse\n",
+            wired(&[("of", "wordless"), ("ob", "base"), ("ot", "tied_nowhere"), ("op", "pass")], &[("of.f", "ot.f"), ("ob.out", "ot.x"), ("ot.out", "op.x")], |g| g.edges[2].fuse = Some(true)),
             &["cpu: cannot be opened for `unopenable`"],
         ),
         (
-            "node pf = wordless\nnode pb = base\nnode pt = tied_stored\nedge pf.f -> pt.f\nedge pb.out -> pt.x\n",
+            wired(&[("pf", "wordless"), ("pb", "base"), ("pt", "tied_stored")], &[("pf.f", "pt.f"), ("pb.out", "pt.x")], |_| {}),
             &["pt.f: is read as stored, and what is bound to it is open"],
         ),
         // Order, rounds, and the marks of edges.
-        ("node ca = pass\nnode cb = pass\nedge ca.out -> cb.x\nedge cb.out -> ca.x\n", &["ca.pass, cb.pass: a cycle with no timing to break it"]),
         (
-            "node rb = base\nnode rp = pass\nedge rb.out -> rp.x\nedge rp.out -> rp.x iterated\n",
+            wired(&[("ca", "pass"), ("cb", "pass")], &[("ca.out", "cb.x"), ("cb.out", "ca.x")], |_| {}),
+            &["ca.pass, cb.pass: a cycle with no timing to break it"],
+        ),
+        (
+            wired(&[("rb", "base"), ("rp", "pass")], &[("rb.out", "rp.x"), ("rp.out", "rp.x")], |g| g.edges[1].iterated = true),
             &["rp.out -> rp.x: mismatched types: an iterated edge carries a set of items"],
         ),
-        ("node ma = base\nnode mp = pass\nedge ma.out -> mp.x fuse\n", &["ma.out -> mp.x: marked `fuse`, and it cannot be"]),
+        (
+            wired(&[("ma", "base"), ("mp", "pass")], &[("ma.out", "mp.x")], |g| g.edges[0].fuse = Some(true)),
+            &["ma.out -> mp.x: marked `fuse`, and it cannot be"],
+        ),
         // What a check follows through an input refused: open functions handed between programs made
         // over one of no component, a cycle closed through an edge refused.
         (
-            "input ev : Vec<Sight<0>>\nnode eo = opens\nnode er = relay\nnode en = nothing\nnode ek = asks\n\
-             edge ev -> eo.view\nedge eo.f -> er.f\nedge en.g -> er.h\nedge er.g -> ek.f async\noutput eshown = ek.out\n",
+            wired(&[("eo", "opens"), ("er", "relay"), ("en", "nothing"), ("ek", "asks")], &[("ev", "eo.view"), ("eo.f", "er.f"), ("en.g", "er.h"), ("er.g", "ek.f")], |g| {
+                g.inputs.push(input_node("ev", "Vec<Sight<0>>", &[]));
+                g.edges[3].asynchronous = true;
+                show(g, "eshown", "ek.out");
+            }),
             &["en: no component `nothing` in the library"],
         ),
         (
-            "node ha = base\nnode hp = pass\nnode hq = pass\nedge ha.out -> hp.x\nedge hp.out -> hq.x gate loss=2\n\
-             edge hq.out -> hp.x iterated\n",
+            wired(&[("ha", "base"), ("hp", "pass"), ("hq", "pass")], &[("ha.out", "hp.x"), ("hp.out", "hq.x"), ("hq.out", "hp.x")], |g| {
+                g.edges[1].gates.push(gated(&[("loss", 2.0)]));
+                g.edges[2].iterated = true;
+            }),
             &["hp.out -> hq.x: a gate's `loss` is a share from 0 to 1"],
         ),
         // An input fed in rounds whose first value is an open function that did not cross a gate.
         (
-            "node jw = wordless\nnode jr = relay\nnode jk = asks\nnode jo = relay\nedge jw.f -> jr.f\nedge jr.g -> jr.h gate\n\
-             edge jr.g -> jo.f\nedge jr.g -> jo.h gate\nedge jo.g -> jo.h iterated\nedge jo.g -> jk.f\n",
+            wired(&[("jw", "wordless"), ("jr", "relay"), ("jk", "asks"), ("jo", "relay")], &[("jw.f", "jr.f"), ("jr.g", "jr.h"), ("jr.g", "jo.f"), ("jr.g", "jo.h"), ("jo.g", "jo.h"), ("jo.g", "jk.f")], |g| {
+                g.edges[1].gates.push(gated(&[]));
+                g.edges[3].gates.push(gated(&[]));
+                g.edges[4].iterated = true;
+            }),
             &["gate 1 of jr.g -> jr.h: its open functions call themselves", "gate 1 of jr.g -> jo.h: its open functions call themselves"],
         ),
         // One in a program of its own.
         (
-            "input av : Vec<Sight<0>>\nnode ao = opens\nnode ak = asks\nedge av -> ao.view fuse\n\
-             edge ao.f -> ak.f async\noutput shown = ak.out\n",
+            wired(&[("ao", "opens"), ("ak", "asks")], &[("av", "ao.view"), ("ao.f", "ak.f")], |g| {
+                g.inputs.push(input_node("av", "Vec<Sight<0>>", &[]));
+                g.edges[0].fuse = Some(true);
+                g.edges[1].asynchronous = true;
+                show(g, "shown", "ak.out");
+            }),
             &["av.value -> ao.view: marked `fuse`, and it cannot be"],
+        ),
+        // Units: two of a name.
+        (
+            wired(&[], &[], |g| g.topology.units = vec![UnitSpec::on("twin", &["cpu"]), UnitSpec::on("twin", &["cpu"])]),
+            &["twin: a second unit with this name"],
         ),
     ]);
 }
@@ -672,53 +735,46 @@ fn a_producers_fault_is_refused_beside_another() {
     // the producer's fault (on its node, on the edge into it, in what is planted), what names it
     // and how many refusals there are in all (the lacking support, the fault, what follows it:
     // the input a mismatched edge leaves unbound).
-    let as_built: Rewrite = |g| g;
-    // What a structure refuses itself, only graph text can say.
-    let observed: Rewrite =
-        |g| parse(&g.to_string().replace("edge v.value -> o.view\n", "edge v.value -> o.view observe c\n"));
-    let twice: Rewrite = |g| parse(&format!("{g}kernel k = cpu\nkernel k = cpu\n"));
-    let faults: [(Plant, Rewrite, &str, usize); 20] = [
-        (|f| { f.o.knob("zz", 1); }, as_built, "o: `opens` has no knob `zz`", 2),
-        (|f| { f.o.read("view", f.v); }, as_built, "v.value -> o.view: o.view is already bound", 2),
-        (|_| {}, observed, "v.value -> o.view: observed as `c`, a name another output has", 2),
-        (|f| { f.bound.fuse(); }, as_built, "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index", 2),
-        (|f| { based(f, "tied_nowhere"); }, as_built, "cannot be opened for `unopenable`: planted: no such device", 2),
-        (|f| { based(f, "tied_stored"); }, as_built, "u.f: is read as stored, and what is bound to it is open", 2),
-        (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, as_built, "a cycle with no timing to break it", 2),
-        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, as_built, "an iterated edge carries a set of items, and u.out", 2),
-        (|f| { based(f, "tied_requires"); }, as_built, "requires `top` of u.f, which its provider does not offer", 2),
-        (|f| { reading(f, "u", "tied"); }, as_built, "u: needs input `x`, which is not connected", 2),
+    let faults: [(Plant, &str, usize); 18] = [
+        (|f| { f.o.knob("zz", 1); }, "o: `opens` has no knob `zz`", 2),
+        (|f| { f.o.read("view", f.v); }, "v.value -> o.view: o.view is already bound", 2),
+        (|f| { f.bound.fuse(); }, "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index", 2),
+        (|f| { based(f, "tied_nowhere"); }, "cannot be opened for `unopenable`: planted: no such device", 2),
+        (|f| { based(f, "tied_stored"); }, "u.f: is read as stored, and what is bound to it is open", 2),
+        (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, "a cycle with no timing to break it", 2),
+        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 2),
+        (|f| { based(f, "tied_requires"); }, "requires `top` of u.f, which its provider does not offer", 2),
+        (|f| { reading(f, "u", "tied"); }, "u: needs input `x`, which is not connected", 2),
         (|f| {
             let base = based(f, "tied").1;
             let w = f.s.node("tied").named("w");
             w.read("f", base.out("out"));
             w.read("x", base.out("out"));
-        }, as_built, "mismatched types", 3),
+        }, "mismatched types", 3),
         (|f| {
             let u = based(f, "tied").0;
             u.read("x", u.out("out")).iterated();
             u.read("x", u.out("out")).iterated();
-        }, as_built, "already has an iterated edge", 2),
-        (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).late(); }, as_built, "a self-reference", 2),
-        (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).gate(Gate::default()); }, as_built, "call themselves across gates", 2),
-        (|f| { let r = relayed(f, "relay_stored"); r.read("h", r.out("g")).gate(Gate::default()); }, as_built, "open functions carried across a gate read", 2),
-        (|f| { based(f, "tied"); f.s.unit(&["nowhere"]).named("k"); }, as_built, "no device `nowhere` in this run", 2),
-        (|f| { based(f, "tied"); f.s.unit(&["cpu", "cpu"]).named("k"); }, as_built, "device `cpu` given twice", 2),
-        (|f| { based(f, "tied"); }, twice, "a second unit with this name", 2),
+        }, "already has an iterated edge", 2),
+        (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).late(); }, "a self-reference", 2),
+        (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).gate(Gate::default()); }, "call themselves across gates", 2),
+        (|f| { let r = relayed(f, "relay_stored"); r.read("h", r.out("g")).gate(Gate::default()); }, "open functions carried across a gate read", 2),
+        (|f| { based(f, "tied"); f.s.unit(&["nowhere"]).named("k"); }, "no device `nowhere` in this run", 2),
+        (|f| { based(f, "tied"); f.s.unit(&["cpu", "cpu"]).named("k"); }, "device `cpu` given twice", 2),
         (|f| {
             based(f, "tied");
             let u = reading(f, "u2", "tied");
             u.read("x", u.out("out")).iterated();
-        }, as_built, "has no value for the first round", 3),
+        }, "has no value for the first round", 3),
         // What only a node's object says: whether it takes the words of a state that arrives.
         (|f| {
             let u = f.s.node("asks").named("u");
             u.read("f", f.s.node("wordless").named("w").out("f")).asynchronous();
             f.s.output(u.out("out")).named("d");
-        }, as_built, "no code to rebuild that state here", 2),
+        }, "no code to rebuild that state here", 2),
     ];
-    for (plant, said, named, refusals) in faults {
-        let g = said(produced("block", plant));
+    for (plant, named, refusals) in faults {
+        let g = produced("block", plant);
         let gathered: Vec<String> = Program::refused(&g, &lib, options).iter().map(|e| e.to_string()).collect();
         let e = gathered.join("; ");
         assert!(e.contains("support is lost at `s.out -> b.x`"), "{e}");

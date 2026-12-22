@@ -12,9 +12,9 @@
 //! no tolerance asserted, with how many graphs fused an edge (at least [`FUSING`] in a full
 //! run: further seeds sampled until so many did, bounded, their findings kept; per graph the
 //! components drawn and why each stored edge is not fused printed); a difference of a kind not
-//! counted in steps is a finding. Findings fail the test, each with its graph held as text (its
-//! seed, the sizes it ran at and the graph's text, [`Held`]) in a raw string to paste into
-//! [`REPLAY`] or [`LEFT_OUT`]; `MR_SAMPLED_SEED=N` samples seed N alone, its graph's text
+//! counted in steps is a finding. Findings fail the test, each with its graph held as a program (its
+//! seed, the sizes it ran at and the program building it, [`Held`]) to paste into
+//! [`REPLAY`] or [`LEFT_OUT`]; `MR_SAMPLED_SEED=N` samples seed N alone, its graph
 //! printed before it runs.
 //!
 //! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]). A seed's graph changes as the
@@ -28,6 +28,7 @@ use mr_testing::built;
 use mr_core::check::Compared;
 use mr_core::feed::Fed;
 use mr_core::sample::{Feeds, sample, sizes};
+use mr_core::structure::{Structure, written};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Meaning, MetaField,
     MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, Write, input,
@@ -44,12 +45,28 @@ const FUSING: usize = 10;
 /// The seed further sampling stops before.
 const FURTHEST: u64 = 10 * SEEDS;
 
-/// A graph a finding was about, held as text (a seed draws another graph whenever the library
-/// grows, so an entry never holds a seed alone), as a finding prints it: a line `found: WHAT`,
-/// a line `seed: N` (the seed its inputs are fed values of, and that drew it), a line `sizes:`
-/// (the sizes it runs at one after the other, `; ` between them, each its inputs stating a size
-/// as `NAME WxH`, `, ` between them, `-` for none), then the graph's text.
-type Held = &'static str;
+/// A graph a finding was about, held as the program building it (a seed draws another graph
+/// whenever the library grows, so an entry never holds a seed alone), as a finding prints it
+/// ([`held`]).
+struct Held {
+    /// What was found.
+    found: &'static str,
+    /// The seed its inputs are fed values of, and that drew it.
+    seed: u64,
+    /// The sizes it runs at one after the other, `; ` between them, each its inputs stating a
+    /// size as `NAME WxH`, `, ` between them, `-` for none.
+    sizes: &'static str,
+    program: fn(&Structure),
+}
+
+impl Held {
+    /// Its graph and the sizes it runs at.
+    fn read(&self) -> (Graph, Vec<Size>) {
+        let g = built(self.program);
+        let sizes = sizes_of(&g, self.sizes).unwrap_or_else(|e| panic!("the graph held of seed {}: {e}", self.seed));
+        (g, sizes)
+    }
+}
 
 /// Graphs whose seeds are left out of the default set, each with what it found (never
 /// silently); an entry whose seed no longer draws its graph is a finding.
@@ -58,163 +75,189 @@ const LEFT_OUT: &[Held] = &[
 
 /// Graphs that once found something: they stay tests.
 const REPLAY: &[Held] = &[
-r#"found: runs unfused, a fused frame failed: n1.hits failed: panicked: binding 1 is not a alloc::sync::Arc<alloc::vec::Vec<mr_parts::edges::triangles::Triangle>>
-seed: 144
-sizes: i0 12x16, i2 12x16; i0 26x6, i2 7x11; i0 5x22, i2 5x22
-input i0 : camera data
-input i1 : world
-input i2 : camera data
-node n0 = shadow_rays
-node n1 = triangle_rays edge=0 tie=1 plane=0
-node n2 = orthographic_reference
-node n3 = height_march
-node n4 = faces_to_triangles
-node n5 = height_mips
-node n6 = met_faces
-edge n1.hits -> n0.hits
-edge i0.value -> n0.view
-edge i1.value -> n0.materials
-edge i1.value -> n0.sky
-edge i1.value -> n0.lights
-edge n2.camera -> n0.camera
-edge n3.query -> n0.query
-edge n4.triangles -> n1.triangles
-edge n2.camera -> n1.camera
-edge i0.value -> n1.view
-edge i2.value -> n2.view
-edge n5.heightfield -> n3.heightfield
-edge n6.faces -> n4.faces
-edge i1.value -> n5.changes async
-edge n1.hits -> n6.hits late
-edge n6.faces -> n6.last late
-edge n5.filled -> n6.volume
-edge n1.hits -> n6.drawn late
-output n0_colour = n0.colour
-output n4_triangles = n4.triangles
-"#,
-
-    r#"found: a GPU node bound to an empty state buffer smaller than one element the shader declares
-seed: 153
-sizes: i0 13x25; i0 19x24; i0 25x8
-input i0 : camera data
-input i1 : world
-kernel k_gpu = gpu
-node n0 = query_probe in k_gpu api wgsl seed=47341
-node n1 = hardware_cell_query api scalar
-edge n1.query -> n0.query
-edge i0.value -> n0.view
-edge i1.value -> n1.changes async
-output n0_hits = n0.hits"#,
-    r#"found: the same as seed 153 through another world (then the node test_world, now an input)
-seed: 205
-sizes: i1 32x3; i1 10x1; i1 5x26
-input i0 : world
-input i1 : camera data
-input i2 : world
-input i3 : world
-kernel k_gpu = gpu
-node n0 = query_probe in k_gpu api wgsl seed=61660
-node n1 = hardware_cell_query api scalar
-node n3 = material_shade api scalar
-edge n1.query -> n0.query
-edge i0.value -> n1.changes async
-edge i1.value -> n0.view
-edge n0.hits -> n3.hits
-edge i1.value -> n3.view
-edge i2.value -> n3.materials
-edge i3.value -> n3.lights
-output n3_colour = n3.colour
-output n0_hits = n0.hits"#,
-    r#"found: a march by screen columns panicked at an output of columns without rows
-seed: 1161
-sizes: i0 7x0, i1 7x0; i0 9x16, i1 15x15; i0 5x5, i1 5x5
-input i0 : camera data
-input i1 : camera data
-input i2 : world
-kernel k_gpu = gpu
-node n0 = column_march tilt=1
-node n1 = pinhole_camera in k_gpu api wgsl
-node n2 = top_surface update=0
-edge n1.camera -> n0.camera
-edge n2.heightfield -> n0.heightfield
-edge i0.value -> n0.view
-edge i1.value -> n1.view
-edge i2.value -> n2.changes late
-output n0_hits = n0.hits"#,
-    LATE_TONE,
-    r#"found: a walk in WGSL over a late octree, called by rays on the cpu: 431 of 1308 hits differed fused
-seed: 5
-sizes: i0 27x11, i1 27x11, i3 27x11; i0 11x27, i1 11x27, i3 11x27; i0 2x30, i1 2x30, i3 2x30
-input i0 : camera data
-input i1 : camera data
-input i2 : world
-input i3 : camera data
-kernel k_gpu = gpu
-node n0 = pixel_rays api scalar
-node n1 = pinhole_reference
-node n2 = octree_restart_walk in k_gpu api wgsl
-node n3 = sparse_octree
-node n4 = volume_probe api scalar seed=25377
-edge n1.camera -> n0.camera
-edge n2.query -> n0.query
-edge i0.value -> n0.view
-edge i1.value -> n1.view
-edge n3.volume -> n2.volume late
-edge i2.value -> n3.changes late
-edge n3.volume -> n4.volume
-edge i3.value -> n4.view
-output n0_hits = n0.hits
-output n4_samples = n4.samples"#,
-    r#"found: runs unfused, a fused frame failed: corner_discover's built code took its query as holding the parts its hits hold, the query holding none (its writer on the GPU, the query called, not compiled in)
-seed: 37
-sizes: i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x16, i2 12x16
-input i0 : camera data
-input i1 : camera data
-input i2 : camera data
-input i3 : world
-kernel k_gpu = gpu
-node n0 = volume_probe seed=1393
-node n1 = rope_octree api scalar
-node n3 = corner_discover api scalar
-node n4 = panoramic_camera in k_gpu api wgsl
-node n5 = octree_restart_walk in k_gpu api wgsl
-edge n1.volume -> n0.volume
-edge i0.value -> n0.view late
-edge i3.value -> n1.changes
-edge n1.volume -> n3.volume
-edge n4.camera -> n3.camera
-edge n5.query -> n3.query
-edge n3.children -> n3.tiles late
-edge i1.value -> n3.view
-edge i2.value -> n4.view
-edge n1.volume -> n5.volume late
-output n3_hits = n3.hits
-output n0_cursor = n0.cursor"#,
+    Held {
+        found: "runs unfused, a fused frame failed: n1.hits failed: panicked: binding 1 is not a alloc::sync::Arc<alloc::vec::Vec<mr_parts::edges::triangles::Triangle>>",
+        seed: 144,
+        sizes: "i0 12x16, i2 12x16; i0 26x6, i2 7x11; i0 5x22, i2 5x22",
+        program: |s| {
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("world").named("i1");
+            let i2 = s.input("camera data").named("i2");
+            let n0 = s.node("shadow_rays").named("n0");
+            let n1 = s.node("triangle_rays").named("n1").knob("edge", 0).knob("tie", 1).knob("plane", 0);
+            let n2 = s.node("orthographic_reference").named("n2");
+            let n3 = s.node("height_march").named("n3");
+            let n4 = s.node("faces_to_triangles").named("n4");
+            let n5 = s.node("height_mips").named("n5");
+            let n6 = s.node("met_faces").named("n6");
+            n0.read("hits", n1.out("hits"));
+            n0.read("view", i0);
+            n0.read("materials", i1);
+            n0.read("sky", i1);
+            n0.read("lights", i1);
+            n0.read("camera", n2.out("camera"));
+            n0.read("query", n3.out("query"));
+            n1.read("triangles", n4.out("triangles"));
+            n1.read("camera", n2.out("camera"));
+            n1.read("view", i0);
+            n2.read("view", i2);
+            n3.read("heightfield", n5.out("heightfield"));
+            n4.read("faces", n6.out("faces"));
+            n5.read("changes", i1).asynchronous();
+            n6.read("hits", n1.out("hits")).late();
+            n6.read("last", n6.out("faces")).late();
+            n6.read("volume", n5.out("filled"));
+            n6.read("drawn", n1.out("hits")).late();
+            s.output(n0.out("colour")).named("n0_colour");
+            s.output(n4.out("triangles")).named("n4_triangles");
+        },
+    },
+    Held {
+        found: "a GPU node bound to an empty state buffer smaller than one element the shader declares",
+        seed: 153,
+        sizes: "i0 13x25; i0 19x24; i0 25x8",
+        program: |s| {
+            let k_gpu = s.unit(&["gpu"]).named("k_gpu");
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("world").named("i1");
+            let n0 = s.node("query_probe").named("n0").within(k_gpu).api("wgsl").knob("seed", 47341);
+            let n1 = s.node("hardware_cell_query").named("n1").api("scalar");
+            n0.read("query", n1.out("query"));
+            n0.read("view", i0);
+            n1.read("changes", i1).asynchronous();
+            s.output(n0.out("hits")).named("n0_hits");
+        },
+    },
+    Held {
+        found: "the same as seed 153 through another world (then the node test_world, now an input)",
+        seed: 205,
+        sizes: "i1 32x3; i1 10x1; i1 5x26",
+        program: |s| {
+            let k_gpu = s.unit(&["gpu"]).named("k_gpu");
+            let i0 = s.input("world").named("i0");
+            let i1 = s.input("camera data").named("i1");
+            let i2 = s.input("world").named("i2");
+            let i3 = s.input("world").named("i3");
+            let n0 = s.node("query_probe").named("n0").within(k_gpu).api("wgsl").knob("seed", 61660);
+            let n1 = s.node("hardware_cell_query").named("n1").api("scalar");
+            let n3 = s.node("material_shade").named("n3").api("scalar");
+            n0.read("query", n1.out("query"));
+            n1.read("changes", i0).asynchronous();
+            n0.read("view", i1);
+            n3.read("hits", n0.out("hits"));
+            n3.read("view", i1);
+            n3.read("materials", i2);
+            n3.read("lights", i3);
+            s.output(n3.out("colour")).named("n3_colour");
+            s.output(n0.out("hits")).named("n0_hits");
+        },
+    },
+    Held {
+        found: "a march by screen columns panicked at an output of columns without rows",
+        seed: 1161,
+        sizes: "i0 7x0, i1 7x0; i0 9x16, i1 15x15; i0 5x5, i1 5x5",
+        program: |s| {
+            let k_gpu = s.unit(&["gpu"]).named("k_gpu");
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("camera data").named("i1");
+            let i2 = s.input("world").named("i2");
+            let n0 = s.node("column_march").named("n0").knob("tilt", 1);
+            let n1 = s.node("pinhole_camera").named("n1").within(k_gpu).api("wgsl");
+            let n2 = s.node("top_surface").named("n2").knob("update", 0);
+            n0.read("camera", n1.out("camera"));
+            n0.read("heightfield", n2.out("heightfield"));
+            n0.read("view", i0);
+            n1.read("view", i1);
+            n2.read("changes", i2).late();
+            s.output(n0.out("hits")).named("n0_hits");
+        },
+    },
+    Held {
+        found: "a late value not fitted to its grid, read by a writer compiled into its reader",
+        seed: 3557,
+        sizes: "i0 20x24, i1 5x12, i2 9x14; i0 12x5, i1 12x5, i2 14x9; i0 5x12, i1 5x12, i2 6x6",
+        program: |s| {
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("camera data").named("i1");
+            let i2 = s.input("camera data").named("i2");
+            let n1 = s.node("tone_curve").named("n1").api("scalar");
+            let n2 = s.node("tone_reference").named("n2").api("scalar");
+            let n3 = s.node("tone_reference").named("n3");
+            let n4 = s.node("tone_curve").named("n4").api("scalar");
+            let n5 = s.node("tone_curve").named("n5").api("scalar");
+            n1.read("view", i2);
+            n1.read("colour", n2.out("toned"));
+            n2.read("colour", n3.out("toned"));
+            n2.read("view", i0);
+            n3.read("colour", n4.out("toned"));
+            n3.read("view", i1);
+            n4.read("colour", n5.out("toned"));
+            n4.read("view", i2);
+            n5.read("colour", n4.out("toned")).late();
+            n5.read("view", i2);
+            s.output(n1.out("toned")).named("n1_toned");
+        },
+    },
+    Held {
+        found: "a walk in WGSL over a late octree, called by rays on the cpu: 431 of 1308 hits differed fused",
+        seed: 5,
+        sizes: "i0 27x11, i1 27x11, i3 27x11; i0 11x27, i1 11x27, i3 11x27; i0 2x30, i1 2x30, i3 2x30",
+        program: |s| {
+            let k_gpu = s.unit(&["gpu"]).named("k_gpu");
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("camera data").named("i1");
+            let i2 = s.input("world").named("i2");
+            let i3 = s.input("camera data").named("i3");
+            let n0 = s.node("pixel_rays").named("n0").api("scalar");
+            let n1 = s.node("pinhole_reference").named("n1");
+            let n2 = s.node("octree_restart_walk").named("n2").within(k_gpu).api("wgsl");
+            let n3 = s.node("sparse_octree").named("n3");
+            let n4 = s.node("volume_probe").named("n4").api("scalar").knob("seed", 25377);
+            n0.read("camera", n1.out("camera"));
+            n0.read("query", n2.out("query"));
+            n0.read("view", i0);
+            n1.read("view", i1);
+            n2.read("volume", n3.out("volume")).late();
+            n3.read("changes", i2).late();
+            n4.read("volume", n3.out("volume"));
+            n4.read("view", i3);
+            s.output(n0.out("hits")).named("n0_hits");
+            s.output(n4.out("samples")).named("n4_samples");
+        },
+    },
+    Held {
+        found: "runs unfused, a fused frame failed: corner_discover's built code took its query as holding the parts its hits hold, the query holding none (its writer on the GPU, the query called, not compiled in)",
+        seed: 37,
+        sizes: "i0 7x28, i1 7x28, i2 7x28; i0 22x15, i1 19x12, i2 22x15; i0 12x16, i1 12x16, i2 12x16",
+        program: |s| {
+            let k_gpu = s.unit(&["gpu"]).named("k_gpu");
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("camera data").named("i1");
+            let i2 = s.input("camera data").named("i2");
+            let i3 = s.input("world").named("i3");
+            let n0 = s.node("volume_probe").named("n0").knob("seed", 1393);
+            let n1 = s.node("rope_octree").named("n1").api("scalar");
+            let n3 = s.node("corner_discover").named("n3").api("scalar");
+            let n4 = s.node("panoramic_camera").named("n4").within(k_gpu).api("wgsl");
+            let n5 = s.node("octree_restart_walk").named("n5").within(k_gpu).api("wgsl");
+            n0.read("volume", n1.out("volume"));
+            n0.read("view", i0).late();
+            n1.read("changes", i3);
+            n3.read("volume", n1.out("volume"));
+            n3.read("camera", n4.out("camera"));
+            n3.read("query", n5.out("query"));
+            n3.read("tiles", n3.out("children")).late();
+            n3.read("view", i1);
+            n4.read("view", i2);
+            n5.read("volume", n1.out("volume")).late();
+            s.output(n3.out("hits")).named("n3_hits");
+            s.output(n0.out("cursor")).named("n0_cursor");
+        },
+    },
 ];
 
-/// A graph [`REPLAY`] holds, on the host alone: the planted finding's.
-const LATE_TONE: Held = r#"found: a late value not fitted to its grid, read by a writer compiled into its reader
-seed: 3557
-sizes: i0 20x24, i1 5x12, i2 9x14; i0 12x5, i1 12x5, i2 14x9; i0 5x12, i1 5x12, i2 6x6
-input i0 : camera data
-input i1 : camera data
-input i2 : camera data
-node n1 = tone_curve api scalar
-node n2 = tone_reference api scalar
-node n3 = tone_reference
-node n4 = tone_curve api scalar
-node n5 = tone_curve api scalar
-edge i2.value -> n1.view
-edge n2.toned -> n1.colour
-edge n3.toned -> n2.colour
-edge i0.value -> n2.view
-edge n4.toned -> n3.colour
-edge i1.value -> n3.view
-edge n5.toned -> n4.colour
-edge i2.value -> n4.view
-edge n4.toned -> n5.colour late
-edge i2.value -> n5.view
-output n1_toned = n1.toned"#;
+/// The seed of the graph [`REPLAY`] holds that runs on the host alone: the planted finding's.
+const LATE_TONE: u64 = 3557;
 
 /// How many sizes each valid graph runs at, the longest side of one, frames per size.
 const SIZES: usize = 3;
@@ -290,21 +333,16 @@ fn shown(sizes: &[Size]) -> String {
     sizes.iter().map(step).collect::<Vec<_>>().join("; ")
 }
 
-/// Graph `g` of seed `seed` run over `sizes` held as [`Held`] text: found `what` (its first
-/// line).
-fn held(what: &str, seed: u64, g: &Graph, sizes: &[Size]) -> String {
-    format!("found: {}\nseed: {seed}\nsizes: {}\n{g}", what.lines().next().unwrap_or(""), shown(sizes))
-}
-
-/// What [`Held`] text holds: what it found, its seed, graph and sizes; or why it holds none.
-fn unheld(text: &str) -> Result<(String, u64, Graph, Vec<Size>), String> {
-    let mut lines = text.splitn(4, '\n');
-    let mut line = |head: &str| lines.next().and_then(|l| l.strip_prefix(head)).map(str::to_string).ok_or(format!("no line `{head}`"));
-    let (found, seed, sizes) = (line("found: ")?, line("seed: ")?, line("sizes: ")?);
-    let seed = seed.parse().map_err(|_| format!("seed `{seed}` is no number"))?;
-    let g = Graph::parse(lines.next().unwrap_or("")).map_err(|e| format!("its graph does not read: {e}"))?;
-    let sizes = sizes_of(&g, &sizes)?;
-    Ok((found, seed, g, sizes))
+/// Graph `g` of seed `seed` run over `sizes`, which found `what` (its first line), as an entry
+/// of [`REPLAY`] or [`LEFT_OUT`] is written; or why no program builds it.
+fn held(what: &str, seed: u64, g: &Graph, sizes: &[Size]) -> Result<String, String> {
+    let (found, sizes) = (what.lines().next().unwrap_or(""), shown(sizes));
+    let program = written(g, "")?;
+    let (_, body) = program.split_once("(s: &Structure) {\n").expect("a function");
+    let body: String = body.trim_end().trim_end_matches('}').lines().map(|l| format!("        {l}\n")).collect();
+    Ok(format!(
+        "    Held {{\n        found: {found:?},\n        seed: {seed},\n        sizes: {sizes:?},\n        program: |s| {{\n{body}        }},\n    }},\n"
+    ))
 }
 
 /// Runs `p` over `sizes`, its input nodes fed generated values of them: every frame, or the
@@ -348,12 +386,11 @@ struct Tally {
     findings: Vec<String>,
 }
 
-/// A finding `what` of graph `g` of seed `seed` run over `sizes`: said with the graph held as
-/// text to paste into [`REPLAY`] or [`LEFT_OUT`].
+/// A finding `what` of graph `g` of seed `seed` run over `sizes`: said with the entry
+/// holding it to paste into [`REPLAY`] or [`LEFT_OUT`].
 fn finding(t: &mut Tally, seed: u64, g: &Graph, sizes: &[Size], what: String) {
-    let text = held(&what, seed, g, sizes);
-    assert!(!text.contains("\"#"), "a graph's text holds no `\"#`, so a raw string holds it");
-    t.findings.push(format!("seed {seed}: {what}\nheld (into REPLAY or LEFT_OUT):\nr#\"{text}\"#,"));
+    let entry = held(&what, seed, g, sizes).unwrap_or_else(|why| format!("no program builds it ({why}): {g:?}"));
+    t.findings.push(format!("seed {seed}: {what}\nheld (into REPLAY or LEFT_OUT):\n{entry}"));
 }
 
 fn one(t: &mut Tally, seed: u64) {
@@ -370,9 +407,8 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
     for e in &g.edges {
         *t.timings.entry(e.timing()).or_default() += 1;
     }
-    match Graph::parse(&g.to_string()) {
-        Ok(back) if back == g => {}
-        _ => return finding(t, seed, &g, &sizes, "its text does not read back as the same graph".into()),
+    if let Err(why) = written(&g, "") {
+        return finding(t, seed, &g, &sizes, format!("no program builds it: {why}"));
     }
     let unfused = Options { fuse: false, ..Options::default() };
     let fed = |t: &mut Tally, p: &Program| match Feeds::new(&lib, p, seed) {
@@ -595,14 +631,14 @@ fn stored_types_are_the_same_whichever_component_carries_one_first() {
 
 /// The seeds `entries` (as [`LEFT_OUT`]) leave out, each said with what it found; a finding of
 /// each entry whose seed no longer draws its graph.
-fn left_out(t: &mut Tally, entries: &[&str]) -> Vec<u64> {
+fn left_out(t: &mut Tally, entries: &[Held], graph: impl Fn(&Held) -> Graph) -> Vec<u64> {
     let lib = mr_parts::library();
     let mut seeds = vec![];
     for h in entries {
-        let (found, seed, g, _) = unheld(h).unwrap_or_else(|e| panic!("a LEFT_OUT entry holds no graph ({e}):\n{h}"));
+        let (found, seed) = (h.found, h.seed);
         println!("seed {seed} left out: {found}");
-        if sample(&lib, seed) != g {
-            t.findings.push(format!("seed {seed} no longer draws the graph this entry is about (left out for: {found}); the entry goes, or holds what the seed draws now:\n{h}"));
+        if sample(&lib, seed) != graph(h) {
+            t.findings.push(format!("seed {seed} no longer draws the graph this entry is about (left out for: {found}); the entry goes, or holds what the seed draws now"));
         }
         seeds.push(seed);
     }
@@ -614,7 +650,7 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
-    let left_out = left_out(&mut t, LEFT_OUT);
+    let left_out = left_out(&mut t, LEFT_OUT, |h| h.read().0);
     // The seeds, and whether the run is a full one (sampling further seeds where too few fused).
     let (seeds, full): (Vec<u64>, bool) = match std::env::var("MR_SAMPLED_SEED") {
         Ok(s) => (vec![s.parse().expect("MR_SAMPLED_SEED is a number")], false),
@@ -710,32 +746,35 @@ fn every_held_graph_gives_no_finding() {
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
     for h in REPLAY {
-        let (found, seed, g, sizes) = unheld(h).unwrap_or_else(|e| panic!("a REPLAY entry holds no graph ({e}):\n{h}"));
-        println!("held graph of seed {seed}, found: {found}");
-        one_graph(&mut t, seed, g, sizes);
+        let (g, sizes) = h.read();
+        println!("held graph of seed {}, found: {}", h.seed, h.found);
+        one_graph(&mut t, h.seed, g, sizes);
     }
     println!("{} held, valid {}, ran {}, refused in a region {}", REPLAY.len(), t.valid, t.ran, t.refused_in_region);
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
 }
 
-/// A finding says its graph as held text in a raw string: pasted back, the text reads as the
-/// same graph, seed and sizes, and runs.
+/// A finding says its graph as the entry to paste: every entry held is, word for word, what a
+/// finding of its graph prints, and the one of [`LATE_TONE`] runs.
 #[test]
-fn a_finding_pasted_back_holds_its_graph_and_runs() {
+fn a_finding_pasted_holds_its_graph_and_runs() {
     let _keep = mr_core::Keep::new();
-    let (_, seed, g, sizes) = unheld(LATE_TONE).unwrap();
+    let this = include_str!("sampled.rs");
+    for h in REPLAY.iter().chain(LEFT_OUT) {
+        let (g, sizes) = h.read();
+        let entry = held(h.found, h.seed, &g, &sizes).unwrap();
+        assert!(this.contains(&entry), "seed {}: not held as a finding prints it:\n{entry}", h.seed);
+    }
+    let h = REPLAY.iter().find(|h| h.seed == LATE_TONE).expect("its graph");
+    let (g, sizes) = h.read();
     let mut t = Tally::default();
-    finding(&mut t, seed, &g, &sizes, "planted: a difference\nsaid on a second line".into());
-    let said = &t.findings[0];
-    let pasted = said.split_once("r#\"").and_then(|(_, r)| r.rsplit_once("\"#")).map(|(h, _)| h).expect("a raw string");
-    let (found, again, back, back_sizes) = unheld(pasted).unwrap();
-    assert_eq!((found.as_str(), again, &back, shown(&back_sizes)), ("planted: a difference", seed, &g, shown(&sizes)));
+    finding(&mut t, h.seed, &g, &sizes, format!("{}\nsaid on a second line", h.found));
+    assert!(t.findings[0].ends_with(&held(h.found, h.seed, &g, &sizes).unwrap()), "{}", t.findings[0]);
     let mut t = Tally::default();
-    one_graph(&mut t, again, back, back_sizes);
+    one_graph(&mut t, h.seed, g, sizes);
     assert_eq!(t.ran, 1, "it runs");
     assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
 }
-
 
 /// The nodes of `g` whose component is a generator ([`Meaning::Generator`], as its declaration
 /// says): a generator feeds a graph from outside, through its inputs, and is never its node.
@@ -755,8 +794,7 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
     let mut graphs = mr_testing::shipped();
     assert!(graphs.len() > 1);
     for h in REPLAY.iter().chain(LEFT_OUT) {
-        let (found, seed, g, _) = unheld(h).unwrap();
-        graphs.push((format!("held graph of seed {seed} ({found})"), g));
+        graphs.push((format!("held graph of seed {} ({})", h.seed, h.found), h.read().0));
     }
     graphs.extend((0..SEEDS).map(|seed| (format!("seed {seed}"), sample(&lib, seed))));
     let with: Vec<String> = graphs
@@ -818,12 +856,13 @@ fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
 fn a_seed_left_out_for_a_graph_it_no_longer_draws_is_a_finding() {
     let lib = mr_parts::library();
     let g = sample(&lib, 0);
-    let entry = |seed: u64| held("planted", seed, &g, &sized(&g, seed));
+    // Entries of seeds 0 and 1, each holding what seed 0 draws.
+    let entry = |seed: u64| Held { found: "planted", seed, sizes: "-", program: |_| {} };
     let mut t = Tally::default();
-    assert_eq!(left_out(&mut t, &[&entry(0)]), [0]);
+    assert_eq!(left_out(&mut t, &[entry(0)], |_| g.clone()), [0]);
     assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
     assert_ne!(sample(&lib, 1), g, "seeds 0 and 1 draw different graphs");
-    assert_eq!(left_out(&mut t, &[&entry(1)]), [1]);
+    assert_eq!(left_out(&mut t, &[entry(1)], |_| g.clone()), [1]);
     assert_eq!(t.findings.len(), 1);
     assert!(t.findings[0].starts_with("seed 1 no longer draws the graph this entry is about"), "{}", t.findings[0]);
 }

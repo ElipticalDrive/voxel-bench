@@ -34,7 +34,7 @@ pub fn stretch() -> Result<Option<f64>, String> {
 /// wanted. Gives each frame's time (seconds) and the circumstance's name.
 pub fn time(graph: &str, size: Option<[u32; 2]>, frames: usize, frame: impl FnMut() -> Result<(), String>) -> Result<(Vec<f64>, String), String> {
     let (cap, want) = rates()?;
-    let circumstance = Circumstance { graph: graph.into(), size: said(size), name: "the view in the text".into() };
+    let circumstance = Circumstance { graph: graph.into(), size: said(size), name: "the view in the graph".into() };
     let mut pacer = Pacer::new(cap.or(want), want, circumstance.clone())?;
     let times = speed::timed(&mut pacer, &mut Wall::new(), 3, frames.max(1), frame)?;
     let mut ms: Vec<f64> = times.iter().map(|t| t * 1e3).collect();
@@ -74,7 +74,7 @@ fn commit() -> String {
 /// What a `time` run measured, for its entries.
 pub struct Measured<'a> {
     pub path: &'a str,
-    pub text: &'a str,
+    pub graph: &'a mr_core::Graph,
     pub knobs: Vec<String>,
     pub size: Option<[u32; 2]>,
     pub devices: Vec<String>,
@@ -86,11 +86,11 @@ pub struct Measured<'a> {
 }
 
 /// The entries of a run: its frame times, and each build's time and size.
-pub fn entries(m: &Measured) -> Vec<Entry> {
+pub fn entries(m: &Measured) -> Result<Vec<Entry>, String> {
     let mut knobs = m.knobs.clone();
     knobs.sort();
     let what = What {
-        graph: speed::identity(m.text),
+        graph: speed::identity(&mr_core::structure::written(m.graph, "")?),
         name: m.path.into(),
         knobs: knobs.join(" "),
         sizes: said(m.size),
@@ -100,7 +100,7 @@ pub fn entries(m: &Measured) -> Vec<Entry> {
         build: String::new(),
     };
     let under = Under { machine: speed::machine(), commit: commit(), options: m.options.clone() };
-    speed::entries(&what, &under, &m.times, m.builds)
+    Ok(speed::entries(&what, &under, &m.times, m.builds))
 }
 
 /// Judges `entries` against the record ([`speed::path`]) and prints each judgement; with

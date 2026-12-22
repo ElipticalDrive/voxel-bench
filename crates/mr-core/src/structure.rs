@@ -1,6 +1,6 @@
 //! A renderer's structure as a Rust program builds it: the program creates objects (input
 //! nodes, nodes, units, outputs) and hands each a reference to the objects it reads; the
-//! structure it built is a [`Graph`], the same as graph text saying it reads to.
+//! structure it built is a [`Graph`]; [`written`] gives the program back.
 //!
 //! ```
 //! use mr_core::structure::{Gate, Structure};
@@ -31,7 +31,8 @@
 //! both.member("near", near.out("out")).member("far", far.out("out"));
 //! s.node("some_reader").read("pair", both);
 //! s.node("some_probe").read("far", both.out("far"));
-//! assert_eq!(s.graph().unwrap().groups[0].to_string(), "both : some members near=some_near.out far=some_far.out");
+//! let group = &s.graph().unwrap().groups[0];
+//! assert_eq!((group.name.as_str(), group.members.len()), ("both", 2));
 //! ```
 //!
 //! An object keeps its place among those of its kind in the order they were created, an edge
@@ -67,7 +68,7 @@ pub use written::written;
 pub enum Setting {
     /// The number itself.
     Number(f64),
-    /// A mode by name, or a number in words: what graph text writes after `=`.
+    /// A mode by name, or a number in words.
     Word(String),
 }
 
@@ -435,21 +436,16 @@ impl Structure {
             }
             g.outputs.push((name, end(&o.from)));
         }
-        said_by_text(&g)?;
         Ok(g)
     }
 }
 
-/// Refuses a graph its own text does not read back to: one holding a name graph text cannot
-/// (with a space in it, say), or something only the system sets. What the text cannot say of
-/// its units is no such thing: the API says it.
-fn said_by_text(g: &Graph) -> Result<(), String> {
-    let g = &Graph { topology: g.topology.as_text_says(), ..g.clone() };
-    let text = g.to_string();
-    match Graph::parse(&text) {
-        Ok(read) if read == *g => Ok(()),
-        Ok(_) => Err(format!("graph text cannot say this structure; it would read as another:\n{text}")),
-        Err(e) => Err(format!("graph text cannot say this structure ({e}):\n{text}")),
+/// Refuses `name` as the name of a `kind`: names are said joined to a port's or a knob's
+/// (`NODE.PORT`, `NODE.KNOB=VALUE`), so one is a word holding neither `.` nor `=`.
+fn named_well(kind: &str, name: &str) -> Result<(), String> {
+    match name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '.' || c == '=') {
+        true => Err(format!("{kind} `{name}`: a name is one word without `.` or `=`")),
+        false => Ok(()),
     }
 }
 
@@ -463,6 +459,7 @@ fn names<'a>(
     let made: Vec<_> = made.collect();
     let mut taken = BTreeSet::new();
     for name in others.into_iter().chain(made.iter().filter_map(|m| m.0)) {
+        named_well(kind, name)?;
         if !taken.insert(name.clone()) {
             return Err(format!("more than one {kind} named `{name}`"));
         }
@@ -470,13 +467,16 @@ fn names<'a>(
     let mut name = |(given, is): (Option<&String>, String)| match given {
         Some(name) => name.clone(),
         None => {
+            let is = is.replace('.', "_");
             let numbered = (2..).map(|n| format!("{is}{n}"));
             let free = std::iter::once(is.clone()).chain(numbered).find(|n| !taken.contains(n)).expect("endless");
             taken.insert(free.clone());
             free
         }
     };
-    Ok(made.into_iter().map(&mut name).collect())
+    let all: Vec<String> = made.into_iter().map(&mut name).collect();
+    all.iter().try_for_each(|n| named_well(kind, n))?;
+    Ok(all)
 }
 
 impl<'s> Unit<'s> {

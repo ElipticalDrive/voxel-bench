@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use mr_core::{Access, Builds, Component, Domain, FnDecl, Graph, Options, Out, Port, Program, Read, Write};
 use mr_parts::planted;
+use mr_testing::{built, placed};
 
 /// What the test finds in the library: the colour port, the frame's port and its domain, the
 /// frame's input type, the form's knob, the native API and the API of text.
@@ -110,16 +111,20 @@ fn library() -> mr_core::Library {
 /// The graph at `headroom`, its outputs `half` and, if `both`, `bright` (an edge observed is not
 /// fused), its nodes on the GPU if `gpu`.
 fn graph(headroom: u32, both: bool, gpu: bool) -> Graph {
-    let (f, at) = (found(), if gpu { " in gpu" } else { "" });
-    let text = format!(
-        "{}input view : {} w=8 h=4 {}={headroom}\nnode b = bright{at}\nnode h = half{at}\n\
-         edge view -> b.view\nedge view -> h.view\nedge b.colour -> h.colour\noutput half = h.colour\n{}",
-        if gpu { "kernel gpu = gpu\n" } else { "" },
-        f.input,
-        f.knob,
-        if both { "output bright = b.colour\n" } else { "" },
-    );
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+    let f = found();
+    built(|s| {
+        let unit = gpu.then(|| s.unit(&["gpu"]).named("gpu"));
+        let view = s.input(&f.input).named("view").field("w", 8).field("h", 4).field(f.knob, headroom as i32);
+        let b = placed(s.node("bright").named("b"), unit);
+        let h = placed(s.node("half").named("h"), unit);
+        b.read("view", view);
+        h.read("view", view);
+        h.read("colour", b.out("colour"));
+        s.output(h.out("colour")).named("half");
+        if both {
+            s.output(b.out("colour")).named("bright");
+        }
+    })
 }
 
 /// The first value of each output of one frame (every value of it alike), or none where the

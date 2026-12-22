@@ -210,7 +210,7 @@ placement_chunks!(
 /// finding them cost.
 struct Placements {
     all: Vec<(&'static str, Graph)>,
-    /// Components of the type of the node of the most alternatives, per graph file, summed:
+    /// Components of the type of the node of the most alternatives, per graph, summed:
     /// those tried there.
     candidates: usize,
     /// Graphs compiled to find which of them compile.
@@ -221,7 +221,7 @@ struct Placements {
 
 static PLACEMENTS: OnceLock<Option<Placements>> = OnceLock::new();
 
-/// Every graph to try on the GPU: per graph file (its name), each variant of its node of the
+/// Every graph to try on the GPU: per graph (its name), each variant of its node of the
 /// most alternatives ([`most_varied`]; a component of its node type) that compiles at all (one
 /// refused in both units for more than what cannot be reached here fails), each set of nodes
 /// in the `gpu` unit.
@@ -328,14 +328,14 @@ fn alternatives_are_of_the_slot_s_subtype() {
 
 /// The placements are found once and only components of the type of the node of the most
 /// alternatives are compiled in its place: at most two compiles each (default unit, then
-/// `gpu`), fewer than trying every component of the library in each graph file.
+/// `gpu`), fewer than trying every component of the library in each graph.
 #[test]
 fn placements_are_found_once_from_components_of_the_slots_type() {
     let _keep = mr_core::Keep::new();
     let Some(p) = PLACEMENTS.get_or_init(find_placements) else { return };
     let n = mr_parts::library().components().len();
     println!(
-        "{} placements from {} candidates ({n} components, 2 graph files): {} compiles, {} components made",
+        "{} placements from {} candidates ({n} components, 2 graphs): {} compiles, {} components made",
         p.all.len(),
         p.candidates,
         p.compiled,
@@ -381,7 +381,7 @@ fn every_placement_matches_reference(chunk: usize) {
     eprintln!("chunk {chunk}: {valid} placements valid and matching, {lacking} lacking code or a stored form");
 }
 
-/// At least two placements of each graph file compile (the chunks run each placement, this only
+/// At least two placements of each graph compile (the chunks run each placement, this only
 /// compiles them).
 #[test]
 fn at_least_two_placements_of_each_graph_are_valid() {

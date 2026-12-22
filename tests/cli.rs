@@ -79,7 +79,7 @@ fn multirenderer(args: &[&str]) -> (bool, String, String) {
 fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     for (args, has) in [
         (&["show", "spine", "--bogus"][..], "--unfused"),
-        (&["run", "spine", "--bogus=3"], "--reference=PATH"),
+        (&["run", "spine", "--bogus=3"], "--reference=GRAPH"),
         (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
         (&["time", "spine", "--seconds=3"], "--judge"),
         (&["time", "spine", "--stretch=3"], "--judge"),
@@ -122,57 +122,63 @@ fn a_remake_without_the_kind_gained_is_refused() {
     assert!(!ok && said.contains("--moved needs the reason"), "{said}");
 }
 
-/// A knob given on the command line or in graph text by a mode's name is the mode's number;
-/// one that is none of the modes is refused naming them.
+/// A knob given on the command line by a mode's name is the mode's number;
+/// one that is none of the modes is refused naming them. (The first shipped renderer on the
+/// host alone with a node whose component has such a knob.)
 #[test]
 fn a_knob_takes_the_name_of_a_mode() {
-    let dir = std::env::temp_dir().join(format!("mr-cli-modes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let text = mr_testing::graph_text("faces.rs");
-    let (named, number) = (dir.join("named.graph"), dir.join("number.graph"));
-    let with = |v: &str| text.replace("node exposed = exposed_faces", &format!("node exposed = exposed_faces update={v}"));
-    std::fs::write(&named, with("rebuild")).unwrap();
-    std::fs::write(&number, with("0")).unwrap();
-    let (ok, a, said) = multirenderer(&["show", named.to_str().unwrap()]);
-    assert!(ok, "{said}");
-    let (_, b, _) = multirenderer(&["show", number.to_str().unwrap()]);
-    assert_eq!(a.lines().filter(|l| l.starts_with("edge")).collect::<Vec<_>>(), b.lines().filter(|l| l.starts_with("edge")).collect::<Vec<_>>());
-    let (ok, _, said) = multirenderer(&["show", "crates/mr-parts/programs/faces.rs", "exposed.update=rebuild"]);
-    assert!(ok, "{said}");
-    let (ok, _, said) = multirenderer(&["show", "crates/mr-parts/programs/faces.rs", "exposed.update=bogus"]);
-    assert!(!ok && said.contains("`bogus`") && said.contains("rebuild = 0"), "{said}");
-    std::fs::write(&named, with("bogus")).unwrap();
-    let (ok, _, said) = multirenderer(&["show", named.to_str().unwrap()]);
-    assert!(!ok && said.contains("`bogus`") && said.contains("patch = 1"), "{said}");
-    let _ = std::fs::remove_dir_all(&dir);
+    let lib = mr_parts::library();
+    let moded = |n: &mr_core::graph::NodeSpec| {
+        let knob = lib.component(&n.component)?.knobs.into_iter().find(|k| !k.modes.is_empty())?;
+        Some((format!("{}.{}", n.id, knob.name), knob.modes))
+    };
+    let shipped = mr_testing::shipped();
+    let hosted = shipped.iter().filter(|(_, g)| g.topology.units.is_empty());
+    let (name, (knob, modes)) = hosted.flat_map(|(name, g)| g.nodes.iter().map(move |n| (name, n))).find_map(|(name, n)| Some((name, moded(n)?))).expect("a knob with modes");
+    let edges = |value: &str| {
+        let (ok, said, why) = multirenderer(&["show", name, &format!("{knob}={value}")]);
+        assert!(ok, "{why}");
+        said.lines().filter(|l| l.starts_with("// edge ")).map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(edges(modes[0].name), edges(&modes[0].value.to_string()));
+    let (ok, _, said) = multirenderer(&["show", name, &format!("{knob}=bogus")]);
+    assert!(!ok && said.contains("`bogus`") && modes.iter().all(|m| said.contains(&format!("{} = {}", m.name, m.value))), "{said}");
 }
 
-/// `show` writes each edge's notes on its own line, though a feature the view does not request
-/// leaves one out.
+/// `show` prints the program building the graph, then each edge with what came of it, though a
+/// feature the view does not request leaves one out.
 #[test]
-fn show_pairs_edges_with_their_lines_by_identity() {
-    let dir = std::env::temp_dir().join(format!("mr-cli-show-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let text = mr_testing::graph_text("spine");
-    let lit = dir.join("lit.graph");
-    std::fs::write(&lit, &text).unwrap();
-    let (ok, said, err) = multirenderer(&["show", lit.to_str().unwrap()]);
+fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
+    let program = mr_parts::program("spine").unwrap();
+    let (ok, said, err) = multirenderer(&["show", "spine"]);
     assert!(ok, "{err}");
-    let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
+    assert!(said.starts_with(program.text), "{said}");
+    let edges = program.graph().unwrap().edges;
+    let line = |said: &str, edge: &str| said.lines().find(|l| l.starts_with(&format!("// edge {edge}: "))).unwrap_or_else(|| panic!("{edge} in\n{said}")).to_string();
+    edges.iter().for_each(|e| { line(&said, &format!("{} -> {}", e.from, e.to)); });
     // Each line its own edge's notes: what it holds of the view's features among them.
-    assert!(line("edge world.value -> shade.lights").contains("`shade` reads it"), "{said}");
-    assert!(line("edge view.value -> prim.view").contains("`prim` reads it") && line("edge view.value -> prim.view").contains("holds lighting"), "{said}");
+    assert!(line(&said, "world.value -> shade.lights").contains("`shade` reads it"), "{said}");
+    let view = line(&said, "view.value -> prim.view");
+    assert!(view.contains("`prim` reads it") && view.contains("holds lighting"), "{said}");
     // A feature the view does not request leaves an edge out: the line says so, the others keep
     // their notes.
-    let off = dir.join("off.graph");
-    std::fs::write(&off, text.replacen(" lighting=1", " lighting=0", 1)).unwrap();
-    let (ok, said, err) = multirenderer(&["show", off.to_str().unwrap()]);
+    let (ok, said, err) = multirenderer(&["show", "spine", "view.lighting=0"]);
     assert!(ok, "{err}");
-    let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
-    assert!(line("edge world.value -> shade.lights").contains("left out"), "{said}");
-    assert!(line("edge view.value -> shade.view").contains("`shade` reads it"), "{said}");
-    assert!(line("edge view.value -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(line(&said, "world.value -> shade.lights").contains("left out"), "{said}");
+    assert!(line(&said, "view.value -> shade.view").contains("`shade` reads it"), "{said}");
+    assert!(line(&said, "view.value -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
+}
+
+/// Every command takes a renderer by its name alone: a file is refused, saying so, and a name
+/// that is none names those there are; also where a worker process would run it.
+#[test]
+fn a_renderer_is_given_by_its_name_alone() {
+    for args in [&["show"][..], &["program"], &["compare", "spine"], &["time"], &["readback"], &["run"], &["run", "--process", "--no-check"]] {
+        for (given, says) in [("some/where.graph", "no file is read"), ("nobody", "there are: ")] {
+            let (ok, _, said) = multirenderer(&[args, &[given]].concat());
+            assert!(!ok && said.contains(&format!("no renderer is named `{given}`")) && said.contains(says), "{args:?}: {said}");
+        }
+    }
 }
 
 /// The default reference is found wherever the command is run from.

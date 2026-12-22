@@ -21,7 +21,7 @@ fn flown(f: &Flight, fast: bool) -> (Pose, Pose, f64) {
 
 #[test]
 fn without_options_the_flight_is_the_default() {
-    assert_eq!(given(&["fly", "a.graph", "--cap=60"]), Flight::default());
+    assert_eq!(given(&["fly", "spine", "--cap=60"]), Flight::default());
     let (keys, dragged, up) = flown(&given(&[]), false);
     assert_eq!(keys, Pose { eye: [0.0, 5.0, 0.0], yaw: 0.75, pitch: 0.75 });
     assert_eq!(dragged, Pose { eye: [0.0; 3], yaw: 0.05, pitch: 0.05 });

@@ -1,7 +1,7 @@
 //! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
 //! planted pass-through component is made for each stored type of the library; the graphs
 //! with a pose are the shipped ones and their input found by what the program says of it.
-use mr_testing::{frame, graph, graph_text};
+use mr_testing::{frame, graph};
 use mr_parts::image::Image;
 use std::{
     env,
@@ -198,7 +198,7 @@ fn unread_mismatched_and_shown_inputs() {
 }
 
 /// The input of `g` (it has one) and the words of its value with its type's first field set
-/// to `v`, as the text would give it.
+/// to `v`, as the graph would give it.
 fn moved(g: &Graph, lib: &Library, v: f64) -> InputValue {
     let i = g.inputs.iter().find(|i| i.name == "view").expect("an input `view`");
     let port = input::stored_type(lib, &i.ty).unwrap();
@@ -207,10 +207,10 @@ fn moved(g: &Graph, lib: &Library, v: f64) -> InputValue {
 }
 
 /// The spine's pose given through its input by the caller equals the same pose given in the
-/// graph text, frame by frame; setting it builds nothing (fused code built before the first
+/// graph, frame by frame; setting it builds nothing (fused code built before the first
 /// frame) and the next frame moves.
 #[test]
-fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
+fn a_pose_set_by_the_caller_equals_one_given_in_the_graph() {
     let lib = mr_parts::library();
     let wait = Options { builds: Builds::Wait, ..Options::default() };
     let g = graph("spine");
@@ -232,15 +232,14 @@ fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
     assert_eq!(set.builds().len(), before, "setting an input built something");
 }
 
-/// Serves a graph's text as a worker, when this test binary is run again as one.
+/// Serves the renderer named as a worker, when this test binary is run again as one.
 #[test]
 fn child() {
     if env::var(CHILD).is_err() || !worker::asked_to_serve() {
         return;
     }
-    worker::serve(|text| {
-        let g = Graph::parse(text)?;
-        Program::compile(&g, &mr_parts::library()).map_err(|e| format!("{e:?}"))
+    worker::serve(|name| {
+        Program::compile(&graph(name), &mr_parts::library()).map_err(|e| format!("{e:?}"))
     })
     .unwrap();
 }
@@ -249,7 +248,6 @@ fn child() {
 /// on one on a thread: equal frames, and the value shows.
 #[test]
 fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
-    let text = graph_text("spine");
     let lib = mr_parts::library();
     let g = graph("spine");
     let (name, element, words) = moved(&g, &lib, 3.0);
@@ -259,7 +257,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     });
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
-    let process = Worker::start("process", command, &text);
+    let process = Worker::start("process", command, "spine");
     let inputs: Vec<(String, String)> = mr_parts::inputs_of(&g);
     // The worlds fed to each, alike.
     let (mut fed_thread, mut fed_process) = (mr_testing::feeder(&inputs), mr_testing::feeder(&inputs));
@@ -442,7 +440,7 @@ fn binary() -> Option<std::path::PathBuf> {
     (built.success() && bin.exists()).then_some(bin)
 }
 
-/// The same graph file, unchanged, run with its output connected to nothing, to a words file,
+/// The same renderer, unchanged, run with its output connected to nothing, to a words file,
 /// to an image file and (where a display exists) to a window: by the program here through
 /// `sink`, and by `multirenderer run` with `OUTPUT=SINK` arguments (the renderer on a thread and
 /// in a worker process). The words handed over are
@@ -493,7 +491,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let shot = thread.shoot_with(vec![], inputs, true).wait().unwrap().outputs.unwrap();
     assert_eq!(shot[0].words, headless.words, "the window's renderer");
 
-    // By the binary, the graph file as it is.
+    // By the binary, the renderer as it is.
     let Some(bin) = binary() else {
         panic!("the binary multirenderer could not be built");
     };

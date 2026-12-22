@@ -441,17 +441,9 @@ fn observing_on_and_off_while_running() {
     }
 }
 
+/// Two observations, or an observation and an output, of one name are refused.
 #[test]
-fn the_text_names_observed_edges() {
-    let text = "input size : Size w=4 h=4\nnode a = x\nnode b = y\nedge a.out -> b.in late observe seen gate latency=1\nedge size -> b.size observe s\n";
-    let g = Graph::parse(text).unwrap();
-    assert_eq!(g.edges[0].observe.as_deref(), Some("seen"));
-    assert!(g.edges[0].late && g.edges[0].gates.len() == 1);
-    assert_eq!(g.edges[1].observe.as_deref(), Some("s"));
-    assert_eq!(Graph::parse(&g.to_string()).unwrap(), g);
-    assert!(Graph::parse("edge a.out -> b.in observe seen late").is_err());
-    assert!(Graph::parse("edge a.out -> b.in observe").is_err());
-    // Two observations, or an observation and an output, of one name.
+fn a_name_observed_by_is_taken_once() {
     let edits = 0.0;
     let mut g = graph("spine");
     g.edges[0].observe = Some("image".into());

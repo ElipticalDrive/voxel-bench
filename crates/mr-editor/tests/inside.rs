@@ -1,7 +1,7 @@
 //! Looking inside, without a window: every type and value of the shipped graphs shown some way;
 //! a field's colours, legend and categories; the element at a pixel; edges observed by the
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
-use mr_testing::graph_text;
+use mr_editor::doc::graph_text;
 use std::{
     fs,
     sync::Arc,
@@ -443,7 +443,7 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let wider = format!("{tmp}/{}far-end.graph", "a-very-long-common-start/".repeat(40));
     for p in [&wide, &wider] {
         fs::create_dir_all(std::path::Path::new(p).parent().unwrap()).unwrap();
-        fs::write(p, mr_testing::graph_text("spine")).unwrap();
+        fs::write(p, graph_text("spine").unwrap()).unwrap();
     }
     let mut texts = painted(&mut app, &ctx, 0.0, vec![]);
     app.editor.recent = vec![wide.clone().into(), wider.into()];
@@ -843,7 +843,7 @@ fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rec
 /// `before` set first).
 fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
     let path = scratch().join(name);
-    fs::write(&path, graph_text("spine")).unwrap();
+    fs::write(&path, graph_text("spine").unwrap()).unwrap();
     let mut app = App::new(&[], None);
     for c in before.iter().copied().chain([format!("open {}", path.display()).as_str()]) {
         app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));

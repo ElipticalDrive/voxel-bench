@@ -23,7 +23,7 @@ const FPS: f64 = 60.0;
 const P: f64 = 1.0 / FPS;
 
 fn here(name: &str) -> Circumstance {
-    Circumstance { graph: "planted.graph".into(), size: "64x48".into(), name: name.into() }
+    Circumstance { graph: "planted".into(), size: "64x48".into(), name: name.into() }
 }
 
 /// `durations` (in periods) run under `cap` against 60 fps, starting at `start` seconds.
@@ -151,7 +151,7 @@ fn two_circumstances_are_reported_apart() {
     assert_eq!((all[1].served, all[1].periods), (20, 40));
     assert!(near(all[0].late_worst, 0.0) && near(all[1].late_worst, 0.5 * P));
     assert!(near(all[0].interval_range, 0.0) && near(all[1].interval_range, 0.0), "intervals only within a stretch");
-    assert!(all[0].to_string().starts_with("planted.graph at 64x48, first view against 60 fps"));
+    assert!(all[0].to_string().starts_with("planted at 64x48, first view against 60 fps"));
     assert!(pacer.judge().is_empty(), "taken: the record is empty");
 }
 

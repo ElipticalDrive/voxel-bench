@@ -919,7 +919,7 @@ fn the_open_picker_opens_the_first_graph_file_typed_for() {
     // A node type the spine has not whose name no description of a file without it holds.
     let spine = mr_testing::graph("spine");
     let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
-    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && mr_parts::graph_text(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
+    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && mr_editor::doc::graph_text(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
     let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
     let mut h = Hand::new("spine", "");
     h.click(h.find("📂 Open").center());

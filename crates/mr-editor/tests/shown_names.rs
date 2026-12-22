@@ -15,7 +15,7 @@ fn rust_named(texts: &[(String, String)]) -> Vec<String> {
 
 /// The shipped renderers' graph text, by name.
 fn graphs() -> Vec<(String, String)> {
-    mr_parts::programs().iter().map(|p| (p.name.to_string(), p.graph_text().unwrap())).collect()
+    mr_parts::programs().iter().map(|p| (p.name.to_string(), mr_editor::doc::graph_text(p.name).unwrap())).collect()
 }
 
 #[test]

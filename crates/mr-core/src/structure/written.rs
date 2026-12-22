@@ -1,7 +1,7 @@
 //! A graph written as the Rust program building it.
 use std::{collections::BTreeSet, fmt::Write};
 
-use super::said_by_text;
+use super::named_well;
 use crate::{
     Graph, UnitSpec,
     graph::{End, INPUT_PORT},
@@ -30,6 +30,7 @@ fn variable(name: &str, taken: &mut BTreeSet<String>) -> String {
 /// A value as Rust writes it: a whole number without its point.
 fn value(v: f64) -> String {
     match v {
+        _ if v.is_nan() => "f64::NAN".into(),
         _ if v.is_infinite() => if v > 0.0 { "f64::INFINITY" } else { "f64::NEG_INFINITY" }.into(),
         _ if v.fract() == 0.0 && v.abs() <= i32::MAX.into() && !(v == 0.0 && v.is_sign_negative()) => format!("{v}"),
         _ => format!("{v:?}"),
@@ -57,14 +58,21 @@ fn list(devices: &[String]) -> String {
 }
 
 /// The Rust program building `graph`, headed by `description` (what it is): a module whose `program` builds it in the
-/// [`Structure`](super::Structure) given. Refused where the program could not build it: a graph
-/// that graph text does not say, or whose edges, nodes and outputs name what is not there.
+/// [`Structure`](super::Structure) given. Refused where no program could build it: a graph
+/// holding what only the system sets, a name that is none, an edge marked twice, or edges, nodes
+/// and outputs naming what is not there.
 pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
-    said_by_text(graph)?;
+    // Every field named: one added is either written below or the system's.
+    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, places: _ } = graph;
+    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked];
+    if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
+        return Err("it holds what only the system sets".into());
+    }
     let mut taken = BTreeSet::new();
     let mut named = |what: &str, names: Vec<&String>| -> Result<Vec<(String, String)>, String> {
         let mut all: Vec<(String, String)> = vec![];
         for name in names {
+            named_well(what, name)?;
             if all.iter().any(|(n, _)| n == name) {
                 return Err(format!("more than one {what} named `{name}`"));
             }
@@ -72,16 +80,16 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
         }
         Ok(all)
     };
-    let objects = graph.inputs.iter().map(|i| &i.name).chain(graph.nodes.iter().map(|n| &n.id));
-    let objects = objects.chain(graph.groups.iter().map(|g| &g.name)).collect();
+    let objects = inputs.iter().map(|i| &i.name).chain(nodes.iter().map(|n| &n.id));
+    let objects = objects.chain(groups.iter().map(|g| &g.name)).collect();
     let objects = named("input node, node or group", objects)?;
-    let units = named("unit", graph.topology.units.iter().map(|u| &u.name).collect())?;
+    let units = named("unit", topology.units.iter().map(|u| &u.name).collect())?;
     let of = |all: &[(String, String)], what: &str, name: &str| {
         let found = all.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
         found.ok_or_else(|| format!("no {what} is named `{name}`"))
     };
-    let is_input = |name: &str| graph.inputs.iter().any(|i| i.name == name);
-    let is_group = |name: &str| graph.groups.iter().any(|g| g.name == name);
+    let is_input = |name: &str| inputs.iter().any(|i| i.name == name);
+    let is_group = |name: &str| groups.iter().any(|g| g.name == name);
     let read = |end: &End| match (is_input(&end.node), end.port == INPUT_PORT) {
         (true, true) => of(&objects, "input node", &end.node),
         (true, false) => Err(format!("input node `{}` gives `{INPUT_PORT}`, not `{}`", end.node, end.port)),
@@ -89,12 +97,12 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
         (false, _) => Ok(format!("{}.out({:?})", of(&objects, "node", &end.node)?, end.port)),
     };
     // An object nothing refers to is held by no variable.
-    let ends = graph.edges.iter().flat_map(|e| [&e.from, &e.to]).chain(graph.outputs.iter().map(|o| &o.1));
-    let ends = ends.chain(graph.groups.iter().flat_map(|g| &g.members).map(|m| &m.1));
+    let ends = edges.iter().flat_map(|e| [&e.from, &e.to]).chain(outputs.iter().map(|o| &o.1));
+    let ends = ends.chain(groups.iter().flat_map(|g| &g.members).map(|m| &m.1));
     let used: BTreeSet<&str> = ends.map(|e| e.node.as_str()).collect();
     let bound = |used: bool, variable: String| if used { format!("let {variable} = ") } else { String::new() };
 
-    let gated = graph.edges.iter().any(|e| !e.gates.is_empty());
+    let gated = edges.iter().any(|e| !e.gates.is_empty());
     let mut out = String::new();
     for line in description.lines() {
         writeln!(out, "{}", format!("//! {line}").trim_end()).unwrap();
@@ -103,9 +111,8 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     writeln!(out, "/// Builds it in `s`.").unwrap();
     writeln!(out, "pub fn program(s: &Structure) {{").unwrap();
     // A unit driven by one stated later is given it once every unit is there.
-    let topology = &graph.topology;
     for UnitSpec { name, devices, cores, driver, .. } in topology.units.iter().filter(|u| !u.is_group()) {
-        let refers = graph.nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
+        let refers = nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
         let used = refers.flatten().chain(topology.units.iter().flat_map(|u| &u.members)).any(|u| u == name) || driver.is_some();
         let lead = format!("{}s.unit({})", bound(used, of(&units, "unit", name)?), list(devices));
         let named = [format!(".named({name:?})")].into_iter();
@@ -117,19 +124,19 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     }
     for group in topology.units.iter().filter(|u| u.is_group()) {
         let members = group.members.iter().map(|m| of(&units, "unit", m)).collect::<Result<Vec<_>, _>>()?;
-        let used = graph.nodes.iter().any(|n| n.unit.as_ref() == Some(&group.name));
+        let used = nodes.iter().any(|n| n.unit.as_ref() == Some(&group.name));
         let lead = format!("{}s.work_group(&[{}])", bound(used, of(&units, "unit", &group.name)?), members.join(", "));
         statement(&mut out, &lead, &[format!(".named({:?})", group.name)]);
     }
     if let Some(name) = &topology.default {
         statement(&mut out, &format!("s.default_unit({})", of(&units, "unit", name)?), &[]);
     }
-    for i in &graph.inputs {
+    for i in inputs {
         let variable = bound(used.contains(i.name.as_str()), of(&objects, "input node", &i.name)?);
         let calls: Vec<String> = [format!(".named({:?})", i.name)].into_iter().chain(sets(".field", &i.fields)).collect();
         statement(&mut out, &format!("{variable}s.input({:?})", i.ty), &calls);
     }
-    for n in &graph.nodes {
+    for n in nodes {
         let variable = bound(used.contains(n.id.as_str()), of(&objects, "node", &n.id)?);
         let mut calls = vec![format!(".named({:?})", n.id)];
         if let Some(k) = &n.unit {
@@ -144,11 +151,11 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     }
     // A group given one stated later is given its members once every group is there.
     let mut later = vec![];
-    for (k, g) in graph.groups.iter().enumerate() {
+    for (k, g) in groups.iter().enumerate() {
         let variable = of(&objects, "group", &g.name)?;
         let given = |(m, from): &(String, End)| Ok(format!(".member({m:?}, {})", read(from)?));
         let members = g.members.iter().map(given).collect::<Result<Vec<String>, String>>()?;
-        let waits = g.members.iter().any(|(_, from)| graph.groups[k..].iter().any(|h| h.name == from.node));
+        let waits = g.members.iter().any(|(_, from)| groups[k..].iter().any(|h| h.name == from.node));
         let lead = format!("{}s.group({:?})", bound(waits || used.contains(g.name.as_str()), variable.clone()), g.ty);
         let named = format!(".named({:?})", g.name);
         if waits {
@@ -161,7 +168,7 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     for (variable, members) in &later {
         statement(&mut out, variable, members);
     }
-    for e in &graph.edges {
+    for e in edges {
         if is_group(&e.to.node) {
             return Err(format!("edge {} -> {}: a group reads nothing: its members are given where it is stated", e.from, e.to));
         }
@@ -176,13 +183,24 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
             (e.late, ".late()"),
             (e.asynchronous, ".asynchronous()"),
         ];
+        if marks.iter().filter(|m| m.0).count() > 1 {
+            return Err(format!("edge {} -> {}: marked more than once", e.from, e.to));
+        }
         let mut calls: Vec<String> = marks.iter().filter(|m| m.0).map(|m| m.1.to_string()).collect();
         calls.extend(sets(".knob", &e.knobs));
         calls.extend(e.observe.iter().map(|n| format!(".observe({n:?})")));
         calls.extend(e.gates.iter().map(|g| format!(".gate(Gate::default(){})", sets(".knob", &g.knobs).collect::<String>())));
         statement(&mut out, &lead, &calls);
     }
-    for (name, end) in &graph.outputs {
+    let shown = outputs.iter().map(|o| &o.0).chain(edges.iter().filter_map(|e| e.observe.as_ref()));
+    let mut taken = BTreeSet::new();
+    for name in shown {
+        named_well("output or observed edge", name)?;
+        if !taken.insert(name) {
+            return Err(format!("more than one output or observed edge named `{name}`"));
+        }
+    }
+    for (name, end) in outputs {
         statement(&mut out, &format!("s.output({})", read(end)?), &[format!(".named({name:?})")]);
     }
     writeln!(out, "}}").unwrap();

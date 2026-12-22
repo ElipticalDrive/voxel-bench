@@ -51,12 +51,13 @@ pub const SEEN: Duration = Duration::from_secs(10);
 pub struct Launch(pub fn(&Options) -> Result<Command, String>);
 
 impl Default for Launch {
-    /// This program as its subcommand `worker`.
+    /// This program as its subcommand `worker`, naming no renderer: it is handed the graph's
+    /// text, which [`handed`] reads.
     fn default() -> Launch {
         Launch(|options| {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
             let mut command = Command::new(me);
-            command.args(["worker", "the graph"]).stdout(std::process::Stdio::null());
+            command.arg("worker").stdout(std::process::Stdio::null());
             let Options { fuse, builds, swap_checks, for_machine, gates_async, skip_unchanged, join_on_device, write_changed,
                 time_functions, deterministic } = *options;
             let flags = [
@@ -75,6 +76,11 @@ impl Default for Launch {
             Ok(command)
         })
     }
+}
+
+/// The graph a worker process started by [`Launch`] is handed, as its source `text`.
+pub fn handed(text: &str) -> Result<Graph, String> {
+    Graph::parse_in(text, &mr_parts::library())
 }
 
 /// How every session is driven this frame.
@@ -527,7 +533,7 @@ impl Run {
         let (compiled, options) = (graph.clone(), around.options);
         let renderer: Box<dyn Isolated + Send> = match around.process.then(|| (drive.launch.0)(&options)) {
             None => Box::new(Renderer::start(name, move || Program::compile_with(&compiled, &mr_parts::library(), options))),
-            Some(Ok(command)) => Box::new(Worker::start(name, command, &graph.to_string())),
+            Some(Ok(command)) => Box::new(Worker::start(name, command, &graph.text())),
             Some(Err(e)) => Box::new(Renderer::start(name, move || Err(e.clone()))),
         };
         let shares = Shares {

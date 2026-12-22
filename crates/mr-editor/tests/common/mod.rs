@@ -130,7 +130,7 @@ impl Hand {
         let dir = std::env::temp_dir().join(format!("mr-editor-pointer-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join(format!("{graph}.graph"));
-        fs::write(&file, mr_testing::graph_text(graph)).unwrap();
+        fs::write(&file, mr_editor::doc::graph_text(graph).unwrap()).unwrap();
         let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
         let steps = script::parse(&format!("check off\n{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)));

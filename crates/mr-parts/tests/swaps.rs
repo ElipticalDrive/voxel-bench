@@ -170,7 +170,7 @@ fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally 
     t
 }
 
-/// The swaps of node `at` of `g` (graph file `file`) into `t`: by every component of its type,
+/// The swaps of node `at` of `g` (named `file`) into `t`: by every component of its type,
 /// or by `only`.
 fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&str, &Graph, usize), only: Option<&str>, t: &mut Tally) {
     let Some(was) = made.part(&g.nodes[at].component) else { return };
@@ -375,7 +375,7 @@ fn planted(lib: &Library, name: &str) -> Library {
 
 /// A technique of a shipped graph's node exact by its records at some placements and not at
 /// others (their native and their GPU placements), compared there exactly by the swaps of its
-/// node: its graph file, graph, node, name and the placements it is exact at.
+/// node: its graph's name, graph, node, name and the placements it is exact at.
 fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph, usize, String, Vec<String>) {
     let made = lib.made();
     mr_testing::shipped()

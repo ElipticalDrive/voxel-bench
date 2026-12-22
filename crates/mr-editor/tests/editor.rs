@@ -111,7 +111,7 @@ fn every_edit_is_exact_and_undone() {
         let (mut doc, _) = Document::open(&path).unwrap();
         let text = doc.text();
         assert!(!doc.dirty() && text.starts_with(doc.content().header.as_str()), "{}", path.display());
-        assert!(mr_parts::graph_text(&path).unwrap().starts_with(&doc.content().header));
+        assert!(mr_editor::doc::graph_text(&path).unwrap().starts_with(&doc.content().header));
         for group in edits(&doc.graph().clone()) {
             let mut texts = vec![text.clone()];
             for e in &group {
@@ -1036,7 +1036,7 @@ fn graphs_are_built_anew_from_nothing() {
     let gpu = graph("spine-gpu");
     assert!(!gpu.topology.units.is_empty());
     for g in [graph("spine"), gpu, gated] {
-        assert_eq!(sorted(&built(&g)).to_string(), sorted(&g).to_string());
+        assert_eq!(sorted(&built(&g)).text(), sorted(&g).text());
     }
 }
 
@@ -1473,7 +1473,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     let dir = config("drafts");
     let file = dir.join("mine.graph");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(&file, mr_testing::graph_text("spine")).unwrap();
+    fs::write(&file, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
     let was = fs::read_to_string(&file).unwrap();
     let start = |paths: &[String]| {
         let mut app = App::kept(paths, None, dir.clone());
@@ -1680,11 +1680,11 @@ fn the_document_names_every_pane_key_and_command() {
 /// command and the graph's text; one that is none of its modes is refused naming them.
 #[test]
 fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
-    let text = mr_testing::graph_text("faces.rs");
+    let text = mr_testing::graph("faces.rs").text();
     let g = Graph::parse(&text).unwrap();
     let by_number = edited(&g, "knob exposed update 0");
     assert_eq!(edited(&g, "knob exposed update rebuild"), by_number);
-    assert!(by_number.to_string().contains("exposed_faces update=0"), "{by_number}");
+    assert!(by_number.text().contains("exposed_faces update=0"), "{by_number}");
     let named = text.replace("node exposed = exposed_faces", "node exposed = exposed_faces update=rebuild");
     assert_eq!(Content::parse(&named).unwrap().graph, by_number);
     let Command::Edit(_, e) = Command::parse("knob exposed update bogus").unwrap() else { panic!() };
@@ -1778,13 +1778,13 @@ fn a_copy_never_writes_the_file_it_was_read_from() {
     let dir = config("copy");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("some.graph");
-    fs::write(&file, mr_testing::graph_text("spine")).unwrap();
+    fs::write(&file, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
     let before = fs::read_to_string(&file).unwrap();
     let mut app = App::kept(&[], None, dir.join("config"));
     run(&mut app, &ctx, &[&format!("open-copy {}", file.display())]);
     let doc = &app.editor.shown().unwrap().doc;
     assert_eq!((doc.path.as_ref(), doc.name().as_str()), (None, "some (copy)"));
-    let other = mr_testing::graph_text("reference");
+    let other = mr_editor::doc::graph_text("reference").unwrap();
     app.editor.push(Command::Edit(Which::Shown, Edit::Replace(other)));
     run(&mut app, &ctx, &["save"]);
     assert!(app.editor.refused.is_some());
@@ -1943,7 +1943,7 @@ fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
     let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let (opened, words) = (e.graphs.len(), e.files.words());
     // Written before any assertion: a test that fails with the read held never ends.
-    fs::write(&held, mr_testing::graph_text("spine")).unwrap();
+    fs::write(&held, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
     assert!(refused.is_empty() && opened == 0, "{refused:?}");
     assert_eq!(words, ["reading held.graph"]);
     assert!(e.settle().is_empty());
@@ -1965,7 +1965,7 @@ fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
 #[test]
 fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stays_unsaved() {
     let file = pipe("save-held", "saved.graph");
-    let spine = mr_testing::graph_text("spine");
+    let spine = mr_editor::doc::graph_text("spine").unwrap();
     fs::remove_file(&file).unwrap();
     fs::write(&file, &spine).unwrap();
     let mut e = Editor::default();
@@ -2026,7 +2026,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let (shown, words, given) = ((entry(&e, &held), entry(&e, &bad)), e.files.words(), e.files.given);
     // Written before any assertion: a test that fails with the reads held never ends.
-    let spine = mr_testing::graph_text("spine");
+    let spine = mr_editor::doc::graph_text("spine").unwrap();
     fs::write(&held, &spine).unwrap();
     fs::write(&bad, "not a graph\n").unwrap();
     assert!(refused.is_empty(), "{refused:?}");
@@ -2126,7 +2126,7 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     let dir = config("library");
     fs::create_dir_all(&dir).unwrap();
     let bare = dir.join("bare.graph");
-    let text = mr_testing::graph_text("spine");
+    let text = mr_editor::doc::graph_text("spine").unwrap();
     let body: String = text.lines().skip_while(|l| l.trim().is_empty() || l.starts_with('#')).map(|l| format!("{l}\n")).collect();
     fs::write(&bare, body).unwrap();
     let recent = [bare.clone()];
@@ -2305,7 +2305,7 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("picker-kept");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let spine = mr_testing::graph_text("spine");
+    let spine = mr_editor::doc::graph_text("spine").unwrap();
     let (kept, changed) = (dir.join("kept.graph"), dir.join("changed.graph"));
     fs::write(&kept, &spine).unwrap();
     fs::write(&changed, &spine).unwrap();
@@ -2562,7 +2562,7 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     // Three files of different sizes, named against their order of change and of size.
-    let mut by_nodes: Vec<(usize, String)> = shipped().iter().filter_map(|p| Some((Document::open(p).ok()?.0.graph().nodes.len(), mr_parts::graph_text(p).ok()?))).collect();
+    let mut by_nodes: Vec<(usize, String)> = shipped().iter().filter_map(|p| Some((Document::open(p).ok()?.0.graph().nodes.len(), mr_editor::doc::graph_text(p).ok()?))).collect();
     by_nodes.sort();
     by_nodes.dedup_by_key(|b| b.0);
     assert!(by_nodes.len() >= 3);
@@ -2617,7 +2617,7 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
 #[test]
 fn a_graph_holding_a_gate_is_filed_under_the_variant_gated() {
     let library = Described::new(&mr_parts::library());
-    let text = mr_testing::graph_text("spine");
+    let text = mr_editor::doc::graph_text("spine").unwrap();
     let variant = |text: &str| choose::kinds(&library, &Content::parse(text).unwrap().graph).pop().unwrap();
     assert!(!variant(&text).contains("gated"), "{}", variant(&text));
     let mut done = false;
@@ -2723,7 +2723,7 @@ fn a_group_stands_in_the_text_the_canvas_and_the_report() {
     let text = "input a : world materials\ninput b : world lighting\nnode r = face_shade\ngroup g : world materials=a lighting=b\n\
                 edge g -> r.lights\nedge g.materials -> r.materials\noutput whole = g\n";
     let g = Graph::parse(text).unwrap();
-    assert_eq!(Content::parse(text).unwrap().text(), Graph::parse(text).unwrap().to_string());
+    assert_eq!(Content::parse(text).unwrap().text(), Graph::parse(text).unwrap().text());
     let to_text = |e: Edit| apply(&Content { header: String::new(), graph: g.clone() }, &e).map(|c| c.text());
     let renamed = to_text(Edit::RenameInput { name: "a".into(), to: "c".into() }).unwrap();
     assert!(renamed.contains("group g : world materials=c.value lighting=b.value\n"), "{renamed}");
@@ -2759,7 +2759,7 @@ fn a_group_stands_in_the_text_the_canvas_and_the_report() {
         let g = s.group("world").named("g").member("materials", a).member("lighting", b);
         s.output(g).named("whole");
     });
-    fs::write(&file, grouped.to_string()).unwrap();
+    fs::write(&file, grouped.text()).unwrap();
     let mut app = App::new(&[file.display().to_string()], None);
     let start = Instant::now();
     while app.editor.shown().unwrap().session.status().is_none_or(|s| !s.made) {

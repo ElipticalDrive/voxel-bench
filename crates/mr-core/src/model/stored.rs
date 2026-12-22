@@ -157,11 +157,11 @@ pub struct Stored {
 /// How an [`InputKnob`] makes one element, the `at`th the node hands on, at its node's knobs.
 pub type Apply = fn(element: &mut [u32], at: usize, knobs: &[(&str, f64)]);
 
-/// A knob of an input node of a stored type, stated once by the type (`input NAME : TYPE
-/// KNOB=V`): no part of the value the node hands in. A knob that does not recompile is read only
+/// A knob of an input node of a stored type, stated once by the type (given as
+/// a field is): no part of the value the node hands in. A knob that does not recompile is read only
 /// by the node's code outside the graph, never received by the graph's nodes: at a value other
 /// than its default the node hands on every value it is given as `apply` makes it, its value in
-/// the graph text and those its caller sets alike; at its default, as given. A knob that
+/// the graph and those its caller sets alike; at its default, as given. A knob that
 /// recompiles ([`InputKnob::recompiles`]) changes no value: its value is known when the graph
 /// is compiled to every node its value reaches ([`crate::Knobs::recompiled`]).
 #[derive(Clone, Copy, Debug)]

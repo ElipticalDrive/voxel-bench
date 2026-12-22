@@ -168,7 +168,7 @@ fn kill(link: &mut Link) {
 
 impl Worker {
     /// Starts `command` as the worker named `name`; the command must run [`serve`], whose
-    /// `make` is handed `source` (what to compile the program from: a graph's text, say). If
+    /// `make` is handed `source` (what to compile the program from: a renderer's name, say). If
     /// it cannot be started, or ends, every answer is that as the renderer's failure, until a
     /// restart starts the command again.
     pub fn start(name: &str, command: Command, source: &str) -> Worker {

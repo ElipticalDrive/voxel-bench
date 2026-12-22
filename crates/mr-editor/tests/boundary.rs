@@ -1,6 +1,6 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, isolation and the check, all by the commands of a script.
-use mr_testing::{unfed, edge_between, graph, graph_text, rays, shown};
+use mr_testing::{unfed, edge_between, graph, rays, shown};
 use mr_testing::{built, edge_mut, end, show};
 use std::{
     env, fs,
@@ -30,6 +30,11 @@ fn spine_ids() -> (String, String, String, String) {
     let wire = edge_between(&g, &unfed(&g).id, &prim.id);
     let hits = edge_between(&g, &prim.id, &shown(&g).id);
     (prim.id.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string(), g.outputs[0].1.to_string())
+}
+
+/// The graph text of the shipped renderer `name`.
+fn graph_text(name: &str) -> String {
+    mr_editor::doc::graph_text(name).unwrap()
 }
 
 /// Set for a worker process this test binary is.
@@ -202,14 +207,14 @@ fn two_worlds() -> String {
     sky.name = "sky".into();
     g.inputs.insert(at + 1, sky);
     edge_mut(&mut g, "world", "shade.lights").from = end("sky");
-    g.to_string()
+    g.text()
 }
 
 /// The spine, its rays' hits an output `hits` too.
 fn with_hits() -> String {
     let mut g = graph("spine");
     show(&mut g, "hits", &spine_ids().2);
-    g.to_string()
+    g.text()
 }
 
 /// The world feeding each input of `e`'s shown graph, by input, sorted.
@@ -424,7 +429,7 @@ fn two_views() -> String {
             s.output(shade.out("colour")).named(output);
         }
     })
-    .to_string()
+    .text()
 }
 
 #[test]
@@ -572,11 +577,11 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
         for value in mr_testing::other_values(k) {
             let mut fresh = g.clone();
             fresh.nodes.iter_mut().find(|n| n.id == store.id).unwrap().knobs.push((k.name.into(), value));
-            cases.push((k.name, k.default, value, settled(&mut editor(&fresh.to_string()), SIZE)));
+            cases.push((k.name, k.default, value, settled(&mut editor(&fresh.text()), SIZE)));
         }
     }
     assert!(!cases.is_empty(), "{} declares no knob", store.component);
-    let mut e = editor(&g.to_string());
+    let mut e = editor(&g.text());
     let before = settled(&mut e, SIZE);
     let tried = |e: &mut Editor, how: &str| {
         for (knob, default, value, expected) in &cases {
@@ -769,7 +774,7 @@ fn pictured() -> Editor {
         shade.read("pictures", cells);
         s.output(shade.out("colour")).named("image");
     })
-    .to_string();
+    .text();
     let mut e = unchosen(&text);
     let world = textured(&e);
     make(&mut e, &[&format!("world {world}")]);

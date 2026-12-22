@@ -10,7 +10,7 @@
 //! - the core names no image, colour, screen or pixel: no word of its source, comments
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
-//! A renderer written as a Rust program (`programs/`) names components as a graph file does, as
+//! A renderer written as a Rust program (`programs/`) names components by
 //! strings (`naming::PROGRAMS`), and so does test code, which states graphs.
 //!
 //! "Names" means, in code (comments and text for people left out, `naming::code_of`): the

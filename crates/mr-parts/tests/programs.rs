@@ -1,12 +1,14 @@
 //! A renderer written as a Rust program (`mr_core::structure`): every shipped one builds, and
 //! is as the converter writes the graph it builds, so what the converter writes builds an equal
-//! graph; so for a graph of made-up names holding everything graph text can say; and what the
+//! graph; so for a graph of made-up names holding everything a program can state; and what the
 //! builder names, takes and refuses of its own.
 use mr_core::{
-    Graph,
-    source::{Call, Place},
+    Graph, Topology, UnitSpec,
+    graph::{EdgeSpec, NodeSpec},
+    source::{Call, Place, Places},
     structure::{Gate, Node, Structure, written},
 };
+use mr_testing::{end, gated, input_node, link, node_of};
 
 #[path = "programs/every-statement.rs"]
 mod every_statement;
@@ -18,41 +20,38 @@ fn built(program: fn(&Structure)) -> Graph {
     s.graph_in(&mr_parts::library()).unwrap()
 }
 
-/// The text of the program the converter writes of the graph text `text`.
-fn converted(text: &str) -> String {
-    let description: String = text.lines().map_while(|l| l.strip_prefix('#')).map(|l| format!("{}\n", l.trim())).collect();
-    written(&Graph::parse(text).unwrap(), &description).unwrap()
-}
-
 #[test]
 fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_graph() {
     let programs = mr_parts::programs();
     assert!(!programs.is_empty());
     let mut wrong = vec![];
     for p in &programs {
-        let (graph, text) = (built(p.program), p.graph_text().unwrap());
-        assert_eq!(p.graph().unwrap(), graph, "{}", p.name);
-        assert_eq!(Graph::parse(&text).unwrap(), graph, "{}", p.name);
-        // Read by its name and by its file.
-        let file = format!("{}/programs/{}.rs", env!("CARGO_MANIFEST_DIR"), p.name);
-        assert_eq!(mr_parts::graph_text(p.name).unwrap(), text);
-        assert_eq!(mr_parts::graph_text(file).unwrap(), text);
-        if !text.starts_with("# ") {
+        assert_eq!(p.graph().unwrap(), built(p.program), "{}", p.name);
+        if p.description().is_empty() {
             wrong.push(format!("programs/{}.rs: no head comment saying what it is", p.name));
         }
-        if converted(&text) != p.text {
+        if p.rewritten().unwrap() != p.text {
             wrong.push(format!("programs/{0}.rs: not as the converter writes it: run `multirenderer program {0} crates/mr-parts/programs`", p.name));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A program stating everything one can is written again, word for word, from the graph it
+/// builds: nothing it states is lost on the way.
 #[test]
-fn everything_graph_text_says_a_program_says() {
-    let text = include_str!("programs/every-statement.graph");
-    let graph = Graph::parse(text).unwrap();
-    assert_eq!(built(every_statement::program), graph);
-    assert_eq!(include_str!("programs/every-statement.rs"), converted(text));
+fn everything_a_program_states_is_written_again() {
+    let p = mr_parts::Written { name: "every-statement", text: include_str!("programs/every-statement.rs"), program: every_statement::program };
+    assert_eq!(p.rewritten().unwrap(), p.text);
+}
+
+fn set(values: &[(&str, f64)]) -> Vec<(String, f64)> {
+    values.iter().map(|(n, v)| (n.to_string(), *v)).collect()
+}
+
+/// The topology of the one unit `dev_dev1`.
+fn on_both() -> Topology {
+    Topology { units: vec![UnitSpec::on("dev_dev1", &["dev", "dev1"])], default: None }
 }
 
 /// The example of the module's documentation.
@@ -68,12 +67,25 @@ fn the_example_builds_what_it_says() {
     walk.read("rays", cam.out("rays")).asynchronous().knob("waiting", f64::INFINITY);
     walk.read("more", cam.out("more")).observe("seen").gate(Gate::default().knob("latency", 20));
     s.output(walk.out("hits")).named("shown");
-    let text = "kernel dev_dev1 = dev,dev1\ninput view : some category x=1\n\
-                node cam = some_camera tilt=0.5\nnode some_walk = some_walk in dev_dev1 api some_api on dev1\n\
-                edge view -> cam.pose\nedge cam.eye -> some_walk.eye late\n\
-                edge cam.rays -> some_walk.rays async waiting=inf\n\
-                edge cam.more -> some_walk.more observe seen gate latency=20\noutput shown = some_walk.hits\n";
-    assert_eq!(s.graph().unwrap(), Graph::parse(text).unwrap());
+    let (unit, api, on) = (Some("dev_dev1".into()), Some("some_api".into()), vec!["dev1".into()]);
+    let gates = vec![gated(&[("latency", 20.0)])];
+    let want = Graph {
+        topology: on_both(),
+        inputs: vec![input_node("view", "some category", &[("x", 1.0)])],
+        nodes: vec![
+            NodeSpec { knobs: set(&[("tilt", 0.5)]), ..node_of("cam", "some_camera") },
+            NodeSpec { unit, api, on, ..node_of("some_walk", "some_walk") },
+        ],
+        edges: vec![
+            link("view", "cam.pose"),
+            EdgeSpec { late: true, ..link("cam.eye", "some_walk.eye") },
+            EdgeSpec { asynchronous: true, knobs: set(&[("waiting", f64::INFINITY)]), ..link("cam.rays", "some_walk.rays") },
+            EdgeSpec { observe: Some("seen".into()), gates, ..link("cam.more", "some_walk.more") },
+        ],
+        outputs: vec![("shown".into(), end("some_walk.hits"))],
+        ..Graph::default()
+    };
+    assert_eq!(s.graph().unwrap(), want);
 }
 
 /// The names given stand; an object given none is named after what it is, numbered from 2 where
@@ -90,14 +102,18 @@ fn an_object_given_no_name_is_named_after_what_it_is() {
     b.read("hits", a.out("hits")).observe("hits");
     s.output(b.out("hits"));
     s.output(view);
-    let text = "kernel dev_dev1 = dev,dev1\ninput some_category : some category\n\
-                node walk = walk in dev_dev1\nnode walk3 = walk\nnode walk2 = store\n\
-                edge some_category -> walk.view\nedge walk.hits -> walk3.hits observe hits\n\
-                output hits2 = walk3.hits\noutput some_category = some_category\n";
-    assert_eq!(s.graph().unwrap(), Graph::parse(text).unwrap());
+    let want = Graph {
+        topology: on_both(),
+        inputs: vec![input_node("some_category", "some category", &[])],
+        nodes: vec![NodeSpec { unit: Some("dev_dev1".into()), ..node_of("walk", "walk") }, node_of("walk3", "walk"), node_of("walk2", "store")],
+        edges: vec![link("some_category", "walk.view"), EdgeSpec { observe: Some("hits".into()), ..link("walk.hits", "walk3.hits") }],
+        outputs: vec![("hits2".into(), end("walk3.hits")), ("some_category".into(), end("some_category"))],
+        ..Graph::default()
+    };
+    assert_eq!(s.graph().unwrap(), want);
 }
 
-/// A knob's value is also a mode's name, as the library declares it, as in graph text.
+/// A knob's value is also a mode's name, as the library declares it.
 #[test]
 fn a_knob_takes_the_name_of_a_mode() {
     let lib = mr_parts::library();
@@ -136,7 +152,12 @@ fn what_no_structure_is_is_refused() {
         "more than one output or observed edge named `x`",
     );
     refused(&|s| { let n = s.node("a"); n.read("in", n.out("out")).late().iterated(); }, "marked more than once");
-    refused(&|s| { s.node("a").named("two words"); }, "graph text cannot say");
+    for name in ["two words", "a.b", "a=b", ""] {
+        refused(&|s| { s.node("a").named(name); }, &format!("`{name}`: a name is one word without `.` or `=`"));
+        refused(&|s| { s.unit(&["a"]).named(name); }, "a name is one word");
+        refused(&|s| { s.output(s.node("a").out("out")).named(name); }, "a name is one word");
+        refused(&|s| { let n = s.node("a"); n.read("in", n.out("out")).observe(name); }, "a name is one word");
+    }
     refused(&|s| { let n = s.node("a"); n.read("in", n.out("out")).gate(Gate::default().knob("latency", "soon")); }, "soon");
     let other = Structure::default();
     let theirs = other.node("a");
@@ -144,14 +165,26 @@ fn what_no_structure_is_is_refused() {
     s.output(s.node("a").out("out"));
     theirs.read("in", s.node("b").out("out"));
     assert!(other.graph().unwrap_err().contains("another structure"));
-    // A graph naming what is not there is no structure's.
-    for (text, says) in [
-        ("node a = b\nedge c.d -> a.e", "no node is named `c`"),
-        ("node a = b in k", "no unit is named `k`"),
-        ("node a = b\nnode a = b", "more than one input node, node or group named `a`"),
-    ] {
-        let e = written(&Graph::parse(text).unwrap(), "").unwrap_err();
+    // A graph no program builds is written as none, and says why where it is said.
+    let whole = || Graph { nodes: vec![node_of("a", "b")], edges: vec![link("a.out", "a.in")], ..Graph::default() };
+    type Change = fn(&mut Graph);
+    let changes: [(Change, &str); 8] = [
+        (|g| g.edges[0].from = end("c.d"), "no node is named `c`"),
+        (|g| g.nodes[0].unit = Some("k".into()), "no unit is named `k`"),
+        (|g| g.nodes.push(node_of("a", "b")), "more than one input node, node or group named `a`"),
+        (|g| g.nodes[0].id = "two words".into(), "a name is one word"),
+        (|g| (g.edges[0].late, g.edges[0].iterated) = (true, true), "marked more than once"),
+        (|g| (g.edges[0].observe, g.outputs) = (Some("x".into()), vec![("x".into(), end("a.out"))]), "more than one output or observed edge named `x`"),
+        (|g| g.checked = true, "only the system sets"),
+        (|g| g.without.push(("a".into(), vec!["lighting"])), "only the system sets"),
+    ];
+    assert!(written(&whole(), "").is_ok());
+    for (change, says) in changes {
+        let mut g = whole();
+        change(&mut g);
+        let e = written(&g, "").unwrap_err();
         assert!(e.contains(says), "{e}");
+        assert!(g.to_string().contains(&e), "{g}");
     }
 }
 
@@ -222,7 +255,7 @@ fn what_a_program_makes_knows_the_line_that_made_it() {
     assert_eq!(here(g.places.said(Call::DefaultUnit, "")), at(default));
 }
 
-/// Where a graph was said is no part of what it is; graph text says no place.
+/// Where a graph was said is no part of what it is; what no program made says so.
 #[test]
 fn graphs_equal_but_for_their_places_are_equal() {
     let one = mr_testing::built(|s| _ = s.node("some_part").knob("k", 1));
@@ -231,9 +264,10 @@ fn graphs_equal_but_for_their_places_are_equal() {
     });
     assert_ne!(one.nodes[0].places.made, other.nodes[0].places.made);
     assert_eq!(one, other);
-    let read = Graph::parse(&one.to_string()).unwrap();
-    assert_eq!(read, one);
-    assert_eq!(read.nodes[0].places.to_string(), "by no program");
+    let mut by_none = one.clone();
+    by_none.nodes[0].places = Places::default();
+    assert_eq!(by_none, one);
+    assert_eq!(by_none.nodes[0].places.to_string(), "by no program");
 }
 
 #[test]

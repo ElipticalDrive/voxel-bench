@@ -61,7 +61,7 @@ impl UnitSpec {
         UnitSpec { name: name.into(), devices: devices.iter().map(|d| d.to_string()).collect(), ..UnitSpec::default() }
     }
 
-    /// What graph text cannot say of it, in words; none where it says it all.
+    /// What graph text ([`crate::Graph::text`]) cannot say of it, in words; none where it says it all.
     pub(crate) fn beyond_text(&self) -> Option<String> {
         let cores = self.cores.map(|n| format!("owns {n} cores"));
         let driver = self.driver.as_ref().map(|d| format!("is driven by unit {d}"));
@@ -84,12 +84,6 @@ impl Topology {
     /// The unit named `name`.
     pub fn unit(&self, name: &str) -> Option<&UnitSpec> {
         self.units.iter().find(|u| u.name == name)
-    }
-
-    /// As much of it as graph text says: units with their devices, no work group.
-    pub(crate) fn as_text_says(&self) -> Topology {
-        let bare = |u: &UnitSpec| UnitSpec { cores: None, driver: None, ..u.clone() };
-        Topology { units: self.units.iter().filter(|u| !u.is_group()).map(bare).collect(), default: None }
     }
 
     /// Why `group` is no work group.

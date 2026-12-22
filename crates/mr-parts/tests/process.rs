@@ -8,7 +8,7 @@
 //! cannot compile shows why and may be tried again. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the graph.
-use mr_testing::{compiled, graph, graph_text, outputs_at, sized};
+use mr_testing::{compiled, graph, outputs_at, sized};
 use std::{
     env, fs,
     path::PathBuf,
@@ -16,7 +16,7 @@ use std::{
 };
 
 use mr_core::{
-    Builds, Component, DynNode, MakeComponent, Graph, InputElement, Invalid, Io, Isolated, Knob, Options, Program, Renderer, Shot, Status,
+    Builds, Component, DynNode, MakeComponent, InputElement, Invalid, Io, Isolated, Knob, Options, Program, Renderer, Shot, Status,
     Unmade, Worker, worker,
 };
 
@@ -287,9 +287,9 @@ fn triggered_component(make: MakeComponent) -> MakeComponent {
     })
 }
 
-/// The graph `source` says, its node `prim` triggered, compiled unfused.
-fn triggered(source: &str) -> Result<Program, Unmade> {
-    let (mut g, mut lib) = (Graph::parse(source)?, mr_parts::library());
+/// The graph of the renderer named `name`, its node `prim` triggered, compiled unfused.
+fn triggered(name: &str) -> Result<Program, Unmade> {
+    let (mut g, mut lib) = (graph(name), mr_parts::library());
     let rays = mr_testing::rays(&g).id.clone();
     let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
@@ -321,7 +321,6 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     if compiled(&graph(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
-    let source = graph_text(name);
     let dir = env::temp_dir().join(format!("mr-restart-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let set = |file: &str, on: bool| {
@@ -333,7 +332,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     };
     // The frames of a program compiled anew with `knobs` set.
     let fresh = |knobs: &[Knob]| -> Frames {
-        let mut p = triggered(&source).unwrap();
+        let mut p = triggered(name).unwrap();
         for (n, k, v) in knobs {
             p.set_knob(n, k, *v).unwrap();
         }
@@ -354,7 +353,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         .env(CHILD, format!("{name} triggered"))
         .env(TRIGGERS, &dir)
         .stdout(Stdio::null());
-    let mut w = Worker::start("restarted", command, &source);
+    let mut w = Worker::start("restarted", command, name);
     w.shoot(vec![first], false).wait().unwrap();
     assert_eq!(frames(&w), one);
 

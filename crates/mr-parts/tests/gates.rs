@@ -12,7 +12,7 @@
 //! so. The iterated edge of discover (on the CPU) and discover-gpu gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
 //! frame takes at least each gate's latency once per round, a round's values crossing it, the
-//! empty one ending the rounds among them. The graph text names gates and their knobs; a knob a gate lacks is refused.
+//! empty one ending the rounds among them. A graph states gates and their knobs; a knob a gate lacks is refused.
 //! Loss: the edge out of spine's node `prim` led through a planted pass-through whose
 //! output is shown in its stored form: at loss 0 the plain frames; at loss 1 without resending
 //! the reader gets zeros of the value's length and the frame runs; at loss 0.5 with a seed the
@@ -38,13 +38,13 @@
 //! arrivals reported are the edges' as drawn, no name the system gave. A program dropped while
 //! a value crosses a gate of any latency is gone at once. Graphs are configured only by node
 //! ids; no component is named.
-use mr_testing::{compiled, frame, frame_stored, graph, graph_text};
+use mr_testing::{compiled, frame, frame_stored, graph};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mr_parts::{Fed, image::Image};
-use mr_core::graph::GateSpec;
+use mr_core::graph::{EdgeSpec, GateSpec};
 use mr_core::graph::{End, NodeSpec};
 use mr_core::structure::{Edge, Gate, Structure};
 use mr_testing::built;
@@ -453,16 +453,19 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
 
 #[test]
 fn gates_are_written_on_edges() {
-    let text = graph_text("spine-async");
-    let line = text.lines().find(|l| l.contains(" async")).unwrap();
-    let bare = line.split(" waiting=").next().unwrap();
-    let with = text.replace(line, &format!("{bare} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
-    let g = Graph::parse(&with).unwrap();
-    let a = g.edges.iter().position(|e| e.asynchronous).unwrap();
-    let e = &g.edges[a];
-    assert_eq!(e.knobs, [("waiting".to_string(), 2.0)]);
-    assert_eq!(e.gates, [gate(&[("latency", 5.0)]), gate(&[("bandwidth", 3.0), ("piece", 500.0)])]);
-    assert_eq!(e.gates[0].knob("bandwidth"), Some(0.0), "the default");
+    // The renderer's asynchronous edge, as `state` states it anew.
+    let edged = |state: &dyn Fn(&mut EdgeSpec)| {
+        let mut g = graph("spine-async");
+        let a = g.edges.iter().position(|e| e.asynchronous).unwrap();
+        g.edges[a].knobs.clear();
+        state(&mut g.edges[a]);
+        (g, a)
+    };
+    let (g, a) = edged(&|e| {
+        e.knobs.push(("waiting".into(), 2.0));
+        e.gates = vec![gate(&[("latency", 5.0)]), gate(&[("bandwidth", 3.0), ("piece", 500.0)])];
+    });
+    assert_eq!(g.edges[a].gates[0].knob("bandwidth"), Some(0.0), "the default");
     let lib = mr_parts::library();
     let p = Program::compile_with(&g, &lib, options()).map(mr_testing::fed).unwrap();
     let report = p.edge_shown(a).unwrap().to_string();
@@ -473,17 +476,21 @@ fn gates_are_written_on_edges() {
         "{report}"
     );
     for (bad, why) in [
-        ("gate speed=3", "a gate has no knob `speed`"),
-        ("gate latency=-1", "`latency` is milliseconds from 0"),
-        ("gate piece=0.5", "`piece` is a whole number"),
-        ("gate loss=2", "`loss` is a share from 0 to 1"),
-        ("gate resend=0.5", "`resend` is 0 or 1"),
-        ("gate loss=1 resend=1", "never delivers"),
-        ("fuse gate", "a gated edge is never fused"),
+        (&[("speed", 3.0)][..], "a gate has no knob `speed`"),
+        (&[("latency", -1.0)], "`latency` is milliseconds from 0"),
+        (&[("piece", 0.5)], "`piece` is a whole number"),
+        (&[("loss", 2.0)], "`loss` is a share from 0 to 1"),
+        (&[("resend", 0.5)], "`resend` is 0 or 1"),
+        (&[("loss", 1.0), ("resend", 1.0)], "never delivers"),
+        (&[], "a gated edge is never fused"),
     ] {
-        let g = Graph::parse(&text.replace(" async waiting=inf", &format!(" {bad}"))).unwrap();
+        let (g, _) = edged(&|e| {
+            e.asynchronous = false;
+            e.fuse = bad.is_empty().then_some(true);
+            e.gates = vec![gate(bad)];
+        });
         let e = Program::compile_with(&g, &lib, options()).map(mr_testing::fed).err().unwrap();
-        assert!(e.iter().any(|e| e.reason.contains(why)), "{bad}: {e:?}");
+        assert!(e.iter().any(|e| e.reason.contains(why)), "{bad:?}: {e:?}");
     }
 }
 

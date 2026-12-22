@@ -1252,18 +1252,6 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     for value in [0.0, -1.0, 1.5, f64::NAN, f64::NEG_INFINITY] {
         refused("async", "waiting", value, "a whole number from 1, or inf");
     }
-    // As the text says it: read from the shipped program's.
-    let text = mr_testing::graph_text("spine");
-    let edge = "edge world.value -> store.changes";
-    let input = text.lines().find(|l| l.starts_with("input world ")).unwrap();
-    let parsed = |with: &str| Graph::parse(&format!("{input}\n{edge} {with}"));
-    assert_eq!(
-        parsed("async waiting=inf").unwrap().edges[0].knobs,
-        [("waiting".to_string(), f64::INFINITY)]
-    );
-    for with in ["async waiting=any", "waiting=2 async", "async late"] {
-        assert!(parsed(with).is_err(), "`{with}` was read");
-    }
     // Set, it is taken, and the program runs.
     image(&mut compile(&marked("async", "waiting", 2.0), &lib).unwrap().unwrap());
 }

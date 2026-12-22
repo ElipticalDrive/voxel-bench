@@ -1,6 +1,6 @@
 //! The record of speed and the judgement "slower than recorded beyond noise".
 //!
-//! One entry is one measure taken: what was measured (the graph by its text's identity, the
+//! One entry is one measure taken: what was measured (the graph by its program's identity, the
 //! knobs given, the inputs' sizes, the devices, the placement, the circumstance and, for a
 //! build, which build it was and how it was made), under what (the machine, the commit, the
 //! build options), the measure's name, the method's name, and its samples (or their summary:
@@ -125,7 +125,7 @@ pub fn machine() -> String {
 /// with like.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct What {
-    /// The graph's text's identity ([`identity`]).
+    /// The identity ([`identity`]) of the program building the graph.
     pub graph: String,
     /// The graph's name as given (shown; not compared: the identity is).
     pub name: String,

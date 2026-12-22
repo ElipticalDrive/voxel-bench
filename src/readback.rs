@@ -57,11 +57,10 @@ fn is_size(a: &str) -> bool {
     a.split_once('x').is_some_and(|(w, h)| number(w) && number(h))
 }
 
-/// Prints the four cases of the graph at `path` at `size`; says why it is skipped where its
+/// Prints the four cases of the graph named `path` at `size`; says why it is skipped where its
 /// devices do not open here.
 fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
-    let text = super::read(path)?;
-    let graph = super::parse_graph(&text).map_err(|e| format!("{path}: {e}"))?;
+    let graph = super::graph(path)?;
     let program = match super::compile_graph_timed(path, &graph, true) {
         Ok(p) => p,
         Err(u) if unreachable(&u.invalid) => {

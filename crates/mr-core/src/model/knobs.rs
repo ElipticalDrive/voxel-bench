@@ -56,7 +56,7 @@ pub fn knob_value(decls: &[KnobDecl], knob: &str, word: &str) -> Result<f64, Str
 pub struct Mode {
     /// The value that picks the mode.
     pub value: f64,
-    /// The mode's name, which graph files may write in place of the value.
+    /// The mode's name, which a program may give in place of the value.
     pub name: &'static str,
 }
 

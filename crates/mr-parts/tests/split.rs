@@ -422,7 +422,6 @@ fn a_member_that_is_not_there_is_refused_beside_another() {
 #[test]
 fn a_program_is_written_with_its_work_groups() {
     let g = split(&graph("spine"), "shade", "hits", "colour", 2);
-    assert!(g.to_string().contains("# not said by graph text: unit all is the work group of u0, u1\n"), "{g}");
     let program = mr_core::structure::written(&g, "").unwrap();
     for statement in ["let all = s.work_group(&[u0, u1]).named(\"all\");", ".within(all)", "s.node(\"split\").named(\"cut\")"] {
         assert!(program.contains(statement), "{statement} in\n{program}");

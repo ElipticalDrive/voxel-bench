@@ -4,7 +4,7 @@ pub mod exact;
 pub mod recorded;
 
 use mr_core::compile::Output;
-use mr_core::graph::{EdgeSpec, End, INPUT_PORT, NodeSpec};
+use mr_core::graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec};
 use mr_core::structure::{Input, Node, Structure, Unit};
 use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, UnitSpec, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
@@ -13,11 +13,6 @@ use mr_parts::{Fed, Feeder, image::Image};
 /// (`NAME.rs`): what code calls one whose bare name is a part's too, which only that part may say.
 fn program(name: &str) -> mr_parts::Written {
     mr_parts::program(name.strip_suffix(".rs").unwrap_or(name)).unwrap_or_else(|| panic!("no shipped renderer is named {name}"))
-}
-
-/// The graph text of the shipped renderer `name`.
-pub fn graph_text(name: &str) -> String {
-    program(name).graph_text().unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 /// The graphs of the shipped renderers, by name, in its order.
@@ -162,6 +157,36 @@ pub fn link(from: &str, to: &str) -> EdgeSpec {
     let (from, to) = (end(from), end(to));
     let (fuse, iterated, late, asynchronous) = Default::default();
     EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs: vec![], gates: vec![], observe: None, places: Default::default() }
+}
+
+/// The input node `name` of type `ty` as a graph holds one, given `fields`.
+pub fn input_node(name: &str, ty: &str, fields: &[(&str, f64)]) -> InputSpec {
+    InputSpec { name: name.into(), ty: ty.into(), fields: values(fields), knobs: vec![], places: Default::default() }
+}
+
+/// The group `name` of type `ty` as a graph holds one, given `members` by name, each an [`end`].
+pub fn group_of(name: &str, ty: &str, members: &[(&str, &str)]) -> GroupSpec {
+    let members = members.iter().map(|(m, from)| (m.to_string(), end(from))).collect();
+    GroupSpec { name: name.into(), ty: ty.into(), members, places: Default::default() }
+}
+
+/// A gate as a graph holds one, its `knobs` set.
+pub fn gated(knobs: &[(&str, f64)]) -> GateSpec {
+    GateSpec { knobs: values(knobs), ..Default::default() }
+}
+
+fn values(set: &[(&str, f64)]) -> Vec<(String, f64)> {
+    set.iter().map(|(n, v)| (n.to_string(), *v)).collect()
+}
+
+/// A graph stated as its data, so also one no program can state: `nodes` ([`node_of`]) and
+/// `edges` ([`link`]), then `more` done to it.
+pub fn wired(nodes: &[(&str, &str)], edges: &[(&str, &str)], more: impl FnOnce(&mut Graph)) -> Graph {
+    let nodes = nodes.iter().map(|(id, component)| node_of(id, component)).collect();
+    let edges = edges.iter().map(|(from, to)| link(from, to)).collect();
+    let mut g = Graph { nodes, edges, ..Graph::default() };
+    more(&mut g);
+    g
 }
 
 /// The stages of a spine, wired: `cam` sees from `view`, `store` holds the world `cells`,
@@ -755,25 +780,31 @@ pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
     ("unopenable", decl)
 }
 
-/// Faults, each a program's text (of names no other has) with how every refusal of it begins, are
+/// Faults, each a graph (of names no other has) with how every refusal of it begins, are
 /// refused alone as they say, and all in one graph as each is alone: none hides another or says
 /// more beside it. No code of any is made.
-pub fn refused_beside_each_other(lib: &Library, faults: &[(&str, &[&str])]) {
-    let said = |text: &str| -> Vec<String> {
-        let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        let mut said: Vec<String> = Program::refused(&g, lib, Options::default()).iter().map(|e| e.to_string()).collect();
+pub fn refused_beside_each_other(lib: &Library, faults: &[(Graph, &[&str])]) {
+    let said = |g: &Graph| -> Vec<String> {
+        let mut said: Vec<String> = Program::refused(g, lib, Options::default()).iter().map(|e| e.to_string()).collect();
         said.sort();
         said
     };
-    let mut alone = vec![];
-    for (text, begins) in faults {
-        let own = said(text);
+    let (mut alone, mut all) = (vec![], Graph::default());
+    for (g, begins) in faults {
+        let own = said(g);
         let as_stated = own.len() == begins.len() && begins.iter().all(|b| own.iter().any(|s| s.starts_with(b)));
-        assert!(as_stated, "{text}{begins:?}: {own:#?}");
+        assert!(as_stated, "{g}{begins:?}: {own:#?}");
         alone.extend(own);
+        let Graph { topology, inputs, nodes, groups, edges, outputs, .. } = g.clone();
+        all.topology.units.extend(topology.units);
+        all.inputs.extend(inputs);
+        all.nodes.extend(nodes);
+        all.groups.extend(groups);
+        all.edges.extend(edges);
+        all.outputs.extend(outputs);
     }
     alone.sort();
-    assert_eq!(said(&faults.iter().map(|f| f.0).collect::<String>()), alone);
+    assert_eq!(said(&all), alone);
 }
 
 /// The edge type the node type planted by [`formless`] gives.

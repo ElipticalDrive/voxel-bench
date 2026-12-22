@@ -157,7 +157,7 @@ fn lowered(s: &str) -> String {
 /// features a graph's output supports is traced from such facts ([`crate::features`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Feature {
-    /// The feature's name: what graph files' output knobs are called ([`crate::features`]).
+    /// The feature's name: what a graph's outputs say they support ([`crate::features`]).
     pub name: &'static str,
     /// What the feature is.
     pub doc: &'static str,

@@ -7,7 +7,6 @@
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
 //! test, never written to disk. Names no component: the technique is found by its meaning to the checks (its type's metadata).
 use mr_testing::graph;
-use mr_testing::graph_text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -85,10 +84,6 @@ impl DynNode for Ticking {
     }
 }
 
-fn text() -> String {
-    graph_text(GRAPH)
-}
-
 /// The graph's first node of a technique with code in a native API for every function (its
 /// calls go through the node object), and the library with it replaced under its own name by
 /// one whose calls cost [`Ticks::cost`] each.
@@ -142,7 +137,7 @@ fn rest(i: u64, r: Rest) -> u64 {
 /// What the run measures, as `time` says it.
 fn what(circumstance: &str) -> What {
     What {
-        graph: speed::identity(&text()),
+        graph: speed::identity(&graph(GRAPH).to_string()),
         name: GRAPH.into(),
         knobs: String::new(),
         sizes: "the graph's own size".into(),

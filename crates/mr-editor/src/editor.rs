@@ -928,7 +928,7 @@ impl Editor {
             }
             Command::Drag(drag) => self.drag = drag,
             Command::Copy => {
-                self.copied = self.selection()?.to_string();
+                self.copied = self.selection()?.text();
                 self.to_clipboard = Some(self.copied.clone());
             }
             Command::Paste { text, at } => {

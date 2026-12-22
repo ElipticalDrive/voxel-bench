@@ -1,5 +1,5 @@
 //! The program's chain of post effects: library components run after the graph, in the order
-//! the user chose, each with its knobs. The chain is the program's setting; no graph file holds
+//! the user chose, each with its knobs. The chain is the program's setting; no graph holds
 //! it. It is run as a program of its own, compiled from a graph made of the chain and of the
 //! types it is given: every effect's input that its output carries (the colour it refines)
 //! takes the effect before's output, the first effect's that of the graph output of its type (a
@@ -14,6 +14,7 @@
 //! The library holds no resampling component yet, so nothing stands there.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
+use mr_core::structure::{self, Input, Structure};
 use mr_core::{Component, Graph, Library, Options, Port, Program};
 
 /// The place of the step bringing the chain's output to the display's resolution, the last of
@@ -118,17 +119,14 @@ impl Chain {
         if self.effects.is_empty() {
             return Err("the chain holds no effect".into());
         }
-        let mut text = String::new();
-        for (k, g) in given.iter().enumerate() {
-            text += &format!("input {} : {}\n", given_name(k), g.ty);
-        }
-        // The end giving the colour the next effect refines, and its type's name.
-        let mut previous: Option<(String, String)> = None;
+        let s = Structure::default();
+        let inputs: Vec<Input> = given.iter().enumerate().map(|(k, g)| s.input(&g.ty).named(&given_name(k))).collect();
+        // The output giving the colour the next effect refines, and its type's name.
+        let mut previous: Option<(structure::Output, String)> = None;
         for (k, effect) in self.effects.iter().enumerate() {
             let c = self.lib.component(&effect.component).ok_or(format!("no component `{}`", effect.component))?;
-            let id = effect_id(k);
-            let knobs: String = effect.knobs.iter().map(|(n, v)| format!(" {n}={v}")).collect();
-            text += &format!("node {id} = {}{knobs}\n", effect.component);
+            let node = s.node(&effect.component).named(&effect_id(k));
+            effect.knobs.iter().for_each(|(n, v)| { node.knob(n, *v); });
             let Some(out) = carried(&c) else {
                 return Err(format!("`{}` gives no one output carrying an input", effect.component));
             };
@@ -136,14 +134,14 @@ impl Chain {
             let of_type = |ty: &str| {
                 let at: Vec<usize> = (0..given.len()).filter(|&j| given[j].ty == ty).collect();
                 match at[..] {
-                    [j] => Ok(given_name(j)),
+                    [j] => Ok(inputs[j].into()),
                     [] => Err(format!("`{}` needs a `{ty}`, which nothing given is", effect.component)),
                     _ => Err(format!("`{}` needs a `{ty}`, which several given values are", effect.component)),
                 }
             };
             for input in &c.inputs {
                 let ty = input.category_name();
-                let from = if input.name == refined {
+                let from: structure::Output = if input.name == refined {
                     match &previous {
                         Some((end, was)) if *was == ty => end.clone(),
                         Some((_, was)) => {
@@ -152,18 +150,18 @@ impl Chain {
                         None => of_type(&ty)?,
                     }
                 } else if input.ty == out.ty {
-                    text += &format!("edge {id}.{} -> {id}.{} late\n", out.name, input.name);
+                    node.read(input.name, node.out(out.name)).late();
                     continue;
                 } else {
                     of_type(&ty)?
                 };
-                text += &format!("edge {from} -> {id}.{}\n", input.name);
+                node.read(input.name, from);
             }
-            previous = Some((format!("{id}.{}", out.name), out.category_name()));
+            previous = Some((node.out(out.name), out.category_name()));
         }
         let (end, _) = previous.expect("an effect");
-        text += &format!("output {OUTPUT} = {end}\n");
-        Graph::parse_in(&text, &self.lib)
+        s.output(end).named(OUTPUT);
+        s.graph_in(&self.lib)
     }
 
     /// The chain run once on `outputs` (a graph's after a frame) and `views` (the values of the

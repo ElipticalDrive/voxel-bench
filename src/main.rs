@@ -16,7 +16,7 @@ use mr_parts::{
     sink::{self, Sink},
 };
 
-const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine, or a graph file's path):
+const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit opens a graph file's path too):
   multirenderer --help                         this text
   multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
@@ -37,12 +37,11 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine, or a gra
                                                any other nowhere (several graphs: side by side, each on
                                                a thread of its own, files in OUT_DIR/GRAPH/; one
                                                failing leaves the others going on)
-  multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
-                                               why) and what each build cost
-  multirenderer program GRAPH... [DIR]         each graph written as the Rust program building its
-                                               structure (mr_core::structure): to DIR/NAME.rs, else
-                                               printed; crates/mr-parts/programs holds the
-                                               shipped ones
+  multirenderer show GRAPH                     the Rust program building it, then how each edge
+                                               compiled (fused or not, why) and what each build cost
+  multirenderer program GRAPH... [DIR]         the Rust program building each graph, written anew
+                                               from the graph (mr_core::structure): to DIR/NAME.rs,
+                                               else printed; crates/mr-parts/programs holds them
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's,
                                                its corner-case knobs set to the modes GRAPH's
                                                nodes state where they agree (named)
@@ -60,7 +59,7 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine, or a gra
                                                --judge: frame time and each build's time and size
                                                judged against the record of speed (slower, same,
                                                faster beyond the recorded runs' spread, or no
-                                               record), like with like only (graph text, knobs,
+                                               record), like with like only (graph, knobs,
                                                sizes, devices, placement, machine, options);
                                                --record: judged, then recorded unless slower
                                                (records/perf/speed.txt, not committed; the
@@ -130,8 +129,8 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine, or a gra
                                                key: nothing is removed); no key: removes all
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size);
                                                a knob with named modes takes a mode's name for its
-                                               number here and in graph text (an unknown name is
-                                               refused naming the modes);
+                                               number (an unknown name is refused naming the
+                                               modes);
                                                INPUT.FIELD=VALUE sets a field of an input node's
                                                value; INPUT.SETTING=VALUE a setting of the world
                                                this program feeds an input node of world changes
@@ -193,9 +192,9 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine, or a gra
                                                their input nodes; the comparison printed under
                                                its name, or why it was not made; fly: the first
                                                frame after each compile and restart only)
-  --reference=PATH (anywhere)                  run and fly: the reference renderer's graph (default
+  --reference=GRAPH (anywhere)                 run and fly: the reference renderer's graph (default
                                                reference)
-  --reference-for=GRAPH=PATH (anywhere)        run and fly: the reference graph one pipeline is
+  --reference-for=GRAPH=GRAPH (anywhere)       run and fly: the reference graph one pipeline is
                                                checked against, GRAPH as given on the command
                                                line (each pipeline may name its own; the others
                                                use --reference's or the default): a pipeline
@@ -230,8 +229,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--speed=LENGTH", &["fly", "worker"]),
     ("--fast=LENGTH", &["fly", "worker"]),
     ("--no-check", &["run", "fly", "worker"]),
-    ("--reference=PATH", &["run", "fly", "worker"]),
-    ("--reference-for=GRAPH=PATH", &["run", "fly", "worker"]),
+    ("--reference=GRAPH", &["run", "fly", "worker"]),
+    ("--reference-for=GRAPH=GRAPH", &["run", "fly", "worker"]),
     ("--process", &["run", "fly"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
@@ -282,7 +281,7 @@ fn no_check() -> bool {
 }
 
 /// The reference renderer's graph for the pipeline given as `graph`: the one named for it
-/// (`--reference-for=GRAPH=PATH`), else `--reference=PATH`, else the shipped one ([`mr_parts::pipeline::REFERENCE`]).
+/// (`--reference-for=GRAPH=GRAPH`), else `--reference=GRAPH`, else the shipped one ([`mr_parts::pipeline::REFERENCE`]).
 fn reference(graph: &str) -> String {
     let args: Vec<String> = std::env::args().collect();
     let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
@@ -296,29 +295,23 @@ fn process() -> bool {
     std::env::args().any(|a| a == "--process")
 }
 
-/// A renderer of the graph `text` read from `path`, isolated by a worker process
-/// (`--process`: this program run again as `worker GRAPH` with the same options and knobs,
-/// handed the text) or by a thread. Restarted, it compiles the same text. A graph that could
-/// not be read is that renderer's failure, like any other.
-fn isolated(path: &str, text: Result<String, String>) -> Result<Box<dyn Isolated>, String> {
-    let text = match text {
-        Ok(text) => text,
-        Err(e) => return Ok(Box::new(Renderer::start(path, move || Err(e.clone())))),
-    };
+/// A renderer of the graph named `name`, isolated by a worker process
+/// (`--process`: this program run again as `worker GRAPH` with the same options and knobs)
+/// or by a thread. Restarted, it compiles the same graph. A name that is no
+/// renderer's is that renderer's failure, like any other.
+fn isolated(name: &str) -> Result<Box<dyn Isolated>, String> {
     if !process() {
-        let p = path.to_string();
-        return Ok(Box::new(Renderer::start(path, move || {
-            compile_text(&p, &text).map(|(_, program)| program)
-        })));
+        let n = name.to_string();
+        return Ok(Box::new(Renderer::start(name, move || compile(&n).map(|(_, program)| program))));
     }
     let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let mut command = std::process::Command::new(me);
-    command.arg("worker").arg(path).stdout(std::process::Stdio::null());
+    command.arg("worker").arg(name).stdout(std::process::Stdio::null());
     // The options and knobs given here, for the worker's compilation; not the outputs'
     // connections (`OUTPUT=SINK`): the caller hands each output to its sink.
     let connection = |a: &String| sink::connections(std::slice::from_ref(a)).is_ok_and(|c| !c.is_empty());
     command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process" && !connection(a)));
-    Ok(Box::new(Worker::start(path, command, &text)))
+    Ok(Box::new(Worker::start(name, command, name)))
 }
 
 /// Whether `--baseline-builds` was given.
@@ -402,11 +395,6 @@ fn swap_checks() -> Result<Option<u32>, String> {
         .transpose()
 }
 
-/// The graph `text` says, a knob's value also written as the name of one of its modes.
-fn parse_graph(text: &str) -> Result<Graph, String> {
-    Graph::parse_in(text, &mr_parts::library())
-}
-
 /// The number `word` of `NODE.KNOB=word`.
 fn number(node: &str, knob: &str, word: &str) -> Result<f64, String> {
     word.parse().map_err(|_| format!("bad value in `{node}.{knob}={word}`"))
@@ -455,31 +443,38 @@ fn frames(arg: Option<&String>) -> Result<usize, String> {
     })
 }
 
-/// The graph text of the renderer at `path`: a shipped one's name, or a file.
-fn read(path: &str) -> Result<String, String> {
-    mr_parts::graph_text(path).map_err(|e| format!("{path}: {e}"))
+/// The shipped renderer named `name`.
+fn shipped(name: &str) -> Result<mr_parts::Written, String> {
+    mr_parts::program(name).ok_or_else(|| {
+        let all: Vec<&str> = mr_parts::programs().iter().map(|p| p.name).collect();
+        let file = if name.contains(['.', '/', '\\']) { " (a renderer is given by its name, no file is read)" } else { "" };
+        format!("no renderer is named `{name}`{file}; there are: {}", all.join(", "))
+    })
 }
 
-fn compile(path: &str) -> Result<(Graph, Program), String> {
-    compile_text(path, &read(path)?).map_err(|u| u.text)
+/// The graph of the shipped renderer named `name`.
+fn graph(name: &str) -> Result<Graph, String> {
+    shipped(name)?.graph().map_err(|e| format!("{name}: {e}"))
 }
 
-/// The graph `text` (read from `path`) compiled with the options and knobs given.
-fn compile_text(path: &str, text: &str) -> Result<(Graph, Program), Unmade> {
-    let graph = parse_graph(text).map_err(|e| format!("{path}: {e}"))?;
-    let program = compile_graph(path, &graph)?;
+/// The graph named `name` compiled with the options and knobs given.
+fn compile(name: &str) -> Result<(Graph, Program), Unmade> {
+    let graph = graph(name)?;
+    let program = compile_graph(name, &graph)?;
     Ok((graph, program))
 }
 
-/// `graph` (read from `path`) compiled with the options and knobs given.
+/// `graph`, named `path`, compiled with the options and knobs given: a field of an input node
+/// is given before, as one may say what is compiled (a feature its view requests).
 fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
     compile_graph_timed(path, graph, given("--time-functions"))
 }
 
 /// [`compile_graph`], with each function and part of a frame timed when `timed`.
 fn compile_graph_timed(path: &str, graph: &Graph, timed: bool) -> Result<Program, Unmade> {
+    let graph = with_fields(graph.clone())?;
     let program = Program::compile_with(
-        graph,
+        &graph,
         &mr_parts::library(),
         Options {
             fuse: !unfused(),
@@ -507,9 +502,8 @@ fn compile_graph_timed(path: &str, graph: &Graph, timed: bool) -> Result<Program
     let fed = feeder(&program.inputs())?;
     for (node, knob, v) in knobs()? {
         match (fed.feeds(&node), inputs.contains(&node)) {
-            // The world's settings are the feeder's (see `feeder`).
-            (true, _) => {}
-            (false, true) => program.set_input_field(&node, &knob, number(&node, &knob, &v)?)?,
+            // The world's settings are the feeder's (see `feeder`), an input's fields the graph's.
+            (true, _) | (false, true) => {}
             (false, false) => {
                 let v = program.knob_value(&node, &knob, &v).map_err(|e| format!("{node}.{knob}: {e}"))?;
                 program.set_knob(&node, &knob, v)?
@@ -543,7 +537,7 @@ fn feeder(inputs: &[(String, String)]) -> Result<Feeder, String> {
     Ok(fed)
 }
 
-/// How an edge came out, as `show` writes it on the graph.
+/// How an edge came out, as `show` says it.
 fn how(h: &EdgeHow) -> String {
     match h {
         EdgeHow::Fused => "fused".into(),
@@ -560,18 +554,18 @@ fn how(h: &EdgeHow) -> String {
     }
 }
 
-/// The inputs of the graph at `path` given the frame's size `size` (none when `None`): each of
+/// The inputs of the graph named `path` given the frame's size `size` (none when `None`): each of
 /// a type an edge type gives as a width and height.
 fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<mr_core::InputValue> {
-    let (Some([w, h]), Ok(graph)) = (size, read(path).and_then(|t| parse_graph(&t))) else {
+    let (Some([w, h]), Ok(graph)) = (size, graph(path)) else {
         return vec![];
     };
     mr_parts::sized(&graph, [w, h]).unwrap_or_default()
 }
 
-/// Compiles the graph at `path`, gives its size inputs `size`, and feeds its world inputs.
+/// Compiles the graph named `path`, gives its size inputs `size`, and feeds its world inputs.
 fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
-    sized_program(compile(path)?.1, size)
+    sized_program(compile(path).map_err(|u| u.text)?.1, size)
 }
 
 /// `program`, its size inputs given `size`, with what feeds its world inputs.
@@ -583,14 +577,13 @@ fn sized_program(mut program: Program, size: Option<[u32; 2]>) -> Result<Fed, St
     Ok(Fed::of(program, feeder))
 }
 
-/// The reference renderer's graph for the pipeline `graph` ([`reference`]), unless `--no-check`
-/// was given; when it cannot be read, why is said and there is no check.
-fn reference_graph(graph: &str) -> Option<Graph> {
+/// The reference renderer's graph for the pipeline `pipeline` ([`reference`]), unless `--no-check`
+/// was given; when there is none, why is said and there is no check.
+fn reference_graph(pipeline: &str) -> Option<Graph> {
     if no_check() {
         return None;
     }
-    let path = reference(graph);
-    match read(&path).and_then(|t| parse_graph(&t).map_err(|e| format!("{path}: {e}"))) {
+    match graph(&reference(pipeline)) {
         Ok(r) => Some(r),
         Err(e) => {
             eprintln!("pipeline check: not made: {e}");
@@ -622,11 +615,11 @@ fn report(name: &str, check: &Result<mr_parts::pipeline::Check, String>) {
     }
 }
 
-/// One frame of the graph at `path` (as [`frame`]), checked against the reference renderer
+/// One frame of the graph named `path` (as [`frame`]), checked against the reference renderer
 /// unless `--no-check` was given: the check's result printed, or why it was not made.
 fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, String> {
     let reference_graph = reference_graph(path);
-    let (graph, program) = compile(path)?;
+    let (graph, program) = compile(path).map_err(|u| u.text)?;
     let feeder = feeder(&program.inputs())?;
     let graph = with_fields(graph)?;
     let mut checked = mr_parts::pipeline::Checked::new(Fed::of(program, feeder), &graph, reference_graph.as_ref());
@@ -1039,12 +1032,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 let outputs = checked_frame(path, s)?;
                 let windowed = deliver(out, &outputs, false)?;
                 if !windowed.is_empty() {
-                    let text = read(path)?;
-                    let graph = with_fields(parse_graph(&text).map_err(|e| format!("{path}: {e}"))?)?;
+                    let graph = with_fields(graph(path)?)?;
                     let fed = feeder(&mr_parts::inputs_of(&graph))?;
                     eprintln!("{}", window::KEYS);
                     // A renderer of its own, compiled anew: checked again.
-                    let flown = vec![(graph, isolated(path, Ok(text))?, fed)];
+                    let flown = vec![(graph, isolated(path)?, fed)];
                     window::fly(flown, s, None, Some(vec![windowed]), vec![reference_graph(path)], true)?;
                 }
                 return Ok(());
@@ -1055,12 +1047,12 @@ fn run(args: &[String]) -> Result<(), String> {
             let references: Vec<_> = paths.iter().map(|p| reference_graph(p)).collect();
             let renderers = paths
                 .iter()
-                .map(|p| isolated(p, read(p)))
+                .map(|p| isolated(p))
                 .collect::<Result<Vec<_>, String>>()?;
             let mut asked = vec![];
             for p in paths {
                 let mut inputs = sized(p, s);
-                let graph = match read(p).and_then(|t| parse_graph(&t)) {
+                let graph = match graph(p) {
                     Ok(graph) => {
                         inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
                         with_fields(graph)?
@@ -1084,7 +1076,7 @@ fn run(args: &[String]) -> Result<(), String> {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
                         if !shown.is_empty() {
-                            let graph = with_fields(parse_graph(&read(path)?).map_err(|e| format!("{path}: {e}"))?)?;
+                            let graph = with_fields(graph(path)?)?;
                             let fed = feeder(&mr_parts::inputs_of(&graph))?;
                             windowed.push(((graph, r, fed), shown));
                         }
@@ -1105,10 +1097,13 @@ fn run(args: &[String]) -> Result<(), String> {
                 return Err(format!("failed: {}", failed.join(", ")));
             }
         }
-        // This program run as a worker process (`--process`): serves the graph's renderer.
+        // This program run as a worker process: serves the renderer of the graph the editor
+        // hands over, or (`--process`) of the one named.
+        Some("worker") if args.len() == 1 && worker::asked_to_serve() => {
+            worker::serve(|source| compile_graph("the graph", &mr_editor::session::handed(source)?))?;
+        }
         Some("worker") if args.len() == 2 && worker::asked_to_serve() => {
-            let path = args[1].clone();
-            worker::serve(move |text| compile_text(&path, text).map(|(_, program)| program))?;
+            worker::serve(|name| compile(name).map(|(_, program)| program))?;
         }
         Some("program") if args.len() >= 2 => {
             // A directory given last takes the programs.
@@ -1117,9 +1112,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 _ => (&args[1..], None),
             };
             for (path, name) in paths.iter().zip(stems(paths)) {
-                let said = |e: String| format!("{path}: {e}");
-                let read = mr_editor::doc::Content::parse(&read(path)?).map_err(said)?;
-                let text = mr_core::structure::written(&read.graph, &read.description()).map_err(said)?;
+                let text = shipped(path)?.rewritten().map_err(|e| format!("{path}: {e}"))?;
                 match dir {
                     Some(dir) => {
                         let to = Path::new(dir).join(name + ".rs");
@@ -1130,17 +1123,11 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         Some("show") if args.len() >= 2 => {
-            let text = read(&args[1])?;
-            let (_, mut program) = compile(&args[1])?;
-            // Edges are paired with their lines by the edge of the graph each is made from (an
-            // edge the view's features leave out is made from none).
-            let mut at = 0;
-            for line in text.lines() {
-                let code = line.split('#').next().unwrap().trim_end();
-                if !code.trim_start().starts_with("edge ") {
-                    println!("{line}");
-                    continue;
-                }
+            let (graph, mut program) = compile(&args[1]).map_err(|u| u.text)?;
+            print!("{}", shipped(&args[1])?.rewritten()?);
+            println!();
+            // Each edge with what is made from it (an edge the view's features leave out: nothing).
+            for (at, edge) in graph.edges.iter().enumerate() {
                 let noted = program.edge_shown(at).map(|e| {
                     let mut said = how(&e.how);
                     if e.replaces {
@@ -1168,26 +1155,23 @@ fn run(args: &[String]) -> Result<(), String> {
                     }
                     said
                 });
-                at += 1;
-                match noted {
-                    None => println!("{code}  # left out: made only with a feature its view does not request"),
-                    Some(noted) => println!("{code}  # {noted}"),
-                }
+                let noted = noted.unwrap_or("left out: made only with a feature its view does not request".into());
+                println!("// edge {} -> {}: {noted}", edge.from, edge.to);
             }
             for join in program.joins() {
-                println!("# {join}");
+                println!("// {join}");
             }
             for (name, ty) in program.inputs() {
-                println!("# input node {name} : {ty}, set by the caller");
+                println!("// input node {name} : {ty}, set by the caller");
             }
             for (name, ty) in program.outputs() {
                 let shown = mr_parts::shown(&ty);
-                println!("# output node {name} : {ty}, {}", if shown { "shown as an image" } else { "not shown: no observer of its type" });
+                println!("// output node {name} : {ty}, {}", if shown { "shown as an image" } else { "not shown: no observer of its type" });
             }
             let list = |l: &[&str]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
             for f in program.features() {
                 println!(
-                    "# output node {} features: supported {}; left out {}; does not apply {}; not supported {}",
+                    "// output node {} features: supported {}; left out {}; does not apply {}; not supported {}",
                     f.output,
                     list(&f.supported),
                     list(&f.left_out),
@@ -1196,13 +1180,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 );
             }
             program.finish_builds();
-            builds(&program, "# ");
+            builds(&program, "// ");
         }
         Some("compare") if args.len() >= 3 => {
             let s = size(args.get(3))?;
             let pipeline = compile_sized(&args[1], s)?;
-            let text = read(&args[2])?;
-            let reference = parse_graph(&text).map_err(|e| format!("{}: {e}", args[2]))?;
+            let reference = graph(&args[2])?;
             let (reference, cases) = mr_core::check::adopt(&mr_parts::library(), &pipeline.stated(), &reference);
             let reference = compile_graph(&args[2], &reference).map_err(|u| u.text)?;
             for line in cases.lines() {
@@ -1218,10 +1201,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let (paths, rest) = graphs(&args[1..]);
             let mut flown = vec![];
             for path in paths {
-                let text = read(path)?;
-                let graph = with_fields(parse_graph(&text).map_err(|e| format!("{path}: {e}"))?)?;
+                let graph = with_fields(graph(path)?)?;
                 let fed = feeder(&mr_parts::inputs_of(&graph))?;
-                flown.push((graph, isolated(path, Ok(text))?, fed));
+                flown.push((graph, isolated(path)?, fed));
             }
             eprintln!("{}", window::KEYS);
             window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None, paths.iter().map(|p| reference_graph(p)).collect(), true)?;
@@ -1273,7 +1255,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 options.extend(off.iter().filter(|(flag, _)| given(flag)).map(|o| o.1));
                 let measured = paced::Measured {
                     path: &args[1],
-                    text: &read(&args[1])?,
+                    graph: &graph(&args[1])?,
                     knobs: std::env::args().skip(1).filter(|a| a.contains('=') && !a.starts_with("--")).collect(),
                     size: size(args.get(2))?,
                     devices: program.device_names(),
@@ -1283,7 +1265,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     times,
                     builds: program.builds(),
                 };
-                paced::judge(paced::entries(&measured), record)?;
+                paced::judge(paced::entries(&measured)?, record)?;
             }
         }
         Some("readback") => readback::run(&args[1..])?,

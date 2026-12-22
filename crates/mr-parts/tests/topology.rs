@@ -6,8 +6,8 @@
 //! each run on its own; two producers in lockstep but for their units stay apart. The
 //! deterministic schedule gives the values the free one gives. A graph of the caller's part with
 //! its nodes on two units, and one driving a GPU from a unit of one core, give the values they
-//! give on one. What no topology is, is refused, saying why; graph text says in a comment what it
-//! cannot say of one, and a program is written with all of it.
+//! give on one. What no topology is, is refused, saying why; and a program is written with all
+//! of it.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -337,10 +337,6 @@ fn a_program_is_written_with_its_topology() {
         s.default_unit(rest);
         s.output(s.node("source").named("a").within(far).out("out")).named("a");
     });
-    let text = g.to_string();
-    for said in ["kernel rest = cpu\n", "# not said by graph text: unit rest owns 2 cores\n", "unit far is driven by unit rest\n", "the default unit is rest\n"] {
-        assert!(text.contains(said), "{said} in\n{text}");
-    }
     let program = mr_core::structure::written(&g, "").unwrap();
     for statement in [
         "let rest = s.unit(&[\"cpu\"]).named(\"rest\").cores(2);",
