@@ -26,7 +26,7 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Point>, hits:
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
-pub fn answers() -> Vec<Known> {
+pub(crate) fn answers() -> Vec<Known> {
     let point = |centre, size, material| Point { centre, size, material };
     let ray = |origin, dir| Ray { origin, dir };
     vec![

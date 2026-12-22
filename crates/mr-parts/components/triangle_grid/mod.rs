@@ -1,4 +1,4 @@
-//! Rays against a mesh through a uniform grid ([`grid`]): the triangles binned by their boxes
+//! Rays against a mesh through a uniform grid ([`crate::grid`]): the triangles binned by their boxes
 //! into about `density` cells per triangle whenever they change; each ray walks the grid's cells
 //! in order (a 3D DDA) and tries the triangles of each, a hit counting only where the ray is
 //! still inside the cell visited (up to where it leaves it, a little past its rounding), so the
@@ -9,29 +9,12 @@
 //! it answers as trying every triangle does. A hit names the cell just behind its point along
 //! the ray (how far, the knob `behind`), and where asked the triangle's orientation. The
 //! triangles and the grid are kept as the node's state, given to the device as words.
-mod grid;
+use crate::edges::{ray_query::trees, triangles::{self, Value}};
+use crate::grid::{self, Grid};
+use crate::tree_mesh::{Mesh, Node, Rule, boxes};
 
-use crate::edges::{
-    ray_query::{self, Hit, RayQuery, Set},
-    triangles::{self, Triangle},
-};
-use crate::tree_mesh::Nearest;
-use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-
-/// The triangles, the grid over them, and how far past a hit the point naming its cell is taken.
-pub struct Mesh(triangles::Value, std::sync::Arc<grid::Grid>, f32);
-
-impl<O: Set> RayQuery<O> for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let (o, d) = (ray.origin, ray.dir);
-        let mut best = Nearest::default();
-        self.1.walk(o, d, tmax, |i, leave| best.offer(&self.0, i, o, d, tmax.min(leave)));
-        ray_query::trees::hit(&self.0, ray, self.2, best.0)
-    }
-}
-
-/// The same in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
-/// grid's shape (`lo`, `size`, `res`, as [`grid::Grid::shape_words`]); 2 where each cell's
+/// Its walk in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
+/// grid's shape (`lo`, `size`, `res`, as [`Grid::shape_words`]); 2 where each cell's
 /// triangles start, 3 the cells' triangles.
 const WGSL: &str = concat!(
     "
@@ -106,163 +89,41 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 "
 );
 
-/// Its query, for scalar code built together and its node's own `call` alike: the triangles
-/// it was given last and the grid over them.
+/// Its query, the element function of its scalar code.
 #[inline]
-pub fn query(node: &Node) -> Mesh {
-    Mesh(node.tris.clone(), node.grid.clone(), node.behind)
+pub fn query(node: &Node<Value, Grid>) -> Mesh<Value, Grid> {
+    node.query()
 }
 
-#[derive(Default)]
-pub struct Node {
-    tris: triangles::Value,
-    grid: std::sync::Arc<grid::Grid>,
-    /// About how many cells per triangle.
-    density: f32,
-    /// How many times the triangles changed.
-    version: u64,
-    /// The parts its query's hits hold ([`ray_query::held_out`]).
-    held: u32,
-    /// How far past a hit the point naming its cell is taken.
-    behind: f32,
+pub fn component() -> mr_core::Component {
+    trees::component::<Value, _>(
+        "The nearest of a mesh's triangles along the ray, walking a uniform grid of binned triangles.",
+        triangles::port("triangles"),
+        (WGSL, concat!(module_path!(), "::{query}")),
+        rule(),
+    )
 }
 
-impl Node {
-    fn rebuild(&mut self) {
-        let boxes: Vec<[[f32; 3]; 2]> = self
-            .tris
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.corners;
-                [[0, 1, 2].map(|k| a[k].min(b[k]).min(c[k])), [0, 1, 2].map(|k| a[k].max(b[k]).max(c[k]))]
-            })
-            .collect();
-        self.grid = std::sync::Arc::new(grid::build(&boxes, self.density));
-        self.version += 1;
-    }
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        if f == 0 {
-            let tris = &triangles::input(io, 0);
-            if **tris != *self.tris || self.version == 0 {
-                self.tris = tris.clone();
-                self.rebuild();
-            }
-        } else {
-            ray_query::put(io, 0, self.held, query(self));
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.version
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let mut tris = vec![];
-        for t in self.tris.iter() {
-            Triangle::write(t, &mut tris);
-        }
-        let mut items = self.grid.items.clone();
-        // A binding is never empty.
-        items.push(0);
-        vec![tris, self.grid.shape_words(), self.grid.starts.clone(), items]
-    }
-    fn takes_words(&self) -> bool {
-        true
-    }
-    fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
-        self.rebuild();
-    }
-}
-
-pub fn component() -> Component {
-    Component {
-        inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
+fn rule() -> Rule<Grid> {
+    Rule {
         knobs: vec![
-            KnobDecl {
-                name: "behind",
-                default: ray_query::BEHIND as f64,
-                doc: "how far past a hit along the ray, in units of length, the point naming its cell is taken",
+            mr_core::KnobDecl {
+                name: "density",
+                default: 2.0,
+                doc: "about how many grid cells per triangle (at most 64 along an axis)",
                 ..Default::default()
             },
-            KnobDecl { name: "density", default: 2.0, doc: "about how many grid cells per triangle (at most 64 along an axis)", ..Default::default() },
         ],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("query", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
-        meta: &[("is", "technique")],
-        loss: triangles::LOSS,
-        cases: mr_core::Cases {
-            // Of triangles met at one distance the one whose computed t rounds lower is hit (of
-            // equal ones the first listed).
-            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() }).to_vec(),
-            ..Default::default()
-        },
-        ..Component::new(
-            "The nearest of a mesh's triangles along the ray, walking a uniform grid of binned triangles.",
-            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), behind: k.get("behind") as f32, density: k.get("density") as f32, ..Node::default() })),
-        )
+        build: |c, k| grid::build(&boxes(c), k.get("density") as f32),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use mr_seeded::next;
-    use super::*;
-    use ray_query::Full;
-
-    /// Through the grid the query answers as trying every triangle in turn does, over random
-    /// meshes on a coarse grid (shared edges, triangles listed twice, rays through corners and
-    /// in planes) and random rays.
-    #[test]
-    fn the_grid_answers_as_every_triangle_tried() {
-        let mut s = 11u64;
-        let mut met = 0;
-        for round in 0..400 {
-            let mut r = |m: u32| next(&mut s) % m;
-            let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
-            let mut tris: Vec<Triangle> = (0..r(60) + 1).map(|_| Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 + r(5) as u16, parts: crate::edges::triangles::none() }).collect();
-            for _ in 0..r(4) {
-                let k = r(tris.len() as u32) as usize;
-                tris.push(Triangle { material: 9, ..tris[k] });
-            }
-            let mut node = Node { behind: ray_query::BEHIND, density: [0.5, 2.0, 8.0][round % 3], ..Node::default() };
-            node.tris = tris.clone().into();
-            node.rebuild();
-            let mesh = query(&node);
-            for _ in 0..200 {
-                let origin = point(&mut r).map(|x| x * 1.5);
-                let mut dir = point(&mut r).map(|x| x - 0.25 * r(2) as f32);
-                if r(4) == 0 {
-                    dir[r(3) as usize] = 0.0;
-                }
-                if dir == [0.0; 3] {
-                    continue;
-                }
-                let ray = Ray { origin, dir };
-                let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-                let want: Option<Hit<Full>> =
-                    ray_query::trees::every_item_tried(&node.tris, &ray, 1000.0, ray_query::BEHIND);
-                met += want.is_some() as u32;
-                assert_eq!(got, want, "round {round}, ray {ray:?}");
-            }
-        }
-        assert!(met > 5000, "only {met} rays met");
+#[test]
+fn the_grid_answers_as_every_triangle_tried() {
+    for density in [0.5, 2.0, 8.0] {
+        let mut rule = rule();
+        rule.knobs[0].default = density;
+        trees::answers_as_every_item_tried::<Value, _>(rule);
     }
 }

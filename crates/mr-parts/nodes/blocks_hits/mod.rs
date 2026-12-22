@@ -1,4 +1,6 @@
 //! Blocks seen through a camera: the hit of each sample of a view.
+pub(crate) mod known;
+
 use crate::edges::{blocks, camera, camera_data, field, ray_query};
 use mr_core::{EdgeOf, MetaField, NodeType};
 

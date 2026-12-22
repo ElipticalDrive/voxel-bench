@@ -456,3 +456,44 @@ pub fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Ve
     });
     (boxes.clone(), ends.collect())
 }
+
+/// The editor's lines choosing the tests' world for the inputs of graph `g`.
+pub fn world_lines(g: &mr_core::Graph) -> Vec<String> {
+    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
+}
+
+/// Makes the commands; none is refused.
+pub fn make(e: &mut mr_editor::editor::Editor, lines: &[&str]) {
+    for l in lines {
+        e.push(Command::parse(l).unwrap());
+        assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
+    }
+}
+
+/// The texts of the frame `app` paints in a window of `size`, each with where it is painted.
+pub fn painted_at(size: Vec2, app: &mut App, ctx: &egui::Context, time: f64, events: Vec<Event>) -> Vec<(String, Rect)> {
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(time),
+        events,
+        focused: true,
+        ..Default::default()
+    };
+    app.logic(ctx);
+    // What a frame asked of a file is there by the next.
+    if app.editor.files.busy() {
+        app.editor.settle();
+    }
+    let out = ctx.run_ui(input, |ui| app.draw(ui));
+    let mut texts = vec![];
+    fn gather(s: &egui::Shape, to: &mut Vec<(String, Rect)>) {
+        match s {
+            egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
+            _ => {}
+        }
+    }
+    out.shapes.iter().for_each(|s| gather(&s.shape, &mut texts));
+    out.drop_without_applying_deltas();
+    texts
+}

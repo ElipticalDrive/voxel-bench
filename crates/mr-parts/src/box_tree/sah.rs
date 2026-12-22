@@ -105,30 +105,8 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
 mod tests {
     use super::*;
 
-    /// Every item is in exactly one leaf, inside its box; the depth stays below the stack.
     #[test]
     fn leaves_hold_each_item_once_within_their_boxes() {
-        let mut s = 3u64;
-        for n in [0usize, 1, 4, 5, 17, 300, 1000] {
-            let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| mr_seeded::made_box(&mut s))
-                .collect();
-            let tree = build(&boxes);
-            let mut seen = vec![0; n];
-            let mut todo = vec![(0usize, 0usize)];
-            while let Some((k, depth)) = todo.pop() {
-                assert!(depth < 60);
-                let b = tree.nodes[k];
-                if b.count == INNER {
-                    todo.extend([(b.first as usize, depth + 1), (b.first as usize + 1, depth + 1)]);
-                    continue;
-                }
-                for &i in &tree.order[b.first as usize..(b.first + b.count) as usize] {
-                    seen[i as usize] += 1;
-                    assert!((0..3).all(|a| b.lo[a] <= boxes[i as usize][0][a] && boxes[i as usize][1][a] <= b.hi[a]));
-                }
-            }
-            assert!(seen.iter().all(|&c| c == 1));
-        }
+        crate::box_tree::leaves_hold_each_item_once_within_their_boxes(build);
     }
 }

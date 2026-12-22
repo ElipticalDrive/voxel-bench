@@ -22,8 +22,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Combine, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read,
-    Stored, Value, Write,
+    Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Write,
 };
 use mr_parts::planted;
 use mr_core::structure::{Gate, Node, Structure};
@@ -40,25 +39,9 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-fn upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 /// A list of words: one `u32` per element.
 fn list(name: &'static str) -> Port {
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: {
-                static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-                TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
-            },
-            ..Stored::new(1, upload, download)
-        })
-        .code(apis().0, planted::grid::CODE)
+    planted::list(name, apis())
 }
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {

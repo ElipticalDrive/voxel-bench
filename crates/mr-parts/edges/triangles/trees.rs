@@ -250,3 +250,10 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 }
 "
 );
+
+/// A triangle of material 1 in the plane z = 0 over (0.5, 0.5), listed again with material 9.
+#[cfg(test)]
+pub(crate) fn listed_twice() -> Value {
+    let corners = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+    [1, 9].map(|material| Triangle { corners, material, parts: super::none() }).to_vec().into()
+}

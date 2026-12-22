@@ -1,30 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words.chunks(4).map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 }).collect()
-}
-
-/// The cells set in `whole`, each once, checking no cell is set twice.
-fn set(whole: &[Change]) -> HashMap<[i32; 3], u16> {
-    let out: HashMap<[i32; 3], u16> = whole.iter().map(|c| (c.cell, c.material)).filter(|c| c.1 != 0).collect();
-    assert_eq!(out.len(), whole.len(), "a cell set twice or emptied");
-    out
-}
+use geometry::shared_tests::{cells, set_once, with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The distance of cell `c` from the segment `p` to `q`.
 fn from_segment(c: [i32; 3], p: [i32; 3], q: [i32; 3]) -> f64 {
@@ -57,23 +34,12 @@ fn joined(from: [i32; 3], to: [i32; 3], through: &HashSet<[i32; 3]>) -> bool {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(values[values.len() - 1] as u32));
-    assert!(!first.is_empty() && first.iter().all(|c| c.material != 0));
-    let (lo, s) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with("seed", 1.0));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(v[v.len() - 1] as u32),
+    );
+    assert_ne!(first, other);
 }
 
 /// Checks the islands `whole` of shape `s` under `seed`: `islands` islands, `small` to `large`
@@ -132,8 +98,8 @@ fn islands_and_bridges(s: &Shape, seed: u32, whole: &HashMap<[i32; 3], u16>) -> 
 #[test]
 fn its_islands_are_dense_apart_and_joined_by_thin_bridges() {
     for seed in 0..3 {
-        let s = Shape::of(&defaults());
-        let whole = set(&s.whole(seed));
+        let s = Shape::of(&with(SETTINGS, &[]));
+        let whole = set_once(&s.whole(seed));
         let (_, bridges, pairs) = islands_and_bridges(&s, seed, &whole);
         assert!(bridges > 0 && pairs > bridges, "seed {seed}: {bridges} bridges of {pairs}");
         // Sparse: most of the cube is void.
@@ -146,7 +112,7 @@ fn its_bridges_join_the_share_of_pairs_asked() {
     let at = |share: f64| {
         let values = [160.0, 64.0, 2.0, 5.0, share, 0.5, 0.0, 0.0];
         let s = Shape::of(&values);
-        islands_and_bridges(&s, 0, &set(&s.whole(0)))
+        islands_and_bridges(&s, 0, &set_once(&s.whole(0)))
     };
     let (_, bridges, pairs) = at(0.5);
     assert_eq!(pairs, 112);
@@ -159,8 +125,8 @@ fn its_bridges_join_the_share_of_pairs_asked() {
 #[test]
 fn its_roughness_takes_from_the_surface_only() {
     let count = |roughness: f64| {
-        let s = Shape::of(&with("roughness", roughness));
-        let whole = set(&s.whole(0));
+        let s = Shape::of(&with(SETTINGS, &[("roughness", roughness)]));
+        let whole = set_once(&s.whole(0));
         islands_and_bridges(&s, 0, &whole);
         let islands = s.islands(0);
         (whole.values().filter(|&&m| m != PLANKS).count(), islands)
@@ -206,7 +172,7 @@ fn it_is_neither_empty_nor_full_at_any_end_of_its_knobs() {
     });
     for values in ends {
         let s = Shape::of(&values);
-        let whole = set(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
+        let whole = set_once(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
         assert!(!whole.is_empty(), "{s:?}: empty");
         assert!((whole.len() as i32) < s.extent.pow(3), "{s:?}: full");
         islands_and_bridges(&s, 0, &whole);

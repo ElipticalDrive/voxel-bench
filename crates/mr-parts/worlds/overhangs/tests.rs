@@ -1,28 +1,9 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{cells, with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn its_cells_are_floors_pillars_and_air_by_the_rule() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let [dx, dy, dz] = s.dims();
     assert_eq!(dy, 50);
     let whole: std::collections::HashMap<[i32; 3], u16> =
@@ -42,7 +23,7 @@ fn its_cells_are_floors_pillars_and_air_by_the_rule() {
 
 #[test]
 fn a_column_has_many_spans_the_ground_has_no_hole_and_the_air_is_long() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let [dx, dy, dz] = s.dims();
     // The ground floor is whole; some column has a floor in every storey (several spans).
     assert!((0..dx).all(|x| (0..dz).all(|z| s.material([x, 0, z]) != 0)));
@@ -57,7 +38,7 @@ fn a_column_has_many_spans_the_ground_has_no_hole_and_the_air_is_long() {
 
 #[test]
 fn holes_follow_their_share_at_its_ends() {
-    let count = |holes: f64| cells(&geometry::feed::<Shape>(&with("holes", holes))()).iter().filter(|c| c.material == 1).count();
+    let count = |holes: f64| cells(&geometry::feed::<Shape>(&with(SETTINGS, &[("holes", holes)]))()).iter().filter(|c| c.material == 1).count();
     assert!(count(0.0) > count(30.0) && count(30.0) > count(100.0));
     // At 100 only the ground (64 by 64) is left, less the pillars' 4 by 4 columns' cells.
     assert_eq!(count(100.0), 64 * 64 - 16 * 4);
@@ -67,21 +48,12 @@ fn holes_follow_their_share_at_its_ends() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Shape>(&with("seed", 1.0));
-    assert_ne!(cells(&other()), first, "the holes are by the seed");
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Shape>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(),
+    );
+    assert_ne!(first, other, "the holes are by the seed");
 }
 
 #[test]

@@ -10,7 +10,7 @@
 //! cube's silhouette, so a pixel through a cube's corner or edge may be missed or covered by
 //! the point of a cell that is not the one entered; `t` is the closest approach, up to a cell
 //! nearer than the entry; the face is that of the ray's main axis, not the plane entered.
-mod known;
+use crate::nodes::points_hits::known;
 
 use std::sync::Arc;
 

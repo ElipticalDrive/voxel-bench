@@ -1,28 +1,9 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn walls_are_one_cell_thick_and_the_bore_is_empty_along_the_whole_tube() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     // Across the tube along x whose axis is at y 3, z 3: wall, five empty, wall, then the gap.
     let across: Vec<bool> = (0..12).map(|y| s.solid([20, y, 3])).collect();
     let (w, e) = (true, false);
@@ -42,7 +23,7 @@ fn walls_are_one_cell_thick_and_the_bore_is_empty_along_the_whole_tube() {
 #[test]
 fn it_is_the_walls_of_tubes_less_their_bores_by_brute_force() {
     for (pitch, bore) in [(12.0, 5.0), (4.0, 1.0), (9.0, 6.0)] {
-        let mut values = with("pitch", pitch);
+        let mut values = with(SETTINGS, &[("pitch", pitch)]);
         values[2] = bore;
         let s = Shape::of(&values);
         let (p, b) = (s.pitch, s.bore);
@@ -62,36 +43,17 @@ fn it_is_the_walls_of_tubes_less_their_bores_by_brute_force() {
 #[test]
 fn the_bore_knob_ends_leave_a_gap_between_tubes() {
     // The widest bore: pitch - 3, so walls at 0 and bore + 1 and one cell of gap.
-    let widest = Shape::of(&with("bore", 99.0));
+    let widest = Shape::of(&with(SETTINGS, &[("bore", 99.0)]));
     assert_eq!(widest.bore, 9);
     assert!(!widest.solid([35, 11, 5]) && widest.solid([35, 10, 5]) && !widest.solid([35, 5, 5]));
-    let thin = Shape::of(&with("bore", 0.0));
+    let thin = Shape::of(&with(SETTINGS, &[("bore", 0.0)]));
     assert_eq!(thin.bore, 1);
     assert!(thin.solid([30, 0, 1]) && !thin.solid([30, 1, 1]) && thin.solid([30, 2, 1]));
 }
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut seeded = values.clone();
-    seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
-    let mut other = geometry::feed::<Shape>(&seeded);
-    other();
-    let mut same = geometry::feed::<Shape>(&values);
-    same();
-    assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
+    the_whole_then_a_few_cells_alike_by_seed::<Shape>(SETTINGS, &[], |v| Shape::of(v).whole());
 }
 
 #[test]

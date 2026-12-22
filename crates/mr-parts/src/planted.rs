@@ -6,10 +6,10 @@
 // The scalar convention passes the carried value (`&Vec<u32>`) and one argument per read and write.
 #![allow(clippy::ptr_arg, clippy::too_many_arguments)]
 
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
-use mr_core::{DynNode, Io};
+use mr_core::{ApiType, DynNode, Io, Port, Stored, Value};
 
 /// Runs `test` on a thread of its own and fails with what it fails with, or, where it takes
 /// longer than `limit`, at that: a wait within one of its frames that no check between two frames
@@ -73,6 +73,20 @@ pub mod grid {
     pub fn scattered(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<u32>) -> Vec<u32> {
         (0..super::count(extent) as u32).map(|k| f(k).unwrap_or(0)).collect()
     }
+}
+
+/// A port of a list of words, one `u32` per element, in the APIs `native` (its scalar code
+/// [`grid`]'s) and `device`.
+pub fn list(name: &'static str, (native, device): (&'static str, &'static str)) -> Port {
+    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
+    let upload = |v: &Value| v.downcast_ref::<Vec<u32>>().expect("a list").clone();
+    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(w.to_vec()) };
+    Port::of::<Vec<u32>>(name)
+        .stored(Stored {
+            types: TYPES.get_or_init(|| [ApiType { api: device, name: "u32", decls: "" }]),
+            ..Stored::new(1, upload, download)
+        })
+        .code(native, grid::CODE)
 }
 
 /// Scalar code of a list of `u32` over a grid, row by row (read at its own index, and written).

@@ -1015,3 +1015,21 @@ pub fn fusing_backend(lib: &mr_core::Library) -> Result<Box<dyn mr_core::Backend
     let reach = (decl.reaches)().into_iter().find(|r| r.host).ok_or("it reaches no host")?;
     (decl.open)(reach.device)
 }
+
+/// A technique with a reference of its type, code in a native API for every function (so it
+/// is checked on the host), and a once-a-frame function writing only state (a frame's
+/// changes), with that function.
+pub fn plantable(lib: &Library) -> (&'static str, usize) {
+    lib.components()
+        .iter()
+        .find_map(|(name, make)| {
+            let c = make();
+            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
+            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !mr_core::check::has_reference(lib, &c) || !c.functions.iter().all(native) {
+                return None;
+            }
+            let f = c.functions.iter().position(|f| matches!(f.domain, mr_core::Domain::Once) && f.writes_state() && f.writes.len() == 1 && f.chooses.is_none())?;
+            Some((*name, f))
+        })
+        .expect("a technique with a state update to plant something in")
+}

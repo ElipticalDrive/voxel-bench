@@ -1,28 +1,9 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{cells, with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// A small maze: 7 by 7 cells, width 2, wall 1, `storeys` storeys.
 fn small(storeys: f64) -> Shape {
-    let mut v = with("size", 7.0);
+    let mut v = with(SETTINGS, &[("size", 7.0)]);
     v[1] = 2.0;
     v[3] = storeys;
     Shape::of(&v)
@@ -131,21 +112,12 @@ fn its_empty_cells_of_a_storey_are_one_flood_filled_space_and_a_run_is_long() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Shape>(&with("seed", 1.0));
-    assert_ne!(cells(&other()), first, "the maze is by the seed");
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Shape>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(),
+    );
+    assert_ne!(first, other, "the maze is by the seed");
 }
 
 #[test]

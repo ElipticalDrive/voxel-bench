@@ -1,5 +1,8 @@
 //! The status, the library and the log without a window: what their models list of running
 //! graphs and of the whole library, and their groups, filters and names by commands.
+mod common;
+
+use common::{make, world_lines};
 use std::{
     collections::BTreeSet,
     fs,
@@ -22,13 +25,6 @@ use mr_parts::flown::Pose;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-fn make(e: &mut Editor, lines: &[&str]) {
-    for l in lines {
-        e.push(Command::parse(l).unwrap());
-        assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
-    }
-}
-
 fn refused(e: &mut Editor, line: &str) -> String {
     e.push(Command::parse(line).unwrap());
     e.settle().join("")
@@ -36,11 +32,6 @@ fn refused(e: &mut Editor, line: &str) -> String {
 
 fn open(e: &Editor) -> &Open {
     e.shown().unwrap()
-}
-
-/// The editor's lines choosing the tests' world for the inputs of graph `g`.
-fn world_lines(g: &mr_core::Graph) -> Vec<String> {
-    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
 }
 
 fn editor(name: &str, more: &[&str]) -> Editor {
@@ -231,26 +222,7 @@ fn groups_are_remembered_and_a_component_is_added_where_it_is_dropped() {
 
 /// The texts `app` paints, every pane in view.
 fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1600.0))),
-        time: Some(time),
-        events,
-        focused: true,
-        ..Default::default()
-    };
-    app.logic(ctx);
-    let out = ctx.run_ui(input, |ui| app.draw(ui));
-    let mut texts = vec![];
-    fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
-        match s {
-            egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
-            _ => {}
-        }
-    }
-    out.shapes.iter().for_each(|s| gather(&s.shape, &mut texts));
-    out.drop_without_applying_deltas();
-    texts
+    common::painted_at(egui::vec2(1600.0, 1600.0), app, ctx, time, events)
 }
 
 #[test]

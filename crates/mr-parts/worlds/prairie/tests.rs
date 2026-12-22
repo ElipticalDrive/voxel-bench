@@ -1,28 +1,9 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn the_columns_are_the_rule_by_brute_force() {
-    let mut values = with("rarity", 7.0);
+    let mut values = with(SETTINGS, &[("rarity", 7.0)]);
     values[4] = 5.0;
     let s = Shape::of(&values);
     for (x, z) in (0..96).flat_map(|x| (0..96).map(move |z| (x, z))) {
@@ -39,19 +20,19 @@ fn the_columns_are_the_rule_by_brute_force() {
 
 #[test]
 fn with_no_posts_and_no_ripple_it_is_one_flat_floor() {
-    let s = Shape::of(&with("rarity", 65536.0));
+    let s = Shape::of(&with(SETTINGS, &[("rarity", 65536.0)]));
     assert!((0..96).all(|x| (0..96).all(|z| s.column(x, z) == 6)));
     assert_eq!(s.whole().len(), 96 * 96 * 6);
     // A larger rarity than the end is held to it: still none.
-    assert_eq!(Shape::of(&with("rarity", 1e9)).rarity, 65536);
+    assert_eq!(Shape::of(&with(SETTINGS, &[("rarity", 1e9)])).rarity, 65536);
 }
 
 #[test]
 fn posts_are_rare_and_stand_above_a_rippled_floor() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let posts = (0..96).flat_map(|x| (0..96).map(move |z| (x, z))).filter(|&(x, z)| s.post(x, z)).count();
     assert!((1..=60).contains(&posts), "{posts} posts in 9216 columns at one in 512");
-    let mut rippled = defaults();
+    let mut rippled = with(SETTINGS, &[]);
     rippled[4] = 2.0;
     let r = Shape::of(&rippled);
     let all: Vec<i32> = (0..96).flat_map(|x| (0..96).map(move |z| (x, z))).map(|(x, z)| r.column(x, z)).collect();
@@ -59,35 +40,16 @@ fn posts_are_rare_and_stand_above_a_rippled_floor() {
     assert!(all.iter().all(|&h| h == 6 || h == 7 || h == 26));
     assert!(all.contains(&6) && all.contains(&7));
     // Ripple 1 is held to 2 (not every column lifted), 0 is off.
-    assert_eq!(Shape::of(&with("ripple", 1.0)).ripple, 2);
-    assert_eq!(Shape::of(&with("ripple", 0.0)).ripple, 0);
+    assert_eq!(Shape::of(&with(SETTINGS, &[("ripple", 1.0)])).ripple, 2);
+    assert_eq!(Shape::of(&with(SETTINGS, &[("ripple", 0.0)])).ripple, 0);
     // Rarity 1: every column a post.
-    let all_posts = Shape::of(&with("rarity", 1.0));
+    let all_posts = Shape::of(&with(SETTINGS, &[("rarity", 1.0)]));
     assert!((0..20).all(|x| all_posts.column(x, 3) == 26));
 }
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut seeded = values.clone();
-    seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
-    let mut other = geometry::feed::<Shape>(&seeded);
-    other();
-    let mut same = geometry::feed::<Shape>(&values);
-    same();
-    assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
+    the_whole_then_a_few_cells_alike_by_seed::<Shape>(SETTINGS, &[], |v| Shape::of(v).whole());
 }
 
 #[test]

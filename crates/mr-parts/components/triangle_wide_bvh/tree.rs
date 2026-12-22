@@ -5,6 +5,7 @@
 //! nodes of up to four children, as the walk meets them.
 
 use crate::box_tree::{self, Bound, INNER, box_enter};
+use crate::tree_mesh::{Walk, never_empty};
 
 /// The nodes, the root first (a leaf of no items where there are none), and the items' indices
 /// in the order the leaves hold them.
@@ -13,7 +14,7 @@ pub struct Tree {
     pub nodes: Vec<Bound>,
     pub order: Vec<u32>,
     /// The collapsed tree, the root first.
-    pub wide: Vec<Wide>,
+    pub(crate) wide: Vec<Wide>,
 }
 
 /// A child word of a [`Wide`] node: none.
@@ -169,35 +170,25 @@ impl Tree {
     }
 }
 
+impl Walk for Tree {
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32, f32) -> f32) {
+        Tree::walk(self, o, d, tmax, |i| visit(i, f32::INFINITY));
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.node_words(), never_empty(&self.order)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every item is in exactly one leaf, inside its box; the depth stays below the stack.
     #[test]
     fn leaves_hold_each_item_once_within_their_boxes() {
-        let mut s = 3u64;
-        for n in [0usize, 1, 4, 5, 17, 300, 1000] {
-            let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| mr_seeded::made_box(&mut s))
-                .collect();
-            let tree = build(&boxes);
-            let mut seen = vec![0; n];
-            let mut todo = vec![(0usize, 0usize)];
-            while let Some((k, depth)) = todo.pop() {
-                assert!(depth < 60);
-                let b = tree.nodes[k];
-                if b.count == INNER {
-                    todo.extend([(b.first as usize, depth + 1), (b.first as usize + 1, depth + 1)]);
-                    continue;
-                }
-                for &i in &tree.order[b.first as usize..(b.first + b.count) as usize] {
-                    seen[i as usize] += 1;
-                    assert!((0..3).all(|a| b.lo[a] <= boxes[i as usize][0][a] && boxes[i as usize][1][a] <= b.hi[a]));
-                }
-            }
-            assert!(seen.iter().all(|&c| c == 1));
-        }
+        crate::box_tree::leaves_hold_each_item_once_within_their_boxes(|b| {
+            let Tree { nodes, order, .. } = build(b);
+            box_tree::Tree { nodes, order }
+        });
     }
 
     /// Through the wide nodes every item is reached once, inside every box above it; a wide

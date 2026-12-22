@@ -1,50 +1,16 @@
 use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words.chunks(4).map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 }).collect()
-}
-
-/// The cells set in `whole`, each once, checking no cell is set twice.
-fn set(whole: &[Change]) -> HashMap<[i32; 3], u16> {
-    let out: HashMap<[i32; 3], u16> = whole.iter().map(|c| (c.cell, c.material)).filter(|c| c.1 != 0).collect();
-    assert_eq!(out.len(), whole.len(), "a cell set twice or emptied");
-    out
-}
+use geometry::shared_tests::{cells, set_once, with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(values[values.len() - 1] as u32));
-    assert!(!first.is_empty() && first.iter().all(|c| c.material != 0));
-    let (lo, s) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with("seed", 1.0));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(v[v.len() - 1] as u32),
+    );
+    assert_ne!(first, other);
 }
 
 /// Checks the forest `whole` of shape `s` under `seed`: the ground solid from y 0 to its height
@@ -94,15 +60,15 @@ fn trunks_and_canopies(s: &Shape, seed: u32, whole: &HashMap<[i32; 3], u16>) -> 
 #[test]
 fn its_trunks_are_solid_and_thin_on_the_ground_under_canopies_of_the_leaf_share_asked() {
     for seed in 0..3 {
-        let s = Shape::of(&defaults());
-        let (free, leaves) = trunks_and_canopies(&s, seed, &set(&s.whole(seed)));
+        let s = Shape::of(&with(SETTINGS, &[]));
+        let (free, leaves) = trunks_and_canopies(&s, seed, &set_once(&s.whole(seed)));
         let got = leaves as f64 / free as f64;
         assert!((got - s.leaves).abs() < 0.05, "seed {seed}: {leaves} leaves of {free}");
     }
     // At its ends: no leaf at 0, every free canopy cell a leaf at 1.
     let at = |leaves: f64| {
-        let s = Shape::of(&with("leaves", leaves));
-        trunks_and_canopies(&s, 0, &set(&s.whole(0)))
+        let s = Shape::of(&with(SETTINGS, &[("leaves", leaves)]));
+        trunks_and_canopies(&s, 0, &set_once(&s.whole(0)))
     };
     let (free, leaves) = at(0.0);
     assert!(free > 0 && leaves == 0);
@@ -113,12 +79,12 @@ fn its_trunks_are_solid_and_thin_on_the_ground_under_canopies_of_the_leaf_share_
 #[test]
 fn its_trees_are_about_as_many_per_area_as_asked() {
     for trees in [0.5, 2.0, 8.0] {
-        let s = Shape::of(&with("trees", trees));
+        let s = Shape::of(&with(SETTINGS, &[("trees", trees)]));
         let asked = trees * (s.extent * s.extent) as f64 / 100.0;
         let got = s.trees(0).len() as f64;
         assert!(got > asked * 0.6 && got < asked * 1.6, "{trees} per 100: {got} of {asked}");
     }
-    assert_eq!(Shape::of(&with("trees", 0.0)).trees(0).len(), 1);
+    assert_eq!(Shape::of(&with(SETTINGS, &[("trees", 0.0)])).trees(0).len(), 1);
 }
 
 #[test]
@@ -147,7 +113,7 @@ fn it_is_neither_empty_nor_full_at_any_end_of_its_knobs() {
     });
     for values in ends {
         let s = Shape::of(&values);
-        let whole = set(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
+        let whole = set_once(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
         assert!(!whole.is_empty(), "{s:?}: empty");
         assert!((whole.len() as i32) < s.extent.pow(3), "{s:?}: full");
         trunks_and_canopies(&s, 0, &whole);

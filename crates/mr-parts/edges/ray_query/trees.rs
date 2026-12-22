@@ -161,3 +161,12 @@ pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
     }
     assert!(met > 5000, "only {met} rays met");
 }
+
+/// The hit along `ray` through the tree `rule` builds over `items` is at `t`, of `material`.
+#[cfg(test)]
+pub(crate) fn hits_at<I: Items, T: Walk>(rule: Rule<T>, items: I, ray: Ray, t: f32, material: u16) {
+    let mut node = Node::<I, T>::new(rule.build, &mr_core::Knobs::default(), 0, BEHIND);
+    node.take(items);
+    let hit: Hit<super::Full> = node.query().cast(&ray, 100.0).unwrap();
+    assert_eq!((hit.t, hit.material), (t, material));
+}

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Category, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Library, Out, Parts, Port, Read, Stored,
+    Access, Category, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Library, Out, Parts, Port, Read,
     TypePart, Value, Write,
 };
 use mr_parts::planted;
@@ -56,25 +56,9 @@ fn nest(name: &'static str) -> Port {
     Port { name, ..nest_variant(0) }.parts(Parts { parts: NEST, variant: mr_core::variant(nest_variant), stated: &[], members: true, input_knobs: &[] })
 }
 
-fn upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 /// A list of words: one `u32` per element.
 fn list(name: &'static str) -> Port {
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: {
-                static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-                TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
-            },
-            ..Stored::new(1, upload, download)
-        })
-        .code(apis().0, planted::grid::CODE)
+    planted::list(name, apis())
 }
 
 fn component(

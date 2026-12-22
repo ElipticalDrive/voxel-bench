@@ -4,7 +4,7 @@
 //! the faces' shared order. Back faces are skipped. Nothing hit: `Hit::MISS`. Scalar only: the
 //! bins are lists of a length known only after the faces are counted, and WGSL here has no
 //! storage that grows in a pass of its own to make them in.
-mod known;
+use crate::nodes::face_hits::known;
 
 use std::sync::Arc;
 

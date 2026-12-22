@@ -44,6 +44,9 @@ pub(crate) fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
     Box::new(Arc::new(changes) as Value)
 }
 
+#[cfg(test)]
+pub(crate) mod shared_tests;
+
 /// A world built from its settings' values whose changes are the whole of it first, then
 /// `edits` cells a value (`crate::edits`): what [`feed`] needs of it.
 pub trait Built: Send + 'static {

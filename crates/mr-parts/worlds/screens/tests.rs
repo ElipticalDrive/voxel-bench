@@ -1,28 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with settings `knobs` at their values.
-fn with(knobs: &[(&str, f64)]) -> Vec<f64> {
-    let mut values = defaults();
-    for (name, value) in knobs {
-        values[SETTINGS.iter().position(|s| s.0 == *name).unwrap()] = *value;
-    }
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The full cells of `s` under `seed` by cell.
 fn map(s: &Shape, seed: u32) -> HashMap<[i32; 3], u16> {
@@ -34,7 +13,7 @@ fn without_shift_the_bars_stand_where_the_rule_puts_them() {
     // spacing 4: walls at x = 0, 4, 8 of materials 1, 2, 1; window 2, bar 1: a bar where y or
     // z is a multiple of 3; 6 of 10 rows are window rows, so 100 - 36 bar cells a wall.
     let knobs = [("size", 10.0), ("spacing", 4.0), ("window", 2.0), ("bar", 1.0), ("shift", 0.0)];
-    let s = Shape::of(&with(&knobs));
+    let s = Shape::of(&with(SETTINGS, &knobs));
     let full = map(&s, 0);
     assert_eq!(full.len(), 3 * 64);
     for (cell, want) in [
@@ -54,13 +33,13 @@ fn without_shift_the_bars_stand_where_the_rule_puts_them() {
 
 #[test]
 fn without_shift_the_windows_line_up_and_with_it_they_do_not() {
-    let s = Shape::of(&with(&[("shift", 0.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("shift", 0.0)]));
     let full = map(&s, 0);
     // Along x through a window of the first wall nothing is met.
     for x in 0..s.size {
         assert_eq!(full.get(&[x, 2, 2]), None);
     }
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let walls: Vec<[i32; 2]> = (0..16).map(|k| s.offsets(0, k)).collect();
     assert!(walls.iter().flatten().all(|&o| (0..=3).contains(&o)));
     assert!(walls.iter().any(|&o| o != walls[0]), "{walls:?}");
@@ -91,7 +70,7 @@ fn a_cell_asked_alone_is_the_whole() {
 
 #[test]
 fn the_cells_are_the_rule_by_brute_force() {
-    let s = Shape::of(&with(&[("size", 20.0), ("spacing", 3.0), ("window", 3.0), ("bar", 2.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("size", 20.0), ("spacing", 3.0), ("window", 3.0), ("bar", 2.0)]));
     for seed in [0, 5] {
         let full = map(&s, seed);
         for x in 0..20 {
@@ -110,21 +89,12 @@ fn the_cells_are_the_rule_by_brute_force() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(0));
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (0..64).contains(&a))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with(&[("seed", 1.0)]));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(0),
+    );
+    assert_ne!(first, other);
 }
 
 #[test]

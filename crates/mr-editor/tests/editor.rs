@@ -445,30 +445,7 @@ fn drawn(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>
 
 /// The same, each text with where it is painted.
 fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
-        time: Some(time),
-        events,
-        focused: true,
-        ..Default::default()
-    };
-    app.logic(ctx);
-    // What a frame asked of a file is there by the next.
-    if app.editor.files.busy() {
-        app.editor.settle();
-    }
-    let out = ctx.run_ui(input, |ui| app.draw(ui));
-    let mut texts = vec![];
-    fn gather(s: &egui::Shape, to: &mut Vec<(String, egui::Rect)>) {
-        match s {
-            egui::Shape::Text(t) => to.push((t.galley.text().to_string(), t.visual_bounding_rect())),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, to)),
-            _ => {}
-        }
-    }
-    out.shapes.iter().for_each(|s| gather(&s.shape, &mut texts));
-    out.drop_without_applying_deltas();
-    texts
+    common::painted_at(egui::vec2(1200.0, 800.0), app, ctx, time, events)
 }
 
 #[test]

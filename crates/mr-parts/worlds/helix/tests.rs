@@ -1,28 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with settings `knobs` at their values.
-fn with(knobs: &[(&str, f64)]) -> Vec<f64> {
-    let mut values = defaults();
-    for (name, value) in knobs {
-        values[SETTINGS.iter().position(|s| s.0 == *name).unwrap()] = *value;
-    }
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The full cells of `s` under `seed` by cell.
 fn map(s: &Shape, seed: u32) -> HashMap<[i32; 3], u16> {
@@ -46,7 +25,7 @@ fn the_rings_are_walked_once_round_from_past_their_corner() {
 #[test]
 fn the_steps_climb_one_cell_a_sector_by_hand() {
     // storey 8: on ring 1 each cell is a sector of its own, on ring 2 each two cells.
-    let s = Shape::of(&with(&[("storey", 8.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("storey", 8.0)]));
     let up = Turn { phase: 0, reversed: false };
     let steps = |turn: Turn, r: i32, y: i32| -> Vec<[i32; 2]> {
         let mut v: Vec<[i32; 2]> = (-r..=r)
@@ -67,7 +46,7 @@ fn the_steps_climb_one_cell_a_sector_by_hand() {
 
 #[test]
 fn every_stair_column_holds_one_step_a_storey_and_the_pillars_stand_whole() {
-    let s = Shape::of(&with(&[("size", 40.0), ("spacing", 10.0), ("width", 3.0), ("storey", 7.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("size", 40.0), ("spacing", 10.0), ("width", 3.0), ("storey", 7.0)]));
     let full = map(&s, 2);
     for (i, j) in [(0, 0), (1, 3), (3, 2)] {
         let (cx, cz) = (i * 10 + 5, j * 10 + 5);
@@ -113,7 +92,7 @@ fn a_cell_asked_alone_is_the_whole() {
 
 #[test]
 fn the_seed_decides_each_stairs_start_and_turning() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let turns: Vec<Turn> = (0..4).flat_map(|i| (0..4).map(move |j| s.turn(0, i, j))).collect();
     assert!(turns.iter().all(|t| (0..12).contains(&t.phase)));
     assert!(turns.iter().any(|t| t.reversed) && turns.iter().any(|t| !t.reversed));
@@ -123,21 +102,12 @@ fn the_seed_decides_each_stairs_start_and_turning() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(0));
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (0..64).contains(&a))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with(&[("seed", 1.0)]));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(0),
+    );
+    assert_ne!(first, other);
 }
 
 #[test]

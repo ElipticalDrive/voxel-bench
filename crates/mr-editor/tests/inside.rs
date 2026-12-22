@@ -1,6 +1,9 @@
 //! Looking inside, without a window: every type and value of the shipped graphs shown some way;
 //! a field's colours, legend and categories; the element at a pixel; edges observed by the
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
+mod common;
+
+use common::world_lines;
 use mr_editor::doc::graph_text;
 use std::{
     fs,
@@ -50,10 +53,6 @@ fn ways(library: &Described, v: &Output) -> Vec<Look> {
 }
 
 
-/// The editor's lines choosing the tests' world for the inputs of graph `g`.
-fn world_lines(g: &mr_core::Graph) -> Vec<String> {
-    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
-}
 #[test]
 fn every_value_of_the_shipped_graphs_is_shown() {
     // Its many programs find the devices open.

@@ -9,7 +9,7 @@
 //! It agrees with the faces of the same world only where the boxes leave no gap or overlap
 //! between them (no entry through a side another solid cell hides is nearer than the exposed
 //! one: true of every cut of the solid cells) and the ray is not within rounding of an edge.
-mod known;
+use crate::nodes::blocks_hits::known;
 
 use std::sync::Arc;
 

@@ -10,12 +10,13 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use mr_core::check::{Sampling, check, has_reference};
+use mr_core::check::{Sampling, check};
 use mr_core::fuzz::scores::{Distributions, histogram, quantile, ranges, seeds};
 use mr_core::fuzz::{self, Fuzz, Fuzzed, LEVEL, Limit, Replayed, Set, first_seed};
 use mr_core::guard::{Checked, Kind, Output, Records, failures};
-use mr_core::{Component, Domain, KnobDecl, Library};
+use mr_core::{Component, KnobDecl, Library};
 use mr_parts::planted::Dropping;
+use mr_testing::plantable;
 
 /// Whether the call of the state update is dropped: the check's seed, and how many calls came
 /// before it.
@@ -24,23 +25,6 @@ type Drops = fn(u32, usize) -> bool;
 /// The seed the planted technique is wrong at: the second a fuzz run reaches.
 fn wrong() -> u32 {
     first_seed() + 1
-}
-
-/// A technique with a reference of its type, native code for every function (checked on the
-/// host), and a once-a-frame function writing only state, with that function.
-fn plantable(lib: &Library) -> (&'static str, usize) {
-    lib.components()
-        .iter()
-        .find_map(|(name, make)| {
-            let c = make();
-            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
-            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
-                return None;
-            }
-            let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1 && f.chooses.is_none())?;
-            Some((*name, f))
-        })
-        .expect("a technique with a state update to plant something in")
 }
 
 /// The library with technique `name` replaced, under its own name, by one taking the check's

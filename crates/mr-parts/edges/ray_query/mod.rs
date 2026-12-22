@@ -1677,6 +1677,40 @@ fn a_hit_naming_another_triangle_is_told() {
     assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.0, 0.5, 1)), [WEIGHTS]);
 }
 
+/// A walk over cells to test: the hit of a ray cast into them.
+#[cfg(test)]
+type Caster<'a> = &'a dyn Fn(&[Cell], &Ray) -> Option<Hit<Full>>;
+
+/// Rays from a generator of fixed seed, a third of them on a grid of quarters (so that faces are
+/// met at once), against cells within `[-1, 5)`: the hits up to t = 1000 of each of `walks` over
+/// them are the reference's stepping's, bit by bit, rays meeting faces at once among them.
+#[cfg(test)]
+pub(crate) fn hits_what_the_references_stepping_hits(walks: [Caster; 2]) {
+    let mut seed = 12345u64;
+    let mut random = move || mr_seeded::below(&mut seed, 1000) as f32 / 1000.0;
+    let (mut bad, mut first) = (0, None);
+    for k in 0..3000 {
+        let mut cells: Vec<Cell> = (0..40).map(|_| ([0; 3].map(|_| (random() * 6.0) as i32 - 1), 1)).collect();
+        cells.sort_by_key(|c| (c.0[2], c.0[1], c.0[0]));
+        cells.dedup_by_key(|c| c.0);
+        let snap = |v: f32| if k % 3 == 0 { (v * 4.0).round() / 4.0 } else { v };
+        let origin = [0; 3].map(|_| snap(random() * 12.0 - 3.0));
+        let dir = [0; 3].map(|_| snap(random() * 2.0 - 1.0));
+        let ray = Ray { origin, dir };
+        let rules = Rules { contact: Contact::Step, ..Rules::default() };
+        let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, rules);
+        let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)));
+        for walk in walks {
+            let got = walk(&cells, &ray);
+            if bits(got) != bits(want) {
+                bad += 1;
+                first.get_or_insert_with(|| format!("{ray:?}: got {:?}, want {:?}", bits(got), bits(want)));
+            }
+        }
+    }
+    assert_eq!(bad, 0, "the first {first:?}");
+}
+
 /// The walk references' modes of their cases, worked by hand.
 #[cfg(test)]
 pub mod worked {

@@ -1,24 +1,5 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn its_columns_rise_by_the_rule_and_wrap() {
@@ -38,7 +19,7 @@ fn its_columns_rise_by_the_rule_and_wrap() {
 
 #[test]
 fn slant_zero_is_a_staircase_along_x_alone_and_one_surface_a_column() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     // Along z every column is the same height; along x it steps one cell every 4, wrapping at 16.
     assert!((0..64).all(|x| (0..64).all(|z| s.height(x, z) == s.height(x, 0))));
     assert_eq!((0..64).map(|x| s.height(x, 0)).max(), Some(16));
@@ -54,32 +35,13 @@ fn slant_zero_is_a_staircase_along_x_alone_and_one_surface_a_column() {
     };
     assert!((0..64).all(|x| column(x, 5) == (0..s.height(x, 5)).collect::<Vec<_>>()));
     // The slant makes the other axis step too.
-    let t = Shape::of(&with("slant", 4.0));
+    let t = Shape::of(&with(SETTINGS, &[("slant", 4.0)]));
     assert_ne!(t.height(0, 0), t.height(0, 4));
 }
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut seeded = values.clone();
-    seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
-    let mut other = geometry::feed::<Shape>(&seeded);
-    other();
-    let mut same = geometry::feed::<Shape>(&values);
-    same();
-    assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
+    the_whole_then_a_few_cells_alike_by_seed::<Shape>(SETTINGS, &[], |v| Shape::of(v).whole());
 }
 
 #[test]

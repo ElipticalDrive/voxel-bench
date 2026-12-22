@@ -1,30 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words.chunks(4).map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 }).collect()
-}
-
-/// The cells set in `whole`, each once, checking no cell is set twice.
-fn set(whole: &[Change]) -> HashMap<[i32; 3], u16> {
-    let out: HashMap<[i32; 3], u16> = whole.iter().map(|c| (c.cell, c.material)).filter(|c| c.1 != 0).collect();
-    assert_eq!(out.len(), whole.len(), "a cell set twice or emptied");
-    out
-}
+use geometry::shared_tests::{cells, set_once, with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The cell at distance `t` from the centre along `u`.
 fn at(u: [f64; 3], t: f64) -> [i32; 3] {
@@ -33,23 +10,12 @@ fn at(u: [f64; 3], t: f64) -> [i32; 3] {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(values[values.len() - 1] as u32));
-    assert!(!first.is_empty() && first.iter().all(|c| c.material != 0));
-    let (lo, s) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with("seed", 1.0));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(v[v.len() - 1] as u32),
+    );
+    assert_ne!(first, other);
 }
 
 /// The cells of the shell world's spheres the shape's shells are, with no window cut.
@@ -59,13 +25,13 @@ fn spheres(s: &Shape) -> HashSet<[i32; 3]> {
 
 #[test]
 fn without_windows_it_is_the_shell_worlds_spheres_and_with_them_fewer_of_their_cells() {
-    for values in [with("windows", 0.0), with("window", 0.0)] {
+    for values in [with(SETTINGS, &[("windows", 0.0)]), with(SETTINGS, &[("window", 0.0)])] {
         let s = Shape::of(&values);
-        let whole = set(&s.whole(3));
+        let whole = set_once(&s.whole(3));
         assert_eq!(whole.keys().copied().collect::<HashSet<_>>(), spheres(&s));
     }
-    let s = Shape::of(&defaults());
-    let whole = set(&s.whole(3));
+    let s = Shape::of(&with(SETTINGS, &[]));
+    let whole = set_once(&s.whole(3));
     let all = spheres(&s);
     assert!(whole.keys().all(|c| all.contains(c)) && whole.len() < all.len());
     // Each cell is of its shell's material, inside out; between two shells an empty cell.
@@ -79,8 +45,8 @@ fn without_windows_it_is_the_shell_worlds_spheres_and_with_them_fewer_of_their_c
 #[test]
 fn a_line_of_sight_passes_each_window_and_lined_up_windows_of_several_shells() {
     for seed in 0..3 {
-        let s = Shape::of(&defaults());
-        let whole = set(&s.whole(seed));
+        let s = Shape::of(&with(SETTINGS, &[]));
+        let whole = set_once(&s.whole(seed));
         let pool = s.pool(seed);
         let mut shells_of = vec![0; pool.len()];
         for k in 0..s.shells {
@@ -100,8 +66,8 @@ fn a_line_of_sight_passes_each_window_and_lined_up_windows_of_several_shells() {
 
 #[test]
 fn a_ray_past_every_window_crosses_every_shell_wall_thin() {
-    let s = Shape::of(&defaults());
-    let whole = set(&s.whole(0));
+    let s = Shape::of(&with(SETTINGS, &[]));
+    let whole = set_once(&s.whole(0));
     let pool = s.pool(0);
     let (mut rays, mut crossing_all) = (0, 0);
     for i in 0..200u32 {
@@ -164,7 +130,7 @@ fn it_is_neither_empty_nor_full_at_any_end_of_its_knobs() {
     });
     for values in ends {
         let s = Shape::of(&values);
-        let whole = set(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
+        let whole = set_once(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
         assert!(!whole.is_empty(), "{s:?}: empty");
         assert!((whole.len() as i32) < s.cube().1.pow(3), "{s:?}: full");
         let all = spheres(&s);

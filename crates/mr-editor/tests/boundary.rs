@@ -1,5 +1,8 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, isolation and the check, all by the commands of a script.
+mod common;
+
+use common::{make, world_lines};
 use mr_testing::{unfed, edge_between, graph, rays, shown};
 use mr_testing::{built, edge_mut, end, show};
 use std::{
@@ -49,11 +52,6 @@ fn child() {
     worker::serve(|text| Program::compile_with(&Graph::parse(text)?, &mr_parts::library(), Options::default()).map_err(Unmade::from)).unwrap();
 }
 
-/// The editor's lines choosing the tests' world for the inputs of graph `g`.
-fn world_lines(g: &mr_core::Graph) -> Vec<String> {
-    mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
-}
-
 /// An editor on a new graph of `text`, no world chosen.
 fn unchosen(text: &str) -> Editor {
     let mut e = Editor::default();
@@ -72,14 +70,6 @@ fn editor(text: &str) -> Editor {
     let worlds = world_lines(&Graph::parse(text).unwrap());
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
-}
-
-/// Makes the commands; none is refused.
-fn make(e: &mut Editor, lines: &[&str]) {
-    for l in lines {
-        e.push(Command::parse(l).unwrap());
-        assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
-    }
 }
 
 /// Why a command is refused.

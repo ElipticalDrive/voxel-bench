@@ -1,24 +1,5 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// Every column of the default ground.
 fn columns() -> impl Iterator<Item = (i32, i32)> {
@@ -39,7 +20,7 @@ fn material(s: &Shape, x: i32, y: i32, z: i32) -> u16 {
 #[test]
 fn at_the_lattice_points_the_height_is_the_hashed_values() {
     // hill 24, fine 12: at multiples of 24 both octaves stand on their lattice points.
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     for (x, z) in columns().filter(|&(x, z)| x % 24 == 0 && z % 24 == 0) {
         let a = i64::from(hash3(0, x / 24, z / 24, 0) & 0xffff);
         let b = i64::from(hash3(0, x / 12, z / 12, 1) & 0xffff);
@@ -49,7 +30,7 @@ fn at_the_lattice_points_the_height_is_the_hashed_values() {
 
 #[test]
 fn the_hills_are_smooth_within_their_relief() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let h: Vec<i32> = columns().map(|(x, z)| s.height(x, z)).collect();
     assert!(h.iter().all(|h| (1..=24).contains(h)));
     // Hills, not noise: neighbours differ by little, and the ground is not flat.
@@ -57,13 +38,13 @@ fn the_hills_are_smooth_within_their_relief() {
     assert!(steep.map(i32::abs).max().unwrap() <= 4);
     let (lo, hi) = (h.iter().min().unwrap(), h.iter().max().unwrap());
     assert!(hi - lo >= 8, "the hills span {lo} to {hi}");
-    let other = Shape::of(&with("seed", 1.0));
+    let other = Shape::of(&with(SETTINGS, &[("seed", 1.0)]));
     assert!(columns().any(|(x, z)| other.height(x, z) != s.height(x, z)), "hills by the seed");
 }
 
 #[test]
 fn the_cells_are_ground_to_its_height_then_water_to_the_level() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let whole = s.whole();
     let total: i32 = columns().map(|(x, z)| s.height(x, z).max(10)).sum();
     assert_eq!(whole.len() as i32, total);
@@ -86,36 +67,17 @@ fn the_cells_are_ground_to_its_height_then_water_to_the_level() {
 #[test]
 fn level_at_its_low_end_is_the_dry_hills_and_at_its_top_one_sheet_of_water() {
     for level in [-5.0, 0.0, 1.0] {
-        let s = Shape::of(&with("level", level));
+        let s = Shape::of(&with(SETTINGS, &[("level", level)]));
         assert!(s.whole().iter().all(|c| c.material == GROUND), "level {level}");
     }
-    let s = Shape::of(&with("level", 25.0));
+    let s = Shape::of(&with(SETTINGS, &[("level", 25.0)]));
     assert!(columns().all(|(x, z)| material(&s, x, 24, z) == WATER || s.height(x, z) == 24));
     assert!(columns().all(|(x, z)| material(&s, x, 25, z) == 0));
 }
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut seeded = values.clone();
-    seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
-    let mut other = geometry::feed::<Shape>(&seeded);
-    other();
-    let mut same = geometry::feed::<Shape>(&values);
-    same();
-    assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
+    the_whole_then_a_few_cells_alike_by_seed::<Shape>(SETTINGS, &[], |v| Shape::of(v).whole());
 }
 
 #[test]

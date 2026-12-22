@@ -6,8 +6,8 @@
 //! equally near ones the first by the faces' shared order ([`faces::tie_key`]). Nothing hit:
 //! `Hit::MISS`. Scalar only, as the tiled faces: the grid is the node's state, made by code on
 //! the host.
-mod known;
-mod grid;
+use crate::nodes::face_hits::known;
+use crate::grid;
 
 use std::sync::Arc;
 

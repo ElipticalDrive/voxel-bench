@@ -1,28 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with settings `knobs` at their values.
-fn with(knobs: &[(&str, f64)]) -> Vec<f64> {
-    let mut values = defaults();
-    for (name, value) in knobs {
-        values[SETTINGS.iter().position(|s| s.0 == *name).unwrap()] = *value;
-    }
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The full cells of `s` under `seed` by cell.
 fn map(s: &Shape, seed: u32) -> HashMap<[i32; 3], u16> {
@@ -32,7 +11,7 @@ fn map(s: &Shape, seed: u32) -> HashMap<[i32; 3], u16> {
 #[test]
 fn the_walls_are_where_the_two_nearest_distances_meet_by_hand() {
     // block 8, every point at its block's least corner: walls on the planes between them.
-    let s = Shape::of(&with(&[("block", 8.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("block", 8.0)]));
     let corner = |b: [i32; 3]| (b.map(|a| a * 8), 0);
     let near = |c| s.near(c, corner);
     assert_eq!(near([4, 0, 0]), Near { first: 4, second: 4, hash: 0 });
@@ -42,14 +21,14 @@ fn the_walls_are_where_the_two_nearest_distances_meet_by_hand() {
     let wall = |c| s.of_near(near(c)) != 0;
     let at = [[4, 0, 0], [3, 0, 0], [5, 0, 0], [12, 3, 1], [9, 9, 9]];
     assert_eq!(at.map(wall), [true, false, false, true, false]);
-    let thick = Shape::of(&with(&[("block", 8.0), ("thickness", 3.0)]));
+    let thick = Shape::of(&with(SETTINGS, &[("block", 8.0), ("thickness", 3.0)]));
     assert!(thick.of_near(near([5, 0, 0])) != 0 && thick.of_near(near([6, 0, 0])) == 0);
 }
 
 #[test]
 fn every_chamber_is_closed() {
     for (block, thickness, seed) in [(8.0, 1.0, 0), (5.0, 2.0, 3), (16.0, 1.0, 9)] {
-        let s = Shape::of(&with(&[("block", block), ("thickness", thickness)]));
+        let s = Shape::of(&with(SETTINGS, &[("block", block), ("thickness", thickness)]));
         let n = 24;
         let near = |c: [i32; 3]| s.near(c, |b| s.point(seed, b));
         for x in 0..n {
@@ -71,7 +50,7 @@ fn every_chamber_is_closed() {
 
 #[test]
 fn the_points_lie_in_their_blocks_and_move_with_the_seed() {
-    let s = Shape::of(&with(&[("block", 10.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("block", 10.0)]));
     for b in [[0, 0, 0], [3, -1, 7], [-5, 2, 2]] {
         let (p, _) = s.point(0, b);
         assert!((0..3).all(|a| (b[a] * 10..b[a] * 10 + 10).contains(&p[a])), "{b:?} {p:?}");
@@ -104,21 +83,12 @@ fn a_cell_asked_alone_is_the_whole() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(0));
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (0..64).contains(&a))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with(&[("seed", 1.0)]));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(0),
+    );
+    assert_ne!(first, other);
 }
 
 #[test]

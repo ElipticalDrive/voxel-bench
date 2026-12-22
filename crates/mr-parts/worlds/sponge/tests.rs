@@ -1,30 +1,6 @@
-use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words.chunks(4).map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 }).collect()
-}
-
-/// The cells set in `whole`, each once, checking no cell is set twice.
-fn set(whole: &[Change]) -> HashMap<[i32; 3], u16> {
-    let out: HashMap<[i32; 3], u16> = whole.iter().map(|c| (c.cell, c.material)).filter(|c| c.1 != 0).collect();
-    assert_eq!(out.len(), whole.len(), "a cell set twice or emptied");
-    out
-}
+use geometry::shared_tests::{cells, set_once, the_whole_then_a_few_cells_alike_by_seed};
 
 /// Whether cell `c` is solid, by walking the cuts from the top as the rule reads: at each level
 /// the cut cell it lies in; on fewer than two rims it is a hole (solid if filled again, and
@@ -52,23 +28,12 @@ fn solid(s: &Shape, c: [i32; 3], seed: u32) -> Option<u16> {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = with("skip", 0.3);
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(0));
-    assert!(!first.is_empty() && first.iter().all(|c| c.material != 0));
-    let (lo, s) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with("seed", 1.0).iter().enumerate().map(|(i, &v)| if i == 3 { 0.3 } else { v }).collect::<Vec<_>>());
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[("skip", 0.3)],
+        |v| Shape::of(v).whole(0),
+    );
+    assert_ne!(first, other);
 }
 
 #[test]
@@ -76,7 +41,7 @@ fn its_cells_are_exactly_the_sponge_the_rule_reads() {
     for (levels, split, cell, skip) in [(1.0, 3.0, 1.0, 0.0), (3.0, 3.0, 1.0, 0.0), (2.0, 4.0, 2.0, 0.0), (2.0, 5.0, 1.0, 0.0), (3.0, 3.0, 2.0, 0.4)] {
         let s = Shape::of(&[levels, split, cell, skip, 0.0, 0.0]);
         for seed in 0..2 {
-            let whole = set(&s.whole(seed));
+            let whole = set_once(&s.whole(seed));
             let e = s.edge();
             for c in (0..e).flat_map(|x| (0..e).flat_map(move |y| (0..e).map(move |z| [x, y, z]))) {
                 assert_eq!(whole.get(&c).copied(), solid(&s, c, seed), "{s:?} seed {seed} at {c:?}");
@@ -90,18 +55,18 @@ fn its_exact_figure_holds_the_menger_count_and_tunnels_of_every_width() {
     // Menger: 20 of 27 at each level.
     for levels in 1..=4 {
         let s = Shape::of(&[f64::from(levels), 3.0, 1.0, 0.0, 0.0, 0.0]);
-        let whole = set(&s.whole(0));
+        let whole = set_once(&s.whole(0));
         assert_eq!(whole.len(), 20usize.pow(levels as u32), "levels {levels}");
         assert_eq!(s.edge(), 3i32.pow(levels as u32));
     }
     // Split 4 keeps the cells on two rims or more: 8 corners and 12 edges of 2 each.
     let s = Shape::of(&[2.0, 4.0, 1.0, 0.0, 0.0, 0.0]);
-    assert_eq!(set(&s.whole(0)).len(), 32 * 32);
+    assert_eq!(set_once(&s.whole(0)).len(), 32 * 32);
     // Tunnels: through the middle of a level-4 block, along each axis, runs a line of empty
     // cells the whole way, and so does one through each of the holes of every smaller level
     // (the holes of level k are 3^(levels-k) wide).
     let s = Shape::of(&[4.0, 3.0, 1.0, 0.0, 0.0, 0.0]);
-    let whole = set(&s.whole(0));
+    let whole = set_once(&s.whole(0));
     let e = s.edge();
     let mid = e / 2;
     assert!((0..e).all(|t| !whole.contains_key(&[t, mid, mid]) && !whole.contains_key(&[mid, t, mid]) && !whole.contains_key(&[mid, mid, t])));
@@ -122,16 +87,16 @@ fn its_exact_figure_holds_the_menger_count_and_tunnels_of_every_width() {
 
 #[test]
 fn its_skip_fills_the_share_of_holes_asked_and_never_the_middle() {
-    let count = |skip: f64, seed: u32| set(&Shape::of(&[3.0, 3.0, 1.0, skip, 0.0, 0.0]).whole(seed)).len();
+    let count = |skip: f64, seed: u32| set_once(&Shape::of(&[3.0, 3.0, 1.0, skip, 0.0, 0.0]).whole(seed)).len();
     let (none, some, most, all) = (count(0.0, 0), count(0.3, 0), count(0.8, 0), count(1.0, 0));
     assert!(none < some && some < most && most < all, "{none} {some} {most} {all}");
     assert_eq!(all, 27 * 27 * 27 - 9 * 9 * 9, "everything but the middle hole");
     assert_eq!(count(0.3, 0), count(0.3, 0));
     assert_ne!(count(0.3, 0), count(0.3, 1));
     let s = Shape::of(&[3.0, 3.0, 1.0, 1.0, 0.0, 0.0]);
-    let whole = set(&s.whole(0));
+    let whole = set_once(&s.whole(0));
     assert!(!whole.contains_key(&[13, 13, 13]) && whole.values().filter(|&&m| m == MOSS).count() > 0);
-    assert!(set(&s.whole(0)).values().all(|&m| (1..=3).contains(&m)));
+    assert!(set_once(&s.whole(0)).values().all(|&m| (1..=3).contains(&m)));
 }
 
 #[test]
@@ -159,7 +124,7 @@ fn it_is_neither_empty_nor_full_at_any_end_of_its_knobs() {
     for (levels, split, cell, skip) in ends {
         let values = [levels, split, cell, skip, 4.0, 0.0];
         let s = Shape::of(&values);
-        let whole = set(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
+        let whole = set_once(&cells(&geometry::feed::<Edited<Shape>>(&values)()));
         assert!(!whole.is_empty(), "{s:?}: empty");
         assert!(whole.len() < s.edge().pow(3) as usize, "{s:?}: full");
     }

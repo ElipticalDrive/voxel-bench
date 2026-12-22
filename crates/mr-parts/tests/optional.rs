@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, Extent, FnDecl, FnGiven, Given, Graph, Io, Library,
-    Options, Out, Port, Read, Stored, TypeFn, Value, Write,
+    Access, Builds, Component, Domain, DynNode, Extent, FnDecl, FnGiven, Given, Graph, Io, Library,
+    Options, Out, Port, Read, TypeFn, Write,
 };
 use mr_parts::{image::Image, planted};
 use mr_core::structure::Structure;
@@ -100,25 +100,9 @@ fn table(name: &'static str) -> Port {
     Port::of::<TableValue>(name).type_fn(zero).type_fn(top)
 }
 
-fn upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 /// A list of words: one `u32` per element.
 fn list(name: &'static str) -> Port {
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: {
-                static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-                TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
-            },
-            ..Stored::new(1, upload, download)
-        })
-        .code(apis().0, planted::grid::CODE)
+    planted::list(name, apis())
 }
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, wgsl: &'static str) -> Component {

@@ -40,41 +40,10 @@ fn plane(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::box_tree::widen;
-    use crate::kd_tree::{DEPTH, INNER};
 
-    /// Every item is in a leaf of each cell its (widened) box overlaps, and in no other; no
-    /// leaf is deeper than the stack allows.
     #[test]
     fn leaves_list_the_items_of_their_cells() {
-        let mut s = 3u64;
-        for n in [0usize, 1, 4, 5, 17, 300, 1000] {
-            let boxes: Vec<[[f32; 3]; 2]> = (0..n)
-                .map(|_| mr_seeded::made_box(&mut s))
-                .collect();
-            let tree = build(&boxes);
-            let wide: Vec<_> = boxes.iter().map(|b| widen(b[0], b[1])).collect();
-            let mut seen = vec![0; n];
-            let mut todo = vec![(0usize, tree.lo, tree.hi, 0usize)];
-            while let Some((k, lo, hi, depth)) = todo.pop() {
-                assert!(depth <= DEPTH);
-                let b = tree.nodes[k];
-                if b.count == INNER {
-                    let a = b.axis as usize;
-                    let (mut hl, mut lr) = (hi, lo);
-                    (hl[a], lr[a]) = (b.s, b.s);
-                    todo.extend([(b.first as usize, lo, hl, depth + 1), (b.first as usize + 1, lr, hi, depth + 1)]);
-                    continue;
-                }
-                let held = &tree.order[b.first as usize..(b.first + b.count) as usize];
-                for (i, w) in wide.iter().enumerate() {
-                    let overlaps = (0..3).all(|a| w.0[a] < hi[a] && w.1[a] > lo[a]);
-                    assert_eq!(held.contains(&(i as u32)), overlaps, "item {i} in leaf {k}");
-                    seen[i] += overlaps as u32;
-                }
-            }
-            assert!(seen.iter().all(|&c| c >= 1));
-        }
+        crate::kd_tree::leaves_list_the_items_of_their_cells(build);
     }
 
     /// Boxes on a half-cell grid are listed fewer than ten times each.

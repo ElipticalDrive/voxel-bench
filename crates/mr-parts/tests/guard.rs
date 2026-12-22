@@ -8,28 +8,11 @@
 //! gone included) fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
-use mr_core::check::{Sampling, check, has_reference};
+use mr_core::check::{Sampling, check};
 use mr_core::guard::{Records, Verdict, beyond, failures, key, split_fed, unstated};
-use mr_core::{Component, Domain, Library, Loss};
+use mr_core::{Component, Library, Loss};
 use mr_parts::planted::Dropping;
-
-/// A technique with a reference of its type, code in a native API for every function (so it
-/// is checked on the host), and a once-a-frame function writing only state (a frame's
-/// changes), with that function.
-fn plantable(lib: &Library) -> (&'static str, usize) {
-    lib.components()
-        .iter()
-        .find_map(|(name, make)| {
-            let c = make();
-            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
-            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !has_reference(lib, &c) || !c.functions.iter().all(native) {
-                return None;
-            }
-            let f = c.functions.iter().position(|f| matches!(f.domain, Domain::Once) && f.writes_state() && f.writes.len() == 1 && f.chooses.is_none())?;
-            Some((*name, f))
-        })
-        .expect("a technique with a state update to plant something in")
-}
+use mr_testing::plantable;
 
 /// The library with technique `name` replaced, under its own name, by one whose nodes drop the
 /// calls of `function` that `dropped` picks.

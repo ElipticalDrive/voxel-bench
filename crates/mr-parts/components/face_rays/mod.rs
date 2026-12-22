@@ -3,7 +3,7 @@
 //! Of faces met at equal t (the corner case `tie`, a nearest-wins scatter's): knob `tie` 0 the
 //! first by the faces' shared order ([`faces::tie_key`]), 1 the first in the set as given, 2 the
 //! last; free mode `any`, each by `rank` in the order of the set.
-mod known;
+use crate::nodes::face_hits::known;
 
 use std::sync::Arc;
 
@@ -112,5 +112,32 @@ pub fn component() -> Component {
             "Reference: the nearest front face along each pixel's camera ray.",
             mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, ray_query::held_out(k, 0)))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edges::{camera_data::View, faces::Face};
+    use mr_core::Ray;
+
+    /// Three faces in one place (materials 1, 2, 3), met at t = 3: where a tie is free each is the
+    /// answer of its rank in the order of the set, the last again past it.
+    #[test]
+    fn a_free_ties_answers_by_rank() {
+        for (rank, material) in [1, 2, 3, 3].into_iter().enumerate() {
+            let mut c = component();
+            for k in &mut c.knobs {
+                match k.name {
+                    "tie" => k.default = 3.0,
+                    "rank" => k.default = rank as f64,
+                    _ => {}
+                }
+            }
+            let set = [1, 2, 3].map(|material| Face { cell: [0, 0, 2], normal: [0, 0, -1], material }).to_vec();
+            let ray = Ray { origin: [0.5, 0.5, -1.0], dir: [0.0, 0.0, 1.0] };
+            let known = known::case("free", View { w: 1, h: 1, ..View::EMPTY }, vec![ray], set, vec![ray_query::axis_hit(3.0, [0, 0, 2], [0, 0, -1], material)]);
+            mr_core::known::run(&c, &known).unwrap_or_else(|e| panic!("rank {rank}: {e}"));
+        }
     }
 }

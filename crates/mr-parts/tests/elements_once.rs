@@ -14,8 +14,7 @@ use mr_testing::unopened;
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, FnDecl, Graph, Library, Options, Out, Port, Program, Read,
-    Stored, Value, Write,
+    Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Library, Options, Out, Port, Program, Read, Write,
 };
 use mr_parts::planted::{self, once};
 use mr_testing::{built, placed};
@@ -31,22 +30,8 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-fn upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 fn list(name: &'static str) -> Port {
-    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
-            ..Stored::new(1, upload, download)
-        })
-        .code(apis().0, planted::grid::CODE)
+    planted::list(name, apis())
 }
 
 fn table_port(name: &'static str) -> Port {

@@ -42,16 +42,18 @@ pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
 
 /// A tree a ray walks over the items' indices.
 pub trait Walk: Default + Send + Sync + 'static {
-    /// Calls `visit` with each item a ray from `o` along `d` may meet before `tmax`, parts
-    /// beyond the t `visit` returns (the nearest hit so far) passed by.
-    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32);
+    /// Calls `visit` with each item a ray from `o` along `d` may meet before `tmax` and the
+    /// distance up to which a hit on it counts there (infinity: wherever it is met; a grid: up
+    /// to where the ray leaves the cell listing it), parts beyond the t `visit` returns (the
+    /// nearest hit so far) passed by.
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32, f32) -> f32);
     /// The words its WGSL reads after the items', one list per binding, none empty.
     fn words(&self) -> Vec<Vec<u32>>;
 }
 
 impl Walk for crate::box_tree::Tree {
-    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32) {
-        crate::box_tree::Tree::walk(self, o, d, tmax, visit);
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32, f32) -> f32) {
+        crate::box_tree::Tree::walk(self, o, d, tmax, |i| visit(i, f32::INFINITY));
     }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![self.node_words(), never_empty(&self.order)]
@@ -59,17 +61,26 @@ impl Walk for crate::box_tree::Tree {
 }
 
 impl Walk for crate::kd_tree::Tree {
-    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32) {
-        crate::kd_tree::Tree::walk(self, o, d, tmax, visit);
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32, f32) -> f32) {
+        crate::kd_tree::Tree::walk(self, o, d, tmax, |i| visit(i, f32::INFINITY));
     }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![self.node_words(), never_empty(&self.order), self.root_words()]
     }
 }
 
-/// The leaves' order as a binding, which is never empty.
-fn never_empty(order: &[u32]) -> Vec<u32> {
-    let mut words = order.to_vec();
+impl Walk for crate::grid::Grid {
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32, f32) -> f32) {
+        crate::grid::Grid::walk(self, o, d, tmax, visit);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.shape_words(), self.starts.clone(), never_empty(&self.items)]
+    }
+}
+
+/// A list (the leaves' order, the cells' items) as a binding, which is never empty.
+pub(crate) fn never_empty(list: &[u32]) -> Vec<u32> {
+    let mut words = list.to_vec();
     words.push(0);
     words
 }
@@ -99,7 +110,7 @@ impl<I: Items, T: Walk> Mesh<I, T> {
     /// The nearest item a ray from `o` along `d` meets before `tmax`: t, its index, the side.
     pub fn nearest(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, u32, bool)> {
         let mut best = Nearest::default();
-        self.tree.walk(o, d, tmax, |i| best.offer(&self.items, i, o, d, tmax));
+        self.tree.walk(o, d, tmax, |i, until| best.offer(&self.items, i, o, d, tmax.min(until)));
         best.0
     }
 }

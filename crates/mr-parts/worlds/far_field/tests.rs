@@ -1,46 +1,18 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words.chunks(4).map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 }).collect()
-}
-
-/// The cells set in `whole`, each once (a later change of a cell is the one kept).
-fn set(whole: &[Change]) -> std::collections::HashMap<[i32; 3], u16> {
-    whole.iter().map(|c| (c.cell, c.material)).filter(|c| c.1 != 0).collect()
-}
+use geometry::shared_tests::{cells, set, with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(values[values.len() - 1] as u32));
-    assert!(!first.is_empty() && first.iter().all(|c| c.material != 0));
-    let (lo, s) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut seeded = values.clone();
-    *seeded.last_mut().unwrap() = 1.0;
-    let mut other = geometry::feed::<Edited<Shape>>(&seeded);
-    other();
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(v[v.len() - 1] as u32),
+    );
 }
 
 #[test]
 fn its_balls_are_solid_far_apart_and_moved_by_the_seed() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     let balls = s.balls(0);
     assert_eq!(balls.len(), s.count as usize);
     let whole = set(&s.whole(0));

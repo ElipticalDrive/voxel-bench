@@ -1,27 +1,11 @@
 use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words.chunks(4).map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 }).collect()
-}
+use geometry::shared_tests::{cells, with, the_whole_then_a_few_cells_alike_by_seed};
 
 #[test]
 fn its_cells_are_full_where_the_dot_product_says() {
-    let values = defaults();
+    let values = with(SETTINGS, &[]);
     let s = Shape::of(&values);
     let whole: HashMap<[i32; 3], u16> = cells(&geometry::feed::<Edited<Shape>>(&values)()).iter().map(|c| (c.cell, c.material)).collect();
     let mut full = 0;
@@ -43,7 +27,7 @@ fn its_cells_are_full_where_the_dot_product_says() {
 
 #[test]
 fn no_run_along_an_axis_is_longer_than_a_few_cells_and_a_slit_runs_the_cube() {
-    let values = defaults();
+    let values = with(SETTINGS, &[]);
     let s = Shape::of(&values);
     let e = s.extent;
     for axis in 0..3 {
@@ -76,22 +60,12 @@ fn no_run_along_an_axis_is_longer_than_a_few_cells_and_a_slit_runs_the_cube() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(0));
-    let (lo, s) = Shape::of(&values).cube();
-    assert!(first.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a))), "outside its cube");
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4 && v.iter().all(|c| c.cell.iter().all(|&a| (lo..lo + s).contains(&a)))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with("seed", 1.0));
-    assert_eq!(cells(&other()), first, "the sheets are not random");
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(0),
+    );
+    assert_eq!(first, other, "the sheets are not random");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Known answers, derived by hand (the same as the faces' reference, no two faces equally near):
+//! Known answers, derived by hand (no two faces equally near):
 //! each pixel holds the nearest face its camera ray meets from the face's front (the side its
 //! normal points to) up to t = 1000, a miss where none. A face of cell `[x, y, z]` with normal
 //! -z lies in the plane z = cell z, with +z in z = cell z + 1 (likewise for x, y), covering the
@@ -17,7 +17,7 @@ use mr_core::known::{Expect, Frame, Known, given};
 use crate::edges::camera_data::View;
 use mr_core::Ray;
 
-fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit<Full>>) -> Known {
+pub(crate) fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: Vec<Hit<Full>>) -> Known {
     let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: faces::Value = Arc::new(set);
@@ -25,7 +25,7 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Face>, hits: 
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
-pub fn answers() -> Vec<Known> {
+pub(crate) fn answers() -> Vec<Known> {
     let face = |cell, normal, material| Face { cell, normal, material };
     let ray = |origin, dir| Ray { origin, dir };
     vec![

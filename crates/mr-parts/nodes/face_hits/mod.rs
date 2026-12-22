@@ -1,4 +1,6 @@
 //! Faces seen through a camera: the hit of each sample of a view.
+pub(crate) mod known;
+
 use crate::edges::{camera, camera_data, faces, field, ray_query};
 use mr_core::{EdgeOf, MetaField, NodeType};
 

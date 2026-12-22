@@ -1,6 +1,9 @@
 //! The palette through the editor's commands: it lists every command of the script's table,
 //! words typed narrow it, a command runs through it, and one with arguments is completed from
 //! the choices offered with the effect of its script line.
+mod common;
+
+use common::make;
 use mr_editor::{
     App,
     choose::{self, Choice, Group},
@@ -10,11 +13,6 @@ use mr_editor::{
     script::COMMANDS,
 };
 
-
-fn make(e: &mut Editor, line: &str) {
-    e.push(Command::parse(line).unwrap());
-    assert_eq!(e.settle(), Vec::<String>::new(), "{line}");
-}
 
 /// What the open palette lists, `typed` in its filter, as the picker draws it.
 fn listed(e: &Editor, typed: &str) -> Vec<Group> {
@@ -31,7 +29,7 @@ fn keys(groups: &[Group]) -> Vec<String> {
 fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
     let mut app = App::new(&[], None);
     let e = &mut app.editor;
-    make(e, "palette");
+    make(e, &["palette"]);
     let all = listed(e, "");
     assert_eq!(keys(&all), COMMANDS.iter().map(|c| c.0.to_string()).collect::<Vec<_>>());
     let undo = all[0].entries.iter().find(|x| x.key == "undo").unwrap();
@@ -48,29 +46,29 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
 
     // A command without arguments runs through it as its line does.
     let before = e.docks.text();
-    make(e, "choose swap");
+    make(e, &["choose swap"]);
     assert!(e.asked.is_none());
     assert_ne!(e.docks.text(), before);
-    make(e, "swap");
+    make(e, &["swap"]);
     assert_eq!(e.docks.text(), before);
 
     // One with arguments asks for each in turn among the choices the editor knows.
-    make(e, "palette");
-    make(e, "choose dock");
+    make(e, &["palette"]);
+    make(e, &["choose dock"]);
     let panes = keys(&listed(e, ""));
     assert!(panes.contains(&"text".to_string()) && panes.contains(&"keys".to_string()), "{panes:?}");
-    make(e, "choose text");
+    make(e, &["choose text"]);
     assert_eq!(keys(&listed(e, "")), ["centre", "left", "right", "right-lower", "bottom", "window"]);
-    make(e, "choose right-lower");
+    make(e, &["choose right-lower"]);
     assert!(e.asked.is_none());
     let by_palette = e.docks.text();
     let mut other = App::new(&[], None);
-    make(&mut other.editor, "dock text right-lower");
+    make(&mut other.editor, &["dock text right-lower"]);
     assert_eq!(by_palette, other.editor.docks.text());
     // The words a command takes, and an optional argument left out.
-    make(e, "palette collapse");
+    make(e, &["palette collapse"]);
     assert_eq!(keys(&listed(e, "")), ["left", "right", "bottom"]);
-    make(e, "palette paste");
+    make(e, &["palette paste"]);
     assert_eq!(keys(&listed(e, "")), [AS_IT_IS]);
     assert!(palette::args("ITEM X Y or -").iter().map(|a| &a.word).eq(["ITEM", "X", "Y"]));
 }
@@ -82,16 +80,16 @@ fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
     let graph = e.shown().unwrap().doc.graph().clone();
     let node = graph.nodes.iter().find(|n| e.library.component(&n.component).is_some_and(|a| !a.knobs.is_empty())).unwrap();
     let knobs: Vec<String> = e.library.component(&node.component).unwrap().knobs.iter().map(|k| k.name.to_string()).collect();
-    make(e, "palette knob");
+    make(e, &["palette knob"]);
     assert_eq!(keys(&listed(e, "")), graph.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>());
-    make(e, &format!("choose {}", node.id));
+    make(e, &[&format!("choose {}", node.id)]);
     assert_eq!(keys(&listed(e, "")), knobs);
     // What is typed is offered too, and the line made as the script makes it.
-    make(e, &format!("choose {}", knobs[0]));
+    make(e, &[&format!("choose {}", knobs[0])]);
     assert_eq!((keys(&listed(e, "")), keys(&listed(e, "7"))), (vec!["-".to_string()], vec!["7".to_string()]));
-    make(e, "choose 7");
+    make(e, &["choose 7"]);
     let mut other = App::new(&["spine".to_string()], None);
-    make(&mut other.editor, &format!("knob {} {} 7", node.id, knobs[0]));
+    make(&mut other.editor, &[&format!("knob {} {} 7", node.id, knobs[0])]);
     assert_eq!(e.shown().unwrap().doc.text(), other.editor.shown().unwrap().doc.text());
 }
 
@@ -110,7 +108,7 @@ fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_grap
     let mut app = App::new(&["faces-gpu".to_string()], None);
     let e = &mut app.editor;
     for (name, spec, _) in COMMANDS {
-        make(e, &format!("palette {name}"));
+        make(e, &[&format!("palette {name}")]);
         let args = palette::args(spec);
         for (at, arg) in args.iter().enumerate() {
             let offered: Vec<String> = keys(&listed(e, "")).into_iter().filter(|k| k != AS_IT_IS && k != "-").collect();
@@ -128,7 +126,7 @@ fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_grap
             }
         }
         if e.asked.is_some() {
-            make(e, "dismiss");
+            make(e, &["dismiss"]);
         }
     }
 }
@@ -140,15 +138,15 @@ fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
     let graph = e.shown().unwrap().doc.graph().clone();
     let moded = |n: &&mr_core::graph::NodeSpec| e.library.component(&n.component).and_then(|a| a.knobs.iter().find(|k| !k.modes.is_empty()).cloned());
     let (node, knob) = graph.nodes.iter().find_map(|n| moded(&n).map(|k| (n.id.clone(), k))).expect("a node with a knob of modes");
-    make(e, &format!("palette knob {node} {}", knob.name));
+    make(e, &[&format!("palette knob {node} {}", knob.name)]);
     let modes: Vec<String> = knob.modes.iter().map(|m| m.name.to_string()).chain(["-".to_string()]).collect();
     assert_eq!(keys(&listed(e, "")), modes);
-    make(e, "dismiss");
-    make(e, "palette select");
+    make(e, &["dismiss"]);
+    make(e, &["palette select"]);
     let names: Vec<String> = e.graphs.iter().map(|o| o.name(&e.graphs)).collect();
     assert_eq!((keys(&listed(e, "")), names.len()), (names, 2));
-    make(e, "dismiss");
-    make(e, "palette log-kind");
+    make(e, &["dismiss"]);
+    make(e, &["palette log-kind"]);
     let kinds = listed(e, "");
     assert_eq!(keys(&kinds), mr_editor::said::Kind::ALL.iter().map(|k| k.name().to_string()).collect::<Vec<_>>());
     assert!(kinds[0].entries.iter().all(|x| !x.doc.is_empty()), "{kinds:?}");
@@ -162,9 +160,9 @@ fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command()
     let mut app = App::new(&["faces-gpu".to_string()], None);
     let e = &mut app.editor;
     for (name, table, after) in [("ask", ASKS, ""), ("menu", MENUS, ""), ("drag", DRAGS, " 10 20")] {
-        make(e, &format!("palette {name}"));
+        make(e, &[&format!("palette {name}")]);
         let offered: Vec<String> = keys(&listed(e, "")).into_iter().filter(|k| k != AS_IT_IS).collect();
-        make(e, "dismiss");
+        make(e, &["dismiss"]);
         for (first, spec, _) in table.iter() {
             let ours = offered.iter().filter(|k| k.split(' ').next() == Some(*first)).count();
             assert!(ours > 0 || spec.contains(' ') || ["NEW", "X Y"].contains(spec), "`{name} {first} {spec}`: nothing offered");

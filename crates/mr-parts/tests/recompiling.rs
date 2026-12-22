@@ -7,9 +7,9 @@ use mr_testing::{recorded, unopened};
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, KnobDecl, Knobs,
+    Access, Builds, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, KnobDecl, Knobs,
     Library,
-    Options, Out, Port, Program, Read, Stored, Value, Write,
+    Options, Out, Port, Program, Read, Write,
 };
 use mr_parts::planted;
 use mr_testing::{built, placed};
@@ -23,23 +23,9 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-fn list_upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn list_download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 /// A list of words over the frame, one `u32` per element.
 fn list(name: &'static str) -> Port {
-    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
-            ..Stored::new(1, list_upload, list_download)
-        })
-        .code(apis().0, planted::grid::CODE)
+    planted::list(name, apis())
 }
 
 /// A function over the frame (stated by input 0), reading inputs `reads` at its own index.

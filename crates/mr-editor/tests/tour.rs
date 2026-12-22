@@ -1,20 +1,17 @@
 //! The tour: the shipped one is played to a picture, goes on when a step is done by hand, and
 //! names only what the library has.
+mod common;
+
+use common::make;
 use std::time::{Duration, Instant};
 
 use mr_editor::{
-    command::Command,
     editor::Editor,
     session::State,
     tour::{self, SHIPPED},
 };
 
 const SIZE: [u32; 2] = [64, 40];
-
-fn make(e: &mut Editor, line: &str) {
-    e.push(Command::parse(line).unwrap());
-    assert_eq!(e.settle(), Vec::<String>::new(), "{line}");
-}
 
 fn at(e: &Editor) -> usize {
     e.tour.as_ref().unwrap().at
@@ -61,34 +58,34 @@ fn every_step_of_the_shipped_tour_parses_and_names_what_the_library_has() {
 #[test]
 fn the_shipped_tour_done_for_the_user_ends_with_a_running_program_and_a_picture() {
     let mut e = Editor::default();
-    make(&mut e, "tour");
+    make(&mut e, &["tour"]);
     e.frame();
     assert!(e.shown().is_some_and(|o| tour::empty(o.doc.graph())));
     let count = e.tour.as_ref().unwrap().steps.len();
     while at(&e) < count {
         let n = at(&e);
-        make(&mut e, "tour do");
+        make(&mut e, &["tour do"]);
         until(&mut e, &format!("step {} done", n + 1), |e| at(e) > n);
     }
     let open = e.shown().unwrap();
     assert!(matches!(open.session.state(), State::Runs { .. }), "{}", open.session.state());
     assert!(open.session.outputs().iter().any(|o| o.extent == Some(SIZE)));
-    make(&mut e, "tour leave");
+    make(&mut e, &["tour leave"]);
     assert!(e.tour.is_none());
 }
 
 #[test]
 fn a_step_done_by_hand_lets_the_tour_go_on() {
     let mut e = Editor::default();
-    make(&mut e, "tour");
+    make(&mut e, &["tour"]);
     assert_eq!(at(&e), 0);
-    make(&mut e, "add-input v camera data");
+    make(&mut e, &["add-input v camera data"]);
     assert_eq!(at(&e), 1, "an input of the type the step asks for, under a name of its own");
-    make(&mut e, "add-node c pinhole_camera");
+    make(&mut e, &["add-node c pinhole_camera"]);
     assert_eq!(at(&e), 2);
-    make(&mut e, "tour back");
+    make(&mut e, &["tour back"]);
     assert_eq!(at(&e), 1);
-    make(&mut e, "move node c 40 40");
-    make(&mut e, "bind v c.view");
+    make(&mut e, &["move node c 40 40"]);
+    make(&mut e, &["bind v c.view"]);
     assert_eq!(at(&e), 3, "once the graph changes, the steps done are gone past again");
 }

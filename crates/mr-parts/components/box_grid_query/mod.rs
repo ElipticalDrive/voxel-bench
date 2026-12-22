@@ -8,7 +8,7 @@
 //! point where the ray meets it, each met on its own, the nearest ([`crate::box_tree::meet`]); the nearest wins,
 //! of equally near ones the first in (z, y, x) order of the cells. The grid and the blocks are
 //! the node's state, given to the device as words; the walk in scalar code and WGSL alike.
-mod grid;
+use crate::grid;
 
 use std::sync::Arc;
 

@@ -7,6 +7,7 @@
 //! so a ray meeting an item is found to pass every plane that bounds it.
 
 use crate::box_tree::margin;
+use crate::tree_mesh::{Walk, never_empty};
 
 /// The most items a leaf holds (more where the centres coincide).
 const LEAF: usize = 4;
@@ -196,6 +197,15 @@ impl Tree {
                 }
             }
         }
+    }
+}
+
+impl Walk for Tree {
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32, f32) -> f32) {
+        Tree::walk(self, o, d, tmax, |i| visit(i, f32::INFINITY));
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.node_words(), never_empty(&self.order)]
     }
 }
 

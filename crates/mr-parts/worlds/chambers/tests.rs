@@ -1,24 +1,5 @@
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with setting `name` at `value`.
-fn with(name: &str, value: f64) -> Vec<f64> {
-    let mut values = defaults();
-    values[SETTINGS.iter().position(|s| s.0 == name).unwrap()] = value;
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The empty cells of the whole cube.
 fn empty(s: &Shape) -> Vec<[i32; 3]> {
@@ -28,7 +9,7 @@ fn empty(s: &Shape) -> Vec<[i32; 3]> {
 
 #[test]
 fn rooms_are_boxes_between_walls_and_the_rest_of_the_cube_is_solid() {
-    let s = Shape::of(&defaults());
+    let s = Shape::of(&with(SETTINGS, &[]));
     // 64 cells, pitch 16, wall 2: three rooms a side (3 * 16 + 2 = 50), then rock.
     assert_eq!((s.rooms(), s.extent()), (3, 50));
     assert!(s.solid([0, 5, 5]) && s.solid([1, 5, 5]) && !s.solid([2, 5, 5]) && !s.solid([15, 5, 5]));
@@ -41,12 +22,12 @@ fn rooms_are_boxes_between_walls_and_the_rest_of_the_cube_is_solid() {
 
 #[test]
 fn sealed_rooms_have_no_door_and_every_wall_has_one_at_the_top_end() {
-    let sealed = Shape::of(&with("doors", 0.0));
+    let sealed = Shape::of(&with(SETTINGS, &[("doors", 0.0)]));
     // Empty cells are only room insides: every one's three coordinates are inside a room.
     let inside = |s: &Shape, c: [i32; 3]| c.iter().all(|a| a % s.pitch >= s.wall);
     assert!(empty(&sealed).iter().all(|&c| inside(&sealed, c)));
     assert_eq!(empty(&sealed).len(), 27 * 14 * 14 * 14);
-    let open = Shape::of(&with("doors", 100.0));
+    let open = Shape::of(&with(SETTINGS, &[("doors", 100.0)]));
     // Every inner wall of the cube has a door: one cell of its centre line at least.
     let doored = |a: usize, line: i32, j: i32, k: i32| {
         let n = open.size;
@@ -69,10 +50,10 @@ fn sealed_rooms_have_no_door_and_every_wall_has_one_at_the_top_end() {
 
 #[test]
 fn a_door_is_door_cells_wide_and_high_and_lies_inside_its_wall() {
-    let s = Shape::of(&with("doors", 100.0));
+    let s = Shape::of(&with(SETTINGS, &[("doors", 100.0)]));
     // The wall of axis x at line 1 (x 16 and 17), room column (1, 1): its open cells.
     for (seed, door) in [(0.0, 4.0), (5.0, 1.0), (9.0, 12.0)] {
-        let mut v = with("doors", 100.0);
+        let mut v = with(SETTINGS, &[("doors", 100.0)]);
         v[3] = door;
         v[5] = seed;
         let s = Shape::of(&v);
@@ -104,7 +85,7 @@ fn a_door_is_door_cells_wide_and_high_and_lies_inside_its_wall() {
 #[test]
 fn doors_share_is_by_the_hash_and_grows_with_the_knob() {
     let walls = |doors: f64| {
-        let s = Shape::of(&with("doors", doors));
+        let s = Shape::of(&with(SETTINGS, &[("doors", doors)]));
         let doored = |a: i32, line: i32, j: i32, k: i32| {
             (0..12).any(|u| (0..12).any(|v| s.doorway(a, line, j, k, u, v)))
         };
@@ -120,26 +101,7 @@ fn doors_share_is_by_the_hash_and_grows_with_the_knob() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Shape>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole());
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    let (lo, e) = Shape::of(&values).cube();
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (lo..lo + e).contains(&a))));
-    let mut b = geometry::feed::<Shape>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut seeded = values.clone();
-    seeded[SETTINGS.iter().position(|s| s.0 == "seed").unwrap()] = 1.0;
-    let mut other = geometry::feed::<Shape>(&seeded);
-    other();
-    let mut same = geometry::feed::<Shape>(&values);
-    same();
-    assert_ne!(cells(&other()), cells(&same()), "the edits are by the seed");
+    the_whole_then_a_few_cells_alike_by_seed::<Shape>(SETTINGS, &[], |v| Shape::of(v).whole());
 }
 
 #[test]
@@ -152,5 +114,5 @@ fn its_knobs_are_held_to_their_ranges() {
     assert_eq!(at([9999.0, 999.0, 999.0, 999.0, 999.0]), (256, 64, 62, 2, 100));
     assert_eq!(at([f64::NAN; 5]), (4, 4, 1, 1, 0));
     // The rooms never come to none, however small the cube.
-    assert_eq!(Shape::of(&with("size", 4.0)).rooms(), 1);
+    assert_eq!(Shape::of(&with(SETTINGS, &[("size", 4.0)])).rooms(), 1);
 }

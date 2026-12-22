@@ -7,6 +7,8 @@
 //! by 2^-12 of a sub-cell, overlaps. A ray walks the top cells it passes in order (a 3D DDA) and
 //! in each the sub-cells, each sub-cell's items given with the distance the ray leaves it at.
 
+use crate::tree_mesh::{Walk, never_empty};
+
 /// The most top cells along an axis.
 const MOST: u32 = 64;
 /// The most sub-cells along an axis.
@@ -204,6 +206,16 @@ impl Grid {
             }
             best <= leave
         });
+    }
+}
+
+impl Walk for Grid {
+    fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32, f32) -> f32) {
+        Grid::walk(self, o, d, tmax, visit);
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        let top = never_empty(&self.top_words());
+        vec![self.shape_words(), top, self.starts.clone(), never_empty(&self.items)]
     }
 }
 

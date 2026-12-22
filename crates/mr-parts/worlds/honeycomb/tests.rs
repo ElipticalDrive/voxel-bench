@@ -1,28 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-
-/// The settings' defaults.
-fn defaults() -> Vec<f64> {
-    SETTINGS.iter().map(|s| s.1).collect()
-}
-
-/// The defaults with settings `knobs` at their values.
-fn with(knobs: &[(&str, f64)]) -> Vec<f64> {
-    let mut values = defaults();
-    for (name, value) in knobs {
-        values[SETTINGS.iter().position(|s| s.0 == *name).unwrap()] = *value;
-    }
-    values
-}
-
-/// The cells of world changes in their stored form.
-fn cells(words: &[u32]) -> Vec<Change> {
-    words
-        .chunks(4)
-        .map(|c| Change { cell: [c[0] as i32, c[1] as i32, c[2] as i32], material: c[3] as u16 })
-        .collect()
-}
+use geometry::shared_tests::{with, the_whole_then_a_few_cells_alike_by_seed};
 
 /// The full cells of `s` under `seed` by cell.
 fn map(s: &Shape, seed: u32) -> HashMap<[i32; 3], u16> {
@@ -32,7 +11,7 @@ fn map(s: &Shape, seed: u32) -> HashMap<[i32; 3], u16> {
 #[test]
 fn the_plan_is_walls_and_rooms_by_hand() {
     // hex 8: row height round(8 sqrt(3) / 2) = 7; centres (0, 0), (8, 0), (4, 7), (-4, 7).
-    let s = Shape::of(&with(&[("hex", 8.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("hex", 8.0)]));
     assert_eq!(s.row(), 7);
     // (3, 0): doubled (7, 1), squared distances 36 to (1, 1) and 100 to (17, 1): 64 >= 32.
     let at = |x, z| s.plan(x, z);
@@ -40,14 +19,14 @@ fn the_plan_is_walls_and_rooms_by_hand() {
     assert_eq!(rooms, [Some([0, 0]), Some([0, 0]), Some([0, 0]), Some([0, 1])]);
     // (4, 0) on the bisector of (0, 0) and (8, 0); (2, 3) and (2, 4): 52 and 80, 80 and 52.
     assert_eq!([at(4, 0), at(2, 3), at(2, 4)], [None; 3]);
-    let thick = Shape::of(&with(&[("hex", 8.0), ("thickness", 3.0)]));
+    let thick = Shape::of(&with(SETTINGS, &[("hex", 8.0), ("thickness", 3.0)]));
     assert_eq!([thick.plan(3, 0), thick.plan(2, 0)], [None, Some([0, 0])]);
 }
 
 #[test]
 fn every_room_is_closed_and_a_wall_is_near_in_every_direction() {
     for (hex, thickness) in [(8.0, 1.0), (12.0, 1.0), (6.0, 2.0), (20.0, 5.0), (4.0, 2.0)] {
-        let s = Shape::of(&with(&[("hex", hex), ("thickness", thickness)]));
+        let s = Shape::of(&with(SETTINGS, &[("hex", hex), ("thickness", thickness)]));
         let n = 80;
         for x in 0..n {
             for z in 0..n {
@@ -69,7 +48,7 @@ fn every_room_is_closed_and_a_wall_is_near_in_every_direction() {
 
 #[test]
 fn the_walls_are_thin_and_run_the_whole_height() {
-    let s = Shape::of(&with(&[("size", 48.0), ("hex", 12.0), ("storey", 8.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("size", 48.0), ("hex", 12.0), ("storey", 8.0)]));
     let full = map(&s, 3);
     let walls = (0..48).flat_map(|x| (0..48).map(move |z| (x, z)));
     let walls: Vec<(i32, i32)> = walls.filter(|&(x, z)| s.plan(x, z).is_none()).collect();
@@ -81,7 +60,7 @@ fn the_walls_are_thin_and_run_the_whole_height() {
 
 #[test]
 fn floors_close_all_rooms_but_one_in_four_every_storey() {
-    let s = Shape::of(&with(&[("size", 64.0), ("hex", 8.0), ("storey", 5.0)]));
+    let s = Shape::of(&with(SETTINGS, &[("size", 64.0), ("hex", 8.0), ("storey", 5.0)]));
     let full = map(&s, 1);
     let (mut open, mut closed) = (0, 0);
     for x in 0..64 {
@@ -133,21 +112,12 @@ fn a_cell_asked_alone_is_the_whole() {
 
 #[test]
 fn its_changes_are_the_whole_then_a_few_cells_alike_by_seed() {
-    let mut values = defaults();
-    let edits = SETTINGS.iter().position(|s| s.0 == "edits").unwrap();
-    values[edits] = 4.0;
-    let mut a = geometry::feed::<Edited<Shape>>(&values);
-    let first = cells(&a());
-    assert_eq!(first, Shape::of(&values).whole(0));
-    let later: Vec<Vec<Change>> = (0..6).map(|_| cells(&a())).collect();
-    assert!(later.iter().all(|v| v.len() == 4));
-    assert!(later.iter().flatten().all(|c| c.cell.iter().all(|&a| (0..64).contains(&a))));
-    let mut b = geometry::feed::<Edited<Shape>>(&values);
-    assert_eq!(cells(&b()), first);
-    assert_eq!((0..6).map(|_| cells(&b())).collect::<Vec<_>>(), later);
-    let mut other = geometry::feed::<Edited<Shape>>(&with(&[("seed", 1.0)]));
-    assert_ne!(cells(&other()), first);
-    assert_ne!((0..6).map(|_| cells(&other())).collect::<Vec<_>>(), later);
+    let [first, other] = the_whole_then_a_few_cells_alike_by_seed::<Edited<Shape>>(
+        SETTINGS,
+        &[],
+        |v| Shape::of(v).whole(0),
+    );
+    assert_ne!(first, other);
 }
 
 #[test]

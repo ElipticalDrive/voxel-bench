@@ -187,23 +187,9 @@ impl<T: p::Opt> p::Look<T> for Shifted {
     }
 }
 
-fn list_upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn list_download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 /// A list of words over the frame (or a size), one `u32` per element.
 fn list(name: &'static str) -> Port {
-    static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),
-            ..Stored::new(1, list_upload, list_download)
-        })
-        .code(apis().0, planted::grid::CODE)
+    planted::list(name, apis())
 }
 
 // ---- The planted components.

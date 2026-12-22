@@ -43,25 +43,9 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-fn upload(v: &Value) -> Vec<u32> {
-    v.downcast_ref::<Vec<u32>>().expect("a list").clone()
-}
-
-fn download(w: &[u32], _: Option<Value>) -> Value {
-    Box::new(w.to_vec())
-}
-
 /// A list of words: one `u32` per element.
 fn list(name: &'static str) -> Port {
-    Port::of::<Vec<u32>>(name)
-        .stored(Stored {
-            types: {
-                static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
-                TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }])
-            },
-            ..Stored::new(1, upload, download)
-        })
-        .code(apis().0, mr_parts::planted::grid::CODE)
+    mr_parts::planted::list(name, apis())
 }
 
 /// What `land` scatters into: one `u32` per index, of a type of its own (so that its type is not

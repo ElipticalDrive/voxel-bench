@@ -10,26 +10,10 @@
 //! The triangles, the tree's nodes and the leaves' order are kept as the node's state, given to
 //! the device as words.
 mod tree;
+use crate::edges::{ray_query::trees, triangles::{self, Value}};
+use crate::tree_mesh::{Mesh, Node, Rule, boxes};
 
-use crate::edges::{
-    ray_query::{self, Hit, RayQuery, Set},
-    triangles::{self, Triangle},
-};
-use crate::tree_mesh::Nearest;
-use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
-/// The triangles, the tree over them, and how far past a hit the point naming its cell is taken.
-pub struct Mesh(triangles::Value, std::sync::Arc<tree::Tree>, f32);
-
-impl<O: Set> RayQuery<O> for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let (o, d) = (ray.origin, ray.dir);
-        let mut best = Nearest::default();
-        self.1.walk(o, d, tmax, |i| best.offer(&self.0, i, o, d, tmax));
-        ray_query::trees::hit(&self.0, ray, self.2, best.0)
-    }
-}
-
-/// The same in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
+/// Its walk in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
 /// tree's nodes, eight words each (a header of the box, then `l`, `r`, `axis`, `first`, `count`,
 /// as [`tree::Tree::node_words`]);
 /// 2 the triangles' indices in the leaves' order.
@@ -154,169 +138,38 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 "
 );
 
-/// Its query, for scalar code built together and its node's own `call` alike: the triangles
-/// it was given last and the tree over them.
+/// Its query, the element function of its scalar code.
 #[inline]
-pub fn query(node: &Node) -> Mesh {
-    Mesh(node.tris.clone(), node.tree.clone(), node.behind)
+pub fn query(node: &Node<Value, tree::Tree>) -> Mesh<Value, tree::Tree> {
+    node.query()
 }
 
-#[derive(Default)]
-pub struct Node {
-    tris: triangles::Value,
-    tree: std::sync::Arc<tree::Tree>,
-    /// How many times the triangles changed.
-    version: u64,
-    /// The parts its query's hits hold ([`ray_query::held_out`]).
-    held: u32,
-    /// How far past a hit the point naming its cell is taken.
-    behind: f32,
+pub fn component() -> mr_core::Component {
+    trees::component::<Value, _>(
+        "The nearest of a mesh's triangles along the ray, through a bounding volume hierarchy.",
+        triangles::port("triangles"),
+        (WGSL, concat!(module_path!(), "::{query}")),
+        rule(),
+    )
 }
 
-impl Node {
-    fn rebuild(&mut self) {
-        let boxes: Vec<[[f32; 3]; 2]> = self
-            .tris
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.corners;
-                [[0, 1, 2].map(|k| a[k].min(b[k]).min(c[k])), [0, 1, 2].map(|k| a[k].max(b[k]).max(c[k]))]
-            })
-            .collect();
-        self.tree = std::sync::Arc::new(tree::build(&boxes));
-        self.version += 1;
-    }
-}
-
-impl DynNode for Node {
-    fn call(&mut self, f: usize, io: &mut Io) {
-        if f == 0 {
-            let tris = &triangles::input(io, 0);
-            if **tris != *self.tris || self.version == 0 {
-                self.tris = tris.clone();
-                self.rebuild();
-            }
-        } else {
-            ray_query::put(io, 0, self.held, query(self));
-        }
-    }
-    fn words_version(&self) -> u64 {
-        self.version
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        let mut tris = vec![];
-        for t in self.tris.iter() {
-            Triangle::write(t, &mut tris);
-        }
-        let mut order = self.tree.order.clone();
-        // A binding is never empty.
-        order.push(0);
-        vec![tris, self.tree.node_words(), order]
-    }
-    fn takes_words(&self) -> bool {
-        true
-    }
-    fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
-        self.rebuild();
-    }
-}
-pub fn component() -> Component {
-    Component {
-        inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
-        knobs: vec![KnobDecl {
-            name: "behind",
-            default: ray_query::BEHIND as f64,
-            doc: "how far past a hit along the ray, in units of length, the point naming its cell is taken",
-            ..Default::default()
-        }],
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-                writes: vec![Write::State],
-                pure: true,
-                apis: vec!["scalar"],
-                ..FnDecl::new("update", Domain::Once)
-            },
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
-                apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new("query", Domain::Open)
-            },
-        ],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
-        meta: &[("is", "technique")],
-        loss: triangles::LOSS,
-        cases: mr_core::Cases {
-            // Of triangles met at one distance the one whose computed t rounds lower is hit (of
-            // equal ones the first listed).
-            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() }).to_vec(),
-            ..Default::default()
-        },
-        ..Component::new(
-            "The nearest of a mesh's triangles along the ray, through a bounding volume hierarchy.",
-            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), behind: k.get("behind") as f32, ..Node::default() })),
-        )
+fn rule() -> Rule<tree::Tree> {
+    Rule {
+        knobs: vec![],
+        build: |c, _| tree::build(&boxes(c)),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use mr_seeded::next;
-    use super::*;
-    use ray_query::Full;
+#[test]
+fn the_bih_answers_as_every_triangle_tried() {
+    trees::answers_as_every_item_tried::<Value, _>(rule());
+}
 
-    /// Through the tree the query answers as trying every triangle in turn does, over random
-    /// meshes on a coarse grid (shared edges, triangles listed twice, rays through corners and
-    /// in planes) and random rays.
-    #[test]
-    fn the_bih_answers_as_every_triangle_tried() {
-        let mut s = 11u64;
-        let mut met = 0;
-        for round in 0..400 {
-            let mut r = |m: u32| next(&mut s) % m;
-            let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
-            let mut tris: Vec<Triangle> = (0..r(60) + 1).map(|_| Triangle { corners: [point(&mut r), point(&mut r), point(&mut r)], material: 1 + r(5) as u16, parts: crate::edges::triangles::none() }).collect();
-            for _ in 0..r(4) {
-                let k = r(tris.len() as u32) as usize;
-                tris.push(Triangle { material: 9, ..tris[k] });
-            }
-            let mut node = Node { behind: ray_query::BEHIND, ..Node::default() };
-            node.tris = tris.clone().into();
-            node.rebuild();
-            let mesh = query(&node);
-            for _ in 0..200 {
-                let origin = point(&mut r).map(|x| x * 1.5);
-                let mut dir = point(&mut r).map(|x| x - 0.25 * r(2) as f32);
-                if r(4) == 0 {
-                    dir[r(3) as usize] = 0.0;
-                }
-                if dir == [0.0; 3] {
-                    continue;
-                }
-                let ray = Ray { origin, dir };
-                let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-                let want: Option<Hit<Full>> =
-                    ray_query::trees::every_item_tried(&node.tris, &ray, 1000.0, ray_query::BEHIND);
-                met += want.is_some() as u32;
-                assert_eq!(got, want, "round {round}, ray {ray:?}");
-            }
-        }
-        assert!(met > 5000, "only {met} rays met");
-    }
-
-    /// A triangle listed twice: the hit is the first, at t = 1.
-    #[test]
-    fn a_triangle_listed_twice_is_hit_as_the_first() {
-        let corners = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
-        let mut node = Node { behind: ray_query::BEHIND, ..Node::default() };
-        node.tris = vec![Triangle { corners, material: 1, parts: crate::edges::triangles::none() }, Triangle { corners, material: 9, parts: crate::edges::triangles::none() }].into();
-        node.rebuild();
-        let ray = Ray { origin: [0.5, 0.5, 1.0], dir: [0.0, 0.0, -1.0] };
-        let hit: Hit<Full> = query(&node).cast(&ray, 100.0).unwrap();
-        assert_eq!((hit.t, hit.material), (1.0, 1));
-    }
+/// The first of the two is hit, at t = 1.
+#[cfg(test)]
+#[test]
+fn a_triangle_listed_twice_is_hit_as_the_first() {
+    let ray = mr_core::Ray { origin: [0.5, 0.5, 1.0], dir: [0.0, 0.0, -1.0] };
+    trees::hits_at(rule(), triangles::trees::listed_twice(), ray, 1.0, 1);
 }
