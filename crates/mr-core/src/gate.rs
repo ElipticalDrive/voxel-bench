@@ -470,6 +470,32 @@ impl Expanded {
         self.gates.iter_mut().for_each(|g| g.traffic = traffic.clone());
     }
 
+    /// The nodes a joining part ([`crate::groups`]) of `joined` stands beside, each set's in one
+    /// program: the makers it joins, named by the part, and the gates its joined value passes
+    /// into one reader.
+    pub(crate) fn together(&self, joined: &[crate::groups::Joined]) -> Vec<crate::asynchronous::Together> {
+        let mut sets = vec![];
+        for j in joined {
+            sets.push((Some(j.join.name.clone()), j.makers.iter().cloned().collect()));
+            for read in &j.reads {
+                let gates = self.edges.iter().filter(|g| read.contains(&g.of));
+                let edge = |of: usize| {
+                    let nodes = &self.graph.gated;
+                    let mut at = &self.graph.edges[self.last[of]].from.node;
+                    let mut own = vec![];
+                    // Back from the edge's last piece, gate by gate.
+                    while nodes.iter().any(|(n, _)| n == at) {
+                        own.push(at.clone());
+                        at = &self.graph.edges.iter().find(|e| e.to.node == *at).expect("a gate is fed").from.node;
+                    }
+                    own
+                };
+                sets.push((None, gates.flat_map(|g| edge(g.of)).collect()));
+            }
+        }
+        sets
+    }
+
     /// The report of the edges of the graph given, from that of the edges they became (`shown`,
     /// by index): a gated edge as one, how its last part came out (its own timing), with its
     /// gates.

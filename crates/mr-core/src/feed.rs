@@ -4,7 +4,7 @@
 //! shown and counted is the graph; what is compiled and run is the two joined
 //! ([`Fed::joined`]), so a generator may run where the graph does, on any device.
 
-use crate::graph::{EdgeSpec, End, Graph, INPUT_PORT, InputSpec, NodeSpec};
+use crate::graph::{EdgeSpec, End, Graph, GroupSpec, INPUT_PORT, InputSpec, NodeSpec};
 use crate::Library;
 
 /// A graph and the generators feeding its input nodes.
@@ -57,6 +57,16 @@ impl Fed {
         }
     }
 
+    /// Adds group `g`, a member that is a generator's output by the input node it feeds.
+    pub fn group(&mut self, lib: &Library, mut g: GroupSpec) {
+        for (_, from) in &mut g.members {
+            if self.is_generator(&from.node) {
+                *from = self.input(lib, from);
+            }
+        }
+        self.graph.groups.push(g);
+    }
+
     /// Adds graph output `name` showing `end`, a generator's output by the input node it feeds.
     pub fn output(&mut self, lib: &Library, name: String, end: End) {
         let end = if self.is_generator(&end.node) { self.input(lib, &end) } else { end };
@@ -86,6 +96,12 @@ impl Fed {
             let generator = way.is_generator(&n.id);
             self.node(NodeSpec { id: renamed(&n.id), ..n.clone() }, generator);
         }
+        for g in &joined.groups {
+            let mut g = g.clone();
+            g.name = renamed(&g.name);
+            g.members.iter_mut().for_each(|(_, from)| from.node = renamed(&from.node));
+            self.group(lib, g);
+        }
         for e in &joined.edges {
             let mut e = e.clone();
             e.from.node = renamed(&e.from.node);
@@ -111,7 +127,7 @@ impl Fed {
                 e.from = from;
             }
         }
-        for (_, end) in &mut g.outputs {
+        for (_, end) in g.outputs.iter_mut().chain(g.groups.iter_mut().flat_map(|g| &mut g.members)) {
             if let Some(from) = fed(end) {
                 *end = from;
             }

@@ -487,7 +487,7 @@ wanted marked); `against the rate wanted` (the judgements per circumstance: spee
 interval); `counts` (device waits, functions run and units run in the last frame, bytes passed
 on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
 component, kernel and what it runs in); `builds` (function, API, when, seconds, size, how;
-failures and those under way); `swap checks`; `features` (per output: supported, left out,
+failures and those under way); `swap checks`; `joining parts` (of the graph's groups, where there are any); `features` (per output: supported, left out,
 unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
 API, with the limit, and `clear`); `check against the reference` (per output, the equal share
 and each kind of difference; the corner cases). A node's or edge's name in a table selects it on the canvas.

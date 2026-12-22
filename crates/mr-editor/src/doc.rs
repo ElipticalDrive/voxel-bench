@@ -259,7 +259,7 @@ impl Timing {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     AddNode { id: String, component: String },
-    /// The node and the edges at it.
+    /// The node and the edges at it; a group ([`mr_core::groups`]) is given nothing by it more.
     RemoveNode { id: String },
     /// The edges at it and the outputs of it follow.
     RenameNode { id: String, to: String },
@@ -308,7 +308,7 @@ pub enum Edit {
 
     /// The leading comment.
     Describe(String),
-    /// A graph's kernels, nodes, edges and outputs beside those there, none of a name taken.
+    /// A graph's kernels, nodes, groups, edges and outputs beside those there, none of a name taken.
     Insert(Box<Graph>),
     /// The whole graph, read from text.
     Replace(String),
@@ -370,11 +370,12 @@ fn set(list: &mut Vec<(String, f64)>, name: &str, value: Option<f64>) {
     }
 }
 
-/// `name` is no node's, input node's: an edge tells them apart by name.
+/// `name` is no node's, input node's or group's: an edge tells them apart by name.
 fn free(g: &Graph, name: &str) -> Result<(), String> {
     if g.nodes.iter().any(|n| n.id == name) || g.inputs.iter().any(|i| i.name == name) {
         return Err(format!("`{name}` is the name of a node already"));
     }
+    unused("a group", name, g.groups.iter().map(|g| &g.name))?;
     Ok(())
 }
 
@@ -389,6 +390,7 @@ fn unused<'a>(what: &str, name: &str, mut taken: impl Iterator<Item = &'a String
 /// Every end at node `id` named `to`.
 fn rename_ends(g: &mut Graph, id: &str, to: &str) {
     let ends = g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).chain(g.outputs.iter_mut().map(|(_, e)| e));
+    let ends = ends.chain(g.groups.iter_mut().flat_map(|g| &mut g.members).map(|(_, e)| e));
     for e in ends.filter(|e| e.node == id) {
         e.node = to.into();
     }
@@ -396,6 +398,7 @@ fn rename_ends(g: &mut Graph, id: &str, to: &str) {
 
 fn drop_edges(g: &mut Graph, id: &str) {
     g.edges.retain(|e| e.from.node != id && e.to.node != id);
+    g.groups.iter_mut().for_each(|g| g.members.retain(|(_, from)| from.node != id));
 }
 
 /// Whether the text form says `g`: reads back to it.
@@ -578,6 +581,10 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
             for n in &more.nodes {
                 free(g, &n.id)?;
                 g.nodes.push(n.clone());
+            }
+            for m in &more.groups {
+                free(g, &m.name)?;
+                g.groups.push(m.clone());
             }
             for e in &more.edges {
                 if g.edges.iter().any(|f| f.from == e.from && f.to == e.to) {

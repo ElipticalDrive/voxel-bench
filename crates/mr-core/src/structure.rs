@@ -19,24 +19,39 @@
 //! assert_eq!(graph.nodes[1].id, "some_walk");
 //! ```
 //!
+//! A group ([`crate::groups`]) is an object containing others: a value of a type of members,
+//! handed the output each member is. Read as it stands it is the whole, its members arriving
+//! together; [`Group::out`] is a member alone.
+//!
+//! ```
+//! # use mr_core::structure::Structure;
+//! # let s = Structure::default();
+//! let (near, far) = (s.node("some_near"), s.node("some_far"));
+//! let both = s.group("some members").named("both");
+//! both.member("near", near.out("out")).member("far", far.out("out"));
+//! s.node("some_reader").read("pair", both);
+//! s.node("some_probe").read("far", both.out("far"));
+//! assert_eq!(s.graph().unwrap().groups[0].to_string(), "both : some members near=some_near.out far=some_far.out");
+//! ```
+//!
 //! An object keeps its place among those of its kind in the order they were created, an edge
 //! in the order of the reads. An object is created before it is read, and may read one created
 //! after it, so cycles are closed by reading.
 //!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for as a graph, after what it is: a node after its component, an input node after
-//! its type (its words joined by `_`), a kernel after its devices (joined by `_`), an output
-//! after the port it shows (an input node's: that node). Where that name is taken a number
+//! its type (its words joined by `_`), a group likewise, a kernel after its devices (joined by `_`), an output
+//! after the port it shows (an input node's or a whole group's: that one). Where that name is taken a number
 //! follows it, the first free from 2; objects named so are named in the order they were created,
 //! after every name given. Two objects given one name are refused, for a name says which is
-//! read: input nodes and nodes share theirs, outputs and observed edges theirs, kernels have
+//! read: input nodes, nodes and groups share theirs, outputs and observed edges theirs, kernels have
 //! their own.
 
 use std::{cell::RefCell, collections::BTreeSet};
 
 use crate::{
     Graph, KnobDecl, Library, asynchronous,
-    graph::{EdgeSpec, End, GateSpec, INPUT_PORT, InputSpec, NodeSpec},
+    graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec},
     model::knob_value,
 };
 
@@ -89,6 +104,8 @@ fn numbers(set: &Settings, decls: &[KnobDecl]) -> Result<Vec<(String, f64)>, Str
 enum Source {
     Input(usize),
     Node(usize, String),
+    /// A group: a member of it, or the whole.
+    Group(usize, Option<String>),
 }
 
 struct MadeKernel {
@@ -109,6 +126,12 @@ struct MadeNode {
     kernel: Option<usize>,
     api: Option<String>,
     on: Vec<String>,
+}
+
+struct MadeGroup {
+    name: Option<String>,
+    ty: String,
+    members: Vec<(String, Source)>,
 }
 
 struct MadeEdge {
@@ -140,6 +163,7 @@ struct Made {
     kernels: Vec<MadeKernel>,
     inputs: Vec<MadeInput>,
     nodes: Vec<MadeNode>,
+    groups: Vec<MadeGroup>,
     edges: Vec<MadeEdge>,
     outputs: Vec<MadeOutput>,
     /// What was asked that no structure is, in words.
@@ -169,6 +193,13 @@ pub struct Input<'s> {
 /// A node of a [`Structure`].
 #[derive(Clone, Copy)]
 pub struct Node<'s> {
+    of: &'s Structure,
+    at: usize,
+}
+
+/// A group of a [`Structure`]; read as it stands, it is the whole.
+#[derive(Clone, Copy)]
+pub struct Group<'s> {
     of: &'s Structure,
     at: usize,
 }
@@ -235,6 +266,14 @@ impl Structure {
         Node { of: self, at: all.len() - 1 }
     }
 
+    /// A group: a value of the type of members named `ty`, its members given by
+    /// [`Group::member`].
+    pub fn group(&self, ty: &str) -> Group<'_> {
+        let all = &mut self.made.borrow_mut().groups;
+        all.push(MadeGroup { name: None, ty: ty.into(), members: vec![] });
+        Group { of: self, at: all.len() - 1 }
+    }
+
     /// An output node handing what `from` gives to the caller.
     pub fn output<'s>(&'s self, from: impl Into<Output<'s>>) -> Shown<'s> {
         let from = from.into();
@@ -269,18 +308,22 @@ impl Structure {
         }
         let given = made.kernels.iter().map(|k| (k.name.as_ref(), k.devices.join("_")));
         let kernels = names("kernel", given, [])?;
-        // Input nodes and nodes are named together, input nodes first.
-        let given = made.inputs.iter().map(|i| (i.name.as_ref(), i.ty.split_whitespace().collect::<Vec<_>>().join("_")));
+        // Input nodes, nodes and groups are named together, in that order.
+        let words = |ty: &str| ty.split_whitespace().collect::<Vec<_>>().join("_");
+        let given = made.inputs.iter().map(|i| (i.name.as_ref(), words(&i.ty)));
         let given = given.chain(made.nodes.iter().map(|n| (n.name.as_ref(), n.component.clone())));
-        let mut inputs = names("input node or node", given, [])?;
-        let nodes = inputs.split_off(made.inputs.len());
+        let given = given.chain(made.groups.iter().map(|g| (g.name.as_ref(), words(&g.ty))));
+        let mut inputs = names("input node, node or group", given, [])?;
+        let mut nodes = inputs.split_off(made.inputs.len());
+        let groups = nodes.split_off(made.nodes.len());
         let end = |from: &Source| match from {
             Source::Input(at) => End { node: inputs[*at].clone(), port: INPUT_PORT.into() },
             Source::Node(at, port) => End { node: nodes[*at].clone(), port: port.clone() },
+            Source::Group(at, member) => End { node: groups[*at].clone(), port: member.clone().unwrap_or(INPUT_PORT.into()) },
         };
         let given = made.outputs.iter().map(|o| {
             let shown = end(&o.from);
-            (o.name.as_ref(), if matches!(o.from, Source::Input(_)) { shown.node } else { shown.port })
+            (o.name.as_ref(), if matches!(o.from, Source::Input(_) | Source::Group(_, None)) { shown.node } else { shown.port })
         });
         let outputs = names("output or observed edge", given, made.edges.iter().filter_map(|e| e.observe.as_ref()))?;
 
@@ -302,6 +345,10 @@ impl Structure {
                 api: n.api.clone(),
                 on: n.on.clone(),
             });
+        }
+        for (m, name) in made.groups.iter().zip(&groups) {
+            let members = m.members.iter().map(|(member, from)| (member.clone(), end(from))).collect();
+            g.groups.push(GroupSpec { name: name.clone(), ty: m.ty.clone(), members });
         }
         for e in &made.edges {
             let (from, to) = (end(&e.from), End { node: nodes[e.to].clone(), port: e.port.clone() });
@@ -394,6 +441,33 @@ impl Input<'_> {
 impl<'s> From<Input<'s>> for Output<'s> {
     fn from(i: Input<'s>) -> Output<'s> {
         Output { of: i.of, from: Source::Input(i.at) }
+    }
+}
+
+impl<'s> Group<'s> {
+    /// Names it.
+    pub fn named(self, name: &str) -> Self {
+        self.of.made.borrow_mut().groups[self.at].name = Some(name.into());
+        self
+    }
+
+    /// Hands it a reference to `from`, which is its member `name`.
+    pub fn member(self, name: &str, from: impl Into<Output<'s>>) -> Self {
+        let from = from.into();
+        self.of.own(from.of, "a group is given");
+        self.of.made.borrow_mut().groups[self.at].members.push((name.into(), from.from));
+        self
+    }
+
+    /// Its member `name` alone.
+    pub fn out(self, name: &str) -> Output<'s> {
+        Output { of: self.of, from: Source::Group(self.at, Some(name.into())) }
+    }
+}
+
+impl<'s> From<Group<'s>> for Output<'s> {
+    fn from(g: Group<'s>) -> Output<'s> {
+        Output { of: g.of, from: Source::Group(g.at, None) }
     }
 }
 

@@ -177,6 +177,8 @@ pub struct Status {
     pub outputs: Vec<(String, String)>,
     /// The observed open functions: name, and whether a handle is handed out or why not.
     pub handles: Vec<(String, Result<(), String>)>,
+    /// Its joining parts ([`Program::joins`]).
+    pub joins: Vec<crate::groups::Join>,
     /// What is observed: the name, and the edge of the graph it is of ([`Program::observed`]).
     pub observed: Vec<(String, String)>,
     /// Bytes the relays of the program's gates have passed on ([`crate::gate::Traffic::relayed`]).
@@ -214,6 +216,7 @@ impl Status {
             inputs: program.inputs(),
             outputs: program.outputs(),
             handles: program.handles(),
+            joins: program.joins().to_vec(),
             observed: program.observed(),
             relayed: program.traffic().relayed(),
             dropped: program.traffic().dropped(),
@@ -278,6 +281,7 @@ impl Status {
             inputs: vec![],
             outputs: vec![],
             handles: vec![],
+            joins: vec![],
             observed: vec![],
             relayed: 0,
             dropped: 0,

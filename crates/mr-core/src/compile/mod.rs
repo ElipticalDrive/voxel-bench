@@ -332,6 +332,8 @@ pub struct Program {
     /// Per shown edge, the index of the edge of the graph given it comes from (each edge of the
     /// graph is shown at most once: none where a feature its view does not request left it out).
     edge_of: Vec<usize>,
+    /// Its joining parts ([`crate::groups`]).
+    joins: Vec<crate::groups::Join>,
     /// The fused form being built in the background, while the dynamic form runs.
     pending: Option<Pending>,
     /// Why the fused form could not be built (the dynamic form runs on).

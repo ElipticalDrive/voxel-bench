@@ -171,8 +171,8 @@ pub fn standing(members: &[(usize, &'static str, usize)]) -> Vec<(usize, usize)>
 /// None where nothing is of a type of members (or was split a turn before).
 pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)> {
     let input_port = |node: &str| {
-        let spec = graph.inputs.iter().find(|i| i.name == node)?;
-        crate::input::stored_type(lib, &spec.ty).ok().filter(Port::has_members)
+        let ty = whole_type(graph, node)?;
+        crate::input::stored_type(lib, ty).ok().filter(Port::has_members)
     };
     // The ports as the parts traced so far declare them: members of members among them.
     let port = |e: &End, out: bool| -> Option<Port> {
@@ -185,12 +185,19 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
         ports.into_iter().find(|p| p.name == e.port).filter(Port::has_members)
     };
     let mut any = false;
-    // The end of the member `part` of the output `e`.
-    let from = |e: &End, part: &str| match input_port(&e.node) {
+    // The end of the member `part` of the output `e`: of a group, the output it was given.
+    // The nodes given to groups read in this turn: read from it on in their stead.
+    let mut handed: HashSet<String> = HashSet::new();
+    let mut from = |e: &End, part: &str| match input_port(&e.node) {
+        _ if let Some(given) = crate::groups::member(graph, &e.node, part) => {
+            handed.insert(given.node.clone());
+            given.clone()
+        }
         Some(_) => End { node: name(&e.node, part).into(), port: INPUT_PORT.into() },
         None => End { node: e.node.clone(), port: name(&e.port, part).into() },
     };
-    if !graph.inputs.iter().any(|i| input_port(&i.name).is_some())
+    if graph.groups.is_empty()
+        && !graph.inputs.iter().any(|i| input_port(&i.name).is_some())
         && !graph.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.inputs.iter().chain(&c.outputs).any(Port::has_members)))
     {
         return None;
@@ -252,7 +259,15 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
                         })
                         .collect();
                     let knobs = crate::input::of_member(&knobs, part);
-                    g.inputs.push(InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs });
+                    let made = InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs };
+                    // Made a turn before already, where a group's readers read it too.
+                    if !graph.inputs.iter().any(|i| i.name == made.name) {
+                        g.inputs.push(made);
+                    }
+                }
+                // A group's member read in this turn: read whole now, split in the next.
+                if handed.contains(&spec.name) {
+                    g.inputs.push(spec.clone());
                 }
             }
             None => g.inputs.push(spec.clone()),
@@ -261,12 +276,18 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
     any.then_some((g, of))
 }
 
+/// The name of the type of input node or group `node`.
+fn whole_type<'g>(graph: &'g Graph, node: &str) -> Option<&'g str> {
+    let input = graph.inputs.iter().find(|i| i.name == node).map(|i| i.ty.as_str());
+    input.or_else(|| graph.groups.iter().find(|g| g.name == node).map(|g| g.ty.as_str()))
+}
+
 /// Each edge of `graph` from or to a value of a type of members whose other end is of another
 /// type, refused as any edge of mismatched types (split, it would name an end that is gone).
 fn mismatched(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
     let port = |e: &End, out: bool| -> Option<Port> {
-        if out && e.port == INPUT_PORT && let Some(spec) = graph.inputs.iter().find(|i| i.name == e.node) {
-            return crate::input::stored_type(lib, &spec.ty).ok();
+        if out && e.port == INPUT_PORT && let Some(ty) = whole_type(graph, &e.node) {
+            return crate::input::stored_type(lib, ty).ok();
         }
         // As declared: holding parts, a port is of the variant of its type holding them.
         let c = lib.component(&graph.nodes.iter().find(|n| n.id == e.node)?.component)?;
@@ -286,8 +307,10 @@ fn mismatched(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
 /// a type of members standing as its members held ([`split`]), in turns: the members are
 /// traced as values of their own, and a member that is a type of members is split in the
 /// next turn, to any depth. Per edge of the graph given back, the edge of `graph` it is made
-/// from.
+/// from. A group ([`crate::groups`]), checked first, is a value of its type whose members are the
+/// outputs given it: split, its readers read those, and none is left.
 pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<crate::Invalid>> {
+    let graph = &*crate::groups::checked(graph, lib)?;
     let mut g = crate::parts::apply(graph, lib)?;
     let wrong = mismatched(&g, lib);
     if !wrong.is_empty() {
@@ -318,6 +341,7 @@ pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<c
             }
         }
     }
+    g.groups.clear();
     Ok((g, of))
 }
 

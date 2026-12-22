@@ -15,6 +15,7 @@ pub mod feed;
 pub mod fuzz;
 pub mod gate;
 pub mod graph;
+pub mod groups;
 pub mod guard;
 pub mod input;
 pub mod known;

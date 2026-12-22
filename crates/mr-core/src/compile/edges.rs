@@ -51,6 +51,8 @@ pub struct EdgeShown {
     pub functions: Vec<FnGiven>,
     /// The parts of its type its value holds ([`crate::Parts`]), by name.
     pub parts: Vec<&'static str>,
+    /// The joining part whose joined value its reader reads by it, by name ([`crate::groups`]).
+    pub joined: Option<String>,
 }
 
 /// How an optional function of an edge's type is given to its reader.
@@ -99,6 +101,9 @@ impl std::fmt::Display for EdgeShown {
         }
         if !self.parts.is_empty() {
             write!(f, "; holds {}", self.parts.join(", "))?;
+        }
+        if let Some(join) = &self.joined {
+            write!(f, "; joined by the {join}")?;
         }
         for g in &self.gates {
             write!(f, "; through {g}")?;
@@ -231,6 +236,7 @@ pub(super) fn edge_report(
                 observed: e.observe.clone(),
                 functions,
                 parts,
+                joined: None,
             }
         })
         .collect()

@@ -10,6 +10,7 @@
 //! edge view -> cam.pose
 //! node prim = primary in k
 //! node walk = some_walk in both api some_api on dev1
+//! group lit : some members near=prim.near far=walk.far
 //! edge cam.camera -> prim.camera
 //! edge prim.hits -> shade.hits fuse
 //! edge load.chunks -> store.changes async waiting=3
@@ -29,6 +30,12 @@
 //! element ([`crate::Field`]). An input node nothing reads is dropped. An output node
 //! (`output NAME = A.out`) hands any stored value to the caller; its knobs, the features it
 //! supports, are set after it (see [`crate::features`]).
+//!
+//! A group (`group NAME : TYPE [MEMBER=A.out]...`) marks values as arriving together: a value of
+//! a type of members ([`crate::Parts::members`]), each member the output it names (of a node, an
+//! input node or another group). It is read as an output is: `NAME.value` (or just `NAME`) is the
+//! whole, `NAME.MEMBER` that member alone, the output it was given; when it is read is its
+//! reader's edge's to say, so its statement has no mark (see [`crate::groups`]).
 //!
 //! A kernel is a domain of separate control living on one or more devices, named by the slots
 //! of the run's device configuration: `kernel NAME = DEVICE[,DEVICE...]`. A node without
@@ -186,11 +193,22 @@ pub struct InputSpec {
     pub knobs: Vec<(crate::InputKnob, f64)>,
 }
 
-/// The name of an input node's one output.
+/// A group: values of a type of members arriving together ([`crate::groups`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupSpec {
+    /// The group's name.
+    pub name: String,
+    /// The name of its type.
+    pub ty: String,
+    /// Its members, by name, each with the output that is it.
+    pub members: Vec<(String, End)>,
+}
+
+/// The name of an input node's one output, and of a whole group.
 pub const INPUT_PORT: &str = "value";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-/// The whole of a graph file: kernels, input nodes, nodes, edges and outputs, by names.
+/// The whole of a graph file: kernels, input nodes, nodes, groups, edges and outputs, by names.
 pub struct Graph {
     /// Kernels by name, with their devices.
     pub kernels: Vec<(String, Vec<String>)>,
@@ -198,6 +216,8 @@ pub struct Graph {
     pub inputs: Vec<InputSpec>,
     /// The nodes, in the order the file gives.
     pub nodes: Vec<NodeSpec>,
+    /// The groups, in the order the file gives.
+    pub groups: Vec<GroupSpec>,
     /// The edges, in the order the file gives.
     pub edges: Vec<EdgeSpec>,
     /// Named outputs of the system and the output ports they show.
@@ -235,7 +255,7 @@ pub struct Through {
     pub gate: usize,
 }
 
-/// `node.port`; a bare name is an input node's output (see [`Graph::parse`]).
+/// `node.port`; a bare name is an input node's output or a whole group (see [`Graph::parse`]).
 fn end(s: &str, line: usize) -> Result<End, String> {
     let (node, port) = s.split_once('.').unwrap_or((s, ""));
     if node.is_empty() {
@@ -322,6 +342,18 @@ impl Graph {
                         knobs: vec![],
                     })
                 }
+                ["group", name, ":", rest @ ..] if rest.first().is_some_and(|w| !w.contains('=')) => {
+                    let words = rest.iter().position(|w| w.contains('=')).unwrap_or(rest.len());
+                    let member = |w: &&str| {
+                        let (m, from) = w.split_once('=').ok_or(format!("line {line}: member `{w}` is not name=node.port"))?;
+                        Ok((m.to_string(), end(from, line)?))
+                    };
+                    g.groups.push(GroupSpec {
+                        name: name.to_string(),
+                        ty: rest[..words].join(" "),
+                        members: rest[words..].iter().map(member).collect::<Result<_, String>>()?,
+                    })
+                }
                 ["kernel", name, "=", devices] => g.kernels.push((
                     name.to_string(),
                     devices.split(',').map(str::to_string).collect(),
@@ -401,23 +433,32 @@ impl Graph {
                 }
                 _ => {
                     return Err(format!(
-                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out`"
+                        "line {line}: expected `input NAME : TYPE [field=value]...`, `kernel NAME = DEVICE[,DEVICE...]`, `node ID = COMPONENT [in KERNEL] [api API] [on DEVICE] [knob=value]...`, `group NAME : TYPE [member=A.out]...`, `edge A.out -> B.in [fuse|apart|iterated|late|async] [knob=value]... [observe NAME] [gate [knob=value]...]...` or `output NAME = A.out`"
                     ));
                 }
             }
         }
-        // A bare name is an input node's output; anything else bare is not node.port.
-        let inputs: Vec<String> = g.inputs.iter().map(|i| i.name.clone()).collect();
+        // A bare name is an input node's output or a whole group; anything else bare is not
+        // node.port.
+        let bare: Vec<String> = g.inputs.iter().map(|i| &i.name).chain(g.groups.iter().map(|g| &g.name)).cloned().collect();
         let ends = g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).chain(g.outputs.iter_mut().map(|(_, e)| e));
-        for e in ends {
+        for e in ends.chain(g.groups.iter_mut().flat_map(|g| &mut g.members).map(|(_, e)| e)) {
             if e.port.is_empty() {
-                if !inputs.contains(&e.node) {
-                    return Err(format!("`{}` is not node.port, nor an input node", e.node));
+                if !bare.contains(&e.node) {
+                    return Err(format!("`{}` is not node.port, nor an input node or a group", e.node));
                 }
                 e.port = INPUT_PORT.into();
             }
         }
         Ok(g)
+    }
+}
+
+/// `NAME : TYPE MEMBER=A.out...`, as its line says it.
+impl std::fmt::Display for GroupSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} : {}", self.name, self.ty)?;
+        self.members.iter().try_for_each(|(m, from)| write!(f, " {m}={from}"))
     }
 }
 
@@ -446,6 +487,9 @@ impl std::fmt::Display for Graph {
             }
             knobs(f, &n.knobs)?;
             writeln!(f)?;
+        }
+        for g in &self.groups {
+            writeln!(f, "group {g}")?;
         }
         for e in &self.edges {
             write!(f, "edge {} -> {}", e.from, e.to)?;

@@ -2678,3 +2678,57 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
     assert_eq!(effects(&app), [(knobbed.to_string(), vec![])]);
     assert!(Command::parse("chain-knob 0 k nan").is_err() && Command::parse("chain-move x 0").is_err());
 }
+
+/// A group ([`mr_core::groups`]) is kept by every edit, as text and across copying: what gives a
+/// member renamed or taken out, the group's statement follows; on the canvas what reads it is
+/// joined to what gives each of its members; the report names the part joining them.
+#[test]
+fn a_group_stands_in_the_text_the_canvas_and_the_report() {
+    let text = "input a : world materials\ninput b : world lighting\nnode r = face_shade\ngroup g : world materials=a lighting=b\n\
+                edge g -> r.lights\nedge g.materials -> r.materials\noutput whole = g\n";
+    let g = Graph::parse(text).unwrap();
+    assert_eq!(Content::parse(text).unwrap().text(), Graph::parse(text).unwrap().to_string());
+    let to_text = |e: Edit| apply(&Content { header: String::new(), graph: g.clone() }, &e).map(|c| c.text());
+    let renamed = to_text(Edit::RenameInput { name: "a".into(), to: "c".into() }).unwrap();
+    assert!(renamed.contains("group g : world materials=c.value lighting=b.value\n"), "{renamed}");
+    let removed = to_text(Edit::RemoveInput { name: "a".into() }).unwrap();
+    assert!(removed.contains("group g : world lighting=b.value\n"), "{removed}");
+    assert!(to_text(Edit::AddInput { name: "g".into(), ty: "world".into() }).unwrap_err().contains("the name of a group"));
+    let items = [Item::Input("a".into()), Item::Input("b".into()), Item::Node("r".into())];
+    let copied = gesture::fragment(&g, &items);
+    assert_eq!((&copied.groups, copied.edges.len()), (&g.groups, 2));
+    assert!(gesture::fragment(&g, &items[1..]).groups.is_empty());
+    let (pasted, _) = gesture::paste(&g, &copied);
+    let twice = to_text(pasted).unwrap();
+    assert!(twice.contains("group g2 : world materials=a2.value lighting=b2.value\n"), "{twice}");
+    assert!(twice.contains("edge g2.value -> r2.lights\n"), "{twice}");
+
+    let library = Described::new(&mr_parts::library());
+    let s = scene(&g, &Layout::default(), &library, &[]);
+    let from = |l: &scene::Line| s.nodes[l.ends.0].title.clone();
+    let lines = |item: &Item| s.lines.iter().filter(|l| l.item == *item).map(from).collect::<Vec<_>>();
+    let edges: Vec<Item> = g.edges.iter().map(|e| Item::Edge(EdgeId::of(e))).collect();
+    assert_eq!((lines(&edges[0]), lines(&edges[1])), (vec!["a".into(), "b".into()], vec!["a".to_string()]));
+    assert_eq!(lines(&Item::Output("whole".into())), ["a", "b"]);
+    assert_eq!(library.edge_type(&g, &g.edges[0]).as_deref(), Some("world"));
+    assert_eq!(library.edge_type(&g, &g.edges[1]).as_deref(), Some("world materials"));
+
+    // Shown running: its two makers joined for the caller, who reads the output whole.
+    let dir = config("group");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("group.graph");
+    fs::write(&file, "input a : world materials\ninput b : world lighting\ngroup g : world materials=a lighting=b\noutput whole = g\n").unwrap();
+    let mut app = App::new(&[file.display().to_string()], None);
+    let start = Instant::now();
+    while app.editor.shown().unwrap().session.status().is_none_or(|s| !s.made) {
+        app.editor.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));
+        app.editor.frame();
+        let reasons = app.editor.shown().unwrap().session.reasons();
+        assert!(reasons.is_empty() && start.elapsed() < Duration::from_secs(60), "{reasons:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let e = &app.editor;
+    let joins = mr_editor::report::groups(e.shown().unwrap(), &e.library, None).into_iter().find(|g| g.key == "joins").unwrap();
+    let row: Vec<&str> = joins.rows[0].iter().map(|c| c.text.as_str()).collect();
+    assert_eq!((joins.rows.len(), row), (1, vec!["join of g", "world", "materials from a.value, lighting from b.value", "whole"]));
+}

@@ -387,6 +387,7 @@ pub const RANKS: [&str; 4] = ["image by", "storage", "runs on", "variant"];
 /// A graph's kind at each of [`RANKS`], derived from the graph and what its components
 /// declare.
 pub fn kinds(library: &Described, graph: &Graph) -> Vec<String> {
+    let graph = &graph.ungrouped();
     let now: Vec<_> = graph.edges.iter().filter(|e| !e.late && !e.iterated).collect();
     fn reached_from<'g>(now: &[&'g mr_core::graph::EdgeSpec], from: &'g str) -> BTreeSet<&'g str> {
         let mut seen: BTreeSet<&str> = [from].into();

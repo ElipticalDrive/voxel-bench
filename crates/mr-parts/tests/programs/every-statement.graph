@@ -9,6 +9,9 @@ node cam = some_camera tilt=1 roll=-0 tilt=0.1
 node 2nd = some_walk in both-of api some_api on dev1
 node split = some_walk in both-of on dev,dev1 a=1 b=2 c=3 d=4 e=5 f=6 g=7
 node alone = some_walk api some_api
+group lit : some members colour=cam.camera far.light=for inside=both
+group both : other members a=split.out
+group unread-too : other
 edge view -> cam.pose
 edge view.value -> split.pose
 edge cam.camera -> split.camera fuse
@@ -18,5 +21,8 @@ edge split.next -> 2nd.kept late
 edge cam.chunks -> 2nd.changes async waiting=inf
 edge cam.chunks -> split.changes async waiting=3 observe chunks gate gate latency=20 gate latency=5 bandwidth=12.5
 edge for -> 2nd.lights observe lights
+edge lit -> 2nd.lit late
+edge both.a -> 2nd.a
 output shown = split.out
+output whole = lit
 output given = for

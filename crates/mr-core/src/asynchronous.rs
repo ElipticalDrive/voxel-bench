@@ -38,6 +38,11 @@
 //! what it reads failed), each value crossing once, in order; a value joining what it reads
 //! wakes it, and the producers it reads start once it is started.
 //!
+//! A group read asynchronously ([`crate::groups`]) arrives whole: the nodes its joining part
+//! joins are one part, as are the gates its joined value passes into one reader, so its members
+//! are of one run, given and taken together. One joining input nodes alone is refused: the
+//! caller sets them one at a time.
+//!
 //! The input taking an asynchronous edge must declare it ([`crate::Port::asynchronous`]);
 //! binding one to any other is a type mismatch. A producer that fails gives its failure to the
 //! parts reading it (their programs fail, as for a crash in them), and so on to the frame. A
@@ -1129,6 +1134,9 @@ type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>, bool)>, Ve
 /// functions what they are made over.
 type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<Closure>);
 
+/// Nodes that are one part's; by the name of the joining part joining what they make, if one does.
+pub(crate) type Together = (Option<String>, Vec<String>);
+
 /// A graph split at its asynchronous edges.
 pub(crate) struct Split {
     /// The frame's graph: the sources of the producers it reads replaced by arriving nodes.
@@ -1148,8 +1156,9 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 }
 
 /// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with
-/// none is the frame's whole.
-pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines) -> Result<Split, Vec<Invalid>> {
+/// none is the frame's whole. The nodes of each set of `together` ([`crate::gate::Expanded::together`])
+/// are one part's.
+pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines, together: &[Together]) -> Result<Split, Vec<Invalid>> {
     let unsplit = || Split {
         frame: graph.clone(),
         edges: (0..graph.edges.len()).collect(),
@@ -1181,6 +1190,13 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     for e in graph.edges.iter().filter(|e| !e.asynchronous) {
         if let (Some(a), Some(b)) = (at(&e.from), at(&e.to)) {
             let (a, b) = (root(&mut parent, a), root(&mut parent, b));
+            parent[a] = b;
+        }
+    }
+    for (_, set) in together {
+        let nodes: Vec<usize> = set.iter().filter_map(|n| index.get(n.as_str()).copied()).collect();
+        for pair in nodes.windows(2) {
+            let (a, b) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
             parent[a] = b;
         }
     }
@@ -1273,6 +1289,15 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         }
     }
     let reader = |rt: usize| roots.iter().position(|&r| r == rt);
+    // The caller sets one input node at a time, so values it alone makes cannot be one group's.
+    for (join, set) in together.iter().filter_map(|(j, set)| Some((j.as_ref()?, set))) {
+        let Some(&first) = set.first().and_then(|n| index.get(n.as_str())) else { continue };
+        let of = root(&mut parent, first);
+        let input = |n: usize| inputs.iter().any(|i| i.node == graph.nodes[n].id);
+        if roots.contains(&of) && (0..graph.nodes.len()).all(|n| root(&mut parent, n) != of || input(n)) {
+            errors.push(invalid(join, "read asynchronously, and it joins input nodes alone, which the caller sets one at a time: its members cannot be known to arrive together"));
+        }
+    }
     // An edge whose source's program reads it is a late edge of that program, its value kept
     // across a change of size; it stays in the program's graph.
     taken.retain(|&(_, rf, rt, ..)| reader(rf) != reader(rt));

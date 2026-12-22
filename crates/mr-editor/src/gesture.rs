@@ -56,7 +56,8 @@ pub fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 fn taken(graph: &Graph, name: &str) -> bool {
-    graph.nodes.iter().any(|n| n.id == name) || graph.inputs.iter().any(|i| i.name == name)
+    let groups = || graph.groups.iter().any(|g| g.name == name);
+    graph.nodes.iter().any(|n| n.id == name) || graph.inputs.iter().any(|i| i.name == name) || groups()
 }
 
 /// The id of a new node of `component`: its name's last word, a long one cut after the
@@ -215,7 +216,7 @@ pub fn change_component(library: &Described, graph: &Graph, id: &str, component:
     (Edit::Several(edits), said)
 }
 
-/// The nodes among `items`, the kernels they are in, the edges among them and the output nodes
+/// The nodes among `items`, the kernels they are in, the groups they alone give, the edges among them and the output nodes
 /// among `items` showing one of them.
 pub fn fragment(graph: &Graph, items: &[Item]) -> Graph {
     let has = |i: Item| items.contains(&i);
@@ -224,6 +225,10 @@ pub fn fragment(graph: &Graph, items: &[Item]) -> Graph {
         nodes: graph.nodes.iter().filter(|n| has(Item::Node(n.id.clone()))).cloned().collect(),
         ..Graph::default()
     };
+    // A group may be given another: until no more are.
+    while let Some(g) = graph.groups.iter().find(|g| !taken(&out, &g.name) && g.members.iter().all(|(_, from)| taken(&out, &from.node))) {
+        out.groups.push(g.clone());
+    }
     let inside = |e: &End| taken(&out, &e.node);
     let edges = graph.edges.iter().filter(|e| inside(&e.from) && inside(&e.to)).cloned().collect();
     let outputs: Vec<_> = graph.outputs.iter().filter(|(n, e)| has(Item::Output(n.clone())) && inside(e)).cloned().collect();
@@ -238,7 +243,7 @@ pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
     let mut out = more.clone();
     out.kernels.retain(|k| !graph.kernels.iter().any(|h| h.0 == k.0));
     let mut renamed: Vec<(String, String)> = vec![];
-    for name in more.inputs.iter().map(|i| &i.name).chain(more.nodes.iter().map(|n| &n.id)) {
+    for name in more.inputs.iter().map(|i| &i.name).chain(more.nodes.iter().map(|n| &n.id)).chain(more.groups.iter().map(|g| &g.name)) {
         // Not one pasted beside it, renamed already or to come.
         let there = |n: &str| taken(graph, n) || renamed.iter().any(|r| r.1 == n) || n != name && taken(more, n);
         let to = unique(name, there);
@@ -251,6 +256,10 @@ pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
     };
     out.inputs.iter_mut().for_each(|i| new(&mut i.name));
     out.nodes.iter_mut().for_each(|n| new(&mut n.id));
+    for g in &mut out.groups {
+        new(&mut g.name);
+        g.members.iter_mut().for_each(|(_, from)| new(&mut from.node));
+    }
     let mut values: Vec<String> = vec![];
     let mut value = |name: &mut String| {
         *name = unique(name, |n| names_values(graph, n) || values.iter().any(|v| v == n));

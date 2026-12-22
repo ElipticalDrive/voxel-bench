@@ -34,6 +34,7 @@ use crate::{
         SwapCheck,
     },
     features::Supported,
+    groups::Join,
     input::{InputElement, InputSet},
     renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out},
@@ -514,7 +515,7 @@ fn edge_out(m: Out, e: &EdgeShown) -> Out {
         };
         m.str(f.name).u32(how)
     });
-    names_out(m, &e.parts)
+    option(names_out(m, &e.parts), &e.joined, |m, j| m.str(j))
 }
 
 fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
@@ -546,6 +547,7 @@ fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
         Ok(FnGiven { name, how })
     })?;
     let parts = names_in(m)?;
+    let joined = optional(m, |m| m.str())?;
     Ok(EdgeShown {
         edge,
         how,
@@ -555,6 +557,7 @@ fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
         observed,
         functions,
         parts,
+        joined,
     })
 }
 
@@ -641,6 +644,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m, &s.knobs_set, |m, (node, knob, v)| m.str(node).str(knob).f64(*v));
     let m = pairs_out(pairs_out(m, &s.inputs), &s.outputs);
     let m = count(m, &s.handles, |m, (name, h)| result(m.str(name), h, |m, ()| m, |m, why| m.str(why)));
+    let m = count(m, &s.joins, |m, j| strings_out(pairs_out(m.str(&j.name).str(&j.ty), &j.members), &j.readers));
     pairs_out(m, &s.observed).u64(s.relayed).u64(s.dropped)
 }
 
@@ -672,6 +676,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         inputs: pairs_in(m)?,
         outputs: pairs_in(m)?,
         handles: list(m, |m| Ok((m.str()?, results(m, |_| Ok(()), |m| m.str())?)))?,
+        joins: list(m, |m| Ok(Join { name: m.str()?, ty: m.str()?, members: pairs_in(m)?, readers: strings_in(m)? }))?,
         observed: pairs_in(m)?,
         relayed: m.u64()?,
         dropped: m.u64()?,

@@ -538,12 +538,13 @@ impl Scene {
         Some([n.at[0] + if output { n.size[0] } else { 0.0 }, n.at[1] + y])
     }
 
-    /// Joins the boxes by the graph's edges and what its output nodes show.
+    /// Joins the boxes by the graph's edges and what its output nodes show; what reads a group
+    /// by a wire from what gives each of its members, all of the one edge.
     fn wire(&mut self, shown: &Shown) {
         let g = shown.graph;
         let mut wires = vec![];
         for e in &g.edges {
-            let (Some(from), Some(to)) = (self.port(&e.from, true), self.port(&e.to, false)) else { continue };
+            let Some(to) = self.port(&e.to, false) else { continue };
             let item = Item::Edge(EdgeId::of(e));
             let name = EdgeId::of(e).to_string();
             let mut marks: Vec<String> = e.fuse.map(|f| fusion_word(f).to_string()).into_iter().collect();
@@ -554,16 +555,20 @@ impl Scene {
             let (reasons, timing) = (shown.at(&item), Timing::of(e));
             let how = shown.status.and_then(|s| s.edge_shown(&name).cloned());
             let ty = shown.library.edge_type(g, e);
-            wires.push(Wire { from, to, ahead: timing == Timing::InFrame });
-            self.lines.push(Line { item, ty, timing, ends: (from.0, to.0), marks, how, reasons, start: [0.0; 2], end: [0.0; 2], way: vec![] });
+            for from in g.sources(&e.from).iter().filter_map(|s| self.port(s, true)).collect::<Vec<_>>() {
+                wires.push(Wire { from, to, ahead: timing == Timing::InFrame });
+                let line = Line { item: item.clone(), ty: ty.clone(), timing, ends: (from.0, to.0), marks: marks.clone(), how: how.clone(), reasons: reasons.clone(), start: [0.0; 2], end: [0.0; 2], way: vec![] };
+                self.lines.push(line);
+            }
         }
         for (name, end) in &g.outputs {
             let item = Item::Output(name.clone());
-            let Some(from) = self.port(end, true) else { continue };
             let Some(to) = self.nodes.iter().position(|n| n.item == item) else { continue };
             let ty = shown.library.carried(g, end, true);
-            wires.push(Wire { from, to: (to, self.nodes[to].inputs[0].y), ahead: true });
-            self.lines.push(Line { item, ty, timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: None, reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: vec![] });
+            for from in g.sources(end).iter().filter_map(|s| self.port(s, true)).collect::<Vec<_>>() {
+                wires.push(Wire { from, to: (to, self.nodes[to].inputs[0].y), ahead: true });
+                self.lines.push(Line { item: item.clone(), ty: ty.clone(), timing: Timing::InFrame, ends: (from.0, to), marks: vec![], how: None, reasons: vec![], start: [0.0; 2], end: [0.0; 2], way: vec![] });
+            }
         }
         let boxes: Vec<Boxed> = self.nodes.iter().map(|n| Boxed { side: n.side(), size: n.size }).collect();
         let Laid { at, .. } = layout::lay(&boxes, &wires);

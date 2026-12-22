@@ -119,10 +119,11 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 }
 
 
-/// An input or an output: a node (input nodes after the others) and the port's index.
+/// An input or an output: a node (input nodes, then groups, after the others) and the port's index.
 type At = (usize, usize);
 
-/// A graph's nodes and their ports (inputs, outputs), the input nodes after the others; none
+/// A graph's nodes and their ports (inputs, outputs), the input nodes and then the groups
+/// ([`crate::groups`]: each its one whole value) after the others; none
 /// of an unknown component or type.
 struct Table<'g> {
     graph: &'g Graph,
@@ -132,7 +133,8 @@ struct Table<'g> {
 
 impl<'g> Table<'g> {
     fn of(graph: &'g Graph, lib: &Library) -> Table<'g> {
-        let ids = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name)).collect();
+        let ids = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name));
+        let ids = ids.chain(graph.groups.iter().map(|g| &g.name)).collect();
         // A port of a type of members stands as the members a turn before found held
         // ([`crate::members::traced`]): the parts of each are traced in this turn.
         let expanded = |mut c: Component, id: &str| {
@@ -143,6 +145,7 @@ impl<'g> Table<'g> {
             graph.nodes.iter().map(|n| lib.component(&n.component).map(|c| expanded(c, &n.id))).collect();
         let given = |ty: &str| crate::input::stored_type(lib, ty).ok().map(|port| (vec![], vec![port]));
         ports.extend(graph.inputs.iter().map(|i| given(&i.ty)));
+        ports.extend(graph.groups.iter().map(|g| given(&g.ty)));
         Table { graph, ids, ports }
     }
     fn at(&self, e: &End) -> Option<usize> {
@@ -481,9 +484,13 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         *asked_out.entry(o).or_default() |= bits;
     }
     // What each output gives: the parts it states it gives and those it carries; an input
-    // node, whatever its caller gives.
+    // node, whatever its caller gives; a group, the members it was given.
+    let group = |n: usize| n.checked_sub(graph.nodes.len() + graph.inputs.len()).map(|g| &graph.groups[g]);
     let gives = |(n, p): (usize, usize)| {
         let port = out_port((n, p));
+        if let Some(g) = group(n) {
+            return port.parts.as_ref().map_or(0, |parts| parts.bits(g.members.iter().map(|m| m.0.as_str())));
+        }
         if n >= graph.nodes.len() {
             return all(port);
         }
@@ -514,7 +521,8 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             true => asked_in.get(&i).copied().unwrap_or(0),
             false => brought,
         };
-        given.insert(i, brought & asked);
+        let there = if group(o.0).is_some() { gives(o) } else { !0 };
+        given.insert(i, brought & asked & there);
     }
     for (&(n, i), &r) in &reads {
         let port = in_port((n, i));
@@ -525,6 +533,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         if let Some(e) = bound
             && r & !has != 0
             && typed(&e)
+            && output_at(&e.from).is_none_or(|o| group(o.0).is_none())
         {
             errors.push(Invalid::unfit(
                 &e.to,
@@ -549,10 +558,14 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             errors.push(Invalid::unfit(
                 &e.to,
                 format!(
-                    "{how} the part(s) {} of {}, which `{}` does not give on demand (its port does not state it gives them)",
+                    "{how} the part(s) {} of {}, which `{}` {}",
                     names(port, lacking).join(", "),
                     port.category_name(),
-                    e.from.node
+                    e.from.node,
+                    match group(o.0) {
+                        Some(_) => "is not given (a group gives the members it states)",
+                        None => "does not give on demand (its port does not state it gives them)",
+                    }
                 ),
             ));
         }

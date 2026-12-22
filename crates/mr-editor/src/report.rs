@@ -183,6 +183,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         state_inputs: _,
         outputs: _,
         handles: _,
+        joins,
         observed: _,
         relayed,
         dropped,
@@ -269,6 +270,15 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         .map(|f| vec![Cell::at(graph, &f.output), names(&f.supported), names(&f.left_out), names(&f.does_not_apply), names(&f.unsupported)]);
     const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("does not apply", false), ("unsupported", false)];
     out.push(Group::new("features", "features", FEATURES, rows.collect()));
+
+    if !joins.is_empty() {
+        let rows = joins.iter().map(|j| {
+            let members: Vec<String> = j.members.iter().map(|(m, from)| format!("{m} from {from}")).collect();
+            vec![Cell::new(&j.name), Cell::new(&j.ty), Cell::new(members.join(", ")), Cell::new(j.readers.join(", "))]
+        });
+        const JOINS: &[Column] = &[("part", false), ("type", false), ("joins", false), ("read by", false)];
+        out.push(Group::new("joins", "joining parts", JOINS, rows.collect()));
+    }
 
     let rows = edges.iter().zip(made_from).map(|(e, of)| {
         let said = e.to_string();

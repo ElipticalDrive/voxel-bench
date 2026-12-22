@@ -34,6 +34,10 @@ pub fn program(s: &Structure) {
         .knob("f", 6)
         .knob("g", 7);
     s.node("some_walk").named("alone").api("some_api");
+    let lit = s.group("some members").named("lit");
+    let both = s.group("other members").named("both").member("a", split.out("out"));
+    s.group("other").named("unread-too");
+    lit.member("colour", cam.out("camera")).member("far.light", for_2).member("inside", both);
     cam.read("pose", view);
     split.read("pose", view);
     split.read("camera", cam.out("camera")).fuse();
@@ -49,6 +53,9 @@ pub fn program(s: &Structure) {
         .gate(Gate::default().knob("latency", 20))
         .gate(Gate::default().knob("latency", 5).knob("bandwidth", 12.5));
     n2nd.read("lights", for_2).observe("lights");
+    n2nd.read("lit", lit).late();
+    n2nd.read("a", both.out("a"));
     s.output(split.out("out")).named("shown");
+    s.output(lit).named("whole");
     s.output(for_2).named("given");
 }

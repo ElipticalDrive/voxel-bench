@@ -125,7 +125,7 @@ fn what_no_structure_is_is_refused() {
         let e = s.graph().unwrap_err();
         assert!(e.contains(says), "{e}");
     };
-    refused(&|s| { s.node("a").named("x"); s.input("b").named("x"); }, "more than one input node or node named `x`");
+    refused(&|s| { s.node("a").named("x"); s.input("b").named("x"); }, "more than one input node, node or group named `x`");
     refused(&|s| { s.kernel(&["a"]).named("x"); s.kernel(&["b"]).named("x"); }, "more than one kernel named `x`");
     refused(
         &|s| {
@@ -148,7 +148,7 @@ fn what_no_structure_is_is_refused() {
     for (text, says) in [
         ("node a = b\nedge c.d -> a.e", "no node is named `c`"),
         ("node a = b in k", "no kernel is named `k`"),
-        ("node a = b\nnode a = b", "more than one input node or node named `a`"),
+        ("node a = b\nnode a = b", "more than one input node, node or group named `a`"),
     ] {
         let e = written(&Graph::parse(text).unwrap(), "some.graph").unwrap_err();
         assert!(e.contains(says), "{e}");

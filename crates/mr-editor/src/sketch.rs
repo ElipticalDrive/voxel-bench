@@ -59,14 +59,20 @@ impl Sketch {
         };
         let mut wires = vec![];
         for e in &graph.edges {
-            let (Some(from), Some(to)) = (at(&e.from.node), at(&e.to.node)) else { continue };
+            let Some(to) = at(&e.to.node) else { continue };
             let ahead = Timing::of(e) == Timing::InFrame;
-            wires.push(Wire { from: (from, row(from, &e.from.port, true)), to: (to, row(to, &e.to.port, false)), ahead });
+            // From a group: from what gives its members.
+            for source in graph.sources(&e.from) {
+                let Some(from) = at(&source.node) else { continue };
+                wires.push(Wire { from: (from, row(from, &source.port, true)), to: (to, row(to, &e.to.port, false)), ahead });
+            }
         }
         let first = graph.nodes.len() + graph.inputs.len();
         for (k, (_, end)) in graph.outputs.iter().enumerate() {
-            let Some(from) = at(&end.node) else { continue };
-            wires.push(Wire { from: (from, row(from, &end.port, true)), to: (first + k, row(first + k, "", false)), ahead: true });
+            for source in graph.sources(end) {
+                let Some(from) = at(&source.node) else { continue };
+                wires.push(Wire { from: (from, row(from, &source.port, true)), to: (first + k, row(first + k, "", false)), ahead: true });
+            }
         }
         let boxes: Vec<Boxed> = kinds.iter().zip(&ports).map(|(k, p)| Boxed { side: k.2, size: [WIDE, HEAD + PORT * p.0.len().max(p.1.len()).max(1) as f32] }).collect();
         let Laid { at, .. } = layout::lay(&boxes, &wires);

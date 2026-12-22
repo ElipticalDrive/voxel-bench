@@ -840,9 +840,12 @@ pub fn worlds_chosen(g: &Graph) -> Vec<(String, String)> {
 pub fn feeding(lib: &Library, graph: &Graph) -> mr_core::feed::Fed {
     let made = lib.made();
     let generator = |n: &mr_core::graph::NodeSpec| made.part(&n.component).is_some_and(|p| p.meaning == Some(mr_core::Meaning::Generator));
-    let mut fed = mr_core::feed::Fed::new(Graph { nodes: vec![], edges: vec![], outputs: vec![], ..graph.clone() });
+    let mut fed = mr_core::feed::Fed::new(Graph { nodes: vec![], groups: vec![], edges: vec![], outputs: vec![], ..graph.clone() });
     for n in &graph.nodes {
         fed.node(n.clone(), generator(n));
+    }
+    for g in &graph.groups {
+        fed.group(lib, g.clone());
     }
     for e in &graph.edges {
         fed.edge(lib, e.clone());

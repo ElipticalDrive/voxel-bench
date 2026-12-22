@@ -471,6 +471,13 @@ impl Described {
             let ports = if output { &c.outputs } else { &c.inputs };
             return ports.iter().find(|p| p.name == end.port)?.ty.clone();
         }
+        // A group's whole; a member alone is the output it is given.
+        if let Some(g) = graph.groups.iter().find(|g| output && g.name == end.node) {
+            return match &graph.sources(end)[..] {
+                [one] if one != end => self.carried(graph, one, output),
+                _ => Some(g.ty.clone()),
+            };
+        }
         graph.inputs.iter().find(|i| output && i.name == end.node).map(|i| i.ty.clone())
     }
 

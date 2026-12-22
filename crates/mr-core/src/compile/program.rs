@@ -143,16 +143,19 @@ impl Program {
                     n.knobs.push((knob.clone(), *value));
                 }
             }
-            let (featured, split_of) = refused.of(crate::members::traced(&featured, lib))?;
+            let (traced, split_of) = refused.of(crate::members::traced(&featured, lib))?;
+            let joined = crate::groups::joins(&featured, &traced, &split_of);
+            let featured = traced;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
             let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib))?;
             let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs))?;
+            let together = gated.together(&joined);
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
             // Compiled anew, the program goes on with the running one's producers' lines.
             let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
-            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines))?;
+            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together))?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             // Every producer's part and the frame checked, no code and no node object made:
             // what makes each, kept for where it is made.
@@ -204,6 +207,10 @@ impl Program {
                 program.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph, &mut shown);
             }
             program.edges = gated.show(shown);
+            for j in &joined {
+                j.reads.iter().flatten().for_each(|&e| program.edges[e].joined = Some(j.join.name.clone()));
+            }
+            program.joins = joined.into_iter().map(|j| j.join).collect();
             program.edge_of = origins;
             program.source = Some((graph.clone(), options));
             program.features = features;
@@ -396,6 +403,7 @@ impl Program {
                 source: None,
                 features: vec![],
                 edge_of: vec![],
+                joins: vec![],
                 built,
                 states,
                 emit_room: HashMap::new(),

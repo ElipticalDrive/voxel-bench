@@ -73,21 +73,25 @@ pub fn written(graph: &Graph, from: &str) -> Result<String, String> {
         }
         Ok(all)
     };
-    let objects = graph.inputs.iter().map(|i| &i.name).chain(graph.nodes.iter().map(|n| &n.id)).collect();
-    let objects = named("input node or node", objects)?;
+    let objects = graph.inputs.iter().map(|i| &i.name).chain(graph.nodes.iter().map(|n| &n.id));
+    let objects = objects.chain(graph.groups.iter().map(|g| &g.name)).collect();
+    let objects = named("input node, node or group", objects)?;
     let kernels = named("kernel", graph.kernels.iter().map(|k| &k.0).collect())?;
     let of = |all: &[(String, String)], what: &str, name: &str| {
         let found = all.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
         found.ok_or_else(|| format!("no {what} is named `{name}`"))
     };
     let is_input = |name: &str| graph.inputs.iter().any(|i| i.name == name);
+    let is_group = |name: &str| graph.groups.iter().any(|g| g.name == name);
     let read = |end: &End| match (is_input(&end.node), end.port == INPUT_PORT) {
         (true, true) => of(&objects, "input node", &end.node),
         (true, false) => Err(format!("input node `{}` gives `{INPUT_PORT}`, not `{}`", end.node, end.port)),
+        (false, true) if is_group(&end.node) => of(&objects, "group", &end.node),
         (false, _) => Ok(format!("{}.out({:?})", of(&objects, "node", &end.node)?, end.port)),
     };
     // An object nothing refers to is held by no variable.
     let ends = graph.edges.iter().flat_map(|e| [&e.from, &e.to]).chain(graph.outputs.iter().map(|o| &o.1));
+    let ends = ends.chain(graph.groups.iter().flat_map(|g| &g.members).map(|m| &m.1));
     let used: BTreeSet<&str> = ends.map(|e| e.node.as_str()).collect();
     let bound = |used: bool, variable: String| if used { format!("let {variable} = ") } else { String::new() };
 
@@ -123,7 +127,29 @@ pub fn written(graph: &Graph, from: &str) -> Result<String, String> {
         calls.extend(sets(".knob", &n.knobs));
         statement(&mut out, &format!("{variable}s.node({:?})", n.component), &calls);
     }
+    // A group given one stated later is given its members once every group is there.
+    let mut later = vec![];
+    for (k, g) in graph.groups.iter().enumerate() {
+        let variable = of(&objects, "group", &g.name)?;
+        let given = |(m, from): &(String, End)| Ok(format!(".member({m:?}, {})", read(from)?));
+        let members = g.members.iter().map(given).collect::<Result<Vec<String>, String>>()?;
+        let waits = g.members.iter().any(|(_, from)| graph.groups[k..].iter().any(|h| h.name == from.node));
+        let lead = format!("{}s.group({:?})", bound(waits || used.contains(g.name.as_str()), variable.clone()), g.ty);
+        let named = format!(".named({:?})", g.name);
+        if waits {
+            statement(&mut out, &lead, &[named]);
+            later.push((variable, members));
+        } else {
+            statement(&mut out, &lead, &[vec![named], members].concat());
+        }
+    }
+    for (variable, members) in &later {
+        statement(&mut out, variable, members);
+    }
     for e in &graph.edges {
+        if is_group(&e.to.node) {
+            return Err(format!("edge {} -> {}: a group reads nothing: its members are given where it is stated", e.from, e.to));
+        }
         if is_input(&e.to.node) {
             return Err(format!("edge {} -> {}: an input node reads nothing", e.from, e.to));
         }

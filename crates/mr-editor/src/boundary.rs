@@ -490,7 +490,8 @@ impl Row {
 
 /// Whether `graph` reads its input `name`: its program has no other.
 pub fn is_read(graph: &Graph, name: &str) -> bool {
-    graph.edges.iter().any(|e| e.from.node == name) || graph.outputs.iter().any(|(_, e)| e.node == name)
+    let ends = graph.edges.iter().map(|e| &e.from).chain(graph.outputs.iter().map(|o| &o.1));
+    ends.flat_map(|e| graph.sources(e)).any(|e| e.node == name)
 }
 
 /// The lines of input node `i`.

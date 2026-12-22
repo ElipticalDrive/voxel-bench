@@ -1149,6 +1149,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     for g in &e.gates {
                         said += &format!("; through {g}");
                     }
+                    if let Some(join) = &e.joined {
+                        said += &format!("; joined by the {join}");
+                    }
                     match &e.forced {
                         Some(Ok(())) => said += "; made asynchronous by --gates-async",
                         Some(Err(why)) => said += &format!("; not made asynchronous: {why}"),
@@ -1161,6 +1164,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     None => println!("{code}  # left out: made only with a feature its view does not request"),
                     Some(noted) => println!("{code}  # {noted}"),
                 }
+            }
+            for join in program.joins() {
+                println!("# {join}");
             }
             for (name, ty) in program.inputs() {
                 println!("# input node {name} : {ty}, set by the caller");

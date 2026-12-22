@@ -101,6 +101,13 @@ impl Program {
         once
     }
 
+    /// Its joining parts: one for each group whose members read together are made by several
+    /// nodes, in the order the graph states the groups ([`crate::groups`]). Within a frame one
+    /// has nothing to wait for, so no function among [`Program::calls`].
+    pub fn joins(&self) -> &[crate::groups::Join] {
+        &self.joins
+    }
+
     /// Per output node, the features it supports, those left out and those of the library
     /// nothing on its path gives ([`crate::features`]).
     pub fn features(&self) -> &[crate::features::Supported] {
