@@ -1,0 +1,30 @@
+### Corner cases
+
+- A casting algorithm determines its own corner-case policy (a ray starting on a face shared
+  by two cells, a graze, a tie), and that policy dictates how it handles such situations. The
+  reference emulates the policy of the technique it checks, so future techniques with other
+  policies are each verified against their own. This is no change of architecture (owner,
+  2026-11-30).
+  - A technique states its policy, and the reference implements every policy stated: the
+    reference of a node type declares each corner case it can decide as a knob with named
+    modes; a technique states, as a fact of its own, the mode it keeps for each case (per
+    API where its implementations differ); the check sets the reference's knobs to what
+    the technique states and compares. A case a technique does not state is checked under
+    the reference's default and scores as measured (proposal accepted by the owner,
+    2026-12-01).
+  - A policy may leave a case free ("any of the tied"): the reference then gives every
+    answer the case allows, and a result that is one of them scores equal. The score names
+    the cases left free; a technique that wants the case decided pays for it and states
+    the decided mode (proposal accepted by the owner, 2026-12-01). The reference gives them
+    by a rank, a knob it declares: with the case free it answers, of each element, the one
+    of that rank among the distinct answers allowed. The check runs ranks 0, 1, 2, ... until
+    one gives no answer that is new for any element; the union is the answers allowed. A
+    reference with a case that can be left free declares its rank and the most answers it
+    gives of an element, else it is refused naming its node type; one still giving new
+    answers past that many is refused, saying so. It stays a node of the same type, its
+    outputs no sets (owner, 2026-12-02).
+  - How a scatter's combine decides a tie is a fact of the API that implements the
+    combine (the first value, or any), stated by the API; a component scattering through
+    it inherits that for the case, and the check reads it from the API the component is
+    placed on (proposal accepted by the owner, 2026-12-01).
+

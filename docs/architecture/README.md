@@ -19,7 +19,7 @@ two disagree the symbolic form is wrong, and a change of meaning is made here fi
 **Revision of 2026-12-21.** The owner moved the architecture from a graph run in frames to a
 structure built by a Rust program, run asynchronously over a topology described through the
 same API. The new statements stand in [Philosophy](philosophy.md) 1, the
-[Vocabulary](vocabulary.md), [The program](program.md), Timing under [The graph](graph.md),
+[Vocabulary](vocabulary.md), [The program](program.md), [Timing](timing.md),
 Splitting under [Edge types](edge-types.md), Topology under
 [Devices, APIs and kernels](devices-apis-and-kernels.md) and Control. Older lines are kept as
 they were said. **◇** Until each is restated, an older line is read thus: *the graph* is the
@@ -28,32 +28,32 @@ unit of the topology; *a frame* is one value of the group the line's outputs tra
 *the previous frame* that group's value before it; a line that holds only because frames are
 system-wide falls. The text before the revision is under the git tag `pre-rust-api`.
 
-Contents: [Vision](vision.md) · [Values](values.md) · [Philosophy](philosophy.md) ·
-[Vocabulary](vocabulary.md) · [The program](program.md) · [The graph](graph.md) · [Edge types](edge-types.md) ·
-[Nodes](nodes.md) · [Devices, APIs and kernels](devices-apis-and-kernels.md) ·
-[Control and compilation](control-and-compilation.md) · [Speed](speed.md) ·
-[Correctness and ideal-ness](correctness-and-ideal-ness.md) ·
-[Validity and failure](validity-and-failure.md) · [Gates and isolation](gates-and-isolation.md) ·
-[Features](features.md) · [The editor](the-editor.md) ·
-[Keeping to this document](keeping-to-this-document.md) · [Open questions](open-questions.md)
-
 Files, in the document's order (`scripts/spec.py` reads this list):
 
-- [vision.md](vision.md): what the bench is for: the two directions of exploration
-- [values.md](values.md): what the project weighs, and in which order
-- [philosophy.md](philosophy.md): the principles every design is held against
-- [vocabulary.md](vocabulary.md): what each term means
-- [program.md](program.md): the Rust program that builds and runs the structure
-- [graph.md](graph.md): the structure: nodes and edges, timing, state, the boundary
-- [edge-types.md](edge-types.md): data types on edges, their storage, splitting and conversion
-- [nodes.md](nodes.md): node types, components, opaque nodes, work that creates work
-- [devices-apis-and-kernels.md](devices-apis-and-kernels.md): devices, APIs, the topology and kernels
-- [control-and-compilation.md](control-and-compilation.md): knobs, control of a running structure, compiling it
-- [speed.md](speed.md): what speed demands
-- [correctness-and-ideal-ness.md](correctness-and-ideal-ness.md): how outputs are judged: exactness, scores, records
-- [validity-and-failure.md](validity-and-failure.md): refusals before code is made, failures while running
-- [gates-and-isolation.md](gates-and-isolation.md): gates, what they connect and what stays isolated
-- [features.md](features.md): optional capabilities: supported, requested, never paid for unused
-- [the-editor.md](the-editor.md): what the editor is to the architecture
-- [keeping-to-this-document.md](keeping-to-this-document.md): how the code is held to these rules
-- [open-questions.md](open-questions.md): what is not decided
+- [Vision](vision.md): what the bench is for: the two directions of exploration
+- [Values](values.md): what the project weighs, and in which order
+- [Philosophy](philosophy.md): the principles every design is held against
+- [Vocabulary](vocabulary.md): what each term means
+- [The program](program.md): the Rust program that builds and runs the structure
+- [The graph](graph.md): the structure: how its nodes are wired
+- [The boundary](boundary.md): input and output nodes, and what enters and leaves by them
+- [Post-processing](post-processing.md): the post effects the program runs after the graph
+- [The world's input](world-input.md): the world as one edge: geometry, materials, lighting, media
+- [Colour](colour.md): the one form colour leaves the renderer in
+- [Timing](timing.md): when an edge's value arrives: groups, late and asynchronous edges
+- [Edge types](edge-types.md): data types on edges, their storage, splitting and conversion
+- [Nodes](nodes.md): node types, components, opaque nodes, work that creates work
+- [Devices, APIs and kernels](devices-apis-and-kernels.md): devices, APIs, the topology and kernels
+- [Control and compilation](control-and-compilation.md): knobs, control of a running structure, compiling it
+- [Speed](speed.md): what speed demands
+- [Correctness and ideal-ness](correctness-and-ideal-ness.md): the scale outputs are judged on, and its two levels
+- [Node types and references](node-references.md): what a node type is and what its nodes are held against
+- [Checking a component](component-checks.md): generators, rounding bounds, regions and settings
+- [Corner cases](corner-cases.md): a technique's policy, and how the reference follows it
+- [Checking a pipeline](pipeline-checks.md): a compiled pipeline against the reference renderer
+- [Validity and failure](validity-and-failure.md): refusals before code is made, failures while running
+- [Gates and isolation](gates-and-isolation.md): gates, what they connect and what stays isolated
+- [Features](features.md): optional capabilities: supported, requested, never paid for unused
+- [The editor](the-editor.md): what the editor is to the architecture
+- [Keeping to this document](keeping-to-this-document.md): how the code is held to these rules
+- [Open questions](open-questions.md): what is not decided

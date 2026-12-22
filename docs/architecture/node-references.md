@@ -1,0 +1,52 @@
+### Node types and references
+
+- Correctness is tested per node, not per graph: each node type has a reference node, and a
+  fuzzer or generator compares every component of that type with it (owner, 2026-11-29 and
+  2026-11-30).
+- A node type is what a node takes and gives: its inputs' and outputs' edge types, never its
+  port names or its functions' facts, which say how and not what (owner, 2026-11-30).
+- Every node type gets a reference, trivial ones too: it states the type's contract,
+  symbolically and functionally (owner, 2026-11-30). A component whose type differs from
+  every existing one comes with that type's reference node.
+- What a component is within its node type (the type's reference, or one compared with it)
+  is a value the component itself states. The checks act on that value, never on the
+  component's name, and it is not a role (owner, 2026-12-01).
+- A node type defines a set of metadata present in every node of that type, describing
+  what each one is; whether a node is a reference lives there. The node type describes the
+  form of that metadata, and each node has its own value of it (owner, 2026-12-01).
+- A node type may have several references, to accommodate different subtypes and policies
+  (owner, 2026-12-01).
+- A node type is declared as a library part, in one place: its input and output edge
+  types and the form of its nodes' metadata (the fields, each with its allowed values).
+  The declaration ensures the correctness of what it declares: a component's type is found
+  from its ports, and a component whose ports match no declared type, or whose metadata
+  does not fit its type's form, is refused with a plain message (owner, 2026-12-01).
+- A field that is a subtype lists no values in the type's declaration: its allowed values
+  are those the type's references state, so a new value (an effect, a projection) arrives
+  with its reference and touches no file of the type (owner, 2026-12-04).
+- The checks know two more duties a node may have besides the reference and one compared
+  with it: a generator makes sampled values of an edge type, and a probe turns an open
+  output into stored values. A type's metadata form says which of its values carry which
+  of these meanings; a type may add fields of its own (a subtype, a policy) (owner,
+  2026-12-01). A source's reference: below.
+- Corner cases and edge cases are the same thing, and may be the domain of any reference.
+  Whatever of a node no reference covers is flagged, so that what has references can be
+  tracked; references may be a little behind (owner, 2026-12-01).
+- **◇** A node whose type only its own technique has (a discovery round) is checked the same
+  way: its reference is the simplest node of that type, and where one round's choices are
+  the node's own, what the rounds leave when run to the end is compared. Corner cases such
+  a reference cannot state are covered by the technique's stated policy, and by comparing
+  the component's other implementations with its CPU one (the owner left the choice open,
+  2026-11-30).
+- A reference node is trusted through hand-checked tiny worlds with known answers, before
+  anything is scored against it (owner, 2026-11-30).
+- A source has nothing to be compared with: its reference only probes that its output keeps
+  its type's contract (owner, 2026-11-30). The source's node type declares what checks its
+  contract (owner, 2026-12-02).
+  - It declares them as node types, by the edge types they take (the source's outputs) and
+    give, never by a component's name; the references of those types check it. A
+    declared node type that takes something else, or of which the library has no reference,
+    is refused with a plain message naming the source's type and the edge types. One
+    declaring none has no reference, as any other node type without one.
+  - A generator of such a type is checked by them like any other source, since what it gives
+    feeds every other check.

@@ -6,13 +6,9 @@ frames per second and the frame time; the graph's state when it is not plain `ru
 whole, with `↻ restart`); what the output leaves out; the share equal to the reference after a
 check; the element under the pointer (each field of it by name and value). O hides these texts.
 
-**Flying.** A click on a tile gives it the keyboard (it says so, with the speed). W A S D fly
-ahead, left, back and right; Space up, Shift down, Ctrl five times as fast; the wheel changes
-the speed; dragging with any button, or the arrow keys, looks around. Esc leaves a fullscreen,
-then the large tile, then gives the keyboard back. 1 to 9 or Tab show one tile large and
-all again; Z shows one frame pixel per screen pixel (cropped) or scaled to fit; R restarts the
-tile's renderer; C checks the frame shown; P holds the worlds' values. Ctrl+S is "save" except
-while a tile has the keyboard.
+**Flying.** A click on a tile gives it the keyboard (it says so, with the speed). Its
+keys and gestures are in the table of a tile of the view under [Keys and
+gestures](keys-and-gestures.md); shown one frame pixel per screen pixel (Z), a frame is cropped.
 
 **Looking inside.** A tile's menu (its upper right corner) says how its value is shown:
 

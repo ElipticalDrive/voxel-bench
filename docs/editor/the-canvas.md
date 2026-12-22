@@ -40,7 +40,7 @@ opens the picker of components of the same node type), and chips: its unit (colo
 unit, when not the default one), its API and devices when stated (a click picks them). Input
 ports are on its left edge, output ports on its right, each a dot in its edge type's colour
 with its name; over a port the hint line says its type and what its declaration says. Its knobs are rows
-under the ports. Where a function of it is being built, `◔ building` is on its upper edge.
+under the ports.
 What the last frame ran is marked at the upper left: a box none of whose functions ran (what
 they read being as before) is dimmed with `◌ unchanged`; one whose function ran in rounds says
 `↻ ×N`, N the most times one of them ran. Run once, a box says nothing.
@@ -129,8 +129,7 @@ the canvas, the legend and this document read one table of marks.
 | a knob's or a field's value in red, red text under its row, on black under what is typed | its value is refused, the text says why; on black, why what is typed is not a value |
 | red text under the canvas's top edge | a reason that names nothing drawn |
 
-Badges sit at the middle of a wire where they cover no box; they show at the full form. A wire
-dragged lights where it fits, and says beside the pointer what a drop would do or why it cannot.
+Badges sit at the middle of a wire where they cover no box; they show at the full form.
 
 **Reasons in place.** Every reason the compiler gives is written where it belongs: on the node,
 the port, the edge, the knob row, or, where it names nothing drawn, under the canvas's top edge.

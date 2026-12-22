@@ -6,7 +6,7 @@ styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the 
 rate wanted, each turned on (at 60 and 30 at first) or off; the hint line, on at first (kept
 with the session as `hints off` when turned off); open graphs as text, off at first (kept as
 `open-as-text on`; the text's `all notes` is kept as `notes all`). The chain of post effects is
-kept with the session, a line `effect NAME KNOB=VALUE ...` per effect in order; no graph holds it.
+kept with the session, a line `effect NAME KNOB=VALUE ...` per effect in order.
 
 What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set, else
 `multirenderer/` in `$XDG_CONFIG_HOME` (or `$HOME/.config`), on Windows in `%APPDATA%`.

@@ -1,12 +1,10 @@
 ## Philosophy
 
 1. **A renderer is a structure of parts, built by a Rust program, and nothing else.** The
-   program is ordinary Rust: it creates objects and hands them references to the objects they
-   read or contain, so the system sees the structure as the code describes it (owner,
-   2026-12-21). There is no fixed list of stages, no set of blessed shapes and no required
-   step: some pipelines never have a step another has, because they blur the lines (owner,
-   2026-12-21). Any valid structure from the inputs to the outputs is a pipeline, and every
-   renderer fits it.
+   program is ordinary Rust (see [The program](program.md)). There is no fixed list of stages,
+   no set of blessed shapes and no required step: some pipelines never have a step another has,
+   because they blur the lines (owner, 2026-12-21). Any valid structure from the inputs
+   to the outputs is a pipeline, and every renderer fits it.
 2. **Pipeline graphs are fully generic.** Something is not generic only when the owner says so,
    for that case.
 3. **Generic rules always win.** No special cases and no code written for a pair of

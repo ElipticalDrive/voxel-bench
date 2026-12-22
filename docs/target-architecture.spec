@@ -234,6 +234,36 @@ G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
 G7  o:11-30 must "analysis happens inside the graph, ahead of the output node"
+G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; the renderer does no post-processing, generates nothing and requests no loading"
+G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
+G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
+G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
+G8f o:12-07 never some g: Graph | alters(g, "the world") or alters(g, "the view")   -- it converts them into another form
+G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
+G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
+              -- the program's way of talking to the renderer, in the graph's own representation
+G9i o:12-02 must all n: InputNode | "n tells what it holds (its type and the parts of it its readers read); a value is set with what it is made of, and one of another type or other parts is refused, naming n, what it holds and what was given"
+G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
+G9x o:12-08 never some n: InputNode + OutputNode | "n is a part of the graph"   -- its look of a node keeps the graph's nodes knowing nothing of the outside; it is the interface between outside and inside
+G9y p  may   all n: InputNode | "n holds knobs that are no part of the value it hands in, read only by the code outside the graph"
+G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
+G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
+G9u o:12-07 never "a world contains or offers views"
+G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
+G9z o:12-08 must "the view input describes which view inside the world is rendered; the day (hour, latitude, day of the year) describes the world to be rendered and is a knob of the world input; a world's sky and lights following it are the editor setting the graph's inputs by itself, no part of the graph"
+G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
+G9g o:11-30 may  "changing the size requires a rebuild"
+G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
+G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
+G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it, a colour on a display by its own mapping (owner, 2026-12-08)"
+G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
+G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
+G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
+G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
+G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
+G10c p never  output_of("a timing", g)                        -- timings are measurements
+
+# Post-processing
 G7a o:12-09 never "post-processing is part of the renderer's graph"   -- replaces post-processing inside the graph of 2026-11-30; so the graph is the same whatever post-processing follows it
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
 G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
@@ -254,16 +284,13 @@ G7e o:12-09 may "a graph holds output nodes nobody reads; such an output, and wh
 G7p o:12-09 must "the check of a graph's validity made before compilation covers the whole graph, the outputs nobody reads and what only they need included; an inactive output that passes it is taken as valid, and nothing is compiled for it"
 G7m o:12-09 must "where a post effect needs an output the graph lacks, the editor finds the edge by its type, as inputs are matched to worlds [G8e]: one candidate, it offers to add the output (a general output named for what it gives, kept from then on); several, it names them and the user picks; none, the post effect is refused, naming what is missing"
 G7n o:12-09 never "a graph is edited silently"
-G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; the renderer does no post-processing, generates nothing and requests no loading"
+
+# The world's input
 G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the graph"
 G7h o:12-09 never "the graph chooses when a part of a world is loaded"   -- at most it gives out, at an output node, information the decision uses
-G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
-G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
-G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
 G8e p  must   "which world feeds an input is chosen by the program around the graph (the editor, a command, a test), never by the graph; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
 G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
 G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
-G8f o:12-07 never some g: Graph | alters(g, "the world") or alters(g, "the view")   -- it converts them into another form
 G8g o:12-07 must "the world is one edge, its value in three parts: geometry, materials, lighting; a graph has one world input, the world's changes arriving with it"
 G8h o:12-07 must "a node states which parts of the world it reads [T14d]; a part no node reads costs nothing; the world states what it uses of each part [F6l]"
 G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it stores and gives of its light, and the feature lighting requested with the view is what makes a node read it"
@@ -271,25 +298,8 @@ G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no l
 G8k o:12-08 never "an edge type for lights or lighting of any kind"   -- light reaches a node only as the world edge's lighting part
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
 G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
-G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
-G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
-              -- the program's way of talking to the renderer, in the graph's own representation
-G9i o:12-02 must all n: InputNode | "n tells what it holds (its type and the parts of it its readers read); a value is set with what it is made of, and one of another type or other parts is refused, naming n, what it holds and what was given"
-G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
-G9x o:12-08 never some n: InputNode + OutputNode | "n is a part of the graph"   -- its look of a node keeps the graph's nodes knowing nothing of the outside; it is the interface between outside and inside
-G9y p  may   all n: InputNode | "n holds knobs that are no part of the value it hands in, read only by the code outside the graph"
-G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
-G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
-G9u o:12-07 never "a world contains or offers views"
-G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
-G9z o:12-08 must "the view input describes which view inside the world is rendered; the day (hour, latitude, day of the year) describes the world to be rendered and is a knob of the world input; a world's sky and lights following it are the editor setting the graph's inputs by itself, no part of the graph"
-G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
-G9g o:11-30 may  "changing the size requires a rebuild"
-G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
-G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
-G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it, a colour on a display by its own mapping (owner, 2026-12-08)"
-G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
-G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
+
+# Colour
 G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"
               -- a precedent: scRGB's 16-bit form; so G9e still holds; stated as the form its values are written in [T11a] [T11b]
 G9l o:12-08 is "values of the form below zero are colours outside the primaries, kept for the mapping to a display of wider gamut"
@@ -302,10 +312,6 @@ G9q o:12-08 must "light becomes the form inside the graph, as part of the shadin
 G9r o:12-08 must "there is one graph in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the graph: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
 G7o o:12-09 must "the mapping to a display only converts to the display's codes (its curve, the clip to its headroom, the rounding) and does no tone mapping; a tone curve is a post effect [G7b], working in the common form of the colour [G9q]; the resampling to the display's resolution [G7u] stands before it"
 G9s o:12-08 must "a component's declared rounding loss (the largest difference it was seen at, in steps of floating point, per device) is held against the precision requested by measuring the scored output's difference in the form's own steps (2^-precision) at the top of the headroom range: at most half a step"   -- G9o is a check
-G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
-G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
-G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
-G10c p never  output_of("a timing", g)                        -- timings are measurements
 
 # Timing
 G11 o  may    "edges run in both directions and form cycles"
@@ -747,7 +753,7 @@ Q5  o  must   "testing measures exist to catch compiler bugs that a continuous s
 # Two levels
 Q6  o:11-30 must "nodes are checked during development" and "a compiled pipeline is checked at compile time"
 
-# Nodes
+# Node types and references
 Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))   -- by a fuzzer or generator; per node, not per graph
 Q7a o:11-30 never some n: Node, g: Graph | "n is tested against the whole graph g"
 Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the edge types of outputs(n)")
@@ -756,9 +762,20 @@ Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)         
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
 Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): its reference, or one compared with it") and "the checks act on the stated value, never on the name of c, and it is not a role"
+Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
+Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
+Q9h o:12-01 must "a node type is declared as a library part in one place: its input and output edge types and the form of its nodes' metadata (fields, each with allowed values); a component's type is found from its ports; a component whose ports match no declared type or whose metadata does not fit the form is refused with a plain message"
+Q9j o:12-04 must "a field that is a subtype lists no values in the type's declaration: its allowed values are those the type's references state, so a new value (an effect, a projection) arrives with its reference and touches no file of the type"
+Q9i o:12-01 must "the checks know four meanings of what a node is: reference, compared with it, generator (makes sampled values of an edge type), probe (turns an open output into stored values); a type's metadata form says which of its values carry which meaning and may add fields of its own; what only probes a source's contract is that source type's reference"
+Q15e o:12-01 must "corner cases and edge cases are the same thing and may be the domain of any reference; whatever of a node no reference covers is flagged, so that what has references can be tracked; references may be a little behind"
 Q9c p  must "a node whose type only its own technique has is checked the same way: its reference is the simplest node of that type; what the rounds leave when run to the end is compared; corner cases by the stated policy [Q15] and by the component's other implementations against its CPU one"
 Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
               -- hand-checked tiny worlds with known answers
+Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
+Q14a o:12-02 must "the node type of a source declares what checks its contract"
+Q14b o:12-02 must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
+
+# Checking a component
 Q11 p  must   "generators make values of the type's edge types for the input nodes of a graph holding both nodes, which runs and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
               -- worlds and their changes, cameras, rays, frame sizes
 Q11g o:12-09 must all n: Node | "component(n) is no generator" and "a generator feeds an input node from outside, reading only other generators' values"   -- it may be compiled and run together with the graph it feeds, on any device
@@ -777,23 +794,16 @@ Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
 Q13d o:12-08 may  all k: Knob | "the reference follows the technique's mode of k: it declares a knob of the same name with modes(k) and computes each"
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
-Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
-Q14a o:12-02 must "the node type of a source declares what checks its contract"
-Q14b o:12-02 must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
+
+# Corner cases
 Q15 o:11-30 must all t: Technique | decides(t, policy(t))    -- a casting algorithm determines its own corner-case policy
 Q15a o:11-30 must all t: Technique | "the reference emulates policy(t) when checking t"   -- no change of architecture
 Q15b o:12-01 must "a technique states its policy and the reference implements every policy stated: the reference of a node type declares each corner case it can decide as a knob with named modes; a technique states the mode it keeps for each case, per API where its implementations differ; the check sets the reference's knobs to what the technique states; a case not stated is checked under the reference's default and scores as measured"
 Q15c o:12-01 may "a policy leaves a case free (any of the tied): the reference gives every answer the case allows and a result that is one of them scores equal; the score names the cases left free"
 Q15f o:12-02 must "the reference gives the answers of free cases [Q15c] by a rank, a knob it declares: with cases free it answers, of each element, the one of that rank among the distinct answers allowed; the check runs ranks 0, 1, 2, ... until one gives no answer that is new for any element, and the union is the allowed answers; a reference with a case that can be left free declares its rank and the most answers it gives of an element, else it is refused naming its node type; one still giving new answers past that many is refused, saying so; it stays a node of the same type, its outputs no sets"
 Q15d o:12-01 must "how a scatter's combine decides a tie is a fact of the API implementing the combine, stated by the API; a component scattering through it inherits it, and the check reads it from the API the component is placed on"
-Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
-Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
-Q9h o:12-01 must "a node type is declared as a library part in one place: its input and output edge types and the form of its nodes' metadata (fields, each with allowed values); a component's type is found from its ports; a component whose ports match no declared type or whose metadata does not fit the form is refused with a plain message"
-Q9j o:12-04 must "a field that is a subtype lists no values in the type's declaration: its allowed values are those the type's references state, so a new value (an effect, a projection) arrives with its reference and touches no file of the type"
-Q9i o:12-01 must "the checks know four meanings of what a node is: reference, compared with it, generator (makes sampled values of an edge type), probe (turns an open output into stored values); a type's metadata form says which of its values carry which meaning and may add fields of its own; what only probes a source's contract is that source type's reference"
-Q15e o:12-01 must "corner cases and edge cases are the same thing and may be the domain of any reference; whatever of a node no reference covers is flagged, so that what has references can be tracked; references may be a little behind"
 
-# Pipelines
+# Checking a pipeline
 Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only"
 Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
 Q17 o:11-30 never some g: Graph | checked_against_known_form(g)

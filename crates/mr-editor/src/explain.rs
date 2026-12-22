@@ -210,7 +210,7 @@ pub fn table() -> String {
     ["| Mark | Means |".to_string(), "|---|---|".to_string()].into_iter().chain(rows).collect::<Vec<_>>().join("\n")
 }
 
-/// When an edge's value arrives, in words (docs/architecture/graph.md, Timing).
+/// When an edge's value arrives, in words (docs/architecture/timing.md).
 pub fn timing(t: Timing) -> &'static str {
     match t {
         Timing::InFrame => "its value arrives in this frame",

@@ -109,10 +109,11 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
 - ⏸/▶ (Ctrl+P) pauses and runs every renderer: paused, no frames are asked for and edits do not
   reach the renderers (nothing is compiled, no knob set; the view says it is paused); running
   again applies each graph as it then stands. ↻ restarts the shown graph's renderer (F5); `cap fps`
-  and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; applied
-  on Enter or when the field loses focus, Esc takes the typing back, a refused value is red).
-- ⇄ swaps the View and the graph; ⚙ opens the preferences (interface scale, text scale, fly
-  speed, frame cap, rate wanted); a notice and the reason a command was refused are written at the end.
+  and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; typed as
+  a number under [Knobs](knobs.md) is, a refused value red).
+- ⇄ swaps the View and the graph; ⚙ opens the
+  [preferences](preferences-and-what-is-kept.md); a notice and the reason a command was refused
+  are written at the end.
 
 **A graph's state** is the dot on its tab, the line under the canvas's top edge (one row, cut
 where it is longer, whole on hover: the canvas does not move when it changes), in the Status

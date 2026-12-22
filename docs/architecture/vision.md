@@ -18,7 +18,8 @@ memory.
 
 Worlds larger than memory are in scope (owner, 2026-12-13): a world need not be held whole
 by the renderer or by any one machine. How such a world reaches a renderer (in blocks around
-a viewer, from a server) is an open question below.
+a viewer, from a server) is an
+[open question](open-questions.md).
 
 **Out of scope.** Other scene representations as the world (splats, signed distance fields,
 neural fields).

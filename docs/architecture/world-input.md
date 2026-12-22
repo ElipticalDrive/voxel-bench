@@ -1,0 +1,50 @@
+### The world's input
+
+- The world's input only provides information: it states what exists and selects nothing for
+  a view (owner, 2026-12-09). Choosing what matters for a view (which lights reach a pixel,
+  how much detail) is rendering, done by components in the graph. When a part of a world is
+  loaded is never chosen by the graph: at most it gives out, at an output node, information
+  the decision uses.
+- **◇** Which world feeds an input is chosen by the program around the graph (the editor, a
+  command, a test), never by the graph. There is no default world: where several worlds could
+  feed an input and none is chosen, the input is refused, naming it and those worlds; where
+  one could, it does.
+- The world keeps the data of what it ideally looks like (the colours of its materials, its
+  sky, its lights), itself or in an entity it owns; it is a shading node's contract to
+  render that accurately. A world may hold whatever kinds of data it wants; where it lacks
+  some, the nodes that need them cannot be supported, since nothing provides their inputs
+  (owner, 2026-11-30).
+- The world is one edge, its value in three parts: geometry, materials and lighting (owner,
+  2026-12-07). A graph has one world input, the world's changes arriving with it; a node
+  states which parts it reads, as with any type's parts given on demand, and a part no node
+  reads costs nothing. What the world uses of each part it states itself, by the rule of
+  features.
+  Lighting is one thing (owner, 2026-12-08): the part is what the world stores and gives of
+  its light, and the feature lighting requested with the view is what makes a node read it,
+  so a world stating no lighting part supports no lit graph. Light reaches a node only as
+  this part of the world edge: there is no edge type for lights or lighting of any kind. The
+  part holds a list of lights; a sun is a direction light with an angular size in it, and
+  sunlight is no concept within the graph.
+  A light's size is one feature, extent, stated by the view beside lighting and read only by
+  the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
+  it every light is seen at its centre, one ray along the one reduction of a light to a
+  point. A view asking it is refused for a graph holding any reader that sees lights only at
+  their centre, a medium included.
+  Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
+  world's media, as data of the world beside its lights: each a participating medium fully
+  described, where it lies (a box), what it takes away of the light per unit of distance and
+  which share of that it scatters (each per colour channel), the light it gives of its own,
+  its phase's anisotropy, the height over which it halves and the height that is stated at,
+  and its index of refraction (owner, 2026-12-11: widened to all a medium may later need),
+  each field with a value meaning nothing; whether a frame shows media is a feature
+  requested with the view, a knob of the view input as lighting and textures are; and a
+  medium node type realises it, taking the shaded colour, the camera's rays, the query and
+  the world's lighting part, and giving the colour seen through the media, in the form. So media combine with any surface technique,
+  and no surface technique has a medium variant of its own. **◇** A technique is of the
+  medium type only where its meaning is the colour behind it changed along the ray to the
+  eye; one that fits only by a special case stays of the type it is of. **◇** The world
+  describes more than its techniques render: a technique reads only the fields it uses, and a
+  reference of a technique (or of the medium type) meeting a medium whose field it does not
+  render, away from its value meaning nothing, refuses that world rather than ignore it. Today
+  the emission, the anisotropy, the thinning with height and the index of refraction are
+  described by the world and rendered by no technique.

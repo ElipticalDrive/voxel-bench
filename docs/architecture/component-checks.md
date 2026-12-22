@@ -1,0 +1,59 @@
+### Checking a component
+
+- **◇** Generators make the values of the type's edge types (worlds and their changes, cameras,
+  rays, frame sizes) for the input nodes of a graph holding both nodes. A generator is no node
+  of any graph: it feeds an input node from outside, reading only other generators' values,
+  though it may be compiled and run together with the graph it feeds, on any device (owner,
+  2026-12-08 and 2026-12-09). The outputs are compared: stored values element by element,
+  open functions by calling both with generated arguments. A component that is lossy
+  by design (a top surface filling overhangs, a coarser level of detail) scores lower against
+  its type's reference instead of failing someone else's.
+- A component whose loss is rounding states, per device, the largest difference it was seen
+  at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
+  (proposal accepted by the owner, 2026-12-07).
+- A component's rounding bound is its own loss given equal inputs, as its component check
+  measures it. A graph compared with its reference graph is fed the same camera (the
+  reference's) and may differ by at most the largest bound its components state for the
+  devices they run on; none stated, it is exact (owner, 2026-12-10, 2026-12-13). **◇** No rule
+  says how bounds combine: a component may enlarge what it is fed (a point light's
+  inverse-square term enlarges the hit point's rounding without limit at grazing incidence),
+  so no stated number bounds a whole graph's distance from the f64 truth.
+- A reference may state, beside the contract a component is held to (its own steps, each
+  rounded as the component's arithmetic rounds), the truth it approximates (the same worked
+  without that rounding); the component's record also says the largest distance from the
+  truth, which never fails a check by itself and may not grow (owner, 2026-12-10).
+- **◇** A function run once a frame may state that the state it writes only chooses among
+  samplings the checks hold equally good (a frame counter choosing a jitter, or the phase of a
+  checkerboard): losing an update of it samples a frame otherwise, not worse, so no check
+  demands that losing one lower a score. The statement is no free pass: the check runs the
+  technique with that state at several values and requires their scores to agree within a
+  spread the function states.
+- **◇** A contract that leaves freedom (any box holding every cell, a set of faces in any order
+  with hidden ones allowed) is judged by what it shows, so the freedoms allowed score fully.
+  Likewise a component that gives the same result as another is accepted in its place as an
+  alias, for consistency (owner, 2026-11-28).
+- A technique states, as a fact, the region of inputs it accepts (a column march exact only
+  for level cameras); generators sample inside it and the score names the region. A knob may
+  declare its distinct modes, and the check tries each (owner, 2026-11-30), or the reference
+  follows the technique's mode: it declares a knob of the same name with those modes and
+  computes each (owner, 2026-12-08).
+  - **◇** A knob may declare its meaningful range, the lowest and highest value worth
+    setting; it is not a clamp: a value outside it is still accepted and nothing is clamped.
+  - Every setting of a technique is compared with its reference at the same setting, within
+    a bounded test time (owner, 2026-12-10). **◇** The settings checked are those the knob's
+    own declaration gives: each of its modes, and for a knob of numbers declared by both
+    technique and reference under the same name, each end of its declared range that is not
+    its default, the reference fed the same value. Knobs are varied one at a time from the
+    defaults (the modes' combinations as above), never as a product of numbers: a component
+    gains at most two settings per such knob, each scored under a key of its own naming the
+    end. No value inside a range is special (owner, 2026-12-13): a knob has no on/off
+    value of its own, and a setting at which a technique does nothing (`grow` 0) is a value
+    like any other, the compiler taking the settings as they are and removing whatever they
+    leave without effect. On/off exists only as a truly boolean knob, where it is the knob's
+    whole content. **◇** A setting leaving out a feature is judged as a
+    knob's end is: an output giving its input back is no failure there, the reference at the
+    same setting judging it (derived, 2026-12-12; owner, 2026-12-13).
+  - A region may take a number from a knob of the node stating it (a tolerance): it names the
+    knob, and the test of membership and the generator staying inside receive the knob's
+    value, so the region follows the variant; the number written in the node is only the
+    knob's default (owner, 2026-12-02).

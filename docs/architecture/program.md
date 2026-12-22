@@ -9,8 +9,8 @@
   rest of this document calls the graph; graph files and graph text, once ways of writing it, are
   retired (owner, 2026-12-21).
 - A program may be written by hand or generated (owner, 2026-12-21).
-- A program needs no shape: no renderer function with fixed steps; some pipelines never have
-  a step explicitly because they blur those lines (owner, 2026-12-21). **◇** The library names
+- A program needs no shape: no renderer function with fixed steps (owner, 2026-12-21;
+  why: [Philosophy](philosophy.md) 1). **◇** The library names
   no such step: a camera, an image and rays are types and parts that some programs use.
 - A hard-compiled program of the system runs on the CPU of each machine in the topology and
   manages the renderer there: setting programs up and running them, compiling, swapping

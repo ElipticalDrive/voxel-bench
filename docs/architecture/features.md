@@ -3,8 +3,8 @@
 - Features (lighting, textures, meshes, levels of detail, transparency, animation, world
   edits, debug views, HDR (a headroom above none, requested like any feature) and later ones)
   need not be universal. Post effects are no feature of a renderer (owner, 2026-12-09): they
-  are library components the program runs after its graph (see [The graph](graph.md), the
-  boundary), and they keep being supported as such.
+  are library components the program runs after its graph (see
+  [Post-processing](post-processing.md)), and they keep being supported as such.
 - The set of features is in effect constant: the whole set supported now keeps being
   supported (the list above, with animated non-voxel instances integrated with the world,
   lighting integrated with meshes, and transparent meshes and voxels among them), and most
@@ -65,7 +65,7 @@
     recompiled. A feature supported or requested is such a knob, boolean in most cases
     rather than generic (owner, 2026-12-08).
   - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
-    see [The graph](graph.md), the boundary.
+    see [Colour](colour.md).
 - Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted; worded
   since 2026-12-13 by the rule of 2026-12-12 below): what an output's value uses follows from
   what its node was requested through its view; the input on the other side of the edge asks
@@ -84,9 +84,9 @@
   only when the input on the other side of the edge asks for that support, and an input asks
   for the features requested of it that concern a kind of information its type carries. A graph
   whose output is asked a feature it does not support is refused before compilation, the reason
-  naming the output and the edge into the reader at which support is lost. **◇** An edge type
-  declares, once and knowing no node, the kinds of information its values carry; a feature
-  states the kinds of information it concerns (lighting concerns colour). At a graph's output,
+  naming the output and the edge into the reader at which support is lost. **◇** What
+  an edge type declares of its kinds of information (above) knows no node; lighting, for one,
+  concerns colour. At a graph's output,
   which has no input on the other side, what shows or takes it asks, as any input does; an
   output nobody asks is asked nothing. Nothing is stated per port.
 - What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is something
