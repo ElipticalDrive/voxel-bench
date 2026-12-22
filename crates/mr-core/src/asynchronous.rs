@@ -1713,6 +1713,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     unit: None,
                     api: None,
                     on: vec![],
+                    places: Default::default(),
                 });
                 arrivals.push(Arrival {
                     node: node.clone(),
@@ -1780,7 +1781,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             to_gates: false,
         };
         queues.push((parts[k].shared.clone(), (node.clone(), None), queue));
-        callers.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], unit: None, api: None, on: vec![] });
+        callers.nodes.push(NodeSpec { id: node.clone(), component: String::new(), knobs: vec![], unit: None, api: None, on: vec![], places: Default::default() });
         if out == Out::One {
             callers.outputs.push((name.clone(), End { node: node.clone(), port: port.name.into() }));
         }

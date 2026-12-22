@@ -171,6 +171,7 @@ impl Inspector {
                 let about = editor.library.node(g, n);
                 ui.heading(RichText::new(id).strong());
                 line(ui, "component", RichText::new(&n.component).strong());
+                line(ui, "made", n.places.to_string());
                 said(ui, &why);
                 match &about.component {
                     Some(c) => {

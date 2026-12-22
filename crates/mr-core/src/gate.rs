@@ -427,6 +427,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 unit: None,
                 api: None,
                 on: vec![],
+                places: e.gates[i].places.clone(),
             });
             out.gates.push(Gate {
                 node: node.clone(),
@@ -455,6 +456,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 knobs: if caller && i == 0 { e.knobs.clone() } else { vec![] },
                 gates: vec![],
                 observe: None,
+                places: e.places.clone(),
             });
             from = to;
         }

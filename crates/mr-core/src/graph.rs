@@ -77,7 +77,7 @@
 //! where fusion would erase it (see [`crate::Program::observe`]). An edge left out by a feature
 //! its view does not request is not made, so not observed ([`crate::features`]).
 
-use crate::{KnobDecl, Library, Topology, UnitSpec, asynchronous};
+use crate::{KnobDecl, Library, Topology, UnitSpec, asynchronous, source::Places};
 
 #[derive(Clone, Debug, PartialEq)]
 /// A node as a graph file states it.
@@ -94,6 +94,8 @@ pub struct NodeSpec {
     pub api: Option<String>,
     /// Its devices, among its unit's (empty: the unit's only one); several split it.
     pub on: Vec<String>,
+    /// Where the program said it.
+    pub places: Places,
 }
 
 /// One end of an edge: a node's port by name.
@@ -132,6 +134,8 @@ pub struct EdgeSpec {
     pub gates: Vec<GateSpec>,
     /// Marked `observe NAME`: its value is handed to the caller under that name.
     pub observe: Option<String>,
+    /// Where the program said it.
+    pub places: Places,
 }
 
 /// A gate on an edge: its knobs as set, by name ([`crate::gate::KNOBS`]).
@@ -139,6 +143,8 @@ pub struct EdgeSpec {
 pub struct GateSpec {
     /// The knobs set on the edge, by name.
     pub knobs: Vec<(String, f64)>,
+    /// Where the program said it.
+    pub places: Places,
 }
 
 impl GateSpec {
@@ -193,6 +199,8 @@ pub struct InputSpec {
     /// members stating them ([`crate::Parts::input_knobs`]), their paths taken from where it is
     /// ([`crate::InputKnob::member`]); empty in graph text.
     pub knobs: Vec<(crate::InputKnob, f64)>,
+    /// Where the program said it.
+    pub places: Places,
 }
 
 /// A group: values of a type of members arriving together ([`crate::groups`]).
@@ -204,6 +212,8 @@ pub struct GroupSpec {
     pub ty: String,
     /// Its members, by name, each with the output that is it.
     pub members: Vec<(String, End)>,
+    /// Where the program said it.
+    pub places: Places,
 }
 
 /// The name of an input node's one output, and of a whole group.
@@ -248,6 +258,10 @@ pub struct Graph {
     /// at [`crate::InputKnob::checked`], not at its default; set by the checks, never written in
     /// the text.
     pub checked: bool,
+    /// Where the program said what is the whole's own: each output by its name
+    /// ([`Call::Output`](crate::source::Call), and `Named` where it was given one), and which
+    /// unit is the default one (`DefaultUnit`).
+    pub places: Places,
 }
 
 /// A gate of an edge, as the node standing for it on the edge is said in messages.
@@ -346,6 +360,7 @@ impl Graph {
                         ty: rest[..words].join(" "),
                         fields: knobs(&rest[words..], line, &[])?,
                         knobs: vec![],
+                        places: Places::default(),
                     })
                 }
                 ["group", name, ":", rest @ ..] if rest.first().is_some_and(|w| !w.contains('=')) => {
@@ -358,6 +373,7 @@ impl Graph {
                         name: name.to_string(),
                         ty: rest[..words].join(" "),
                         members: rest[words..].iter().map(member).collect::<Result<_, String>>()?,
+                        places: Places::default(),
                     })
                 }
                 ["kernel", name, "=", devices] => {
@@ -388,6 +404,7 @@ impl Graph {
                         on: device
                             .map(|d| d.split(',').map(str::to_string).collect())
                             .unwrap_or_default(),
+                        places: Places::default(),
                     });
                 }
                 ["edge", from, "->", to, rest @ ..] => {
@@ -407,6 +424,7 @@ impl Graph {
                         let n = more.iter().take_while(|w| **w != "gate").count();
                         gates.push(GateSpec {
                             knobs: knobs(&more[..n], line, crate::gate::KNOBS)?,
+                            places: Places::default(),
                         });
                         gated = &more[n..];
                     }
@@ -431,6 +449,7 @@ impl Graph {
                         knobs: knobs(set, line, if mark == ["async"] { asynchronous::KNOBS } else { &[] })?,
                         gates,
                         observe,
+                        places: Places::default(),
                     })
                 }
                 ["output", name, "=", from] => {

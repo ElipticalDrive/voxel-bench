@@ -1041,6 +1041,7 @@ pub(crate) fn node(id: &str, component: &str, c: &Component, unit: Option<&str>,
         unit: unit.map(Into::into),
         api: api.map(Into::into),
         on: vec![],
+        places: Default::default(),
     }
 }
 
@@ -1055,6 +1056,7 @@ pub(crate) fn edge(from: (&str, &str), to: (&str, &str)) -> EdgeSpec {
         knobs: vec![],
         gates: vec![],
         observe: None,
+        places: Default::default(),
     }
 }
 

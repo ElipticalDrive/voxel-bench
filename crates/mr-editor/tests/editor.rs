@@ -1031,7 +1031,7 @@ fn built(g: &Graph) -> Graph {
 fn graphs_are_built_anew_from_nothing() {
     let mut gated = graph("discover");
     let edge = gated.edges.iter().position(|e| Timing::of(e) == Timing::InFrame).unwrap();
-    gated.edges[edge].gates.push(mr_core::graph::GateSpec { knobs: vec![("latency".into(), 20.0)] });
+    gated.edges[edge].gates.push(mr_core::graph::GateSpec { knobs: vec![("latency".into(), 20.0)], ..Default::default() });
     assert!(gated.edges.iter().any(|e| e.iterated));
     let gpu = graph("spine-gpu");
     assert!(!gpu.topology.units.is_empty());

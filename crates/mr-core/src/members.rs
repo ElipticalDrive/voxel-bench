@@ -260,7 +260,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
                         })
                         .collect();
                     let knobs = crate::input::of_member(&knobs, part);
-                    let made = InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs };
+                    let made = InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs, places: spec.places.clone() };
                     // Made a turn before already, where a group's readers read it too.
                     if !graph.inputs.iter().any(|i| i.name == made.name) {
                         g.inputs.push(made);

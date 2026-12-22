@@ -351,7 +351,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> ((Graph, Vec<Input>), Vec<
                 None
             }
         };
-        g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![] });
+        g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], places: spec.places.clone() });
         inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
     }
     g.refused.extend(graph.edges.iter().filter(|e| none.contains(&&e.from.node)).map(|e| e.to.clone()));

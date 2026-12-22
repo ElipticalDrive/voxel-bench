@@ -154,14 +154,14 @@ pub fn on_gpu(g: &mut Graph, which: impl Fn(&mr_core::graph::NodeSpec) -> bool) 
 
 /// The node `id` of `component` as a graph holds one, no knob set, in the default unit.
 pub fn node_of(id: &str, component: &str) -> NodeSpec {
-    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![] }
+    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![], places: Default::default() }
 }
 
 /// The edge `from -> to` ([`end`]) as a graph holds one, unmarked.
 pub fn link(from: &str, to: &str) -> EdgeSpec {
     let (from, to) = (end(from), end(to));
     let (fuse, iterated, late, asynchronous) = Default::default();
-    EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs: vec![], gates: vec![], observe: None }
+    EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs: vec![], gates: vec![], observe: None, places: Default::default() }
 }
 
 /// The stages of a spine, wired: `cam` sees from `view`, `store` holds the world `cells`,

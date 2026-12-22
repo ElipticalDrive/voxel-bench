@@ -204,7 +204,7 @@ fn graph(name: &str) -> Graph {
             e.from.node = "world_fed".into();
         }
     }
-    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], unit: None, api: None, on: vec![] });
+    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], unit: None, api: None, on: vec![], places: Default::default() });
     g
 }
 
@@ -664,6 +664,7 @@ fn relayed(g: &Graph, lib: &mut Library, slow: &Arc<Slow>) -> (Graph, usize, [us
         unit: None,
         api: None,
         on: vec![],
+        places: Default::default(),
     });
     let mut to_relay = e.clone();
     to_relay.to = End {

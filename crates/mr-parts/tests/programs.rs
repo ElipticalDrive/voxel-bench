@@ -4,7 +4,8 @@
 //! builder names, takes and refuses of its own.
 use mr_core::{
     Graph,
-    structure::{Gate, Structure, written},
+    source::{Call, Place},
+    structure::{Gate, Node, Structure, written},
 };
 
 #[path = "programs/every-statement.rs"]
@@ -151,5 +152,99 @@ fn what_no_structure_is_is_refused() {
     ] {
         let e = written(&Graph::parse(text).unwrap(), "").unwrap_err();
         assert!(e.contains(says), "{e}");
+    }
+}
+
+/// A function of a program: what it creates has its own line.
+fn made_inside<'s>(s: &'s Structure, line: &mut u32) -> Node<'s> {
+    *line = line!() + 1;
+    s.node("some_part")
+}
+
+/// One that passes its caller's line through.
+#[track_caller]
+fn made_for_the_caller(s: &Structure) -> Node<'_> {
+    s.node("some_part")
+}
+
+/// Everything created or changed through the API says the line of the call that did it.
+#[test]
+fn what_a_program_makes_knows_the_line_that_made_it() {
+    let here = |at: Option<Place>| at.map(|p| (p.file, p.line));
+    let at = |line: u32| Some((file!(), line));
+    let s = Structure::default();
+    let (k, unit) = (s.unit(&["dev"]), line!());
+    let (view, input) = (s.input("some category"), line!());
+    let (cam, node) = (s.node("some_camera").named("cam").knob("tilt", 1), line!());
+    let (walk, chained) = (
+        s.node("some_walk")
+            .named("walk")
+            .knob("steps", 2),
+        line!() - 3,
+    );
+    let (both, group) = (s.group("some members").named("both"), line!());
+    let (edge, read) = (walk.read("eye", cam.out("eye")), line!());
+    let gated = line!() + 1;
+    edge.gate(Gate::default().knob("latency", 20)).observe("seen");
+    cam.read("pose", view);
+    cam.knob("tilt", 3); let set = line!();
+    both.member("near", cam.out("near")); let member = line!();
+    k.cores(2); let cores = line!();
+    s.default_unit(k); let default = line!();
+    let shown = s.output(walk.out("hits")); let output = line!();
+    shown.named("image"); let named = line!();
+    let mut inside = 0;
+    made_inside(&s, &mut inside).named("inside");
+    made_for_the_caller(&s).named("passed"); let passed = line!();
+    let g = s.graph().unwrap();
+
+    let node_named = |id: &str| &g.nodes.iter().find(|n| n.id == id).unwrap().places;
+    assert_eq!(here(node_named("cam").made), at(node));
+    assert_eq!(here(node_named("cam").said(Call::Knob, "tilt")), at(set), "the call that set it last");
+    assert_eq!(here(node_named("cam").said(Call::Named, "")), at(node));
+    assert_eq!(node_named("cam").said(Call::Knob, "roll"), None);
+    assert_eq!(here(node_named("walk").made), at(chained), "where the chain began");
+    assert_eq!(here(node_named("walk").said(Call::Knob, "steps")), at(chained + 2));
+    assert_eq!(here(node_named("inside").made), at(inside));
+    assert_eq!(here(node_named("passed").made), at(passed));
+    assert_eq!(node_named("passed").to_string(), format!("at {}:{passed}", file!()));
+    let unit_of = &g.topology.units[0].places;
+    assert_eq!((here(unit_of.made), here(unit_of.said(Call::Cores, ""))), (at(unit), at(cores)));
+    assert_eq!(here(g.inputs[0].places.made), at(input));
+    let group_of = &g.groups[0].places;
+    assert_eq!((here(group_of.made), here(group_of.said(Call::Member, "near"))), (at(group), at(member)));
+    let edge = &g.edges[0];
+    assert_eq!((here(edge.places.made), here(edge.places.said(Call::Observe, ""))), (at(read), at(gated)));
+    let gate = &edge.gates[0].places;
+    assert_eq!((here(gate.made), here(gate.said(Call::Knob, "latency"))), (at(gated), at(gated)));
+    assert_eq!(here(g.places.said(Call::Output, "image")), at(output));
+    assert_eq!(here(g.places.said(Call::Named, "image")), at(named));
+    assert_eq!(here(g.places.said(Call::DefaultUnit, "")), at(default));
+}
+
+/// Where a graph was said is no part of what it is; graph text says no place.
+#[test]
+fn graphs_equal_but_for_their_places_are_equal() {
+    let one = mr_testing::built(|s| _ = s.node("some_part").knob("k", 1));
+    let other = mr_testing::built(|s| {
+        s.node("some_part").knob("k", 1);
+    });
+    assert_ne!(one.nodes[0].places.made, other.nodes[0].places.made);
+    assert_eq!(one, other);
+    let read = Graph::parse(&one.to_string()).unwrap();
+    assert_eq!(read, one);
+    assert_eq!(read.nodes[0].places.to_string(), "by no program");
+}
+
+#[test]
+fn every_node_of_a_shipped_program_was_made_in_its_file() {
+    for p in mr_parts::programs() {
+        let file = format!("crates/mr-parts/programs/{}.rs", p.name);
+        for n in &p.graph().unwrap().nodes {
+            let at = n.places.made.unwrap_or_else(|| panic!("{}: {} has no place", p.name, n.id));
+            assert!(at.file.ends_with(&file), "{}: {} at {at}", p.name, n.id);
+            let line = p.text.lines().nth(at.line as usize - 1).unwrap();
+            assert!(line.contains(&format!("s.node({:?})", n.component)), "{}: {} at {at}: {line}", p.name, n.id);
+        }
     }
 }

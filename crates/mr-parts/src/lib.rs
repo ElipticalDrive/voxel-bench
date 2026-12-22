@@ -52,16 +52,24 @@ pub fn program(name: &str) -> Option<Written> {
 /// The graph text of the renderer at `at`: the name of one of [`programs`], or the path of a
 /// file, holding graph text or (`.rs`) the text of one of them.
 pub fn graph_text(at: impl AsRef<std::path::Path>) -> Result<String, String> {
+    match program_at(&at)? {
+        Some(p) => p.graph_text(),
+        None => std::fs::read_to_string(at).map_err(|e| e.to_string()),
+    }
+}
+
+/// The renderer at `at`, as [`graph_text`] takes it; `None` where that is a file of graph text.
+pub fn program_at(at: impl AsRef<std::path::Path>) -> Result<Option<Written>, String> {
     let at = at.as_ref();
     if let Some(p) = at.to_str().and_then(program) {
-        return p.graph_text();
+        return Ok(Some(p));
+    }
+    if at.extension().is_none_or(|x| x != "rs") {
+        return Ok(None);
     }
     let text = std::fs::read_to_string(at).map_err(|e| e.to_string())?;
-    if at.extension().is_none_or(|x| x != "rs") {
-        return Ok(text);
-    }
     let built = programs().into_iter().find(|p| p.text == text);
-    built.ok_or("a Rust program other than those built in: put it in crates/mr-parts/programs and build again")?.graph_text()
+    built.map(Some).ok_or("a Rust program other than those built in: put it in crates/mr-parts/programs and build again".into())
 }
 
 /// A way to steer values of one stored type as a viewpoint (an eye and a point looked at), as

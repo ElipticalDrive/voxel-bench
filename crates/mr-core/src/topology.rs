@@ -19,7 +19,7 @@
 //!
 //! A node runs on the unit it is placed on; placed nowhere, on the default unit: the one the
 //! program states ([`Topology::default`]), else the whole CPU. No node knows its unit.
-use crate::{Invalid, Library};
+use crate::{Invalid, Library, source::Places};
 
 /// A machine a unit is part of. There is one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,6 +46,8 @@ pub struct UnitSpec {
     /// For a work group, the units standing together in it, in the order of their pieces; it
     /// states nothing else (empty: a unit of its own).
     pub members: Vec<String>,
+    /// Where the program said it.
+    pub places: Places,
 }
 
 impl UnitSpec {

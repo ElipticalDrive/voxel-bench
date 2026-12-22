@@ -565,7 +565,7 @@ fn every_shipped_graph_builds_with_textures() {
         if !more.is_empty() {
             set_field(&mut g, "view", "textures", Some(1.0));
             let (name, ty) = ("fed_pictures".into(), "world".into());
-            g.inputs.push(InputSpec { name, ty, fields: vec![], knobs: vec![] });
+            g.inputs.push(InputSpec { name, ty, fields: vec![], knobs: vec![], places: Default::default() });
             g.edges.extend(more);
         } else if !g.edges.iter().any(|e| e.to.port == "pictures") {
             continue;

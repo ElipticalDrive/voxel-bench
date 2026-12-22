@@ -584,11 +584,11 @@ fn a_world_put_together_by_a_group_compiles_as_one_that_comes_whole() {
     let mut put_together = shipped.clone();
     let own = parts.iter().enumerate().map(|(k, m)| {
         let (name, ty) = (format!("its_{}", m.name), port.member(k).category_name());
-        InputSpec { name, ty, fields: vec![], knobs: vec![] }
+        InputSpec { name, ty, fields: vec![], knobs: vec![], places: Default::default() }
     });
     put_together.inputs.splice(at..=at, own);
     let members = parts.iter().map(|m| (m.name.to_string(), mr_testing::end(&format!("its_{}", m.name)))).collect();
-    put_together.groups.push(GroupSpec { name: world.clone(), ty: "world".into(), members });
+    put_together.groups.push(GroupSpec { name: world.clone(), ty: "world".into(), members, places: Default::default() });
     let compile = |g: &Graph| Program::compile(g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let (whole, grouped) = (compile(&shipped), compile(&put_together));
     // Names of the world's input nodes apart.

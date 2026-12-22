@@ -818,6 +818,23 @@ fn a_value_of_modes_opens_its_list() {
     assert!(!process(&h));
 }
 
+/// The inspector says where the program made the selected node; one of a graph file, by none.
+#[test]
+fn the_inspector_says_where_a_node_was_made() {
+    let mut h = Hand::new("spine", "wait compiled\nshow inspector");
+    h.settle();
+    let p = h.find(&walk_id()).center();
+    h.click(p);
+    assert!(h.seen("by no program").is_some());
+    h.run("open spine");
+    h.settle();
+    let p = h.find(&walk_id()).center();
+    h.click(p);
+    let g = h.graph();
+    let made = g.nodes.iter().find(|n| n.id == walk_id()).unwrap().places.made.expect("a program's node");
+    assert!(h.seen(&format!("at {made}")).is_some(), "not said: {made}");
+}
+
 /// A node's box changes size when a program lands: the harness's frames wait for it, so a place
 /// read after an edit is where the box stays.
 #[test]

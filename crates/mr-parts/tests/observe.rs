@@ -170,7 +170,7 @@ fn observed_with_every_timing() {
             }
             // Gated: the value after the gate.
             let mut obs = g.clone();
-            obs.edges[k].gates = vec![GateSpec { knobs: vec![("latency".into(), 0.0)] }];
+            obs.edges[k].gates = vec![GateSpec { knobs: vec![("latency".into(), 0.0)], ..Default::default() }];
             obs.edges[k].observe = Some(SEEN.into());
             match compile(&obs, true, edits).unwrap() {
                 Err(e) => assert!(e.iter().all(|e| e.reason.starts_with("mismatched types: a gate")), "{edge} gated: {e:?}"),
@@ -333,6 +333,7 @@ fn an_open_edge_is_called_from_outside() {
                     unit: None,
                     api: None,
                     on: vec![],
+                    places: Default::default(),
                 });
                 let mut args = vec![];
                 for (j, inp) in probe.inputs.iter().enumerate() {

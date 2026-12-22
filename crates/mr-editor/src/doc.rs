@@ -43,7 +43,12 @@ impl Content {
     /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
         let text = mr_parts::graph_text(path)?;
-        Ok((Content::parse(&text)?, dropped_comments(&text)))
+        let mut content = Content::parse(&text)?;
+        // The graph as the program built it: the same, and it knows where each node was made.
+        if let Some(p) = mr_parts::program_at(path)? {
+            content.graph = p.graph()?;
+        }
+        Ok((content, dropped_comments(&text)))
     }
 
     /// The file's text.
@@ -423,7 +428,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
     match edit {
         Edit::AddNode { id, component } => {
             free(g, id)?;
-            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![] });
+            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![], places: Default::default() });
         }
         Edit::RemoveNode { id } => {
             node(g, id)?;
@@ -439,7 +444,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
             }
         }
         Edit::DuplicateNode { id, to } => {
-            let spec = NodeSpec { id: to.clone(), ..node(g, id)?.clone() };
+            let spec = NodeSpec { id: to.clone(), places: Default::default(), ..node(g, id)?.clone() };
             free(g, to)?;
             let at = g.nodes.iter().position(|n| n.id == *id).expect("found");
             g.nodes.insert(at + 1, spec);
@@ -470,6 +475,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
                 knobs: vec![],
                 gates: vec![],
                 observe: None,
+                places: Default::default(),
             });
         }
         Edit::Unbind(id) => {
@@ -532,7 +538,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
 
         Edit::AddInput { name, ty } => {
             free(g, name)?;
-            g.inputs.push(InputSpec { name: name.clone(), ty: ty.clone(), fields: vec![], knobs: vec![] });
+            g.inputs.push(InputSpec { name: name.clone(), ty: ty.clone(), fields: vec![], knobs: vec![], places: Default::default() });
         }
         Edit::RemoveInput { name } => {
             input(g, name)?;

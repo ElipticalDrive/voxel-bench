@@ -38,6 +38,9 @@
 //! in the order of the reads. An object is created before it is read, and may read one created
 //! after it, so cycles are closed by reading.
 //!
+//! Every call creating or changing an object records where in the program's source it is
+//! ([`crate::source`]): the graph's objects say it.
+//!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for as a graph, after what it is: a node after its component, an input node after
 //! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), a work group `work_group`, an output
@@ -53,6 +56,7 @@ use crate::{
     Graph, KnobDecl, Library, UnitSpec, asynchronous,
     graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec},
     model::knob_value,
+    source::{Call, Place, Places},
 };
 
 mod written;
@@ -114,12 +118,14 @@ struct MadeUnit {
     cores: Option<usize>,
     driver: Option<usize>,
     members: Vec<usize>,
+    places: Places,
 }
 
 struct MadeInput {
     name: Option<String>,
     ty: String,
     fields: Settings,
+    places: Places,
 }
 
 struct MadeNode {
@@ -129,12 +135,14 @@ struct MadeNode {
     unit: Option<usize>,
     api: Option<String>,
     on: Vec<String>,
+    places: Places,
 }
 
 struct MadeGroup {
     name: Option<String>,
     ty: String,
     members: Vec<(String, Source)>,
+    places: Places,
 }
 
 struct MadeEdge {
@@ -145,11 +153,13 @@ struct MadeEdge {
     knobs: Settings,
     gates: Vec<Gate>,
     observe: Option<String>,
+    places: Places,
 }
 
 struct MadeOutput {
     name: Option<String>,
     from: Source,
+    places: Places,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,6 +176,8 @@ struct Made {
     units: Vec<MadeUnit>,
     /// The unit of the nodes put on none.
     default: Option<usize>,
+    /// Where that was said.
+    places: Places,
     inputs: Vec<MadeInput>,
     nodes: Vec<MadeNode>,
     groups: Vec<MadeGroup>,
@@ -234,11 +246,14 @@ pub struct Shown<'s> {
 #[derive(Clone, Debug, Default)]
 pub struct Gate {
     knobs: Settings,
+    places: Places,
 }
 
 impl Gate {
     /// Sets the knob `name`.
+    #[track_caller]
     pub fn knob(mut self, name: &str, value: impl Into<Setting>) -> Gate {
+        self.places.say(Call::Knob, name, Place::of_caller());
         self.knobs.push((name.into(), value.into()));
         self
     }
@@ -252,9 +267,10 @@ impl Structure {
     /// A unit of the topology ([`crate::topology`]) living on `devices` (slots of the run's
     /// device configuration). On the device the system itself runs on it owns cores, the whole
     /// CPU unless [`Unit::cores`] says how many; on any other it is driven by a unit that does.
+    #[track_caller]
     pub fn unit(&self, devices: &[&str]) -> Unit<'_> {
         let all = &mut self.made.borrow_mut().units;
-        all.push(MadeUnit { name: None, devices: owned(devices), cores: None, driver: None, members: vec![] });
+        all.push(MadeUnit { name: None, devices: owned(devices), cores: None, driver: None, members: vec![], places: Places::made_at(Place::of_caller()) });
         Unit { of: self, at: all.len() - 1 }
     }
 
@@ -262,6 +278,7 @@ impl Structure {
     /// ([`Node::within`]) is run by each of them, over a piece of what it reads, which a node
     /// `split` makes of a value; a node `join` makes one value of what they write
     /// ([`crate::split`]).
+    #[track_caller]
     pub fn work_group<'s>(&'s self, units: &[Unit<'s>]) -> Unit<'s> {
         units.iter().for_each(|u| self.own(u.of, "a work group is given"));
         if units.is_empty() {
@@ -269,45 +286,52 @@ impl Structure {
         }
         let members = units.iter().map(|u| u.at).collect();
         let all = &mut self.made.borrow_mut().units;
-        all.push(MadeUnit { name: None, devices: vec![], cores: None, driver: None, members });
+        all.push(MadeUnit { name: None, devices: vec![], cores: None, driver: None, members, places: Places::made_at(Place::of_caller()) });
         Unit { of: self, at: all.len() - 1 }
     }
 
     /// Makes `unit` the default one: that of every node put on none ([`Node::within`]).
+    #[track_caller]
     pub fn default_unit(&self, unit: Unit) {
         self.own(unit.of, "the default unit is");
-        self.made.borrow_mut().default = Some(unit.at);
+        let mut made = self.made.borrow_mut();
+        made.default = Some(unit.at);
+        made.places.say(Call::DefaultUnit, "", Place::of_caller());
     }
 
     /// An input node of the type named `ty` ([`crate::Port::category_name`]).
+    #[track_caller]
     pub fn input(&self, ty: &str) -> Input<'_> {
         let all = &mut self.made.borrow_mut().inputs;
-        all.push(MadeInput { name: None, ty: ty.into(), fields: vec![] });
+        all.push(MadeInput { name: None, ty: ty.into(), fields: vec![], places: Places::made_at(Place::of_caller()) });
         Input { of: self, at: all.len() - 1 }
     }
 
     /// A node: an instance of the component named `component`.
+    #[track_caller]
     pub fn node(&self, component: &str) -> Node<'_> {
         let all = &mut self.made.borrow_mut().nodes;
         let component = component.into();
-        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![] });
+        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![], places: Places::made_at(Place::of_caller()) });
         Node { of: self, at: all.len() - 1 }
     }
 
     /// A group: a value of the type of members named `ty`, its members given by
     /// [`Group::member`].
+    #[track_caller]
     pub fn group(&self, ty: &str) -> Group<'_> {
         let all = &mut self.made.borrow_mut().groups;
-        all.push(MadeGroup { name: None, ty: ty.into(), members: vec![] });
+        all.push(MadeGroup { name: None, ty: ty.into(), members: vec![], places: Places::made_at(Place::of_caller()) });
         Group { of: self, at: all.len() - 1 }
     }
 
     /// An output node handing what `from` gives to the caller.
+    #[track_caller]
     pub fn output<'s>(&'s self, from: impl Into<Output<'s>>) -> Shown<'s> {
         let from = from.into();
         self.own(from.of, "an output shows");
         let all = &mut self.made.borrow_mut().outputs;
-        all.push(MadeOutput { name: None, from: from.from });
+        all.push(MadeOutput { name: None, from: from.from, places: Places::made_at(Place::of_caller()) });
         Shown { of: self, at: all.len() - 1 }
     }
 
@@ -359,12 +383,13 @@ impl Structure {
         for (k, name) in made.units.iter().zip(&units) {
             let driver = k.driver.map(|d| units[d].clone());
             let members = k.members.iter().map(|&m| units[m].clone()).collect();
-            g.topology.units.push(UnitSpec { name: name.clone(), devices: k.devices.clone(), cores: k.cores, driver, members, ..UnitSpec::default() });
+            g.topology.units.push(UnitSpec { name: name.clone(), devices: k.devices.clone(), cores: k.cores, driver, members, places: k.places.clone(), ..UnitSpec::default() });
         }
         g.topology.default = made.default.map(|d| units[d].clone());
+        g.places = made.places.clone();
         for (i, name) in made.inputs.iter().zip(&inputs) {
             let fields = numbers(&i.fields, &[]).map_err(|e| format!("input node `{name}`: {e}"))?;
-            g.inputs.push(InputSpec { name: name.clone(), ty: i.ty.clone(), fields, knobs: vec![] });
+            g.inputs.push(InputSpec { name: name.clone(), ty: i.ty.clone(), fields, knobs: vec![], places: i.places.clone() });
         }
         for (n, name) in made.nodes.iter().zip(&nodes) {
             let decls = lib.and_then(|l| l.component(&n.component)).map_or(vec![], |c| c.knobs);
@@ -375,11 +400,12 @@ impl Structure {
                 unit: n.unit.map(|k| units[k].clone()),
                 api: n.api.clone(),
                 on: n.on.clone(),
+                places: n.places.clone(),
             });
         }
         for (m, name) in made.groups.iter().zip(&groups) {
             let members = m.members.iter().map(|(member, from)| (member.clone(), end(from))).collect();
-            g.groups.push(GroupSpec { name: name.clone(), ty: m.ty.clone(), members });
+            g.groups.push(GroupSpec { name: name.clone(), ty: m.ty.clone(), members, places: m.places.clone() });
         }
         for e in &made.edges {
             let (from, to) = (end(&e.from), End { node: nodes[e.to].clone(), port: e.port.clone() });
@@ -389,7 +415,7 @@ impl Structure {
             }
             let is = |m: Mark| e.marks.contains(&m);
             let decls = if is(Mark::Async) { asynchronous::KNOBS } else { &[] };
-            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)? });
+            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)?, places: g.places.clone() });
             g.edges.push(EdgeSpec {
                 fuse: (is(Mark::Fuse) || is(Mark::Apart)).then(|| is(Mark::Fuse)),
                 iterated: is(Mark::Iterated),
@@ -398,11 +424,15 @@ impl Structure {
                 knobs: numbers(&e.knobs, decls).map_err(said)?,
                 gates: e.gates.iter().map(gate).collect::<Result<_, String>>().map_err(said)?,
                 observe: e.observe.clone(),
+                places: e.places.clone(),
                 from,
                 to,
             });
         }
         for (o, name) in made.outputs.iter().zip(outputs) {
+            for (call, at) in [(Call::Output, o.places.made), (Call::Named, o.places.said(Call::Named, ""))] {
+                at.into_iter().for_each(|at| g.places.say(call, &name, at));
+            }
             g.outputs.push((name, end(&o.from)));
         }
         said_by_text(&g)?;
@@ -450,40 +480,56 @@ fn names<'a>(
 }
 
 impl<'s> Unit<'s> {
-    fn with(self, set: impl FnOnce(&mut MadeUnit)) -> Self {
-        set(&mut self.of.made.borrow_mut().units[self.at]);
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeUnit)) -> Self {
+        let made = &mut self.of.made.borrow_mut().units[self.at];
+        made.places.say(call, of, Place::of_caller());
+        set(made);
         self
     }
 
     /// Names it.
+    #[track_caller]
     pub fn named(self, name: &str) -> Self {
-        self.with(|u| u.name = Some(name.into()))
+        self.with(Call::Named, "", |u| u.name = Some(name.into()))
     }
 
     /// How many cores it owns, no other unit's.
+    #[track_caller]
     pub fn cores(self, cores: usize) -> Self {
-        self.with(|u| u.cores = Some(cores))
+        self.with(Call::Cores, "", |u| u.cores = Some(cores))
     }
 
     /// The unit whose cores its work is submitted from (else the default one's), where it owns
     /// none.
+    #[track_caller]
     pub fn driven_by(self, unit: Unit<'s>) -> Self {
         self.of.own(unit.of, "a unit is driven by");
-        self.with(|u| u.driver = Some(unit.at))
+        self.with(Call::DrivenBy, "", |u| u.driver = Some(unit.at))
     }
 }
 
 impl Input<'_> {
-    /// Names it.
-    pub fn named(self, name: &str) -> Self {
-        self.of.made.borrow_mut().inputs[self.at].name = Some(name.into());
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeInput)) -> Self {
+        let made = &mut self.of.made.borrow_mut().inputs[self.at];
+        made.places.say(call, of, Place::of_caller());
+        set(made);
         self
     }
 
+    /// Names it.
+    #[track_caller]
+    pub fn named(self, name: &str) -> Self {
+        self.with(Call::Named, "", |i| i.name = Some(name.into()))
+    }
+
     /// Gives its value, before the caller sets one, with the field `name` set.
+    #[track_caller]
     pub fn field(self, name: &str, value: impl Into<Setting>) -> Self {
-        self.of.made.borrow_mut().inputs[self.at].fields.push((name.into(), value.into()));
-        self
+        self.with(Call::Field, name, |i| i.fields.push((name.into(), value.into())))
     }
 }
 
@@ -494,18 +540,27 @@ impl<'s> From<Input<'s>> for Output<'s> {
 }
 
 impl<'s> Group<'s> {
-    /// Names it.
-    pub fn named(self, name: &str) -> Self {
-        self.of.made.borrow_mut().groups[self.at].name = Some(name.into());
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeGroup)) -> Self {
+        let made = &mut self.of.made.borrow_mut().groups[self.at];
+        made.places.say(call, of, Place::of_caller());
+        set(made);
         self
     }
 
+    /// Names it.
+    #[track_caller]
+    pub fn named(self, name: &str) -> Self {
+        self.with(Call::Named, "", |g| g.name = Some(name.into()))
+    }
+
     /// Hands it a reference to `from`, which is its member `name`.
+    #[track_caller]
     pub fn member(self, name: &str, from: impl Into<Output<'s>>) -> Self {
         let from = from.into();
         self.of.own(from.of, "a group is given");
-        self.of.made.borrow_mut().groups[self.at].members.push((name.into(), from.from));
-        self
+        self.with(Call::Member, name, |g| g.members.push((name.into(), from.from)))
     }
 
     /// Its member `name` alone.
@@ -521,35 +576,44 @@ impl<'s> From<Group<'s>> for Output<'s> {
 }
 
 impl<'s> Node<'s> {
-    fn with(self, set: impl FnOnce(&mut MadeNode)) -> Self {
-        set(&mut self.of.made.borrow_mut().nodes[self.at]);
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeNode)) -> Self {
+        let made = &mut self.of.made.borrow_mut().nodes[self.at];
+        made.places.say(call, of, Place::of_caller());
+        set(made);
         self
     }
 
     /// Names it.
+    #[track_caller]
     pub fn named(self, name: &str) -> Self {
-        self.with(|n| n.name = Some(name.into()))
+        self.with(Call::Named, "", |n| n.name = Some(name.into()))
     }
 
     /// Sets its knob `name`.
+    #[track_caller]
     pub fn knob(self, name: &str, value: impl Into<Setting>) -> Self {
-        self.with(|n| n.knobs.push((name.into(), value.into())))
+        self.with(Call::Knob, name, |n| n.knobs.push((name.into(), value.into())))
     }
 
     /// Puts it on the unit `unit` (else it is on the default one).
+    #[track_caller]
     pub fn within(self, unit: Unit<'s>) -> Self {
         self.of.own(unit.of, "a node is put on");
-        self.with(|n| n.unit = Some(unit.at))
+        self.with(Call::Within, "", |n| n.unit = Some(unit.at))
     }
 
     /// States the API it runs in.
+    #[track_caller]
     pub fn api(self, name: &str) -> Self {
-        self.with(|n| n.api = Some(name.into()))
+        self.with(Call::Api, "", |n| n.api = Some(name.into()))
     }
 
     /// States its devices, among its unit's; several split it.
+    #[track_caller]
     pub fn on(self, devices: &[&str]) -> Self {
-        self.with(|n| n.on = owned(devices))
+        self.with(Call::On, "", |n| n.on = owned(devices))
     }
 
     /// What its output port `port` gives.
@@ -558,67 +622,90 @@ impl<'s> Node<'s> {
     }
 
     /// Hands its input port `port` a reference to `from`: the edge between them.
+    #[track_caller]
     pub fn read(self, port: &str, from: impl Into<Output<'s>>) -> Edge<'s> {
         let from = from.into();
         self.of.own(from.of, "a node reads");
         let all = &mut self.of.made.borrow_mut().edges;
         let (marks, knobs, gates) = (vec![], vec![], vec![]);
-        all.push(MadeEdge { from: from.from, to: self.at, port: port.into(), marks, knobs, gates, observe: None });
+        all.push(MadeEdge { from: from.from, to: self.at, port: port.into(), marks, knobs, gates, observe: None, places: Places::made_at(Place::of_caller()) });
         Edge { of: self.of, at: all.len() - 1 }
     }
 }
 
 impl Edge<'_> {
-    fn with(self, set: impl FnOnce(&mut MadeEdge)) -> Self {
-        set(&mut self.of.made.borrow_mut().edges[self.at]);
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeEdge)) -> Self {
+        let made = &mut self.of.made.borrow_mut().edges[self.at];
+        made.places.say(call, of, Place::of_caller());
+        set(made);
         self
     }
 
     /// Marks it `fuse`: it must be fused.
+    #[track_caller]
     pub fn fuse(self) -> Self {
-        self.with(|e| e.marks.push(Mark::Fuse))
+        self.with(Call::Fuse, "", |e| e.marks.push(Mark::Fuse))
     }
 
     /// Marks it `apart`: it is never fused.
+    #[track_caller]
     pub fn apart(self) -> Self {
-        self.with(|e| e.marks.push(Mark::Apart))
+        self.with(Call::Apart, "", |e| e.marks.push(Mark::Apart))
     }
 
     /// Marks it `iterated`: its value is read in the next round.
+    #[track_caller]
     pub fn iterated(self) -> Self {
-        self.with(|e| e.marks.push(Mark::Iterated))
+        self.with(Call::Iterated, "", |e| e.marks.push(Mark::Iterated))
     }
 
     /// Marks it `late`: the value read is the one before.
+    #[track_caller]
     pub fn late(self) -> Self {
-        self.with(|e| e.marks.push(Mark::Late))
+        self.with(Call::Late, "", |e| e.marks.push(Mark::Late))
     }
 
     /// Marks it `async`: its producer runs at its own pace.
+    #[track_caller]
     pub fn asynchronous(self) -> Self {
-        self.with(|e| e.marks.push(Mark::Async))
+        self.with(Call::Asynchronous, "", |e| e.marks.push(Mark::Async))
     }
 
     /// Sets its knob `name`, one its mark declares.
+    #[track_caller]
     pub fn knob(self, name: &str, value: impl Into<Setting>) -> Self {
-        self.with(|e| e.knobs.push((name.into(), value.into())))
+        self.with(Call::Knob, name, |e| e.knobs.push((name.into(), value.into())))
     }
 
     /// Hands its value to the caller under `name`.
+    #[track_caller]
     pub fn observe(self, name: &str) -> Self {
-        self.with(|e| e.observe = Some(name.into()))
+        self.with(Call::Observe, "", |e| e.observe = Some(name.into()))
     }
 
     /// Puts a gate on it, after those it has.
-    pub fn gate(self, gate: Gate) -> Self {
-        self.with(|e| e.gates.push(gate))
+    #[track_caller]
+    pub fn gate(self, mut gate: Gate) -> Self {
+        gate.places.made = Some(Place::of_caller());
+        self.with(Call::Gate, "", |e| e.gates.push(gate))
     }
 }
 
 impl Shown<'_> {
-    /// Names it.
-    pub fn named(self, name: &str) -> Self {
-        self.of.made.borrow_mut().outputs[self.at].name = Some(name.into());
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeOutput)) -> Self {
+        let made = &mut self.of.made.borrow_mut().outputs[self.at];
+        made.places.say(call, of, Place::of_caller());
+        set(made);
         self
+    }
+
+    /// Names it.
+    #[track_caller]
+    pub fn named(self, name: &str) -> Self {
+        self.with(Call::Named, "", |o| o.name = Some(name.into()))
     }
 }

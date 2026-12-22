@@ -102,6 +102,7 @@ fn same(a: &[Vec<Image>], b: &[Vec<Image>]) -> bool {
 fn gate(knobs: &[(&str, f64)]) -> GateSpec {
     GateSpec {
         knobs: knobs.iter().map(|(n, v)| (n.to_string(), *v)).collect(),
+        ..Default::default()
     }
 }
 
@@ -540,6 +541,7 @@ fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
         unit: None,
         api: None,
         on: vec![],
+        places: Default::default(),
     });
     let mut out = g.edges[k].clone();
     out.from = End { node: "pass".into(), port: "out".into() };
