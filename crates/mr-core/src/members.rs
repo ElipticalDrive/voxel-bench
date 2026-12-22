@@ -205,7 +205,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
     let mut g = Graph { edges: vec![], outputs: vec![], inputs: vec![], ..graph.clone() };
     let mut of = vec![];
     for (k, e) in graph.edges.iter().enumerate() {
-        match port(&e.to, false) {
+        // One refused already stays as it is.
+        match port(&e.to, false).filter(|_| !graph.refused.contains(&e.to)) {
             Some(p) => {
                 any = true;
                 for (_, part) in held(&p, graph.held(&e.to.node).input(&e.to.port)) {
@@ -283,8 +284,9 @@ fn whole_type<'g>(graph: &'g Graph, node: &str) -> Option<&'g str> {
 }
 
 /// Each edge of `graph` from or to a value of a type of members whose other end is of another
-/// type, refused as any edge of mismatched types (split, it would name an end that is gone).
-fn mismatched(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
+/// type, refused as any edge of mismatched types (split, it would name an end that is gone): its
+/// input, and why.
+fn mismatched(graph: &Graph, lib: &Library) -> Vec<(End, crate::Invalid)> {
     let port = |e: &End, out: bool| -> Option<Port> {
         if out && e.port == INPUT_PORT && let Some(ty) = whole_type(graph, &e.node) {
             return crate::input::stored_type(lib, ty).ok();
@@ -296,11 +298,11 @@ fn mismatched(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
     let wrong = |e: &&crate::graph::EdgeSpec| {
         let (from, to) = (port(&e.from, true), port(&e.to, false));
         from.zip(to).filter(|(f, t)| f.ty != t.ty && (f.has_members() || t.has_members()))
-            .map(|(f, t)| crate::Invalid::new(graph.edge_said(e), format!(
+            .map(|(f, t)| (e.to.clone(), crate::Invalid::new(graph.edge_said(e), format!(
                 "mismatched types: {} carries {}, {} takes {}", graph.end_said(&e.from), f.category_name(), e.to, t.category_name()
-            )))
+            ))))
     };
-    graph.edges.iter().filter_map(|e| wrong(&e)).collect()
+    graph.edges.iter().filter(|e| !graph.refused.contains(&e.to)).filter_map(|e| wrong(&e)).collect()
 }
 
 /// `graph` with what each node's ports hold traced ([`crate::parts::apply`]) and each value of
@@ -310,17 +312,32 @@ fn mismatched(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
 /// from. A group ([`crate::groups`]), checked first, is a value of its type whose members are the
 /// outputs given it: split, its readers read those, and none is left.
 pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<crate::Invalid>> {
-    let graph = &*crate::groups::checked(graph, lib)?;
-    let mut g = crate::parts::apply(graph, lib)?;
-    let wrong = mismatched(&g, lib);
-    if !wrong.is_empty() {
-        return Err(wrong);
+    crate::compile::unrefused(gathered(graph, lib))
+}
+
+/// [`traced`], and what is refused, the checks after it going on: an edge refused stays whole,
+/// marked ([`Graph::refused`](field@Graph::refused)).
+pub(crate) fn gathered(graph: &Graph, lib: &Library) -> ((Graph, Vec<usize>), Vec<crate::Invalid>) {
+    let (graph, mut refused) = crate::groups::checked(graph, lib);
+    let graph = &*graph;
+    let (mut g, wrong) = crate::parts::gathered(graph, lib);
+    refused.extend(wrong);
+    for (input, wrong) in mismatched(&g, lib) {
+        g.refused.push(input);
+        refused.push(wrong);
     }
     let mut of: Vec<usize> = (0..graph.edges.len()).collect();
     while let Some((split, by)) = split(&g, lib) {
         of = by.iter().map(|&k| of[k]).collect();
         let before = std::mem::take(&mut g.held);
-        g = crate::parts::apply(&Graph { held: before.clone(), ..split }, lib)?;
+        let (turned, wrong) = crate::parts::gathered(&Graph { held: before.clone(), ..split }, lib);
+        g = turned;
+        // Said a turn before, of it or of the input node it is a member of: not said again.
+        let member = |e: &crate::Invalid, r: &crate::Invalid| {
+            graph.inputs.iter().any(|i| i.name == r.at) && e.at.strip_prefix(&r.at).is_some_and(|m| m.starts_with('.'))
+        };
+        let new: Vec<_> = wrong.into_iter().filter(|e| !refused.iter().any(|r| r == e || member(e, r))).collect();
+        refused.extend(new);
         // What a turn before found held stays (the ports split then are bound no more).
         for (id, h) in before {
             let now = match g.held.iter_mut().find(|(n, _)| *n == id) {
@@ -342,7 +359,7 @@ pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<c
         }
     }
     g.groups.clear();
-    Ok((g, of))
+    ((g, of), refused)
 }
 
 /// The part of `port` (of a type of members) that its member `member` is.

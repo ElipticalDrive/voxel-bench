@@ -305,49 +305,59 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
+/// Whether an edge or an output of `graph` reads input node `name`.
+pub(crate) fn is_read(graph: &Graph, name: &str) -> bool {
+    graph.edges.iter().any(|e| e.from.node == name) || graph.outputs.iter().any(|(_, e)| e.node == name)
+}
+
 /// `graph` (after [`crate::parts::apply`]) with each input node someone reads standing as a
 /// node (first), and those nodes;
-/// an input node nothing reads is dropped.
-pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>), Vec<Invalid>> {
+/// an input node nothing reads is dropped. And what is refused, the checks after it going on: an
+/// input node of no known type, or of a name two have, stands as none, what reads it marked
+/// ([`Graph::refused`](field@Graph::refused)); one given a value it cannot hold stands without it.
+pub(crate) fn expand(graph: &Graph, lib: &Library) -> ((Graph, Vec<Input>), Vec<Invalid>) {
     if graph.inputs.is_empty() {
-        return Ok((graph.clone(), vec![]));
+        return ((graph.clone(), vec![]), vec![]);
     }
     let mut g = Graph { inputs: vec![], nodes: vec![], ..graph.clone() };
     let (mut inputs, mut errors) = (vec![], vec![]);
+    let mut none: Vec<&String> = vec![];
     for spec in &graph.inputs {
         if graph.inputs.iter().filter(|i| i.name == spec.name).count() > 1 {
             errors.push(invalid(&spec.name, "a second input node with this name"));
+            none.push(&spec.name);
             continue;
         }
-        let read = graph.edges.iter().any(|e| e.from.node == spec.name) || graph.outputs.iter().any(|(_, e)| e.node == spec.name);
-        if !read {
+        if !is_read(graph, &spec.name) {
             continue;
         }
-        let made = stored_type(lib, &spec.ty).and_then(|port| {
-            let held = graph.held(&spec.name).output(INPUT_PORT);
-            let element = InputElement::given(&spec.ty, &port, held);
-            let port = port.holding(held);
-            let knobs: Vec<_> = spec.knobs.iter().copied().chain(knobs(&port, &spec.fields)).collect();
-            let given = with_fields(&port, None, &spec.fields)?;
-            let given = match knobs.iter().all(|(k, v)| *v == k.default) {
-                true => given,
-                false => Some(prepared(&port, &knobs, given.unwrap_or_else(|| empty(&port)))),
-            };
-            Ok((given, port, element, knobs))
-        });
-        match made {
-            Ok((given, port, element, knobs)) => {
-                g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![] });
-                inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
+        let port = match stored_type(lib, &spec.ty) {
+            Ok(port) => port,
+            Err(e) => {
+                errors.push(invalid(&spec.name, e));
+                none.push(&spec.name);
+                continue;
             }
-            Err(e) => errors.push(invalid(&spec.name, e)),
-        }
+        };
+        let held = graph.held(&spec.name).output(INPUT_PORT);
+        let element = InputElement::given(&spec.ty, &port, held);
+        let port = port.holding(held);
+        let knobs: Vec<_> = spec.knobs.iter().copied().chain(knobs(&port, &spec.fields)).collect();
+        let given = match with_fields(&port, None, &spec.fields) {
+            Ok(given) if knobs.iter().all(|(k, v)| *v == k.default) => given,
+            Ok(given) => Some(prepared(&port, &knobs, given.unwrap_or_else(|| empty(&port)))),
+            Err(e) => {
+                errors.push(invalid(&spec.name, e));
+                None
+            }
+        };
+        g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![] });
+        inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
     }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
+    g.refused.extend(graph.edges.iter().filter(|e| none.contains(&&e.from.node)).map(|e| e.to.clone()));
+    g.outputs.retain(|(_, e)| !none.contains(&&e.node));
     g.nodes.extend(graph.nodes.iter().cloned());
-    Ok((g, inputs))
+    ((g, inputs), errors)
 }
 
 impl Input {

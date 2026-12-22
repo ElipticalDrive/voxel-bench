@@ -535,11 +535,8 @@ fn relayed<'s>(f: Faulty<'s>, component: &str) -> Node<'s> {
     reading(f, "r", component)
 }
 
-/// A producer's fault (in a part run asynchronously) beside an output lacking support, for each
-/// check a producer's part passes: both named, by the gathering alone (which makes no code) as by
-/// compiling.
-#[test]
-fn a_producers_fault_is_refused_beside_another() {
+/// The planted library with the parts faults are made of, and an API no device of which opens.
+fn faulty_library() -> Library {
     let mut lib = planted_library(&Arc::default());
     // Not native: only what lists it and has code for it fits it.
     let (name, mut nowhere) = mr_testing::unopenable(&lib);
@@ -555,7 +552,106 @@ fn a_producers_fault_is_refused_beside_another() {
         ("wordless", mr_core::component_maker(wordless)),
         ("relay", mr_core::component_maker(|| relay(Access::Calls))),
         ("relay_stored", mr_core::component_maker(|| relay(Access::AtAny))),
+        ("unwritten", mr_core::component_maker(|| planted(vec![], vec![words("out")], vec![], |_| Box::new(Base)))),
     ]);
+    lib
+}
+
+/// A fault of each check a graph passes before any code is made, in the order they are made, all in
+/// one graph: each says what it says alone, and what reads what is refused says nothing.
+#[test]
+fn a_fault_of_each_check_is_refused_beside_every_other() {
+    mr_testing::refused_beside_each_other(&faulty_library(), &[
+        // A generic part of no type.
+        ("node bare = join\nnode bp = pass\nedge bare.whole -> bp.x\n", &["bare: nothing is bound to its input `pieces`"]),
+        // The features: an output made without one.
+        (
+            "input fv : Vec<Sight<0>>\nnode fb = base\nnode fe = extra\nnode fp = pass\n\
+             edge fb.out -> fe.x\nedge fv -> fe.view\nedge fe.sparkle -> fp.x\n",
+            &["fp.x: reads `fe.sparkle`, which exists only with `shine`"],
+        ),
+        // Groups, and what an input node states.
+        ("node ga = base\nnode gp = pass\ngroup g : Words x=ga.out\nedge g -> gp.x\n", &["g: `Words` is no type of members"]),
+        (
+            "input kv : Vec<Sight<0>> shine=2\nnode kb = base\nnode ke = extra\nedge kb.out -> ke.x\nedge kv -> ke.view\n",
+            &["kv: knob `shine` requests a feature, 1 (requested) or 0, not 2"],
+        ),
+        // Input nodes: of no type, two of a name, of no such field.
+        ("input it : Nothing\nnode ip = pass\nedge it -> ip.x\noutput io = it\n", &["it: no stored type `Nothing`"]),
+        ("input dt : Words\ninput dt : Words\nnode dp = pass\nedge dt -> dp.x\n", &["dt: a second input node", "dt: a second input node"]),
+        ("input ff : Words zz=1\nnode fq = pass\nedge ff -> fq.x\n", &["ff: `Words` states no fields"]),
+        // Gates, and the split into programs.
+        ("node tb = base\nnode tp = pass\nedge tb.out -> tp.x gate loss=2\n", &["tb.out -> tp.x: a gate's `loss` is a share from 0 to 1"]),
+        ("node sb = base\nnode sp = pass\nedge sb.out -> sp.x async\n", &["sb.out -> sp.x: mismatched types: sp.x does not take"]),
+        // Nodes: of no component, one declaring itself wrongly, two of a name.
+        ("node ub = nothing\nnode up = pass\nedge ub.out -> up.x\noutput uo = ub.out\n", &["ub: no component `nothing` in the library"]),
+        ("node wd = unwritten\nnode wp = pass\nedge wd.out -> wp.x\n", &["wd: component `unwritten` declares itself wrongly"]),
+        ("node nn = base\nnode nn = base\nnode np = pass\nedge nn.out -> np.x\n", &["nn: a second node with this id"]),
+        // Binding: unbound, of another type, bound twice, late in a circle.
+        ("node mb = pass\n", &["mb: needs input `x`, which is not connected"]),
+        (
+            "node xb = base\nnode xm = blind\nnode xp = pass\nedge xb.out -> xm.x\nedge xm.out -> xp.x\n",
+            &["xm.out -> xp.x: mismatched types", "xp: needs input `x`"],
+        ),
+        ("node ya = base\nnode yp = pass\nedge ya.out -> yp.x\nedge ya.out -> yp.x\n", &["ya.out -> yp.x: yp.x is already bound"]),
+        (
+            "node lw = wordless\nnode lr = relay\nnode lk = asks\nedge lw.f -> lr.f\nedge lr.g -> lr.h late\nedge lr.g -> lk.f\n",
+            &["lr.h: a self-reference"],
+        ),
+        (
+            "node vw = wordless\nnode vr = relay\nnode vk = asks\nedge vw.f -> vr.f\nedge vr.g -> vr.h gate\nedge vr.g -> vk.f\n",
+            &["gate 1 of vr.g -> vr.h: its open functions call themselves across gates"],
+        ),
+        // A device not opened, and placement.
+        (
+            "node of = wordless\nnode ob = base\nnode ot = tied_nowhere\nnode op = pass\n\
+             edge of.f -> ot.f\nedge ob.out -> ot.x\nedge ot.out -> op.x fuse\n",
+            &["cpu: cannot be opened for `unopenable`"],
+        ),
+        (
+            "node pf = wordless\nnode pb = base\nnode pt = tied_stored\nedge pf.f -> pt.f\nedge pb.out -> pt.x\n",
+            &["pt.f: is read as stored, and what is bound to it is open"],
+        ),
+        // Order, rounds, and the marks of edges.
+        ("node ca = pass\nnode cb = pass\nedge ca.out -> cb.x\nedge cb.out -> ca.x\n", &["ca.pass, cb.pass: a cycle with no timing to break it"]),
+        (
+            "node rb = base\nnode rp = pass\nedge rb.out -> rp.x\nedge rp.out -> rp.x iterated\n",
+            &["rp.out -> rp.x: mismatched types: an iterated edge carries a set of items"],
+        ),
+        ("node ma = base\nnode mp = pass\nedge ma.out -> mp.x fuse\n", &["ma.out -> mp.x: marked `fuse`, and it cannot be"]),
+        // What a check follows through an input refused: open functions handed between programs made
+        // over one of no component, a cycle closed through an edge refused.
+        (
+            "input ev : Vec<Sight<0>>\nnode eo = opens\nnode er = relay\nnode en = nothing\nnode ek = asks\n\
+             edge ev -> eo.view\nedge eo.f -> er.f\nedge en.g -> er.h\nedge er.g -> ek.f async\noutput eshown = ek.out\n",
+            &["en: no component `nothing` in the library"],
+        ),
+        (
+            "node ha = base\nnode hp = pass\nnode hq = pass\nedge ha.out -> hp.x\nedge hp.out -> hq.x gate loss=2\n\
+             edge hq.out -> hp.x iterated\n",
+            &["hp.out -> hq.x: a gate's `loss` is a share from 0 to 1"],
+        ),
+        // An input fed in rounds whose first value is an open function that did not cross a gate.
+        (
+            "node jw = wordless\nnode jr = relay\nnode jk = asks\nnode jo = relay\nedge jw.f -> jr.f\nedge jr.g -> jr.h gate\n\
+             edge jr.g -> jo.f\nedge jr.g -> jo.h gate\nedge jo.g -> jo.h iterated\nedge jo.g -> jk.f\n",
+            &["gate 1 of jr.g -> jr.h: its open functions call themselves", "gate 1 of jr.g -> jo.h: its open functions call themselves"],
+        ),
+        // One in a program of its own.
+        (
+            "input av : Vec<Sight<0>>\nnode ao = opens\nnode ak = asks\nedge av -> ao.view fuse\n\
+             edge ao.f -> ak.f async\noutput shown = ak.out\n",
+            &["av.value -> ao.view: marked `fuse`, and it cannot be"],
+        ),
+    ]);
+}
+
+/// A producer's fault (in a part run asynchronously) beside an output lacking support, for each
+/// check a producer's part passes: both named, by the gathering alone (which makes no code) as by
+/// compiling.
+#[test]
+fn a_producers_fault_is_refused_beside_another() {
+    let lib = faulty_library();
     // `two` and beside it the producer `o`, reading `v`, read asynchronously by `t`, the fault
     // `plant` puts there.
     let produced = |blocking: &str, plant: Plant| {

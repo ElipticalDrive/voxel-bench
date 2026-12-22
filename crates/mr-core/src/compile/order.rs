@@ -9,7 +9,7 @@ use super::{Call, failure::{Invalid, invalid}, rounds::Iterated};
 /// given to `order`).
 pub(super) type Block = (HashSet<Call>, Vec<usize>);
 
-/// The functions in the order they run, and each block run in rounds.
+/// The functions in the order they run (none where that is refused), and each block run in rounds.
 type Ordered = (Vec<Call>, Vec<Block>);
 
 /// Per function, others by index.
@@ -48,8 +48,9 @@ fn reach(from: &[usize], links: &Links) -> HashSet<usize> {
 /// (every function on a path from a reader of the input it binds to the writer of its value);
 /// bodies sharing a function, directly or through others, are one block, which runs after
 /// everything any of it depends on and before everything depending on any of it. Returns the
-/// order and each block with its edges.
-pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Call)]) -> Result<Ordered, Vec<Invalid>> {
+/// order and each block with its edges, and what is refused. Of the nodes `unsure`, an input is
+/// not known.
+pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Call)], unsure: &HashSet<usize>) -> (Ordered, Vec<Invalid>) {
     let ids: Vec<Call> = plan
         .nodes
         .iter()
@@ -61,7 +62,7 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
     for &(a, b) in given_after {
         after[index[&a]].push(index[&b]);
     }
-    let blocks = blocks(plan, iterated, &ids, &index, &after)?;
+    let (blocks, mut errors) = blocks(plan, iterated, (&ids, &index), &after, unsure);
     for (body, _) in &blocks {
         // The block runs as one: whatever any of it depends on comes before all of it, and
         // whatever depends on any of it comes after all of it.
@@ -83,10 +84,16 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
         deps.sort_unstable();
         deps.dedup();
     }
-    let mut out = sorted(&after).map_err(|stuck| {
-        let stuck: Vec<String> = stuck.into_iter().map(|i| plan.name(ids[i].0, ids[i].1)).collect();
-        vec![invalid(stuck.join(", "), "a cycle with no timing to break it")]
-    })?;
+    let named = |set: &HashSet<usize>| set.iter().map(|&i| ids[i]).collect();
+    let named_blocks = blocks.iter().map(|(b, es)| (named(b), es.clone())).collect();
+    let mut out = match sorted(&after) {
+        Ok(out) => out,
+        Err(stuck) => {
+            let stuck: Vec<String> = stuck.into_iter().map(|i| plan.name(ids[i].0, ids[i].1)).collect();
+            errors.push(invalid(stuck.join(", "), "a cycle with no timing to break it"));
+            return ((vec![], named_blocks), errors);
+        }
+    };
     // Make each block contiguous: what lies between its first and last function depends on
     // none of it and none of it depends on that (the constraints above), so it moves after.
     for (body, _) in &blocks {
@@ -97,8 +104,7 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
         out.extend(inside);
         out.extend(rest);
     }
-    let named = |set: &HashSet<usize>| set.iter().map(|&i| ids[i]).collect();
-    Ok((out.into_iter().map(|i| ids[i]).collect(), blocks.iter().map(|(b, es)| (named(b), es.clone())).collect()))
+    ((out.into_iter().map(|i| ids[i]).collect(), named_blocks), errors)
 }
 
 /// Per function, those it runs after: the writers of what it reads, and of the state it reads or
@@ -131,14 +137,15 @@ fn dependencies(plan: &Plan, index: &HashMap<Call, usize>) -> Links {
     after
 }
 
-/// The blocks run in rounds, by index of function (`ids`, `index`), each with its edges.
+/// The blocks run in rounds, by index of function (`ids`, `index`), each with its edges; and the
+/// edges refused, which close none.
 fn blocks(
     plan: &Plan,
     iterated: &[Iterated],
-    ids: &[Call],
-    index: &HashMap<Call, usize>,
+    (ids, index): (&[Call], &HashMap<Call, usize>),
     after: &Links,
-) -> Result<Vec<Body>, Vec<Invalid>> {
+    unsure: &HashSet<usize>,
+) -> (Vec<Body>, Vec<Invalid>) {
     let nodes = &plan.nodes;
     let before = reversed(after);
     let mut errors = vec![];
@@ -154,6 +161,10 @@ fn blocks(
         let up = reach(&[index[&(wn, wf)]], after);
         let mut body: HashSet<usize> = down.intersection(&up).copied().collect();
         if let Some(&r) = readers.iter().find(|r| !body.contains(r)) {
+            // The cycle may close through an input not known.
+            if up.iter().any(|&u| unsure.contains(&ids[u].0)) {
+                continue;
+            }
             errors.push(invalid(
                 &it.at,
                 format!(
@@ -175,7 +186,7 @@ fn blocks(
         edges.sort_unstable();
         blocks.push((body, edges));
     }
-    if errors.is_empty() { Ok(blocks) } else { Err(errors) }
+    (blocks, errors)
 }
 
 /// The functions, each after those `after` gives for it, the first of the ready ones first; or

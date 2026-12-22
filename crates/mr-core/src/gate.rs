@@ -324,8 +324,10 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 
 /// `graph` with every gate a node of its own on its edge: `A.x -> B.y gate gate` becomes
 /// `A.x -> g1`, `g1 -> g2` (in this run) and `g2 -> B.y` (the edge's own timing). With
-/// `force`, a gated plain edge into an input taking asynchronous edges becomes one.
-pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate::input::Input]) -> Result<Expanded, Vec<Invalid>> {
+/// `force`, a gated plain edge into an input taking asynchronous edges becomes one. And what is
+/// refused, the checks after it going on: an edge refused, here or before
+/// ([`Graph::refused`](field@Graph::refused)), stays without its gates.
+pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate::input::Input]) -> (Expanded, Vec<Invalid>) {
     let mut out = Expanded {
         graph: Graph {
             edges: vec![],
@@ -344,6 +346,11 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         }
     };
     for (of, e) in graph.edges.iter().enumerate() {
+        if graph.refused.contains(&e.to) {
+            out.last.push(out.graph.edges.len());
+            out.graph.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
+            continue;
+        }
         // An edge whose ends are not known is refused when the graph compiles.
         let ends = (component(&e.from), component(&e.to));
         let (false, (Some(fc), Some(tc))) = (e.gates.is_empty(), ends) else {
@@ -377,6 +384,9 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         };
         if let Some(reason) = refused {
             errors.push(invalid(&shown, reason));
+            out.graph.refused.push(e.to.clone());
+            out.last.push(out.graph.edges.len());
+            out.graph.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
             continue;
         }
         let settings = settings.expect("checked");
@@ -458,11 +468,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             forced,
         });
     }
-    if errors.is_empty() {
-        Ok(out)
-    } else {
-        Err(errors)
-    }
+    (out, errors)
 }
 
 impl Expanded {

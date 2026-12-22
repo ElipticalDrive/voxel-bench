@@ -181,6 +181,13 @@ pub type Applied = (Graph, Vec<Supported>, Vec<usize>, Vec<Invalid>);
 
 /// [`apply`], with per edge kept its index in `graph`.
 pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<Invalid>> {
+    crate::compile::unrefused(gathered(graph, lib))
+}
+
+/// [`apply_with_origins`], and what is refused, the checks after it going on: an edge refused stays,
+/// marked ([`Graph::refused`](field@Graph::refused)), as does one from or to what is of no known
+/// type (refused itself where it is made a node).
+pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Applied, Vec<Invalid>) {
     let graph = &*crate::groups::direct(graph);
     let comps: Vec<Option<Component>> = graph.nodes.iter().map(|n| lib.component(&n.component)).collect();
     let supports = supports(graph, &comps);
@@ -249,6 +256,16 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
             port_of(from).is_none_or(|(m, p)| comps[m].as_ref().expect("known").outputs[p].exists(|f| on[m].contains(f)))
         });
     }
+    let twice = |name: &str| graph.inputs.iter().filter(|i| i.name == name).count() > 1;
+    let unknown: HashSet<&String> = graph
+        .nodes
+        .iter()
+        .zip(&comps)
+        .filter_map(|(n, c)| c.is_none().then_some(&n.id))
+        .chain(graph.inputs.iter().filter(|i| twice(&i.name) || crate::input::stored_type(lib, &i.ty).is_err()).map(|i| &i.name))
+        .collect();
+    let untyped = graph.edges.iter().filter(|e| unknown.contains(&e.from.node) || unknown.contains(&e.to.node));
+    let mut refused: Vec<End> = untyped.map(|e| e.to.clone()).collect();
     let mut origins = vec![];
     let mut k = 0..;
     out.edges.retain(|e| {
@@ -270,6 +287,9 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
                         &e.to,
                         format!("reads `{}`, which exists only with {only}, and `{}` is made without {off}", e.from, e.from.node),
                     ));
+                    refused.push(e.to.clone());
+                    origins.push(origin);
+                    return true;
                 }
                 return false;
             }
@@ -277,7 +297,8 @@ pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<I
         origins.push(origin);
         true
     });
-    if errors.is_empty() { Ok((out, report, origins, lacking(graph, lib, &comps))) } else { Err(errors) }
+    out.refused.extend(refused);
+    ((out, report, origins, lacking(graph, lib, &comps)), errors)
 }
 
 /// Whether a reader of `port`'s type asks for the feature `f`: the type carries a kind of

@@ -42,6 +42,8 @@ pub(super) struct Crossings {
     pub(super) own: HashMap<Call, usize>,
     /// Per gate, the node and output its readers call now.
     pub(super) root: HashMap<usize, (usize, usize)>,
+    /// The nodes calling what did not cross, the gate refused or bound to what is: unbound from it.
+    pub(super) lost: Vec<usize>,
 }
 
 /// What open functions carried across a gate are made over.
@@ -75,14 +77,14 @@ enum Walk {
 /// type's empty value is made so past the gate where it held it ([`Crossed::empties`]); every
 /// input bound to the gate, in this run or late, bound to the first one's output instead.
 /// `arrived_own`: the functions of the nodes made for what arrived with their index among their
-/// component's own.
+/// component's own. With them, what is refused.
 pub(super) fn crossed_shadows(
     m: &mut Making,
     gates: &[Gate],
     arrivals: &[Arrival],
     late: &mut Late,
     arrived_own: &HashMap<Call, usize>,
-) -> Result<Crossings, Vec<Invalid>> {
+) -> (Crossings, Vec<Invalid>) {
     let is = |id: &String| gates.iter().any(|g| g.open && g.node == *id) && !arrivals.iter().any(|a| a.node == *id);
     let pending = (0..m.nodes.len()).filter(|&n| is(&m.nodes[n].id)).collect();
     let mut crossing = Crossing { m, late, arrived_own, pending, done: Crossings::default() };
@@ -94,7 +96,7 @@ pub(super) fn crossed_shadows(
         while k < crossing.pending.len() {
             let g = crossing.pending[k];
             let Some(source) = crossing.m.nodes[g].bound[0].filter(|&s| s != LATE) else {
-                crossing.pending.remove(k);
+                crossing.lose(k);
                 continue;
             };
             match crossing.walk(source) {
@@ -103,26 +105,28 @@ pub(super) fn crossed_shadows(
                     crossing.cross(g, source, closure);
                 }
                 Ok(Walk::Wait) => k += 1,
+                // Refused already as it was made.
+                Ok(Walk::Late(l)) if crossing.late.done[l] => crossing.lose(k),
                 Ok(Walk::Late(l)) => {
                     if let Err(e) = crossing.late.make(crossing.m, &[l]) {
                         errors.extend(e);
-                        crossing.pending.remove(k);
+                        crossing.lose(k);
                     }
                 }
                 Err(reason) => {
                     errors.push(invalid(&crossing.m.nodes[g].id, reason));
-                    crossing.pending.remove(k);
+                    crossing.lose(k);
                 }
             }
         }
         if crossing.pending.len() == before {
-            for &g in &crossing.pending {
+            while let Some(&g) = crossing.pending.first() {
                 errors.push(invalid(&crossing.m.nodes[g].id, "its open functions call themselves across gates"));
+                crossing.lose(0);
             }
-            break;
         }
     }
-    if errors.is_empty() { Ok(crossing.done) } else { Err(errors) }
+    (crossing.done, errors)
 }
 
 /// [`crossed_shadows`] under way.
@@ -136,6 +140,25 @@ struct Crossing<'a, 'l> {
 }
 
 impl Crossing<'_, '_> {
+    /// The open functions of pending gate `k` do not cross: what calls them is bound to nothing.
+    fn lose(&mut self, k: usize) {
+        let g = self.pending.remove(k);
+        let from = self.m.nodes[g].slots[0];
+        for (n, node) in self.m.nodes.iter_mut().enumerate() {
+            for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
+                *b = None;
+                self.done.lost.push(n);
+            }
+        }
+        for (l, &((n, i), source)) in self.late.open.iter().enumerate() {
+            if source == (g, 0) && !self.late.done[l] {
+                self.late.done[l] = true;
+                self.m.nodes[n].bound[i] = None;
+                self.done.lost.push(n);
+            }
+        }
+    }
+
     /// Whether the open functions of node `o` call, at any depth, ones not crossed yet.
     fn calls_pending(&self, o: usize) -> bool {
         let (mut seen, mut todo) = (HashSet::from([o]), vec![o]);

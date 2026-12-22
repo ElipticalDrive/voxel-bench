@@ -755,6 +755,27 @@ pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
     ("unopenable", decl)
 }
 
+/// Faults, each a program's text (of names no other has) with how every refusal of it begins, are
+/// refused alone as they say, and all in one graph as each is alone: none hides another or says
+/// more beside it. No code of any is made.
+pub fn refused_beside_each_other(lib: &Library, faults: &[(&str, &[&str])]) {
+    let said = |text: &str| -> Vec<String> {
+        let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut said: Vec<String> = Program::refused(&g, lib, Options::default()).iter().map(|e| e.to_string()).collect();
+        said.sort();
+        said
+    };
+    let mut alone = vec![];
+    for (text, begins) in faults {
+        let own = said(text);
+        let as_stated = own.len() == begins.len() && begins.iter().all(|b| own.iter().any(|s| s.starts_with(b)));
+        assert!(as_stated, "{text}{begins:?}: {own:#?}");
+        alone.extend(own);
+    }
+    alone.sort();
+    assert_eq!(said(&faults.iter().map(|f| f.0).collect::<String>()), alone);
+}
+
 /// The edge type the node type planted by [`formless`] gives.
 pub struct Formless;
 

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::{asynchronous, backend::Plan, graph::Graph, model::{Access, Read}};
+use crate::{asynchronous, backend::Plan, graph::{EdgeSpec, Graph}, model::{Access, Read}};
 use super::{Program, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
 
 /// How an edge of the graph came out of compilation.
@@ -160,11 +160,19 @@ impl std::fmt::Display for EdgeHow {
     }
 }
 
-/// Refuses the edges of `graph` marked `fuse` or `apart` in vain, by how they came out
+/// An edge of a graph and the input (node, input) it binds.
+pub(super) type BoundEdge<'g> = (&'g EdgeSpec, (usize, usize));
+
+/// The edges of `graph` bound, by the input each binds (`ends`).
+pub(super) fn bound<'g>(graph: &'g Graph, ends: &[Option<(usize, usize)>]) -> Vec<BoundEdge<'g>> {
+    graph.edges.iter().zip(ends).filter_map(|(e, end)| Some((e, (*end)?))).collect()
+}
+
+/// Refuses those of `edges` marked `fuse` or `apart` in vain, by how they came out
 /// (`shown`, one per edge); `fuse`: whether fusion is on.
-pub(super) fn check_marks(graph: &Graph, shown: &[EdgeShown], fuse: bool) -> Result<(), Vec<Invalid>> {
+pub(super) fn check_marks(edges: &[BoundEdge], shown: &[EdgeShown], fuse: bool) -> Result<(), Vec<Invalid>> {
     let mut errors = vec![];
-    for (e, shown) in graph.edges.iter().zip(shown) {
+    for ((e, _), shown) in edges.iter().zip(shown) {
         match (&shown.how, e.fuse) {
             (EdgeHow::Stored(reason), Some(true)) if fuse => {
                 errors.push(invalid(&shown.edge, format!("marked `fuse`, and it cannot be: {reason}")))
@@ -179,23 +187,20 @@ pub(super) fn check_marks(graph: &Graph, shown: &[EdgeShown], fuse: bool) -> Res
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
-/// How each edge of `graph` came out (see [`EdgeHow`]); `ends` gives the input each binds.
+/// How each of `edges` of `graph` came out (see [`EdgeHow`]).
 pub(super) fn edge_report(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
     graph: &Graph,
-    ends: &[Option<(usize, usize)>],
+    edges: &[BoundEdge],
     inline: &HashSet<(usize, usize, usize)>,
     why: &Refusals,
 ) -> Vec<EdgeShown> {
-    graph
-        .edges
+    edges
         .iter()
-        .zip(ends)
-        .map(|(e, end)| {
+        .map(|&(e, (n, input))| {
             let edge = graph.edge_said(e);
-            let (n, input) = end.expect("every edge is bound once the graph compiles this far");
             let reads = plan.nodes[n].decl.functions.iter().flat_map(|f| &f.reads);
             let calls = reads.clone().any(|r| {
                 *r == Read::Input {

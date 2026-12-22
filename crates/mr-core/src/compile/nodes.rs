@@ -1,6 +1,6 @@
 //! The nodes of a program being compiled: made from the graph's, and added by the system.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
@@ -85,6 +85,8 @@ pub(super) struct Making<'a> {
     /// The functions of nodes made without a feature, each with its index among the
     /// component's own (by which the node object is called).
     pub(super) feature_own: Vec<(Call, usize)>,
+    /// The nodes of the graph (by id) refused, of which nothing says what they are made of.
+    pub(super) unmade: HashSet<String>,
 }
 
 impl Making<'_> {
@@ -187,13 +189,13 @@ pub(crate) struct Planned {
 }
 
 /// Every node of `graph` checked, no object made and no engine opened: per node, what it is
-/// made of ([`make_nodes`] makes it), none where that is not known of every node; and every
-/// refusal found, those that leave it known hiding none of the checks after.
+/// made of ([`make_nodes`] makes it), none where that is not known (what is bound to it is said
+/// nothing of, the other nodes are checked); and every refusal found.
 pub(crate) fn plan_nodes(
     graph: &Graph,
     lib: &Library,
     (arrivals, gates, inputs): (&[Arrival], &[Gate], &[Input]),
-) -> (Option<Vec<Planned>>, Vec<Invalid>) {
+) -> (Vec<Option<Planned>>, Vec<Invalid>) {
     let given = Given { arrivals, gates, inputs };
     let devices = Devices::of(lib);
     let mut errors = vec![];
@@ -202,31 +204,36 @@ pub(crate) fn plan_nodes(
     for (k, spec) in graph.nodes.iter().enumerate() {
         if graph.nodes[..k].iter().any(|n| n.id == spec.id) {
             errors.push(invalid(&spec.id, "a second node with this id"));
+            planned.push(None);
             continue;
         }
         if crate::split::untyped(spec, lib) {
+            planned.push(None);
             continue;
         }
         match checked(graph, lib, given, &units, &devices, spec, &mut errors) {
             Ok((decl, own, chosen)) => {
                 let knobs = knobs_of(lib, graph, spec, &decl, &mut errors);
-                planned.push(Planned { decl, own, chosen, knobs });
+                planned.push(Some(Planned { decl, own, chosen, knobs }));
             }
-            Err(e) => errors.push(e),
+            Err(e) => {
+                errors.push(e);
+                planned.push(None);
+            }
         }
     }
-    ((planned.len() == graph.nodes.len()).then_some(planned), errors)
+    (planned, errors)
 }
 
 /// The nodes of `graph` as `planned` ([`plan_nodes`] of it), opening the engines they run on
-/// beside those of `reuse`; no object made ([`Object`]). With them, the engines not opened: the
-/// nodes lack those.
+/// beside those of `reuse`; no object made ([`Object`]). With them, the engines not opened: a
+/// node on one runs on nothing known.
 pub(super) fn make_nodes<'a>(
     graph: &Graph,
     lib: &'a Library,
     given: Given,
     reuse: &[Engine],
-    planned: &[Planned],
+    planned: &[Option<Planned>],
 ) -> (Making<'a>, Vec<Invalid>) {
     let devices = Devices::of(lib);
     let mut errors = vec![];
@@ -239,8 +246,10 @@ pub(super) fn make_nodes<'a>(
         slot_count: 0,
         empty: HashMap::new(),
         feature_own: vec![],
+        unmade: graph.nodes.iter().zip(planned).filter(|(_, p)| p.is_none()).map(|(n, _)| n.id.clone()).collect(),
     };
-    for (spec, Planned { decl, own, chosen, knobs }) in graph.nodes.iter().zip(planned) {
+    let made = graph.nodes.iter().zip(planned).filter_map(|(n, p)| Some((n, p.as_ref()?)));
+    for (spec, Planned { decl, own, chosen, knobs }) in made {
         let n = m.nodes.len();
         m.feature_own.extend(own.iter().enumerate().filter(|&(f, &k)| f != k).map(|(f, &k)| ((n, f), k)));
         let mut engines = vec![];
@@ -249,6 +258,9 @@ pub(super) fn make_nodes<'a>(
                 Ok(e) => engines.push(e),
                 Err(e) => errors.push(e),
             }
+        }
+        if engines.len() < chosen.len() {
+            engines.clear();
         }
         add_node(&mut m, given, spec, decl.clone(), knobs.clone(), engines);
     }

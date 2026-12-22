@@ -31,14 +31,17 @@ pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, objects: &mut [Object
 /// Checks that every function has code for the engine it runs on, that the engine offers what
 /// it does, and that every value read on another engine can cross; returns the open functions
 /// whose callable value a native caller reads, with that caller's engine, and the engines
-/// shadows are called on, and what it refuses. Where only a node's object can say whether it
-/// takes words, placement goes on as if it did, the refusal kept for [`words_refused`].
+/// shadows are called on, and what it refuses, each with its node. Where only a node's object can
+/// say whether it takes words, placement goes on as if it did, the refusal kept for
+/// [`words_refused`]. What a node of `unsure` does or runs on is not known: its functions are not
+/// placed, nor what it writes.
 pub(super) fn place(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
     states: &[NodeState],
-) -> (Placed, Vec<Invalid>) {
+    unsure: &HashSet<usize>,
+) -> (Placed, Vec<(usize, Invalid)>) {
     let mut p = Placing {
         plan,
         engines,
@@ -50,7 +53,7 @@ pub(super) fn place(
         shadow_engines: HashMap::new(),
         errors: vec![],
     };
-    for (n, node) in plan.nodes.iter().enumerate() {
+    for (n, node) in plan.nodes.iter().enumerate().filter(|(n, _)| !unsure.contains(n)) {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             if decl.domain != Domain::Open {
                 p.todo.extend(exec[n].iter().map(|&e| (n, f, e)));
@@ -84,7 +87,7 @@ struct Placing<'a> {
     todo: Vec<(usize, usize, usize)>,
     native_open: HashMap<Call, usize>,
     shadow_engines: HashMap<usize, HashSet<usize>>,
-    errors: Vec<Invalid>,
+    errors: Vec<(usize, Invalid)>,
 }
 
 impl Placing<'_> {
@@ -134,7 +137,7 @@ impl Placing<'_> {
         let decl = &node.decl.functions[f];
         let (api, native) = (engine.api, engine.facts.native);
         if !node.decl.runs_in(f, api, native) {
-            self.errors.push(Invalid::unfit(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device)));
+            self.errors.push((n, Invalid::unfit(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device))));
             return false;
         }
         if decl.domain == Domain::Open {
@@ -159,7 +162,7 @@ impl Placing<'_> {
             }
         } else if !native {
             if let Err(reason) = engine.backend.offers(plan, n, f) {
-                self.errors.push(Invalid::unfit(plan.name(n, f), reason));
+                self.errors.push((n, Invalid::unfit(plan.name(n, f), reason)));
                 return false;
             }
             for w in &decl.writes {
@@ -167,10 +170,10 @@ impl Placing<'_> {
                     let p = &node.decl.outputs[port];
                     // A port of members is given no value (its members are).
                     if !p.has_members() && p.stored.and_then(|s| s.element(api)).is_none() {
-                        self.errors.push(Invalid::unfit(
+                        self.errors.push((n, Invalid::unfit(
                             plan.name(n, f),
                             format!("its output {} has no stored form in `{api}`", p.category_name()),
-                        ));
+                        )));
                     }
                 }
             }
@@ -191,9 +194,11 @@ impl Placing<'_> {
         match (how, callable) {
             (Access::Calls, true) => self.todo.push((p, g, e)),
             (Access::Calls, false) => {
-                self.errors.push(invalid(at, "is called, and what is bound to it is stored, not open"))
+                self.errors.push((n, invalid(at, "is called, and what is bound to it is stored, not open")))
             }
-            (_, true) => self.errors.push(invalid(at, "is read as stored, and what is bound to it is open")),
+            (_, true) => self.errors.push((n, invalid(at, "is read as stored, and what is bound to it is open"))),
+            // Written nowhere known, whether it crosses is not known.
+            (_, false) if self.exec[p].is_empty() => {}
             (_, false) => {
                 // Rust values pass between native engines as they are; anything else crosses as
                 // words, which code holding words also needs a type for.
@@ -204,7 +209,7 @@ impl Placing<'_> {
                     stored.and_then(|s| s.element(engine.api)).is_some()
                 };
                 if !ok {
-                    self.errors.push(Invalid::unfit(
+                    self.errors.push((n, Invalid::unfit(
                         at,
                         format!(
                             "{} is written in {}, read in {}, and has no stored form to cross",
@@ -212,7 +217,7 @@ impl Placing<'_> {
                             self.engines[self.exec[p][0]].on(),
                             engine.on()
                         ),
-                    ));
+                    )));
                 }
             }
         }

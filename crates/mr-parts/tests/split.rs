@@ -390,12 +390,8 @@ fn what_is_not_split_is_refused_saying_why() {
         let (other, rest): (Vec<_>, Vec<_>) = beside.into_iter().partition(|e| e.starts_with("other: "));
         assert_eq!(rest, said);
         let unbound = |port| format!("other: needs input `{port}`, which is not connected");
-        let mut faults = vec!["other: `binomial_blur` has no knob `zz`".to_string()];
-        // A node of no type leaves nothing to say of what is bound.
-        if !why.starts_with("bare: ") {
-            faults.extend(["colour", "view"].map(unbound));
-        }
-        assert_eq!(other, faults, "{why}");
+        let knob = "other: `binomial_blur` has no knob `zz`".to_string();
+        assert_eq!(other, [knob, unbound("colour"), unbound("view")], "{why}");
     }
     let empty = Structure::default();
     empty.work_group(&[]);

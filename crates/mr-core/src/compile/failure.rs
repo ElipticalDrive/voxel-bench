@@ -37,9 +37,10 @@ impl Invalid {
     }
 }
 
-/// The refusals of a graph, gathered before any code of it is made: each check adds its own, none
-/// hiding another; a check whose refusal leaves nothing for the next to check ends the gathering
-/// with every refusal found.
+/// The refusals of a graph, gathered before any code of it is made: each check adds its own and
+/// hands on what it made beside what it refused, so none hides another; what is refused is marked
+/// where it stands ([`crate::graph::Graph::refused`]), and what follows from it is said by no check
+/// after.
 #[derive(Default)]
 pub(crate) struct Refusals(Vec<Invalid>);
 
@@ -49,15 +50,21 @@ impl Refusals {
         self.0.extend(refused);
     }
 
-    /// What `checked` gives the checks after it, or every refusal found with its own.
-    pub(crate) fn of<T>(&mut self, checked: Result<T, Vec<Invalid>>) -> Result<T, Vec<Invalid>> {
-        checked.map_err(|refused| std::mem::take(&mut self.0).into_iter().chain(refused).collect())
+    /// What a check made beside what it refused, for the checks after it, its refusals added.
+    pub(crate) fn of<T>(&mut self, (made, refused): (T, Vec<Invalid>)) -> T {
+        self.add(refused);
+        made
     }
 
     /// Every refusal found, if one was.
     pub(crate) fn done(self) -> Result<(), Vec<Invalid>> {
         if self.0.is_empty() { Ok(()) } else { Err(self.0) }
     }
+}
+
+/// What a check made, or its refusals if it has any: for who asks one check alone.
+pub(crate) fn unrefused<T>((made, refused): (T, Vec<Invalid>)) -> Result<T, Vec<Invalid>> {
+    if refused.is_empty() { Ok(made) } else { Err(refused) }
 }
 
 /// Set to 1 (as CI does where it installs a GPU), a device that cannot be opened is a fault, not

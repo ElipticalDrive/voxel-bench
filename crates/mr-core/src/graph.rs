@@ -240,6 +240,10 @@ pub struct Graph {
     pub stated: Vec<(End, Vec<(String, f64)>)>,
     /// Per gate's node, the gate it stands for; set by the compiler, never written in the text.
     pub gated: Vec<(String, Through)>,
+    /// The inputs an edge into which is refused already, or comes from what is: the edge stays, and
+    /// no check after says anything of it or of its input left unbound; set by the compiler, never
+    /// written in the text.
+    pub refused: Vec<End>,
     /// A check's graph: a value made inside it says each knob needing recompilation of its type
     /// at [`crate::InputKnob::checked`], not at its default; set by the checks, never written in
     /// the text.

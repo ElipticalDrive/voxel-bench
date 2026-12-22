@@ -500,6 +500,27 @@ fn what_is_no_group_is_refused() {
 }
 
 /// The example of the builder's documentation.
+/// Faults of groups and of values of members, all in one graph: each says what it says alone.
+#[test]
+fn a_fault_of_a_group_is_refused_beside_every_other() {
+    let read = |name: &str, group: &str| {
+        format!("node {name}a = give_u\nnode {name}b = give_v\nnode {name}r = read_inner\ngroup {name} : {group}\nedge {name} -> {name}r.p\noutput {name}o = {name}r.out\n")
+    };
+    let faults: [(String, &[&str]); 7] = [
+        (read("t", "nest inner u=ta.out v=ta.out"), &["t: mismatched types: ta.out carries"]),
+        // Given a node of no component: refused by the node alone.
+        (read("n", "nest inner u=na.out v=nn.out") + "node nn = nothing\n", &["nn: no component `nothing` in the library"]),
+        (read("i", "nest inner u=ia.out v=in") + "input in : nothing\n", &["i: its member `v`: no stored type `nothing`"]),
+        (read("p", "nest inner u=pa.out"), &["pr.p: reads the part(s) v of nest inner, which `p` is not given"]),
+        (read("m", "nest inner u=ma.out v=mb.out") + "node ms = read_u\nedge m -> ms.u\n", &["m.value -> ms.u: mismatched types"]),
+        // A group given a refused one is as refused, and says nothing.
+        (read("o", "nest inner w=oa.out") + "group oo : nest inner=o\nnode os = read_u\nedge oo.inner.u -> os.u\n", &["o: `nest inner` has no member `w`"]),
+        ("node z = read_u\n".into(), &["z: needs input `u`, which is not connected"]),
+    ];
+    let faults: Vec<(&str, &[&str])> = faults.iter().map(|(text, says)| (text.as_str(), *says)).collect();
+    mr_testing::refused_beside_each_other(&library(), &faults);
+}
+
 #[test]
 fn the_example_builds_what_it_says() {
     let s = Structure::default();

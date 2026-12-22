@@ -143,7 +143,7 @@ pub(crate) use arrived::arrived_id;
 pub(crate) use engines::Engine;
 pub(crate) use nodes::plan_nodes;
 pub(crate) use program::Checked;
-pub(crate) use failure::panic_text;
+pub(crate) use failure::{panic_text, unrefused};
 pub(crate) use late::{carried_late, late_id};
 pub(crate) use take_over::Mapping;
 

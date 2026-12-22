@@ -165,11 +165,13 @@ impl<'g> Table<'g> {
     fn in_port(&self, (n, i): At) -> &Port {
         &self.ports[n].as_ref().expect("known").0[i]
     }
-    /// Edges between ports of one type stating parts, as (source output, reader input).
+    /// Edges between ports of one type stating parts, as (source output, reader input); none of those
+    /// refused already.
     fn edges(&self) -> Vec<(At, At)> {
         self.graph
             .edges
             .iter()
+            .filter(|e| !self.graph.refused.contains(&e.to))
             .filter_map(|e| Some((self.output_at(&e.from)?, self.input_at(&e.to)?)))
             .filter(|&(o, i)| self.out_port(o).parts.is_some() && self.out_port(o).ty == self.in_port(i).ty)
             .collect()
@@ -251,9 +253,9 @@ impl<'g> Table<'g> {
                 break;
             }
         }
-        // Whether a reader supports a request is unknown where a node is of no known component
-        // (refused for that elsewhere): then no request is said unsupported.
-        let known = self.ports[..first].iter().all(Option::is_some);
+        // Whether a reader supports a request is unknown where a node is of no known component or
+        // an edge is refused (each said elsewhere): then no request is said unsupported.
+        let known = self.ports[..first].iter().all(Option::is_some) && self.graph.refused.is_empty();
         for (k, spec) in self.graph.inputs.iter().enumerate() {
             let at = (first + k, 0);
             let lacking = out.get(&at).copied().unwrap_or(0) & !read_out.get(&at).copied().unwrap_or(0);
@@ -403,6 +405,12 @@ pub fn stated(graph: &Graph, lib: &Library) -> (HashMap<String, Held>, Vec<Inval
 /// [`crate::features::apply`]: a part read only with a feature is read where the node is made
 /// with it.
 pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
+    crate::compile::unrefused(gathered(graph, lib))
+}
+
+/// [`apply`], and what is refused, the checks after it going on: the input of an edge refused
+/// holds nothing and is marked ([`Graph::refused`](field@Graph::refused)).
+pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Graph, Vec<Invalid>) {
     let t = Table::of(graph, lib);
     let (ids, ports) = (&t.ids, &t.ports);
     let output_at = |e: &End| t.output_at(e);
@@ -515,6 +523,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         graph.edges.iter().any(|e| e.observe.is_some() && output_at(&e.from) == Some(o) && input_at(&e.to) == Some(i))
     };
     let mut given: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut refused_at: Vec<End> = vec![];
     for &(o, i) in &edges {
         let brought = asked_out.get(&o).copied().unwrap_or(0);
         let asked = match in_port(i).has_members() && !observed(o, i) {
@@ -533,8 +542,10 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
         if let Some(e) = bound
             && r & !has != 0
             && typed(&e)
+            && !graph.refused.contains(&e.to)
             && output_at(&e.from).is_none_or(|o| group(o.0).is_none())
         {
+            refused_at.push(e.to.clone());
             errors.push(Invalid::unfit(
                 &e.to,
                 format!(
@@ -555,6 +566,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
             let (port, read) = (in_port(i), reads.get(&i).copied().unwrap_or(0) & lacking != 0);
             let e = graph.edges.iter().find(|e| output_at(&e.from) == Some(o) && input_at(&e.to) == Some(i)).expect("an edge");
             let how = if read { "reads" } else { "carries to a reader" };
+            refused_at.push(e.to.clone());
             errors.push(Invalid::unfit(
                 &e.to,
                 format!(
@@ -592,14 +604,13 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<Graph, Vec<Invalid>> {
     for (n, k) in knobs {
         held[n].knobs = k;
     }
-    for h in &mut held {
+    for (h, id) in held.iter_mut().zip(ids) {
+        h.inputs.retain(|(p, _)| !refused_at.iter().any(|e| e.node == **id && e.port == *p));
         h.inputs.sort();
         h.outputs.sort();
     }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
     let mut out = graph.clone();
     out.held = ids.iter().zip(held).filter(|(_, h)| *h != Held::default()).map(|(id, h)| ((*id).clone(), h)).collect();
-    Ok(out)
+    out.refused.extend(refused_at);
+    (out, errors)
 }

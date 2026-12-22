@@ -16,11 +16,11 @@ use super::{
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{BuildWhen, Form, build_now, to_build, unfit},
     crossed::{Crossings, crossed_shadows, given_after},
-    edges::{EdgeHow, EdgeShown, check_marks, edge_report},
+    edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, Refusals, invalid, panic_text},
     fuse::{fused_schedule, fusions},
-    late::{Late, shadow_copies},
+    late::{LATE, Late, shadow_copies},
     nodes::{Given, Making, Planned, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
     order::order,
@@ -41,15 +41,14 @@ struct MadeAgain {
 /// open functions call; then the other late edges'.
 fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<Invalid>) -> MadeAgain {
     let mut shadow = HashMap::new();
+    // Refused only where the library lacks a component the split found in it: never beside another.
     let arriving = arrived_shadows(m, given.arrivals, &mut shadow).unwrap_or_else(|e| {
         errors.extend(e);
         vec![]
     });
     let arrived_own: HashMap<Call, usize> = arriving.iter().flat_map(|a| a.own.iter().copied()).collect();
-    let crossings = crossed_shadows(m, given.gates, given.arrivals, late, &arrived_own).unwrap_or_else(|e| {
-        errors.extend(e);
-        Crossings::default()
-    });
+    let (crossings, refused) = crossed_shadows(m, given.gates, given.arrivals, late, &arrived_own);
+    errors.extend(refused);
     if let Err(e) = late.make(m, &late.rest()) {
         errors.extend(e);
     }
@@ -153,7 +152,7 @@ impl Program {
             let ((typed, made_with), unsplit) = crate::split::typed(graph, lib);
             refused.add(unsplit);
             let (graph, lib) = (&*typed, &*made_with);
-            let (mut featured, features, origins, lacking) = refused.of(crate::features::apply_with_origins(graph, lib))?;
+            let (mut featured, features, origins, lacking) = refused.of(crate::features::gathered(graph, lib));
             refused.add(lacking);
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
@@ -163,31 +162,29 @@ impl Program {
                     n.knobs.push((knob.clone(), *value));
                 }
             }
-            let (traced, split_of) = refused.of(crate::members::traced(&featured, lib))?;
+            let (traced, split_of) = refused.of(crate::members::gathered(&featured, lib));
             let joined = crate::groups::joins(&featured, &traced, &split_of);
             let featured = traced;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
-            let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib))?;
-            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs))?;
+            let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
+            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs));
             let together = gated.together(&joined);
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
-            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together))?;
+            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together));
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
             // Every producer's part and the caller's checked, no code made: what makes each,
             // kept for where it is made.
             let producers = old.as_ref().map_or(&[][..], |o| &o.producers[..]);
             refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
-            let (planned, wrong) = plan_nodes(&split.callers, lib, given);
-            refused.add(wrong);
-            let Some(planned) = planned else {
-                return Err(refused.done().expect_err("a node of which nothing is known is refused"));
-            };
-            let make_callers = refused.of(Program::checked(&split.callers, lib, options, given, &reuse, &planned, (lines.scheduler(), true)))?;
+            let planned = refused.of(plan_nodes(&split.callers, lib, given));
+            let callers = Program::checked(&split.callers, lib, options, given, &reuse, &planned, (lines.scheduler(), true));
+            let make_callers = callers.map_err(|e| refused.add(e));
             // Directly before any code is made: every refusal of the graph, or none.
             refused.done()?;
+            let Ok(make_callers) = make_callers else { unreachable!("not made only where something is refused") };
             if !make {
                 return Ok(None);
             }
@@ -274,8 +271,9 @@ impl Program {
     /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so),
     /// on the engines `reuse` where it runs on them, no code made (the engines it runs on opened,
     /// and the node objects asked whether they take words made: [`words_refused`]): every refusal
-    /// of it but those of `planned` (none where those leave nothing more to check), or what makes
-    /// its objects, its code and its program. Its making fails only where what is made says so: a
+    /// of it but those of `planned` and those marked in `graph` (none where nothing else is), or
+    /// what makes its objects, its code and its program. A check that needs what is refused of a
+    /// node passes that node over, and only it. Its making fails only where what is made says so: a
     /// backend's build, a mark read from built code, a gate's link that cannot be opened.
     pub(crate) fn checked(
         graph: &Graph,
@@ -283,24 +281,33 @@ impl Program {
         options: Options,
         (arrivals, gates, inputs): Around,
         reuse: &[Engine],
-        planned: &[Planned],
+        planned: &[Option<Planned>],
         (scheduler, callers): (&Arc<Scheduler>, bool),
     ) -> Result<Checked, Vec<Invalid>> {
         let given = Given { arrivals, gates, inputs };
         let (mut m, mut errors) = make_nodes(graph, lib, given, reuse, planned);
-        let mut bound = bind_edges(&mut m, graph, arrivals, &mut errors);
-        let MadeAgain { arriving, crossings, shadow } = made_again(&mut m, given, &mut bound.late, &mut errors);
-        let Crossings { crossed: crossings, own: crossed_own, root: crossed_root } = crossings;
-        let Slots { late, copies, ports, writer } = slots(&mut m, &bound.late.stored, &bound.iterated);
-        offers(&mut m, &ports, &mut errors);
-        let mut outputs = outputs(&m, graph, &mut errors);
-        let observed = observed(&m, graph, &bound, &crossed_root, &arriving, &mut outputs, &mut errors);
-        // Where a node runs on nothing known (refused as it was planned), nothing says how it is
-        // placed.
-        if !errors.is_empty() || m.exec.iter().any(Vec::is_empty) {
-            return Err(errors);
+        let mut edges = bind_edges(&mut m, graph, arrivals, &mut errors);
+        let MadeAgain { arriving, crossings, shadow } = made_again(&mut m, given, &mut edges.late, &mut errors);
+        let Crossings { crossed: crossings, own: crossed_own, root: crossed_root, lost } = crossings;
+        let Slots { late, copies, ports, writer } = slots(&mut m, &edges.late.stored, &edges.iterated);
+        // The nodes of which it is not known what they do or where they run, refused already: an
+        // input bound to what is refused, or left without what it needs, or no engine.
+        let mut unsure = std::mem::take(&mut edges.unsure);
+        unsure.extend(lost);
+        unsure.extend((0..m.nodes.len()).filter(|&n| m.exec[n].is_empty()));
+        for (n, node) in m.nodes.iter_mut().enumerate() {
+            // A late edge whose nodes were refused as they were made.
+            for b in node.bound.iter_mut().filter(|b| **b == Some(LATE)) {
+                *b = None;
+                unsure.insert(n);
+            }
         }
-        let Edges { iterated, ends, .. } = bound;
+        let lacking = offers(&mut m, &ports, &mut errors);
+        let mut outputs = outputs(&m, graph, &mut unsure, &mut errors);
+        let observed = observed(&m, graph, &edges, &crossed_root, &arriving, &mut outputs, &mut unsure, &mut errors);
+        let Edges { mut iterated, ends, .. } = edges;
+        // An input left with no first value starts no rounds.
+        iterated.retain(|it| m.nodes[it.input.0].bound[it.input.1].is_some());
         let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, .. } = m;
         let is_gate = |n: &Node| gates.iter().any(|g| g.node == n.id) && !arrivals.iter().any(|a| a.node == n.id);
         let mut hands_on: HashSet<usize> = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
@@ -322,14 +329,17 @@ impl Program {
             .enumerate()
             .map(|(n, node)| NodeState {
                 // A node writing state is never split: its one engine.
-                owner: (!engines[exec[n][0]].facts.native
-                    && node.decl.functions.iter().any(|f| f.writes_state()))
-                .then_some(exec[n][0]),
+                owner: exec[n]
+                    .first()
+                    .copied()
+                    .filter(|&e| !engines[e].facts.native && node.decl.functions.iter().any(|f| f.writes_state())),
                 ..NodeState::default()
             })
             .collect();
-        let ((mut native_open, shadow_engines, wanted), misplaced) = place(&plan, &engines, &exec, &states);
-        errors.extend(misplaced);
+        let ((mut native_open, shadow_engines, wanted), misplaced) = place(&plan, &engines, &exec, &states, &unsure);
+        let (misplaced, unplaced): (Vec<usize>, Vec<Invalid>) = misplaced.into_iter().unzip();
+        errors.extend(unplaced);
+        let wanted = wanted.into_iter().filter(|(n, _)| !unsure.contains(n)).collect();
         errors.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
         // What observes open functions reads their value, as the system's outputs are read.
         let watched: Vec<(String, usize)> = outputs
@@ -337,15 +347,10 @@ impl Program {
             .cloned()
             .chain(observed.iter().map(|o| (o.0.clone(), plan.nodes[o.1.0].slots[o.1.1])))
             .collect();
-        let ordered = order(&plan, &iterated, &given_after(&plan, &crossings))
-            .and_then(|(full, blocks)| Ok((full, rounds_of(&plan, &iterated, blocks, &outputs)?)));
-        let (full, rounds) = match ordered {
-            Ok(ordered) if errors.is_empty() => ordered,
-            ordered => {
-                errors.extend(ordered.err().into_iter().flatten());
-                return Err(errors);
-            }
-        };
+        let ((full, blocks), refused) = order(&plan, &iterated, &given_after(&plan, &crossings), &unsure);
+        errors.extend(refused);
+        let (rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
+        errors.extend(refused);
         // The slots read beside the functions' reads: what is watched, what rounds feed back.
         let kept: Vec<usize> =
             watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
@@ -372,10 +377,22 @@ impl Program {
             .filter_map(|(e, end)| Some(((*end)?, e.fuse?)))
             .collect();
         let on = options.fuse;
+        // The marks asked of the fused form as it stands before any build: whether an edge fuses
+        // needs both its ends known and placed (not the order, which decides of open functions
+        // alone), so nothing is said of one at a node refused.
+        let refused: HashSet<usize> = unsure.iter().copied().chain(lacking).chain(misplaced).collect();
+        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&refused, &places));
+        let known = |&(_, (n, i)): &(_, (usize, usize))| {
+            let writer = plan.nodes[n].bound[i].and_then(|s| plan.writer.get(&s));
+            !refused.contains(&n) && writer.is_some_and(|w| !refused.contains(&w.0))
+        };
+        let marked: Vec<_> = bound(graph, &ends).into_iter().filter(known).collect();
+        let shown = edge_report(&plan, &engines, &exec, graph, &marked, &inline, &why);
+        errors.extend(check_marks(&marked, &shown, options.fuse).err().into_iter().flatten());
+        if !errors.is_empty() || !unsure.is_empty() {
+            return Err(errors);
+        }
         let shadow_copy = shadow_copies(&plan, &full, &rounds, &states, &shadow_engines);
-        // The marks asked of the fused form as it stands before any build.
-        let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&HashSet::new(), &places));
-        check_marks(graph, &edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why), options.fuse)?;
         let opened = engines.clone();
         let make = move |graph: &Graph, lib: &Library, (arrivals, gates, inputs): Around| {
             let given = Given { arrivals, gates, inputs };
@@ -398,12 +415,13 @@ impl Program {
             // Nodes kept apart: their objects are not of the types their built code takes (a node
             // made by other than its component's code: wrapped, substituted).
             let mut apart = HashSet::new();
+            let bound = bound(graph, &ends);
             let (edges, form, pending, built, build_costs, fused_keys) = loop {
                 let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&apart, &places));
-                let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
+                let edges = edge_report(&plan, &engines, &exec, graph, &bound, &inline, &why);
                 // Checked already as the graph stands: refused here only where built code took a
                 // node apart.
-                check_marks(graph, &edges, options.fuse)?;
+                check_marks(&bound, &edges, options.fuse)?;
                 // The dynamic form runs every function something reads, every output stored.
                 let read = fused_schedule(&plan, &HashSet::new(), &full, &kept);
                 let schedule = if on { fused_schedule(&plan, &inline, &full, &kept) } else { read.clone() };

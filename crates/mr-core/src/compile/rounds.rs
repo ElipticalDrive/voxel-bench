@@ -54,13 +54,13 @@ pub(super) struct Fed {
 
 /// What each block run in rounds feeds and joins after its rounds. An iterated edge carrying
 /// other than emitted items with a stored form, or a value read after the rounds without one,
-/// is a type mismatch.
+/// is a type mismatch: with them, what is refused so.
 pub(super) fn rounds_of(
     plan: &Plan,
     iterated: &[Iterated],
     blocks: Vec<Block>,
     outputs: &[(String, usize)],
-) -> Result<Vec<Rounds>, Vec<Invalid>> {
+) -> (Vec<Rounds>, Vec<Invalid>) {
     let mut errors = vec![];
     let mut all = vec![];
     let how_written = |n: usize, f: usize, p: usize| {
@@ -149,7 +149,7 @@ pub(super) fn rounds_of(
         }
         all.push(Rounds { body, fed, collect });
     }
-    if errors.is_empty() { Ok(all) } else { Err(errors) }
+    (all, errors)
 }
 
 impl Program {

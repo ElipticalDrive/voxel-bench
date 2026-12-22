@@ -16,7 +16,7 @@
 //! edge it is what joins the makers into one producer (as any node reading them would), so each
 //! value of the group arrives whole, its members of one run ([`crate::asynchronous`]).
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::graph::{End, Graph, GroupSpec, INPUT_PORT};
 use crate::{Invalid, Library, Port};
@@ -186,11 +186,29 @@ fn lacks(ty: &str, member: &str, has: &[&str]) -> String {
     format!("`{ty}` has no member `{member}` (it has: {})", has.join(", "))
 }
 
+/// What is refused of what a graph says of groups.
+#[derive(Default)]
+struct Refused {
+    errors: Vec<Invalid>,
+    /// The groups refused, or given what is refused itself: what reads one is said nothing of.
+    groups: HashSet<String>,
+    /// The inputs of the edges refused.
+    inputs: Vec<End>,
+}
+
 /// Every refusal of what `graph` ([`direct`]) says of groups: a group of a type without
 /// members, of a name taken, given no member, one its type lacks, one twice or one of another
 /// type; a reader of a member it has not, or of the whole that has no such input.
-fn refused(graph: &Graph, lib: &Library) -> Vec<Invalid> {
+fn refused(graph: &Graph, lib: &Library) -> Refused {
     let mut errors = vec![];
+    let mut groups = HashSet::new();
+    let mut inputs = vec![];
+    // Refused where it is made a node: one of no known component, an input node read of no known type.
+    let itself = |id: &String| match (graph.nodes.iter().find(|n| n.id == *id), graph.inputs.iter().find(|i| i.name == *id)) {
+        (_, Some(i)) => crate::input::is_read(graph, id) && crate::input::stored_type(lib, &i.ty).is_err(),
+        (Some(n), _) => lib.component(&n.component).is_none(),
+        _ => false,
+    };
     for (k, g) in graph.groups.iter().enumerate() {
         let mut refuse = |why: String| errors.push(Invalid::new(&g.name, why));
         let nodes = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name));
@@ -223,8 +241,9 @@ fn refused(graph: &Graph, lib: &Library) -> Vec<Invalid> {
             }
             let takes = port.member(part);
             match output(graph, lib, from) {
-                // A generic part of no type is refused itself.
-                Err(_) if graph.nodes.iter().any(|n| n.id == from.node && crate::split::untyped(n, lib)) => {}
+                Err(_) if itself(&from.node) => {
+                    groups.insert(g.name.clone());
+                }
                 Err(e) => refuse(format!("its member `{member}`: {e}")),
                 Ok(gives) if gives.ty != takes.ty => refuse(format!(
                     "mismatched types: {from} carries {}, its member `{member}` takes {}",
@@ -235,34 +254,63 @@ fn refused(graph: &Graph, lib: &Library) -> Vec<Invalid> {
             }
         }
     }
+    groups.extend(errors.iter().map(|e| e.at.clone()));
     for e in &graph.edges {
         let at = graph.edge_said(e);
         if graph.group(&e.to.node).is_some() {
+            inputs.push(e.to.clone());
             errors.push(Invalid::new(&at, "a group's members are given where it is stated, not by an edge"));
         }
-        let Some(g) = graph.group(&e.from.node) else { continue };
+        // A member of a group refused is said nothing of.
+        let Some(g) = graph.group(&e.from.node).filter(|g| is_whole(&e.from) || !groups.contains(&g.name)) else { continue };
         if !is_whole(&e.from) {
+            inputs.push(e.to.clone());
             errors.push(Invalid::new(&at, no_member(graph, lib, g, &e.from.port)));
         } else if let Some(c) = graph.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| lib.component(&n.component))
             && !c.inputs.iter().any(|p| p.name == e.to.port)
         {
             let names: Vec<&str> = c.inputs.iter().map(|p| p.name).collect();
+            inputs.push(e.to.clone());
             errors.push(Invalid::new(&e.to, format!("no input `{}` (it has: {})", e.to.port, names.join(", "))));
         }
     }
     for (name, end) in &graph.outputs {
-        if let Some(g) = graph.group(&end.node).filter(|_| !is_whole(end)) {
+        if let Some(g) = graph.group(&end.node).filter(|g| !is_whole(end) && !groups.contains(&g.name)) {
             errors.push(Invalid::new(name, no_member(graph, lib, g, &end.port)));
         }
     }
-    errors
+    Refused { errors, groups, inputs }
 }
 
-/// `graph` as [`direct`] gives it, what it says of groups checked.
-pub(crate) fn checked<'g>(graph: &'g Graph, lib: &Library) -> Result<Cow<'g, Graph>, Vec<Invalid>> {
+/// `graph` as [`direct`] gives it, what it says of groups checked, and what is refused: it is
+/// without the groups refused, what reads those marked ([`Graph::refused`](field@Graph::refused)).
+pub(crate) fn checked<'g>(graph: &'g Graph, lib: &Library) -> (Cow<'g, Graph>, Vec<Invalid>) {
     let g = direct(graph);
-    let errors = if g.groups.is_empty() { vec![] } else { refused(&g, lib) };
-    if errors.is_empty() { Ok(g) } else { Err(errors) }
+    if g.groups.is_empty() {
+        return (g, vec![]);
+    }
+    let Refused { errors, mut groups, inputs } = refused(&g, lib);
+    if errors.is_empty() && groups.is_empty() {
+        return (g, errors);
+    }
+    let mut g = g.into_owned();
+    // A group given a refused one has no value either.
+    loop {
+        let given = |h: &&GroupSpec| !groups.contains(&h.name) && h.members.iter().any(|(_, from)| groups.contains(&from.node));
+        let more: Vec<String> = g.groups.iter().filter(given).map(|h| h.name.clone()).collect();
+        if more.is_empty() {
+            break;
+        }
+        groups.extend(more);
+    }
+    let reads = g.edges.iter().filter(|e| groups.contains(&e.from.node)).map(|e| e.to.clone());
+    let reads: Vec<End> = reads.chain(inputs).collect();
+    g.refused.extend(reads);
+    let mut outputs = std::mem::take(&mut g.outputs);
+    outputs.retain(|(_, e)| !groups.contains(&e.node) && (is_whole(e) || g.group(&e.node).is_none()));
+    g.outputs = outputs;
+    g.groups.retain(|h| !groups.contains(&h.name));
+    (Cow::Owned(g), errors)
 }
 
 /// The output giving member `part` of the whole group `node`, if it is a group given it.

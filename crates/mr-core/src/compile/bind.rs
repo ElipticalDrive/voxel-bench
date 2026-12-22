@@ -1,6 +1,6 @@
 //! The edges of the graph bound: ports by name, inputs to slots, who writes a slot.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{Port, asynchronous::Arrival, graph::{EdgeSpec, End, Graph}, model::{Need, Out, Write}};
 use super::{
@@ -22,11 +22,18 @@ pub(super) struct Edges {
     pub(super) late: Late,
     /// Per edge of the graph, the input it binds (node, input), once bound.
     pub(super) ends: Vec<Option<(usize, usize)>>,
+    /// The inputs (node, input) of edges refused, or from what is: what they are bound to is
+    /// refused already, so nothing more is said of it, unbound or not.
+    refused: HashSet<(usize, usize)>,
+    /// The nodes an input of which is not bound as the graph says or as they need: what they do
+    /// is not known.
+    pub(super) unsure: HashSet<usize>,
 }
 
 /// Binds the edges of `graph`, and checks that every node has the inputs it needs.
 pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], errors: &mut Vec<Invalid>) -> Edges {
-    let mut edges = Edges::default();
+    let refused = graph.refused.iter().filter_map(|e| find(&m.nodes, e, false).ok()).collect();
+    let mut edges = Edges { refused, ..Edges::default() };
     for edge in &graph.edges {
         let end = bind_edge(m, graph, edge, arrivals, &mut edges, errors);
         edges.ends.push(end);
@@ -35,7 +42,7 @@ pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], er
     for it in &edges.iterated {
         let (n, i) = it.input;
         let node = &m.nodes[n];
-        if node.bound[i].is_none() {
+        if node.bound[i].is_none() && !edges.refused.contains(&it.input) {
             errors.push(invalid(
                 &it.at,
                 format!(
@@ -45,9 +52,17 @@ pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], er
             ));
         }
     }
-    for n in &m.nodes {
-        errors.extend(missing_inputs(n));
+    for (n, node) in m.nodes.iter().enumerate() {
+        let missing = missing_inputs(node, |i| edges.refused.contains(&(n, i)));
+        if !missing.is_empty() {
+            edges.unsure.insert(n);
+        }
+        errors.extend(missing);
     }
+    edges.unsure.extend(edges.refused.iter().map(|r| r.0));
+    // What an input refused is fed from round to round is not known either.
+    let Edges { iterated, refused, .. } = &mut edges;
+    iterated.retain(|it| !refused.contains(&it.input));
     edges
 }
 
@@ -72,9 +87,15 @@ fn bind_edge(
             )));
         }
     }
-    let (from, to) = match (find(&m.nodes, &edge.from, true), find(&m.nodes, &edge.to, false)) {
+    let (from, to) = (find(&m.nodes, &edge.from, true), find(&m.nodes, &edge.to, false));
+    if graph.refused.contains(&edge.to) || [&edge.from, &edge.to].iter().any(|e| m.unmade.contains(&e.node)) {
+        edges.refused.extend(to);
+        return None;
+    }
+    let (from, to) = match (from, to) {
         (Ok(f), Ok(t)) => (f, t),
         (f, t) => {
+            edges.unsure.extend(t.iter().map(|t| t.0));
             errors.extend([f.err(), t.err()].into_iter().flatten());
             return None;
         }
@@ -84,11 +105,13 @@ fn bind_edge(
     if out.ty != inp.ty {
         let (carries, takes) = (out.category_name(), inp.category_name());
         errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}", graph.end_said(&edge.from), edge.to)));
+        edges.unsure.insert(to.0);
         return None;
     }
     if edge.iterated {
         if edges.iterated.iter().any(|it| it.input == to) {
             errors.push(invalid(&at, format!("{} already has an iterated edge", edge.to)));
+            edges.refused.insert(to);
             return None;
         }
         edges.iterated.push(Iterated { at, from: graph.end_said(&edge.from), input: to, slot });
@@ -96,6 +119,7 @@ fn bind_edge(
     }
     if m.nodes[to.0].bound[to.1].is_some() {
         errors.push(invalid(&at, format!("{} is already bound", edge.to)));
+        edges.refused.insert(to);
         return None;
     }
     let bound = if edge.late || (edge.asynchronous && !arrivals.iter().any(|a| a.node == edge.from.node)) {
@@ -104,6 +128,8 @@ fn bind_edge(
         let open = open_function(&m.nodes[from.0], from.1).is_some();
         if let Some(reason) = carried_late(out, open) {
             errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", graph.end_said(&edge.from))));
+            edges.refused.insert(to);
+            return None;
         }
         if open {
             edges.late.open.push((to, from));
@@ -189,8 +215,10 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
 
 /// Gives each node what its inputs' providers offer of their types' optional functions; its
 /// object, made from its knobs once the program is checked, chooses its code by them; a reader requiring a
-/// function its provider lacks gets the type's adapter, or is refused without one.
-pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) {
+/// function its provider lacks gets the type's adapter, or is refused without one. Returns the
+/// nodes refused so.
+pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) -> HashSet<usize> {
+    let mut refused = HashSet::new();
     for n in 0..m.nodes.len() {
         let mut offered = vec![];
         for (i, inp) in m.nodes[n].decl.inputs.iter().enumerate() {
@@ -205,6 +233,7 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) 
                 let adapter = inp.type_fn_named(name).is_some_and(|f| !f.adapter.is_empty());
                 if how == crate::Use::Requires && !given.contains(&name) && !adapter {
                     let id = &m.nodes[n].id;
+                    refused.insert(n);
                     errors.push(invalid(
                         id,
                         format!("requires `{name}` of {id}.{}, which its provider does not offer and its type has no adapter for", inp.name),
@@ -216,12 +245,14 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) 
             m.nodes[n].knobs.offered = offered;
         }
     }
+    refused
 }
 
-/// The output nodes of `graph`: name, and the slot each gives.
-pub(super) fn outputs(m: &Making, graph: &Graph, errors: &mut Vec<Invalid>) -> Vec<(String, usize)> {
+/// The output nodes of `graph`: name, and the slot each gives. The node of one refused for having
+/// no stored form is `unsure`: placing it would say so again.
+pub(super) fn outputs(m: &Making, graph: &Graph, unsure: &mut HashSet<usize>, errors: &mut Vec<Invalid>) -> Vec<(String, usize)> {
     let mut outputs = vec![];
-    for (name, e) in &graph.outputs {
+    for (name, e) in graph.outputs.iter().filter(|(_, e)| !m.unmade.contains(&e.node)) {
         let (n, p) = match find(&m.nodes, e, true) {
             Ok(at) => at,
             Err(err) => {
@@ -230,11 +261,12 @@ pub(super) fn outputs(m: &Making, graph: &Graph, errors: &mut Vec<Invalid>) -> V
             }
         };
         let port = &m.nodes[n].decl.outputs[p];
-        outputs.push((name.clone(), m.nodes[n].slots[p]));
         if port.stored.is_some() {
+            outputs.push((name.clone(), m.nodes[n].slots[p]));
             continue;
         }
         let ty = port.category_name();
+        unsure.insert(n);
         errors.push(invalid(e, format!("mismatched types: output `{name}` carries {ty}, which has no stored form")));
     }
     outputs
@@ -243,7 +275,8 @@ pub(super) fn outputs(m: &Making, graph: &Graph, errors: &mut Vec<Invalid>) -> V
 /// The observed edges of `graph`: the value their input takes, handed out as an output node's
 /// is (an iterated edge's: its source's, joined after the rounds), added to `outputs`; those
 /// carrying open functions (and those observed where a producer reads them, `arriving`) are
-/// returned: name, the node and output of the functions, and the slot.
+/// returned: name, the node and output of the functions, and the slot. `unsure` as for [`outputs`].
+#[allow(clippy::too_many_arguments)]
 pub(super) fn observed(
     m: &Making,
     graph: &Graph,
@@ -251,6 +284,7 @@ pub(super) fn observed(
     crossed_root: &HashMap<usize, (usize, usize)>,
     arriving: &[Arriving],
     outputs: &mut Vec<(String, usize)>,
+    unsure: &mut HashSet<usize>,
     errors: &mut Vec<Invalid>,
 ) -> Vec<(String, (usize, usize), usize)> {
     let mut open_observed = vec![];
@@ -270,10 +304,12 @@ pub(super) fn observed(
         };
         // Open functions that crossed a gate: those of the nodes made again past it.
         let (n, p) = crossed_root.get(&n).copied().unwrap_or((n, p));
-        let slot = match edges.iterated.iter().find(|it| it.input == to) {
-            Some(it) if edge.iterated => it.slot,
-            _ => m.nodes[to.0].bound[to.1].expect("a bound edge"),
+        let bound = match edges.iterated.iter().find(|it| it.input == to) {
+            Some(it) if edge.iterated => Some(it.slot),
+            _ => m.nodes[to.0].bound[to.1],
         };
+        // Bound to what is refused, it has no value to hand out.
+        let Some(slot) = bound else { continue };
         // Those that arrived from another program: of the nodes made again for them.
         let (n, p) = arriving.iter().find(|a| a.root == slot).map_or((n, p), |a| first_output(m, a));
         let port = &m.nodes[n].decl.outputs[p];
@@ -281,6 +317,7 @@ pub(super) fn observed(
             open_observed.push((name.clone(), (n, p), slot));
         } else if port.stored.is_none() {
             let ty = port.category_name();
+            unsure.insert(n);
             errors.push(invalid(&at, format!("observed, and it carries {ty}, which has no stored form to hand out")));
         } else {
             outputs.push((name.clone(), slot));
@@ -328,13 +365,13 @@ fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usize), Invali
 }
 
 /// Why `n` lacks inputs it needs: each one it always needs, and each group of alternatives
-/// with none connected.
-fn missing_inputs(n: &Node) -> Vec<Invalid> {
+/// with none connected; but those an edge into which is `refused`.
+fn missing_inputs(n: &Node, refused: impl Fn(usize) -> bool) -> Vec<Invalid> {
     let mut errors = vec![];
     let mut groups: Vec<&str> = vec![];
     for (i, port) in n.decl.inputs.iter().enumerate() {
         match port.need {
-            Need::Always if n.bound[i].is_none() => errors.push(invalid(
+            Need::Always if n.bound[i].is_none() && !refused(i) => errors.push(invalid(
                 &n.id,
                 format!("needs input `{}`, which is not connected", port.name),
             )),
@@ -344,7 +381,7 @@ fn missing_inputs(n: &Node) -> Vec<Invalid> {
     }
     for g in groups {
         let group = (0..n.bound.len()).filter(|&i| n.decl.inputs[i].need == Need::OneOf(g));
-        if group.clone().all(|i| n.bound[i].is_none()) {
+        if group.clone().all(|i| n.bound[i].is_none() && !refused(i)) {
             let names: Vec<_> = group
                 .map(|i| format!("`{}`", n.decl.inputs[i].name))
                 .collect();

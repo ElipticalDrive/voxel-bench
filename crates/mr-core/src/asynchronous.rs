@@ -1245,7 +1245,8 @@ fn visit(
         for r in &g.reads {
             let crate::Read::Input { input, how } = *r else { continue };
             let name = decl.inputs[input].name;
-            let Some((j, e)) = graph.edges.iter().enumerate().find(|(_, e)| e.to.node == spec.id && e.to.port == name) else { continue };
+            let into = |e: &EdgeSpec| e.to.node == spec.id && e.to.port == name && !graph.refused.contains(&e.to);
+            let Some((j, e)) = graph.edges.iter().enumerate().find(|(_, e)| into(e)) else { continue };
             if how != crate::Access::Calls {
                 // A stored value: its words cross beside the nodes', once however many read it.
                 let port = &decl.inputs[input];
@@ -1347,8 +1348,10 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 
 /// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with
 /// none is the caller's part whole. The nodes of each set of `together`
-/// ([`crate::gate::Expanded::together`]) are one part's.
-pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines, together: &[Together]) -> Result<Split, Vec<Invalid>> {
+/// ([`crate::gate::Expanded::together`]) are one part's. And what is refused, the checks after it
+/// going on: an asynchronous edge refused crosses to no part, its input marked in every one
+/// ([`Graph::refused`](field@Graph::refused)).
+pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines, together: &[Together]) -> (Split, Vec<Invalid>) {
     let unsplit = || Split {
         callers: graph.clone(),
         edges: (0..graph.edges.len()).collect(),
@@ -1359,7 +1362,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         queues: vec![],
     };
     if !graph.edges.iter().any(|e| e.asynchronous) {
-        return Ok(unsplit());
+        return (unsplit(), vec![]);
     }
     let index: HashMap<&str, usize> = graph
         .nodes
@@ -1405,16 +1408,19 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         _ => crate::parts::component(lib, graph, n),
     };
     // Observations are outputs of the caller's part, whatever part reads their edges: one name
-    // each.
+    // each. One refused here is made by no part, which would say so again.
+    let mut unobserved: HashSet<usize> = HashSet::new();
     for (k, e) in graph.edges.iter().enumerate() {
         if let Some(name) = &e.observe
             && (graph.outputs.iter().any(|(n, _)| n == name) || graph.edges[..k].iter().any(|d| d.observe.as_ref() == Some(name)))
         {
+            unobserved.insert(k);
             errors.push(invalid(graph.edge_said(e), format!("observed as `{name}`, a name another output has")));
         }
     }
     let mut taken: Vec<Crossing> = vec![];
-    for (i, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.asynchronous) {
+    let mut refused_inputs = graph.refused.clone();
+    for (i, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.asynchronous && !graph.refused.contains(&e.to)) {
         let shown = graph.edge_said(e);
         let (Some(f), Some(t)) = (at(&e.from), at(&e.to)) else {
             for end in [&e.from, &e.to] {
@@ -1422,6 +1428,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     errors.push(invalid(end, format!("no node `{}`", end.node)));
                 }
             }
+            refused_inputs.push(e.to.clone());
             continue;
         };
         let (Some(fc), Some(tc)) = (component(&graph.nodes[f]), component(&graph.nodes[t])) else {
@@ -1443,6 +1450,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     ));
                 }
             }
+            refused_inputs.push(e.to.clone());
             continue;
         };
         let out = &fc.outputs[out_i];
@@ -1467,7 +1475,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             crate::compile::carried_late(out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", graph.end_said(&e.from)))
         };
         match (refused, waiting(e)) {
-            (Some(reason), _) | (None, Err(reason)) => errors.push(invalid(shown, reason)),
+            (Some(reason), _) | (None, Err(reason)) => {
+                errors.push(invalid(shown, reason));
+                refused_inputs.push(e.to.clone());
+            }
             (None, Ok(most)) => taken.push((i, rf, root(&mut parent, t), out.clone(), how, most, None)),
         }
     }
@@ -1517,7 +1528,10 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     for c in &crossed {
         lockstep[c.edge] = Some(lockstep::apart(&judged, c).map_or(Ok(()), Err));
     }
-    if errors.is_empty() && lockstep.contains(&Some(Ok(()))) {
+    // Whether parts are in lockstep needs every asynchronous edge known: with one refused, the
+    // parts are checked apart. Any other refusal is found again in the graph collapsed.
+    let known = !graph.edges.iter().any(|e| e.asynchronous && refused_inputs.contains(&e.to));
+    if known && lockstep.contains(&Some(Ok(()))) {
         return collapsed(graph, lib, gates, inputs, lines, together, &lockstep);
     }
     // Open functions cross as the nodes they are made over: known once it is known which
@@ -1529,10 +1543,14 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             let e = &graph.edges[t.0];
             match closure_of(lib, graph, &component, &at, gates, &arrives, &e.from) {
                 Ok(c) => t.6 = Some(c),
-                Err(reason) => errors.push(invalid(graph.edge_said(e), reason)),
+                Err(reason) => {
+                    errors.push(invalid(graph.edge_said(e), reason));
+                    refused_inputs.push(e.to.clone());
+                }
             }
         }
     }
+    taken.retain(|t| t.4 != Some(Out::Callable) || t.6.is_some());
     // A producer reaching back to itself through the producers reading it.
     let reads: Vec<(usize, usize)> = taken
         .iter()
@@ -1549,9 +1567,6 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         }
         seen.contains(&to)
     };
-    if !errors.is_empty() {
-        return Err(errors);
-    }
     // Per producer, its sources: their ports, how each is written, the parts reading them;
     // last the caller's sources read by producers.
     let the_callers = roots.len();
@@ -1597,6 +1612,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         without: graph.without.clone(),
         held: graph.held.clone(),
         gated: graph.gated.clone(),
+        refused: refused_inputs.clone(),
         ..Graph::default()
     };
     let mut callers_arrivals = vec![];
@@ -1624,6 +1640,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 without: graph.without.clone(),
                 held: graph.held.clone(),
                 gated: graph.gated.clone(),
+                refused: refused_inputs.clone(),
                 ..Graph::default()
             },
             edges: vec![],
@@ -1717,6 +1734,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // handle the observation hands out.
     let mut in_callers = vec![];
     for (i, e) in graph.edges.iter().enumerate() {
+        let e = &EdgeSpec { observe: e.observe.clone().filter(|_| !unobserved.contains(&i)), ..e.clone() };
         let end = if e.asynchronous { &e.to } else { &e.from };
         let Some(k) = in_part(end) else {
             callers.edges.push(e.clone());
@@ -1769,10 +1787,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let observed = Some(name.clone());
         callers_arrivals.push(Arrival { node, ports: vec![port], outs: vec![out], opened: vec![opened], shared: parts[k].shared.clone(), reader: None, observed });
     }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-    Ok(Split {
+    let split = Split {
         callers,
         edges: in_callers,
         arrivals: callers_arrivals,
@@ -1780,7 +1795,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         lockstep,
         parts,
         queues,
-    })
+    };
+    (split, errors)
 }
 
 /// `graph` split with the edges `lockstep` lets go made ordinary ones, their parts one.
@@ -1792,7 +1808,7 @@ fn collapsed(
     lines: &Lines,
     together: &[Together],
     lockstep: &[Option<Result<(), String>>],
-) -> Result<Split, Vec<Invalid>> {
+) -> (Split, Vec<Invalid>) {
     let gone: Vec<usize> = (0..lockstep.len()).filter(|&k| lockstep[k] == Some(Ok(()))).collect();
     let mut one = graph.clone();
     for &k in &gone {
@@ -1800,7 +1816,7 @@ fn collapsed(
         // The knobs of an asynchronous edge: an ordinary one has none.
         one.edges[k].knobs.clear();
     }
-    let mut split = split(&one, lib, gates, inputs, lines, together)?;
+    let (mut split, refused) = split(&one, lib, gates, inputs, lines, together);
     for k in gone {
         split.lockstep[k] = Some(Ok(()));
         let node = &graph.edges[k].from.node;
@@ -1809,7 +1825,7 @@ fn collapsed(
             part.inside.push(node.clone());
         }
     }
-    Ok(split)
+    (split, refused)
 }
 
 impl Split {
@@ -1932,7 +1948,6 @@ impl Split {
             let given = (&part.arrivals[..], gates, inputs);
             let (planned, wrong) = plan_nodes(&part.graph, lib, given);
             refused.extend(wrong);
-            let Some(planned) = planned else { continue };
             match Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, false)) {
                 Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
