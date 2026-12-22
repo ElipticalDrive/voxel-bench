@@ -44,6 +44,9 @@ pub const WEIGHTS: &str = "weights";
 pub const CAST: [&str; 2] = [PLACE, DIRECTION];
 /// The kind of difference of a hit of another cell or material, or a hit for a miss.
 pub const WRONG_CELL: &str = "wrong cell";
+/// The kind of difference of a hit at the same distance in the same cell naming another triangle
+/// ([`Weights`]' id).
+pub const WRONG_TRIANGLE: &str = "wrong triangle";
 
 /// The orientation, as a part of hits: the outward unit normal (all zero where the ray starts
 /// inside a cell).
@@ -130,9 +133,8 @@ impl ElementPart for Weights {
     }
     /// In steps of [`math::UNIT_STEP`], as the place ([`pair_steps`]): the weights are sums of
     /// products of the size of 1 rounded in its steps, so a weight near 0 (a point near an edge)
-    /// counts by 1, not by its own finer steps. Another triangle met is no difference of its own:
-    /// it follows `t`'s ties, as a wrong cell does (triangles met at one `t` in one cell are a tie
-    /// the hit's `t` and cell judge, a wrong one differs there).
+    /// counts by 1, not by its own finer steps. The weights in another triangle are not compared:
+    /// the hit tells another triangle met (its measure, [`WRONG_TRIANGLE`]).
     fn differ(a: &([f32; 2], u32), b: &([f32; 2], u32)) -> Option<Difference> {
         if a.1 != b.1 {
             return None;
@@ -650,7 +652,8 @@ impl<S: Set> Element for Hit<S> {
         }
     }
     /// A wrong cell (another cell or material, or a hit for a miss); else each part held in its
-    /// own measure ([`ElementPart::differ`]), and t in rounding steps.
+    /// own measure ([`ElementPart::differ`]), and t in rounding steps; where t is the same,
+    /// another triangle named ([`WRONG_TRIANGLE`]; at another t it follows from the t).
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         if a.cell != b.cell || a.material != b.material {
             return vec![Difference { kind: WRONG_CELL, steps: None }];
@@ -659,6 +662,8 @@ impl<S: Set> Element for Hit<S> {
         a.parts.differ(&b.parts, &mut out);
         if a.t.to_bits() != b.t.to_bits() {
             out.push(Difference { kind: "t", steps: Some(rounding_steps(a.t, b.t)) });
+        } else if a.part::<Weights>().1 != b.part::<Weights>().1 {
+            out.push(Difference { kind: WRONG_TRIANGLE, steps: None });
         }
         out
     });
@@ -1656,6 +1661,18 @@ pub mod trees;
 
 #[cfg(feature = "planted")]
 pub mod planted;
+
+/// Hits alike but for the triangle they name differ by [`WRONG_TRIANGLE`]; at another t by the t
+/// alone; hits naming one triangle by their weights.
+#[test]
+fn a_hit_naming_another_triangle_is_told() {
+    let hit = |t: f32, w: f32, id: u32| Hit::<Full>::new(t, [0; 3], 1).with::<Weights>(|| ([w, 0.25], id));
+    let kinds = |a, b| (Hit::MEASURE.unwrap())(&a, &b).iter().map(|d| d.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.0, 0.25, 1)), [""; 0]);
+    assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.0, 0.25, 2)), [WRONG_TRIANGLE]);
+    assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.5, 0.25, 2)), ["t"]);
+    assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.0, 0.5, 1)), [WEIGHTS]);
+}
 
 /// The walk references' modes of their cases, worked by hand.
 #[cfg(test)]

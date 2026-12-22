@@ -104,7 +104,7 @@ impl<O: Set> RayQuery<O> for Mesh {
         best.map(|(t, tri, facing, i)| {
             Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material)
                 .orientation(|| tri.orientation(facing))
-                .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i))
+                .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i + 1))
         })
     }
 }
@@ -303,9 +303,10 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "technique")],
-        // Rounding as the other triangle queries' (`triangles::LOSS`), its distance off by
-        // fewer steps where the ray grazes (the largest seen).
-        loss: mr_core::Loss::Rounding(&[("cpu", 331), ("gpu", 331)]),
+        // Rounding as the other triangle queries' (`triangles::LOSS`): where the ray grazes, its
+        // distance off by up to 331 steps, the weights (`triangles::weights`, theirs) by up to
+        // 993: the largest difference seen, on the CPU and on llvmpipe, the weights compared.
+        loss: mr_core::Loss::Rounding(&[("cpu", 993), ("gpu", 993)]),
         cases: mr_core::Cases {
             // Of triangles met at one distance the one whose computed t rounds lower is hit (of
             // equal ones the first listed).
@@ -362,6 +363,18 @@ mod tests {
     fn a_ray_on_an_edge_hits() {
         let tri = Triangle { corners: [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], material: 1, parts: crate::edges::triangles::none() };
         assert_eq!(meet(&tri, [1.0, 1.0, 1.0], [0.0, 0.0, -1.0], 100.0), Some((1.0, true)));
+    }
+
+    /// A hit's weights name the triangle met by its index plus one (0 is no triangle).
+    #[test]
+    fn a_hit_names_the_triangle_met() {
+        let at = |z: f32| Triangle { corners: [[0.0, 0.0, z], [2.0, 0.0, z], [0.0, 2.0, z]], material: 1, parts: crate::edges::triangles::none() };
+        let mesh = Mesh(Arc::new(vec![at(0.0), at(1.0)]), ray_query::BEHIND);
+        for (z, id) in [(-1.0, 1), (2.0, 2)] {
+            let ray = Ray { origin: [0.5, 0.5, z], dir: [0.0, 0.0, -z.signum()] };
+            let hit: Hit<ray_query::Full> = mesh.cast(&ray, 100.0).unwrap();
+            assert_eq!(hit.part::<ray_query::Weights>(), ([0.25, 0.25], id));
+        }
     }
 
     /// After random sequences of meshes (triangles moved, recoloured, added, removed from the
