@@ -116,6 +116,7 @@ fn grid<E: Elem>(types: &'static OnceLock<[ApiType; 1]>, wgsl: &'static str, dec
             types: types.get_or_init(|| [ApiType { api: apis().1, name: wgsl, decls }]),
             ..Stored::new(E::WORDS, upload::<E>, download::<E>)
         })
+        .splits_as_stored(mr_core::Across::Anywhere)
         .code(apis().0, scalar)
 }
 

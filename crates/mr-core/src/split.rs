@@ -4,8 +4,9 @@
 //! **What a type states.** How its value divides into as many pieces as a work group has
 //! members ([`Split::shares`], [`Split::piece`]), how pieces join back ([`Split::join`]), and how
 //! far a piece reads into its neighbours ([`Across`]), which says also which piece answers a query
-//! crossing pieces and what happens where the answer lies in another. A type stating none is
-//! not split.
+//! crossing pieces and what happens where the answer lies in another. A type whose stored form
+//! says it all, each element standing alone, states only the reach ([`Port::splits_as_stored`]).
+//! A type stating none is not split, on a work group or over devices.
 //!
 //! **What a program states.** A work group is a unit ([`crate::UnitSpec::members`]): units standing
 //! in the place of one, a node on it run by each of them. What such a node reads at its own index
@@ -20,7 +21,8 @@
 //! and the join puts what they wrote together, on its own unit.
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::graph::{End, Graph, NodeSpec};
 use crate::{Access, Component, Domain, DynNode, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
@@ -52,8 +54,8 @@ pub trait Split: 'static {
     }
     /// The elements `share` (first, one past the last) of `v`, as a value of its own.
     fn piece(v: &Self::Value, share: [u32; 2]) -> Self::Value;
-    /// The value whose pieces are `pieces`, in order.
-    fn join(pieces: Vec<Self::Value>) -> Self::Value;
+    /// The value whose pieces are `pieces`, in order; `reuse` as [`Stored::download`] takes it.
+    fn join(pieces: Vec<Self::Value>, reuse: Option<Self::Value>) -> Self::Value;
 }
 
 /// Shares as equal as whole lines are.
@@ -62,69 +64,109 @@ fn equal(lines: u32, members: usize) -> Vec<[u32; 2]> {
     (0..members).map(|k| [at(k), at(k + 1)]).collect()
 }
 
-/// A type's [`Split`] as its ports carry it ([`Port::splits`]).
-#[derive(Clone, Copy, Debug)]
+/// A type's split as its ports carry it: its own [`Split`] ([`Port::splits`]), or its stored form
+/// with a reach ([`Port::splits_as_stored`]).
+#[derive(Clone)]
 pub struct Splitting {
-    /// [`Split::REACH`].
+    /// How far a piece reads into its neighbours.
     pub reach: Across,
-    /// [`Split::count`].
-    pub count: fn(&Value) -> usize,
-    /// [`Split::shares`].
-    pub shares: fn(u32, usize) -> Vec<[u32; 2]>,
-    /// [`Split::piece`].
-    pub piece: fn(&Value, [u32; 2]) -> Value,
-    /// [`Split::join`].
-    pub join: fn(Vec<Value>) -> Value,
-    /// The value itself, handed on.
-    pub same: fn(&Value) -> Value,
+    by: Arc<dyn Divides>,
+}
+
+impl std::fmt::Debug for Splitting {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Splitting").field("reach", &self.reach).finish_non_exhaustive()
+    }
 }
 
 impl Splitting {
     /// The split `S`.
     pub fn of<S: Split>() -> Splitting {
-        fn held<S: Split>(v: &Value) -> &S::Value {
-            v.downcast_ref().expect("a value of the type split")
-        }
-        Splitting {
-            reach: S::REACH,
-            count: |v| S::count(held::<S>(v)),
-            shares: S::shares,
-            piece: |v, share| Box::new(S::piece(held::<S>(v), share)),
-            join: |pieces| {
-                let own = |v: Value| *v.downcast::<S::Value>().expect("a piece of the type split");
-                Box::new(S::join(pieces.into_iter().map(own).collect()))
-            },
-            same: |v| Box::new(held::<S>(v).clone()),
-        }
+        Splitting { reach: S::REACH, by: Arc::new(Own::<S>(PhantomData)) }
+    }
+    /// The split every stored form gives, for a type whose elements stand each alone: runs of
+    /// whole elements, their words one after the other.
+    pub fn as_stored(stored: Stored, reach: Across) -> Splitting {
+        Splitting { reach, by: Arc::new(stored) }
+    }
+    /// [`Split::count`].
+    pub fn count(&self, v: &Value) -> usize {
+        self.by.count(v)
+    }
+    /// [`Split::shares`].
+    pub fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
+        self.by.shares(lines, members)
+    }
+    /// [`Split::piece`].
+    pub fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
+        self.by.piece(v, share)
+    }
+    /// [`Split::join`].
+    pub fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
+        self.by.join(pieces, reuse)
+    }
+    /// The value itself, handed on (through its words where only its stored form is known).
+    pub fn same(&self, v: &Value) -> Value {
+        self.by.same(v)
     }
 }
 
-/// How the shares of a node's calls are divided and joined for an output of a port: as its type
-/// states, else as every stored form gives it (one element per index: runs of whole lines, their
-/// words one after the other).
-pub(crate) enum Dividing {
-    Stated(Splitting),
-    Stored(Stored),
+/// What a [`Splitting`] does, over values whose type is not known.
+trait Divides: Send + Sync {
+    fn count(&self, v: &Value) -> usize;
+    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]>;
+    fn piece(&self, v: &Value, share: [u32; 2]) -> Value;
+    fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value;
+    fn same(&self, v: &Value) -> Value;
 }
 
-impl Dividing {
-    pub(crate) fn of(port: &Port) -> Option<Dividing> {
-        port.splitting.map(Dividing::Stated).or(port.stored.map(Dividing::Stored))
-    }
+/// As the type's own [`Split`] says.
+struct Own<S>(PhantomData<fn() -> S>);
 
-    pub(crate) fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
-        match self {
-            Dividing::Stated(s) => (s.shares)(lines, members),
-            Dividing::Stored(_) => equal(lines, members),
-        }
+impl<S: Split> Own<S> {
+    fn held(v: &Value) -> &S::Value {
+        v.downcast_ref().expect("a value of the type split")
     }
+    fn taken(v: Value) -> S::Value {
+        *v.downcast().expect("a value of the type split")
+    }
+}
 
-    /// `pieces` joined; `reuse` as [`Stored::download`] takes it.
-    pub(crate) fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
-        match self {
-            Dividing::Stated(s) => (s.join)(pieces),
-            Dividing::Stored(s) => (s.download)(&pieces.iter().flat_map(s.upload).collect::<Vec<u32>>(), reuse),
-        }
+impl<S: Split> Divides for Own<S> {
+    fn count(&self, v: &Value) -> usize {
+        S::count(Self::held(v))
+    }
+    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
+        S::shares(lines, members)
+    }
+    fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
+        Box::new(S::piece(Self::held(v), share))
+    }
+    fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
+        Box::new(S::join(pieces.into_iter().map(Self::taken).collect(), reuse.map(Self::taken)))
+    }
+    fn same(&self, v: &Value) -> Value {
+        Box::new(Self::held(v).clone())
+    }
+}
+
+/// As the words of the elements lie.
+impl Divides for Stored {
+    fn count(&self, v: &Value) -> usize {
+        (self.upload)(v).len() / self.words
+    }
+    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
+        equal(lines, members)
+    }
+    fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
+        let [first, end] = share.map(|i| i as usize * self.words);
+        (self.download)(&(self.upload)(v)[first..end], None)
+    }
+    fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
+        (self.download)(&pieces.iter().flat_map(self.upload).collect::<Vec<u32>>(), reuse)
+    }
+    fn same(&self, v: &Value) -> Value {
+        (self.download)(&(self.upload)(v), None)
     }
 }
 
@@ -148,7 +190,7 @@ struct HandsOn(Splitting);
 
 impl DynNode for HandsOn {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let v = (self.0.same)(io.value(0).expect("a value bound"));
+        let v = self.0.same(io.value(0).expect("a value bound"));
         io.put_value(0, v);
     }
     fn hands_on(&self) -> bool {
@@ -277,7 +319,7 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> Result<Made<'a>, 
 }
 
 /// Why a value of the type of `port` is not split.
-fn no_split(port: &Port) -> String {
+pub(crate) fn no_split(port: &Port) -> String {
     format!("`{}` states no split: nothing says how a value of it divides into pieces and joins back", port.category_name())
 }
 
@@ -367,7 +409,7 @@ impl<'a> Pieces<'a> {
             for r in &f.reads {
                 let Read::Input { input, how } = *r else { continue };
                 let (port, Some(read)) = (&decl.inputs[input], read[input]) else { continue };
-                let reach = port.splitting.map(|s| s.reach);
+                let reach = port.splitting.as_ref().map(|s| s.reach);
                 match (how, read) {
                     (Access::AtOwn, In::One) => out.push(format!("`{}` is read at each call's own index, so it is taken in pieces: put a `split` before it", port.name)),
                     (Access::AtAny, In::Split | In::Group(_)) if reach == Some(Across::Never) => out.push(format!(

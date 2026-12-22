@@ -24,7 +24,7 @@ pub struct Port {
     /// devices and how code of an API that holds words sees them.
     pub stored: Option<Stored>,
     /// How values of the type divide into pieces and join back, if it states so
-    /// ([`crate::Split`]).
+    /// ([`crate::Split`], or by its stored form).
     pub splitting: Option<crate::Splitting>,
     /// For a type of open functions answering with elements of a stored type (a ray query's
     /// hits): the stored form of a container of them, so code names the element as a stored
@@ -224,6 +224,14 @@ impl Port {
     /// constructor).
     pub fn splits<S: crate::Split>(mut self) -> Port {
         self.splitting = Some(crate::Splitting::of::<S>());
+        self
+    }
+    /// A port of a type whose values divide into pieces as its stored form, stated before
+    /// ([`Port::stored`]), gives them: runs of whole elements, each standing alone, a piece
+    /// reading as far as `reach` into its neighbours (for the edge type's constructor).
+    pub fn splits_as_stored(mut self, reach: crate::Across) -> Port {
+        let stored = self.stored.expect("a stored form, stated before the split by it");
+        self.splitting = Some(crate::Splitting::as_stored(stored, reach));
         self
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge

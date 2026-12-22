@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Domain, Read}, scheduler::Placed, split::Dividing};
+use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Domain, Read}, scheduler::Placed};
 use super::{ALL, Program, Slot, bind::written, failure::Failure, native::{called, io_of}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
@@ -524,8 +524,8 @@ impl Program {
     }
 
     /// Runs function `f` of node `n` split across its engines, one per device it names or per
-    /// member of its work group: each runs its share, as the type written divides ([`Dividing`]),
-    /// and the shares are joined into the whole value as each output's type joins them. The
+    /// member of its work group: each runs its share, as the type written divides
+    /// ([`crate::Splitting`]), and the shares are joined into the whole value as each output's type joins them. The
     /// members of a work group run theirs at once, each on its own cores, where all are native.
     fn split_call(&mut self, n: usize, f: usize) {
         let (engines, members) = (self.exec[n].clone(), self.members[n].clone());
@@ -537,19 +537,19 @@ impl Program {
         };
         // Over a set, as its own type divides.
         let by = match (items, outs.first()) {
-            (Some(input), _) => Dividing::of(&decl.inputs[input]),
-            (None, Some(&slot)) => Dividing::of(&self.plan.ports[slot]),
+            (Some(input), _) => &decl.inputs[input].splitting,
+            (None, Some(&slot)) => &self.plan.ports[slot].splitting,
             (None, None) => return,
         };
+        let by = by.clone().expect("checked: what is split says how");
         let lines = match items {
             Some(input) => {
                 self.bring_read(n, f);
-                let count = self.splitting(n, input).count;
-                self.read_by(n, input).map_or(0, |v| count(v) as u32)
+                self.read_by(n, input).map_or(0, |v| by.count(v) as u32)
             }
             None => self.known_extent(n, f)[1],
         };
-        let shares = by.expect("checked: what is split says how").shares(lines, engines.len());
+        let shares = by.shares(lines, engines.len());
         let mut pieces: Vec<Vec<Value>> = vec![];
         if !members.is_empty() && engines.iter().all(|&e| self.engines[e].facts.native) {
             pieces = self.at_once(n, f, &shares, &members);
@@ -581,8 +581,9 @@ impl Program {
 
     /// The value of `slot` whose pieces, in order, are `pieces`.
     pub(super) fn joined(&mut self, slot: usize, pieces: Vec<Value>) -> Value {
-        let by = Dividing::of(&self.plan.ports[slot]).expect("checked: what is split says how");
-        by.join(pieces, self.last[slot].native.take())
+        let reuse = self.last[slot].native.take();
+        let by = self.plan.ports[slot].splitting.as_ref();
+        by.expect("checked: what is split says how").join(pieces, reuse)
     }
 
     /// Whether nothing but joining parts of this run reads `slot`: they join its pieces.
@@ -595,8 +596,8 @@ impl Program {
     }
 
     /// How the type of input `input` of node `n` splits.
-    fn splitting(&self, n: usize, input: usize) -> crate::Splitting {
-        self.plan.nodes[n].decl.inputs[input].splitting.expect("checked: what is read in pieces says how")
+    fn splitting(&self, n: usize, input: usize) -> &crate::Splitting {
+        self.plan.nodes[n].decl.inputs[input].splitting.as_ref().expect("checked: what is read in pieces says how")
     }
 
     /// The Rust value on input `input` of node `n`.
@@ -620,7 +621,7 @@ impl Program {
         });
         let own: Vec<usize> = own.collect();
         let cut = |&share: &[u32; 2]| -> Vec<(usize, Value)> {
-            own.iter().filter_map(|&i| Some((i, (self.splitting(n, i).piece)(self.read_by(n, i)?, share)))).collect()
+            own.iter().filter_map(|&i| Some((i, self.splitting(n, i).piece(self.read_by(n, i)?, share)))).collect()
         };
         let cut: Vec<Vec<(usize, Value)>> = shares.iter().map(cut).collect();
         let node = &self.plan.nodes[n];

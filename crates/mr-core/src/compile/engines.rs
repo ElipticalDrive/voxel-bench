@@ -155,9 +155,9 @@ fn choose_among(
 
 /// Whether a node of component `c` can be split across devices: every function it runs is
 /// per index of a grid (each call's result depends on its own index only, so shares of the
-/// rows can run anywhere) and writes no state, and each output can be joined through its
-/// stored form. On a work group (`group`; [`crate::split`] says whether its outputs can be joined
-/// there), per item of a set too: a piece of one is a set.
+/// rows can run anywhere) and writes no state, and the type of each output states its split
+/// ([`crate::Splitting`]). On a work group (`group`), per item of a set too: a piece of one is a
+/// set.
 pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
     let how = if group { "is put on a work group" } else { "is split across devices" };
     let over = if group { "a grid or a set" } else { "a grid" };
@@ -178,11 +178,12 @@ pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
                 port,
                 how: Out::One,
             } = *w
-                && crate::split::Dividing::of(&c.outputs[port]).is_none()
+                && c.outputs[port].splitting.is_none()
             {
                 return Err(format!(
-                    "{how}, and its output {} has no stored form to join the shares",
-                    c.outputs[port].category_name()
+                    "{how}, and its output `{}`: {}",
+                    c.outputs[port].name,
+                    crate::split::no_split(&c.outputs[port])
                 ));
             }
         }

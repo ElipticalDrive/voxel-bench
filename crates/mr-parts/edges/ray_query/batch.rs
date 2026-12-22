@@ -30,7 +30,7 @@ impl Split for Batch {
     fn piece(v: &Value, [first, end]: [u32; 2]) -> Value {
         Arc::new(v[first as usize..end as usize].to_vec())
     }
-    fn join(pieces: Vec<Value>) -> Value {
+    fn join(pieces: Vec<Value>, _: Option<Value>) -> Value {
         Arc::new(pieces.iter().flat_map(|p| p.iter().copied()).collect())
     }
 }

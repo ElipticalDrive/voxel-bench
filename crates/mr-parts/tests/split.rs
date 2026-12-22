@@ -142,6 +142,37 @@ fn split_and_join_are_placed_and_observed_as_any_part() {
     assert!(out[0].1 == out[1].1, "the value observed is the one joined");
 }
 
+/// A type stating its split by its stored form alone: its pieces are runs of whole elements and
+/// join back, the memory handed for it taken by the form; a program whose fields all split so
+/// gives its values.
+#[test]
+fn a_type_splits_by_its_stored_form() {
+    let by_form = |p: &mr_core::Port| p.clone().splits_as_stored(mr_core::Across::Anywhere);
+    let tiles = by_form(&mr_parts::library().component("screen_tiles").unwrap().outputs[0]);
+    let (form, split) = (tiles.stored.unwrap(), tiles.splitting.unwrap());
+    let words: Vec<u32> = (0..20).collect();
+    let whole = (form.download)(&words, None);
+    assert_eq!((split.count(&whole), split.shares(5, 2)), (5, vec![[0, 2], [2, 5]]));
+    let pieces: Vec<_> = split.shares(5, 2).into_iter().map(|s| split.piece(&whole, s)).collect();
+    assert_eq!((form.upload)(&pieces[1]), words[8..]);
+    let last = split.same(&whole);
+    assert_eq!((form.upload)(&split.join(pieces, Some(last))), words);
+
+    let mut lib = mr_parts::library();
+    let g = then(&graph("spine"), "fxaa");
+    for (_, make) in lib.components_mut().iter_mut().filter(|c| c.0 == "fxaa") {
+        let mut c = make();
+        c.inputs[0] = by_form(&c.inputs[0]);
+        c.outputs[0] = by_form(&c.outputs[0]);
+        *make = mr_core::component_maker(move || c.clone());
+    }
+    let want = runs(made(&g, &lib, false)).0;
+    for deterministic in [false, true] {
+        let cut = self::split(&g, "after", "colour", gives("fxaa"), 3);
+        assert!(runs(made(&cut, &lib, deterministic)).0 == want, "deterministic {deterministic}: other values");
+    }
+}
+
 /// A knob set while the program runs reaches every member.
 #[test]
 fn a_knob_set_reaches_every_member_of_the_group() {

@@ -82,7 +82,7 @@ impl<T: Element> Split for Field<T> {
     fn piece(v: &Value<T>, [first, end]: [u32; 2]) -> Value<T> {
         Arc::new(Field { values: copies(&v.values[first as usize..end as usize]).collect() })
     }
-    fn join(pieces: Vec<Value<T>>) -> Value<T> {
+    fn join(pieces: Vec<Value<T>>, _: Option<Value<T>>) -> Value<T> {
         let mut values = Vec::with_capacity(pieces.iter().map(|p| p.values.len()).sum());
         for piece in pieces {
             match Arc::try_unwrap(piece) {
