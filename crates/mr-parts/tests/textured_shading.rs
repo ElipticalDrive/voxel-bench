@@ -10,17 +10,22 @@ use mr_testing::unopened;
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
+use mr_core::structure::{Input, Node, Structure};
+use mr_testing::{built, placed, spine};
 
 const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;
 
-/// The techniques newly textured, each with the knobs that make it show the reference's image.
-const TECHNIQUES: &[&str] = &["fog density=0", "sky_shade fall=0", "absorbing_medium red=0 green=0 blue=0"];
+const TECHNIQUES: &[Technique] = &[
+    ("fog", &[("density", 0.0)]),
+    ("sky_shade", &[("fall", 0.0)]),
+    ("absorbing_medium", &[("red", 0.0), ("green", 0.0), ("blue", 0.0)]),
+];
 
 /// A technique's name and its knobs.
-fn named(t: &str) -> (&str, &str) {
-    t.split_once(' ').unwrap_or((t, ""))
-}
+type Technique = (&'static str, &'static [(&'static str, f64)]);
+
+
 
 /// The world of textured blocks (blocks at x = 0, 2, 4 of materials 1, 2, 3): the one world
 /// whose pictures differ by side.
@@ -28,52 +33,72 @@ fn world() -> &'static str {
     mr_testing::pictured_by_side()
 }
 
+/// The view's input: a camera at `eye` looking at `at`, requesting textures where `textured`.
+fn view(s: &Structure, eye: [f32; 3], at: [f32; 3], textured: bool) -> Input<'_> {
+    let [x, y, z] = eye.map(f64::from);
+    let [tx, ty, tz] = at.map(f64::from);
+    let pose = [("x", x), ("y", y), ("z", z), ("tx", tx), ("ty", ty), ("tz", tz)];
+    let side = [("w", f64::from(SIDE)), ("h", f64::from(SIDE))];
+    let view = s.input("camera data").named("view");
+    let view = side.into_iter().chain(pose).fold(view, |view, (name, v)| view.field(name, v));
+    if textured { view.field("textures", 1) } else { view }
+}
+
+/// The node `id` of `component`, `knobs` set on it.
+fn knobbed<'s>(s: &'s Structure, component: &str, id: &str, knobs: &[(&str, f64)]) -> Node<'s> {
+    knobs.iter().fold(s.node(component).named(id), |node, &(knob, v)| node.knob(knob, v))
+}
+
 /// The world's inputs and the shading by `shade` (or the reference's), pictures fed when
 /// `pictures`, the eye at `eye` looking at `at`; the view requesting lighting, and textures
 /// where pictures are fed and `knob` is not ` textures=0`.
-fn scene(eye: [f32; 3], at: [f32; 3], shade: Option<&str>, gpu: bool, pictures: bool, knob: &str) -> String {
-    let [x, y, z] = eye;
-    let [tx, ty, tz] = at;
-    let on = if gpu { " in gpu" } else { "" };
-    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let pics = if pictures { "edge cells -> shade.pictures\n" } else { "" };
-    let asked = format!(" lighting=1{}", textures(pictures, knob));
-    let nodes = match shade {
-        None => "node walk = brute_walk\nnode prim = pixel_rays\nnode shade = material_shade\n".to_string(),
-        Some(s) => {
-            let (name, knobs) = named(s);
-            format!("node walk = dda{on}\nnode prim = primary{on}\nnode shade = {name}{on} {knobs}\n")
+fn scene(
+    eye: [f32; 3],
+    at: [f32; 3],
+    shade: Option<Technique>,
+    gpu: bool,
+    pictures: bool,
+    knob: &str,
+) -> Graph {
+    built(|s| {
+        let kernel = gpu.then(|| s.kernel(&["gpu"]));
+        let view = view(s, eye, at, textures(pictures, knob)).field("lighting", 1);
+        let cells = s.input("world").named("cells");
+        let [walk, prim, shade] = match shade {
+            None => [("brute_walk", "walk"), ("pixel_rays", "prim"), ("material_shade", "shade")]
+                .map(|(component, id)| s.node(component).named(id)),
+            Some((name, knobs)) => [
+                placed(s.node("dda").named("walk"), kernel),
+                placed(s.node("primary").named("prim"), kernel),
+                placed(knobbed(s, name, "shade", knobs), kernel),
+            ],
+        };
+        let cam = s.node("pinhole_camera").named("cam");
+        let store = s.node("dense_grid").named("store");
+        spine(s, view, cells, [cam, store, walk, prim, shade]);
+        if pictures {
+            shade.read("pictures", cells);
         }
-    };
-    format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : world\n\
-         node cam = pinhole_camera\nnode store = dense_grid\n{nodes}\
-         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
-         edge view -> shade.view\n{pics}output image = shade.colour\n"
-    )
+    })
 }
 
-/// The view's knob requesting textures: where pictures are fed and `knob` does not leave them
+/// Whether the view requests textures: where pictures are fed and `knob` does not leave them
 /// out (` textures=0`).
-fn textures(pictures: bool, knob: &str) -> &'static str {
-    if pictures && knob != " textures=0" { " textures=1" } else { "" }
+fn textures(pictures: bool, knob: &str) -> bool {
+    pictures && knob != " textures=0"
 }
 
 /// An image's pixels (r, g, b) and the sources built.
 type Shown = (Vec<[f32; 3]>, Vec<String>);
 
-/// What `text` shows, the world fed; `None` where the device does not open.
-fn image(text: &str) -> Option<Shown> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+/// What `g` shows, the world fed; `None` where the device does not open.
+fn image(g: &Graph) -> Option<Shown> {
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(&g, &recorded::library(&sources), options) {
+    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{text}"),
+        Err(e) => panic!("{e:?}\n{g}"),
     };
     let mut p = Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
@@ -83,13 +108,19 @@ fn image(text: &str) -> Option<Shown> {
     Some((words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect(), built))
 }
 
-/// The technique `shade` with `knobs` on CPU and GPU (where the device opens).
-fn ways(eye: [f32; 3], at: [f32; 3], shade: &str, pictures: bool, knob: &str) -> Vec<(&'static str, Shown)> {
+/// The technique `shade` on CPU and GPU (where the device opens).
+fn ways(
+    eye: [f32; 3],
+    at: [f32; 3],
+    shade: Technique,
+    pictures: bool,
+    knob: &str,
+) -> Vec<(&'static str, Shown)> {
     let mut out = vec![];
     for (name, gpu) in [("cpu", false), ("gpu", true)] {
         match image(&scene(eye, at, Some(shade), gpu, pictures, knob)) {
             Some(s) => out.push((name, s)),
-            None => eprintln!("{shade} {name}: no device, skipped"),
+            None => eprintln!("{} {name}: no device, skipped", shade.0),
         }
     }
     out
@@ -114,8 +145,8 @@ fn each_technique_shows_the_texel_at_the_place_hit() {
         let (eye, at) = ([x, 0.75, -5.0], [x, 0.75, 0.5]);
         let r = reference(eye, at);
         for t in TECHNIQUES {
-            let shade = named(t).0;
-            for (name, (img, _)) in ways(eye, at, t, true, "") {
+            let shade = t.0;
+            for (name, (img, _)) in ways(eye, at, *t, true, "") {
                 let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
                 assert!(close(got, want), "{shade} {name} at x {x}: {got:?}, expected {want:?}");
                 assert!(img.iter().zip(&r).all(|(a, b)| close(*a, *b)), "{shade} {name} differs from the reference at x {x}");
@@ -133,13 +164,13 @@ fn each_technique_seen_aslant_agrees_with_the_reference() {
     let (eye, at) = ([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5]);
     let r = reference(eye, at);
     for t in TECHNIQUES {
-        let shade = named(t).0;
-        for (name, (img, _)) in ways(eye, at, t, true, "") {
+        let shade = t.0;
+        for (name, (img, _)) in ways(eye, at, *t, true, "") {
             let differ = img.iter().zip(&r).filter(|(a, b)| !close(**a, **b)).count();
             assert!(differ * 100 <= img.len(), "{shade} {name}: {differ} pixels differ from the reference");
         }
-        let on = ways(eye, at, shade, true, "");
-        let off = ways(eye, at, shade, true, " textures=0");
+        let on = ways(eye, at, (shade, &[]), true, "");
+        let off = ways(eye, at, (shade, &[]), true, " textures=0");
         for ((name, (a, _)), (_, (b, _))) in on.iter().zip(&off) {
             assert!(a != b, "{shade} {name}: textures change nothing");
         }
@@ -157,9 +188,9 @@ fn without_textures_each_technique_is_as_before() {
     let _keep = mr_core::Keep::new();
     let (eye, at) = ([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5]);
     for t in TECHNIQUES {
-        let shade = named(t).0;
-        let off = ways(eye, at, shade, true, " textures=0");
-        let unfed = ways(eye, at, shade, false, "");
+        let shade = t.0;
+        let off = ways(eye, at, (shade, &[]), true, " textures=0");
+        let unfed = ways(eye, at, (shade, &[]), false, "");
         for ((name, (a, ba)), (_, (b, bb))) in off.iter().zip(&unfed) {
             assert!(a == b, "{shade} {name}: left out and unfed differ");
             assert!(ba == bb, "{shade} {name}: left out builds other sources than unfed");
@@ -177,9 +208,9 @@ fn without_textures_each_technique_is_as_before() {
 /// technique shows), and whether it shows what the reference shows (not where lossy by design).
 struct Sunlit {
     shade: String,
-    knobs: String,
+    knobs: Vec<(&'static str, f64)>,
     reference: String,
-    reference_knobs: String,
+    reference_knobs: Vec<(&'static str, f64)>,
     agrees: bool,
 }
 
@@ -203,7 +234,7 @@ fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
         assert!(has(r, "pictures"), "{reference}: the reference of {name} takes no pictures");
         let knobs = |of: &mr_core::Component| {
             let shared = c.knobs.iter().filter(|k| of.knobs.iter().any(|o| o.name == k.name));
-            shared.map(|k| format!("{}={}", k.name, k.default)).collect::<Vec<_>>().join(" ")
+            shared.map(|k| (k.name, k.default)).collect::<Vec<_>>()
         };
         out.push(Sunlit {
             shade: name.to_string(),
@@ -219,36 +250,51 @@ fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
 /// The one light's strength in each colour, a direction light shining towards -z.
 const SUN: f32 = 0.4;
 
-/// The world's inputs, one direction light towards -z of strength [`SUN`] and the shading by `shade` with
-/// `knobs`, on the GPU where `gpu`, pictures fed when `pictures`, the eye at `eye` looking at
-/// `at`; the view requesting textures where pictures are fed and `knob` is not ` textures=0`.
-fn sunlit(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, gpu: bool, pictures: bool, knob: &str) -> String {
-    let [x, y, z] = eye;
-    let [tx, ty, tz] = at;
-    let on = if gpu { " in gpu" } else { "" };
-    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let pics = if pictures { "edge cells -> shade.pictures\n" } else { "" };
-    let asked = textures(pictures, knob);
-    format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : world lighting.lights.kind=1 lighting.lights.x=0 lighting.lights.y=0 lighting.lights.z=-1 lighting.lights.r={SUN} lighting.lights.g={SUN} lighting.lights.b={SUN}\n\
-         node cam = pinhole_camera\nnode store = dense_grid\n\
-         node walk = dda{on}\nnode prim = primary{on}\nnode shade = {shade}{on} {knobs}\n\
-         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.sky\n\
-         edge cells -> shade.lights\nedge cam.camera -> shade.camera\nedge walk.query -> shade.query\n\
-         edge view -> shade.view\n{pics}output image = shade.colour\n"
-    )
+/// The world's inputs, one direction light towards -z of strength [`SUN`] and the shading by
+/// `shade` with `knobs`, on the GPU where `gpu`, pictures fed when `pictures`, the eye at `eye`
+/// looking at `at`; the view requesting textures where pictures are fed and `knob` is not
+/// ` textures=0`.
+fn sunlit(
+    eye: [f32; 3],
+    at: [f32; 3],
+    shade: &str,
+    knobs: &[(&str, f64)],
+    gpu: bool,
+    pictures: bool,
+    knob: &str,
+) -> Graph {
+    built(|s| {
+        let kernel = gpu.then(|| s.kernel(&["gpu"]));
+        let view = view(s, eye, at, textures(pictures, knob));
+        let sun = f64::from(SUN);
+        let cells = [("kind", 1.0), ("x", 0.0), ("y", 0.0), ("z", -1.0)]
+            .into_iter()
+            .chain([("r", sun), ("g", sun), ("b", sun)])
+            .fold(s.input("world").named("cells"), |cells, (name, v)| {
+                cells.field(&format!("lighting.lights.{name}"), v)
+            });
+        let cam = s.node("pinhole_camera").named("cam");
+        let store = s.node("dense_grid").named("store");
+        let walk = placed(s.node("dda").named("walk"), kernel);
+        let prim = placed(s.node("primary").named("prim"), kernel);
+        let shade = placed(knobbed(s, shade, "shade", knobs), kernel);
+        spine(s, view, cells, [cam, store, walk, prim, shade]);
+        shade.read("sky", cells);
+        shade.read("camera", cam.out("camera"));
+        shade.read("query", walk.out("query"));
+        if pictures {
+            shade.read("pictures", cells);
+        }
+    })
 }
 
 /// The sun-lit technique `shade` with `knobs` on CPU and GPU (where the device opens and it has
 /// code for the GPU: refused as unfit there, skipped).
-fn sunlit_ways(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &str, pictures: bool, knob: &str) -> Vec<(&'static str, Shown)> {
+fn sunlit_ways(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &[(&str, f64)], pictures: bool, knob: &str) -> Vec<(&'static str, Shown)> {
     let mut out = vec![];
     for (name, gpu) in [("cpu", false), ("gpu", true)] {
         let text = sunlit(eye, at, shade, knobs, gpu, pictures, knob);
-        let compiled = Program::compile_with(&Graph::parse(&text).unwrap(), &mr_parts::library(), Options::default());
+        let compiled = Program::compile_with(&text, &mr_parts::library(), Options::default());
         if gpu && compiled.is_err_and(|e| e.iter().all(|i| i.unfit)) {
             eprintln!("{shade} {name}: no code for it, skipped");
             continue;

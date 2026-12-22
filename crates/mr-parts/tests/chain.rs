@@ -37,18 +37,18 @@ fn giving_more(g: &Graph) -> Graph {
         let n = g.nodes.iter().find(|n| n.id == node).unwrap();
         lib.component(&n.component).unwrap().outputs.iter().find(|o| o.name == port).unwrap().category_name()
     };
-    let mut text = g.to_string();
+    let mut made = g.clone();
     let mut given: Vec<String> = g.outputs.iter().map(|(_, e)| ty(&e.node, &e.port)).collect();
     for n in &g.nodes {
         for o in &lib.component(&n.component).unwrap().outputs {
             let t = o.category_name();
             if o.stored.is_some() && !given.contains(&t) {
-                text += &format!("output {}_{} = {}.{}\n", n.id, o.name, n.id, o.name);
+                mr_testing::show(&mut made, &format!("{}_{}", n.id, o.name), &format!("{}.{}", n.id, o.name));
                 given.push(t);
             }
         }
     }
-    Graph::parse_in(&text, &lib).unwrap_or_else(|e| panic!("{e}"))
+    made
 }
 
 /// One frame of `g`'s outputs at [`SIZE`]; `None` where its devices cannot be opened here.

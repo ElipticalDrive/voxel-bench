@@ -18,6 +18,9 @@ use mr_core::{
     Options, Out, Port, Read, Stored, TypeFn, Value, Write,
 };
 use mr_parts::{image::Image, planted};
+use mr_core::structure::Structure;
+use mr_testing::placed;
+use mr_testing::built;
 
 /// The planted table's values; `get(k)` is 0 past them.
 const DATA: [u32; 16] = [0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 9];
@@ -348,14 +351,19 @@ fn library(seen: &Arc<Seen>) -> Library {
 /// A graph of the planted parts over provider `table`, the readers in kernel `gpu` with it if
 /// `gpu`.
 fn planted_graph(table: &str, gpu: bool) -> Graph {
-    let at = if gpu { " in gpu" } else { "" };
-    let text = format!(
-        "{}node n = size\nnode t = {table}{at}\nnode s = seeker{at}\nnode z = zeros{at}\n\
-         edge n.size -> s.size\nedge t.table -> s.table\nedge n.size -> z.size\nedge t.table -> z.table\n\
-         output seek = s.out\noutput zeros = z.out\n",
-        if gpu { "kernel gpu = gpu\n" } else { "" }
-    );
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let n = s.node("size").named("n");
+        let t = placed(s.node(table).named("t"), gpu);
+        let seek = placed(s.node("seeker").named("s"), gpu);
+        let zeros = placed(s.node("zeros").named("z"), gpu);
+        for reader in [seek, zeros] {
+            reader.read("size", n.out("size"));
+            reader.read("table", t.out("table"));
+        }
+        s.output(seek.out("out")).named("seek");
+        s.output(zeros.out("out")).named("zeros");
+    })
 }
 
 /// Whether a GPU opens here.
@@ -439,8 +447,15 @@ fn a_required_function_without_adapter_is_refused() {
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
     for table in ["plain_table", "fast_table"] {
-        let text = format!("node n = size\nnode t = {table}\nnode x = topper\nedge n.size -> x.size\nedge t.table -> x.table\noutput top = x.out\n");
-        let e = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).err().expect("refused");
+        let text = |s: &Structure| {
+            let n = s.node("size").named("n");
+            let t = s.node(table).named("t");
+            let x = s.node("topper").named("x");
+            x.read("size", n.out("size"));
+            x.read("table", t.out("table"));
+            s.output(x.out("out")).named("top");
+        };
+        let e = mr_core::Program::compile(&built(text), &lib).err().expect("refused");
         assert!(e.iter().any(|e| e.reason.contains("requires `top`") && e.reason.contains("no adapter")), "{e:?}");
     }
 }
@@ -495,11 +510,16 @@ fn an_empty_value_offers_what_its_type_says() {
     }
     let own: Vec<u32> = (0..N).map(|k| !DATA.iter().enumerate().any(|(j, &v)| v != 0 && (k..k + 4).contains(&(j as u32))) as u32).collect();
     for (parts, empty) in [("late", 1), ("zero", 0)] {
-        let text = format!(
-            "kernel gpu = gpu\nnode n = size\nnode t = {parts}_fast in gpu\nnode z = {parts}_zeros in gpu\n\
-             edge n.size -> z.size\nedge t.table -> z.table late\noutput zeros = z.out\n"
-        );
-        let mut p = mr_core::Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{parts}: {e:?}"));
+        let text = |s: &Structure| {
+            let gpu = s.kernel(&["gpu"]);
+            let n = s.node("size").named("n");
+            let t = s.node(&format!("{parts}_fast")).named("t").within(gpu);
+            let z = s.node(&format!("{parts}_zeros")).named("z").within(gpu);
+            z.read("size", n.out("size"));
+            z.read("table", t.out("table")).late();
+            s.output(z.out("out")).named("zeros");
+        };
+        let mut p = mr_core::Program::compile(&built(text), &lib).unwrap_or_else(|e| panic!("{parts}: {e:?}"));
         assert_eq!(outputs(&mut p)["zeros"], vec![empty; N as usize], "{parts}: the first frame, the empty value's");
         assert_eq!(outputs(&mut p)["zeros"], own, "{parts}: the provider's own of the frame before");
     }

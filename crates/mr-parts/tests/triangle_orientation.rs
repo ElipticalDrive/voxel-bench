@@ -8,6 +8,7 @@
 //! component's own steps apart.
 use mr_core::math::rounding_steps;
 use mr_core::{Builds, Graph, Options};
+use mr_testing::{built, placed};
 
 const TRI: [[f32; 3]; 3] = [
     [-2.778_094_3, 6.880_267, -0.090_505_6],
@@ -15,27 +16,38 @@ const TRI: [[f32; 3]; 3] = [
     [-1.544_271_5, 3.478_973_4, -4.876_525],
 ];
 
-/// The eye 12 cells off the triangle's middle, one pixel looking at it; `gpu`: the rays and the
-/// query's open function on the GPU.
-fn graph(gpu: bool) -> String {
+fn graph(gpu: bool) -> Graph {
     let c = TRI;
     let m = [0, 1, 2].map(|a| (c[0][a] + c[1][a] + c[2][a]) / 3.0);
     let eye = [m[0] - 12.0, m[1] + 1.0, m[2] + 0.5];
-    let (kernel, at) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-    let corners: Vec<String> = ["a", "b", "c"].iter().zip(c).flat_map(|(n, p)| ["x", "y", "z"].iter().zip(p).map(move |(a, v)| format!("{n}{a}={v:?}"))).collect();
-    format!(
-        "{kernel}input view : camera data w=1 h=1 x={:?} y={:?} z={:?} tx={:?} ty={:?} tz={:?}\n\
-         input mesh : triangles {} material=6\n\
-         node cam = pinhole_camera\nedge view -> cam.view\nnode tris = triangle_query\nnode prim = primary{at}\n\
-         edge mesh -> tris.triangles\nedge cam.camera -> prim.camera\nedge tris.query -> prim.query\n\
-         edge view -> prim.view\noutput hits = prim.hits\n",
-        eye[0], eye[1], eye[2], m[0], m[1], m[2], corners.join(" ")
-    )
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let mut view = s.input("camera data").named("view").field("w", 1).field("h", 1);
+        for (field, v) in ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(m)) {
+            view = view.field(field, f64::from(v));
+        }
+        let mut mesh = s.input("triangles").named("mesh");
+        for (n, p) in ["a", "b", "c"].into_iter().zip(c) {
+            for (a, v) in ["x", "y", "z"].into_iter().zip(p) {
+                mesh = mesh.field(&format!("{n}{a}"), f64::from(v));
+            }
+        }
+        let mesh = mesh.field("material", 6);
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let tris = s.node("triangle_query").named("tris");
+        let prim = placed(s.node("primary").named("prim"), gpu);
+        tris.read("triangles", mesh);
+        prim.read("camera", cam.out("camera"));
+        prim.read("query", tris.out("query"));
+        prim.read("view", view);
+        s.output(prim.out("hits")).named("hits");
+    })
 }
 
 /// The hit's orientation; `None` where the device does not open here.
 fn orientation(gpu: bool) -> Option<[f32; 3]> {
-    let g = Graph::parse(&graph(gpu)).unwrap();
+    let g = graph(gpu);
     let options = Options { builds: Builds::Wait, ..Options::default() };
     let p = mr_testing::compiled(&g, &mr_parts::library(), options)?;
     let mut p = mr_testing::fed(p.unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))));

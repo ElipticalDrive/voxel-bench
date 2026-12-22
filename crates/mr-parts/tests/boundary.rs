@@ -10,6 +10,7 @@ use std::{
 };
 
 use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Stored, Worker, Write, input, worker};
+use mr_testing::built;
 
 const SCREEN: [u32; 2] = [4, 3];
 /// What a worker started by this test serves: a graph's text.
@@ -82,6 +83,20 @@ fn output(p: &mut Program) -> std::sync::Arc<[u32]> {
     out.remove(0).1
 }
 
+/// An input node `i` of type `ty`, its `fields` given, read by the planted node `pass_{k}`,
+/// whose output is the graph's.
+fn passed(ty: &str, k: usize, fields: &[(&str, i32)]) -> Graph {
+    built(|s| {
+        let mut i = s.input(ty).named("i");
+        for &(field, v) in fields {
+            i = i.field(field, v);
+        }
+        let p = s.node(&format!("pass_{k}")).named("p");
+        p.read("in", i);
+        s.output(p.out("out")).named("o");
+    })
+}
+
 /// An input of each stored type, read by a planted node whose output is the graph's: unset it
 /// is the type's empty value; set by the caller, the next frame's output is it and holds; set
 /// again, the next frame changes. The output (of any stored type) is handed over as its stored
@@ -91,8 +106,8 @@ fn output(p: &mut Program) -> std::sync::Arc<[u32]> {
 fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
     let lib = planted();
     for (k, (name, port)) in types().iter().enumerate() {
-        let text = format!("input i : {name}\nnode p = pass_{k}\nedge i -> p.in\noutput o = p.out\n");
-        let mut p = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let text = passed(name, k, &[]);
+        let mut p = Program::compile(&text, &lib).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(p.inputs(), vec![("i".to_string(), name.clone())], "{name}");
         assert_eq!(p.outputs(), vec![("o".to_string(), name.clone())], "{name}");
         let empty = input::empty(port);
@@ -123,8 +138,8 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
         }
         assert!(p.set_input("nobody", &element, a).is_err());
         if let Some(f) = stored.fields.first() {
-            let given = format!("input i : {name} {}=3\nnode p = pass_{k}\nedge i.value -> p.in\noutput o = p.out\n", f.name);
-            let mut p = Program::compile(&Graph::parse(&given).unwrap(), &lib).unwrap();
+            let given = passed(name, k, &[(f.name, 3)]);
+            let mut p = Program::compile(&given, &lib).unwrap();
             let words = output(&mut p);
             // As the type itself stores an element holding the field alone (a type whose words
             // form one structure stores the canonical form of what it is given, as above).
@@ -151,15 +166,25 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
 fn unread_mismatched_and_shown_inputs() {
     let lib = planted();
     let (a, b) = (&types()[0].0, &types()[1].0);
-    let text = format!("input i : {a}\ninput unused : {b}\nnode p = pass_0\nedge i -> p.in\noutput o = p.out\n");
-    let mut p = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap();
+    let text = built(|s| {
+        let i = s.input(a).named("i");
+        s.input(b).named("unused");
+        let p = s.node("pass_0").named("p");
+        p.read("in", i);
+        s.output(p.out("out")).named("o");
+    });
+    let mut p = Program::compile(&text, &lib).unwrap();
     assert_eq!(p.inputs().len(), 1);
     assert!(p.set_input("unused", &InputElement::of(b, &[]), vec![]).is_err());
-    let wrong = format!("input i : {b}\nnode p = pass_0\nedge i -> p.in\noutput o = p.out\n");
-    let errors = Program::compile(&Graph::parse(&wrong).unwrap(), &lib).err().expect("a mismatch compiled");
+    let wrong = passed(b, 0, &[]);
+    let errors = Program::compile(&wrong, &lib).err().expect("a mismatch compiled");
     assert!(errors.iter().any(|e| e.reason.contains("mismatched types")), "{errors:?}");
-    let direct = format!("input i : {a}\noutput o = i\n");
-    let mut p = Program::compile(&Graph::parse(&direct).unwrap(), &lib).unwrap();
+    let shown = |ty: &str| {
+        built(|s| {
+            s.output(s.input(ty).named("i")).named("o");
+        })
+    };
+    let mut p = Program::compile(&shown(a), &lib).unwrap();
     // A graph output asks every part its type states, so the value holds them all.
     let port = types()[0].1.holding(u32::MAX);
     let words = value(&port, 1);
@@ -167,8 +192,8 @@ fn unread_mismatched_and_shown_inputs() {
     p.set_input("i", &element, words.clone()).unwrap();
     let stored = port.stored.unwrap();
     assert_eq!(*output(&mut p), (stored.upload)(&(stored.download)(&words, None)));
-    let unknown = "input i : NoSuchType\noutput o = i\n";
-    let errors = Program::compile(&Graph::parse(unknown).unwrap(), &lib).err().expect("an unknown type compiled");
+    let unknown = shown("NoSuchType");
+    let errors = Program::compile(&unknown, &lib).err().expect("an unknown type compiled");
     assert!(errors.iter().any(|e| e.reason.contains("no stored type")), "{errors:?}");
 }
 
@@ -226,15 +251,15 @@ fn child() {
 fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     let text = graph_text("spine");
     let lib = mr_parts::library();
-    let (name, element, words) = moved(&Graph::parse(&text).unwrap(), &lib, 3.0);
-    let source = text.clone();
+    let g = graph("spine");
+    let (name, element, words) = moved(&g, &lib, 3.0);
+    let source = g.clone();
     let thread = Renderer::start("thread", move || {
-        Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}"))
+        Program::compile(&source, &mr_parts::library()).map_err(|e| format!("{e:?}"))
     });
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
     let process = Worker::start("process", command, &text);
-    let g = Graph::parse(&text).unwrap();
     let inputs: Vec<(String, String)> = mr_parts::inputs_of(&g);
     // The worlds fed to each, alike.
     let (mut fed_thread, mut fed_process) = (mr_testing::feeder(&inputs), mr_testing::feeder(&inputs));
@@ -263,19 +288,34 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
 #[test]
 fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
-    let spine = graph_text("spine");
-    let text = "input big : camera data w=40 h=30 lighting=1\ninput small : camera data w=16 h=8 lighting=1\n\
-                node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
-                input world : world\nnode store = dense_grid\n\
-                node walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
-                node prim_big = primary\nnode shade_big = face_shade\nnode prim_small = primary\nnode shade_small = face_shade\n\
-                edge cam_big.camera -> prim_big.camera\nedge walk.query -> prim_big.query\nedge prim_big.hits -> shade_big.hits\n\
-                edge cam_small.camera -> prim_small.camera\nedge walk.query -> prim_small.query\nedge prim_small.hits -> shade_small.hits\n\
-                edge big -> prim_big.view\nedge big -> shade_big.view\nedge small -> prim_small.view\nedge small -> shade_small.view\n\
-                edge world -> shade_big.materials\nedge world -> shade_big.lights\n\
-                edge world -> shade_small.materials\nedge world -> shade_small.lights\n\
-                output big_image = shade_big.colour\noutput small_image = shade_small.colour\n";
-    let mut p = mr_testing::fed(Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let spine = graph("spine");
+    let two = built(|s| {
+        let view = |name: &str, w: i32, h: i32| {
+            s.input("camera data").named(name).field("w", w).field("h", h).field("lighting", 1)
+        };
+        let (big, small) = (view("big", 40, 30), view("small", 16, 8));
+        let world = s.input("world").named("world");
+        let store = s.node("dense_grid").named("store");
+        let walk = s.node("dda").named("walk");
+        store.read("changes", world);
+        walk.read("volume", store.out("volume"));
+        for (size, view) in [("big", big), ("small", small)] {
+            let part = |component: &str, name: &str| s.node(component).named(&format!("{name}_{size}"));
+            let cam = part("pinhole_camera", "cam");
+            let prim = part("primary", "prim");
+            let shade = part("face_shade", "shade");
+            cam.read("view", view);
+            prim.read("camera", cam.out("camera"));
+            prim.read("query", walk.out("query"));
+            shade.read("hits", prim.out("hits"));
+            prim.read("view", view);
+            shade.read("view", view);
+            shade.read("materials", world);
+            shade.read("lights", world);
+            s.output(shade.out("colour")).named(&format!("{size}_image"));
+        }
+    });
+    let mut p = mr_testing::fed(Program::compile(&two, &lib).unwrap_or_else(|e| panic!("{e:?}")));
     for fused in p.edges().iter().filter(|e| e.edge.contains(".hits")) {
         assert_eq!(fused.how, mr_core::EdgeHow::Fused, "{fused}");
     }
@@ -285,7 +325,7 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
             let o = out.iter().find(|o| o.name == name).unwrap();
             assert_eq!(o.extent, Some([w, h]), "{name}");
             assert_eq!(o.words.len(), (w * h * 3) as usize, "{name}");
-            let mut alone = mr_testing::fed(Program::compile(&Graph::parse(&spine).unwrap(), &lib).unwrap());
+            let mut alone = mr_testing::fed(Program::compile(&spine, &lib).unwrap());
             mr_parts::set_size(&mut alone, [w, h]).unwrap();
             alone.frame().unwrap();
             let theirs = alone.frame().unwrap().into_iter().find(|o| o.name == "image").unwrap();
@@ -380,9 +420,9 @@ fn the_look_the_world_feeds_shades_the_frame() {
 /// without those input nodes is refused, saying which inputs its shading node lacks.
 #[test]
 fn a_graph_without_the_look_cannot_shade() {
-    let text = graph_text("spine");
-    let text: Vec<&str> = text.lines().filter(|l| !l.starts_with("edge world.value -> shade.")).collect();
-    let err = Program::compile(&Graph::parse(&text.join("\n")).unwrap(), &mr_parts::library()).err().expect("refused");
+    let mut g = graph("spine");
+    g.edges.retain(|e| e.from.node != "world" || e.to.node != "shade");
+    let err = Program::compile(&g, &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
 }
@@ -446,8 +486,8 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     assert!(sink::connect(&named, &[(headless.name.clone(), Sink::Window)], false, &dir, false).is_err());
     assert!(sink::connect(&named, &[("nobody".into(), Sink::Nowhere)], true, &dir, false).is_err());
     // The window's renderer on a thread gives the same words.
-    let source = mr_testing::graph_text(path);
-    let thread = Renderer::start("window", move || Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}")));
+    let source = g.clone();
+    let thread = Renderer::start("window", move || Program::compile(&source, &mr_parts::library()).map_err(|e| format!("{e:?}")));
     let mut inputs = mr_parts::sized(&g, size).unwrap();
     inputs.extend(mr_testing::feeder(&mr_parts::inputs_of(&g)).values());
     let shot = thread.shoot_with(vec![], inputs, true).wait().unwrap().outputs.unwrap();

@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
+use crate::structure::Structure;
 use crate::{Category, Parts, TypePart, input::InputElement};
 
 /// The whole pair, as a node's code never sees it: its members are what is given.
@@ -140,14 +141,26 @@ fn shown(p: &mut Program, id: &str) -> u32 {
 
 #[test]
 fn a_node_reading_one_member_is_given_it_alone_and_a_member_nothing_reads_is_not_fed() {
-    let text = "input p : pair\nnode r = read_a\nedge p -> r.p\noutput shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let p = s.input("pair").named("p");
+        let r = s.node("read_a").named("r");
+        r.read("p", p);
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(p.inputs(), [("p.a".to_string(), "pair a".to_string())]);
     p.set_input("p.a", &InputElement::of("pair a", &[]), vec![7]).unwrap();
     assert_eq!(shown(&mut p, "r"), 107);
-    let both = "input p : pair\nnode r = read_a\nnode s = read_b\nedge p -> r.p\nedge p -> s.p\n\
-                output shown = r.out\noutput also = s.out\n";
-    let mut p = Program::compile(&Graph::parse(both).unwrap(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
+    let both = |s: &Structure| {
+        let p = s.input("pair").named("p");
+        let r = s.node("read_a").named("r");
+        let s_2 = s.node("read_b").named("s");
+        r.read("p", p);
+        s_2.read("p", p);
+        s.output(r.out("out")).named("shown");
+        s.output(s_2.out("out")).named("also");
+    };
+    let mut p = Program::compile(&built(both), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     let names: Vec<String> = p.inputs().into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["p.a", "p.b"]);
     p.set_input("p.b", &InputElement::of("pair b", &[]), vec![9]).unwrap();
@@ -156,8 +169,13 @@ fn a_node_reading_one_member_is_given_it_alone_and_a_member_nothing_reads_is_not
 
 #[test]
 fn a_node_giving_members_makes_only_those_read_and_its_reader_gets_its_own() {
-    let text = "node g = give\nnode r = read_b\nedge g.out -> r.p\noutput shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let g = s.node("give").named("g");
+        let r = s.node("read_b").named("r");
+        r.read("p", g.out("out"));
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(GIVEN.load(Ordering::SeqCst), 2, "only b is held, so only b is given");
     assert_eq!(shown(&mut p, "r"), 105);
 }
@@ -213,9 +231,15 @@ fn carrying() -> Library {
 
 #[test]
 fn a_node_carrying_a_type_of_members_hands_on_the_members_its_readers_read_alone() {
-    let text = "input p : pair\nnode c = pass\nnode r = read_b\nedge p -> c.p\nedge c.out -> r.p\n\
-                output shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &carrying()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let p = s.input("pair").named("p");
+        let c = s.node("pass").named("c");
+        let r = s.node("read_b").named("r");
+        c.read("p", p);
+        r.read("p", c.out("out"));
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &carrying()).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(p.inputs(), [("p.b".to_string(), "pair b".to_string())], "only b is read through the carrier");
     p.set_input("p.b", &InputElement::of("pair b", &[]), vec![4]).unwrap();
     assert_eq!(shown(&mut p, "r"), 104);
@@ -223,8 +247,13 @@ fn a_node_carrying_a_type_of_members_hands_on_the_members_its_readers_read_alone
 
 #[test]
 fn an_observed_edge_of_a_type_of_members_is_observed_as_each_member_under_its_own_name() {
-    let text = "node g = give\nnode r = read_b\nedge g.out -> r.p observe seen\noutput shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &carrying()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let g = s.node("give").named("g");
+        let r = s.node("read_b").named("r");
+        r.read("p", g.out("out")).observe("seen");
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &carrying()).unwrap_or_else(|e| panic!("{e:?}"));
     let mut names: Vec<String> = p.observed().into_iter().map(|o| o.0).collect();
     names.sort();
     assert_eq!(names, ["seen.a", "seen.b"], "an observed edge holds every part, each member observed");
@@ -423,16 +452,26 @@ fn nested() -> Library {
 fn given_and_shown(read: &str) -> (u32, u32, Vec<String>) {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let text = format!("node g = give_nest\nnode r = {read}\nedge g.out -> r.n\noutput shown = r.out\n");
-    let mut p = Program::compile(&Graph::parse(&text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let g = s.node("give_nest").named("g");
+        let r = s.node(read).named("r");
+        r.read("n", g.out("out"));
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
     let given = NESTED.load(Ordering::SeqCst);
     (given, shown(&mut p, "r"), p.made_from())
 }
 
 #[test]
 fn a_member_that_is_a_type_of_members_stands_as_its_own_members_held_in_turn() {
-    let text = "input n : nest\nnode r = read_u\nedge n -> r.n\noutput shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let n = s.input("nest").named("n");
+        let r = s.node("read_u").named("r");
+        r.read("n", n);
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(p.inputs(), [("n.inner.u".to_string(), "nest inner u".to_string())], "only the member of the member read is fed");
     p.set_input("n.inner.u", &InputElement::of("nest inner u", &[]), vec![7]).unwrap();
     assert_eq!(shown(&mut p, "r"), 107);
@@ -443,8 +482,13 @@ fn a_member_with_a_part_on_demand_holds_it_only_where_it_is_read() {
     let edge = || vec!["g.out -> r.n".to_string()];
     assert_eq!(given_and_shown("read_plain"), (4, 106, edge()), "plain alone, without its extra");
     assert_eq!(given_and_shown("read_extra"), (4 | 8, 167, edge()), "plain with its extra");
-    let text = "input n : nest\nnode r = read_extra\nedge n -> r.n\noutput shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let n = s.input("nest").named("n");
+        let r = s.node("read_extra").named("r");
+        r.read("n", n);
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(p.inputs(), [("n.plain".to_string(), "nest plain".to_string())]);
     p.set_input("n.plain", &InputElement::of("nest plain", &["extra"]), vec![2, 3]).unwrap();
     assert_eq!(shown(&mut p, "r"), 123);
@@ -459,20 +503,33 @@ fn a_part_of_a_member_nobody_reads_is_neither_given_nor_fed() {
 #[test]
 fn knobs_a_type_of_members_states_act_on_the_member_they_name_seeing_every_knob_of_the_node() {
     let set = |p: &mut Program| p.set_input("n.inner.u", &InputElement::of("nest inner u", &[]), vec![7]).unwrap();
-    let shown_with = |knobs: &str| {
-        let text = format!("input n : nest{knobs}\nnode r = read_u\nedge n -> r.n\noutput shown = r.out\n");
-        let mut p = Program::compile(&Graph::parse(&text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    let shown_with = |fields: &[(&str, i32)]| {
+        let text = |s: &Structure| {
+            let mut n = s.input("nest").named("n");
+            for &(name, value) in fields {
+                n = n.field(name, value);
+            }
+            let r = s.node("read_u").named("r");
+            r.read("n", n);
+            s.output(r.out("out")).named("shown");
+        };
+        let mut p = Program::compile(&built(text), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(p.inputs(), [("n.inner.u".to_string(), "nest inner u".to_string())]);
         let given = shown(&mut p, "r");
         set(&mut p);
         (given, shown(&mut p, "r"))
     };
-    assert_eq!(shown_with(""), (100, 107), "at their defaults, as given");
-    assert_eq!(shown_with(" also=2"), (120, 120), "`set` runs at its default, `also` being off its own");
-    assert_eq!(shown_with(" set=3 also=2"), (123, 123));
+    assert_eq!(shown_with(&[]), (100, 107), "at their defaults, as given");
+    assert_eq!(shown_with(&[("also", 2)]), (120, 120), "`set` runs at its default, `also` being off its own");
+    assert_eq!(shown_with(&[("set", 3), ("also", 2)]), (123, 123));
     // A knob reaches no member but the one it names.
-    let text = "input n : nest set=3\nnode r = read_plain\nedge n -> r.n\noutput shown = r.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = |s: &Structure| {
+        let n = s.input("nest").named("n").field("set", 3);
+        let r = s.node("read_plain").named("r");
+        r.read("n", n);
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = Program::compile(&built(text), &nested()).unwrap_or_else(|e| panic!("{e:?}"));
     p.set_input("n.plain", &InputElement::of("nest plain", &[]), vec![6]).unwrap();
     assert_eq!(shown(&mut p, "r"), 106);
 }

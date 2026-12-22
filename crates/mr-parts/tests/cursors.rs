@@ -18,6 +18,7 @@ use mr_core::{
     Io, Library, Options, Out, Port, Read, Stored, TypeFn, Value, Write,
 };
 use mr_parts::{image::Image, planted};
+use mr_testing::{built, placed};
 
 /// The planted table's values, in blocks of four; `get(k)` is 0 past them.
 const DATA: [u32; 16] = [0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 9];
@@ -373,14 +374,17 @@ fn library(seen: &Arc<Seen>) -> Library {
 /// Readers `reader` over each provider of `tables` (nodes `tK`, readers `sK`, outputs
 /// `seekK`), the readers and providers in kernel `gpu` if `gpu`.
 fn planted_graph(tables: &[&str], reader: &str, gpu: bool) -> Graph {
-    let at = if gpu { " in gpu" } else { "" };
-    let mut text = format!("{}node n = size\n", if gpu { "kernel gpu = gpu\n" } else { "" });
-    for (k, t) in tables.iter().enumerate() {
-        text += &format!(
-            "node t{k} = {t}{at}\nnode s{k} = {reader}{at}\nedge n.size -> s{k}.size\nedge t{k}.table -> s{k}.table\noutput seek{k} = s{k}.out\n"
-        );
-    }
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let n = s.node("size").named("n");
+        for (k, table) in tables.iter().enumerate() {
+            let t = placed(s.node(table).named(&format!("t{k}")), gpu);
+            let seek = placed(s.node(reader).named(&format!("s{k}")), gpu);
+            seek.read("size", n.out("size"));
+            seek.read("table", t.out("table"));
+            s.output(seek.out("out")).named(&format!("seek{k}"));
+        }
+    })
 }
 
 /// Whether a GPU opens here.

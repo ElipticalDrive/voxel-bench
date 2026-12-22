@@ -4,35 +4,44 @@
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
+use mr_testing::{built, spine};
 
 const SIDE: u32 = 33;
 
 /// The reference renderer with textures on the world with pictures per side, the view
-/// requesting `asked`, the levels fed when `levels`, seen far away and aslant.
-fn scene(asked: &str, levels: bool) -> String {
-    let lv = if levels { "node lv = picture_levels\nedge cells -> lv.pictures\nedge lv.levels -> shade.levels\n" } else { "" };
-    format!(
-        "input view : camera data w={SIDE} h={SIDE} x=-30 y=12 z=-40 tx=2.5 ty=0.5 tz=0.5 lighting=1 textures=1{asked}\n\
-         input cells : world\n\
-         node cam = pinhole_camera\nnode store = dense_grid\nnode walk = brute_walk\nnode prim = pixel_rays\n\
-         node shade = material_shade\n\
-         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
-         edge view -> shade.view\nedge cells -> shade.pictures\n{lv}\
-         output image = shade.colour\n"
-    )
+/// requesting mip levels when `asked`, the levels fed when `levels`, seen far away and aslant.
+fn scene(asked: bool, levels: bool) -> Graph {
+    built(|s| {
+        let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
+        let view = view.field("x", -30).field("y", 12).field("z", -40).field("tx", 2.5).field("ty", 0.5);
+        let mut view = view.field("tz", 0.5).field("lighting", 1).field("textures", 1);
+        if asked {
+            view = view.field("mip_levels", 1);
+        }
+        let cells = s.input("world").named("cells");
+        let cam = s.node("pinhole_camera").named("cam");
+        let store = s.node("dense_grid").named("store");
+        let walk = s.node("brute_walk").named("walk");
+        let prim = s.node("pixel_rays").named("prim");
+        let shade = s.node("material_shade").named("shade");
+        spine(s, view, cells, [cam, store, walk, prim, shade]);
+        shade.read("pictures", cells);
+        if levels {
+            let lv = s.node("picture_levels").named("lv");
+            lv.read("pictures", cells);
+            shade.read("levels", lv.out("levels"));
+        }
+    })
 }
 
-fn compiled(text: &str) -> Result<Program, String> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+fn compiled(g: &Graph) -> Result<Program, String> {
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    Program::compile_with(&g, &recorded::library(&sources), options).map_err(|e| format!("{e:?}"))
+    Program::compile_with(g, &recorded::library(&sources), options).map_err(|e| format!("{e:?}"))
 }
 
-fn image(text: &str) -> Vec<u32> {
-    let p = compiled(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+fn image(g: &Graph) -> Vec<u32> {
+    let p = compiled(g).unwrap_or_else(|e| panic!("{e}\n{g}"));
     let world = mr_testing::pictured_by_side().to_string();
     let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world.clone())).collect();
     let feeder = mr_parts::feed::Feeder::among(&mr_parts::worlds(), &p.inputs(), &chosen);
@@ -47,9 +56,9 @@ fn image(text: &str) -> Vec<u32> {
 #[test]
 fn the_reference_shows_far_textures_by_their_means() {
     let _keep = mr_core::Keep::new();
-    let plain = image(&scene("", false));
-    let unfed = compiled(&scene(" mip_levels=1", false)).err().expect("requested, no levels fed");
+    let plain = image(&scene(false, false));
+    let unfed = compiled(&scene(true, false)).err().expect("requested, no levels fed");
     assert!(unfed.contains("mip_levels"), "{unfed}");
-    let mipped = image(&scene(" mip_levels=1", true));
+    let mipped = image(&scene(true, true));
     assert_ne!(mipped, plain, "the levels change nothing far away");
 }

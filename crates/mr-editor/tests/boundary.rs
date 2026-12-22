@@ -1,6 +1,7 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, isolation and the check, all by the commands of a script.
 use mr_testing::{unfed, edge_between, graph, graph_text, rays, shown};
+use mr_testing::{built, edge_mut, end, show};
 use std::{
     env, fs,
     path::PathBuf,
@@ -195,8 +196,20 @@ fn fields_are_driven_until_typed() {
 /// The spine with its lights from a second world input, `sky`: a graph of two inputs of type
 /// world.
 fn two_worlds() -> String {
-    let text = graph_text("spine").replace("edge world.value -> shade.lights", "edge sky -> shade.lights");
-    text.replace("input world : world\n", "input world : world\ninput sky : world\n")
+    let mut g = graph("spine");
+    let at = g.inputs.iter().position(|i| i.name == "world").unwrap();
+    let mut sky = g.inputs[at].clone();
+    sky.name = "sky".into();
+    g.inputs.insert(at + 1, sky);
+    edge_mut(&mut g, "world", "shade.lights").from = end("sky");
+    g.to_string()
+}
+
+/// The spine, its rays' hits an output `hits` too.
+fn with_hits() -> String {
+    let mut g = graph("spine");
+    show(&mut g, "hits", &spine_ids().2);
+    g.to_string()
 }
 
 /// The world feeding each input of `e`'s shown graph, by input, sorted.
@@ -385,22 +398,38 @@ fn features_are_rows_of_outputs() {
 
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through
 /// a spine of its own into an output of its own.
-const TWO_VIEWS: &str = "input near : camera data w=64 h=40 lighting=1\ninput far : camera data w=64 h=40 lighting=0\n\
-     input world : world\n\
-     node store = dense_grid\nnode walk = dda\nedge world -> store.changes\nedge store.volume -> walk.volume\n\
-     node cam_n = pinhole_camera\nnode prim_n = primary\nnode shade_n = face_shade\n\
-     edge near -> cam_n.view\nedge cam_n.camera -> prim_n.camera\nedge walk.query -> prim_n.query\n\
-     edge near -> prim_n.view\nedge prim_n.hits -> shade_n.hits\nedge world -> shade_n.materials\n\
-     edge world -> shade_n.lights\nedge near -> shade_n.view\n\
-     node cam_f = pinhole_camera\nnode prim_f = primary\nnode shade_f = face_shade\n\
-     edge far -> cam_f.view\nedge cam_f.camera -> prim_f.camera\nedge walk.query -> prim_f.query\n\
-     edge far -> prim_f.view\nedge prim_f.hits -> shade_f.hits\nedge world -> shade_f.materials\n\
-     edge world -> shade_f.lights\nedge far -> shade_f.view\n\
-     output lit = shade_n.colour\noutput flat = shade_f.colour\n";
+fn two_views() -> String {
+    built(|s| {
+        let near = s.input("camera data").named("near").field("w", 64).field("h", 40);
+        let near = near.field("lighting", 1);
+        let far = s.input("camera data").named("far").field("w", 64).field("h", 40);
+        let far = far.field("lighting", 0);
+        let world = s.input("world").named("world");
+        let store = s.node("dense_grid").named("store");
+        let walk = s.node("dda").named("walk");
+        store.read("changes", world);
+        walk.read("volume", store.out("volume"));
+        for (view, mark, output) in [(near, "n", "lit"), (far, "f", "flat")] {
+            let cam = s.node("pinhole_camera").named(&format!("cam_{mark}"));
+            let prim = s.node("primary").named(&format!("prim_{mark}"));
+            let shade = s.node("face_shade").named(&format!("shade_{mark}"));
+            cam.read("view", view);
+            prim.read("camera", cam.out("camera"));
+            prim.read("query", walk.out("query"));
+            prim.read("view", view);
+            shade.read("hits", prim.out("hits"));
+            shade.read("materials", world);
+            shade.read("lights", world);
+            shade.read("view", view);
+            s.output(shade.out("colour")).named(output);
+        }
+    })
+    .to_string()
+}
 
 #[test]
 fn each_output_shows_the_features_of_its_own_view() {
-    let mut e = editor(TWO_VIEWS);
+    let mut e = editor(&two_views());
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| s.features.len() == 2));
     let views: Vec<_> = open(&e).session.status().unwrap().features.iter().map(|f| (f.output.clone(), f.views.clone())).collect();
     let named = |o: &str, v: &str| (o.to_string(), vec![v.to_string()]);
@@ -440,7 +469,7 @@ fn an_output_is_written_once_off_the_ui_thread() {
     fs::create_dir_all(&dir).unwrap();
     let held = dir.join("hits");
     assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
-    let mut e = editor(&(graph_text("spine") + &format!("output hits = {}\n", spine_ids().2)));
+    let mut e = editor(&with_hits());
     settled(&mut e, SIZE);
     make(&mut e, &[&format!("goes hits file {}", held.display()), "pause"]);
     until(&mut e, SIZE, "idle", |e| !open(e).session.busy());
@@ -468,7 +497,7 @@ fn outputs_go_where_they_are_told() {
     let _ = fs::remove_dir_all(&dir);
     let (ppm, words) = (dir.join("image.ppm"), dir.join("hits"));
     fs::create_dir_all(&dir).unwrap();
-    let mut e = editor(&(graph_text("spine") + &format!("output hits = {}\n", spine_ids().2)));
+    let mut e = editor(&with_hits());
     settled(&mut e, SIZE);
     assert!(says(&lines(&e, "image"), "to view") && says(&lines(&e, "hits"), "to view"));
     assert!(refused(&mut e, "goes seen view").contains("no output node or observed edge"));
@@ -716,14 +745,32 @@ fn textured(e: &Editor) -> &'static str {
 /// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
 /// the world of known pictures.
 fn pictured() -> Editor {
-    let text = "input view : camera data w=64 h=40 x=2 y=1.5 z=-4 tx=2 ty=0.5 tz=0.5 lighting=1 textures=1\n\
-         input cells : world\n\
-         node cam = pinhole_camera\nnode store = dense_grid\nnode walk = dda\nnode prim = primary\nnode shade = face_shade\n\
-         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
-         edge view -> shade.view\nedge cells -> shade.pictures\noutput image = shade.colour\n";
-    let mut e = unchosen(text);
+    let text = built(|s| {
+        let mut view = s.input("camera data").named("view").field("w", 64).field("h", 40);
+        view = view.field("x", 2).field("y", 1.5).field("z", -4);
+        view = view.field("tx", 2).field("ty", 0.5).field("tz", 0.5);
+        view = view.field("lighting", 1).field("textures", 1);
+        let cells = s.input("world").named("cells");
+        let cam = s.node("pinhole_camera").named("cam");
+        let store = s.node("dense_grid").named("store");
+        let walk = s.node("dda").named("walk");
+        let prim = s.node("primary").named("prim");
+        let shade = s.node("face_shade").named("shade");
+        cam.read("view", view);
+        store.read("changes", cells);
+        walk.read("volume", store.out("volume"));
+        prim.read("camera", cam.out("camera"));
+        prim.read("query", walk.out("query"));
+        prim.read("view", view);
+        shade.read("hits", prim.out("hits"));
+        shade.read("materials", cells);
+        shade.read("lights", cells);
+        shade.read("view", view);
+        shade.read("pictures", cells);
+        s.output(shade.out("colour")).named("image");
+    })
+    .to_string();
+    let mut e = unchosen(&text);
     let world = textured(&e);
     make(&mut e, &[&format!("world {world}")]);
     e

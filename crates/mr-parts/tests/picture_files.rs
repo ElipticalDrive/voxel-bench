@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::{recorded, unopened};
+use mr_testing::{built, placed, spine};
 
 /// A file's colour type, bits per sample, palette (RGB triples, empty for none) and rows of
 /// samples, packed as PNG packs them.
@@ -114,36 +115,36 @@ fn world() -> &'static str {
 
 /// The world seen from `eye` looking at `at`, shaded with its pictures: primary rays over the
 /// dda, or (`reference`) the reference rays, walk and shading; on the GPU when `gpu`.
-fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> String {
-    let [x, y, z] = eye;
-    let [tx, ty, tz] = at;
-    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let on = if gpu { " in gpu" } else { "" };
-    let nodes = if reference {
-        "node walk = brute_walk\nnode prim = pixel_rays\nnode shade = material_shade\n".to_string()
-    } else {
-        format!("node walk = dda{on}\nnode prim = primary{on}\nnode shade = face_shade{on}\n")
-    };
-    format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz} lighting=1 textures=1\n\
-         input cells : world\n\
-         node cam = pinhole_camera\nnode store = dense_grid\n{nodes}\
-         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.lights\n\
-         edge view -> shade.view\nedge cells -> shade.pictures\noutput image = shade.colour\n"
-    )
+fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let mut view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
+        for (field, v) in ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(at)) {
+            view = view.field(field, f64::from(v));
+        }
+        let view = view.field("lighting", 1).field("textures", 1);
+        let cells = s.input("world").named("cells");
+        let cam = s.node("pinhole_camera").named("cam");
+        let store = s.node("dense_grid").named("store");
+        let stage = |component: &str, name: &str| placed(s.node(component).named(name), gpu);
+        let [walk, prim, shade] = if reference {
+            [("brute_walk", "walk"), ("pixel_rays", "prim"), ("material_shade", "shade")].map(|(c, n)| s.node(c).named(n))
+        } else {
+            [("dda", "walk"), ("primary", "prim"), ("face_shade", "shade")].map(|(c, n)| stage(c, n))
+        };
+        spine(s, view, cells, [cam, store, walk, prim, shade]);
+        shade.read("pictures", cells);
+    })
 }
 
-/// The image `text` shows, the world fed; `None` where the device does not open.
-fn image(text: &str) -> Option<Vec<[f32; 3]>> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+/// The image `g` shows, the world fed; `None` where the device does not open.
+fn image(g: &Graph) -> Option<Vec<[f32; 3]>> {
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(&g, &recorded::library(&sources), options) {
+    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{text}"),
+        Err(e) => panic!("{e:?}\n{g}"),
     };
     let mut p = Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();

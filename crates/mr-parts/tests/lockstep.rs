@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, KnobDecl, Library, Options, Out, Port, Program, Read, Stored, Write};
 use mr_parts::planted;
+use mr_core::structure::{Gate, Input, Node, Output, Structure};
+use mr_testing::built;
 
 /// The knob `id` of each planted node that ran on a value, in the order of the runs.
 type Runs = Arc<Mutex<Vec<u32>>>;
@@ -123,10 +125,10 @@ fn library(runs: &Runs) -> Library {
     lib
 }
 
-fn compiled(text: &str, options: Options) -> (Program, Runs) {
+fn compiled(graph: &Graph, options: Options) -> (Program, Runs) {
     let runs = Runs::default();
     let options = Options { builds: Builds::Wait, ..options };
-    let p = Program::compile_with(&Graph::parse(text).unwrap(), &library(&runs), options).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+    let p = Program::compile_with(graph, &library(&runs), options).unwrap_or_else(|e| panic!("{graph}: {e:?}"));
     (p, runs)
 }
 
@@ -141,12 +143,26 @@ fn came(p: &mut Program, name: &str, n: usize) -> Vec<Vec<u32>> {
     got
 }
 
-/// A chain of three producers read by the caller's part; `how` said of the edges inside it.
-fn chain(how: &str) -> String {
-    format!(
-        "node a = count\nnode b = add id=1\nnode c = add id=2\nnode r = add id=3\n\
-         edge a.out -> b.in async{how}\nedge b.out -> c.in async{how}\nedge c.out -> r.in async\noutput r = r.out\n"
-    )
+/// The node `name` of `component`, its knob `id` as given.
+fn part<'s>(s: &'s Structure, name: &str, component: &str, id: i32) -> Node<'s> {
+    s.node(component).named(name).knob("id", id)
+}
+
+/// A chain of three producers read by the caller's part; `waiting` values let wait on the
+/// edges inside it, where stated.
+fn chain(waiting: Option<i32>) -> Graph {
+    built(|s| {
+        let a = s.node("count").named("a");
+        let (b, c, r) = (part(s, "b", "add", 1), part(s, "c", "add", 2), part(s, "r", "add", 3));
+        for (from, to) in [(a, b), (b, c)] {
+            let edge = to.read("in", from.out("out")).asynchronous();
+            if let Some(waiting) = waiting {
+                edge.knob("waiting", waiting);
+            }
+        }
+        r.read("in", c.out("out")).asynchronous();
+        s.output(r.out("out")).named("r");
+    })
 }
 
 /// The report of edge `edge` of `p`.
@@ -160,10 +176,10 @@ fn a_chain_in_lockstep_is_one_task_giving_the_values_it_gives_apart() {
     let want: Vec<Vec<u32>> = (1..=20).map(|n| vec![n * 1000 + 123]).collect();
     for deterministic in [false, true] {
         let options = Options { deterministic, ..Options::default() };
-        let (mut apart, _) = compiled(&chain(" waiting=2"), options);
+        let (mut apart, _) = compiled(&chain(Some(2)), options);
         assert_eq!(apart.tasks(), 3);
         assert_eq!(came(&mut apart, "r", 20), want, "apart, deterministic {deterministic}");
-        let (mut p, runs) = compiled(&chain(""), options);
+        let (mut p, runs) = compiled(&chain(None), options);
         assert_eq!(p.tasks(), 1);
         assert_eq!(came(&mut p, "r", 20), want, "one part, deterministic {deterministic}");
         for edge in ["a.out -> b.in", "b.out -> c.in"] {
@@ -184,19 +200,34 @@ fn a_chain_in_lockstep_is_one_task_giving_the_values_it_gives_apart() {
 
 #[test]
 fn a_chain_in_lockstep_is_fused_by_the_rules_of_fusion() {
-    let text = |how: &str| {
-        format!(
-            "node s = size\nnode v = ramp\nnode w = lift\nnode r = add id=3\nedge s.out -> v.size\n\
-             edge v.out -> w.m{how}\nedge s.out -> w.size{how}\nedge w.out -> r.in async\noutput r = r.out\n"
-        )
+    // The edges into `w`: asynchronous or not, and the values they let wait.
+    let text = |asynchronous: bool, waiting: Option<i32>| {
+        built(|s| {
+            let size = s.node("size").named("s");
+            let (v, w) = (s.node("ramp").named("v"), s.node("lift").named("w"));
+            let r = part(s, "r", "add", 3);
+            v.read("size", size.out("out"));
+            for (port, from) in [("m", v), ("size", size)] {
+                let mut edge = w.read(port, from.out("out"));
+                if asynchronous {
+                    edge = edge.asynchronous();
+                }
+                if let Some(waiting) = waiting {
+                    edge.knob("waiting", waiting);
+                }
+            }
+            r.read("in", w.out("out")).asynchronous();
+            s.output(r.out("out")).named("r");
+        })
     };
     let want: Vec<Vec<u32>> = (1..=10).map(|n| (0..n).map(|i| (i * 5 + 2) % 53 * 10 + 3).collect()).collect();
-    for (how, fuse, tasks) in [(" async", true, 1), (" async", false, 1), (" async waiting=2", true, 2), ("", true, 1), ("", false, 1)] {
-        let (mut p, _) = compiled(&text(how), Options { fuse, ..Options::default() });
+    let cases = [(true, None, true, 1), (true, None, false, 1), (true, Some(2), true, 2), (false, None, true, 1), (false, None, false, 1)];
+    for (asynchronous, waiting, fuse, tasks) in cases {
+        let (mut p, _) = compiled(&text(asynchronous, waiting), Options { fuse, ..Options::default() });
         assert_eq!(p.tasks(), tasks);
         let shown = report(&p, "v.out -> w.m");
         match (tasks, fuse) {
-            _ if how.is_empty() => assert_eq!((shown.lockstep.clone(), shown.how == EdgeHow::Fused), (None, fuse)),
+            _ if !asynchronous => assert_eq!((shown.lockstep.clone(), shown.how == EdgeHow::Fused), (None, fuse)),
             (1, true) => assert_eq!(shown.lockstep, Some(Ok(EdgeHow::Fused))),
             (1, false) => assert_eq!(shown.lockstep, Some(Ok(EdgeHow::Stored("fusion is off".into())))),
             _ => assert!(matches!(shown.lockstep, Some(Err(_))), "{shown}"),
@@ -209,21 +240,90 @@ fn a_chain_in_lockstep_is_fused_by_the_rules_of_fusion() {
 fn parts_not_provably_in_lockstep_stay_apart_saying_why() {
     // The nodes, the edges into the caller's `r` last; the tasks there are; an edge and why its
     // parts are apart.
-    let cases = [
-        ("the caller asks", "node a = count\nedge a.out -> r.in async", 1, "a.out -> r.in", "the caller asks for its part's values at its own pace"),
-        ("a gate", "node a = count\nnode b = add\nedge a.out -> b.in async gate latency=0\nedge b.out -> r.in async", 3, "a.out -> b.in", "it passes a gate"),
-        ("the caller sets", "input x : Vec<u32>\nnode b = add\nedge x -> b.in async\nedge b.out -> r.in async", 1, "x.value -> b.in", "the caller sets `x` at its own pace"),
-        ("a cycle", "node a = add\nnode b = add\nedge a.out -> b.in async\nedge b.out -> a.in async\nedge a.out -> r.in async", 2, "a.out -> b.in", "on a cycle"),
-        ("several may wait", "node a = count\nnode b = add\nedge a.out -> b.in async waiting=3\nedge b.out -> r.in async", 2, "a.out -> b.in", "3 of the values of `a` may wait"),
-        ("any number may wait", "node a = count\nnode b = add\nedge a.out -> b.in async waiting=inf\nedge b.out -> r.in async", 2, "a.out -> b.in", "any number of the values of `a` may wait"),
-        ("two writers", "node a = count\nnode d = count\nnode b = add_two\nedge a.out -> b.in async\nedge d.out -> b.too async\nedge b.out -> r.in async", 3, "a.out -> b.in", "also reads `d`, made at another pace"),
-        ("two readers", "node a = count\nnode b = add\nnode e = add\noutput e = e.out\nedge a.out -> b.in async\nedge a.out -> e.in async\nedge b.out -> r.in async", 2, "a.out -> b.in", "also read by `e`, at another pace"),
-        ("an input of the reader", "input x : Vec<u32>\nnode a = count\nnode b = add_two\nedge a.out -> b.in async\nedge x -> b.too\nedge b.out -> r.in async", 2, "a.out -> b.in", "reads `x`, which the caller sets"),
-        ("the previous value", "node a = count\nnode b = add_two\nedge a.out -> b.in async\nedge b.out -> b.too late\nedge b.out -> r.in async", 2, "a.out -> b.in", "keeps the value of `b` from run to run"),
-        ("no purity stated", "node a = count\nnode b = add_keeping\nedge a.out -> b.in async\nedge b.out -> r.in async", 2, "a.out -> b.in", "`b.run` states no purity"),
+    // What is added to the caller's node `r`.
+    type Added = for<'s> fn(&'s Structure, Node<'s>);
+    fn a<'s>(s: &'s Structure) -> Node<'s> {
+        s.node("count").named("a")
+    }
+    fn b<'s>(s: &'s Structure) -> Node<'s> {
+        s.node("add").named("b")
+    }
+    fn x<'s>(s: &'s Structure) -> Input<'s> {
+        s.input("Vec<u32>").named("x")
+    }
+    // `b` reading `from` as it arrives and read so by `r`.
+    fn through<'s>(b: Node<'s>, from: impl Into<Output<'s>>, r: Node<'s>) {
+        b.read("in", from).asynchronous();
+        r.read("in", b.out("out")).asynchronous();
+    }
+    let cases: [(&str, Added, usize, &str, &str); 11] = [
+        ("the caller asks", |s, r| {
+            r.read("in", a(s).out("out")).asynchronous();
+        }, 1, "a.out -> r.in", "the caller asks for its part's values at its own pace"),
+        ("a gate", |s, r| {
+            let (a, b) = (a(s), b(s));
+            b.read("in", a.out("out")).asynchronous().gate(Gate::default().knob("latency", 0));
+            r.read("in", b.out("out")).asynchronous();
+        }, 3, "a.out -> b.in", "it passes a gate"),
+        ("the caller sets", |s, r| {
+            let x = x(s);
+            through(b(s), x, r);
+        }, 1, "x.value -> b.in", "the caller sets `x` at its own pace"),
+        ("a cycle", |s, r| {
+            let (a, b) = (s.node("add").named("a"), b(s));
+            b.read("in", a.out("out")).asynchronous();
+            a.read("in", b.out("out")).asynchronous();
+            r.read("in", a.out("out")).asynchronous();
+        }, 2, "a.out -> b.in", "on a cycle"),
+        ("several may wait", |s, r| {
+            let (a, b) = (a(s), b(s));
+            b.read("in", a.out("out")).asynchronous().knob("waiting", 3);
+            r.read("in", b.out("out")).asynchronous();
+        }, 2, "a.out -> b.in", "3 of the values of `a` may wait"),
+        ("any number may wait", |s, r| {
+            let (a, b) = (a(s), b(s));
+            b.read("in", a.out("out")).asynchronous().knob("waiting", f64::INFINITY);
+            r.read("in", b.out("out")).asynchronous();
+        }, 2, "a.out -> b.in", "any number of the values of `a` may wait"),
+        ("two writers", |s, r| {
+            let (a, d) = (a(s), s.node("count").named("d"));
+            let b = s.node("add_two").named("b");
+            b.read("in", a.out("out")).asynchronous();
+            b.read("too", d.out("out")).asynchronous();
+            r.read("in", b.out("out")).asynchronous();
+        }, 3, "a.out -> b.in", "also reads `d`, made at another pace"),
+        ("two readers", |s, r| {
+            let (a, b, e) = (a(s), b(s), s.node("add").named("e"));
+            s.output(e.out("out")).named("e");
+            b.read("in", a.out("out")).asynchronous();
+            e.read("in", a.out("out")).asynchronous();
+            r.read("in", b.out("out")).asynchronous();
+        }, 2, "a.out -> b.in", "also read by `e`, at another pace"),
+        ("an input of the reader", |s, r| {
+            let (x, a, b) = (x(s), a(s), s.node("add_two").named("b"));
+            b.read("in", a.out("out")).asynchronous();
+            b.read("too", x);
+            r.read("in", b.out("out")).asynchronous();
+        }, 2, "a.out -> b.in", "reads `x`, which the caller sets"),
+        ("the previous value", |s, r| {
+            let (a, b) = (a(s), s.node("add_two").named("b"));
+            b.read("in", a.out("out")).asynchronous();
+            b.read("too", b.out("out")).late();
+            r.read("in", b.out("out")).asynchronous();
+        }, 2, "a.out -> b.in", "keeps the value of `b` from run to run"),
+        ("no purity stated", |s, r| {
+            let (a, b) = (a(s), s.node("add_keeping").named("b"));
+            through(b, a.out("out"), r);
+        }, 2, "a.out -> b.in", "`b.run` states no purity"),
     ];
-    for (what, text, tasks, edge, why) in cases {
-        let (mut p, _) = compiled(&format!("node r = add id=3\noutput r = r.out\n{text}\n"), Options::default());
+    for (what, added, tasks, edge, why) in cases {
+        // The caller's node `r`, shown, and what the case adds.
+        let graph = built(|s| {
+            let r = part(s, "r", "add", 3);
+            s.output(r.out("out")).named("r");
+            added(s, r);
+        });
+        let (mut p, _) = compiled(&graph, Options::default());
         let shown = report(&p, edge);
         assert!(matches!(&shown.lockstep, Some(Err(said)) if said.contains(why)), "{what}: {shown}");
         assert!(shown.to_string().contains(why), "{what}: {shown}");
@@ -233,20 +333,27 @@ fn parts_not_provably_in_lockstep_stay_apart_saying_why() {
         }
     }
     // The value of the run before is no asynchronous edge: nothing is said of it.
-    let (p, _) = compiled("node a = count\nnode r = add id=3\nedge a.out -> r.in late\noutput r = r.out\n", Options::default());
+    let graph = built(|s| {
+        let (a, r) = (s.node("count").named("a"), part(s, "r", "add", 3));
+        r.read("in", a.out("out")).late();
+        s.output(r.out("out")).named("r");
+    });
+    let (p, _) = compiled(&graph, Options::default());
     assert_eq!((report(&p, "a.out -> r.in").lockstep, p.tasks()), (None, 0));
 }
 
 #[test]
 fn an_edge_inside_a_chain_is_observed() {
     // From the start.
-    let (mut p, _) = compiled(&chain("").replacen("async", "async observe seen", 1), Options { deterministic: true, ..Options::default() });
+    let mut observed = chain(None);
+    observed.edges[0].observe = Some("seen".into());
+    let (mut p, _) = compiled(&observed, Options { deterministic: true, ..Options::default() });
     assert_eq!(p.tasks(), 1);
     assert_eq!(came(&mut p, "seen", 5), (1..=5).map(|n| vec![n]).collect::<Vec<_>>());
     assert!(report(&p, "a.out -> b.in").to_string().ends_with("observed as `seen`"));
     // While it runs: the chain goes on where it was.
     for deterministic in [false, true] {
-        let (mut p, _) = compiled(&chain(""), Options { deterministic, ..Options::default() });
+        let (mut p, _) = compiled(&chain(None), Options { deterministic, ..Options::default() });
         let mut got = came(&mut p, "r", 5);
         p.observe(1, Some("seen")).unwrap();
         assert_eq!(p.tasks(), 1);

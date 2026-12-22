@@ -6,6 +6,7 @@
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::unopened;
+use mr_testing::{built, placed, spine};
 
 const SIDE: u32 = 48;
 /// The light's strength in each colour.
@@ -17,20 +18,23 @@ const LIGHTS: &str = "cells.lighting.lights";
 /// The graph shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
 /// world's lights set apart ([`LIGHTS`]); its view asks the lights' size (the feature `extent`),
 /// without which each light is seen at its centre.
-fn graph(shade: &str, gpu: bool) -> String {
-    let on = if gpu { " in gpu" } else { "" };
-    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x=3 y=3 z=-1.5 tx=2.5 ty=0.8 tz=0.5 extent=1\n\
-         input cells : world\n\
-         node cam = pinhole_camera\nnode store = dense_grid\n\
-         node walk = dda{on}\nnode prim = primary{on}\nnode shade = {shade}{on} rays=16\n\
-         edge view -> cam.view\nedge cells -> store.changes\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\nedge cells -> shade.materials\nedge cells -> shade.sky\n\
-         edge cells -> shade.lights\nedge cam.camera -> shade.camera\nedge walk.query -> shade.query\n\
-         edge view -> shade.view\noutput image = shade.colour\n"
-    )
+fn graph(shade: &str, gpu: bool) -> Graph {
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
+        let view = view.field("x", 3).field("y", 3).field("z", -1.5).field("tx", 2.5).field("ty", 0.8);
+        let view = view.field("tz", 0.5).field("extent", 1);
+        let cells = s.input("world").named("cells");
+        let cam = s.node("pinhole_camera").named("cam");
+        let store = s.node("dense_grid").named("store");
+        let walk = placed(s.node("dda").named("walk"), gpu);
+        let prim = placed(s.node("primary").named("prim"), gpu);
+        let shade = placed(s.node(shade).named("shade"), gpu).knob("rays", 16);
+        spine(s, view, cells, [cam, store, walk, prim, shade]);
+        shade.read("sky", cells);
+        shade.read("camera", cam.out("camera"));
+        shade.read("query", walk.out("query"));
+    })
 }
 
 /// One light of `kind` in its stored form (kind; place; strength; angular size; the half-edges
@@ -43,15 +47,14 @@ fn lamp(kind: u32) -> Vec<u32> {
     std::iter::once(kind).chain(fs.iter().map(|f: &f32| f.to_bits())).collect()
 }
 
-/// What `text` shows on the world of textured blocks under [`lamp`] of `kind`; `None` where the
+/// What `g` shows on the world of textured blocks under [`lamp`] of `kind`; `None` where the
 /// device does not open.
-fn image(text: &str, kind: u32) -> Option<Vec<[f32; 3]>> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+fn image(g: &Graph, kind: u32) -> Option<Vec<[f32; 3]>> {
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(&g, &mr_parts::library(), options) {
+    let p = match Program::compile_with(g, &mr_parts::library(), options) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{text}"),
+        Err(e) => panic!("{e:?}\n{g}"),
     };
     let mut p = Fed::with(p, mr_testing::pictured_by_side()).unwrap_or_else(|e| panic!("{e}"));
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();

@@ -14,37 +14,80 @@ use mr_testing::unopened;
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
+use mr_core::graph::InputSpec;
+use mr_core::structure::{Input, Kernel, Node, Structure};
+use mr_testing::{built, link, placed, set_field};
 
 const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;
 
-/// The block at cell (0, 0, 0), the eye 5 away looking straight at the point `at` of a side.
-fn scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool) -> String {
-    let [x, y, z] = eye;
-    let [tx, ty, tz] = at;
-    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let on = if gpu { " in gpu" } else { "" };
-    format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}\n\
-         input cells : world cx=0 cy=0 cz=0 material=1\n\
-         node cam = pinhole_camera\nnode store = dense_grid\n\
-         edge view -> cam.view\nedge cells -> store.changes\n{}",
-        body.replace("ON", on)
-    )
+/// A scene's camera and storage, the inputs they read, and the kernel the stages after them run
+/// in.
+#[derive(Clone, Copy)]
+struct Scene<'s> {
+    s: &'s Structure,
+    view: Input<'s>,
+    cells: Input<'s>,
+    cam: Node<'s>,
+    store: Node<'s>,
+    kernel: Option<Kernel<'s>>,
 }
 
-/// Primary rays over the dda, or (`reference`) the reference rays over the reference walk.
-fn rays(reference: bool) -> &'static str {
-    if reference {
-        "node walk = brute_walk\nnode prim = pixel_rays\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         output hits = prim.hits\n"
-    } else {
-        "node walk = dda ON\nnode prim = primary ON\nedge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         output hits = prim.hits\n"
+impl<'s> Scene<'s> {
+    /// The node `id` of `component`, in the scene's kernel.
+    fn stage(self, component: &str, id: &str) -> Node<'s> {
+        placed(self.s.node(component).named(id), self.kernel)
+    }
+
+    /// `prim` casting the camera's rays through the walk of the storage, `walk`.
+    fn cast(self, walk: Node<'s>, prim: Node<'s>) {
+        walk.read("volume", self.store.out("volume"));
+        prim.read("camera", self.cam.out("camera"));
+        prim.read("query", walk.out("query"));
+        prim.read("view", self.view);
     }
 }
+
+/// The camera at `eye` looking at `at` over the storage of the world input `cells`; on the GPU
+/// (`gpu`) the stages in kernel `gpu`.
+fn viewing(s: &Structure, eye: [f32; 3], at: [f32; 3], gpu: bool) -> Scene<'_> {
+    let kernel = gpu.then(|| s.kernel(&["gpu"]));
+    let [x, y, z] = eye.map(f64::from);
+    let [tx, ty, tz] = at.map(f64::from);
+    let side = f64::from(SIDE);
+    let fields = [("w", side), ("h", side), ("x", x), ("y", y), ("z", z)];
+    let view = fields
+        .into_iter()
+        .chain([("tx", tx), ("ty", ty), ("tz", tz)])
+        .fold(s.input("camera data").named("view"), |view, (name, v)| view.field(name, v));
+    let cells = s.input("world").named("cells");
+    let cam = s.node("pinhole_camera").named("cam");
+    let store = s.node("dense_grid").named("store");
+    cam.read("view", view);
+    store.read("changes", cells);
+    Scene { s, view, cells, cam, store, kernel }
+}
+
+/// The block at cell (0, 0, 0), the eye looking at the point `at` of a side, its hits the output
+/// `hits`: primary rays over the dda, or (`reference`) the reference rays over the reference
+/// walk.
+fn block(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
+    built(|s| {
+        let scene = viewing(s, eye, at, gpu);
+        for (field, v) in [("cx", 0), ("cy", 0), ("cz", 0), ("material", 1)] {
+            scene.cells.field(field, v);
+        }
+        let (walk, prim) = match reference {
+            true => ("brute_walk", "pixel_rays"),
+            false => ("dda", "primary"),
+        };
+        let (walk, prim) = (scene.stage(walk, "walk"), scene.stage(prim, "prim"));
+        scene.cast(walk, prim);
+        s.output(prim.out("hits")).named("hits");
+    })
+}
+
+
 
 /// One pixel's hit: its words and the fields its stored form declares ([`mr_core::Field`]), so
 /// a part is read by its name wherever the parts held put it.
@@ -58,12 +101,11 @@ impl std::ops::Deref for Pixel {
 }
 
 /// The hits per pixel (the output asks every part); `None` where the device does not open.
-fn hits(text: &str) -> Option<Vec<Pixel>> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    let mut p = match Program::compile(&g, &mr_parts::library()) {
+fn hits(g: &Graph) -> Option<Vec<Pixel>> {
+    let mut p = match Program::compile(g, &mr_parts::library()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{text}"),
+        Err(e) => panic!("{e:?}\n{g}"),
     };
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
     let f = p.next_stored().unwrap_or_else(|e| panic!("{e}"));
@@ -99,7 +141,7 @@ fn at(hits: &[Pixel], x: u32, y: u32) -> &Pixel {
 fn seen(eye: [f32; 3], look: [f32; 3], n: [f32; 3], want: [f32; 2]) {
     let mut ways: Vec<(&str, Vec<Pixel>)> = vec![];
     for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
-        match hits(&scene(eye, look, rays(reference), gpu)) {
+        match hits(&block(eye, look, reference, gpu)) {
             Some(h) => ways.push((name, h)),
             None => eprintln!("{name}: no device, skipped"),
         }
@@ -145,67 +187,85 @@ fn world() -> &'static str {
     mr_testing::pictured_by_side()
 }
 
-/// The world's inputs, its pictures fed when `pictures`, the eye at `eye` looking at `at`.
-/// The view requests lighting, and textures where `textures`.
-fn world_scene(eye: [f32; 3], at: [f32; 3], body: &str, gpu: bool, pictures: bool, textures: bool) -> String {
-    let [x, y, z] = eye;
-    let [tx, ty, tz] = at;
-    let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
-    let on = if gpu { " in gpu" } else { "" };
-    let pics = if pictures { "edge cells -> shade.pictures\n" } else { "" };
-    let asked = if textures { " lighting=1 textures=1" } else { " lighting=1" };
-    format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x={x} y={y} z={z} tx={tx} ty={ty} tz={tz}{asked}\n\
-         input cells : world\n\
-         node cam = pinhole_camera\nnode store = dense_grid\n\
-         edge view -> cam.view\nedge cells -> store.changes\n{}\
-         edge cells -> shade.materials\nedge cells -> shade.lights\nedge view -> shade.view\n{pics}",
-        body.replace("ON", on)
-    )
+/// The world's scene seen from `eye` at `at`, its view lit and requesting textures where
+/// `textures`, shaded by what `body` adds (the shading node it returns), pictures fed to it where
+/// `pictures`; on the GPU (`gpu`) the stages in kernel `gpu`.
+fn world_scene(
+    eye: [f32; 3],
+    at: [f32; 3],
+    body: impl for<'s> Fn(Scene<'s>) -> Node<'s>,
+    gpu: bool,
+    pictures: bool,
+    textures: bool,
+) -> Graph {
+    built(|s| {
+        let scene = viewing(s, eye, at, gpu);
+        scene.view.field("lighting", 1);
+        if textures {
+            scene.view.field("textures", 1);
+        }
+        let shade = body(scene);
+        shade.read("materials", scene.cells);
+        shade.read("lights", scene.cells);
+        shade.read("view", scene.view);
+        if pictures {
+            shade.read("pictures", scene.cells);
+        }
+    })
 }
 
-/// Shaded primary rays over the dda, or (`reference`) the reference rays, walk and shading.
-fn shaded(reference: bool) -> String {
-    let nodes = if reference {
-        "node walk = brute_walk\nnode prim = pixel_rays\nnode shade = material_shade\n"
-    } else {
-        "node walk = dda ON\nnode prim = primary ON\nnode shade = face_shade ON\n"
+/// Shaded primary rays over the dda, or (`reference`) the reference rays, walk and shading: the
+/// output `image`, and the shading.
+fn shaded(scene: Scene<'_>, reference: bool) -> Node<'_> {
+    let [walk, prim, shade] = match reference {
+        true => ["brute_walk", "pixel_rays", "material_shade"],
+        false => ["dda", "primary", "face_shade"],
     };
-    format!(
-        "{nodes}edge store.volume -> walk.volume\n\
-         edge cam.camera -> prim.camera\nedge walk.query -> prim.query\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\noutput image = shade.colour\n"
-    )
+    let walk = scene.stage(walk, "walk");
+    let prim = scene.stage(prim, "prim");
+    let shade = scene.stage(shade, "shade");
+    scene.cast(walk, prim);
+    shade.read("hits", prim.out("hits"));
+    scene.s.output(shade.out("colour")).named("image");
+    shade
 }
 
 /// Shaded hits of corner discovery over the dda: the tiles of the screen, split where their
 /// corners disagree.
-fn cornered() -> String {
-    "node walk = dda ON\nnode seed = screen_tiles\nnode prim = corner_discover ON\nnode shade = face_shade ON\n\
-         edge store.volume -> walk.volume\nedge store.volume -> prim.volume\nedge cam.camera -> prim.camera\n\
-         edge walk.query -> prim.query\nedge view -> seed.view\nedge seed.tiles -> prim.tiles\n\
-         edge prim.children -> prim.tiles iterated\nedge view -> prim.view\n\
-         edge prim.hits -> shade.hits\noutput image = shade.colour\n"
-        .into()
+fn cornered(scene: Scene<'_>) -> Node<'_> {
+    let walk = scene.stage("dda", "walk");
+    let seed = scene.s.node("screen_tiles").named("seed");
+    let prim = scene.stage("corner_discover", "prim");
+    let shade = scene.stage("face_shade", "shade");
+    walk.read("volume", scene.store.out("volume"));
+    prim.read("volume", scene.store.out("volume"));
+    prim.read("camera", scene.cam.out("camera"));
+    prim.read("query", walk.out("query"));
+    seed.read("view", scene.view);
+    prim.read("tiles", seed.out("tiles"));
+    prim.read("tiles", prim.out("children")).iterated();
+    prim.read("view", scene.view);
+    shade.read("hits", prim.out("hits"));
+    scene.s.output(shade.out("colour")).named("image");
+    shade
 }
 
 /// An image's pixels (r, g, b), the edges' parts and the sources built.
 type Shown = (Vec<[f32; 3]>, Vec<String>, Vec<String>);
 
-/// What `text` shows, the world fed; `None` where the device does not open.
-fn image(text: &str) -> Option<Shown> {
-    image_among(text, &mr_parts::worlds())
+/// What `g` shows, the world fed; `None` where the device does not open.
+fn image(g: &Graph) -> Option<Shown> {
+    image_among(g, &mr_parts::worlds())
 }
 
 /// [`image`], the world of that name taken from `all`.
-fn image_among(text: &str, all: &[(&'static str, mr_parts::World)]) -> Option<Shown> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+fn image_among(g: &Graph, all: &[(&'static str, mr_parts::World)]) -> Option<Shown> {
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(&g, &recorded::library(&sources), options) {
+    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{text}"),
+        Err(e) => panic!("{e:?}\n{g}"),
     };
     let edges = p.edges().iter().filter(|e| !e.parts.is_empty()).map(|e| format!("{} {:?}", e.edge, e.parts)).collect();
     let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world().to_string())).collect();
@@ -227,12 +287,19 @@ fn ways(eye: [f32; 3], at: [f32; 3], textures: bool, pictures: bool) -> Vec<Way>
     ways_by(eye, at, pictures, textures, shaded)
 }
 
-/// [`ways`], the CPU's and GPU's graph (`body(false)`) and the reference's (`body(true)`) as
-/// `body` gives them.
-fn ways_by(eye: [f32; 3], at: [f32; 3], pictures: bool, textures: bool, body: impl Fn(bool) -> String) -> Vec<Way> {
+/// [`ways`], the CPU's and GPU's graph (`body(.., false)`) and the reference's
+/// (`body(.., true)`) as `body` gives them.
+fn ways_by(
+    eye: [f32; 3],
+    at: [f32; 3],
+    pictures: bool,
+    textures: bool,
+    body: impl for<'s> Fn(Scene<'s>, bool) -> Node<'s>,
+) -> Vec<Way> {
     let mut out = vec![];
     for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
-        match image(&world_scene(eye, at, &body(reference), gpu, pictures, textures)) {
+        let g = world_scene(eye, at, |scene| body(scene, reference), gpu, pictures, textures);
+        match image(&g) {
             Some((i, e, b)) => out.push((name, i, e, b)),
             None => eprintln!("{name}: no device, skipped"),
         }
@@ -340,7 +407,7 @@ fn a_planted_map_is_read_through_each_face_s_mapping_on_every_way() {
     for (eye, at, side, texel) in views {
         let want = texel.map(|t| t * LIGHT[side]);
         for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
-            let Some((img, _, _)) = image_among(&world_scene(eye, at, &shaded(reference), gpu, true, true), &all) else {
+            let Some((img, _, _)) = image_among(&world_scene(eye, at, |scene| shaded(scene, reference), gpu, true, true), &all) else {
                 eprintln!("{name}: no device, skipped");
                 continue;
             };
@@ -382,7 +449,9 @@ fn without_textures_nothing_holds_the_place_or_reads_pictures() {
 /// corners (lossy by design).
 #[test]
 fn corner_discovery_shows_the_texel_at_the_place_hit() {
-    let body = |reference: bool| if reference { shaded(true) } else { cornered() };
+    fn body(scene: Scene<'_>, reference: bool) -> Node<'_> {
+        if reference { shaded(scene, true) } else { cornered(scene) }
+    }
     for (x, want) in [(0.25, [0.6, 0.6, 0.6]), (2.25, [0.0, 0.6, 0.0]), (4.25, [0.3 * 0.6, 0.4 * 0.6, 0.75 * 0.6])] {
         for (name, img, edges, _) in &ways_by([x, 0.75, -5.0], [x, 0.75, 0.5], true, true, body) {
             let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
@@ -400,13 +469,15 @@ fn corner_discovery_shows_the_texel_at_the_place_hit() {
 /// The graph of corner rays rasterised, with pictures fed to its shading, and the library with
 /// `planted`: the shipped component making the shaded hits, but its hits giving no place; with
 /// `planted` in its place where `plant`.
-fn planted(plant: bool) -> (String, mr_core::Library) {
-    let shipped = &mr_testing::graph_text("discover-incremental");
-    let g = Graph::parse(shipped).unwrap_or_else(|e| panic!("{e}"));
+fn planted(plant: bool) -> (Graph, mr_core::Library) {
+    let mut g = mr_testing::graph("discover-incremental");
     let edge = g.edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").expect("shaded hits");
     let maker = g.nodes.iter().find(|n| n.id == edge.from.node).expect("its maker").component.clone();
-    let text = format!("{}edge world -> shade.pictures\n", requesting_textures(shipped));
-    let text = if plant { text.replace(&format!("= {maker}\n"), "= planted\n") } else { text };
+    set_field(&mut g, "view", "textures", Some(1.0));
+    g.edges.push(link("world", "shade.pictures"));
+    if plant {
+        g.nodes.iter_mut().filter(|n| n.component == maker).for_each(|n| n.component = "planted".into());
+    }
     let mut lib = mr_parts::library();
     lib.components_mut().push((
         "planted",
@@ -418,7 +489,7 @@ fn planted(plant: bool) -> (String, mr_core::Library) {
             c
         }),
     ));
-    (text, lib)
+    (g, lib)
 }
 
 /// A graph whose shaded hits come from corner rays, rasterised by a planted raster giving no
@@ -426,9 +497,8 @@ fn planted(plant: bool) -> (String, mr_core::Library) {
 /// give it; not requested, it compiles; with the shipped raster, it compiles.
 #[test]
 fn textures_asked_of_hits_without_a_place_are_refused() {
-    let (text, lib) = planted(true);
-    assert!(text.contains("= planted\n"), "nothing planted:\n{text}");
-    let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+    let (g, lib) = planted(true);
+    assert!(g.nodes.iter().any(|n| n.component == "planted"), "nothing planted:\n{g}");
     match Program::compile(&g, &lib) {
         Ok(_) => panic!("compiled"),
         Err(e) => {
@@ -436,10 +506,11 @@ fn textures_asked_of_hits_without_a_place_are_refused() {
             assert!(said.contains("place"), "{said}");
         }
     }
-    let off = text.replace(" textures=1", "");
-    Program::compile(&Graph::parse(&off).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut off = g.clone();
+    set_field(&mut off, "view", "textures", None);
+    Program::compile(&off, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let (shipped, lib) = planted(false);
-    Program::compile(&Graph::parse(&shipped).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    Program::compile(&shipped, &lib).unwrap_or_else(|e| panic!("{e:?}"));
 }
 
 /// Components whose outputs of hits give no place, by what their metadata says they are
@@ -478,26 +549,28 @@ fn every_shipped_graph_builds_with_textures() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut fed = 0;
-    for (name, g) in mr_testing::shipped() {
-        let text = mr_testing::graph_text(&name);
-        let mut more = String::new();
+    for (name, mut g) in mr_testing::shipped() {
+        let mut more = vec![];
         for n in &g.nodes {
             let Some(c) = lib.component(&n.component) else { continue };
             let pictures = c.inputs.iter().find(|p| p.ty == mr_core::input::stored_type(&lib, "pictures").expect("pictures").ty);
             if let Some(p) = pictures.filter(|_| c.inputs.iter().any(|p| p.reads.iter().any(|r| r.0 == "place"))) {
                 // A graph feeding the port itself is built as it stands.
-                if !text.contains(&format!("-> {}.{}\n", n.id, p.name)) {
-                    more.push_str(&format!("edge fed_pictures -> {}.{}\n", n.id, p.name));
+                let port = format!("{}.{}", n.id, p.name);
+                if !g.edges.iter().any(|e| e.to == mr_testing::end(&port)) {
+                    more.push(link("fed_pictures", &port));
                 }
             }
         }
-        let text = match more.is_empty() {
-            true if text.contains(".pictures\n") => text,
-            true => continue,
-            false => format!("{}\ninput fed_pictures : world\n{more}", requesting_textures(&text)),
-        };
+        if !more.is_empty() {
+            set_field(&mut g, "view", "textures", Some(1.0));
+            let (name, ty) = ("fed_pictures".into(), "world".into());
+            g.inputs.push(InputSpec { name, ty, fields: vec![], knobs: vec![] });
+            g.edges.extend(more);
+        } else if !g.edges.iter().any(|e| e.to.port == "pictures") {
+            continue;
+        }
         fed += 1;
-        let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let options = Options { builds: Builds::Wait, ..Options::default() };
         match Program::compile_with(&g, &lib, options) {
             Ok(_) => {}
@@ -508,7 +581,4 @@ fn every_shipped_graph_builds_with_textures() {
     assert!(fed > 0, "no graph shades with textures");
 }
 
-/// `text` with its view requesting textures (its input node `view` stating `textures=1`).
-fn requesting_textures(text: &str) -> String {
-    text.lines().map(|l| if l.starts_with("input view : camera data") { format!("{l} textures=1\n") } else { format!("{l}\n") }).collect()
-}
+

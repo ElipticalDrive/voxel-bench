@@ -2,18 +2,20 @@
 //! shipped graph, a part no node reads (lighting where the view requests none, pictures
 //! without textures) is no input of the program, so it is neither fed, stored nor bound.
 use mr_core::{Graph, Program};
+use mr_testing::{graph, set_field};
 
-/// The inputs a program of `text` is fed.
-fn inputs(text: &str) -> Vec<String> {
+/// The inputs a program of `g` is fed.
+fn inputs(g: &Graph) -> Vec<String> {
     let lib = mr_parts::library();
-    let p = Program::compile(&Graph::parse(text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let p = Program::compile(g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     p.inputs().into_iter().map(|(n, _)| n).collect()
 }
 
 #[test]
 fn a_graph_reading_no_lighting_is_fed_none() {
-    let lit = mr_testing::graph_text("spine");
-    let unlit = lit.replace("lighting=1", "lighting=0");
+    let lit = graph("spine");
+    let mut unlit = lit.clone();
+    set_field(&mut unlit, "view", "lighting", Some(0.0));
     assert_ne!(lit, unlit);
     let (lit, unlit) = (inputs(&lit), inputs(&unlit));
     assert!(lit.iter().any(|n| n == "world.lighting.sky"), "{lit:?}");
@@ -23,12 +25,13 @@ fn a_graph_reading_no_lighting_is_fed_none() {
 
 #[test]
 fn a_graph_without_textures_holds_no_pictures() {
-    let textured = mr_testing::graph_text("textured.rs");
-    let plain = textured.replace(" textures=1", "");
+    let textured = graph("textured.rs");
+    let mut plain = textured.clone();
+    set_field(&mut plain, "view", "textures", None);
     assert_ne!(textured, plain);
     let (textured, plain) = (inputs(&textured), inputs(&plain));
     assert!(textured.iter().any(|n| n == "world.materials.pictures"), "{textured:?}");
     assert!(plain.iter().all(|n| n != "world.materials.pictures"), "{plain:?}");
-    let spine = inputs(&mr_testing::graph_text("spine"));
+    let spine = inputs(&graph("spine"));
     assert!(spine.iter().all(|n| !n.contains("pictures")), "{spine:?}");
 }

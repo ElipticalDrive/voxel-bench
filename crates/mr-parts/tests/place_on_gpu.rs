@@ -15,9 +15,9 @@
 use std::any::TypeId;
 
 use mr_core::compile::{Output, StoredOutput};
-use mr_core::graph::EdgeSpec;
+use mr_core::graph::{EdgeSpec, NodeSpec};
 use mr_core::{Component, Graph, Library, Meaning, Options};
-use mr_testing::{compiled, pictured_by_side, reference_of, shipped};
+use mr_testing::{compiled, link, node_of, pictured_by_side, reference_of, shipped, show};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
@@ -26,7 +26,7 @@ const DEPTH: usize = 3;
 
 /// The shipped graph reading pictures whose node reading the place runs on the GPU, and that
 /// node's input of hits (node, port).
-fn base(lib: &Library) -> (String, String, Graph, (String, String)) {
+fn base(lib: &Library) -> (String, Graph, (String, String)) {
     let shipped = shipped();
     let reads = |g: &Graph| mr_testing::reads_part(lib, g, PICTURES);
     let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(name, g)| {
@@ -35,7 +35,7 @@ fn base(lib: &Library) -> (String, String, Graph, (String, String)) {
             let port = c.inputs.iter().find(|p| p.reads.iter().any(|r| r.0 == "place"))?;
             Some((n.id.clone(), port.name.to_string()))
         })?;
-        Some((name.clone(), mr_testing::graph_text(name), g.clone(), reader))
+        Some((name.clone(), g.clone(), reader))
     });
     found.expect("a shipped graph reading pictures with its shading on the GPU")
 }
@@ -58,7 +58,7 @@ struct Chain<'a> {
     made: Vec<(&'static str, Component)>,
     inputs: Vec<(TypeId, String)>,
     api: &'static str,
-    text: String,
+    graph: Graph,
     nodes: usize,
 }
 
@@ -79,11 +79,11 @@ impl Chain<'_> {
         // the one made of the fewest inputs.
         found.sort_by_key(|(_, c)| (!offers(self.lib, c, self.api), mr_core::meta::meaning(self.lib, c) != Some(Meaning::Reference), c.inputs.len()));
         for (name, c) in found {
-            let (text, nodes) = (self.text.clone(), self.nodes);
+            let (graph, nodes) = (self.graph.clone(), self.nodes);
             if let Some(id) = self.node(name, &c, depth - 1) {
                 return Some(format!("{id}.{}", c.outputs.iter().find(|p| p.ty == ty).unwrap().name));
             }
-            (self.text, self.nodes) = (text, nodes);
+            (self.graph, self.nodes) = (graph, nodes);
         }
         None
     }
@@ -96,19 +96,23 @@ impl Chain<'_> {
         }
         self.nodes += 1;
         let id = format!("made{}", self.nodes);
-        self.text += &format!("node {id} = {name}\n");
+        self.graph.nodes.push(node_of(&id, name));
         for (from, to) in edges {
-            self.text += &format!("edge {from} -> {id}.{to}\n");
+            self.graph.edges.push(link(&from, &format!("{id}.{to}")));
         }
-        self.text += &again(c, &id);
+        self.graph.edges.extend(again(c, &id));
         Some(id)
     }
 }
 
 /// The edges taking each output of `c` (node `id`) whose type one of its inputs has back to
 /// that input in the next round: the work it creates done by itself.
-fn again(c: &Component, id: &str) -> String {
-    let back = |p: &mr_core::Port| c.outputs.iter().find(|o| o.ty == p.ty).map(|o| format!("edge {id}.{} -> {id}.{} iterated\n", o.name, p.name));
+fn again(c: &Component, id: &str) -> Vec<EdgeSpec> {
+    let back = |p: &mr_core::Port| {
+        let out = c.outputs.iter().find(|o| o.ty == p.ty)?;
+        let edge = link(&format!("{id}.{}", out.name), &format!("{id}.{}", p.name));
+        Some(EdgeSpec { iterated: true, ..edge })
+    };
     c.inputs.iter().filter_map(back).collect()
 }
 
@@ -126,7 +130,7 @@ struct Base {
 /// putting it where `base`'s producer stands, its hits shown beside the picture, or why none can
 /// be made.
 fn graphs(lib: &Library) -> (Base, Vec<Made>) {
-    let (base_name, text, g, (reader, port)) = base(lib);
+    let (base_name, g, (reader, port)) = base(lib);
     let reader_c = mr_core::parts::component(lib, &g, g.nodes.iter().find(|n| n.id == reader).unwrap()).unwrap();
     let hits = reader_c.inputs.iter().find(|p| p.name == port).unwrap().ty;
     let api = mr_core::check::placements(lib, &reader_c).into_iter().find(|p| p.kernel.is_some()).expect("a device").api;
@@ -138,8 +142,9 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
         .cloned()
         .collect();
     // The base without the edge into the reader; its nodes' outputs stand first for an input.
-    let into = |l: &str| l.starts_with("edge ") && l.trim_end().ends_with(&format!("-> {reader}.{port}"));
-    let kept: String = text.lines().filter(|l| !into(l)).map(|l| format!("{l}\n")).collect();
+    let mut kept = g.clone();
+    let into = mr_testing::end(&format!("{reader}.{port}"));
+    kept.edges.retain(|e| e.to != into);
     let mut inputs = inputs_by_type(lib, &g);
     for n in g.nodes.iter().filter(|n| n.id != reader) {
         let c = mr_core::parts::component(lib, &g, n).unwrap();
@@ -149,21 +154,24 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
     let each = producers
         .iter()
         .map(|(name, c)| {
-            let mut chain = Chain { lib, made: made.clone(), inputs: inputs.clone(), api, text: kept.clone(), nodes: 0 };
+            let mut chain = Chain { lib, made: made.clone(), inputs: inputs.clone(), api, graph: kept.clone(), nodes: 0 };
             let made = (|| {
                 let mut edges = vec![];
                 for p in &c.inputs {
                     edges.push((chain.source(p.ty, DEPTH).ok_or(format!("nothing makes its input `{}`", p.name))?, p.name));
                 }
-                chain.text += &format!("node producer = {name} in {kernel}\n");
+                let graph = &mut chain.graph;
+                graph.nodes.push(NodeSpec { kernel: Some(kernel.clone()), ..node_of("producer", name) });
                 for (from, to) in edges {
-                    chain.text += &format!("edge {from} -> producer.{to}\n");
+                    graph.edges.push(link(&from, &format!("producer.{to}")));
                 }
-                chain.text += &again(c, "producer");
+                graph.edges.extend(again(c, "producer"));
                 let out = c.outputs.iter().find(|p| p.ty == hits).unwrap().name;
-                chain.text += &format!("edge producer.{out} -> {reader}.{port}\n");
-                chain.text += &format!("output {port} = producer.{out}\n");
-                Graph::parse(&unused_left_out(&chain.text)).map_err(|e| format!("{e}\n{}", chain.text))
+                let hits_out = format!("producer.{out}");
+                graph.edges.push(link(&hits_out, &format!("{reader}.{port}")));
+                show(graph, &port, &hits_out);
+                unused_left_out(graph);
+                Ok::<_, String>(chain.graph)
             })();
             (*name, made)
         })
@@ -234,18 +242,18 @@ fn unexplained(ours: &[Output], theirs: &[StoredOutput], shown: &str, allowed: &
     (found, pictures, hits_differ)
 }
 
-/// `text` without the nodes whose outputs go nowhere (and their edges), until none is left.
-fn unused_left_out(text: &str) -> String {
-    let mut lines: Vec<&str> = text.lines().collect();
+/// Takes out of `g` the nodes whose outputs go nowhere (and their edges), until none is left.
+fn unused_left_out(g: &mut Graph) {
     loop {
-        let id = |l: &str| l.strip_prefix("node ").and_then(|l| l.split(' ').next()).map(str::to_string);
-        let used = |n: &str| lines.iter().any(|l| l.starts_with(&format!("edge {n}.")) || l.starts_with("output ") && l.contains(&format!("= {n}.")));
-        let unused: Vec<String> = lines.iter().filter_map(|l| id(l)).filter(|n| !used(n)).collect();
+        let used = |n: &String| {
+            g.edges.iter().any(|e| e.from.node == *n) || g.outputs.iter().any(|o| o.1.node == *n)
+        };
+        let unused: Vec<String> = g.nodes.iter().map(|n| n.id.clone()).filter(|n| !used(n)).collect();
         if unused.is_empty() {
-            return lines.iter().map(|l| format!("{l}\n")).collect();
+            return;
         }
-        let names = |l: &str| l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| unused.iter().any(|u| u == w));
-        lines.retain(|l| !(l.starts_with("node ") || l.starts_with("edge ")) || !names(l));
+        g.nodes.retain(|n| !unused.contains(&n.id));
+        g.edges.retain(|e| !unused.contains(&e.from.node) && !unused.contains(&e.to.node));
     }
 }
 

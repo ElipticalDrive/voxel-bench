@@ -4,6 +4,8 @@ pub mod exact;
 pub mod recorded;
 
 use mr_core::compile::Output;
+use mr_core::graph::{EdgeSpec, End, INPUT_PORT, NodeSpec};
+use mr_core::structure::{Input, Kernel, Node, Structure};
 use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
 
@@ -118,6 +120,96 @@ fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
             })
     };
     reference_graphs().into_iter().filter(|(_, r)| covers(r)).collect()
+}
+
+/// The graph `program` builds, as a renderer's program does ([`Structure`]): how a test states
+/// its graph.
+pub fn built(program: impl FnOnce(&Structure)) -> Graph {
+    let s = Structure::default();
+    program(&s);
+    s.graph().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`built`], a knob's value also given as the name of one of its modes, as `lib`'s components
+/// declare them.
+pub fn built_in(lib: &Library, program: impl FnOnce(&Structure)) -> Graph {
+    let s = Structure::default();
+    program(&s);
+    s.graph_in(lib).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `node` put in `kernel`, where there is one.
+pub fn placed<'s>(node: Node<'s>, kernel: Option<Kernel<'s>>) -> Node<'s> {
+    match kernel {
+        Some(k) => node.within(k),
+        None => node,
+    }
+}
+
+/// Puts the nodes of `g` that `which` picks in a kernel `gpu` of the device `gpu`, added to it.
+pub fn on_gpu(g: &mut Graph, which: impl Fn(&mr_core::graph::NodeSpec) -> bool) {
+    g.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    g.nodes.iter_mut().filter(|n| which(n)).for_each(|n| n.kernel = Some("gpu".into()));
+}
+
+/// The node `id` of `component` as a graph holds one, no knob set, in the default kernel.
+pub fn node_of(id: &str, component: &str) -> NodeSpec {
+    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], kernel: None, api: None, on: vec![] }
+}
+
+/// The edge `from -> to` ([`end`]) as a graph holds one, unmarked.
+pub fn link(from: &str, to: &str) -> EdgeSpec {
+    let (from, to) = (end(from), end(to));
+    let (fuse, iterated, late, asynchronous) = Default::default();
+    EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs: vec![], gates: vec![], observe: None }
+}
+
+/// The stages of a spine, wired: `cam` sees from `view`, `store` holds the world `cells`,
+/// `walk` casts `prim`'s rays through it and `shade` colours their hits, shown as `image`.
+pub fn spine<'s>(s: &'s Structure, view: Input<'s>, cells: Input<'s>, stages: [Node<'s>; 5]) {
+    let [cam, store, walk, prim, shade] = stages;
+    cam.read("view", view);
+    store.read("changes", cells);
+    walk.read("volume", store.out("volume"));
+    prim.read("camera", cam.out("camera"));
+    prim.read("query", walk.out("query"));
+    prim.read("view", view);
+    shade.read("hits", prim.out("hits"));
+    shade.read("materials", cells);
+    shade.read("lights", cells);
+    shade.read("view", view);
+    s.output(shade.out("colour")).named("image");
+}
+
+/// The node `id` of `g`, to change.
+pub fn node_mut<'g>(g: &'g mut Graph, id: &str) -> &'g mut NodeSpec {
+    g.nodes.iter_mut().find(|n| n.id == id).unwrap_or_else(|| panic!("no node {id}"))
+}
+
+/// Gives the input node `input` of `g` the field `field` at `value`, or takes it away (`None`).
+pub fn set_field(g: &mut Graph, input: &str, field: &str, value: Option<f64>) {
+    let found = g.inputs.iter_mut().find(|i| i.name == input);
+    let fields = &mut found.unwrap_or_else(|| panic!("no input node {input}")).fields;
+    fields.retain(|f| f.0 != field);
+    fields.extend(value.map(|v| (field.to_string(), v)));
+}
+
+/// The end `at` of a graph: `node.port`, or an input node or a group by its name alone.
+pub fn end(at: &str) -> End {
+    let (node, port) = at.split_once('.').unwrap_or((at, INPUT_PORT));
+    End { node: node.into(), port: port.into() }
+}
+
+/// Gives `g` (a shipped renderer's, say) the output `name`, showing `at` ([`end`]).
+pub fn show(g: &mut Graph, name: &str, at: &str) {
+    g.outputs.push((name.into(), end(at)));
+}
+
+/// The edge `from -> to` ([`end`]) of `g`, to mark or change.
+pub fn edge_mut<'g>(g: &'g mut Graph, from: &str, to: &str) -> &'g mut EdgeSpec {
+    let (a, b) = (end(from), end(to));
+    let found = g.edges.iter_mut().find(|e| e.from == a && e.to == b);
+    found.unwrap_or_else(|| panic!("no edge {from} -> {to}"))
 }
 
 /// The graph of the shipped renderer `name`.
@@ -712,20 +804,27 @@ pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&st
     as_reference_within(name, reference, world, settings, s, frames, steps)
 }
 
-/// The graph `text` with a node `post` of `component` behind its first output: its carried
+/// The graph `g` with a node `post` of `component` behind its first output: its carried
 /// input from that output, each other input from the graph's input of its type; its output the
 /// graph's, under the same name.
-pub fn behind_the_output(text: &str, component: &str) -> String {
-    let g = Graph::parse(text).unwrap();
+pub fn behind_the_output(g: &Graph, component: &str) -> Graph {
     let c = mr_parts::library().component(component).unwrap();
     let out = &c.outputs[0];
-    let mut post: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
-    post += &format!("node post = {component}\nedge {} -> post.{}\n", g.outputs[0].1, out.carries[0]);
+    let mut made = g.clone();
+    let (name, shown) = g.outputs[0].clone();
+    made.nodes.push(node_of("post", component));
+    let mut feed = |from: End, port: &str| {
+        let mut edge = link("post", &format!("post.{port}"));
+        edge.from = from;
+        made.edges.push(edge);
+    };
+    feed(shown, out.carries[0]);
     for i in c.inputs.iter().filter(|i| i.name != out.carries[0]) {
         let from = g.inputs.iter().find(|x| x.ty.starts_with(&i.category_name())).unwrap();
-        post += &format!("edge {} -> post.{}\n", from.name, i.name);
+        feed(end(&from.name), i.name);
     }
-    post + &format!("output {} = post.{}\n", g.outputs[0].0, out.name)
+    made.outputs = vec![(name, end(&format!("post.{}", out.name)))];
+    made
 }
 
 /// The difference from its reference graph `g` is allowed, in rounding steps: the largest
@@ -803,10 +902,9 @@ pub fn as_reference_at(
     Some(run())
 }
 
-/// The graph `text` with each node it feeds from its inputs alone that `reference` holds under
+/// The graph `g` with each node it feeds from its inputs alone that `reference` holds under
 /// the same name (the point of view both render from) made the reference's component there.
-pub fn with_the_camera_of(text: &str, reference: &Graph) -> Graph {
-    let g = Graph::parse(text).unwrap();
+pub fn with_the_camera_of(g: &Graph, reference: &Graph) -> Graph {
     let sources = |g: &Graph| -> Vec<mr_core::graph::NodeSpec> {
         let fed_by_a_node = |n: &&mr_core::graph::NodeSpec| {
             g.edges.iter().any(|e| e.to.node == n.id && g.nodes.iter().any(|m| m.id == e.from.node))
@@ -814,15 +912,13 @@ pub fn with_the_camera_of(text: &str, reference: &Graph) -> Graph {
         g.nodes.iter().filter(|n| !fed_by_a_node(n)).cloned().collect()
     };
     let theirs = sources(reference);
-    let mut made = text.to_string();
-    for ours in sources(&g) {
+    let mut made = g.clone();
+    for ours in sources(g) {
         let Some(t) = theirs.iter().find(|t| t.id == ours.id) else { continue };
-        let line = |c: &str| format!("node {} = {c}", ours.id);
-        assert!(text.lines().any(|l| l == line(&ours.component)), "{}: not a line of its own", ours.id);
-        made = made.replace(&line(&ours.component), &line(&t.component));
+        made.nodes.iter_mut().filter(|n| n.id == ours.id).for_each(|n| n.component = t.component.clone());
     }
-    assert_ne!(made, text, "no source shared with the reference");
-    Graph::parse(&made).unwrap()
+    assert_ne!(&made, g, "no source shared with the reference");
+    made
 }
 
 /// The tests' world chosen for every input of `g` it feeds: (input, world), as the program

@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
 use mr_parts::planted;
+use mr_testing::{built, placed};
 
 const SCREEN: [u32; 2] = [16, 12];
 const A: usize = 50;
@@ -676,31 +677,34 @@ fn library() -> mr_core::Library {
     lib
 }
 
-/// The graph, its shapes in kernel `gpu` if `gpu`; `b` connected to the gather if `gathered`.
 fn graph(gpu: bool, gathered: bool) -> Graph {
-    let on = if gpu { " in gpu" } else { "" };
-    let mut text = format!(
-        "{}node s = seed\nnode g = gather{on}\nnode c = scatters{on}\nnode p = paint{on}\n\
-         edge s.a -> g.a\nedge s.b -> c.b\nedge s.b -> p.b\nedge s.size -> c.size\nedge s.size -> p.size\n",
-        if gpu { "kernel gpu = gpu\n" } else { "" }
-    );
-    if gathered {
-        text += "edge s.b -> g.b\n";
-    }
-    for (name, end) in [
-        ("out", "g.out"),
-        ("twice", "g.twice"),
-        ("big", "g.big"),
-        ("u1", "c.u1"),
-        ("u2", "c.u2"),
-        ("near", "c.near"),
-        ("painted", "p.out"),
-        ("odd", "p.odd"),
-        ("total", "p.total"),
-    ] {
-        text += &format!("output {name} = {end}\n");
-    }
-    Graph::parse(&text).unwrap()
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let seed = s.node("seed").named("s");
+        let part = |component: &str, name: &str| placed(s.node(component).named(name), gpu);
+        let (g, c, p) = (part("gather", "g"), part("scatters", "c"), part("paint", "p"));
+        g.read("a", seed.out("a"));
+        c.read("b", seed.out("b"));
+        p.read("b", seed.out("b"));
+        c.read("size", seed.out("size"));
+        p.read("size", seed.out("size"));
+        if gathered {
+            g.read("b", seed.out("b"));
+        }
+        for (name, node, port) in [
+            ("out", g, "out"),
+            ("twice", g, "twice"),
+            ("big", g, "big"),
+            ("u1", c, "u1"),
+            ("u2", c, "u2"),
+            ("near", c, "near"),
+            ("painted", p, "out"),
+            ("odd", p, "odd"),
+            ("total", p, "total"),
+        ] {
+            s.output(node.out(port)).named(name);
+        }
+    })
 }
 
 /// Every output of one frame, emitted ones sorted (they land in any order).
@@ -745,41 +749,48 @@ fn every_shape_runs_in_wgsl_as_on_the_cpu() {
 }
 
 /// The readers fed through pure writers over the same grid, the edges from the writers marked
-/// `mark`; the frame reader writing several values is `split` (or another of its shape).
-fn fused_graph(mark: &str, split: &str) -> Graph {
-    let mut text = format!(
-        "node s = seed\nnode r = ramp\nnode rg = ramp_grid\nnode sp = {split}\nnode t = tally\nnode d = spread\n\
-         edge r.v -> sp.v {mark}\nedge r.v -> t.v {mark}\nedge rg.v -> d.v {mark}\n\
-         edge s.b -> t.b\nedge s.b -> d.b\n\
-         edge s.size -> r.size\nedge s.size -> rg.size\nedge s.size -> sp.size\nedge s.size -> t.size\nedge s.size -> d.size\n"
-    );
-    for (name, end) in [
-        ("lo", "sp.lo"),
-        ("hi", "sp.hi"),
-        ("sbig", "sp.big"),
-        ("tout", "t.out"),
-        ("todd", "t.odd"),
-        ("total", "t.total"),
-        ("u1", "d.u1"),
-        ("u2", "d.u2"),
-        ("near", "d.near"),
-    ] {
-        text += &format!("output {name} = {end}\n");
-    }
-    Graph::parse(&text).unwrap()
+/// `fuse`, else `apart`; the frame reader writing several values is `split` (or another of its
+/// shape), the one gathering over the frame `tally`.
+fn fused_graph(fuse: bool, split: &str, tally: &str) -> Graph {
+    built(|s| {
+        let (seed, r, rg) = (s.node("seed").named("s"), s.node("ramp").named("r"), s.node("ramp_grid").named("rg"));
+        let (sp, t, d) = (s.node(split).named("sp"), s.node(tally).named("t"), s.node("spread").named("d"));
+        for (writer, reader) in [(r, sp), (r, t), (rg, d)] {
+            let edge = reader.read("v", writer.out("v"));
+            if fuse { edge.fuse() } else { edge.apart() };
+        }
+        t.read("b", seed.out("b"));
+        d.read("b", seed.out("b"));
+        for node in [r, rg, sp, t, d] {
+            node.read("size", seed.out("size"));
+        }
+        for (name, node, port) in [
+            ("lo", sp, "lo"),
+            ("hi", sp, "hi"),
+            ("sbig", sp, "big"),
+            ("tout", t, "out"),
+            ("todd", t, "odd"),
+            ("total", t, "total"),
+            ("u1", d, "u1"),
+            ("u2", d, "u2"),
+            ("near", d, "near"),
+        ] {
+            s.output(node.out(port)).named(name);
+        }
+    })
 }
 
 /// Two frames of `g` fused (built before the first frame) against `g` with every edge apart:
 /// equal, or the first output that differs.
 fn fused_against_apart(lib: &mr_core::Library, split: &str) -> Result<(), String> {
     let wait = Options { builds: Builds::Wait, ..Options::default() };
-    let mut fused = Program::compile_with(&fused_graph("fuse", split), lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut fused = Program::compile_with(&fused_graph(true, split, "tally"), lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
     let marked: Vec<&EdgeHow> = fused.edges().iter().filter(|e| ["r.v", "rg.v"].iter().any(|w| e.edge.starts_with(w))).map(|e| &e.how).collect();
     assert_eq!(marked, [&EdgeHow::Fused; 3], "{:?}", fused.edges());
     let mut built: Vec<&str> = fused.builds().iter().map(|b| b.function.as_str()).collect();
     built.sort();
     assert_eq!(built, ["d.spread", "sp.split", "t.tally"]);
-    let mut apart = Program::compile(&fused_graph("apart", split), lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut apart = Program::compile(&fused_graph(false, split, "tally"), lib).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(apart.builds().is_empty());
     for frame in 0..2 {
         let (f, a) = (outputs(&mut fused), outputs(&mut apart));
@@ -800,7 +811,7 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
     assert!(err.contains("`lo`"), "{err}");
     // Built in the background: compared with the dynamic form on one frame, then swapped in.
     let options = Options { swap_checks: 1, ..Options::default() };
-    let mut p = Program::compile_with(&fused_graph("fuse", "split"), &lib, options).unwrap();
+    let mut p = Program::compile_with(&fused_graph(true, "split", "tally"), &lib, options).unwrap();
     outputs(&mut p);
     p.finish_builds();
     assert!(p.build_failures().is_empty(), "{:?}", p.build_failures());
@@ -816,7 +827,7 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
     // program running on.
     for (split, differs) in [("split", false), ("skewed", true)] {
         let options = Options { builds: Builds::Wait, ..Options::default() };
-        let mut p = Program::compile_with(&fused_graph("fuse", split), &lib, options).unwrap();
+        let mut p = Program::compile_with(&fused_graph(true, split, "tally"), &lib, options).unwrap();
         outputs(&mut p);
         outputs(&mut p);
         let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
@@ -843,17 +854,20 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
     let counted = calls.clone();
     lib.components_mut().retain(|(n, _)| *n != "picky");
     lib.components_mut().push(("picky", mr_core::component_maker(move || picky(counted.clone()))));
-    let text = |mark: &str| {
-        let text = format!(
-            "node s = seed\nnode r = ramp\nnode k = picky\nedge r.v -> k.v {mark}\n\
-             edge s.size -> r.size\nedge s.size -> k.size\noutput o = k.out\n"
-        );
-        Graph::parse(&text).unwrap()
+    let graph = |mark: &str| {
+        built(|s| {
+            let (seed, r, k) = (s.node("seed").named("s"), s.node("ramp").named("r"), s.node("picky").named("k"));
+            let edge = k.read("v", r.out("v"));
+            if mark == "fuse" { edge.fuse() } else { edge.apart() };
+            r.read("size", seed.out("size"));
+            k.read("size", seed.out("size"));
+            s.output(k.out("out")).named("o");
+        })
     };
     let mut seen = vec![];
     for mark in ["fuse", "apart"] {
         let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
-        let mut p = Program::compile_with(&text(mark), &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut p = Program::compile_with(&graph(mark), &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
         let built: Vec<&str> = p.builds().iter().map(|b| b.function.as_str()).collect();
         assert_eq!(built, if mark == "fuse" { vec!["k.picky"] } else { vec![] }, "{mark}");
         let before = calls.load(Ordering::SeqCst);
@@ -872,13 +886,20 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
 /// The grid reader `spread` (or another of its shape) fed by the pure grid writer, the edge
 /// marked `mark`, both in kernel `gpu` if `gpu`.
 fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
-    let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-    Graph::parse(&format!(
-        "{kernel}node s = seed\nnode rg = ramp_grid{on}\nnode d = {spread}{on}\n\
-         edge rg.v -> d.v {mark}\nedge s.b -> d.b\nedge s.size -> rg.size\nedge s.size -> d.size\n\
-         output u1 = d.u1\noutput u2 = d.u2\noutput near = d.near\n"
-    ))
-    .unwrap()
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let seed = s.node("seed").named("s");
+        let rg = placed(s.node("ramp_grid").named("rg"), gpu);
+        let d = placed(s.node(spread).named("d"), gpu);
+        let edge = d.read("v", rg.out("v"));
+        if mark == "fuse" { edge.fuse() } else { edge.apart() };
+        d.read("b", seed.out("b"));
+        rg.read("size", seed.out("size"));
+        d.read("size", seed.out("size"));
+        for port in ["u1", "u2", "near"] {
+            s.output(d.out(port)).named(port);
+        }
+    })
 }
 
 #[test]
@@ -910,16 +931,29 @@ fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
 /// The drawn functions over the seed's `a`, handed on as emitted items if `counted`, both in
 /// kernel `gpu` if `gpu`.
 fn drawn_graph(gpu: bool, counted: bool) -> Graph {
-    let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-    let items = if counted { "h.v" } else { "s.a" };
-    let hand = if counted { format!("node h = hand{on}\nedge s.a -> h.a\n") } else { String::new() };
-    Graph::parse(&format!(
-        "{kernel}node s = seed\n{hand}node d = drawn{on}\nnode n = drawn_near{on}\n\
-         edge {items} -> d.v\nedge {items} -> n.v\nedge s.b -> d.b\nedge s.size -> d.size\nedge s.size -> n.size\n\
-         output u = d.u\noutput odd = d.odd\noutput total = d.total\n\
-         output nu = n.u\noutput near = n.near\n"
-    ))
-    .unwrap()
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let seed = s.node("seed").named("s");
+        let items = if counted {
+            let h = placed(s.node("hand").named("h"), gpu);
+            h.read("a", seed.out("a"));
+            h.out("v")
+        } else {
+            seed.out("a")
+        };
+        let d = placed(s.node("drawn").named("d"), gpu);
+        let n = placed(s.node("drawn_near").named("n"), gpu);
+        d.read("v", items.clone());
+        n.read("v", items);
+        d.read("b", seed.out("b"));
+        d.read("size", seed.out("size"));
+        n.read("size", seed.out("size"));
+        for port in ["u", "odd", "total"] {
+            s.output(d.out(port)).named(port);
+        }
+        s.output(n.out("u")).named("nu");
+        s.output(n.out("near")).named("near");
+    })
 }
 
 #[test]
@@ -963,10 +997,12 @@ fn what_a_drawn_function_cannot_write_is_refused() {
             "component `drawn_near_state` declares itself wrongly: `draw` scatters into `near` with Nearest in `wgsl`, which runs such a function several times per call, so it writes nothing but scatters; it writes its state too",
         ),
     ] {
-        let g = Graph::parse(&format!(
-            "kernel gpu = gpu\nnode s = seed\nnode d = {component} in gpu\nedge s.a -> d.v\nedge s.size -> d.size\n"
-        ))
-        .unwrap();
+        let g = built(|s| {
+            let gpu = s.kernel(&["gpu"]);
+            let (seed, d) = (s.node("seed").named("s"), s.node(component).named("d").within(gpu));
+            d.read("v", seed.out("a"));
+            d.read("size", seed.out("size"));
+        });
         let e = match Program::compile(&g, &lib) {
             Err(e) if unopened(&e) => {
                 eprintln!("no GPU: skipped");
@@ -982,8 +1018,12 @@ fn what_a_drawn_function_cannot_write_is_refused() {
 #[test]
 fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
     let lib = library();
-    let refused = [("", ""), ("kernel gpu = gpu\n", " in gpu")].map(|(kernel, on)| {
-        let g = Graph::parse(&format!("{kernel}node s = seed\nnode d = once_own{on}\nedge s.a -> d.v\n")).unwrap();
+    let refused = [false, true].map(|gpu| {
+        let g = built(|s| {
+            let gpu = gpu.then(|| s.kernel(&["gpu"]));
+            let (seed, d) = (s.node("seed").named("s"), placed(s.node("once_own").named("d"), gpu));
+            d.read("v", seed.out("a"));
+        });
         let e = Program::compile(&g, &lib).err().expect("once_own compiled");
         println!("{}", e[0]);
         assert_eq!(e[0].at, "d");
@@ -1002,9 +1042,9 @@ fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
 #[test]
 fn a_scalar_function_with_swapped_arguments_is_named() {
     let lib = library();
-    let text = fused_graph("apart", "split").to_string().replace("= tally", "= tally_swapped");
+    let graph = fused_graph(false, "split", "tally_swapped");
     let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
-    let program = Program::compile(&Graph::parse(&text).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let program = Program::compile(&graph, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let (mut units, mut left) = (vec![], vec![]);
     for node in ["t", "sp", "d"] {
         let (made, not) = backend.sources_of(program.plan(), node);
@@ -1025,8 +1065,15 @@ fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
     let lib = library();
     let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
     let checked = |relay: &str| {
-        let text = format!("node s = seed\nnode t = table\nnode r = {relay}\nnode a = asker\nedge s.b -> r.b\nedge t.table -> r.table\nedge r.out -> a.table\noutput ask = a.out\n");
-        let mut program = Program::compile_with(&Graph::parse(&text).unwrap(), &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let graph = built(|s| {
+            let (seed, t) = (s.node("seed").named("s"), s.node("table").named("t"));
+            let (r, a) = (s.node(relay).named("r"), s.node("asker").named("a"));
+            r.read("b", seed.out("b"));
+            r.read("table", t.out("table"));
+            a.read("table", r.out("out"));
+            s.output(a.out("out")).named("ask");
+        });
+        let mut program = Program::compile_with(&graph, &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
         let plan = program.fused_plan();
         program.finish_builds();
         let units: Vec<(String, String)> = ["s", "t", "r", "a"].iter().flat_map(|n| backend.sources_of(&plan, n).0).collect();

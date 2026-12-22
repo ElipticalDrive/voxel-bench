@@ -11,18 +11,13 @@ const SIZE: [u32; 2] = [64, 40];
 /// the graph before it with its walk, primary rays and shading on the GPU.
 fn at(name: &str, headroom: u32) -> Graph {
     let (file, gpu) = name.strip_suffix("+gpu").map_or((name, false), |f| (f, true));
-    let text = mr_testing::graph_text(file);
-    let moved = |l: &str| gpu && ["node walk ", "node prim ", "node shade "].iter().any(|n| l.starts_with(n));
-    let text: String = (if gpu { "kernel gpu = gpu\n" } else { "" }).to_string()
-        + &text
-            .lines()
-            .map(|l| match l.starts_with("input view : camera data") {
-                true => format!("{l} headroom={headroom}\n"),
-                false if moved(l) => format!("{l} in gpu\n"),
-                false => format!("{l}\n"),
-            })
-            .collect::<String>();
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
+    let mut g = mr_testing::graph(file);
+    if gpu {
+        mr_testing::on_gpu(&mut g, |n| ["walk", "prim", "shade"].contains(&n.id.as_str()));
+    }
+    let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
+    view.fields.push(("headroom".into(), headroom.into()));
+    g
 }
 
 /// The program of `name` at `headroom`, or none where its devices are lacking.
@@ -110,11 +105,10 @@ fn formless_rewriter(g: &Graph, knob: &str) -> &'static str {
 fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let p = program("spine", 0).expect("the CPU");
     assert_eq!(p.incomplete("headroom", 2.0), ["shade"]);
-    let spine = mr_testing::graph_text("spine");
-    let rewriter = formless_rewriter(&Graph::parse(&spine).unwrap(), "headroom");
+    let spine = mr_testing::graph("spine");
+    let rewriter = formless_rewriter(&spine, "headroom");
     eprintln!("the rewriter behind the output: {rewriter}");
-    let text = mr_testing::behind_the_output(&spine, rewriter);
-    let g = Graph::parse(&text).unwrap();
+    let g = mr_testing::behind_the_output(&spine, rewriter);
     let sharpened = match mr_testing::compiled(&g, &mr_parts::library(), Options::default()).expect("the CPU") {
         Ok(p) => p,
         Err(e) => panic!("{e:?}"),

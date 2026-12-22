@@ -9,6 +9,8 @@ use mr_testing::{recorded, unopened};
 
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
+use mr_core::structure::{Edge, Gate, Input, Kernel, Node, Structure};
+use mr_testing::{built, placed, show};
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
@@ -31,59 +33,110 @@ const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFus
 /// b (8,-8,2), c (0,8,3): n = (b - a) x (c - a) = (16,0,4) x (8,16,5) = (-64, -48, 256); the
 /// eye's rays go along about +z, n . d > 0: they meet it from behind n, so its hits' orientation
 /// is -n / |n| = (64, 48, -256) / sqrt 71936, about (0.2386, 0.1790, -0.9545).
-const SCENE: &str = "input view : camera data w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
-input mesh : triangles ax=-8 ay=-8 az=-2 bx=8 by=-8 bz=2 cx=0 cy=8 cz=3 material=6
-node cam = pinhole_camera
-edge view -> cam.view
-input world : world
-";
+/// The camera's pose, of `view` and of `plain` alike.
+const POSE: [(&str, i32); 8] =
+    [("w", 16), ("h", 12), ("x", 0), ("y", 0), ("z", -12), ("tx", 0), ("ty", 0), ("tz", 0)];
+
+/// The triangle's corners and material.
+const TRIANGLE: [(&str, i32); 10] = [
+    ("ax", -8),
+    ("ay", -8),
+    ("az", -2),
+    ("bx", 8),
+    ("by", -8),
+    ("bz", 2),
+    ("cx", 0),
+    ("cy", 8),
+    ("cz", 3),
+    ("material", 6),
+];
+
+/// The scene's inputs and its camera, the kernel the rays and the shading run in, and how.
+#[derive(Clone, Copy)]
+struct Scene<'s> {
+    view: Input<'s>,
+    mesh: Input<'s>,
+    world: Input<'s>,
+    cam: Node<'s>,
+    kernel: Option<Kernel<'s>>,
+    how: How,
+}
+
+impl<'s> Scene<'s> {
+    /// Marks `e` `fuse` or `apart`, as `how` says.
+    fn mark(self, e: Edge<'s>) {
+        match self.how {
+            How::CpuFused | How::GpuFused => e.fuse(),
+            How::CpuApart | How::GpuApart => e.apart(),
+        };
+    }
+}
+
+/// The input node `name` of views at the camera's pose.
+fn view_at<'s>(s: &'s Structure, name: &str) -> Input<'s> {
+    let view = s.input("camera data").named(name);
+    POSE.iter().fold(view, |view, &(field, v)| view.field(field, v))
+}
+
+/// The graph `body` adds to the scene, as `how` says: on the GPU its kernel `gpu` for the rays
+/// and the shading (the triangle query's open function compiled into the rays with its state);
+/// `lit`: the view requests lighting.
+fn scened(how: How, lit: bool, body: impl for<'s> FnOnce(&'s Structure, Scene<'s>)) -> Graph {
+    built(|s| {
+        let kernel = matches!(how, How::GpuApart | How::GpuFused).then(|| s.kernel(&["gpu"]));
+        let view = view_at(s, "view");
+        if lit {
+            view.field("lighting", 1);
+        }
+        let mesh = s.input("triangles").named("mesh");
+        TRIANGLE.iter().fold(mesh, |mesh, &(field, v)| mesh.field(field, v));
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let world = s.input("world").named("world");
+        body(s, Scene { view, mesh, world, cam, kernel, how });
+    })
+}
 
 /// The orientation the scene's hits give, each component rounded once to f32.
 fn sloped() -> [f32; 3] {
     [64.0, 48.0, -256.0].map(|c: f64| (c / 71936f64.sqrt()) as f32)
 }
 
-/// `body` added to the scene, as `how` says: `MARK` replaced by `fuse` or `apart`; on the GPU
-/// the rays and the shading in kernel `gpu` (the triangle query's open function compiled into
-/// the rays with its state); a line `LIT` in it: the view requests lighting.
-fn text(body: &str, how: How) -> String {
-    let gpu = matches!(how, How::GpuApart | How::GpuFused);
-    let mark = if matches!(how, How::CpuFused | How::GpuFused) { "fuse" } else { "apart" };
-    let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
-    let lit = body.lines().any(|l| l == "LIT");
-    for line in SCENE.lines().chain(body.lines()).filter(|l| *l != "LIT") {
-        let line = line.trim();
-        if lit && line.starts_with("input view : camera data") {
-            out += &format!("{line} lighting=1\n");
-        } else if gpu && line.starts_with("node ") && (line.ends_with("= primary") || line.ends_with("= face_shade")) {
-            out += &format!("{line} in gpu\n");
-        } else {
-            out += &format!("{}\n", line.replace("MARK", mark));
-        }
-    }
-    out
+
+
+/// One chain: the triangle query, primary rays, face shading, the hits' edge given to `hits`;
+/// the output `image`. Returns the rays.
+fn chain<'s>(s: &'s Structure, scene: Scene<'s>, hits: impl FnOnce(Edge<'s>)) -> Node<'s> {
+    let tris = s.node("triangle_query").named("tris");
+    let prim = placed(s.node("primary").named("prim"), scene.kernel);
+    let shade = placed(s.node("face_shade").named("shade"), scene.kernel);
+    tris.read("triangles", scene.mesh);
+    prim.read("camera", scene.cam.out("camera"));
+    prim.read("query", tris.out("query"));
+    hits(shade.read("hits", prim.out("hits")));
+    shade.read("materials", scene.world);
+    shade.read("lights", scene.world);
+    prim.read("view", scene.view);
+    shade.read("view", scene.view);
+    s.output(shade.out("colour")).named("image");
+    prim
 }
 
-/// One chain: the triangle query, primary rays, face shading; `lit`: the shading's view
-/// requesting the feature lighting (the shading reads the orientation), else not.
-fn chain(lit: bool) -> String {
-    let lighting = if lit { "LIT\n" } else { "" };
-    format!(
-        "{lighting}node tris = triangle_query\nnode prim = primary\nnode shade = face_shade\n\
-         edge mesh -> tris.triangles\nedge cam.camera -> prim.camera\nedge tris.query -> prim.query\n\
-         edge prim.hits -> shade.hits MARK\nedge world -> shade.materials\nedge world -> shade.lights\n\
-         edge view -> prim.view\nedge view -> shade.view\noutput image = shade.colour\n"
-    )
+/// [`chain`] in the scene, as `how` says; `lit`: the shading's view requesting the feature
+/// lighting (the shading reads the orientation), else not.
+fn one_chain(how: How, lit: bool) -> Graph {
+    scened(how, lit, |s, scene| {
+        chain(s, scene, |e| scene.mark(e));
+    })
 }
 
-/// `text` compiled (builds waited for), its world inputs fed, the sources built for it; `None`
+/// `g` compiled (builds waited for), its world inputs fed, the sources built for it; `None`
 /// where a device does not open here.
-fn compiled(text: &str) -> Option<(Fed, Vec<String>)> {
+fn compiled(g: &Graph) -> Option<(Fed, Vec<String>)> {
     let sources = recorded::Sources::default();
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &recorded::library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
+    match Program::compile_with(g, &recorded::library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
+        Err(e) => panic!("{}\n{g}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
         Ok(p) => Some((mr_testing::fed(p), std::mem::take(&mut *sources.lock().unwrap()))),
     }
 }
@@ -116,7 +169,7 @@ const WIDE: &[&str] = &["Hit_orientation", "nx", "Orientation"];
 fn unlit_nothing_holds_or_computes_the_orientation() {
     let mut images = vec![];
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&text(&chain(false), how)) else {
+        let Some((mut prog, sources)) = compiled(&one_chain(how, false)) else {
             eprintln!("{how:?}: no GPU, skipped");
             continue;
         };
@@ -142,7 +195,7 @@ fn unlit_nothing_holds_or_computes_the_orientation() {
 fn lit_it_is_held_and_built_only_where_read() {
     let mut images = vec![];
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&text(&chain(true), how)) else {
+        let Some((mut prog, sources)) = compiled(&one_chain(how, true)) else {
             eprintln!("{how:?}: no GPU, skipped");
             continue;
         };
@@ -165,25 +218,41 @@ fn lit_it_is_held_and_built_only_where_read() {
 /// Two chains from one mesh: `tris` to `shade`, which reads the orientation (lit, the scene's
 /// view requesting lighting), and `lens` to `flat`, which does not (unlit: its rays and shading
 /// over a view of the same pose requesting nothing).
-const BRANCHES: &str = "LIT
-input plain : camera data w=16 h=12 x=0 y=0 z=-12 tx=0 ty=0 tz=0
-node tris = triangle_query\nnode prim = primary\nnode shade = face_shade
-node lens = triangle_query\nnode rays = primary\nnode flat = face_shade
-edge mesh -> tris.triangles\nedge mesh -> lens.triangles
-edge cam.camera -> prim.camera\nedge cam.camera -> rays.camera
-edge tris.query -> prim.query\nedge lens.query -> rays.query
-edge prim.hits -> shade.hits MARK\nedge rays.hits -> flat.hits MARK
-edge world -> shade.materials\nedge world -> flat.materials
-edge world -> shade.lights\nedge world -> flat.lights
-edge view -> prim.view\nedge plain -> rays.view\nedge view -> shade.view\nedge plain -> flat.view
-output image = shade.colour\noutput flat = flat.colour
-";
+fn branches(how: How) -> Graph {
+    scened(how, true, |s, scene| {
+        let plain = view_at(s, "plain");
+        let tris = s.node("triangle_query").named("tris");
+        let prim = placed(s.node("primary").named("prim"), scene.kernel);
+        let shade = placed(s.node("face_shade").named("shade"), scene.kernel);
+        let lens = s.node("triangle_query").named("lens");
+        let rays = placed(s.node("primary").named("rays"), scene.kernel);
+        let flat = placed(s.node("face_shade").named("flat"), scene.kernel);
+        tris.read("triangles", scene.mesh);
+        lens.read("triangles", scene.mesh);
+        prim.read("camera", scene.cam.out("camera"));
+        rays.read("camera", scene.cam.out("camera"));
+        prim.read("query", tris.out("query"));
+        rays.read("query", lens.out("query"));
+        scene.mark(shade.read("hits", prim.out("hits")));
+        scene.mark(flat.read("hits", rays.out("hits")));
+        shade.read("materials", scene.world);
+        flat.read("materials", scene.world);
+        shade.read("lights", scene.world);
+        flat.read("lights", scene.world);
+        prim.read("view", scene.view);
+        rays.read("view", plain);
+        shade.read("view", scene.view);
+        flat.read("view", plain);
+        s.output(shade.out("colour")).named("image");
+        s.output(flat.out("colour")).named("flat");
+    })
+}
 
 #[test]
 fn read_on_one_branch_it_is_held_on_the_edges_leading_there_only() {
     let mut seen = vec![];
     for how in HOWS {
-        let Some((mut prog, _)) = compiled(&text(BRANCHES, how)) else { continue };
+        let Some((mut prog, _)) = compiled(&branches(how)) else { continue };
         let f = frame(&mut prog);
         assert_eq!(holds(&prog, "tris.query -> prim.query"), ["orientation"], "{how:?}");
         assert_eq!(holds(&prog, "prim.hits -> shade.hits"), ["orientation"], "{how:?}");
@@ -199,8 +268,12 @@ fn read_on_one_branch_it_is_held_on_the_edges_leading_there_only() {
 #[test]
 fn a_gate_on_the_hits_carries_the_orientation_only_where_read() {
     let relayed = |lit: bool| {
-        let body = chain(lit).replace("MARK", "gate piece=100000000");
-        let (mut prog, _) = compiled(&text(&body, How::CpuApart)).unwrap();
+        let gated = scened(How::CpuApart, lit, |s, scene| {
+            chain(s, scene, |e| {
+                e.gate(Gate::default().knob("piece", 100_000_000));
+            });
+        });
+        let (mut prog, _) = compiled(&gated).unwrap();
         let before = prog.traffic().relayed();
         for _ in 0..3 {
             frame(&mut prog);
@@ -213,8 +286,15 @@ fn a_gate_on_the_hits_carries_the_orientation_only_where_read() {
 
 /// The hits of `body` with `output hits = prim.hits` as `how` says: the output asks every part,
 /// so each holds t, cell, the orientation, any part declared after it, and the material last.
-fn hits(body: &str, how: How) -> Option<Vec<Vec<u32>>> {
-    let (mut prog, _) = compiled(&text(&format!("{body}output hits = prim.hits\n"), how))?;
+fn hits(
+    how: How,
+    body: impl for<'s> FnOnce(&'s Structure, Scene<'s>) -> Node<'s>,
+) -> Option<Vec<Vec<u32>>> {
+    let asked = scened(how, false, |s, scene| {
+        let prim = body(s, scene);
+        s.output(prim.out("hits")).named("hits");
+    });
+    let (mut prog, _) = compiled(&asked)?;
     let f = frame(&mut prog);
     let words = output(&f, "hits");
     Some(words.chunks(words.len() / PIXELS as usize).map(<[u32]>::to_vec).collect())
@@ -232,11 +312,18 @@ fn orientation(h: &[u32]) -> [f32; 3] {
 #[test]
 fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
     let want = sloped();
-    let reference = "node tris = triangle_walk\nnode prim = pixel_rays\nedge mesh -> tris.triangles\n\
-        edge cam.camera -> prim.camera\nedge tris.query -> prim.query\nedge view -> prim.view\n";
-    let mut cases: Vec<(String, Vec<Vec<u32>>)> = vec![("reference".into(), hits(reference, How::CpuApart).unwrap())];
+    let reference = hits(How::CpuApart, |s, scene| {
+        let tris = s.node("triangle_walk").named("tris");
+        let prim = s.node("pixel_rays").named("prim");
+        tris.read("triangles", scene.mesh);
+        prim.read("camera", scene.cam.out("camera"));
+        prim.read("query", tris.out("query"));
+        prim.read("view", scene.view);
+        prim
+    });
+    let mut cases: Vec<(String, Vec<Vec<u32>>)> = vec![("reference".into(), reference.unwrap())];
     for how in [How::CpuApart, How::GpuApart] {
-        if let Some(h) = hits(&chain(false), how) {
+        if let Some(h) = hits(how, |s, scene| chain(s, scene, |e| scene.mark(e))) {
             cases.push((format!("{how:?}"), h));
         }
     }
@@ -258,8 +345,8 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
 #[test]
 fn voxel_hits_give_the_axis_of_the_face_entered() {
     for name in ["spine", "spine-all-gpu"] {
-        let text = mr_testing::graph_text(name) + "output hits = prim.hits\n";
-        let g = Graph::parse(&text).unwrap();
+        let mut g = mr_testing::graph(name);
+        show(&mut g, "hits", "prim.hits");
         let mut prog = match Program::compile(&g, &mr_parts::library()) {
             Ok(p) => mr_testing::fed(p),
             Err(e) if unopened(&e) => continue,

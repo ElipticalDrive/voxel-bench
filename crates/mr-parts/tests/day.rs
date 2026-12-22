@@ -2,40 +2,40 @@
 //! generators of an hour (`day_sunlight`, `day_lights`) renders, and two hours give different
 //! images. A world with a sky (one feeding lights and sky) feeds the sunlight of the same
 //! generator at its input's knobs of the same names.
-use mr_core::Graph;
 use mr_parts::image::Image;
+use mr_core::structure::Structure;
+use mr_testing::built;
 
 const SCREEN: [u32; 2] = [64, 40];
 
 /// The third frame's image of the spine shaded by shadow rays at `hour`, 45 degrees north.
 fn at(hour: f64) -> Image {
-    let text = format!(
-        "input view : camera data w=320 h=200
-node cam = pinhole_camera
-edge view -> cam.view
-input world : world
-node store = dense_grid
-node walk = dda
-node prim = primary
-node shade = shadow_rays
-node sun = day_sunlight hour={hour} latitude=45
-node sky = day_lights hour={hour} latitude=45
-edge world -> store.changes
-edge store.volume -> walk.volume
-edge cam.camera -> prim.camera
-edge walk.query -> prim.query
-edge prim.hits -> shade.hits
-edge world -> shade.materials
-edge sky.lights -> shade.sky
-edge sun.lights -> shade.lights
-edge cam.camera -> shade.camera
-edge walk.query -> shade.query
-edge view -> prim.view
-edge view -> shade.view
-output image = shade.colour
-"
-    );
-    let g = Graph::parse(&text).unwrap();
+    let text = |s: &Structure| {
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let world = s.input("world");
+        let store = s.node("dense_grid").named("store");
+        let walk = s.node("dda").named("walk");
+        let prim = s.node("primary").named("prim");
+        let shade = s.node("shadow_rays").named("shade");
+        let sun = s.node("day_sunlight").named("sun").knob("hour", hour).knob("latitude", 45);
+        let sky = s.node("day_lights").named("sky").knob("hour", hour).knob("latitude", 45);
+        store.read("changes", world);
+        walk.read("volume", store.out("volume"));
+        prim.read("camera", cam.out("camera"));
+        prim.read("query", walk.out("query"));
+        shade.read("hits", prim.out("hits"));
+        shade.read("materials", world);
+        shade.read("sky", sky.out("lights"));
+        shade.read("lights", sun.out("lights"));
+        shade.read("camera", cam.out("camera"));
+        shade.read("query", walk.out("query"));
+        prim.read("view", view);
+        shade.read("view", view);
+        s.output(shade.out("colour")).named("image");
+    };
+    let g = built(text);
     let mut p = mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
     mr_parts::set_size(&mut p, SCREEN).unwrap();
     p.frame().unwrap();
@@ -57,8 +57,11 @@ fn two_hours_of_a_day_give_two_images() {
 
 /// The stored sunlight the generator gives at `hour`, `latitude`, `day`.
 fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
-    let node = format!("node sun = day_sunlight hour={hour} latitude={latitude} day={day}");
-    let g = Graph::parse(&format!("{node}\noutput sun = sun.lights\n")).unwrap();
+    let g = mr_testing::built(|s| {
+        let sun = s.node("day_sunlight").named("sun");
+        sun.knob("hour", hour).knob("latitude", latitude).knob("day", day);
+        s.output(sun.out("lights")).named("sun");
+    });
     let p = mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let out = mr_testing::frame_stored(&mut mr_testing::fed(p), [8, 8]).unwrap();
     out[0].1.to_vec()
@@ -202,7 +205,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
         let r = mr_testing::graph(&reference);
         // Both fed the reference's camera: what is compared is the technique, within the bound
         // its own components state given equal inputs.
-        let g = mr_testing::with_the_camera_of(&mr_testing::graph_text(&name), &r);
+        let g = mr_testing::with_the_camera_of(&mr_testing::graph(&name), &r);
         let steps = mr_testing::rounding_bound(&lib, &g);
         if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
             ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));

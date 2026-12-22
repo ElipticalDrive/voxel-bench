@@ -9,6 +9,8 @@ use mr_testing::{frame, graph, unopened};
 
 use mr_parts::image::Image;
 use mr_core::{Builds, Graph, Options, Program};
+use mr_core::structure::Structure;
+use mr_testing::built;
 
 const SCREEN: [u32; 2] = [160, 100];
 
@@ -294,10 +296,21 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
 /// vertical plane (the region the exact march accepts, within its default tolerance).
 #[test]
 fn the_view_inputs_level_knob_hands_on_level_views_of_arbitrary_views() {
-    let text = "input view : camera data w=9 h=7 level=1\nnode cam = pinhole_camera\nedge view -> cam.view\n\
-                node probe = ray_probe\nedge cam.camera -> probe.camera\nedge view -> probe.view\n\
-                output rays = probe.rays\noutput given = view\n";
-    let g = Graph::parse(text).unwrap();
+    let text = |s: &Structure| {
+        let view = s.input("camera data")
+            .named("view")
+            .field("w", 9)
+            .field("h", 7)
+            .field("level", 1);
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let probe = s.node("ray_probe").named("probe");
+        probe.read("camera", cam.out("camera"));
+        probe.read("view", view);
+        s.output(probe.out("rays"));
+        s.output(view).named("given");
+    };
+    let g = built(text);
     let mut p = Program::compile(&g, &mr_parts::library()).unwrap();
     let mut seed = 0x9e37_79b9_u32;
     let mut next = |lo: f64, hi: f64| {

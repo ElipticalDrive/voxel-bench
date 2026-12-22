@@ -7,6 +7,7 @@ use mr_testing::shipped;
 
 use mr_core::{Access, Builds, Domain, Graph, Options, Read};
 use mr_parts::image::Image;
+use mr_testing::{built, edge_mut, end, link};
 
 const SCREEN: [u32; 2] = [64, 40];
 
@@ -91,39 +92,35 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
 /// The spine shaded by shadow rays, its query `query` (`walk` the primary rays' own, its hits
 /// holding the orientation the shading reads; `plain` another, holding no part).
 fn shadowed(query: &str) -> Graph {
-    Graph::parse(&shadowed_text(query)).unwrap()
+    built(|s| {
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let world = s.input("world").named("world");
+        let store = s.node("dense_grid").named("store");
+        let walk = s.node("dda").named("walk");
+        let plain = s.node("brute_walk").named("plain");
+        let prim = s.node("primary").named("prim");
+        let shade = s.node("shadow_rays").named("shade");
+        let sun = s.node("random_sunlight").named("sun");
+        store.read("changes", world);
+        walk.read("volume", store.out("volume"));
+        plain.read("volume", store.out("volume"));
+        prim.read("camera", cam.out("camera"));
+        prim.read("query", walk.out("query"));
+        shade.read("hits", prim.out("hits"));
+        shade.read("materials", world);
+        shade.read("sky", world);
+        shade.read("lights", sun.out("lights"));
+        shade.read("camera", cam.out("camera"));
+        shade.read("query", if query == "walk" { walk } else { plain }.out("query"));
+        prim.read("view", view);
+        shade.read("view", view);
+        s.output(shade.out("colour")).named("image");
+    })
 }
 
-/// [`shadowed`]'s text.
-fn shadowed_text(query: &str) -> String {
-    format!(
-        "input view : camera data w=320 h=200
-node cam = pinhole_camera
-edge view -> cam.view
-input world : world
-node store = dense_grid
-node walk = dda
-node plain = brute_walk
-node prim = primary
-node shade = shadow_rays
-node sun = random_sunlight
-edge world -> store.changes
-edge store.volume -> walk.volume
-edge store.volume -> plain.volume
-edge cam.camera -> prim.camera
-edge walk.query -> prim.query
-edge prim.hits -> shade.hits
-edge world -> shade.materials
-edge world -> shade.sky
-edge sun.lights -> shade.lights
-edge cam.camera -> shade.camera
-edge {query}.query -> shade.query
-edge view -> prim.view
-edge view -> shade.view
-output image = shade.colour
-"
-    )
-}
+
 
 /// A caller reading hits apart from the query it calls is built for each holding of both: its
 /// hits holding a part its query's do not (`widened`), and both holding it (`held`).
@@ -146,12 +143,13 @@ fn a_caller_of_a_query_holding_fewer_parts_than_its_hits_is_built() {
 /// at run time, so the queries it calls, though fit to be compiled into it, are called at run time too.
 #[test]
 fn an_open_read_called_at_run_time_by_a_fusing_caller_says_why() {
-    let text = shadowed_text("walk").replace(
-        "edge walk.query -> prim.query\n",
-        "node join = nearest_of\nedge walk.query -> join.first\nedge plain.query -> join.second\n\
-         edge join.query -> prim.query observe joined\n",
-    );
-    let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+    let mut g = shadowed("walk");
+    g.nodes.push(mr_testing::node_of("join", "nearest_of"));
+    let into = edge_mut(&mut g, "walk.query", "prim.query");
+    (into.from, into.observe) = (end("join.query"), Some("joined".into()));
+    let at = g.edges.iter().position(|e| e.from == end("join.query")).unwrap();
+    let joined = [link("walk.query", "join.first"), link("plain.query", "join.second")];
+    g.edges.splice(at..at, joined);
     let p = mr_testing::compile_feeding(&g, &mr_parts::library(), Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let called: Vec<_> = p.edges().iter().filter(|e| matches!(e.how, mr_core::EdgeHow::Called(_))).collect();
     let joined = called.iter().find(|e| e.edge == "walk.query -> join.first").expect("the join's call of the walk at run time");

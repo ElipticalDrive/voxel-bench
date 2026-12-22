@@ -12,6 +12,7 @@ use mr_core::{
     TypePart, Value, Write,
 };
 use mr_parts::planted;
+use mr_testing::{built, placed};
 
 const N: u32 = 16;
 
@@ -217,12 +218,17 @@ fn library() -> Library {
 
 /// The planted graph, its provider and readers in kernel `gpu` if `gpu`; `readers` of them.
 fn graph(gpu: bool, readers: &[&str]) -> Graph {
-    let at = if gpu { " in gpu" } else { "" };
-    let mut text = format!("{}node n = size\nnode t = give_nest{at}\n", if gpu { "kernel gpu = gpu\n" } else { "" });
-    for r in readers {
-        text += &format!("node {r} = {r}{at}\nedge n.size -> {r}.size\nedge t.out -> {r}.t\noutput {r} = {r}.out\n");
-    }
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let n = s.node("size").named("n");
+        let t = placed(s.node("give_nest").named("t"), gpu);
+        for r in readers {
+            let reader = placed(s.node(r).named(r), gpu);
+            reader.read("size", n.out("size"));
+            reader.read("t", t.out("out"));
+            s.output(reader.out("out")).named(r);
+        }
+    })
 }
 
 fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {

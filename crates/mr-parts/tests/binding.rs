@@ -11,7 +11,7 @@
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
 //! A renderer written as a Rust program (`programs/`) names components as a graph file does, as
-//! strings (`naming::PROGRAMS`).
+//! strings (`naming::PROGRAMS`), and so does test code, which states graphs.
 //!
 //! "Names" means, in code (comments and text for people left out, `naming::code_of`): the
 //! string `"name"`, or `name` joined to a path by `::`.
@@ -148,7 +148,7 @@ fn a_node_type_is_named_by_its_components_alone() {
 }
 
 /// A renderer written as a Rust program says its components' names to the structure it builds,
-/// and reaches into none by path; the same words elsewhere are a violation.
+/// and reaches into none by path, as test code does; the same words elsewhere are a violation.
 #[test]
 fn a_program_names_components_only_as_a_graph_file_does() {
     let tree = root().join("target/binding/programs");
@@ -158,6 +158,8 @@ fn a_program_names_components_only_as_a_graph_file_does() {
         ("programs/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
         ("programs/reaches.rs", "use mr_parts::components::some_part::shared;\n"),
         ("src/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
+        ("tests/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
+        ("tests/reaches.rs", "use mr_parts::components::some_part::shared;\n"),
     ] {
         let file = tree.join(PARTS).join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -166,7 +168,7 @@ fn a_program_names_components_only_as_a_graph_file_does() {
     let mut v = violations_typed(&tree, None, &[]);
     v.sort();
     let named = |f: &str| format!("crates/mr-parts/{f} names components/some_part");
-    assert_eq!(v, [named("programs/reaches.rs"), named("src/says.rs")]);
+    assert_eq!(v, [named("programs/reaches.rs"), named("src/says.rs"), named("tests/reaches.rs")]);
 }
 
 /// The words the core never says (lower case), with what each would name.

@@ -12,6 +12,7 @@ use mr_core::{
     Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
+use mr_testing::{built, placed};
 
 const SIZE: [u32; 2] = [16, 12];
 
@@ -140,26 +141,32 @@ enum How {
     Gpu,
 }
 
-fn graph(precision: u32, how: How) -> String {
-    let gpu = how == How::Gpu;
-    let mut g = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
-    let at = if gpu { " in gpu" } else { "" };
-    g += &format!("input view : Vec<Sight<0>> precision={precision}\nnode z = size\nnode a = asker{at}\nnode p = plain_view{at}\n");
-    g += "edge z.size -> a.size\nedge z.size -> p.size\nedge view -> a.view\nedge view -> p.view\nedge a.out -> p.x fuse\noutput p = p.out\n";
-    g
+fn graph(precision: u32, how: How) -> Graph {
+    built(|s| {
+        let gpu = (how == How::Gpu).then(|| s.kernel(&["gpu"]));
+        let view = s.input("Vec<Sight<0>>").named("view").field("precision", f64::from(precision));
+        let z = s.node("size").named("z");
+        let a = placed(s.node("asker").named("a"), gpu);
+        let p = placed(s.node("plain_view").named("p"), gpu);
+        a.read("size", z.out("size"));
+        p.read("size", z.out("size"));
+        a.read("view", view);
+        p.read("view", view);
+        p.read("x", a.out("out")).fuse();
+        s.output(p.out("out")).named("p");
+    })
 }
 
 fn reasons(e: &[mr_core::Invalid]) -> String {
     e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
 }
 
-/// `text` compiled and its sources built; `None` where a device does not open here.
-fn compiled(text: &str, builds: Builds) -> Option<(Program, String)> {
+/// `g` compiled and its sources built; `None` where a device does not open here.
+fn compiled(g: &Graph, builds: Builds) -> Option<(Program, String)> {
     let sources = recorded::Sources::default();
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &library(&sources), Options { builds, ..Options::default() }) {
+    match Program::compile_with(g, &library(&sources), Options { builds, ..Options::default() }) {
         Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{text}", reasons(&e)),
+        Err(e) => panic!("{}\n{g}", reasons(&e)),
         Ok(p) => Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n"))),
     }
 }
@@ -214,9 +221,15 @@ fn a_change_of_the_knob_leaves_stale_only_the_nodes_asking_it() {
 /// Two values of `precision` reaching one node are refused at the node, with both values.
 #[test]
 fn two_values_reaching_one_node_are_refused() {
-    let text = "input a : Vec<Sight<0>> precision=8\ninput b : Vec<Sight<0>> precision=12\nnode z = size\n\
-        node t = two_asking\nedge z.size -> t.size\nedge a -> t.a\nedge b -> t.b\noutput t = t.out\n";
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let g = built(|s| {
+        let a = s.input("Vec<Sight<0>>").named("a").field("precision", 8);
+        let b = s.input("Vec<Sight<0>>").named("b").field("precision", 12);
+        let (z, t) = (s.node("size").named("z"), s.node("two_asking").named("t"));
+        t.read("size", z.out("size"));
+        t.read("a", a);
+        t.read("b", b);
+        s.output(t.out("out")).named("t");
+    });
     let e = reasons(&Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused"));
     assert!(e.contains("t: two values of the knob `precision` reach it, 8 and 12"), "{e}");
 }
@@ -226,18 +239,20 @@ fn two_values_reaching_one_node_are_refused() {
 /// name it compiles.
 #[test]
 fn a_recompiling_knob_of_the_name_of_a_nodes_own_knob_is_refused() {
-    let text = |component: &str| {
-        format!("input view : Vec<Sight<0>> precision=8\nnode z = size\nnode o = {component}\n\
-            edge z.size -> o.size\nedge view -> o.view\noutput o = o.out\n")
-    };
-    let compile = |text: &str| {
-        let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let compile = |component: &str| {
+        let g = built(|s| {
+            let view = s.input("Vec<Sight<0>>").named("view").field("precision", 8);
+            let (z, o) = (s.node("size").named("z"), s.node(component).named("o"));
+            o.read("size", z.out("size"));
+            o.read("view", view);
+            s.output(o.out("out")).named("o");
+        });
         Program::compile_with(&g, &library(&Default::default()), Options::default())
     };
-    let e = reasons(&compile(&text("owning_precision")).err().expect("refused"));
+    let e = reasons(&compile("owning_precision").err().expect("refused"));
     let said = "o: the knob `precision` needing recompilation reaches it by its input(s) `view`";
     assert!(e.contains(said) && e.contains("`owning_precision` has a knob `precision` of its own"), "{e}");
-    if let Err(e) = compile(&text("owning_other")) {
+    if let Err(e) = compile("owning_other") {
         assert!(unopened(&e), "{}", reasons(&e));
     }
 }

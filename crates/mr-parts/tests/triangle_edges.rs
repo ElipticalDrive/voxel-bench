@@ -3,8 +3,8 @@
 //! each hit or miss what exact arithmetic gives, at t within rounding steps (a triangle met at
 //! `tmax` within them may be missed, as the computed t rounds). Rounded barycentric coordinates
 //! put such points outside (before: 7 rays of 12288 on the CPU, 11 on the GPU).
-use mr_core::Graph;
 use mr_testing::exact::{compare, met};
+use mr_testing::{built, placed};
 
 const SIZE: [u32; 2] = [32, 32];
 
@@ -15,16 +15,21 @@ type Frame = (u32, Vec<[u32; 10]>, Vec<[u32; 8]>);
 /// probe's aimed rays: the meshes and the hits, by frame; `None` where the device does not open.
 fn run(gpu: bool) -> Option<Vec<Frame>> {
     let mut out = vec![];
-    for seed in 1..=3 {
-        let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-        let text = format!(
-            "{kernel}input view : camera data w={} h={}\nnode m = random_triangles count=24 touch=1 seed={seed}\n\
-             node q = triangle_query\nedge m.triangles -> q.triangles\noutput m = m.triangles\n\
-             node p = query_probe{on} aim=1 seed={seed}\n\
-             edge q.query -> p.query\nedge view -> p.view\noutput h = p.hits\n",
-            SIZE[0], SIZE[1]
-        );
-        let g = Graph::parse(&text).unwrap();
+    for seed in 1..=3u32 {
+        let g = built(|s| {
+            let gpu = gpu.then(|| s.kernel(&["gpu"]));
+            let view = s.input("camera data").named("view");
+            view.field("w", f64::from(SIZE[0])).field("h", f64::from(SIZE[1]));
+            let m = s.node("random_triangles").named("m");
+            m.knob("count", 24).knob("touch", 1).knob("seed", f64::from(seed));
+            let q = s.node("triangle_query").named("q");
+            q.read("triangles", m.out("triangles"));
+            s.output(m.out("triangles")).named("m");
+            let p = placed(s.node("query_probe").named("p"), gpu).knob("aim", 1).knob("seed", f64::from(seed));
+            p.read("query", q.out("query"));
+            p.read("view", view);
+            s.output(p.out("hits")).named("h");
+        });
         let p = match mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()) {
             Err(e) if mr_testing::unopened(&e) => return None,
             made => made,

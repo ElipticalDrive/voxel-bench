@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
+use mr_testing::built;
 
 const SCREEN: [u32; 2] = [64, 48];
 const GRAPH_NAMES: [&str; 2] = ["spine", "spine-all-gpu"];
@@ -794,7 +795,10 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     for (name, port) in &types {
         // A graph output asks every part its type states but those its input node states (a
         // request by its knobs, no part of the value given).
-        let g = Graph::parse(&format!("input i : {name}\noutput o = i\n")).unwrap();
+        let g = built(|s| {
+            let i = s.input(name).named("i");
+            s.output(i).named("o");
+        });
         let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
         let parts = port.parts.as_ref().map_or(vec![], |p| p.names(!p.stated_bits()));
         let held = InputElement::of(name, &parts);
@@ -857,7 +861,11 @@ fn a_refusal_read_beside_the_unit_s_checks_is_a_wait_counted() {
     lib.components_mut().extend([("named", mr_core::component_maker(marks::<false>)), ("beside", mr_core::component_maker(marks::<true>))]);
     let mut waits = vec![];
     for node in ["named", "beside"] {
-        let g = Graph::parse(&format!("kernel gpu = gpu\nnode m = {node} in gpu\noutput out = m.out\n")).unwrap();
+        let g = built(|s| {
+            let gpu = s.kernel(&["gpu"]);
+            let m = s.node(node).named("m").within(gpu);
+            s.output(m.out("out"));
+        });
         let Some(mut p) = compile(&g, &lib) else { return };
         assert_eq!(frame_stored(&mut p, SCREEN).unwrap()[0].1[..], [5]);
         waits.push(p.waits());

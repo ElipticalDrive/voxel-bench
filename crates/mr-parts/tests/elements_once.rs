@@ -18,6 +18,7 @@ use mr_core::{
     Stored, Value, Write,
 };
 use mr_parts::planted::{self, once};
+use mr_testing::{built, placed};
 
 /// The value computed directly.
 fn direct() -> u32 {
@@ -149,9 +150,13 @@ fn library() -> Library {
 }
 
 fn graph(gpu: bool) -> Graph {
-    let (head, at) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-    let text = format!("{head}node t = table{at}\nnode a = asker{at}\nedge t.table -> a.table\noutput ask = a.out\n");
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let t = placed(s.node("table").named("t"), gpu);
+        let a = placed(s.node("asker").named("a"), gpu);
+        a.read("table", t.out("table"));
+        s.output(a.out("out")).named("ask");
+    })
 }
 
 #[test]
@@ -194,12 +199,15 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
 }
 
 fn hoisted(gpu: bool) -> Graph {
-    let (head, at) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-    let text = format!(
-        "{head}node t = table{at}\nnode s = count\nnode h = hoister{at}\nedge t.table -> h.table\n\
-         edge s.ks -> h.ks\noutput each = h.out\n"
-    );
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let t = placed(s.node("table").named("t"), gpu);
+        let count = s.node("count").named("s");
+        let h = placed(s.node("hoister").named("h"), gpu);
+        h.read("table", t.out("table"));
+        h.read("ks", count.out("ks"));
+        s.output(h.out("out")).named("each");
+    })
 }
 
 #[test]

@@ -7,7 +7,7 @@
 //! not the one it read before leaving them out; asked for all again (`None`), both.
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Options, Program};
-use mr_testing::{Framed, graph_text, unopened};
+use mr_testing::{Framed, graph, show, unopened};
 
 /// The graph's shaded output and the second one given beside it.
 const SHOWN: &str = "image";
@@ -15,8 +15,9 @@ const SECOND: &str = "hits";
 
 /// The shipped graph with `prim.hits` given as a second output.
 fn two_outputs() -> Graph {
-    let text = graph_text("heights-gpu") + &format!("output {SECOND} = prim.hits\n");
-    Graph::parse(&text).unwrap()
+    let mut g = graph("heights-gpu");
+    show(&mut g, SECOND, "prim.hits");
+    g
 }
 
 /// The graph compiled and fed with the tests' world; `None` where no device opens.

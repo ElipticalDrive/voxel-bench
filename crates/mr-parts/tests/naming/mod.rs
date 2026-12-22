@@ -27,7 +27,14 @@ pub const NOT_CODE: &[&str] = &["md", "graph", "tour", "lock", "ppm", "png", "tx
 /// The renderers written as Rust programs: like a graph file, they say by
 /// name which components they are made of (a string handed to `mr_core::Structure`); a path into
 /// a part is no name and is held against them as against any code.
-pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs", "crates/mr-parts/tests/programs"];
+pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs"];
+
+/// Whether `file` (its path in the tree) is test code, read as a program is: tests state
+/// graphs, as programs do, so they say the names of the parts in them as strings.
+fn states_graphs(file: &Path) -> bool {
+    let at: Vec<&str> = file.iter().filter_map(|c| c.to_str()).collect();
+    matches!(at[..], ["crates", _, "tests", ..] | ["crates", "mr-testing", ..] | [.., "linked.rs"])
+}
 
 pub fn root() -> PathBuf {
     fs::canonicalize(ROOT).unwrap()
@@ -188,7 +195,7 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
     for file in &all {
         let own = mine.as_ref().is_none_or(|d| file.starts_with(d));
         let mut code = code_of(&fs::read_to_string(file).unwrap_or_default());
-        if PROGRAMS.iter().any(|p| file.starts_with(root.join(p))) {
+        if PROGRAMS.iter().any(|p| file.starts_with(root.join(p))) || states_graphs(file.strip_prefix(root).unwrap()) {
             code = code.replace('"', " ");
         }
         for (kind, name, dir) in &parts {

@@ -27,6 +27,9 @@ use mr_core::{
 use mr_parts::planted;
 use mr_parts::planted::within;
 use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
+use mr_core::graph::NodeSpec;
+use mr_core::structure::{Edge, Gate, Node, Structure};
+use mr_testing::{built, node_mut, on_gpu};
 
 const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
@@ -41,6 +44,8 @@ fn apis() -> (&'static str, &'static str) {
 
 /// The parts computed by the nodes of one library ([`Seen::counts`]).
 type Counts = Arc<p::Counts>;
+/// How a table's row marks an edge.
+type Mark = fn(Edge<'_>);
 
 /// What a library's back ends record and its planted nodes are told to do: one per library,
 /// so tests run side by side.
@@ -896,36 +901,57 @@ enum How {
 
 const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
 
-/// `body` (nodes `node ID = COMP`, edges `edge A.x -> B.y MARK`) as `how` says: every node
-/// but the sizes and roots in kernel `gpu` on the GPU, `MARK` replaced by `fuse` or `apart`.
-fn text(body: &str, how: How) -> String {
-    let gpu = matches!(how, How::GpuApart | How::GpuFused);
-    let mark = if matches!(how, How::CpuFused | How::GpuFused) { "fuse" } else { "apart" };
-    let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
-    for line in body.lines() {
-        let line = line.trim();
-        if gpu && line.starts_with("node ") && !line.ends_with("= size") && !line.ends_with("= roots") {
-            out += &format!("{line} in gpu\n");
-        } else {
-            out += &format!("{}\n", line.replace("MARK", mark));
-        }
+fn as_how(how: How, body: impl FnOnce(&Structure)) -> Graph {
+    let mut g = built(body);
+    if matches!(how, How::GpuApart | How::GpuFused) {
+        on_gpu(&mut g, |n| n.component != "size" && n.component != "roots");
     }
-    out
+    g
 }
 
-/// `text` compiled, the sources built for it; `None` where a device does not open here.
-fn compiled(seen: &Arc<Seen>, text: &str) -> Option<(Program, Vec<String>)> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &library(seen), Options { builds: Builds::Wait, ..Options::default() }) {
+/// Marks `e` `fuse` or `apart` as `how` says.
+fn marked(how: How, e: Edge) {
+    match how {
+        How::CpuFused | How::GpuFused => e.fuse(),
+        How::CpuApart | How::GpuApart => e.apart(),
+    };
+}
+
+/// A node of each `(id, component)` of `made`.
+fn nodes_of<'s, const N: usize>(s: &'s Structure, made: [(&str, &str); N]) -> [Node<'s>; N] {
+    made.map(|(id, component)| s.node(component).named(id))
+}
+
+/// Feeds the size `z` gives to each of `readers`.
+fn sizes<'s>(z: Node<'s>, readers: &[Node<'s>]) {
+    for n in readers {
+        n.read("size", z.out("size"));
+    }
+}
+
+/// `to` reading on its input `x` what `from` gives.
+fn takes<'s>(to: Node<'s>, from: Node<'s>) -> Edge<'s> {
+    to.read("x", from.out("out"))
+}
+
+/// The output of each of `shown`, under the name given.
+fn shows<'s>(s: &'s Structure, shown: &[(&str, Node<'s>)]) {
+    for &(name, n) in shown {
+        s.output(n.out("out")).named(name);
+    }
+}
+
+/// `g` compiled, the sources built for it; `None` where a device does not open here.
+fn compiled(seen: &Arc<Seen>, g: &Graph) -> Option<(Program, Vec<String>)> {
+    match Program::compile_with(g, &library(seen), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{text}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
+        Err(e) => panic!("{}\n{g}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
         Ok(p) => Some((p, seen.recorded())),
     }
 }
 
-fn refused(seen: &Arc<Seen>, text: &str) -> String {
-    let g = Graph::parse(text).unwrap();
-    let e = Program::compile_with(&g, &library(seen), Options::default()).err().expect("refused");
+fn refused(seen: &Arc<Seen>, g: &Graph) -> String {
+    let e = Program::compile_with(g, &library(seen), Options::default()).err().expect("refused");
     e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
 }
 
@@ -947,6 +973,38 @@ fn holds(p: &Program, edge: &str) -> Vec<&'static str> {
     held(p).into_iter().find(|(e, _)| e == edge).unwrap_or_else(|| panic!("no edge `{edge}`: {:?}", held(p))).1
 }
 
+/// `g` and `h`, of `give_two`, read by `r` of `read_both_a`, `x` from `g` marked as `how` says
+/// and `y` from `h` apart; `r` and `g` shown, and `h` where `both`.
+fn twins(s: &Structure, how: How, both: bool) {
+    let made = [("z", "size"), ("g", "give_two"), ("h", "give_two"), ("r", "read_both_a")];
+    let [z, g, h, r] = nodes_of(s, made);
+    sizes(z, &[g, h, r]);
+    marked(how, takes(r, g));
+    r.read("y", h.out("out")).apart();
+    shows(s, &[("r", r), ("g", g)]);
+    if both {
+        shows(s, &[("h", h)]);
+    }
+}
+
+/// `kept`, `k`, relayed by `a` and then `last` into `r` over asynchronous edges, the edge into
+/// `r` asynchronous where `into`.
+fn relayed(last: &str, into: bool) -> Graph {
+    built(|s| {
+        let made = [("k", "kept"), ("a", "relay1"), (last, "relay2"), ("z", "size")];
+        let [k, a, b, z] = nodes_of(s, made);
+        let r = s.node("any_plain").named("r");
+        sizes(z, &[r]);
+        takes(a, k).asynchronous();
+        takes(b, a).asynchronous();
+        let read = takes(r, b);
+        if into {
+            read.asynchronous();
+        }
+        shows(s, &[("r", r)]);
+    })
+}
+
 fn base(i: u32) -> u32 {
     (i * 7 + 3) % 61
 }
@@ -962,16 +1020,22 @@ fn calls_of(p: &Program, node: &str) -> usize {
 
 // ---- The tests.
 
-const NOBODY: &str = "node z = size\nnode g = give\nnode r = plain\nnode q = pass\nnode s = plain\n\
-    edge z.size -> g.size\nedge z.size -> r.size\nedge z.size -> q.size\nedge z.size -> s.size\n\
-    edge g.out -> r.x MARK\nedge g.out -> q.x MARK\nedge q.out -> s.x MARK\noutput r = r.out\noutput s = s.out\n";
+/// `g` read by `r` and through the passer `q` by `s`, none reading the part.
+fn nobody(s: &Structure, how: How) {
+    let [z, g, r, q, t] = nodes_of(s, [("z", "size"), ("g", "give"), ("r", "plain"), ("q", "pass"), ("s", "plain")]);
+    sizes(z, &[g, r, q, t]);
+    for (to, from) in [(r, g), (q, g), (t, q)] {
+        marked(how, takes(to, from));
+    }
+    shows(s, &[("r", r), ("s", t)]);
+}
 
 #[test]
 fn nobody_reading_the_part_holds_or_computes_none_of_it() {
     let seen = Arc::<Seen>::default();
     let mut gpu_seen = false;
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&seen, &text(NOBODY, how)) else {
+        let Some((mut prog, sources)) = compiled(&seen, &as_how(how, |s| nobody(s, how))) else {
             eprintln!("{how:?}: no GPU, skipped");
             continue;
         };
@@ -999,16 +1063,18 @@ fn nobody_reading_the_part_holds_or_computes_none_of_it() {
     eprintln!("GPU run: {gpu_seen}");
 }
 
-/// `g` read by `s` (reading the part) through the passer `p`, and directly by `r` (not
-/// reading it); `q` passes `g` on to `t`, neither reading it: `q` narrows. `h` reaches only `u`
-/// through the passer `k`, nobody reading it.
-const ONE_READER: &str = "node z = size\nnode g = give\nnode p = pass\nnode s = sum\nnode r = plain\nnode q = pass\nnode t = plain\n\
-    node h = give\nnode k = pass\nnode u = plain\n\
-    edge z.size -> g.size\nedge z.size -> p.size\nedge z.size -> s.size\nedge z.size -> r.size\nedge z.size -> q.size\nedge z.size -> t.size\n\
-    edge z.size -> h.size\nedge z.size -> k.size\nedge z.size -> u.size\n\
-    edge g.out -> p.x MARK\nedge p.out -> s.x MARK\nedge g.out -> r.x MARK\nedge g.out -> q.x MARK\nedge q.out -> t.x MARK\n\
-    edge h.out -> k.x MARK\nedge k.out -> u.x MARK\n\
-    output s = s.out\noutput r = r.out\noutput t = t.out\noutput u = u.out\n";
+/// The graph of [`one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there`].
+fn one_reader(s: &Structure, how: How) {
+    let made = [("z", "size"), ("g", "give"), ("p", "pass"), ("s", "sum"), ("r", "plain")];
+    let [z, g, p, sum, r] = nodes_of(s, made);
+    let made = [("q", "pass"), ("t", "plain"), ("h", "give"), ("k", "pass"), ("u", "plain")];
+    let [q, t, h, k, u] = nodes_of(s, made);
+    sizes(z, &[g, p, sum, r, q, t, h, k, u]);
+    for (to, from) in [(p, g), (sum, p), (r, g), (q, g), (t, q), (k, h), (u, k)] {
+        marked(how, takes(to, from));
+    }
+    shows(s, &[("s", sum), ("r", r), ("t", t), ("u", u)]);
+}
 
 #[test]
 fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
@@ -1020,7 +1086,7 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
         ("u".to_string(), expect(|v| v)),
     ];
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&seen, &text(ONE_READER, how)) else { continue };
+        let Some((mut prog, sources)) = compiled(&seen, &as_how(how, |s| one_reader(s, how))) else { continue };
         seen.counts.twice.store(0, Ordering::Relaxed);
         let mut runs = 0u64;
         for _ in 0..2 {
@@ -1051,11 +1117,15 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
 #[test]
 fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode g = give\nnode s = sum\nnode r = plain\n\
-        edge z.size -> g.size\nedge z.size -> s.size\nedge z.size -> r.size\n\
-        edge g.out -> s.x MARK\nedge g.out -> r.x MARK\noutput s = s.out\noutput r = r.out\n";
     for how in HOWS {
-        let Some((mut prog, _)) = compiled(&seen, &text(body, how)) else { continue };
+        let both = as_how(how, |s| {
+            let [z, g, sum, r] = nodes_of(s, [("z", "size"), ("g", "give"), ("s", "sum"), ("r", "plain")]);
+            sizes(z, &[g, sum, r]);
+            marked(how, takes(sum, g));
+            marked(how, takes(r, g));
+            shows(s, &[("s", sum), ("r", r)]);
+        });
+        let Some((mut prog, _)) = compiled(&seen, &both) else { continue };
         seen.counts.twice.store(0, Ordering::Relaxed);
         assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
         assert_eq!((holds(&prog, "g.out -> s.x"), holds(&prog, "g.out -> r.x")), (vec!["twice"], vec!["twice"]), "{how:?}");
@@ -1074,12 +1144,10 @@ fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
 #[test]
 fn inputs_read_at_their_own_index_are_narrowed_in_a_build() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode g = give_two\nnode h = give_two\nnode r = read_both_a\n\
-        edge z.size -> g.size\nedge z.size -> h.size\nedge z.size -> r.size\n\
-        edge g.out -> r.x MARK\nedge h.out -> r.y apart\noutput r = r.out\noutput g = g.out\noutput h = h.out\n";
     let mut frames = vec![];
     for how in [How::CpuApart, How::CpuFused] {
-        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { unreachable!() };
+        let body = as_how(how, |s| twins(s, how, true));
+        let Some((mut prog, sources)) = compiled(&seen, &body) else { unreachable!() };
         assert_eq!(holds(&prog, "h.out -> r.y"), ["a", "b"], "{how:?}");
         let f = frame(&mut prog);
         assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 8 * v), "{how:?}");
@@ -1100,12 +1168,10 @@ fn inputs_read_at_their_own_index_are_narrowed_in_a_build() {
 #[test]
 fn an_element_computed_in_place_is_narrowed_in_a_build() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode g = give_two\nnode h = give_two\nnode r = read_both_a\n\
-        edge z.size -> g.size\nedge z.size -> h.size\nedge z.size -> r.size\n\
-        edge g.out -> r.x MARK\nedge h.out -> r.y apart\noutput r = r.out\noutput g = g.out\n";
     let mut frames = vec![];
     for how in [How::CpuApart, How::CpuFused] {
-        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { unreachable!() };
+        let body = as_how(how, |s| twins(s, how, false));
+        let Some((mut prog, sources)) = compiled(&seen, &body) else { unreachable!() };
         assert_eq!(holds(&prog, "g.out -> r.x"), ["a", "b"], "{how:?}");
         let f = frame(&mut prog);
         assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 8 * v), "{how:?}");
@@ -1126,10 +1192,16 @@ fn an_element_computed_in_place_is_narrowed_in_a_build() {
 #[test]
 fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode l = looks\nnode s = sample_sum\nnode g = give_two\nnode r = sample_plain_a\n\
-        edge z.size -> s.size\nedge z.size -> g.size\nedge z.size -> r.size\n\
-        edge l.out -> s.x\nedge l.out -> r.x\nedge g.out -> r.y fuse\noutput s = s.out\noutput r = r.out\n";
-    let g = Graph::parse(body).unwrap_or_else(|e| panic!("{e}"));
+    let g = built(|s| {
+        let made = [("z", "size"), ("l", "looks"), ("s", "sample_sum"), ("g", "give_two")];
+        let [z, l, sum, g] = nodes_of(s, made);
+        let r = s.node("sample_plain_a").named("r");
+        sizes(z, &[sum, g, r]);
+        takes(sum, l);
+        takes(r, l);
+        r.read("y", g.out("out")).fuse();
+        shows(s, &[("s", sum), ("r", r)]);
+    });
     let mut frames = vec![];
     for fuse in [false, true] {
         let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
@@ -1159,10 +1231,18 @@ fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
 #[test]
 fn of_two_parts_only_the_one_read_is_computed_and_held() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode g = give_two\nnode r = read_a\n\
-        edge z.size -> g.size\nedge z.size -> r.size\nedge g.out -> r.x MARK\noutput r = r.out\n";
+    fn body<'s>(s: &'s Structure, how: How) -> Node<'s> {
+        let [z, g, r] = nodes_of(s, [("z", "size"), ("g", "give_two"), ("r", "read_a")]);
+        sizes(z, &[g, r]);
+        marked(how, takes(r, g));
+        shows(s, &[("r", r)]);
+        g
+    }
     for how in HOWS {
-        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { continue };
+        let read = as_how(how, |s| {
+            body(s, how);
+        });
+        let Some((mut prog, sources)) = compiled(&seen, &read) else { continue };
         seen.counts.a.store(0, Ordering::Relaxed);
         seen.counts.b.store(0, Ordering::Relaxed);
         assert_eq!(frame(&mut prog), [("r".into(), expect(|v| 4 * v))], "{how:?}");
@@ -1180,7 +1260,11 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
         }
     }
     // Shown whole, the value holds both.
-    let Some((mut prog, _)) = compiled(&seen, &text(&format!("{body}output g = g.out\n"), How::CpuApart)) else { unreachable!() };
+    let whole = as_how(How::CpuApart, |s| {
+        let g = body(s, How::CpuApart);
+        shows(s, &[("g", g)]);
+    });
+    let Some((mut prog, _)) = compiled(&seen, &whole) else { unreachable!() };
     seen.counts.b.store(0, Ordering::Relaxed);
     let f = frame(&mut prog);
     assert_eq!(f[0].1.len() as u64, 3 * PIXELS, "the shown value holds v, a and b");
@@ -1192,13 +1276,19 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
 fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
     let seen = Arc::<Seen>::default();
     // `glow` bound: an optional input existing only with a feature gives it only where bound.
-    let body = "node z = size\nnode g = give\nnode l = lit\nedge z.size -> g.size\nedge z.size -> l.size\n\
-        edge z.size -> l.glow\nedge g.out -> l.x MARK\nedge v -> l.view\noutput l = l.out\n";
     for how in HOWS {
         // The view requesting the feature: on; not requesting it: off.
         for (shine, parts, want) in [(1, vec!["twice"], expect(|v| 3 * v + 1)), (0, vec![], expect(|v| v))] {
-            let viewed = format!("input v : Vec<Sight<0>> shine={shine}\n{body}");
-            let Some((mut prog, sources)) = compiled(&seen, &text(&viewed, how)) else { continue };
+            let viewed = as_how(how, |s| {
+                let v = s.input("Vec<Sight<0>>").named("v").field("shine", shine);
+                let [z, g, l] = nodes_of(s, [("z", "size"), ("g", "give"), ("l", "lit")]);
+                sizes(z, &[g, l]);
+                l.read("glow", z.out("size"));
+                marked(how, takes(l, g));
+                l.read("view", v);
+                shows(s, &[("l", l)]);
+            });
+            let Some((mut prog, sources)) = compiled(&seen, &viewed) else { continue };
             seen.counts.twice.store(0, Ordering::Relaxed);
             assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?} shine={shine}");
             assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?} shine={shine}");
@@ -1214,9 +1304,14 @@ fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
 #[test]
 fn the_demand_crosses_a_late_edge() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode g = give\nnode s = sum\nedge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x late\noutput s = s.out\n";
     for how in [How::CpuApart, How::GpuApart] {
-        let Some((mut prog, _)) = compiled(&seen, &text(body, how)) else { continue };
+        let late = as_how(how, |s| {
+            let [z, g, sum] = nodes_of(s, [("z", "size"), ("g", "give"), ("s", "sum")]);
+            sizes(z, &[g, sum]);
+            takes(sum, g).late();
+            shows(s, &[("s", sum)]);
+        });
+        let Some((mut prog, _)) = compiled(&seen, &late) else { continue };
         assert_eq!(holds(&prog, "g.out -> s.x"), ["twice"], "{how:?}");
         frame(&mut prog);
         assert_eq!(frame(&mut prog), [("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
@@ -1242,18 +1337,31 @@ fn the_demand_crosses_an_iterated_edge() {
     };
     // A cycle of one function and of two; what is read after the rounds carried round by round,
     // or computed in each (`next` itself, which the cycle reads too).
-    let one = "edge r.out -> t.in\nedge t.next -> t.in iterated\n";
-    let two = "node a = again\nedge r.out -> t.in\nedge t.next -> a.x\nedge a.out -> t.in iterated\n";
-    let cycles = [(one, &["r.out -> t.in", "t.next -> t.in"][..]), (two, &["r.out -> t.in", "t.next -> a.x", "a.out -> t.in"])];
-    for (cycle, edges) in cycles {
+    // `two`: `a`, carrying, is in the cycle.
+    let cycles = [(false, &["r.out -> t.in", "t.next -> t.in"][..]), (true, &["r.out -> t.in", "t.next -> a.x", "a.out -> t.in"])];
+    for (two, edges) in cycles {
+        let cycle = if two { "through `a`, " } else { "" };
         for (port, items) in [("seen", &seen), ("next", &next)] {
             for how in [How::CpuApart, How::GpuApart] {
                 let ran = |readers: &[&str]| {
-                    let mut body = format!("node r = roots\nnode t = halve\n{cycle}");
-                    for c in readers {
-                        body += &format!("node {c} = {c}\nedge t.{port} -> {c}.x\noutput {c} = {c}.out\n");
-                    }
-                    let (mut prog, sources) = compiled(&state, &text(&body, how))?;
+                    let body = as_how(how, |s| {
+                        let [r, t] = nodes_of(s, [("r", "roots"), ("t", "halve")]);
+                        if two {
+                            let a = s.node("again").named("a");
+                            t.read("in", r.out("out"));
+                            a.read("x", t.out("next"));
+                            t.read("in", a.out("out")).iterated();
+                        } else {
+                            t.read("in", r.out("out"));
+                            t.read("in", t.out("next")).iterated();
+                        }
+                        for &c in readers {
+                            let reader = s.node(c).named(c);
+                            reader.read("x", t.out(port));
+                            shows(s, &[(c, reader)]);
+                        }
+                    });
+                    let (mut prog, sources) = compiled(&state, &body)?;
                     let after: Vec<String> = readers.iter().map(|c| format!("t.{port} -> {c}.x")).collect();
                     for _ in 0..2 {
                         state.counts.twice.store(0, Ordering::Relaxed);
@@ -1278,7 +1386,7 @@ fn the_demand_crosses_an_iterated_edge() {
                     // On every edge of the cycle (what is bound beside an iterated edge is held
                     // alike) and after it; but the passer narrows `next` again, its readers in
                     // the cycle reading no part.
-                    let narrowed = port == "next" && cycle == two;
+                    let narrowed = port == "next" && two;
                     let want: Vec<bool> = edges.iter().map(|e| !narrowed || *e == "t.next -> a.x").chain(readers.iter().map(|_| true)).collect();
                     assert_eq!(held, want, "{what}");
                     if matches!(how, How::CpuApart) {
@@ -1297,9 +1405,15 @@ fn the_demand_crosses_an_iterated_edge() {
 #[test]
 fn the_demand_crosses_an_asynchronous_edge() {
     let seen = Arc::<Seen>::default();
-    let body = "node y = size\nnode z = size\nnode g = give\nnode a = any\n\
-        edge y.size -> g.size\nedge z.size -> a.size\nedge g.out -> a.x async\noutput a = a.out\n";
-    let (mut prog, _) = compiled(&seen, body).unwrap();
+    let body = built(|s| {
+        let made = [("y", "size"), ("z", "size"), ("g", "give"), ("a", "any")];
+        let [y, z, g, a] = nodes_of(s, made);
+        sizes(y, &[g]);
+        sizes(z, &[a]);
+        takes(a, g).asynchronous();
+        shows(s, &[("a", a)]);
+    });
+    let (mut prog, _) = compiled(&seen, &body).unwrap();
     assert_eq!(holds(&prog, "g.out -> a.x"), ["twice"]);
     let want = expect(|v| 3 * v + 1);
     let start = std::time::Instant::now();
@@ -1312,10 +1426,12 @@ fn the_demand_crosses_an_asynchronous_edge() {
 fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
     let seen = Arc::<Seen>::default();
     let bytes = |reader: &str| {
-        let body = format!(
-            "node z = size\nnode g = give\nnode r = {reader}\nedge z.size -> g.size\nedge z.size -> r.size\n\
-             edge g.out -> r.x gate piece=100000000\noutput r = r.out\n"
-        );
+        let body = built(|s| {
+            let [z, g, r] = nodes_of(s, [("z", "size"), ("g", "give"), ("r", reader)]);
+            sizes(z, &[g, r]);
+            takes(r, g).gate(Gate::default().knob("piece", 100_000_000));
+            shows(s, &[("r", r)]);
+        });
         let (mut prog, _) = compiled(&seen, &body).unwrap();
         let shown = prog.edges().iter().find(|e| e.edge == "g.out -> r.x").map(|e| (e.parts.clone(), e.to_string())).unwrap();
         let before = prog.traffic().relayed();
@@ -1336,12 +1452,19 @@ fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
 #[test]
 fn open_functions_carry_the_demand_into_their_callers() {
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode l = looks\nnode s = sample_sum\nnode r = sample_plain\nnode m = looks\nnode n = sample_plain\n\
-        edge z.size -> s.size\nedge z.size -> r.size\nedge z.size -> n.size\n\
-        edge l.out -> s.x\nedge l.out -> r.x\nedge m.out -> n.x\noutput s = s.out\noutput r = r.out\noutput n = n.out\n";
     let want = vec![("n".to_string(), expect(|v| v)), ("r".to_string(), expect(|v| v)), ("s".to_string(), expect(|v| 3 * v + 1))];
     for how in [How::CpuApart, How::GpuApart] {
-        let Some((mut prog, sources)) = compiled(&seen, &text(body, how)) else { continue };
+        let called = as_how(how, |s| {
+            let made = [("z", "size"), ("l", "looks"), ("s", "sample_sum"), ("r", "sample_plain")];
+            let [z, l, sum, r] = nodes_of(s, made);
+            let [m, n] = nodes_of(s, [("m", "looks"), ("n", "sample_plain")]);
+            sizes(z, &[sum, r, n]);
+            takes(sum, l);
+            takes(r, l);
+            takes(n, m);
+            shows(s, &[("s", sum), ("r", r), ("n", n)]);
+        });
+        let Some((mut prog, sources)) = compiled(&seen, &called) else { continue };
         assert_eq!(frame(&mut prog), want, "{how:?}");
         assert_eq!(
             (holds(&prog, "l.out -> s.x"), holds(&prog, "l.out -> r.x"), holds(&prog, "m.out -> n.x")),
@@ -1365,16 +1488,38 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let seen = Arc::<Seen>::default();
-    let head = "input i : Vec<One<()>>\nnode z = size\nnode s = READER\nedge z.size -> s.size\n";
-    let passed = "node p = pass\nedge z.size -> p.size\nedge i -> p.x\nedge p.out -> s.x MARK\noutput s = s.out\n";
+    // `s`, of component `reader`, reading `i`: through the passer `p` where `passed` (the edge
+    // into `s` marked as `how` says), else the edge from `i` marked by `mark`.
+    let body = |how: How, reader: &str, passed: bool, mark: fn(Edge<'_>)| {
+        as_how(how, |s| {
+            let i = s.input("Vec<One<()>>").named("i");
+            let [z, sum] = nodes_of(s, [("z", "size"), ("s", reader)]);
+            sizes(z, &[sum]);
+            if passed {
+                let p = s.node("pass").named("p");
+                sizes(z, &[p]);
+                p.read("x", i);
+                marked(how, takes(sum, p));
+            } else {
+                mark(sum.read("x", i));
+            }
+            shows(s, &[("s", sum)]);
+        })
+    };
     let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
     let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
     let read: Vec<u32> = (0..PIXELS as u32).map(|i| base(i) + 1000 + i).collect();
     for how in HOWS {
-        for (edges, late) in [("edge i -> s.x\noutput s = s.out\n", 0), (passed, 0), ("edge i -> s.x gate\noutput s = s.out\n", 0), ("edge i -> s.x late\noutput s = s.out\n", 1)] {
+        let timings: [(bool, Mark, i32); 4] = [
+            (false, |_| {}, 0),
+            (true, |_| {}, 0),
+            (false, |e| _ = e.gate(Gate::default()), 0),
+            (false, |e| _ = e.late(), 1),
+        ];
+        for (passed, mark, late) in timings {
             for (reader, given, want) in [("sum", &wide, &read), ("plain", &narrow, &narrow)] {
-                let body = format!("{head}{edges}").replace("READER", reader);
-                let Some((mut prog, _)) = compiled(&seen, &text(&body, how)) else { continue };
+                let body = body(how, reader, passed, mark);
+                let Some((mut prog, _)) = compiled(&seen, &body) else { continue };
                 let element = InputElement::of("Vec<One<()>>", if reader == "sum" { &["twice"] } else { &[] });
                 assert_eq!(prog.input_element("i"), Ok(&element), "{how:?}, {body}");
                 prog.set_input("i", &element, given.clone()).unwrap();
@@ -1390,24 +1535,25 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     // Part of an element is refused, and an element without the part, or with it where none
     // reads it; the empty value holds it too; an asynchronous edge (the
     // caller is the producer) carries the element held.
-    let (mut prog, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
+    let direct = |reader| body(How::CpuApart, reader, false, |_| {});
+    let (mut prog, _) = compiled(&seen, &direct("any")).unwrap();
     let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
     assert!(prog.set_input("i", &with, vec![1]).unwrap_err().contains("elements of 2 words"));
     let refused = |p: &mut Program, given: &InputElement| p.set_input("i", given, wide.clone()).unwrap_err();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
-    let (mut narrow, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x\noutput s = s.out\n").replace("READER", "plain"), How::CpuApart)).unwrap();
+    let (mut narrow, _) = compiled(&seen, &direct("plain")).unwrap();
     // A value with parts besides is dropped by the fields the stored forms name; these name none.
     assert_eq!(refused(&mut narrow, &with), "`Vec<One<()>>` with twice names no fields to take `Vec<One<()>>`'s words by");
-    let (mut prog, _) = compiled(&seen, &text(&format!("{head}edge i -> s.x async\noutput s = s.out\n").replace("READER", "any"), How::CpuApart)).unwrap();
+    let produced = body(How::CpuApart, "any", false, |e| _ = e.asynchronous());
+    let (mut prog, _) = compiled(&seen, &produced).unwrap();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     prog.set_input("i", &with, wide.clone()).unwrap();
     assert_eq!(frame(&mut prog), [("s".to_string(), read.clone())]);
 }
 
-/// Observes, under `seen`, the edge of `p` (compiled from `text`) that `from` is the source of,
+/// Observes, under `seen`, the edge of `p` (compiled from `g`) that `from` is the source of,
 /// or no longer.
-fn observe(p: &mut Program, text: &str, from: &str, on: bool) -> Result<(), String> {
-    let g = Graph::parse(text).unwrap();
+fn observe(p: &mut Program, g: &Graph, from: &str, on: bool) -> Result<(), String> {
     let k = g.edges.iter().position(|e| e.from.to_string() == from).unwrap_or_else(|| panic!("no edge from {from}"));
     p.observe(k, on.then_some("seen"))
 }
@@ -1425,17 +1571,30 @@ fn a_generator_s_edge_observed_while_running_holds_all_parts() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let seen = Arc::<Seen>::default();
-    let direct = "node z = size\nnode g = give\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
-        edge g.out -> r.x MARK\noutput r = r.out\n";
-    let passed = "node z = size\nnode g = give\nnode p = pass\nnode r = plain\nedge z.size -> g.size\nedge z.size -> r.size\n\
-        edge z.size -> p.size\nedge g.out -> p.x MARK\nedge p.out -> r.x MARK\noutput r = r.out\n";
+    let body = |how: How, passed: bool| {
+        as_how(how, |s| {
+            let [z, g] = nodes_of(s, [("z", "size"), ("g", "give")]);
+            let p = passed.then(|| s.node("pass").named("p"));
+            let r = s.node("plain").named("r");
+            sizes(z, &[g, r]);
+            match p {
+                Some(p) => {
+                    sizes(z, &[p]);
+                    marked(how, takes(p, g));
+                    marked(how, takes(r, p));
+                }
+                None => marked(how, takes(r, g)),
+            }
+            shows(s, &[("r", r)]);
+        })
+    };
     let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 2 * base(i) + 1]).collect();
     for how in HOWS {
-        for (body, from) in [(direct, "g.out"), (passed, "g.out"), (passed, "p.out")] {
-            let text = text(body, how);
+        for (passed, from) in [(false, "g.out"), (true, "g.out"), (true, "p.out")] {
+            let text = body(how, passed);
             let Some((mut p, _)) = compiled(&seen, &text) else { continue };
             for round in 0..2 {
-                let at = format!("{how:?} {from} round {round}: {body}");
+                let at = format!("{how:?} {from} round {round}, passed: {passed}");
                 for _ in 0..2 {
                     assert_eq!(frame(&mut p), [("r".into(), expect(|v| v))], "{at}");
                 }
@@ -1458,11 +1617,19 @@ fn a_generator_s_edge_observed_while_running_holds_all_parts() {
 #[test]
 fn a_node_made_anew_by_an_observation_keeps_its_state() {
     let seen = Arc::<Seen>::default();
-    let text = |node: &str, mark: &str| format!(
-        "node z = size\nnode k = {node}\nnode r = any_plain\nedge z.size -> r.size\nedge k.out -> r.x {mark}\noutput r = r.out\n"
-    );
+    let text = |node: &str, late: bool| {
+        built(|s| {
+            let [z, k, r] = nodes_of(s, [("z", "size"), ("k", node), ("r", "any_plain")]);
+            sizes(z, &[r]);
+            let read = takes(r, k);
+            if late {
+                read.late();
+            }
+            shows(s, &[("r", r)]);
+        })
+    };
     let first = |p: &mut Program| named(&frame(p), "r")[0];
-    let plain = text("kept", "");
+    let plain = text("kept", false);
     let (mut p, _) = compiled(&seen, &plain).unwrap();
     assert_eq!([first(&mut p), first(&mut p)], [1, 2]);
     observe(&mut p, &plain, "k.out", true).unwrap();
@@ -1470,12 +1637,12 @@ fn a_node_made_anew_by_an_observation_keeps_its_state() {
     assert_eq!((named(&got, "r")[0], named(&got, "seen")), (3, &vec![3, 7]));
     observe(&mut p, &plain, "k.out", false).unwrap();
     assert_eq!(first(&mut p), 4);
-    let late = text("kept", "late");
+    let late = text("kept", true);
     let (mut p, _) = compiled(&seen, &late).unwrap();
     assert_eq!([first(&mut p), first(&mut p), first(&mut p)], [0, 1, 2]);
     observe(&mut p, &late, "k.out", true).unwrap();
     assert_eq!([first(&mut p), first(&mut p), first(&mut p)], [0, 4, 5]);
-    let stuck = text("stuck", "");
+    let stuck = text("stuck", false);
     let (mut p, _) = compiled(&seen, &stuck).unwrap();
     assert_eq!(first(&mut p), 1);
     let why = observe(&mut p, &stuck, "k.out", true).expect_err("its state was lost");
@@ -1495,8 +1662,19 @@ fn an_input_s_edge_observed_while_running_holds_all_parts() {
         let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 1000 + i]).collect();
         let narrow: Vec<u32> = (0..PIXELS as u32).map(base).collect();
         let (with, without) = (InputElement::of("Vec<One<()>>", &["twice"]), InputElement::of("Vec<One<()>>", &[]));
-        for mark in ["", "gate", "async"] {
-            let text = format!("input i : Vec<One<()>>\nnode z = size\nnode s = any_plain\nedge z.size -> s.size\nedge i -> s.x {mark}\noutput s = s.out\n");
+        let marks: [(&str, Mark); 3] = [
+            ("", |_| {}),
+            ("gate", |e| _ = e.gate(Gate::default())),
+            ("async", |e| _ = e.asynchronous()),
+        ];
+        for (mark, set) in marks {
+            let text = built(|s| {
+                let i = s.input("Vec<One<()>>").named("i");
+                let [z, sum] = nodes_of(s, [("z", "size"), ("s", "any_plain")]);
+                sizes(z, &[sum]);
+                set(sum.read("x", i));
+                shows(s, &[("s", sum)]);
+            });
             let (mut p, _) = compiled(&seen, &text).unwrap();
             for round in 0..2 {
                 let at = format!("{mark}, round {round}");
@@ -1527,10 +1705,18 @@ fn an_input_s_edge_observed_while_running_holds_all_parts() {
 fn a_producer_s_edge_observed_while_running_holds_all_parts() {
     let seen = Arc::<Seen>::default();
     let wide: Vec<u32> = (0..PIXELS as u32).flat_map(|i| [base(i), 2 * base(i) + 1]).collect();
-    let body = "node y = size\nnode z = size\nnode g = give\nnode p = pass\nnode a = any_plain\n\
-        edge y.size -> g.size\nedge y.size -> p.size\nedge z.size -> a.size\nedge g.out -> p.x\nedge p.out -> a.x async\noutput a = a.out\n";
+    let body = built(|s| {
+        let made = [("y", "size"), ("z", "size"), ("g", "give"), ("p", "pass")];
+        let [y, z, g, p] = nodes_of(s, made);
+        let a = s.node("any_plain").named("a");
+        sizes(y, &[g, p]);
+        sizes(z, &[a]);
+        takes(p, g);
+        takes(a, p).asynchronous();
+        shows(s, &[("a", a)]);
+    });
     for from in ["g.out", "p.out"] {
-        let (mut p, _) = compiled(&seen, body).unwrap();
+        let (mut p, _) = compiled(&seen, &body).unwrap();
         // Frames until the output's value, and the observed one's, are seen.
         let arrives = |p: &mut Program, seen: bool, at: &str| {
             let (mut value, mut shown) = (false, !seen);
@@ -1550,9 +1736,9 @@ fn a_producer_s_edge_observed_while_running_holds_all_parts() {
         };
         for round in 0..3 {
             arrives(&mut p, false, &format!("{from}, round {round}"));
-            observe(&mut p, body, from, true).unwrap_or_else(|e| panic!("{from}: {e}"));
+            observe(&mut p, &body, from, true).unwrap_or_else(|e| panic!("{from}: {e}"));
             arrives(&mut p, true, &format!("{from} observed, round {round}"));
-            observe(&mut p, body, from, false).unwrap_or_else(|e| panic!("{from}: {e}"));
+            observe(&mut p, &body, from, false).unwrap_or_else(|e| panic!("{from}: {e}"));
         }
     }
 }
@@ -1577,18 +1763,30 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let seen = Arc::<Seen>::default();
-    let body = "node z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x TIMING\noutput s = s.out\n";
+    let body = |how: How, timing: fn(Edge<'_>)| {
+        as_how(how, |s| {
+            let made = [("z", "size"), ("k", "counting"), ("s", "sample_plain")];
+            let [z, k, sum] = nodes_of(s, made);
+            sizes(z, &[sum]);
+            timing(sum.read("x", k.out("look")));
+            shows(s, &[("s", sum)]);
+        })
+    };
+    let timings: [(u32, &str, Mark); 3] = [
+        (0, "", |_| {}),
+        (1, "late", |e| _ = e.late()),
+        (0, "gate", |e| _ = e.gate(Gate::default())),
+    ];
     for how in [How::CpuApart, How::GpuApart] {
-        for (late, timing) in [(0, ""), (1, "late"), (0, "gate")] {
+        for (late, timing, mark) in timings {
             for placed in [[true, true], [true, false], [false, true]] {
                 // Where the node and its reader run.
-                let text: String = text(&body.replace("TIMING", timing), how)
-                    .lines()
-                    .map(|l| {
-                        let here = !(l.starts_with("node k") && !placed[0] || l.starts_with("node s") && !placed[1]);
-                        format!("{}\n", if here { l } else { l.trim_end_matches(" in gpu") })
-                    })
-                    .collect();
+                let mut text = body(how, mark);
+                for (id, here) in ["k", "s"].into_iter().zip(placed) {
+                    if !here {
+                        node_mut(&mut text, id).kernel = None;
+                    }
+                }
                 let Some((mut p, _)) = compiled(&seen, &text) else { continue };
                 // The count the reader's functions are over in frame `n` (from 1), 0 empty.
                 let mut n = 0;
@@ -1627,11 +1825,31 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
 #[test]
 fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
     let seen = Arc::<Seen>::default();
-    let crossing = "node y = size\nnode z = size\nnode k = counting\nnode s = sample_plain\nedge z.size -> s.size\nedge k.look -> s.x async\noutput s = s.out\n";
-    let within = "node z = size\nnode k = counting\nnode r = sample_plain\nnode h = hand\nedge z.size -> r.size\nedge k.look -> r.x\nedge r.out -> h.x async\noutput s = h.out\n";
+    // `k`'s look crossing into `s`, or called within the producer `r`, whose words `h` passes on.
+    let body = |how: How, inside: bool| {
+        let mut g = as_how(how, |s| {
+            if inside {
+                let made = [("z", "size"), ("k", "counting"), ("r", "sample_plain"), ("h", "hand")];
+                let [z, k, r, h] = nodes_of(s, made);
+                sizes(z, &[r]);
+                r.read("x", k.out("look"));
+                takes(h, r).asynchronous();
+                s.output(h.out("out")).named("s");
+            } else {
+                let made = [("y", "size"), ("z", "size"), ("k", "counting"), ("s", "sample_plain")];
+                let [_, z, k, sum] = nodes_of(s, made);
+                sizes(z, &[sum]);
+                sum.read("x", k.out("look")).asynchronous();
+                shows(s, &[("s", sum)]);
+            }
+        });
+        let here = |n: &mut NodeSpec| n.component == "hand" || n.component == "counting";
+        g.nodes.iter_mut().filter_map(|n| here(n).then_some(n)).for_each(|n| n.kernel = None);
+        g
+    };
     for how in [How::CpuApart, How::GpuApart] {
-        for (body, inside) in [(crossing, false), (within, true)] {
-            let text = text(body, how).replace("= hand in gpu", "= hand").replace("= counting in gpu", "= counting");
+        for inside in [false, true] {
+            let text = body(how, inside);
             let Some((mut p, _)) = compiled(&seen, &text) else { continue };
             let mut last = 0;
             let mut arrive = |p: &mut Program, seen: bool, at: &str| {
@@ -1676,10 +1894,19 @@ fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
 fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
     let seen = Arc::<Seen>::default();
     for (late, timing) in [(0, ""), (1, "late")] {
-        let text = format!(
-            "kernel gpu = gpu\nnode z = size\nnode k = counting in gpu\nnode r = any_plain\nnode s = sample_plain\nedge z.size -> r.size\n\
-             edge z.size -> s.size\nedge k.out -> r.x {timing}\nedge k.look -> s.x\noutput r = r.out\noutput s = s.out\n"
-        );
+        let text = built(|s| {
+            let gpu = s.kernel(&["gpu"]);
+            let z = s.node("size").named("z");
+            let k = s.node("counting").named("k").within(gpu);
+            let [r, sum] = nodes_of(s, [("r", "any_plain"), ("s", "sample_plain")]);
+            sizes(z, &[r, sum]);
+            let read = takes(r, k);
+            if late == 1 {
+                read.late();
+            }
+            sum.read("x", k.out("look"));
+            shows(s, &[("r", r), ("s", sum)]);
+        });
         let Some((mut p, _)) = compiled(&seen, &text) else { return eprintln!("SKIPPED: no GPU") };
         let mut n = 0;
         let mut step = |p: &mut Program, empty: bool, observed: bool, at: &str| {
@@ -1716,8 +1943,7 @@ fn an_observation_changes_every_producer_or_none() {
     let free = seen.clone();
     within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
         // `k`'s producer is read by that of `a`, whose values reach `b` in the frame.
-        let text = "node k = kept\nnode a = relay1\nnode b = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
-            edge k.out -> a.x async\nedge a.out -> b.x async\nedge b.out -> r.x\noutput r = r.out\n";
+        let text = &relayed("b", false);
         let arrive = |p: &mut Program, last: &mut u32, each: bool, at: &str| {
             let start = std::time::Instant::now();
             let mut came = 0;
@@ -1774,8 +2000,7 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
     let seen = Arc::<Seen>::default();
     let free = seen.clone();
     within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
-        let text = "node k = kept\nnode a = relay1\nnode c = relay2\nnode z = size\nnode r = any_plain\nedge z.size -> r.size\n\
-            edge k.out -> a.x async\nedge a.out -> c.x async\nedge c.out -> r.x async\noutput r = r.out\n";
+        let text = &relayed("c", true);
         for (node, at) in [(1, "a.relay"), (2, "c.relay")] {
             let (mut p, _) = compiled(&seen, text).unwrap();
             seen.held.store(false, Ordering::SeqCst);
@@ -1821,7 +2046,13 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
 fn an_input_of_another_type_is_refused_for_the_type() {
     let seen = Arc::<Seen>::default();
     for (ty, why) in [("Vec<u32>", "mismatched types"), ("NoSuchType", "no stored type `NoSuchType`")] {
-        let e = refused(&seen, &format!("input i : {ty}\nnode z = size\nnode s = sum\nedge z.size -> s.size\nedge i -> s.x\noutput s = s.out\n"));
+        let e = refused(&seen, &built(|s| {
+            let i = s.input(ty).named("i");
+            let [z, sum] = nodes_of(s, [("z", "size"), ("s", "sum")]);
+            sizes(z, &[sum]);
+            sum.read("x", i);
+            shows(s, &[("s", sum)]);
+        }));
         assert!(e.contains(why) && !e.contains("on demand"), "{e}");
     }
 }
@@ -1830,10 +2061,15 @@ fn an_input_of_another_type_is_refused_for_the_type() {
 fn a_provider_split_over_two_devices_joins_the_element_held() {
     let seen = Arc::<Seen>::default();
     for reader in ["sum", "plain"] {
-        let body = format!(
-            "kernel both = cpu,gpu\nnode z = size\nnode g = give in both on cpu,gpu\nnode s = {reader}\n\
-             edge z.size -> g.size\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n"
-        );
+        let body = built(|s| {
+            let both = s.kernel(&["cpu", "gpu"]).named("both");
+            let z = s.node("size").named("z");
+            let g = s.node("give").named("g").within(both).on(&["cpu", "gpu"]);
+            let sum = s.node(reader).named("s");
+            sizes(z, &[g, sum]);
+            takes(sum, g);
+            shows(s, &[("s", sum)]);
+        });
         let Some((mut prog, sources)) = compiled(&seen, &body) else {
             eprintln!("no GPU: skipped");
             return;
@@ -1857,7 +2093,12 @@ fn a_part_not_given_on_demand_is_refused_as_unfit() {
         "bare",
         mr_core::component_maker(move || Component { outputs: vec![one("out")], ..give(c.clone()) }),
     ));
-    let g = Graph::parse("node z = size\nnode b = bare\nnode s = sum\nedge z.size -> b.size\nedge z.size -> s.size\nedge b.out -> s.x\noutput s = s.out\n").unwrap();
+    let g = built(|s| {
+        let [z, b, sum] = nodes_of(s, [("z", "size"), ("b", "bare"), ("s", "sum")]);
+        sizes(z, &[b, sum]);
+        takes(sum, b);
+        shows(s, &[("s", sum)]);
+    });
     let e = Program::compile_with(&g, &lib, Options::default()).err().expect("refused");
     let said = e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
     assert!(said.contains("does not give on demand"), "{said}");
@@ -1869,7 +2110,13 @@ fn a_part_not_given_on_demand_is_refused_as_unfit() {
 #[test]
 fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
     let seen = Arc::<Seen>::default();
-    let why = refused(&seen, "node z = size\nnode g = no_such_component\nnode s = sum\nedge z.size -> s.size\nedge g.out -> s.x\noutput s = s.out\n");
+    let unknown = built(|s| {
+        let [z, g, sum] = nodes_of(s, [("z", "size"), ("g", "no_such_component"), ("s", "sum")]);
+        sizes(z, &[sum]);
+        takes(sum, g);
+        shows(s, &[("s", sum)]);
+    });
+    let why = refused(&seen, &unknown);
     assert!(why.contains("no_such_component") && !why.contains("on demand"), "{why}");
 }
 

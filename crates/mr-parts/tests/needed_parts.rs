@@ -7,23 +7,38 @@
 //! nothing else of it.
 use mr_core::{Builds, Graph, Options, Program, TypePart};
 use mr_testing::unopened;
+use mr_testing::{built, placed};
 
 /// The scene: the eye at the origin looking aslant at one triangle across the plane z = 10, its
 /// primary rays' hits (on the GPU in kernel `gpu` where `gpu`) the output `hits`.
-fn scene(gpu: bool) -> String {
-    let (kernel, on) = if gpu { ("kernel gpu = gpu\n", " in gpu") } else { ("", "") };
-    format!(
-        "{kernel}input view : camera data w=16 h=12 x=0 y=0 z=0 tx=0 ty=5 tz=10\n\
-         input mesh : triangles ax=-400 ay=-400 az=10 bx=400 by=-400 bz=10 cx=0 cy=400 cz=10 material=2\n\
-         node cam = pinhole_camera\nnode tris = triangle_query\nnode prim = primary{on}\n\
-         edge view -> cam.view\nedge mesh -> tris.triangles\nedge cam.camera -> prim.camera\n\
-         edge tris.query -> prim.query\nedge view -> prim.view\noutput hits = prim.hits\n"
-    )
+fn scene(gpu: bool) -> Graph {
+    built(|s| {
+        let gpu = gpu.then(|| s.kernel(&["gpu"]));
+        let view = s.input("camera data").named("view").field("w", 16).field("h", 12);
+        view.field("x", 0).field("y", 0).field("z", 0).field("tx", 0).field("ty", 5).field("tz", 10);
+        let mut mesh = s.input("triangles").named("mesh");
+        let corners = [("a", [-400, -400, 10]), ("b", [400, -400, 10]), ("c", [0, 400, 10])];
+        for (n, p) in corners {
+            for (a, v) in ["x", "y", "z"].into_iter().zip(p) {
+                mesh = mesh.field(&format!("{n}{a}"), v);
+            }
+        }
+        let mesh = mesh.field("material", 2);
+        let cam = s.node("pinhole_camera").named("cam");
+        let tris = s.node("triangle_query").named("tris");
+        let prim = placed(s.node("primary").named("prim"), gpu);
+        cam.read("view", view);
+        tris.read("triangles", mesh);
+        prim.read("camera", cam.out("camera"));
+        prim.read("query", tris.out("query"));
+        prim.read("view", view);
+        s.output(prim.out("hits")).named("hits");
+    })
 }
 
 /// The parts the output `hits` of the scene's type states.
 fn parts() -> &'static [TypePart] {
-    let g = Graph::parse(&scene(false)).unwrap();
+    let g = scene(false);
     let prim = g.nodes.iter().find(|n| n.id == "prim").unwrap();
     let c = mr_parts::library().component(&prim.component).unwrap();
     let hits = c.outputs.iter().find(|p| p.name == "hits").unwrap();
@@ -35,7 +50,7 @@ fn parts() -> &'static [TypePart] {
 type Shown = (Vec<u32>, Vec<(String, Vec<&'static str>)>);
 
 fn shown(gpu: bool, asked: &[&str]) -> Option<Shown> {
-    let mut g = Graph::parse(&scene(gpu)).unwrap();
+    let mut g = scene(gpu);
     g.asked = vec![("hits".into(), asked.iter().map(|s| s.to_string()).collect())];
     let options = Options { builds: Builds::Wait, ..Options::default() };
     let p = match Program::compile_with(&g, &mr_parts::library(), options) {

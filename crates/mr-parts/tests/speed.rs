@@ -6,6 +6,7 @@
 //! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
 //! test, never written to disk. Names no component: the technique is found by its meaning to the checks (its type's metadata).
+use mr_testing::graph;
 use mr_testing::graph_text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use mr_core::compile::{BuildCost, BuildWhen};
 use mr_core::requested::{Circumstance, Clock, Pacer};
 use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
-use mr_core::{Component, DynNode, Graph, Io, Library, Options, Program};
+use mr_core::{Component, DynNode, Io, Library, Options, Program};
 
 const GRAPH: &str = "spine";
 /// The fewest runs a pool needs here.
@@ -93,7 +94,7 @@ fn text() -> String {
 /// one whose calls cost [`Ticks::cost`] each.
 fn planted() -> (&'static str, Planting) {
     let lib = mr_parts::library();
-    let graph = Graph::parse(&text()).unwrap();
+    let graph = graph(GRAPH);
     let name = graph
         .nodes
         .iter()
@@ -161,7 +162,7 @@ fn under(machine: &str) -> Under {
 /// frame.
 fn frame_times(planting: &Planting, cost: u64, r: Rest) -> (Vec<f64>, u64) {
     let Planting { lib, ticks } = planting;
-    let g = Graph::parse(&text()).unwrap();
+    let g = graph(GRAPH);
     let mut fed = Program::compile_with(&g, lib, Options { fuse: false, skip_unchanged: false, ..Options::default() }).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
     ticks.cost.store(cost, SeqCst);
     let circumstance = Circumstance { graph: GRAPH.into(), size: "own".into(), name: "planted".into() };

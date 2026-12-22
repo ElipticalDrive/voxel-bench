@@ -63,6 +63,8 @@ use mr_parts::image::Image;
 use mr_parts::planted::within;
 use mr_core::graph::{End, NodeSpec};
 use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, InputElement, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
+use mr_core::structure::{Edge, Gate, Node, Structure};
+use mr_testing::{built, edge_mut, node_mut, on_gpu, placed};
 
 const SCREEN: [u32; 2] = [80, 50];
 /// Values of the source each streaming run waits for.
@@ -530,20 +532,23 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
     }
     // A planted source: each frame's input is the value of the frame before, kept across a
     // change of the frame's size, as over the late edge.
-    let text = |timing: &str| {
-        format!(
-            "node src = number\nnode f = note log=0\noutput s = src.out\noutput f = f.out\n\
-             edge src.out -> f.in {timing}\n"
-        )
+    let sourced = |mark: Mark| {
+        built(|s| {
+            let src = s.node("number").named("src");
+            let f = logging(s, "note", "f", 0);
+            s.output(src.out("out")).named("s");
+            s.output(f.out("out")).named("f");
+            mark(f.read("in", src.out("out")));
+        })
     };
     let mut lib = library();
     lib.components_mut().extend([("number", maker(&slow, number)), ("note", maker(&slow, note))]);
     let other = [40, 30];
     let sizes = [SCREEN, SCREEN, SCREEN, other, other, SCREEN];
     let mut logs = vec![];
-    for timing in ["async", "late"] {
+    for (timing, mark) in [("async", ASYNC), ("late", LATE)] {
         *slow.logs.lock().unwrap() = vec![vec![]];
-        let mut p = compile(&Graph::parse(&text(timing)).unwrap(), &lib).unwrap().unwrap();
+        let mut p = compile(&sourced(mark), &lib).unwrap().unwrap();
         if timing == "async" {
             assert_eq!(p.edges()[0].how, ONE_WAITS);
         }
@@ -1049,22 +1054,26 @@ fn note(slow: Arc<Slow>) -> Component {
 /// frame reads through `g`; each edge saying how many may wait, in that order; `q`'s runs held
 /// where `held` ([`hold`]).
 fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
-    let edges = ["src.out -> f.in", "src.out -> h.in", "src.out -> q.in", "q.out -> g.in"];
-    let mut text = format!(
-        "node src = number\nnode f = note log=0\nnode h = note log=1\n\
-         node q = note log=2 held={}\nnode g = note log=3\n\
-         output f = f.out\noutput h = h.out\noutput g = g.out\n",
-        u32::from(held)
-    );
-    for (e, w) in edges.iter().zip(waiting) {
-        let w = w.map_or(String::new(), |w| format!(" waiting={w}"));
-        text += &format!("edge {e} async{w}\n");
-    }
+    let graph = built(|s| {
+        let src = s.node("number").named("src");
+        let (f, h) = (logging(s, "note", "f", 0), logging(s, "note", "h", 1));
+        let q = logging(s, "note", "q", 2).knob("held", i32::from(held));
+        let g = logging(s, "note", "g", 3);
+        for (name, n) in [("f", f), ("h", h), ("g", g)] {
+            s.output(n.out("out")).named(name);
+        }
+        for ((from, to), w) in [(src, f), (src, h), (src, q), (q, g)].into_iter().zip(waiting) {
+            let e = to.read("in", from.out("out")).asynchronous();
+            if let Some(w) = w {
+                e.knob("waiting", w);
+            }
+        }
+    });
     let mut lib = library();
     lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note))]);
     *slow.logs.lock().unwrap() = vec![vec![]; 4];
     slow.source_runs.store(0, Ordering::SeqCst);
-    compile(&Graph::parse(&text).unwrap(), &lib).unwrap().unwrap()
+    compile(&graph, &lib).unwrap().unwrap()
 }
 
 /// One frame's values of `f`, `h` and `g`.
@@ -1174,11 +1183,10 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
     let thread_slow = slow.clone();
     std::thread::spawn(move || {
         let slow = thread_slow;
-        let mut p = planted(&slow, 
-            "input k : Vec<u32>\nnode q = note log=0 held=1\nnode f = note log=1\n\
-             edge k -> q.in\nedge q.out -> f.in async\noutput f = f.out\n",
-            2,
-        );
+        let held = |s: &Structure| {
+            through_q(s).0.knob("held", 1);
+        };
+        let mut p = planted(&slow, held, 2);
         frames_until(&mut p, |_| slow.begun.load(Ordering::SeqCst) == 1, "the run never began");
         slow.bomb.store(true, Ordering::SeqCst);
         let asked = p.asked_in_runs();
@@ -1212,10 +1220,22 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
 #[test]
 fn a_knob_an_edge_does_not_have_is_refused() {
     let lib = library();
-    let text = mr_testing::graph_text("spine");
-    let edge = "edge world.value -> store.changes";
-    let refused = |with: &str, says: &str| {
-        let g = Graph::parse(&text.replace(edge, &format!("{edge} {with}"))).unwrap();
+    let marked = |timing: &str, knob: &str, value: f64| {
+        let mut g = mr_testing::graph("spine");
+        let e = edge_mut(&mut g, "world", "store.changes");
+        match timing {
+            "late" => e.late = true,
+            "async" => e.asynchronous = true,
+            "apart" => e.fuse = Some(false),
+            "fuse" => e.fuse = Some(true),
+            _ => assert!(timing.is_empty()),
+        }
+        e.knobs.push((knob.into(), value));
+        g
+    };
+    let refused = |timing: &str, knob: &str, value: f64, says: &str| {
+        let with = format!("{timing} {knob}={value}");
+        let g = marked(timing, knob, value);
         let e = compile(&g, &lib).unwrap().err().unwrap_or_else(|| panic!("`{with}` compiled"));
         println!("{with}: {}", e[0]);
         assert!(
@@ -1224,13 +1244,16 @@ fn a_knob_an_edge_does_not_have_is_refused() {
             "{with}: {e:?}"
         );
     };
-    refused("async depth=2", "no knob `depth`");
+    refused("async", "depth", 2.0, "no knob `depth`");
     for timing in ["", "late", "apart", "fuse"] {
-        refused(&format!("{timing} waiting=2"), "no knob `waiting`");
+        refused(timing, "waiting", 2.0, "no knob `waiting`");
     }
-    for value in ["0", "-1", "1.5", "nan", "-inf"] {
-        refused(&format!("async waiting={value}"), "a whole number from 1, or inf");
+    for value in [0.0, -1.0, 1.5, f64::NAN, f64::NEG_INFINITY] {
+        refused("async", "waiting", value, "a whole number from 1, or inf");
     }
+    // As the text says it: read from the shipped program's.
+    let text = mr_testing::graph_text("spine");
+    let edge = "edge world.value -> store.changes";
     let input = text.lines().find(|l| l.starts_with("input world ")).unwrap();
     let parsed = |with: &str| Graph::parse(&format!("{input}\n{edge} {with}"));
     assert_eq!(
@@ -1241,8 +1264,7 @@ fn a_knob_an_edge_does_not_have_is_refused() {
         assert!(parsed(with).is_err(), "`{with}` was read");
     }
     // Set, it is taken, and the program runs.
-    let g = Graph::parse(&text.replace(edge, &format!("{edge} async waiting=2"))).unwrap();
-    image(&mut compile(&g, &lib).unwrap().unwrap());
+    image(&mut compile(&marked("async", "waiting", 2.0), &lib).unwrap().unwrap());
 }
 
 /// spine-async: its world input streamed to the storage, any number of values waiting.
@@ -1311,12 +1333,126 @@ fn tick(slow: Arc<Slow>) -> Component {
     )
 }
 
-/// `text` compiled with the planted nodes, `logs` logs made.
-fn planted(slow: &Arc<Slow>, text: &str, logs: usize) -> Program {
+/// The node `id` of `component` writing into log `log`.
+fn logging<'s>(s: &'s Structure, component: &str, id: &str, log: i32) -> Node<'s> {
+    s.node(component).named(id).knob("log", log)
+}
+
+/// The input `k` read by the producer `q` (log 0), whose value `f` (log 1) reads
+/// asynchronously and is shown as `f`: `q`, and the edge from it.
+fn through_q(s: &Structure) -> (Node<'_>, Edge<'_>) {
+    let k = s.input("Vec<u32>").named("k");
+    let q = logging(s, "note", "q", 0);
+    let f = logging(s, "note", "f", 1);
+    q.read("in", k);
+    let e = f.read("in", q.out("out")).asynchronous();
+    s.output(f.out("out")).named("f");
+    (q, e)
+}
+
+/// How an edge is marked and gated.
+type Mark = fn(Edge<'_>) -> Edge<'_>;
+const PLAIN: Mark = |e| e;
+const LATE: Mark = |e| e.late();
+const ASYNC: Mark = |e| e.asynchronous();
+const GATE: Mark = |e| e.gate(Gate::default());
+const GATE_0: Mark = |e| e.gate(Gate::default().knob("latency", 0));
+const GATE_2: Mark = |e| e.gate(Gate::default().knob("latency", 2));
+const GATE_GATE: Mark = |e| e.gate(Gate::default()).gate(Gate::default());
+const LATE_GATE: Mark = |e| e.late().gate(Gate::default());
+const ASYNC_GATE: Mark = |e| e.asynchronous().gate(Gate::default());
+const ASYNC_GATE_2: Mark = |e| e.asynchronous().gate(Gate::default().knob("latency", 2));
+const ASYNC_GATE_GATE: Mark = |e| GATE_GATE(e.asynchronous());
+
+/// A node of each `(id, component)` of `nodes`, the value of the last one the output `shown`;
+/// `wire` gives the edges between them.
+fn wired_as<const N: usize>(
+    shown: &str,
+    nodes: [(&str, &str); N],
+    wire: impl for<'s> FnOnce(&'s Structure, [Node<'s>; N]),
+) -> Graph {
+    built(|s| {
+        let made = nodes.map(|(id, component)| s.node(component).named(id));
+        s.output(made[N - 1].out("out")).named(shown);
+        wire(s, made);
+    })
+}
+
+/// As [`wired_as`], the output under the last node's id.
+fn wired<const N: usize>(
+    nodes: [(&str, &str); N],
+    wire: impl for<'s> FnOnce(&'s Structure, [Node<'s>; N]),
+) -> Graph {
+    wired_as(nodes[N - 1].0, nodes, wire)
+}
+
+/// `g`, its node `t` put on the GPU where `gpu`.
+fn t_on_gpu(g: &Graph, gpu: bool) -> Graph {
+    let mut g = g.clone();
+    if gpu {
+        on_gpu(&mut g, |n| n.id == "t");
+    }
+    g
+}
+
+/// `g` as it runs natively and with its node `t` on the GPU, each with where it runs.
+fn on_both(g: &Graph) -> [(Graph, &'static str); 2] {
+    [(g.clone(), "natively"), (t_on_gpu(g, true), "on the GPU")]
+}
+
+const GIVEN: [(&str, &str); 3] = [("b", "base"), ("g", "give"), ("t", "take")];
+const TWICE: [(&str, &str); 4] = [("b", "base"), ("g", "give"), ("h", "give"), ("t", "take")];
+const READ: [(&str, &str); 4] = [("b", "base"), ("c", "count"), ("a", "reads"), ("t", "take")];
+
+/// `b`'s open function given by `g` to `t`: the edge into `g` marked `first`, that into `t`
+/// `second`.
+fn given(first: Mark, second: Mark) -> Graph {
+    wired(GIVEN, |_, [b, g, t]| {
+        first(g.read("b", b.out("f")));
+        second(t.read("f", g.out("f")));
+    })
+}
+
+/// `b`'s open function given by `g` and then `h` to `t`, each edge marked in turn.
+fn given_twice(first: Mark, second: Mark, third: Mark) -> Graph {
+    wired(TWICE, |_, [b, g, h, t]| {
+        first(g.read("b", b.out("f")));
+        second(h.read("b", g.out("f")));
+        third(t.read("f", h.out("f")));
+    })
+}
+
+/// `t` reading what `a` makes of `b`'s open function and `c`'s count: the edge of the count
+/// marked `count`, that into `t` as `taken` says.
+fn read_by_a(count: Mark, taken: impl for<'s> FnOnce(Edge<'s>) -> Edge<'s>) -> Graph {
+    wired(READ, |_, [b, c, a, t]| {
+        a.read("b", b.out("f"));
+        count(a.read("n", c.out("out")));
+        taken(t.read("f", a.out("f")));
+    })
+}
+
+/// `added`, `b`, read by `t`, whose value is the output `o`, over an edge marked `mark`.
+fn adds(mark: Mark) -> Graph {
+    wired_as("o", [("b", "added"), ("t", "take")], |_, [b, t]| {
+        mark(t.read("f", b.out("f")));
+    })
+}
+
+/// As [`adds`], with `give`, `g`, between them: the edge into `g` marked `first`, that into
+/// `t` `second`.
+fn adds_over(first: Mark, second: Mark) -> Graph {
+    wired_as("o", [("b", "added"), ("g", "give"), ("t", "take")], |_, [b, g, t]| {
+        first(g.read("b", b.out("f")));
+        second(t.read("f", g.out("f")));
+    })
+}
+
+fn planted(slow: &Arc<Slow>, program: impl FnOnce(&Structure), logs: usize) -> Program {
     let mut lib = library();
     lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note)), ("tick", maker(slow, tick))]);
     *slow.logs.lock().unwrap() = vec![vec![]; logs];
-    compile(&Graph::parse(text).unwrap(), &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"))
+    compile(&built(program), &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 /// What log `log` got in each run that got something: each one number, `base` + 1, + 2, ...
@@ -1336,11 +1472,16 @@ fn a_cycle_of_producers_runs_each_taking_the_others_values_once() {
     let free = slow.clone();
     within(Duration::from_secs(60), move || free.let_all(), move || {
         for waiting in [1, 3] {
-            let mut p = planted(&slow, &format!(
-                "node a = tick base=100 log=0\nnode b = tick base=200 log=1\nnode f = note log=2\n\
-                 edge a.out -> b.in async waiting={waiting}\nedge b.out -> a.in async waiting={waiting}\n\
-                 edge a.out -> f.in async waiting={waiting}\noutput f = f.out\n"
-            ), 3);
+            let cycle = |s: &Structure| {
+                let a = logging(s, "tick", "a", 0).knob("base", 100);
+                let b = logging(s, "tick", "b", 1).knob("base", 200);
+                let f = logging(s, "note", "f", 2);
+                for (from, to) in [(a, b), (b, a), (a, f)] {
+                    to.read("in", from.out("out")).asynchronous().knob("waiting", waiting as f64);
+                }
+                s.output(f.out("out")).named("f");
+            };
+            let mut p = planted(&slow, cycle, 3);
             let start = Instant::now();
             while each_once_in_order(&slow, 0, 200, "a") < 10 || each_once_in_order(&slow, 1, 100, "b") < 10 {
                 assert!(start.elapsed() < Duration::from_secs(60), "{waiting}: the cycle stopped");
@@ -1371,11 +1512,14 @@ fn a_cycle_of_producers_runs_each_taking_the_others_values_once() {
 #[test]
 fn a_producer_feeding_itself_takes_each_of_its_values_in_its_next_run() {
     let slow = Arc::new(Slow::default());
-    let mut p = planted(&slow, 
-        "node s = tick base=300 log=0\nnode f = note log=1\n\
-         edge s.out -> s.in async\nedge s.out -> f.in async\noutput f = f.out\n",
-        2,
-    );
+    let itself = |s: &Structure| {
+        let own = logging(s, "tick", "s", 0).knob("base", 300);
+        let f = logging(s, "note", "f", 1);
+        own.read("in", own.out("out")).asynchronous();
+        f.read("in", own.out("out")).asynchronous();
+        s.output(f.out("out")).named("f");
+    };
+    let mut p = planted(&slow, itself, 2);
     let start = Instant::now();
     while slow.logged(0) < 10 {
         assert!(start.elapsed() < Duration::from_secs(60), "the producer stopped");
@@ -1393,11 +1537,10 @@ fn a_producer_feeding_itself_takes_each_of_its_values_in_its_next_run() {
 #[test]
 fn an_input_read_by_a_producer_reaches_its_later_runs() {
     let slow = Arc::new(Slow::default());
-    let mut p = planted(&slow, 
-        "input k : Vec<u32>\nnode q = note log=0\nnode f = note log=1\n\
-         edge k -> q.in\nedge q.out -> f.in async\noutput f = f.out\n",
-        2,
-    );
+    let fed = |s: &Structure| {
+        through_q(s);
+    };
+    let mut p = planted(&slow, fed, 2);
     assert_eq!(p.inputs(), [("k".to_string(), "Vec<u32>".to_string())]);
     let frames = |p: &mut Program, n: usize| {
         for _ in 0..n {
@@ -1428,11 +1571,21 @@ fn a_producer_set_faster_than_it_runs_delivers() {
     let slow = Arc::new(Slow::default());
     // Whether each value arrives at most once: an input node held by a producer's node holds
     // its value from run to run, one led through a gate is a value of an asynchronous edge.
-    for (text, once) in [
-        ("input k : Vec<u32>\nnode q = note log=0 delay=20\nnode f = note log=1\nedge k -> q.in\nedge q.out -> f.in async waiting=inf\noutput f = f.out\n", false),
-        ("input k : Vec<u32>\nnode f = note log=1\nedge k -> f.in async waiting=2 gate latency=20\noutput f = f.out\n", true),
-    ] {
-        let mut p = planted(&slow, text, 2);
+    let held: fn(&Structure) = |s| {
+        let (q, e) = through_q(s);
+        q.knob("delay", 20);
+        e.knob("waiting", f64::INFINITY);
+    };
+    let gated: fn(&Structure) = |s| {
+        let k = s.input("Vec<u32>").named("k");
+        let f = logging(s, "note", "f", 1);
+        let e = f.read("in", k).asynchronous().knob("waiting", 2);
+        e.gate(Gate::default().knob("latency", 20));
+        s.output(f.out("out")).named("f");
+    };
+    for (program, once) in [(held, false), (gated, true)] {
+        let text = built(program);
+        let mut p = planted(&slow, program, 2);
         let start = Instant::now();
         let mut set = 0;
         let arrived = || numbers_got(&slow, 1);
@@ -1455,8 +1608,15 @@ fn a_producer_set_faster_than_it_runs_delivers() {
 #[test]
 fn an_edge_within_a_producer_observed_shows_each_of_its_runs_once() {
     let slow = Arc::new(Slow::default());
-    let text = "node n = number\nnode q = note log=0\nnode f = note log=1\nedge n.out -> q.in\nedge q.out -> f.in async\noutput f = f.out\n";
-    let mut p = planted(&slow, text, 2);
+    let within_q = |s: &Structure| {
+        let n = s.node("number").named("n");
+        let q = logging(s, "note", "q", 0);
+        let f = logging(s, "note", "f", 1);
+        q.read("in", n.out("out"));
+        f.read("in", q.out("out")).asynchronous();
+        s.output(f.out("out")).named("f");
+    };
+    let mut p = planted(&slow, within_q, 2);
     let mut last = 0;
     for round in 0..3 {
         p.observe(0, Some("seen")).unwrap_or_else(|e| panic!("{e}"));
@@ -1491,12 +1651,17 @@ fn numbers_got(slow: &Slow, log: usize) -> Vec<u32> {
 
 /// The frame's source `src` (1, 2, 3, ... a frame) read by a slow producer `q` (`delay` ms a
 /// run) over an edge on which `waiting` may wait; `q`'s value read back by the frame's `g`.
-fn from_the_frame(slow: &Arc<Slow>, waiting: &str, delay: u64) -> Program {
-    let mut p = planted(slow, &format!(
-        "node src = number\nnode q = note log=0 delay={delay}\nnode g = note log=1\n\
-         edge src.out -> q.in async waiting={waiting}\nedge q.out -> g.in async waiting={waiting}\n\
-         output s = src.out\noutput g = g.out\n"
-    ), 2);
+fn from_the_frame(slow: &Arc<Slow>, waiting: f64, delay: u64) -> Program {
+    let read_back = |s: &Structure| {
+        let src = s.node("number").named("src");
+        let q = logging(s, "note", "q", 0).knob("delay", delay as f64);
+        let g = logging(s, "note", "g", 1);
+        q.read("in", src.out("out")).asynchronous().knob("waiting", waiting);
+        g.read("in", q.out("out")).asynchronous().knob("waiting", waiting);
+        s.output(src.out("out")).named("s");
+        s.output(g.out("out")).named("g");
+    };
+    let mut p = planted(slow, read_back, 2);
     let shown = p.edges().iter().find(|e| e.edge == "src.out -> q.in").unwrap().clone();
     assert!(shown.replaces && shown.to_string().contains(mr_core::REPLACES), "{shown}");
     assert!(!p.edges().iter().find(|e| e.edge == "q.out -> g.in").unwrap().replaces);
@@ -1512,7 +1677,7 @@ fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted()
     within(Duration::from_secs(60), move || free.let_all(), move || {
         // One may wait: the producer, ten times slower than needed, sees values in order with
         // gaps, the frame never held; every value given was replaced, taken or waits.
-        let mut p = from_the_frame(&slow, "1", 100);
+        let mut p = from_the_frame(&slow, 1.0, 100);
         let start = Instant::now();
         let mut given = 1;
         // Held at each of its frames, it would give no value replacing another.
@@ -1538,7 +1703,7 @@ fn a_producer_reading_the_frame_never_holds_it_and_replaced_values_are_counted()
         drop(p);
 
         // Any number may wait: every value once in order, none replaced.
-        let mut p = from_the_frame(&slow, "inf", 5);
+        let mut p = from_the_frame(&slow, f64::INFINITY, 5);
         for _ in 0..29 {
             frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
         }
@@ -1679,9 +1844,9 @@ fn opened(empty: bool) -> Library {
 
 #[test]
 fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
-    let text = "node b = base\nnode g = give\nedge b.f -> g.b\nnode t = take\nedge g.f -> t.f async\noutput t = t.out\n";
+    let graph = given(PLAIN, ASYNC);
     // Without an empty value: a mismatch of types.
-    let e = compile(&Graph::parse(text).unwrap(), &opened(false)).unwrap().err().expect("refused");
+    let e = compile(&graph, &opened(false)).unwrap().err().expect("refused");
     assert!(e.len() == 1 && e[0].reason.starts_with("mismatched types: g.f carries") && e[0].reason.contains("states no empty value"), "{e:?}");
     // With one: each value the producer finished, the open functions over the state of the
     // source and of the node they call as the run ended (k runs: k + 100 k), arrives in one
@@ -1689,14 +1854,14 @@ fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
     // made its own nodes: what they give comes from the words alone.
     // The reader natively, then on the GPU (the open functions compiled into it, their nodes'
     // state uploaded there).
-    arrive_counted(text, "", 101);
+    arrive_counted(&graph, "", 101);
 }
 
 /// `text` (the planted counting sources read asynchronously by `t`) run with the reader
 /// natively, then on the GPU: the first five values arrived are `per` k for the k-th.
-fn arrive_counted(text: &str, how: &str, per: u32) {
-    for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
-        let Some(p) = compile(&Graph::parse(&graph).unwrap(), &opened(true)) else {
+fn arrive_counted(g: &Graph, how: &str, per: u32) {
+    for (graph, on) in on_both(g) {
+        let Some(p) = compile(&graph, &opened(true)) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
@@ -1720,14 +1885,14 @@ fn arrive_counted(text: &str, how: &str, per: u32) {
 fn open_functions_crossing_gates_arrive_as_ungated() {
     // The state of the nodes they are made over crosses each gate in the producer, which makes
     // them again past it; the reading program makes those again from what arrived.
-    let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
-    for (edges, how) in [
-        ("edge b.f -> g.b\nedge g.f -> t.f async gate\n", "the asynchronous edge gated, "),
-        ("edge b.f -> g.b\nedge g.f -> t.f async gate latency=5\n", "the asynchronous edge gated at 5 ms, "),
-        ("edge b.f -> g.b gate latency=2\nedge g.f -> t.f async gate\n", "both edges gated, "),
-        ("edge b.f -> g.b gate\nedge g.f -> t.f async\n", "the called edge gated, "),
+    let at_5: Mark = |e| e.asynchronous().gate(Gate::default().knob("latency", 5));
+    for (first, second, how) in [
+        (PLAIN, ASYNC_GATE, "the asynchronous edge gated, "),
+        (PLAIN, at_5, "the asynchronous edge gated at 5 ms, "),
+        (GATE_2, ASYNC_GATE, "both edges gated, "),
+        (GATE, ASYNC, "the called edge gated, "),
     ] {
-        arrive_counted(&format!("{nodes}{edges}"), how, 101);
+        arrive_counted(&given(first, second), how, 101);
     }
 }
 
@@ -1790,9 +1955,9 @@ fn reading() -> Library {
 }
 
 /// `text` run as [`arrive_counted`] does, over the library with the reading parts.
-fn arrive_reading(text: &str, how: &str, per: u32) {
-    for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
-        let Some(p) = compile(&Graph::parse(&graph).unwrap(), &reading()) else {
+fn arrive_reading(g: &Graph, how: &str, per: u32) {
+    for (graph, on) in on_both(g) {
+        let Some(p) = compile(&graph, &reading()) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
@@ -1818,24 +1983,27 @@ fn open_functions_reading_a_stored_value_carry_it_across() {
     let _keep = mr_core::Keep::new();
     // The producer's run k: `c` gives [k], `b` counts 100 k; the open functions of `a` read
     // both, so what arrives gives k + 100 k: the stored value crossed beside the nodes' words.
-    let nodes = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\nedge b.f -> a.b\n";
-    for (edges, how) in [
-        ("edge c.out -> a.n\nedge a.f -> t.f async\n", "asynchronous, "),
-        ("edge c.out -> a.n\nedge a.f -> t.f async gate latency=2\n", "asynchronous and gated at 2 ms, "),
-        ("edge c.out -> a.n gate\nedge a.f -> t.f async\n", "the value's edge gated, "),
+    for (count, taken, how) in [
+        (PLAIN, ASYNC, "asynchronous, "),
+        (PLAIN, ASYNC_GATE_2, "asynchronous and gated at 2 ms, "),
+        (GATE, ASYNC, "the value's edge gated, "),
     ] {
-        arrive_reading(&format!("{nodes}{edges}"), how, 101);
+        arrive_reading(&read_by_a(count, taken), how, 101);
     }
     // Read by two nodes of the closure (crossing once): k + (k + 100 k).
-    let two = "node b = base\nnode c = count\nnode a = reads\nnode d = reads\nnode t = take\noutput t = t.out\n\
-               edge b.f -> a.b\nedge a.f -> d.b\nedge c.out -> a.n\nedge c.out -> d.n\nedge d.f -> t.f async\n";
-    arrive_reading(two, "read twice, ", 102);
+    let twice = [("b", "base"), ("c", "count"), ("a", "reads"), ("d", "reads"), ("t", "take")];
+    let two = wired(twice, |_, [b, c, a, d, t]| {
+        a.read("b", b.out("f"));
+        d.read("b", a.out("f"));
+        a.read("n", c.out("out"));
+        d.read("n", c.out("out"));
+        t.read("f", d.out("f")).asynchronous();
+    });
+    arrive_reading(&two, "read twice, ", 102);
     // Through a gate in the reader's own frame (latency 0 and 2 ms): frame k gives k + 100 k.
-    let framed = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\nedge b.f -> a.b\nedge c.out -> a.n\n";
-    for latency in [0, 2] {
-        let text = format!("{framed}edge a.f -> t.f gate latency={latency}\n");
-        for (graph, on) in [(text.clone(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
-            let Some(p) = compile(&Graph::parse(&graph).unwrap(), &reading()) else {
+    for (latency, gated) in [(0, GATE_0), (2, GATE_2)] {
+        for (graph, on) in on_both(&read_by_a(PLAIN, gated)) {
+            let Some(p) = compile(&graph, &reading()) else {
                 eprintln!("SKIPPED: {on}");
                 continue;
             };
@@ -1849,12 +2017,15 @@ fn open_functions_reading_a_stored_value_carry_it_across() {
     // Every piece lost: a hole of zeros in the place of each word (`b`'s count, the value
     // read), so the run goes on over them: 0 + [0] + 0, asked for 7 to be told from the empty
     // value's 0. One piece a word and a seed losing some: each word as sent or zero.
-    for (gate, lost) in [("gate loss=1", true), ("gate loss=0.5 piece=4 seed=3", false)] {
+    let whole = Gate::default().knob("loss", 1);
+    let pieces = Gate::default().knob("loss", 0.5).knob("piece", 4).knob("seed", 3);
+    for (gate, lost) in [(whole, true), (pieces, false)] {
         for gpu in [false, true] {
-            for timing in ["", "async "] {
-                let text = format!("{framed}edge a.f -> t.f {timing}{gate}\n").replace("node t = take", "node t = take7");
-                let text = if gpu { format!("kernel gpu = gpu\n{}", text.replace("= take7", "= take7 in gpu")) } else { text };
-                let Some(p) = compile(&Graph::parse(&text).unwrap(), &reading()) else { continue };
+            for timing in [PLAIN, ASYNC] {
+                let mut g = read_by_a(PLAIN, |e| timing(e).gate(gate.clone()));
+                node_mut(&mut g, "t").component = "take7".into();
+                let text = t_on_gpu(&g, gpu);
+                let Some(p) = compile(&text, &reading()) else { continue };
                 let mut p = p.unwrap_or_else(|e| panic!("{text}: {e:?}"));
                 let (start, mut got) = (Instant::now(), vec![]);
                 while got.len() < 12 {
@@ -1879,11 +2050,9 @@ fn late_open_functions_read_what_they_read_as_it_stood_the_frame_before() {
     // itself: frame k calls `a` as it stood at the end of frame k - 1, over `b` then (100 (k -
     // 1)) and `n` then (k - 2, the value of two frames before); the first frame calls the
     // empty value, the second reads `n` empty.
-    let text = "node b = base\nnode c = count\nnode a = reads\nnode t = take\noutput t = t.out\n\
-                edge b.f -> a.b\nedge c.out -> a.n late\nedge a.f -> t.f late\n";
     let want = vec![0, 100, 201, 302, 403];
-    for (graph, on) in [(text.to_string(), "natively"), (format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")), "on the GPU")] {
-        let Some(p) = compile(&Graph::parse(&graph).unwrap(), &reading()) else {
+    for (graph, on) in on_both(&read_by_a(LATE, LATE)) {
+        let Some(p) = compile(&graph, &reading()) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
@@ -1901,10 +2070,9 @@ fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
     // late: `g` as it stood at the end of frame k - 1 (k - 1), over `b` as `g` then called it,
     // at the end of frame k - 2 (100 (k - 2)); the first frame calls the empty value (0), the
     // second `g` calling `b` empty.
-    let two = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\nedge b.f -> g.b late\nedge g.f -> t.f late\n";
+    let two = &given(LATE, LATE);
     // A chain of three: `h` (k - 1) calls `g` (k - 2) calls `b` (100 (k - 3)).
-    let three = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
-                 edge b.f -> g.b late\nedge g.f -> h.b late\nedge h.f -> t.f late\n";
+    let three = &given_twice(LATE, LATE, LATE);
     let five = |v: &[u32]| v.len() == 5;
     for gpu in [false, true] {
         let Some(got) = given_by_t(two, gpu, five) else {
@@ -1916,8 +2084,10 @@ fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
     }
     // `b` raised on the GPU, its state written there in place: the words of two frames before
     // are a copy of their own.
-    let on_gpu = format!("kernel gpu = gpu\n{}", two.replace("node b = base", "node b = ticking in gpu").replace("node t = take", "node t = take in gpu"));
-    if let Some(p) = compile(&Graph::parse(&on_gpu).unwrap(), &wordless()) {
+    let mut ticking = two.clone();
+    node_mut(&mut ticking, "b").component = "ticking".into();
+    on_gpu(&mut ticking, |n| n.id != "g");
+    if let Some(p) = compile(&ticking, &wordless()) {
         let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
         let got: Vec<u32> = (0..5).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
         assert_eq!(got, vec![0, 1, 102, 203, 304], "b ticking on the GPU");
@@ -1925,16 +2095,25 @@ fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
     // `b` raised from what `t` gives, so after every function calling open functions late has
     // run: `b` as the frame before ended needs no copy for those calling it in the frame, but for
     // `g` late over it, which takes its words at the next frame's start.
-    let fed = "kernel gpu = gpu\nnode b = ticking_fed in gpu\nnode g = give\nnode t = take in gpu\noutput t = t.out\n\
-               edge t.out -> b.n\nedge b.f -> g.b late\nedge g.f -> t.f late\n";
-    if let Some(p) = compile(&Graph::parse(fed).unwrap(), &wordless()) {
+    let looped = [("b", "ticking_fed"), ("g", "give"), ("t", "take")];
+    let mut fed = wired(looped, |_, [b, g, t]| {
+        b.read("n", t.out("out"));
+        g.read("b", b.out("f")).late();
+        t.read("f", g.out("f")).late();
+    });
+    on_gpu(&mut fed, |n| n.id != "g");
+    if let Some(p) = compile(&fed, &wordless()) {
         let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
         let got: Vec<u32> = (0..6).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
         assert_eq!(got, vec![0, 1, 102, 203, 304, 405], "b raised last");
     }
     // Late edges calling each other in a cycle would need as many frames as have run.
-    let cycle = "node g = give\nnode h = give\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
-    let e = compile(&Graph::parse(cycle).unwrap(), &opened(true)).unwrap().err().expect("refused");
+    let cycle = wired([("g", "give"), ("h", "give"), ("t", "take")], |_, [g, h, t]| {
+        h.read("b", g.out("f")).late();
+        g.read("b", h.out("f")).late();
+        t.read("f", h.out("f")).late();
+    });
+    let e = compile(&cycle, &opened(true)).unwrap().err().expect("refused");
     assert!(!e.is_empty() && e.iter().all(|e| e.reason.starts_with("a self-reference")), "{e:?}");
 }
 
@@ -1992,12 +2171,21 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
     // An open function runs where its caller runs, over its state in a form its component
     // gives: called natively over words (arrived from another program, or living on the GPU),
     // a component that cannot take its words lacks the implementation that placement needs.
-    let arrive = "node b = base_nw\nnode t = take\nedge b.f -> t.f async\noutput t = t.out\n";
-    let e = compile(&Graph::parse(arrive).unwrap(), &wordless()).unwrap().err().expect("refused");
+    let called = |component: &str, mark: Mark| {
+        wired([("b", component), ("t", "take")], |_, [b, t]| {
+            mark(t.read("f", b.out("f")));
+        })
+    };
+    let arrive = called("base_nw", ASYNC);
+    let e = compile(&arrive, &wordless()).unwrap().err().expect("refused");
     assert!(e.len() == 1 && e[0].reason.starts_with("invalid in ") && e[0].reason.contains("no code to rebuild that state here"), "{e:?}");
-    arrive_counted(&arrive.replace("base_nw", "base"), "taking its words, ", 100);
-    let on_gpu = "kernel gpu = gpu\nnode b = ticking in gpu\nnode t = take\nedge b.f -> t.f\noutput t = t.out\n";
-    let Some(p) = compile(&Graph::parse(on_gpu).unwrap(), &wordless()) else {
+    arrive_counted(&called("base", ASYNC), "taking its words, ", 100);
+    let ticking = |component: &str| {
+        let mut g = called(component, PLAIN);
+        on_gpu(&mut g, |n| n.id == "b");
+        g
+    };
+    let Some(p) = compile(&ticking("ticking"), &wordless()) else {
         eprintln!("SKIPPED: on the GPU");
         return;
     };
@@ -2005,7 +2193,7 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
     let mut p = p.unwrap_or_else(|e| panic!("{e:?}"));
     let got: Vec<u32> = (0..3).map(|_| frame_stored(&mut p, SCREEN).unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect();
     assert_eq!(got, vec![100, 200, 300]);
-    let e = compile(&Graph::parse(&on_gpu.replace("ticking", "ticking_nw")).unwrap(), &wordless()).unwrap().err().expect("refused");
+    let e = compile(&ticking("ticking_nw"), &wordless()).unwrap().err().expect("refused");
     assert!(e.len() == 1 && e[0].reason.starts_with("invalid in ") && e[0].reason.contains("no code to rebuild that state here"), "{e:?}");
 }
 
@@ -2015,9 +2203,11 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
 #[test]
 fn a_handle_over_a_state_whose_component_takes_no_words_says_why() {
     for (component, takes) in [("base", true), ("base_nw", false)] {
-        let text = format!("kernel gpu = gpu\nnode b = {component}\nnode t = take in gpu\nedge b.f -> t.f async\noutput t = t.out\n");
+        let taken = wired([("b", component), ("t", "take")], |_, [b, t]| {
+            t.read("f", b.out("f")).asynchronous();
+        });
         for written in [true, false] {
-            let mut g = Graph::parse(&text).unwrap();
+            let mut g = t_on_gpu(&taken, true);
             if written {
                 g.edges[0].observe = Some("seen".into());
             }
@@ -2049,14 +2239,19 @@ fn a_handle_over_a_state_whose_component_takes_no_words_says_why() {
 /// What `t` gives frame by frame over `text` (the planted counting parts, [`opened`] with an
 /// empty value), `t` natively or on the GPU, until `enough` holds of what it gave (30 s at
 /// most); `None` where there is no GPU.
-fn given_by_t(text: &str, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
-    given_by_t_of(&opened(true), text, gpu, enough)
+fn given_by_t(g: &Graph, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
+    given_by_t_of(&opened(true), g, gpu, enough)
 }
 
 /// As [`given_by_t`], over the parts of `lib`.
-fn given_by_t_of(lib: &Library, text: &str, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
-    let graph = if gpu { format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")) } else { text.to_string() };
-    let mut p = compile(&Graph::parse(&graph).unwrap(), lib)?.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+fn given_by_t_of(
+    lib: &Library,
+    g: &Graph,
+    gpu: bool,
+    enough: impl Fn(&[u32]) -> bool,
+) -> Option<Vec<u32>> {
+    let graph = t_on_gpu(g, gpu);
+    let mut p = compile(&graph, lib)?.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
     let (start, mut got) = (Instant::now(), vec![]);
     while !enough(&got) {
         assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
@@ -2095,25 +2290,26 @@ fn arrived_once_in_order(got: &[u32], shift: u32, what: &str) -> (u32, u32) {
 fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
     let five = |v: &[u32]| v.len() == 5;
     // Calling a late one: the frame's k-th value is k + 100 (k - 1), the first calling the
     // empty value; through a gate in the frame (at 0 and 2 ms) as without it.
     let late_want: Vec<u32> = (1..=5).map(|k| k + 100 * (k - 1)).collect();
     for gpu in [false, true] {
-        let Some(plain) = given_by_t(&format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f\n"), gpu, five) else {
+        let Some(plain) = given_by_t(&given(LATE, PLAIN), gpu, five) else {
             eprintln!("SKIPPED: on the GPU");
             continue;
         };
         assert_eq!(plain, late_want, "ungated, gpu {gpu}");
-        for gate in ["gate", "gate latency=2"] {
-            let got = given_by_t(&format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f {gate}\n"), gpu, five).unwrap();
+        for (gate, mark) in [("gate", GATE), ("gate latency=2", GATE_2)] {
+            let got = given_by_t(&given(LATE, mark), gpu, five).unwrap();
             assert_eq!(got, plain, "{gate}, gpu {gpu}");
         }
         // Handed to the frame by a producer, gated or not: each arrives once in order, the
         // values of the frames above (the frame's own delay aside).
-        for edge in ["async", "async gate", "async gate latency=2"] {
-            let text = format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f {edge}\n");
+        let arriving =
+            [("async", ASYNC), ("async gate", ASYNC_GATE), ("async gate latency=2", ASYNC_GATE_2)];
+        for (edge, mark) in arriving {
+            let text = given(LATE, mark);
             let got = given_by_t(&text, gpu, |v| v.iter().filter(|&&x| x != 0).count() == 5).unwrap();
             let arrived: Vec<u32> = got.into_iter().filter(|&x| x != 0).collect();
             assert_eq!(arrived, plain, "{edge}, gpu {gpu}");
@@ -2121,16 +2317,16 @@ fn open_functions_crossing_call_late_and_arrived_ones_as_their_sender_held_them(
         // Calling one that arrived: each value of `b` called once in order, by the frame
         // through a gate in it (at 0 and 2 ms, and late: the first frame empty), or by a
         // producer handing them on (gated or not).
-        for (edges, shift, arrives) in [
-            ("edge b.f -> g.b async\nedge g.f -> t.f\n", 0, false),
-            ("edge b.f -> g.b async\nedge g.f -> t.f gate\n", 0, false),
-            ("edge b.f -> g.b async\nedge g.f -> t.f gate latency=2\n", 0, false),
-            ("edge b.f -> g.b async\nedge g.f -> t.f late gate\n", 1, false),
-            ("edge b.f -> g.b async\nedge g.f -> t.f async\n", 0, true),
-            ("edge b.f -> g.b async\nedge g.f -> t.f async gate latency=2\n", 0, true),
+        for (edge, mark, shift, arrives) in [
+            ("", PLAIN, 0, false),
+            ("gate", GATE, 0, false),
+            ("gate latency=2", GATE_2, 0, false),
+            ("late gate", LATE_GATE, 1, false),
+            ("async", ASYNC, 0, true),
+            ("async gate latency=2", ASYNC_GATE_2, 0, true),
         ] {
-            let what = format!("{edges:?}, gpu {gpu}");
-            let text = format!("{nodes}{edges}");
+            let what = format!("`async` into g, `{edge}` into t, gpu {gpu}");
+            let text = given(ASYNC, mark);
             let take = |v: &[u32]| -> Vec<u32> { if arrives { v.iter().copied().filter(|&x| x != 0).collect() } else { v.to_vec() } };
             let got = given_by_t(&text, gpu, |v| {
                 let v = take(v);
@@ -2163,13 +2359,19 @@ fn sevens() -> Library {
 
 #[test]
 fn open_functions_crossing_call_the_empty_value_of_a_late_one_not_its_first_state() {
-    let nodes = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n";
     // The first of them calls the empty value, the k-th what `b` gave at k - 1.
     let want: Vec<u32> = (1..=4).map(|k| k + if k == 1 { 7 } else { 100 * (k - 1) }).collect();
     let lib = sevens();
     for gpu in [false, true] {
-        for edge in ["", "gate", "gate latency=2", "async", "async gate", "async gate latency=2"] {
-            let text = format!("{nodes}edge b.f -> g.b late\nedge g.f -> t.f {edge}\n");
+        for (edge, mark) in [
+            ("", PLAIN),
+            ("gate", GATE),
+            ("gate latency=2", GATE_2),
+            ("async", ASYNC),
+            ("async gate", ASYNC_GATE),
+            ("async gate latency=2", ASYNC_GATE_2),
+        ] {
+            let text = given(LATE, mark);
             // A frame in which none has arrived gives the empty value itself.
             let arrived = |v: &[u32]| -> Vec<u32> { v.iter().copied().filter(|&x| x != 7).collect() };
             let Some(got) = given_by_t_of(&lib, &text, gpu, |v| arrived(v).len() == want.len()) else {
@@ -2190,26 +2392,35 @@ fn open_functions_crossing_call_late_ones_over_late_ones_as_their_sender_held_th
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     // Frame k: `h` (k) calls `g` late (k - 1), which calls `b` late (100 (k - 2)).
-    let nodes = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
-                 edge b.f -> g.b late\nedge g.f -> h.b late\n";
-    // `u` takes `g` through a gate of its own: `b` late crosses there.
-    let beside = "node u = take\noutput u = u.out\nedge g.f -> u.f gate\n";
+    // With `beside`, `u` takes `g` through a gate of its own: `b` late crosses there.
+    let over = |taken: Mark, beside: bool| {
+        wired(TWICE, |s, [b, g, h, t]| {
+            g.read("b", b.out("f")).late();
+            h.read("b", g.out("f")).late();
+            if beside {
+                let u = s.node("take").named("u");
+                s.output(u.out("out")).named("u");
+                u.read("f", g.out("f")).gate(Gate::default());
+            }
+            taken(t.read("f", h.out("f")));
+        })
+    };
     let five = |v: &[u32]| v.len() == 5;
     let arrived = |v: &[u32]| -> Vec<u32> { v.iter().copied().filter(|&x| x != 0).collect() };
     for gpu in [false, true] {
-        let Some(plain) = given_by_t(&format!("{nodes}edge h.f -> t.f\n"), gpu, five) else {
+        let Some(plain) = given_by_t(&over(PLAIN, false), gpu, five) else {
             eprintln!("SKIPPED: on the GPU");
             continue;
         };
         assert_eq!(plain, vec![1, 3, 105, 207, 309], "ungated, gpu {gpu}");
-        for beside in ["", beside] {
-            for edge in ["gate", "gate gate", "gate latency=2"] {
-                let got = given_by_t(&format!("{nodes}{beside}edge h.f -> t.f {edge}\n"), gpu, five).unwrap();
+        for beside in [false, true] {
+            for (edge, mark) in [("gate", GATE), ("gate gate", GATE_GATE), ("gate latency=2", GATE_2)] {
+                let got = given_by_t(&over(mark, beside), gpu, five).unwrap();
                 assert_eq!(got, plain, "{edge}, {beside:?}, gpu {gpu}");
             }
         }
-        for edge in ["async", "async gate"] {
-            let got = given_by_t(&format!("{nodes}edge h.f -> t.f {edge}\n"), gpu, |v| arrived(v).len() == 5).unwrap();
+        for (edge, mark) in [("async", ASYNC), ("async gate", ASYNC_GATE)] {
+            let got = given_by_t(&over(mark, false), gpu, |v| arrived(v).len() == 5).unwrap();
             assert_eq!(arrived(&got), plain, "{edge}, gpu {gpu}");
         }
     }
@@ -2219,9 +2430,16 @@ fn open_functions_crossing_call_late_ones_over_late_ones_as_their_sender_held_th
 /// parts, until a third value arrived: the k-th of them (of those that arrived themselves where
 /// `arrives`) is `own` k, and, beyond the `shift`-th, at most the next arrived value more, the
 /// j-th being `value` j.
-fn late_open_over_arrived(text: &str, gpu: bool, arrives: bool, own: fn(u32) -> u32, value: fn(u32) -> u32, shift: u32) -> Option<()> {
-    let text = if gpu { format!("kernel gpu = gpu\n{}", text.replace("node t = take", "node t = take in gpu")) } else { text.to_string() };
-    let mut p = compile(&Graph::parse(&text).unwrap(), &reading())?.unwrap_or_else(|e| panic!("{text}: {e:?}"));
+fn late_open_over_arrived(
+    g: &Graph,
+    gpu: bool,
+    arrives: bool,
+    own: fn(u32) -> u32,
+    value: fn(u32) -> u32,
+    shift: u32,
+) -> Option<()> {
+    let text = t_on_gpu(g, gpu);
+    let mut p = compile(&text, &reading())?.unwrap_or_else(|e| panic!("{text}: {e:?}"));
     let (start, mut got, mut j, mut empty) = (Instant::now(), vec![], 0, 0);
     while j < 3 {
         assert!(start.elapsed() < Duration::from_secs(30), "{text}: gave {got:?}");
@@ -2257,24 +2475,25 @@ fn late_open_functions_call_arrived_ones_as_they_stood_the_frame_before() {
     let both = |k: u32| k + (k - 1);
     let hundreds = |j: u32| 100 * j;
     for gpu in [false, true] {
-        let plain = "node b = base\nnode g = give\nnode t = take\noutput t = t.out\n\
-                     edge b.f -> g.b async\nedge g.f -> t.f late\n";
-        let Some(()) = late_open_over_arrived(plain, gpu, false, one, hundreds, 1) else {
+        let plain = given(ASYNC, LATE);
+        let Some(()) = late_open_over_arrived(&plain, gpu, false, one, hundreds, 1) else {
             eprintln!("SKIPPED: on the GPU");
             continue;
         };
-        let chain = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
-                     edge b.f -> g.b async\nedge g.f -> h.b late\nedge h.f -> t.f late\n";
-        late_open_over_arrived(chain, gpu, false, two, hundreds, 2).unwrap();
-        let value = "node b = base\nnode c = count\nnode a = reads\nnode g = give\nnode t = take\noutput t = t.out\n\
-                     edge b.f -> a.b\nedge c.out -> a.n\nedge a.f -> g.b async\nedge g.f -> t.f late\n";
-        late_open_over_arrived(value, gpu, false, one, |j| 101 * j, 1).unwrap();
-        let late = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
-                    edge b.f -> g.b late\nedge g.f -> h.b async\nedge h.f -> t.f late\n";
-        late_open_over_arrived(late, gpu, false, one, |j| j + 100 * (j - 1), 1).unwrap();
-        let producer = "node b = base\nnode g = give\nnode h = give\nnode t = take\noutput t = t.out\n\
-                        edge b.f -> g.b async\nedge g.f -> h.b late\nedge h.f -> t.f async\n";
-        late_open_over_arrived(producer, gpu, true, both, hundreds, 1).unwrap();
+        let chain = given_twice(ASYNC, LATE, LATE);
+        late_open_over_arrived(&chain, gpu, false, two, hundreds, 2).unwrap();
+        let counted = [("b", "base"), ("c", "count"), ("a", "reads"), ("g", "give"), ("t", "take")];
+        let value = wired(counted, |_, [b, c, a, g, t]| {
+            a.read("b", b.out("f"));
+            a.read("n", c.out("out"));
+            g.read("b", a.out("f")).asynchronous();
+            t.read("f", g.out("f")).late();
+        });
+        late_open_over_arrived(&value, gpu, false, one, |j| 101 * j, 1).unwrap();
+        let late = given_twice(LATE, ASYNC, LATE);
+        late_open_over_arrived(&late, gpu, false, one, |j| j + 100 * (j - 1), 1).unwrap();
+        let producer = given_twice(ASYNC, LATE, ASYNC);
+        late_open_over_arrived(&producer, gpu, true, both, hundreds, 1).unwrap();
     }
 }
 
@@ -2333,34 +2552,48 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
         // Its many programs find the devices open (a keep counts on the thread taking it).
         let _keep = mr_core::Keep::new();
         const ADD: u32 = 2_000_000_000;
-        let nodes = "node b = added\nnode t = take\noutput o = t.out\n";
-        let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
-        let chain = "node b = added\nnode g = give\nnode h = give\nnode t = take\noutput o = t.out\n";
-        let fed = "node b = added\nnode t = take\nnode q = take\nnode n = note\noutput at = t.out\noutput o = n.out\nedge b.f -> t.f\n";
+        let waiting: Mark = |e| e.asynchronous().knob("waiting", 3);
+        let chain = [("b", "added"), ("g", "give"), ("h", "give"), ("t", "take")];
+        let chain = wired_as("o", chain, |_, [b, g, h, t]| {
+            g.read("b", b.out("f")).late();
+            h.read("b", g.out("f")).late();
+            t.read("f", h.out("f")).late();
+        });
+        // `b` read by the frame's `t` and, asynchronously, by `q`, whose value `n` reads.
+        let fed = built(|s| {
+            let b = s.node("added").named("b");
+            let (t, q) = (s.node("take").named("t"), s.node("take").named("q"));
+            let n = s.node("note").named("n");
+            s.output(t.out("out")).named("at");
+            s.output(n.out("out")).named("o");
+            t.read("f", b.out("f"));
+            q.read("f", b.out("f")).asynchronous();
+            n.read("in", q.out("out")).asynchronous();
+        });
         for text in [
-            format!("{nodes}edge b.f -> t.f\n"),
-            format!("{nodes}edge b.f -> t.f late\n"),
-            format!("{nodes}edge b.f -> t.f gate\n"),
-            format!("{nodes}edge b.f -> t.f gate gate\n"),
-            format!("{nodes}edge b.f -> t.f late gate\n"),
-            format!("{nodes}edge b.f -> t.f async\n"),
-            format!("{nodes}edge b.f -> t.f async gate\n"),
-            format!("{over}edge b.f -> g.b late\nedge g.f -> t.f late\n"),
-            format!("{over}edge b.f -> g.b late\nedge g.f -> t.f gate\n"),
-            format!("{over}edge b.f -> g.b async\nedge g.f -> t.f late\n"),
-            format!("{over}edge b.f -> g.b async\nedge g.f -> t.f gate\n"),
-            format!("{over}edge b.f -> g.b late\nedge g.f -> t.f async\n"),
-            format!("{over}edge b.f -> g.b async waiting=3\nedge g.f -> t.f async waiting=3\n"),
-            format!("{chain}edge b.f -> g.b late\nedge g.f -> h.b late\nedge h.f -> t.f late\n"),
-            format!("{fed}edge b.f -> q.f async\nedge q.out -> n.in async\n"),
+            adds(PLAIN),
+            adds(LATE),
+            adds(GATE),
+            adds(GATE_GATE),
+            adds(LATE_GATE),
+            adds(ASYNC),
+            adds(ASYNC_GATE),
+            adds_over(LATE, LATE),
+            adds_over(LATE, GATE),
+            adds_over(ASYNC, LATE),
+            adds_over(ASYNC, GATE),
+            adds_over(LATE, ASYNC),
+            adds_over(waiting, waiting),
+            chain,
+            fed,
         ] {
             for gpu in [false, true] {
-                let graph = match gpu {
-                    true => format!("kernel gpu = gpu\n{}", text.replace("= take", "= take in gpu")),
-                    false => text.clone(),
-                };
+                let mut graph = text.clone();
+                if gpu {
+                    on_gpu(&mut graph, |n| n.component == "take");
+                }
                 *slow.logs.lock().unwrap() = vec![vec![]; 1];
-                let Some(p) = compile(&Graph::parse(&graph).unwrap(), &adding(&slow)) else {
+                let Some(p) = compile(&graph, &adding(&slow)) else {
                     eprintln!("SKIPPED: on the GPU");
                     continue;
                 };
@@ -2412,18 +2645,17 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
 #[test]
 fn a_knob_of_a_node_made_again_is_refused_naming_the_node_as_written() {
     let slow = Arc::new(Slow::default());
-    let plain = "node b = added\nnode t = take\noutput o = t.out\n";
-    let over = "node b = added\nnode g = give\nnode t = take\noutput o = t.out\n";
     let late = "as the frame before ended";
     let across = "across gate 1 of b.f -> t.f";
     for (text, ids) in [
-        (format!("{plain}edge b.f -> t.f late\n"), vec![format!("b {late}")]),
-        (format!("{plain}edge b.f -> t.f gate\n"), vec![format!("b {across}")]),
-        (format!("{plain}edge b.f -> t.f late gate\n"), vec![format!("b {across}"), format!("b {across} {late}")]),
-        (format!("{plain}edge b.f -> t.f async\n"), vec!["b as it arrived".to_string()]),
-        (format!("{over}edge b.f -> g.b async\nedge g.f -> t.f late\n"), vec!["b as it arrived".to_string(), format!("b as it arrived {late}")]),
+        (adds(LATE), vec![format!("b {late}")]),
+        (adds(GATE), vec![format!("b {across}")]),
+        (adds(LATE_GATE), vec![format!("b {across}"), format!("b {across} {late}")]),
+        (adds(ASYNC), vec!["b as it arrived".to_string()]),
+        (adds_over(ASYNC, LATE), vec!["b as it arrived".to_string(), format!("b as it arrived {late}")]),
     ] {
-        let mut p = compile(&Graph::parse(&text).unwrap(), &adding(&slow)).expect("on the CPU").unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let compiled = compile(&text, &adding(&slow)).expect("on the CPU");
+        let mut p = compiled.unwrap_or_else(|e| panic!("{text}: {e:?}"));
         for id in ids {
             for refused in [p.set_knob(&id, "add", 5.0).err(), p.knob_value(&id, "add", "5").err()] {
                 let e = refused.unwrap_or_else(|| panic!("{text}: `{id}` took a knob"));
@@ -2470,15 +2702,19 @@ fn open_functions_arrive_at_the_output_they_left() {
     let _keep = mr_core::Keep::new();
     let mut lib = opened(true);
     lib.components_mut().push(("two", mr_core::component_maker(two)));
-    for timing in ["async", "async gate", "async gate gate"] {
+    for timing in [ASYNC, ASYNC_GATE, ASYNC_GATE_GATE] {
         for outputs in [&["g"][..], &["f"], &["g", "f"], &["f", "g"]] {
             for gpu in [false, true] {
-                let at = if gpu { " in gpu" } else { "" };
-                let mut text = format!("{}node s = two\n", if gpu { "kernel gpu = gpu\n" } else { "" });
-                for o in outputs {
-                    text += &format!("node t{o} = take{at}\nedge s.{o} -> t{o}.f {timing}\noutput {o} = t{o}.out\n");
-                }
-                let Some(p) = compile(&Graph::parse(&text).unwrap(), &lib) else {
+                let text = built(|s| {
+                    let at = gpu.then(|| s.kernel(&["gpu"]));
+                    let two = s.node("two").named("s");
+                    for &o in outputs {
+                        let t = placed(s.node("take").named(&format!("t{o}")), at);
+                        timing(t.read("f", two.out(o)));
+                        s.output(t.out("out")).named(o);
+                    }
+                });
+                let Some(p) = compile(&text, &lib) else {
                     eprintln!("SKIPPED: on the GPU");
                     continue;
                 };
@@ -2506,16 +2742,17 @@ fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
     let _keep = mr_core::Keep::new();
     let mut lib = opened(true);
     lib.components_mut().push(("two", mr_core::component_maker(two)));
-    for gates in ["", "gate", "gate gate"] {
+    for gates in [PLAIN, GATE, GATE_GATE] {
         for (output, want) in [("f", 1), ("g", 2)] {
             for gpu in [false, true] {
-                let at = if gpu { " in gpu" } else { "" };
-                let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
                 // `give` (k-th run) adds k to what it calls gives for 0.
-                let text = format!(
-                    "{kernel}node s = two\nnode x = give\nnode t = take{at}\nedge s.{output} -> x.b {gates}\nedge x.f -> t.f async\noutput o = t.out\n"
-                );
-                let Some(p) = compile(&Graph::parse(&text).unwrap(), &lib) else {
+                let nodes = [("s", "two"), ("x", "give"), ("t", "take")];
+                let through = wired_as("o", nodes, |_, [two, x, t]| {
+                    gates(x.read("b", two.out(output)));
+                    t.read("f", x.out("f")).asynchronous();
+                });
+                let text = t_on_gpu(&through, gpu);
+                let Some(p) = compile(&text, &lib) else {
                     eprintln!("SKIPPED: on the GPU");
                     continue;
                 };

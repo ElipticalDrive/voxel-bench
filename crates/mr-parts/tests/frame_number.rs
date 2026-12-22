@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use mr_core::{Graph, Library, Program, graph::INPUT_PORT};
-use mr_testing::{graph, graph_text, outputs_at, unopened};
+use mr_testing::{graph, outputs_at, unopened};
 
 const SCREEN: [u32; 2] = [40, 25];
 
@@ -66,8 +66,8 @@ fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let first = lib.components().iter().map(|(c, _)| *c).find(|c| reads_the_number(&lib, c) && refines(&lib, c)).expect("a reader of the number");
-    let text = mr_testing::behind_the_output(&graph_text("spine"), first) + "kernel gpu = gpu\n";
-    let base = Graph::parse(&text).unwrap();
+    let mut base = mr_testing::behind_the_output(&graph("spine"), first);
+    base.kernels.push(("gpu".into(), vec!["gpu".into()]));
     let at = base.nodes.iter().position(|n| reads_the_number(&lib, &n.component)).unwrap();
     let readers: Vec<&str> = lib.components().iter().map(|(c, _)| *c).filter(|c| reads_the_number(&lib, c)).collect();
     let mut seen: Option<(String, Frames)> = None;

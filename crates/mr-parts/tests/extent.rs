@@ -2,24 +2,50 @@
 //! bit, on every world, on the CPU and on the GPU; a view asking it is refused for a graph whose
 //! lit output a reader of lights without it gives, naming the output and the edges.
 use mr_core::{Graph, Options};
-use mr_testing::graph_text;
+use mr_core::graph::NodeSpec;
+use mr_testing::{edge_mut, end, graph, on_gpu};
 
 const SCREEN: [u32; 2] = [64, 40];
-/// The view's line of the shipped graphs, which state no extent but those of the soft pair.
-const VIEW: &str = "input view : camera data w=320 h=200";
 
-/// `text` with every node on the device (a kernel `gpu` added).
-fn on_gpu(text: &str) -> String {
-    let lines = text.lines().map(|l| if l.starts_with("node ") { format!("{l} in gpu\n") } else { format!("{l}\n") });
-    "kernel gpu = gpu\n".to_string() + &lines.collect::<String>()
+
+/// `g` with every node on the device (a kernel `gpu` added).
+fn all_on_gpu(g: &Graph) -> Graph {
+    let mut g = g.clone();
+    on_gpu(&mut g, |_| true);
+    g
 }
 
-/// The words of the third frame of `text` fed `world`; `None` where its device is not here.
-fn third(text: &str, world: &str) -> Option<Vec<u32>> {
+/// Whether the view of `g` asks the extent.
+fn asks_extent(g: &Graph) -> bool {
+    g.inputs.iter().any(|i| i.name == "view" && i.fields.iter().any(|f| f.0 == "extent"))
+}
+
+/// `g` with its view asking the extent, or not.
+fn asking(g: &Graph, extent: bool) -> Graph {
+    let mut g = g.clone();
+    let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
+    view.fields.retain(|f| f.0 != "extent");
+    if extent {
+        view.fields.push(("extent".into(), 1.0));
+    }
+    g
+}
+
+/// `g` with its lights those of a sun 0.3 radians across.
+fn sized_sun(g: &Graph) -> Graph {
+    let mut g = g.clone();
+    let knobs = vec![("hour".into(), 10.0), ("latitude".into(), 45.0), ("sun_size".into(), 0.3)];
+    let (component, id) = ("day_sunlight".into(), "sun".into());
+    g.nodes.push(NodeSpec { id, component, knobs, kernel: None, api: None, on: vec![] });
+    edge_mut(&mut g, "world", "shade.lights").from = end("sun.lights");
+    g
+}
+
+/// The words of the third frame of `g` fed `world`; `None` where its device is not here.
+fn third(g: &Graph, world: &str) -> Option<Vec<u32>> {
     let lib = mr_parts::library();
-    let g = Graph::parse(text).unwrap();
     let options = Options { builds: mr_core::Builds::Wait, ..Default::default() };
-    let program = mr_testing::compiled(&g, &lib, options)?.unwrap_or_else(|e| panic!("{e:?}"));
+    let program = mr_testing::compiled(g, &lib, options)?.unwrap_or_else(|e| panic!("{e:?}"));
     let mut fed = mr_parts::Fed::with(program, world).unwrap();
     mr_parts::set_size(&mut fed, SCREEN).unwrap();
     fed.frame().unwrap();
@@ -27,10 +53,9 @@ fn third(text: &str, world: &str) -> Option<Vec<u32>> {
     Some(mr_testing::frame_stored(&mut fed, SCREEN).unwrap().remove(0).1.to_vec())
 }
 
-/// The words of the third frame of `text`, its generators fed from outside (as the bench does).
-fn third_fed(text: &str) -> Vec<u32> {
-    let g = Graph::parse(text).unwrap();
-    let p = mr_testing::compile_feeding(&g, &mr_parts::library(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
+/// The words of the third frame of `g`, its generators fed from outside (as the bench does).
+fn third_fed(g: &Graph) -> Vec<u32> {
+    let p = mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let mut fed = mr_testing::fed(p);
     mr_parts::set_size(&mut fed, SCREEN).unwrap();
     fed.frame().unwrap();
@@ -41,19 +66,18 @@ fn third_fed(text: &str) -> Vec<u32> {
 #[test]
 fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
     let _keep = mr_core::Keep::new();
-    let soft = graph_text("spine-soft-shadows");
-    assert!(soft.lines().any(|l| l == format!("{VIEW} extent=1")), "the soft graph asks the extent");
-    let without = soft.replace(&format!("{VIEW} extent=1"), VIEW);
-    let hard = graph_text("spine-shadow-rays");
+    let soft = graph("spine-soft-shadows");
+    assert!(asks_extent(&soft), "the soft graph asks the extent");
+    let without = asking(&soft, false);
+    let hard = graph("spine-shadow-rays");
     for (world, _) in mr_parts::worlds().iter() {
-        for (s, h) in [(without.clone(), hard.clone()), (on_gpu(&without), on_gpu(&hard))] {
+        for (s, h) in [(without.clone(), hard.clone()), (all_on_gpu(&without), all_on_gpu(&hard))] {
             let Some(a) = third(&s, world) else { continue };
             assert_eq!(Some(a), third(&h, world), "{world}: soft shadows without the extent");
         }
     }
     // Asked, the extent shows: a sun 0.3 radians across shades otherwise than its centre.
-    let sized = |t: &str| t.replace("edge world.value -> shade.lights", "node sun = day_sunlight hour=10 latitude=45 sun_size=0.3\nedge sun.lights -> shade.lights");
-    let (asked, centre) = (third_fed(&sized(&soft)), third_fed(&sized(&hard)));
+    let (asked, centre) = (third_fed(&sized_sun(&soft)), third_fed(&sized_sun(&hard)));
     let differs = asked.iter().zip(&centre).filter(|(a, b)| a != b).count();
     eprintln!("{differs} words of the extent asked differ from shadow rays");
     assert!(differs > 0, "the extent asked changes nothing under a sun 0.3 radians across");
@@ -62,19 +86,24 @@ fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
 #[test]
 fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
     let lib = mr_parts::library();
-    let spine = graph_text("spine-shadow-rays");
+    let spine = graph("spine-shadow-rays");
+    // `spine` with its shading made by `component`.
+    let shaded_by = |component: &str| {
+        let mut g = spine.clone();
+        let shade = g.nodes.iter_mut().find(|n| n.id == "shade").expect("the shading");
+        shade.component = component.into();
+        g
+    };
     let graphs = [
         ("shadow rays", spine.clone()),
-        ("ambient occlusion", spine.replace("node shade = shadow_rays", "node shade = ambient_occlusion")),
-        ("corner ambient occlusion", spine.replace("node shade = shadow_rays", "node shade = corner_ao")),
-        ("the reference of shadow rays", graph_text("reference-shadow-rays")),
-        ("a sunlit medium", graph_text("spine-sunlit-medium")),
-        ("the reference of a sunlit medium", graph_text("reference-sunlit-medium")),
+        ("ambient occlusion", shaded_by("ambient_occlusion")),
+        ("corner ambient occlusion", shaded_by("corner_ao")),
+        ("the reference of shadow rays", graph("reference-shadow-rays")),
+        ("a sunlit medium", graph("spine-sunlit-medium")),
+        ("the reference of a sunlit medium", graph("reference-sunlit-medium")),
     ];
-    for (holding, text) in graphs {
-        let view = text.lines().find(|l| l.starts_with(VIEW)).unwrap_or_else(|| panic!("{holding}: a view"));
-        let asked = text.replace(view, &format!("{view} extent=1"));
-        let g = Graph::parse(&asked).unwrap();
+    for (holding, g) in graphs {
+        let g = asking(&g, true);
         let Some(made) = mr_testing::compiled(&g, &lib, Options::default()) else { continue };
         let Err(errors) = made else { panic!("{holding}: a view asking the extent compiled") };
         let refusal = errors

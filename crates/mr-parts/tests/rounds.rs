@@ -26,6 +26,8 @@ use mr_core::{
     Stored, Value, Write,
 };
 use mr_parts::planted;
+use mr_core::structure::{Gate, Node, Structure};
+use mr_testing::built;
 
 /// The grid `tree` scatters into: one row of `N`.
 const N: u32 = 64;
@@ -386,29 +388,53 @@ fn library() -> mr_core::Library {
     lib
 }
 
-/// `text` with the planted nodes (all but the seed) in kernel `gpu` if `gpu`.
-fn graph(text: &str, gpu: bool) -> Graph {
-    let text = if gpu {
-        let placed: String = text
-            .lines()
-            .map(|l| if l.starts_with("node ") && !l.ends_with("= seed") { format!("{l} in gpu\n") } else { format!("{l}\n") })
-            .collect();
-        format!("kernel gpu = gpu\n{placed}")
-    } else {
-        text.to_string()
-    };
-    Graph::parse(&text).unwrap_or_else(|e| panic!("{e:?}"))
+/// `g` with the planted nodes (all but the seed) in kernel `gpu` if `gpu`.
+fn graph(g: &Graph, gpu: bool) -> Graph {
+    let mut g = g.clone();
+    if gpu {
+        mr_testing::on_gpu(&mut g, |n| n.component != "seed");
+    }
+    g
+}
+
+/// The node `id` of `component`.
+fn named<'s>(s: &'s Structure, id: &str, component: &str) -> Node<'s> {
+    s.node(component).named(id)
+}
+
+/// The output `port` of `node` shown under `name`.
+fn shows<'s>(s: &'s Structure, name: &str, node: Node<'s>, port: &str) {
+    s.output(node.out(port)).named(name);
+}
+
+/// The seed `s` and the tree `t` of `component` fed its root and size, its `next` fed back.
+fn seeded_tree<'s>(s: &'s Structure, component: &str) -> (Node<'s>, Node<'s>) {
+    let (seed, t) = (named(s, "s", "seed"), named(s, "t", component));
+    t.read("in", seed.out("root"));
+    t.read("size", seed.out("size"));
+    t.read("in", t.out("next")).iterated();
+    (seed, t)
+}
+
+/// [`seeded_tree`], what it gives after the rounds shown.
+fn shown_tree(component: &str) -> Graph {
+    built(|s| {
+        let (_, t) = seeded_tree(s, component);
+        for port in ["seen", "mark", "last", "total"] {
+            shows(s, port, t, port);
+        }
+    })
 }
 
 /// Every output of each of `frames` frames, every list sorted (emitted items land in any order
 /// on the GPU), on the CPU and, where a GPU opens, in wgsl: the CPU's, after asserting the
 /// GPU's equal.
-fn run(text: &str, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
-    run_with(text, frames, Options::default())
+fn run(g: &Graph, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
+    run_with(g, frames, Options::default())
 }
 
 /// As [`run`], compiled with `options`.
-fn run_with(text: &str, frames: usize, options: Options) -> Vec<HashMap<String, Vec<u32>>> {
+fn run_with(g: &Graph, frames: usize, options: Options) -> Vec<HashMap<String, Vec<u32>>> {
     let lib = library();
     let all = |p: &mut Program| -> Vec<HashMap<String, Vec<u32>>> {
         (0..frames)
@@ -426,8 +452,8 @@ fn run_with(text: &str, frames: usize, options: Options) -> Vec<HashMap<String, 
             })
             .collect()
     };
-    let cpu = all(&mut Program::compile_with(&graph(text, false), &lib, options).unwrap_or_else(|e| panic!("{e:?}")));
-    match Program::compile_with(&graph(text, true), &lib, options) {
+    let cpu = all(&mut Program::compile_with(&graph(g, false), &lib, options).unwrap_or_else(|e| panic!("{e:?}")));
+    match Program::compile_with(&graph(g, true), &lib, options) {
         Err(e) if unopened(&e) => eprintln!("no GPU: wgsl skipped"),
         made => {
             let gpu = all(&mut made.unwrap_or_else(|e| panic!("{e:?}")));
@@ -444,8 +470,6 @@ fn sorted(mut v: Vec<u32>) -> Vec<u32> {
 
 #[test]
 fn each_write_read_after_the_rounds_joins_by_its_combine() {
-    let text = "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\n\
-                output seen = t.seen\noutput mark = t.mark\noutput last = t.last\noutput total = t.total\n";
     // By hand: rounds of the tree's levels from its root until one emits no children.
     let (mut items, mut seen, mut mark, mut last, mut calls) = (vec![2u32], vec![], vec![0u32; N as usize], vec![], 0);
     loop {
@@ -465,7 +489,7 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
         items = next;
     }
     assert!(last.len() > 1 && seen.len() > last.len() + 2, "several rounds: {seen:?}");
-    let frames = run(text, 2);
+    let frames = run(&shown_tree("tree"), 2);
     for (k, got) in frames.iter().enumerate() {
         assert_eq!(got["seen"], sorted(seen.clone()), "emitted items: every round's");
         assert_eq!(got["mark"], mark, "a unique scatter: each index from the round writing it");
@@ -473,7 +497,8 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
         assert_eq!(got["total"], [calls * (k as u32 + 1)], "state: as the last round left it");
     }
     // A node not handing its nearest-wins scatter's keys when asked fails the frame.
-    let near = format!("{}output near = t.near\n", text.replace("= tree\n", "= tree_near\n"));
+    let mut near = shown_tree("tree_near");
+    mr_testing::show(&mut near, "near", "t.near");
     let mut p = Program::compile(&graph(&near, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
     let failure = p.next_values().expect_err("failed").to_string();
     assert!(failure.contains("t did not hand the keys of its nearest-wins scatter `near`"), "{failure}");
@@ -483,13 +508,23 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
 fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_rounds() {
     // Each round's marks lifted into a grid, spotted nearest-wins into `near`, which the
     // work fed on reads: `spot` lies in the cycle.
-    let text = |mark: &str| {
-        format!(
-            "node s = seed\nnode t = tree\nnode l = lift\nnode p = spot\nnode g = pass\n\
-             edge s.root -> t.in\nedge s.size -> t.size\nedge s.size -> l.size\nedge s.size -> p.size\n\
-             edge t.mark -> l.m\nedge l.v -> p.v {mark}\nedge t.next -> g.in\nedge p.near -> g.grid\n\
-             edge g.out -> t.in iterated\noutput near = p.near\n"
-        )
+    // The edge from the lifted grid fused or apart.
+    let lifted = |fuse: bool| {
+        built(|s| {
+            let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
+            let (p, g) = (named(s, "p", "spot"), named(s, "g", "pass"));
+            t.read("in", seed.out("root"));
+            for node in [t, l, p] {
+                node.read("size", seed.out("size"));
+            }
+            l.read("m", t.out("mark"));
+            let v = p.read("v", l.out("v"));
+            if fuse { v.fuse() } else { v.apart() };
+            g.read("in", t.out("next"));
+            g.read("grid", p.out("near"));
+            t.read("in", g.out("out")).iterated();
+            shows(s, "near", p, "near");
+        })
     };
     // By hand: every round's marks, the nearest at each index over all of them.
     let (mut items, mut best, mut near) = (vec![2u32], vec![None::<f32>; N as usize], vec![0u32; N as usize]);
@@ -509,11 +544,11 @@ fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_round
         items = next;
     }
     assert!(rounds > 3);
-    assert_eq!(run(&text("apart"), 2), vec![HashMap::from([("near".to_string(), near.clone())]); 2], "unfused");
+    assert_eq!(run(&lifted(false), 2), vec![HashMap::from([("near".to_string(), near.clone())]); 2], "unfused");
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-    let fused = Program::compile_with(&graph(&text("fuse"), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let fused = Program::compile_with(&graph(&lifted(true), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(fused.edges().iter().any(|e| e.edge.starts_with("l.v") && e.how == mr_core::EdgeHow::Fused), "{:?}", fused.edges());
-    assert_eq!(run_with(&text("fuse"), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
+    assert_eq!(run_with(&lifted(true), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
 }
 
 /// Where an input of the rule's loop comes from: the seed's items or a node's output (node,
@@ -567,13 +602,17 @@ fn by_hand(nodes: &[Hand]) -> Vec<(Vec<u32>, Vec<u32>)> {
     joined.into_iter().map(|(s, l)| (sorted(s), sorted(l))).collect()
 }
 
-/// `text`'s step nodes `ids` read after the rounds (`seen` and `last` of each) equal the loop
+/// `g`'s step nodes `ids` read after the rounds (`seen` and `last` of each) equal the loop
 /// by hand.
-fn blocks_as_by_hand(text: &str, ids: &[&str], hand: &[Hand]) {
-    let outputs: String = ids.iter().map(|id| format!("output {id}seen = {id}.seen\noutput {id}last = {id}.last\n")).collect();
+fn blocks_as_by_hand(mut g: Graph, ids: &[&str], hand: &[Hand]) {
+    for id in ids {
+        for port in ["seen", "last"] {
+            mr_testing::show(&mut g, &format!("{id}{port}"), &format!("{id}.{port}"));
+        }
+    }
     let expected = by_hand(hand);
     assert!(expected.iter().all(|(s, _)| s.len() > SEEDS.len()), "several rounds: {expected:?}");
-    let got = run(&format!("{text}{outputs}"), 1).remove(0);
+    let got = run(&g, 1).remove(0);
     for (id, (seen, last)) in ids.iter().zip(expected) {
         assert_eq!(got[&format!("{id}seen")], seen, "{id}.seen, every round's");
         assert_eq!(got[&format!("{id}last")], last, "{id}.last, the last round's");
@@ -584,12 +623,20 @@ fn blocks_as_by_hand(text: &str, ids: &[&str], hand: &[Hand]) {
 fn two_edges_between_the_same_ports_are_told_apart() {
     use mr_core::EdgeHow::{Iterated, Late};
     // The first round's value of the frame before, the later rounds' of the round before.
-    for (gates, gated) in [(["", ""], false), (["gate latency=1", "gate latency=2"], true)] {
-        let text = format!(
-            "node s = step\nedge s.a -> s.in late {}\nedge s.a -> s.in iterated {}\noutput seen = s.seen\n",
-            gates[0], gates[1]
-        );
-        let g = graph(&text, false);
+    for (gates, gated) in [([None, None], false), ([Some(1), Some(2)], true)] {
+        // A gate of `latency` ms on an edge, where one is asked.
+        let g = built(|s| {
+            let step = named(s, "s", "step");
+            let late = step.read("in", step.out("a")).late();
+            let iterated = step.read("in", step.out("a")).iterated();
+            for (edge, latency) in [late, iterated].into_iter().zip(gates) {
+                if let Some(latency) = latency {
+                    edge.gate(Gate::default().knob("latency", latency));
+                }
+            }
+            shows(s, "seen", step, "seen");
+        });
+        let text = g.to_string();
         let mut p = Program::compile(&g, &library()).unwrap_or_else(|e| panic!("{text}{e:?}"));
         p.next_values().unwrap_or_else(|f| panic!("{text}{f}"));
         let hows: Vec<_> = p.edges().iter().map(|e| e.how.clone()).collect();
@@ -614,8 +661,14 @@ fn two_edges_between_the_same_ports_are_told_apart() {
 fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
     // `in` and `more` both read the seed items; `in` is fed `a` from the second round on,
     // `more` keeps the seed items (m = 3) in every round.
-    let text = "node s0 = seed\nnode s = step\nedge s0.out -> s.in\nedge s0.out -> s.more\nedge s.a -> s.in iterated\n\
-                output seen = s.seen\noutput last = s.last\n";
+    let graph = built(|s| {
+        let (seed, step) = (named(s, "s0", "seed"), named(s, "s", "step"));
+        step.read("in", seed.out("out"));
+        step.read("more", seed.out("out"));
+        step.read("in", step.out("a")).iterated();
+        shows(s, "seen", step, "seen");
+        shows(s, "last", step, "last");
+    });
     let (mut items, mut seen, mut last) = (SEEDS.to_vec(), vec![], vec![]);
     let m = SEEDS.len() as u32;
     while !items.is_empty() {
@@ -629,7 +682,7 @@ fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
         last = items.iter().map(|&v| step_of(v, m).3).collect();
         items = next;
     }
-    for frame in run(text, 2) {
+    for frame in run(&graph, 2) {
         assert_eq!(frame["seen"], sorted(seen.clone()));
         assert_eq!(frame["last"], sorted(last.clone()));
     }
@@ -637,41 +690,66 @@ fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
 
 #[test]
 fn two_iterated_edges_closing_the_same_function_are_one_block() {
-    let text = "node s = seed\nnode x = step\nedge s.out -> x.in\nedge s.more -> x.more\n\
-                edge x.a -> x.in iterated\nedge x.b -> x.more iterated\n";
+    // `more` given its first value by the seed's `more`, or by the slot giving `in` its.
+    let fed_both = |more: &str| {
+        built(|s| {
+            let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
+            x.read("in", seed.out("out"));
+            x.read("more", seed.out(more));
+            x.read("in", x.out("a")).iterated();
+            x.read("more", x.out("b")).iterated();
+        })
+    };
     let x = || Hand { input: (From::Seed, Some(From::Node(0, 0))), more: Some((From::Seed, Some(From::Node(0, 1)))) };
-    blocks_as_by_hand(text, &["x"], &[x()]);
+    blocks_as_by_hand(fed_both("more"), &["x"], &[x()]);
     // One slot giving both inputs their first values (the seed items, as `s.more` gives):
     // each still takes its own edge's value from the second round on.
-    let shared = text.replace("s.more -> x.more", "s.out -> x.more");
-    blocks_as_by_hand(&shared, &["x"], &[x()]);
+    blocks_as_by_hand(fed_both("out"), &["x"], &[x()]);
 }
 
 #[test]
 fn a_cycle_inside_another_is_one_block() {
     // q's own cycle inside the cycle through p and q.
-    let text = "node s = seed\nnode p = step\nnode q = step\nedge s.out -> p.in\nedge p.a -> q.in\n\
-                edge q.a -> q.in iterated\nedge q.b -> p.in iterated\n";
+    let graph = built(|s| {
+        let (seed, p, q) = (named(s, "s", "seed"), named(s, "p", "step"), named(s, "q", "step"));
+        p.read("in", seed.out("out"));
+        q.read("in", p.out("a"));
+        q.read("in", q.out("a")).iterated();
+        p.read("in", q.out("b")).iterated();
+    });
     let p = Hand { input: (From::Seed, Some(From::Node(1, 1))), more: None };
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(1, 0))), more: None };
-    blocks_as_by_hand(text, &["p", "q"], &[p, q]);
+    blocks_as_by_hand(graph, &["p", "q"], &[p, q]);
 }
 
 #[test]
 fn partly_overlapping_cycles_are_one_block() {
     // p and q close one cycle, q and r another; q is in both.
-    let text = "node s = seed\nnode p = step\nnode q = step\nnode r = step\nedge s.out -> p.in\nedge p.a -> q.in\n\
-                edge q.a -> p.in iterated\nedge q.b -> r.in\nedge r.a -> q.in iterated\n";
+    let graph = built(|s| {
+        let (seed, p) = (named(s, "s", "seed"), named(s, "p", "step"));
+        let (q, r) = (named(s, "q", "step"), named(s, "r", "step"));
+        p.read("in", seed.out("out"));
+        q.read("in", p.out("a"));
+        p.read("in", q.out("a")).iterated();
+        r.read("in", q.out("b"));
+        q.read("in", r.out("a")).iterated();
+    });
     let p = Hand { input: (From::Seed, Some(From::Node(1, 0))), more: None };
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(2, 0))), more: None };
     let r = Hand { input: (From::Node(1, 1), None), more: None };
-    blocks_as_by_hand(text, &["p", "q", "r"], &[p, q, r]);
+    blocks_as_by_hand(graph, &["p", "q", "r"], &[p, q, r]);
 }
 
 #[test]
 fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
-    let text = "node s = seed\nnode t = tally\nnode a = ask\nedge s.root -> t.in\nedge t.next -> t.in iterated\n\
-                edge t.count -> a.f\noutput total = t.total\noutput asked = a.out\n";
+    let tallied = built(|s| {
+        let (seed, t, a) = (named(s, "s", "seed"), named(s, "t", "tally"), named(s, "a", "ask"));
+        t.read("in", seed.out("root"));
+        t.read("in", t.out("next")).iterated();
+        a.read("f", t.out("count"));
+        shows(s, "total", t, "total");
+        shows(s, "asked", a, "out");
+    });
     // By hand: the tree's ids from its root, every round's.
     let (mut items, mut calls) = (vec![2u32], 0);
     while !items.is_empty() {
@@ -679,7 +757,7 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
         items = items.iter().flat_map(|&v| tree_of(v, N).0).collect();
     }
     assert!(calls > 3, "several rounds: {calls}");
-    let mut p = Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Program::compile(&tallied, &library()).unwrap_or_else(|e| panic!("{e:?}"));
     for k in 1..=3u32 {
         let got: HashMap<String, Vec<u32>> = p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
         assert_eq!(got["total"], [calls * k], "the stored total: as the last round left the state");
@@ -689,8 +767,13 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
 
 #[test]
 fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
-    let text = "node s = seed\nnode x = step\nedge s.out -> x.in\nedge x.last -> x.in iterated\noutput seen = x.seen\n";
-    let r: Vec<String> = Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    let graph = built(|s| {
+        let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
+        x.read("in", seed.out("out"));
+        x.read("in", x.out("last")).iterated();
+        shows(s, "seen", x, "seen");
+    });
+    let r: Vec<String> = Program::compile(&graph, &library()).err().expect("refused").iter().map(ToString::to_string).collect();
     assert_eq!(
         r,
         ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (Vec<u32>) is not items emitted"]
@@ -701,42 +784,63 @@ fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
 fn an_iterated_edge_from_items_merely_emitted_is_a_type_mismatch() {
     // `filter` emits its items without stating that they end when fed back: bound back to
     // itself, it would never carry nothing.
-    let text = "node s = seed\nnode x = filter\nedge s.out -> x.in\nedge s.size -> x.grid\nedge x.out -> x.in iterated\n\
-                output out = x.out\n";
-    let r: Vec<String> = Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    let filtered = |fed_back: bool| {
+        built(|s| {
+            let (seed, x) = (named(s, "s", "seed"), named(s, "x", "filter"));
+            x.read("in", seed.out("out"));
+            x.read("grid", seed.out("size"));
+            if fed_back {
+                x.read("in", x.out("out")).iterated();
+            }
+            shows(s, "out", x, "out");
+        })
+    };
+    let r: Vec<String> = Program::compile(&filtered(true), &library()).err().expect("refused").iter().map(ToString::to_string).collect();
     assert_eq!(
         r,
         ["x.out -> x.in: mismatched types: an iterated edge carries work that ends when fed back, and x.out (Vec<u32>) is items emitted without that statement (Out::Work)"]
     );
     // Wired between a writer and a reader, it runs.
-    let text = "node s = seed\nnode x = filter\nedge s.out -> x.in\nedge s.size -> x.grid\noutput out = x.out\n";
-    Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+    Program::compile(&filtered(false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
 }
 
 #[test]
 fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
-    let reasons = |text: &str| -> Vec<String> {
-        Program::compile(&graph(text, false), &library()).err().expect("refused").iter().map(ToString::to_string).collect()
+    let reasons = |g: &Graph| -> Vec<String> {
+        Program::compile(g, &library()).err().expect("refused").iter().map(ToString::to_string).collect()
     };
     // The iterated edge's own items.
-    let r = reasons("node s = seed\nnode x = step_bare_a\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n");
+    // The seed's items through the node `x` of `component`, its `a` fed back, `last` shown.
+    let through = |component: &str| {
+        built(|s| {
+            let (seed, x) = (named(s, "s", "seed"), named(s, "x", component));
+            x.read("in", seed.out("out"));
+            x.read("in", x.out("a")).iterated();
+            shows(s, "last", x, "last");
+        })
+    };
+    let r = reasons(&through("step_bare_a"));
     assert_eq!(
         r,
         ["x.a -> x.in: mismatched types: an iterated edge needs the stored form of its items (the system counts, copies and joins them only through it), and x.a (Vec<u32>) has none"]
     );
     // Items emitted in the rounds and read after them, by another node.
-    let r = reasons(
-        "node s = seed\nnode x = step_bare_seen\nnode y = pass\nedge s.out -> x.in\nedge x.a -> x.in iterated\nedge x.seen -> y.in\nedge s.size -> y.grid\noutput out = y.out\n",
-    );
+    let read_after = built(|s| {
+        let (seed, x, y) = (named(s, "s", "seed"), named(s, "x", "step_bare_seen"), named(s, "y", "pass"));
+        x.read("in", seed.out("out"));
+        x.read("in", x.out("a")).iterated();
+        y.read("in", x.out("seen"));
+        y.read("grid", seed.out("size"));
+        shows(s, "out", y, "out");
+    });
+    let r = reasons(&read_after);
     assert_eq!(
         r,
         ["x.seen: mismatched types: read after the rounds of x.a -> x.in, its rounds' values are joined, and the system joins values only through their stored form, of which Vec<u32> has none"]
     );
     // Not read after the rounds, the same node runs.
-    let text = "node s = seed\nnode x = step_bare_seen\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n";
-    let plain = text.replace("step_bare_seen", "step");
-    let frame = |text: &str| Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}")).next_stored().unwrap_or_else(|f| panic!("{f}"));
-    assert_eq!(frame(text)[0].1, frame(&plain)[0].1);
+    let frame = |g: &Graph| Program::compile(g, &library()).unwrap_or_else(|e| panic!("{e:?}")).next_stored().unwrap_or_else(|f| panic!("{f}"));
+    assert_eq!(frame(&through("step_bare_seen"))[0].1, frame(&through("step"))[0].1);
 }
 
 /// An API whose values are words runs by rooms and readback whatever its code can do: the
@@ -744,10 +848,8 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
 /// their room, joins after the rounds).
 #[test]
 fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
-    let text = "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\n\
-                output seen = t.seen\noutput mark = t.mark\noutput last = t.last\noutput total = t.total\n";
     let mut lib = library();
-    let frames = |lib: &mr_core::Library| match Program::compile(&graph(text, true), lib) {
+    let frames = |lib: &mr_core::Library| match Program::compile(&graph(&shown_tree("tree"), true), lib) {
         Err(e) if unopened(&e) => None,
         made => {
             let mut p = made.unwrap_or_else(|e| panic!("{e:?}"));
@@ -770,28 +872,50 @@ fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
 fn every_edge_of_the_rounds_graphs_observed() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let texts = [
-        "node s = seed\nnode t = tree\nedge s.root -> t.in\nedge s.size -> t.size\nedge t.next -> t.in iterated\noutput seen = t.seen\noutput mark = t.mark\n",
-        "node s = seed\nnode x = step\nedge s.out -> x.in\nedge s.more -> x.more\nedge x.a -> x.in iterated\nedge x.b -> x.more iterated\noutput xseen = x.seen\n",
-        "node s = seed\nnode p = step\nnode q = step\nedge s.out -> p.in\nedge p.a -> q.in\nedge q.a -> q.in iterated\nedge q.b -> p.in iterated\noutput qseen = q.seen\n",
-        "node s = seed\nnode p = step\nnode q = step\nnode r = step\nedge s.out -> p.in\nedge p.a -> q.in\nedge q.a -> p.in iterated\nedge q.b -> r.in\nedge r.a -> q.in iterated\noutput rlast = r.last\n",
+    let graphs = [
+        built(|s| {
+            let (_, t) = seeded_tree(s, "tree");
+            shows(s, "seen", t, "seen");
+            shows(s, "mark", t, "mark");
+        }),
+        built(|s| {
+            let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
+            x.read("in", seed.out("out"));
+            x.read("more", seed.out("more"));
+            x.read("in", x.out("a")).iterated();
+            x.read("more", x.out("b")).iterated();
+            shows(s, "xseen", x, "seen");
+        }),
+        built(|s| {
+            let (seed, p, q) = (named(s, "s", "seed"), named(s, "p", "step"), named(s, "q", "step"));
+            p.read("in", seed.out("out"));
+            q.read("in", p.out("a"));
+            q.read("in", q.out("a")).iterated();
+            p.read("in", q.out("b")).iterated();
+            shows(s, "qseen", q, "seen");
+        }),
+        built(|s| {
+            let (seed, p) = (named(s, "s", "seed"), named(s, "p", "step"));
+            let (q, r) = (named(s, "q", "step"), named(s, "r", "step"));
+            p.read("in", seed.out("out"));
+            q.read("in", p.out("a"));
+            p.read("in", q.out("a")).iterated();
+            r.read("in", q.out("b"));
+            q.read("in", r.out("a")).iterated();
+            shows(s, "rlast", r, "last");
+        }),
     ];
     let mut observed = 0;
-    for text in texts {
-        let lines: Vec<&str> = text.lines().collect();
-        for (k, line) in lines.iter().enumerate().filter(|(_, l)| l.starts_with("edge ")) {
+    for g in graphs {
+        for (k, edge) in g.edges.iter().enumerate() {
             // Observed (the iterated edge's source joined after the rounds) = the same source
             // as an output node, every other output unchanged; on the CPU and in wgsl.
-            let from = line.split_whitespace().nth(1).unwrap();
-            let mut with = lines.clone();
-            let marked = match line.strip_suffix(" iterated") {
-                Some(edge) => format!("{edge} iterated observe obs"),
-                None => format!("{line} observe obs"),
-            };
-            with[k] = &marked;
-            let got = run(&(with.join("\n") + "\n"), 2);
-            let want = run(&format!("{text}output obs = {from}\n"), 2);
-            assert_eq!(got, want, "{line} observed");
+            let line = format!("{} -> {}", edge.from, edge.to);
+            let mut marked = g.clone();
+            marked.edges[k].observe = Some("obs".into());
+            let mut shown = g.clone();
+            shown.outputs.push(("obs".into(), edge.from.clone()));
+            assert_eq!(run(&marked, 2), run(&shown, 2), "{line} observed");
             observed += 1;
         }
     }

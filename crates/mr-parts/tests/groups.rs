@@ -5,6 +5,9 @@
 //! `inner` a type of members again (`u`, `v`), its member `plain`; each leaf one word.
 use std::sync::OnceLock;
 
+use mr_core::graph::{GroupSpec, InputSpec};
+use mr_core::structure::Gate;
+use mr_testing::built;
 use mr_core::{
     Access, Category, Component, Domain, DynNode, FnDecl, Graph, Io, Knobs, Library, Need, Out, Parts, Port, Program, Read, Stored,
     TypePart, Value, Write,
@@ -260,10 +263,28 @@ fn a_group_made_by_two_parts_is_joined_once_and_a_member_read_alone_is_not_the_j
 
 #[test]
 fn a_group_read_member_by_member_alone_has_no_joining_part_and_a_member_nobody_reads_none_to_give() {
-    let p = compile(&Graph::parse("node a = give_u\nnode b = give_v\nnode r = read_u\nnode q = read_part\n\
-        group g : nest inner u=a.out v=b.out\nedge g.u -> r.u\nedge g -> q.p\noutput x = r.out\noutput y = q.out\n").unwrap());
+    let p = compile(&built(|s| {
+        let a = s.node("give_u").named("a");
+        let b = s.node("give_v").named("b");
+        let r = s.node("read_u").named("r");
+        let q = s.node("read_part").named("q");
+        let g = s.group("nest inner")
+            .named("g")
+            .member("u", a.out("out"))
+            .member("v", b.out("out"));
+        r.read("u", g.out("u"));
+        q.read("p", g);
+        s.output(r.out("out")).named("x");
+        s.output(q.out("out")).named("y");
+    }));
     assert_eq!(p.joins(), []);
-    let mut p = compile(&Graph::parse("node b = give_v\nnode q = read_part\ngroup g : nest inner v=b.out\nedge g -> q.p\noutput y = q.out\n").unwrap());
+    let mut p = compile(&built(|s| {
+        let b = s.node("give_v").named("b");
+        let q = s.node("read_part").named("q");
+        let g = s.group("nest inner").named("g").member("v", b.out("out"));
+        q.read("p", g);
+        s.output(q.out("out")).named("y");
+    }));
     assert_eq!(output(&mut p, "y"), 5);
 }
 
@@ -299,9 +320,22 @@ fn a_group_inside_a_group_is_joined_by_its_own_part_and_that_by_the_outer_one() 
         assert_eq!(output(&mut p, name), value, "{name}");
     }
     // The inner members of one part: only the outer group is joined.
-    let one = "node a = give_both\nnode c = give_plain\nnode r = read_nest\ngroup in : nest inner u=a.u v=a.v\n\
-               group outer : nest inner=in plain=c.out\nedge outer -> r.p\noutput shown = r.out\n";
-    let mut p = compile(&Graph::parse(one).unwrap());
+    let one = |s: &Structure| {
+        let a = s.node("give_both").named("a");
+        let c = s.node("give_plain").named("c");
+        let r = s.node("read_nest").named("r");
+        let in_2 = s.group("nest inner")
+            .named("in")
+            .member("u", a.out("u"))
+            .member("v", a.out("v"));
+        let outer = s.group("nest")
+            .named("outer")
+            .member("inner", in_2)
+            .member("plain", c.out("out"));
+        r.read("p", outer);
+        s.output(r.out("out")).named("shown");
+    };
+    let mut p = compile(&built(one));
     assert_eq!(p.joins(), [join("join of outer", "nest", &[("inner", "in.value"), ("plain", "c.out")], &["r.p"])]);
     assert_eq!(output(&mut p, "shown"), 3005007);
 }
@@ -325,9 +359,18 @@ fn a_group_of_input_nodes_is_given_by_its_caller_and_joined() {
 /// An input node that is a member and has members itself, read through the group and beside it.
 #[test]
 fn an_input_node_with_members_of_its_own_is_a_groups_member_whole() {
-    let text = "input in : nest inner\nnode c = give_plain\nnode r = read_nest\nnode part = read_part\n\
-                group g : nest inner=in plain=c.out\nedge in -> part.p\nedge g -> r.p\noutput shown = r.out\noutput partial = part.out\n";
-    let mut p = compile(&Graph::parse(text).unwrap());
+    let text = |s: &Structure| {
+        let in_2 = s.input("nest inner").named("in");
+        let c = s.node("give_plain").named("c");
+        let r = s.node("read_nest").named("r");
+        let part = s.node("read_part").named("part");
+        let g = s.group("nest").named("g").member("inner", in_2).member("plain", c.out("out"));
+        part.read("p", in_2);
+        r.read("p", g);
+        s.output(r.out("out")).named("shown");
+        s.output(part.out("out")).named("partial");
+    };
+    let mut p = compile(&built(text));
     let mut inputs: Vec<String> = p.inputs().into_iter().map(|i| i.0).collect();
     inputs.sort();
     assert_eq!(inputs, ["in.u", "in.v"]);
@@ -339,13 +382,14 @@ fn an_input_node_with_members_of_its_own_is_a_groups_member_whole() {
 
 /// Frames of `text` until 20 values arrived, each with members of one run (`count_u`'s and
 /// `count_v`'s, one slower than the other) or, where none arrived, both empty.
-fn arrive_together(text: &str) {
-    let mut p = compile(&Graph::parse(text).unwrap());
+fn arrive_together(program: impl FnOnce(&Structure)) {
+    let graph = built(program);
+    let mut p = compile(&graph);
     assert_eq!(p.joins().len(), 1);
     let (mut seen, start) = (0, std::time::Instant::now());
     while seen < 20 {
         let w = output(&mut p, "shown");
-        assert_eq!(w / 1000, w % 1000, "{text}");
+        assert_eq!(w / 1000, w % 1000, "{graph}");
         seen += usize::from(w != 0);
         assert!(start.elapsed().as_secs() < 60, "{seen} arrived");
     }
@@ -355,12 +399,25 @@ fn arrive_together(text: &str) {
 /// so its members arrive together, through gates too, though each has its own.
 #[test]
 fn a_group_read_asynchronously_arrives_whole() {
-    let read = |how: &str| {
-        format!("node a = count_u\nnode b = count_v\nnode r = read_arriving\ngroup g : nest inner u=a.out v=b.out\nedge g -> r.p async{how}\noutput shown = r.out\n")
+    // The edge read asynchronously, more values let wait than one, or a gate on it.
+    let read = |waiting: Option<i32>, latency: Option<i32>| {
+        move |s: &Structure| {
+            let (a, b) = (s.node("count_u").named("a"), s.node("count_v").named("b"));
+            let r = s.node("read_arriving").named("r");
+            let g = s.group("nest inner").named("g").member("u", a.out("out")).member("v", b.out("out"));
+            let mut edge = r.read("p", g).asynchronous();
+            if let Some(waiting) = waiting {
+                edge = edge.knob("waiting", waiting);
+            }
+            if let Some(latency) = latency {
+                edge.gate(Gate::default().knob("latency", latency));
+            }
+            s.output(r.out("out")).named("shown");
+        }
     };
-    arrive_together(&read(""));
-    arrive_together(&read(" waiting=3"));
-    arrive_together(&read(" gate latency=1"));
+    arrive_together(read(None, None));
+    arrive_together(read(Some(3), None));
+    arrive_together(read(None, Some(1)));
 }
 
 /// A joining part is the one place that waits: a producer reading what one joins stays a part of
@@ -368,8 +425,20 @@ fn a_group_read_asynchronously_arrives_whole() {
 /// arrive together.
 #[test]
 fn a_producer_reading_a_joined_group_is_not_in_lockstep_with_its_makers() {
-    let text = "node a = count_u\nnode b = count_v\nnode q = read_arriving\nnode r = read_number\ngroup g : nest inner u=a.out v=b.out\nedge g -> q.p async\nedge q.out -> r.n async\noutput shown = r.out\n";
-    let p = compile(&Graph::parse(text).unwrap());
+    let text = |s: &Structure| {
+        let a = s.node("count_u").named("a");
+        let b = s.node("count_v").named("b");
+        let q = s.node("read_arriving").named("q");
+        let r = s.node("read_number").named("r");
+        let g = s.group("nest inner")
+            .named("g")
+            .member("u", a.out("out"))
+            .member("v", b.out("out"));
+        q.read("p", g).asynchronous();
+        r.read("n", q.out("out")).asynchronous();
+        s.output(r.out("out")).named("shown");
+    };
+    let p = compile(&built(text));
     assert_eq!(p.tasks(), 2);
     let said: Vec<_> = p.edges().iter().filter(|e| e.edge.ends_with("-> q.p") || e.edge.contains("-> q.p.")).collect();
     assert!(!said.is_empty() && said.iter().all(|e| matches!(&e.lockstep, Some(Err(why)) if why.contains("join of g"))), "{said:?}");
@@ -378,7 +447,17 @@ fn a_producer_reading_a_joined_group_is_not_in_lockstep_with_its_makers() {
 
 #[test]
 fn a_group_read_late_is_the_value_before() {
-    let mut p = compile(&Graph::parse("node a = count_u\nnode b = count_v\nnode r = read_inner\ngroup g : nest inner u=a.out v=b.out\nedge g -> r.p late\noutput shown = r.out\n").unwrap());
+    let mut p = compile(&built(|s| {
+        let a = s.node("count_u").named("a");
+        let b = s.node("count_v").named("b");
+        let r = s.node("read_inner").named("r");
+        let g = s.group("nest inner")
+            .named("g")
+            .member("u", a.out("out"))
+            .member("v", b.out("out"));
+        r.read("p", g).late();
+        s.output(r.out("out")).named("shown");
+    }));
     assert_eq!((0..3).map(|_| output(&mut p, "shown")).collect::<Vec<_>>(), [0, 1001, 2002]);
 }
 
@@ -453,8 +532,18 @@ fn a_group_given_no_name_is_named_after_its_type_and_nothing_shares_its_name() {
 
 #[test]
 fn a_status_tells_the_joining_parts() {
-    let text = "node a = give_u\nnode b = give_v\nnode r = read_inner\ngroup g : nest inner u=a.out v=b.out\nedge g -> r.p\noutput shown = r.out\n";
-    let p = compile(&Graph::parse(text).unwrap());
+    let text = |s: &Structure| {
+        let a = s.node("give_u").named("a");
+        let b = s.node("give_v").named("b");
+        let r = s.node("read_inner").named("r");
+        let g = s.group("nest inner")
+            .named("g")
+            .member("u", a.out("out"))
+            .member("v", b.out("out"));
+        r.read("p", g);
+        s.output(r.out("out")).named("shown");
+    };
+    let p = compile(&built(text));
     let status = mr_core::Status::of(&p);
     assert_eq!(status.joins, p.joins());
     assert_eq!(status.edge_shown("g.value -> r.p").and_then(|e| e.joined.clone()).as_deref(), Some("join of g"));
@@ -466,16 +555,21 @@ fn a_status_tells_the_joining_parts() {
 #[test]
 fn a_world_put_together_by_a_group_compiles_as_one_that_comes_whole() {
     let lib = mr_parts::library();
-    let shipped = mr_testing::graph_text("spine");
-    let line = shipped.lines().find(|l| l.starts_with("input ") && l.ends_with(": world")).expect("its world");
-    let world = line.split(' ').nth(1).unwrap();
+    let shipped = mr_testing::graph("spine");
+    let at = shipped.inputs.iter().position(|i| i.ty == "world").expect("its world");
+    let world = shipped.inputs[at].name.clone();
     let port = mr_core::input::stored_type(&lib, "world").unwrap();
     let parts = port.parts.as_ref().unwrap().parts;
-    let inputs: Vec<String> = parts.iter().enumerate().map(|(k, m)| format!("input its_{} : {}", m.name, port.member(k).category_name())).collect();
-    let given: Vec<String> = parts.iter().map(|m| format!("{}=its_{}", m.name, m.name)).collect();
-    let text = shipped.replace(line, &format!("{}\ngroup {world} : world {}", inputs.join("\n"), given.join(" ")));
-    let compile = |text: &str| Program::compile(&Graph::parse_in(text, &lib).unwrap(), &lib).unwrap_or_else(|e| panic!("{e:?}"));
-    let (whole, grouped) = (compile(&shipped), compile(&text));
+    let mut put_together = shipped.clone();
+    let own = parts.iter().enumerate().map(|(k, m)| {
+        let (name, ty) = (format!("its_{}", m.name), port.member(k).category_name());
+        InputSpec { name, ty, fields: vec![], knobs: vec![] }
+    });
+    put_together.inputs.splice(at..=at, own);
+    let members = parts.iter().map(|m| (m.name.to_string(), mr_testing::end(&format!("its_{}", m.name)))).collect();
+    put_together.groups.push(GroupSpec { name: world.clone(), ty: "world".into(), members });
+    let compile = |g: &Graph| Program::compile(g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let (whole, grouped) = (compile(&shipped), compile(&put_together));
     // Names of the world's input nodes apart.
     let own = |calls: Vec<String>| {
         let mut own: Vec<String> = calls.into_iter().map(|c| c.replace("its_", &format!("{world}."))).collect();

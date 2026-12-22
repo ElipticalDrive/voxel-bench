@@ -3,7 +3,7 @@
 //! each graph reading pictures (on the CPU, fed the reference's camera, and on the GPU, by its
 //! own) gives every frame the image of the reference graph reading pictures, every pixel within
 //! the rounding bound its components state for their devices (`mr_testing::rounding_bound`; none stated: exact), with the check on.
-use mr_testing::{as_reference_at, graph_text, reference_of, rounding_bound, shipped, with_the_camera_of};
+use mr_testing::{as_reference_at, graph, reference_of, rounding_bound, shipped, with_the_camera_of};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 3;
@@ -35,7 +35,7 @@ fn graphs_reading_pictures_give_their_references_image() {
         // Both fed the reference's camera: what is compared is the technique, within the bound
         // its own components state given equal inputs. On the GPU the graph keeps its own: a
         // reference has scalar code alone, and a kernel calls the camera in its own API.
-        let fed = if on_gpu(g) { g.clone() } else { with_the_camera_of(&graph_text(name), &r) };
+        let fed = if on_gpu(g) { g.clone() } else { with_the_camera_of(&graph(name), &r) };
         match as_reference_at(&fed, &r, world, &[], SIZE, FRAMES, rounding_bound(&lib, &fed)) {
             None => eprintln!("SKIPPED: {name}: its devices cannot be opened here"),
             Some(Ok(())) => ran += 1,

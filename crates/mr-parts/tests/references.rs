@@ -18,6 +18,8 @@ use mr_core::{
 };
 use mr_core::{Meaning, MakeComponent};
 use mr_core::meta::meaning;
+use mr_core::graph::NodeSpec;
+use mr_testing::{link, node_of, show};
 
 /// The library's references (sources' contracts among them), found by their meaning.
 fn references(lib: &Library) -> Vec<&'static str> {
@@ -488,24 +490,41 @@ fn references_match_themselves() {
 /// One frame of an output: its words and their stored form.
 type Shown = (Vec<u32>, mr_core::Stored);
 
-/// The lines feeding each input of node `id` (component `c`) but `but` from the first generator
-/// of the library giving its type, node `i{K}` for input K.
-fn fed(lib: &Library, id: &str, c: &Component, but: Option<usize>) -> String {
-    let mut text = String::new();
+/// Feeds each input of node `into` of `g` (component `c`) but `but` from the first generator of
+/// the library giving its type, node `i{K}` for input K.
+fn fed(g: &mut Graph, lib: &Library, into: &str, c: &Component, but: Option<usize>) {
     for (i, input) in c.inputs.iter().enumerate().filter(|&(i, _)| Some(i) != but) {
         let (from, port) = mr_core::meta::meanings(lib)
             .into_iter()
             .filter(|(_, _, m)| *m == Some(Meaning::Generator))
             .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.typed() == input.typed()).map(|o| (n, o.name)))
-            .unwrap_or_else(|| panic!("no generator gives input `{}` of `{id}`", input.name));
-        text += &format!("node i{i} = {from}\nedge i{i}.{port} -> {id}.{}\n", input.name);
+            .unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
+        g.nodes.push(node_of(&format!("i{i}"), from));
+        g.edges.push(link(&format!("i{i}.{port}"), &format!("{into}.{}", input.name)));
     }
-    text
 }
 
-/// Three frames of the output of `probe` on `kernel`, its input `at` fed by output `port` of
-/// `generator` (read by nothing else), its other inputs by generators too; `None` where the
-/// kernel cannot be opened.
+/// A graph of the one kernel `k`, on the device `device`.
+fn on_device(device: &str) -> Graph {
+    Graph { kernels: vec![("k".into(), vec![device.into()])], ..Graph::default() }
+}
+
+/// The node `id` of `component`, in the kernel `k`.
+fn in_k(id: &str, component: &str) -> NodeSpec {
+    NodeSpec { kernel: Some("k".into()), ..node_of(id, component) }
+}
+
+/// Three frames of the first output of `g`; `None` where the device does not open.
+fn three_frames(lib: &Library, g: &Graph) -> Option<Vec<Shown>> {
+    let mut p = match mr_testing::compile_feeding(g, lib, Default::default()) {
+        Ok(p) => p,
+        Err(e) if unopened(&e) => return None,
+        Err(e) => panic!("{g}{e:?}"),
+    };
+    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{g}{f}")).remove(0);
+    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
+}
+
 fn probed(
     lib: &Library,
     (generator, port): (&str, &str),
@@ -513,19 +532,12 @@ fn probed(
     at: usize,
     kernel: &str,
 ) -> Option<Vec<Shown>> {
-    let mut text = format!(
-        "kernel k = {kernel}\nnode g = {generator}\nnode p = {name} in k\nedge g.{port} -> p.{}\n",
-        probe.inputs[at].name
-    );
-    text += &fed(lib, "p", probe, Some(at));
-    text += &format!("output out = p.{}\n", probe.outputs[0].name);
-    let mut p = match mr_testing::compile_feeding(&mr_core::Graph::parse(&text).unwrap(), lib, Default::default()) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{text}{e:?}"),
-    };
-    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
+    let mut g = on_device(kernel);
+    g.nodes.extend([node_of("g", generator), in_k("p", name)]);
+    g.edges.push(link(&format!("g.{port}"), &format!("p.{}", probe.inputs[at].name)));
+    fed(&mut g, lib, "p", probe, Some(at));
+    show(&mut g, "out", &format!("p.{}", probe.outputs[0].name));
+    three_frames(lib, &g)
 }
 
 /// A generator of open functions moves each frame whoever calls them: read only by code on the
@@ -593,21 +605,18 @@ fn stored_on_both(lib: &Library) -> Vec<(&'static str, &'static str, Vec<&'stati
     out
 }
 
-/// Three frames of `generator`'s output `port`, natively (`api` none) or on the `gpu` device
-/// in `api`, its inputs [`fed`]; `None` where that cannot be opened.
 fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) -> Option<Vec<Shown>> {
-    let fed = fed(lib, "g", &lib.component(generator).expect("a component"), None);
-    let text = match api {
-        None => format!("node g = {generator}\n{fed}output out = g.{port}\n"),
-        Some(api) => format!("kernel k = gpu\nnode g = {generator} in k api {api}\n{fed}output out = g.{port}\n"),
+    let mut g = match api {
+        None => Graph { nodes: vec![node_of("g", generator)], ..Graph::default() },
+        Some(api) => {
+            let node = NodeSpec { api: Some(api.into()), ..in_k("g", generator) };
+            Graph { nodes: vec![node], ..on_device("gpu") }
+        }
     };
-    let mut p = match mr_testing::compile_feeding(&Graph::parse(&text).unwrap(), lib, Default::default()) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{text}{e:?}"),
-    };
-    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
+    let c = lib.component(generator).expect("a component");
+    fed(&mut g, lib, "g", &c, None);
+    show(&mut g, "out", &format!("g.{port}"));
+    three_frames(lib, &g)
 }
 
 /// Where each of `on_both` (as [`stored_on_both`] gives them) differs on a GPU API from
@@ -682,26 +691,24 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
     assert!(differing.iter().any(|d| d.starts_with(&format!("{name}."))), "{name} planted otherwise on the GPU was not found");
 }
 
-/// Three frames of the output of `probe` on `kernel`, each input fed by the generator and the
-/// knob settings given for it (`None` where the kernel cannot be opened).
-fn probed_inside(probe: (&str, &Component), feeds: &[(&str, &str, String)], kernel: &str) -> Option<Vec<Shown>> {
+fn probed_inside(probe: (&str, &Component), feeds: &[Feed], kernel: &str) -> Option<Vec<Shown>> {
     let (name, c) = probe;
-    let mut text = format!("kernel k = {kernel}\nnode p = {name} in k\n");
+    let mut g = on_device(kernel);
+    g.nodes.push(in_k("p", name));
     for (i, (generator, port, knobs)) in feeds.iter().enumerate() {
-        text += &format!("node g{i} = {generator} {knobs}\nedge g{i}.{port} -> p.{}\n", c.inputs[i].name);
+        let knobs = knobs.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        g.nodes.push(NodeSpec { knobs, ..node_of(&format!("g{i}"), generator) });
+        g.edges.push(link(&format!("g{i}.{port}"), &format!("p.{}", c.inputs[i].name)));
     }
-    text += &format!("output out = p.{}\n", c.outputs[0].name);
-    let mut p = match mr_testing::compile_feeding(&mr_core::Graph::parse(&text).unwrap(), &mr_parts::library(), Default::default()) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{text}{e:?}"),
-    };
-    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
+    show(&mut g, "out", &format!("p.{}", c.outputs[0].name));
+    three_frames(&mr_parts::library(), &g)
 }
 
 /// A generator, its output port, the knobs under which it states a region, and the region.
 type Stating<'a> = (&'a str, &'a str, &'static [(&'static str, f64)], &'a str);
+
+/// A generator, its output port and its knobs.
+type Feed<'a> = (&'a str, &'a str, &'static [(&'static str, f64)]);
 
 /// Cameras inside a region their generator states, seen through a view inside a region its own
 /// generator states (a frame of odd width and height), give the same rays on the GPU as natively,
@@ -728,10 +735,7 @@ fn cameras_made_inside_a_region_give_the_same_rays_on_the_gpu() {
         }
         for choice in per_input[0].iter() {
             for second in &per_input[1] {
-                let feeds: Vec<(&str, &str, String)> = [choice, second]
-                    .iter()
-                    .map(|(g, p, when, _)| (*g, *p, when.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")))
-                    .collect();
+                let feeds: Vec<Feed> = [choice, second].iter().map(|(g, p, when, _)| (*g, *p, *when)).collect();
                 let size = |k| second.2.iter().find(|(n, _)| *n == k).map(|(_, v)| *v as usize);
                 let (Some(w), Some(h)) = (size("w"), size("h")) else { continue };
                 let native = probed_inside((name, probe), &feeds, "cpu").expect("the CPU");
@@ -1134,7 +1138,7 @@ struct Wiring<'a> {
     /// Whether a value is read by every input it can be bound to (else each has a node of its
     /// own): reads can be fused only of writers over the same grid, stated by the same value.
     sharing: bool,
-    text: String,
+    graph: Graph,
     nodes: usize,
     /// When sharing: the outputs there are.
     made: Vec<Made>,
@@ -1151,18 +1155,17 @@ struct Made {
 
 impl<'a> Wiring<'a> {
     fn new(lib: &'a Library, parts: &'a [Part], places: &'a [Place], sharing: bool) -> Wiring<'a> {
-        let mut text = String::new();
-        for (i, p) in places.iter().enumerate() {
-            text += &format!("kernel k{i} = {}\n", p.device);
-        }
-        Wiring { lib, parts, places, sharing, text, nodes: 0, made: vec![] }
+        let kernel = |(i, p): (usize, &Place)| (format!("k{i}"), vec![p.device.to_string()]);
+        let kernels = places.iter().enumerate().map(kernel).collect();
+        let graph = Graph { kernels, ..Graph::default() };
+        Wiring { lib, parts, places, sharing, graph, nodes: 0, made: vec![] }
     }
     /// What is kept to undo the nodes made since.
-    fn mark(&self) -> (String, usize, usize) {
-        (self.text.clone(), self.nodes, self.made.len())
+    fn mark(&self) -> (Graph, usize, usize) {
+        (self.graph.clone(), self.nodes, self.made.len())
     }
-    fn undo(&mut self, (text, nodes, made): (String, usize, usize)) {
-        (self.text, self.nodes) = (text, nodes);
+    fn undo(&mut self, (graph, nodes, made): (Graph, usize, usize)) {
+        (self.graph, self.nodes) = (graph, nodes);
         self.made.truncate(made);
     }
     /// A node of `c`, named `name`, `knobs` set (others at their defaults), on the first place
@@ -1182,11 +1185,12 @@ impl<'a> Wiring<'a> {
         let k = self.places.iter().position(|p| *p == place).expect("one of the places");
         let id = format!("n{}", self.nodes);
         self.nodes += 1;
-        self.text += &format!("node {id} = {name} in k{k} api {}", place.api);
-        for (k, v) in knobs {
-            self.text += &format!(" {k}={v}");
-        }
-        self.text += "\n";
+        self.graph.nodes.push(NodeSpec {
+            kernel: Some(format!("k{k}")),
+            api: Some(place.api.into()),
+            knobs: knobs.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
+            ..node_of(&id, name)
+        });
         let path = [path, &[name]].concat();
         let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default);
         for (i, input) in c.inputs.iter().enumerate() {
@@ -1207,7 +1211,7 @@ impl<'a> Wiring<'a> {
                 }
             };
             match from {
-                Some(from) => self.text += &format!("edge {from} -> {id}.{}\n", input.name),
+                Some(from) => self.graph.edges.push(link(&from, &format!("{id}.{}", input.name))),
                 None if input.need == Need::Always => return None,
                 None => {}
             }
@@ -1281,7 +1285,7 @@ fn shown(
     knobs: &[(&str, f64)],
     places: &[Place],
     sharing: bool,
-) -> Option<String> {
+) -> Option<Graph> {
     let mut w = Wiring::new(lib, parts, places, sharing);
     let read_at = |p: usize| places.iter().copied().find(|x| c.outputs[p].stored_form().is_none() && opens(c, p, x.api));
     let read_at: Vec<Option<Place>> = (0..c.outputs.len()).map(read_at).collect();
@@ -1323,9 +1327,9 @@ fn shown(
         }
     }
     for (i, from) in shown.iter().enumerate() {
-        w.text += &format!("output out{i} = {from}\n");
+        show(&mut w.graph, &format!("out{i}"), from);
     }
-    (!shown.is_empty()).then_some(w.text)
+    (!shown.is_empty()).then_some(w.graph)
 }
 
 /// The graphs a component is run in at `places`, each with what is set in it: its knobs at their
@@ -1348,13 +1352,12 @@ fn settings(
     let (mut graphs, mut not) = (vec![], vec![]);
     for knobs in sets {
         let said = format!("{} {knobs:?}", part.0);
-        let Some(text) = shown(lib, parts, part, &knobs, places, sharing) else {
+        let Some(graph) = shown(lib, parts, part, &knobs, places, sharing) else {
             not.push(format!("{said}: not run, an input has no provider or an output no reader"));
             continue;
         };
-        let graph = Graph::parse(&text).unwrap();
         if knobs.is_empty() {
-            let (_, supported) = mr_core::features::apply(&graph, lib).unwrap_or_else(|e| panic!("{said}:\n{text}{e:?}"));
+            let (_, supported) = mr_core::features::apply(&graph, lib).unwrap_or_else(|e| panic!("{said}:\n{graph}{e:?}"));
             for feature in supported.iter().flat_map(|s| &s.supported).collect::<BTreeSet<_>>() {
                 // Not requested by the input nodes whose type states it.
                 let mut off = graph.clone();
@@ -1723,9 +1726,10 @@ fn a_planted_region_is_respected() {
         let own = |w: &&mr_core::Within| w.when.iter().any(|&(k, v)| default(k) != v);
         let first = |p: &mr_core::Port| {
             let stored = p.stored_form()?;
-            let text = format!("node g = {n}\noutput out = g.{}\n", p.name);
-            let mut program = mr_testing::compile_feeding(&Graph::parse(&text).unwrap(), &lib, Default::default()).ok()?;
-            Some((stored.download)(&program.next_values().unwrap_or_else(|f| panic!("{text}{f}")).remove(0).words, None))
+            let mut g = Graph { nodes: vec![node_of("g", n)], ..Graph::default() };
+            show(&mut g, "out", &format!("g.{}", p.name));
+            let mut program = mr_testing::compile_feeding(&g, &lib, Default::default()).ok()?;
+            Some((stored.download)(&program.next_values().unwrap_or_else(|f| panic!("{g}{f}")).remove(0).words, None))
         };
         c.outputs.iter().flat_map(|p| {
             let value = first(p);

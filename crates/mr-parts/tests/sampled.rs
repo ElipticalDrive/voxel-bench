@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use mr_testing::built;
 use mr_core::check::Compared;
 use mr_core::feed::Fed;
 use mr_core::sample::{Feeds, sample, sizes};
@@ -555,7 +556,12 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
         lib.components_mut().extend([("gives", mr_core::component_maker(generator)), ("none", mr_core::component_maker(reader::<0>)), ("every", mr_core::component_maker(reader::<ALL>))]);
         lib.types_mut().push(("planted_source", source));
         let node = if held == 0 { "none" } else { "every" };
-        let g = Graph::parse(&format!("input i : {name}\nnode r = {node}\nedge i -> r.in\noutput o = r.out\n")).unwrap();
+        let g = built(|s| {
+            let i = s.input(name).named("i");
+            let r = s.node(node).named("r");
+            r.read("in", i);
+            s.output(r.out("out")).named("o");
+        });
         let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{node}: {e:?}"));
         let element = InputElement::of(name, &parts.names(held));
         assert_eq!(p.input_element("i"), Ok(&element));
@@ -762,7 +768,10 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
     let made = lib.made();
     let p = made.parts.iter().find(|p| p.meaning == Some(Meaning::Generator)).expect("a generator");
     let out = p.component.outputs[0].name;
-    let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
+    let planted = built(|s| {
+            let n0 = s.node(p.name).named("n0");
+            s.output(n0.out(out)).named("o");
+        });
     assert_eq!(generator_nodes(&planted), [format!("n0 = {}", p.name)]);
     // Compiled, it is refused, the refusal naming the node and saying where it belongs.
     let refused = mr_core::Program::compile(&planted, &lib).err().expect("refused");
@@ -790,7 +799,10 @@ fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
     assert!(generators.len() > 1);
     for p in generators {
         let out = p.component.outputs[0].name;
-        let planted = Graph::parse(&format!("node n0 = {}\noutput o = n0.{out}\n", p.name)).unwrap();
+        let planted = built(|s| {
+            let n0 = s.node(p.name).named("n0");
+            s.output(n0.out(out)).named("o");
+        });
         let mut fed = Fed::new(Graph::default());
         fed.node(planted.nodes[0].clone(), true);
         fed.output(&lib, "o".into(), planted.outputs[0].1.clone());

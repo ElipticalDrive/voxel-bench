@@ -14,10 +14,11 @@
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
 //! is named.
-use mr_testing::{compiled, frame, frame_stored, graph, graph_text, unopened};
+use mr_testing::{compiled, frame, frame_stored, graph, unopened};
 
 use mr_parts::{Fed, image::Image};
 use mr_core::{Builds, EdgeHow, Graph, Options, Program};
+use mr_testing::built;
 
 const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 4;
@@ -208,11 +209,11 @@ fn late_edges_from_one_output_each_carry_its_value() {
 }
 
 /// spine with the library's grading technique behind its output.
-fn spine_graded() -> String {
+fn spine_graded() -> Graph {
     let lib = mr_parts::library();
     let graded = |c: &mr_core::Component| c.meta.contains(&("is", "technique")) && c.meta.contains(&("effect", "grading"));
     let name = lib.components().iter().map(|(n, _)| *n).find(|n| lib.component(n).is_some_and(|c| graded(&c))).unwrap();
-    mr_testing::behind_the_output(&graph_text("spine"), name)
+    mr_testing::behind_the_output(&graph("spine"), name)
 }
 
 /// A value carried late into a writer compiled into its reader (the spine with a grading node
@@ -221,13 +222,14 @@ fn spine_graded() -> String {
 /// opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
-    let text = spine_graded();
-    let one = Graph::parse(&text).unwrap();
+    let one = spine_graded();
     let (post_id, component) = (mr_testing::shown(&one).id.as_str(), mr_testing::shown(&one).component.as_str());
     let out = one.outputs[0].1.to_string();
     // The edges into the shown node, again into the second; the one from a node, from the first.
     let mut colour_in = String::new();
-    let mut again = String::new();
+    let mut g = one.clone();
+    g.kernels.push(("gpu".into(), vec!["gpu".into()]));
+    g.nodes.push(mr_testing::node_of("again", component));
     for e in one.edges.iter().filter(|e| e.to.node == post_id) {
         let from = if one.nodes.iter().any(|n| n.id == e.from.node) {
             colour_in = e.to.to_string();
@@ -235,12 +237,10 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
         } else {
             e.from.to_string()
         };
-        again += &format!("edge {from} -> again.{}\n", e.to.port);
+        g.edges.push(mr_testing::link(&from, &format!("again.{}", e.to.port)));
     }
     let port = out.rsplit('.').next().unwrap();
-    let mut twice: String = text.lines().filter(|l| !l.starts_with("output ")).map(|l| format!("{l}\n")).collect();
-    twice += &format!("kernel gpu = gpu\nnode again = {component}\n{again}output image = again.{port}\n");
-    let mut g = Graph::parse(&twice).unwrap();
+    g.outputs = vec![("image".into(), mr_testing::end(&format!("again.{port}")))];
     g.edges.iter_mut().find(|e| e.to.to_string() == colour_in).unwrap().late = true;
     let lib = mr_parts::library();
     let made = lib.listed(component).unwrap().1();
@@ -365,16 +365,28 @@ fn numbers(name: &'static str) -> mr_core::Port {
 /// back. A chain of late edges is no cycle, and runs.
 #[test]
 fn late_edges_calling_each_other_in_a_cycle_are_a_self_reference() {
-    let run = |text: &str| -> Result<Vec<u32>, Vec<mr_core::Invalid>> {
-        let g = Graph::parse(text).unwrap();
+    let run = |g: Graph| -> Result<Vec<u32>, Vec<mr_core::Invalid>> {
         let mut p = Program::compile_with(&g, &linked(), options(false))?;
         Ok((0..3).map(|_| p.next_stored().unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect())
     };
-    let cycle = "node g = link\nnode h = link\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
+    let cycle = built(|s| {
+        let (g, h) = (s.node("link").named("g"), s.node("link").named("h"));
+        let t = s.node("take").named("t");
+        s.output(t.out("out")).named("t");
+        h.read("b", g.out("f")).late();
+        g.read("b", h.out("f")).late();
+        t.read("f", h.out("f")).late();
+    });
     let e = run(cycle).expect_err("refused");
     assert!(!e.is_empty() && e.iter().all(|e| e.reason.starts_with("a self-reference") && !e.reason.contains("mismatched")), "{e:?}");
     assert!(e.iter().all(|e| e.at.starts_with("g.b") || e.at.starts_with("h.b")), "{e:?}");
-    let chain = "node b = base\nnode h = link\nnode t = take\noutput t = t.out\nedge b.f -> h.b late\nedge h.f -> t.f late\n";
+    let chain = built(|s| {
+        let (b, h) = (s.node("base").named("b"), s.node("link").named("h"));
+        let t = s.node("take").named("t");
+        s.output(t.out("out")).named("t");
+        h.read("b", b.out("f")).late();
+        t.read("f", h.out("f")).late();
+    });
     let got = run(chain).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(got.len(), 3, "{got:?}");
 }
@@ -467,14 +479,18 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         let sized = mr_parts::inputs_of(&g);
         let size = g.inputs.iter().find(|i| mr_parts::dimensioned(&sized).iter().any(|(n, _)| *n == i.name)).expect("an input holding the size");
         let lib = counted(&size.ty);
-        let mut text = graph_text(name);
-        text += &format!(
-            "node c = count\nnode a = answer\nnode t = take\nnode i = item_words\nnode v = input_words\n\
-             edge c.out -> a.in\nedge c.out -> i.in late\nedge a.f -> t.f late\nedge {} -> v.in late\n\
-             output items = i.out\noutput open = t.out\noutput input = v.out\n",
-            size.name
-        );
-        let late = Graph::parse(&text).unwrap();
+        let mut late = graph(name);
+        for (id, component) in [("c", "count"), ("a", "answer"), ("t", "take"), ("i", "item_words"), ("v", "input_words")] {
+            late.nodes.push(mr_testing::node_of(id, component));
+        }
+        for (from, to, is_late) in [("c.out", "a.in", false), ("c.out", "i.in", true), ("a.f", "t.f", true), (size.name.as_str(), "v.in", true)] {
+            let mut edge = mr_testing::link(from, to);
+            edge.late = is_late;
+            late.edges.push(edge);
+        }
+        for (name, at) in [("items", "i.out"), ("open", "t.out"), ("input", "v.out")] {
+            mr_testing::show(&mut late, name, at);
+        }
         let mut plain = late.clone();
         plain.edges.iter_mut().for_each(|e| e.late = false);
         let run = |g: &Graph| -> Option<Vec<Frame>> {

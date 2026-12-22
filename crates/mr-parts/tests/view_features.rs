@@ -7,6 +7,8 @@
 //! holds none of its work. A passer carries the set forward; two
 //! views of different sets give two nodes built differently; a node whose inputs of one type
 //! hold different sets is refused, and so is a view requesting what none of its readers reads.
+use mr_core::structure::{Edge, Input, Node, Structure};
+use mr_testing::{built, on_gpu};
 use mr_testing::{recorded, unopened};
 use std::sync::OnceLock;
 
@@ -234,40 +236,60 @@ enum How {
 
 const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
 
-/// `body` as `how` says: the readers of the frame (`ramp`, `glint`, `vglint`) in kernel `gpu`
-/// on the GPU, `MARK` replaced by `fuse` or `apart`.
-fn text(body: &str, how: How) -> String {
-    let gpu = matches!(how, How::GpuApart | How::GpuFused);
-    let mark = if matches!(how, How::CpuFused | How::GpuFused) { "fuse" } else { "apart" };
-    let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
-    for line in body.lines().map(str::trim) {
-        let framed = ["= ramp", "= glint", "= vglint"].iter().any(|c| line.ends_with(c));
-        match gpu && line.starts_with("node ") && framed {
-            true => out += &format!("{line} in gpu\n"),
-            false => out += &format!("{}\n", line.replace("MARK", mark)),
-        }
+/// The graph `body` builds, as `how` says: on the GPU the readers of the frame (`ramp`,
+/// `glint`, `vglint`) in kernel `gpu`.
+fn as_how(how: How, body: impl FnOnce(&Structure)) -> Graph {
+    let mut g = built(body);
+    if matches!(how, How::GpuApart | How::GpuFused) {
+        on_gpu(&mut g, |n| ["ramp", "glint", "vglint"].contains(&n.component.as_str()));
     }
-    out
+    g
+}
+
+/// Marks `e` `fuse` or `apart` as `how` says.
+fn marked(e: Edge, how: How) {
+    match how {
+        How::CpuFused | How::GpuFused => e.fuse(),
+        How::CpuApart | How::GpuApart => e.apart(),
+    };
+}
+
+/// The input node `name` of views, `knobs` set on it.
+fn sight_input<'s>(s: &'s Structure, name: &str, knobs: &[(&str, i32)]) -> Input<'s> {
+    let input = s.input("Vec<Sight<0>>").named(name);
+    knobs.iter().fold(input, |input, &(knob, v)| input.field(knob, v))
+}
+
+/// `z = size` and `r = ramp`, the frame's words over it.
+fn sized(s: &Structure) -> (Node<'_>, Node<'_>) {
+    let z = s.node("size").named("z");
+    let r = s.node("ramp").named("r");
+    r.read("size", z.out("size"));
+    (z, r)
+}
+
+/// `n` reading `z`'s size and `r`'s words on each of `ports`, those edges given to `mark`.
+fn reads<'s>(n: Node<'s>, z: Node<'s>, r: Node<'s>, ports: &[&str], mark: impl Fn(Edge<'s>)) {
+    n.read("size", z.out("size"));
+    ports.iter().for_each(|port| mark(n.read(port, r.out("out"))));
 }
 
 fn reasons(e: &[mr_core::Invalid]) -> String {
     e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
 }
 
-/// `text` compiled and its sources built; `None` where a device does not open here.
-fn compiled(text: &str) -> Option<(Program, String)> {
+/// `g` compiled and its sources built; `None` where a device does not open here.
+fn compiled(g: &Graph) -> Option<(Program, String)> {
     let sources = recorded::Sources::default();
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    match Program::compile_with(&g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
+    match Program::compile_with(g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
         Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{text}", reasons(&e)),
+        Err(e) => panic!("{}\n{g}", reasons(&e)),
         Ok(p) => Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n"))),
     }
 }
 
-fn refused(text: &str) -> String {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    reasons(&Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused"))
+fn refused(g: &Graph) -> String {
+    reasons(&Program::compile_with(g, &library(&Default::default()), Options::default()).err().expect("refused"))
 }
 
 /// Each output's words of one frame, by name.
@@ -287,8 +309,60 @@ fn expect(shine: u32, gleam: u32) -> Vec<u32> {
     (0..PIXELS).map(|i| (i * 7 + 3) % 61).map(|v| v + 2 * shine * v + 100 * gleam * v).collect()
 }
 
-const FED: &str = "node z = size\nnode r = ramp\nedge z.size -> r.size\nedge z.size -> n.size\n\
-    edge r.out -> n.x MARK\nedge r.out -> n.glow MARK\nedge r.out -> n.gleam MARK\n";
+/// The ports of `vglint` that read the frame's words.
+const FED: [&str; 3] = ["x", "glow", "gleam"];
+
+/// Two views of different sets, `lit` and `plain`, each read by its own `vglint` over one ramp,
+/// those edges marked as `how` says.
+fn lit_and_plain(how: How) -> Graph {
+    as_how(how, |s| {
+        let (z, r) = sized(s);
+        let m = s.node("vglint").named("m");
+        let n = s.node("vglint").named("n");
+        let views = [sight_input(s, "lit", &[("shine", 1)]), sight_input(s, "plain", &[])];
+        for (reader, view) in [m, n].into_iter().zip(views) {
+            reads(reader, z, r, &["x", "glow"], |e| marked(e, how));
+            reader.read("view", view);
+        }
+        for (name, reader) in [("m", m), ("n", n)] {
+            s.output(reader.out("out")).named(name);
+        }
+    })
+}
+
+/// A view `v` requesting shine, read by `n = vglint` over a ramp and passed on by `q` to both
+/// inputs of `t`, a node of component `t`.
+fn passed(t: &str) -> Graph {
+    built(|s| {
+        let (z, r) = sized(s);
+        let n = s.node("vglint").named("n");
+        let q = s.node("pass_sight").named("q");
+        let t = s.node(t).named("t");
+        let v = sight_input(s, "v", &[("shine", 1)]);
+        reads(n, z, r, &["x", "glow"], |_| {});
+        t.read("size", z.out("size"));
+        n.read("view", v);
+        q.read("view", v);
+        t.read("a", q.out("view"));
+        t.read("b", q.out("view"));
+        s.output(n.out("out")).named("n");
+        s.output(t.out("out")).named("t");
+    })
+}
+
+/// `t = two_views`, its two inputs reading the views `a` and `b`.
+fn into_two(a: (&str, &[(&str, i32)]), b: (&str, &[(&str, i32)])) -> Graph {
+    built(|s| {
+        let z = s.node("size").named("z");
+        let t = s.node("two_views").named("t");
+        let first = sight_input(s, a.0, a.1);
+        let second = if a.0 == b.0 { first } else { sight_input(s, b.0, b.1) };
+        t.read("size", z.out("size"));
+        t.read("a", first);
+        t.read("b", second);
+        s.output(t.out("out")).named("t");
+    })
+}
 
 const WAYS: [(u32, u32); 4] = [(1, 1), (1, 0), (0, 1), (0, 0)];
 
@@ -302,8 +376,15 @@ const WAYS: [(u32, u32); 4] = [(1, 1), (1, 0), (0, 1), (0, 0)];
 fn a_view_requests_the_features_its_reader_is_made_with() {
     for how in HOWS {
         for (shine, gleam) in WAYS {
-            let viewed = format!("{FED}input view : Vec<Sight<0>> shine={shine} gleam={gleam}\nnode n = vglint\nedge view -> n.view\noutput n = n.out\n");
-            let Some((mut b, sources)) = compiled(&text(&viewed, how)) else {
+            let viewed = as_how(how, |s| {
+                let (z, r) = sized(s);
+                let view = sight_input(s, "view", &[("shine", shine as i32), ("gleam", gleam as i32)]);
+                let n = s.node("vglint").named("n");
+                reads(n, z, r, &FED, |e| marked(e, how));
+                n.read("view", view);
+                s.output(n.out("out")).named("n");
+            });
+            let Some((mut b, sources)) = compiled(&viewed) else {
                 eprintln!("{how:?}: no device, skipped");
                 continue;
             };
@@ -336,11 +417,17 @@ fn a_view_requests_the_features_its_reader_is_made_with() {
 /// Every edge carrying the view holds the set it states, through a node passing it on.
 #[test]
 fn a_passer_carries_the_features_forward() {
-    let body = format!(
-        "{FED}input view : Vec<Sight<0>> shine=1\nnode q = pass_sight\nnode n = vglint\nedge view -> q.view\n\
-         edge q.view -> n.view\noutput n = n.out\n"
-    );
-    let Some((mut p, _)) = compiled(&text(&body, How::CpuApart)) else { return };
+    let body = as_how(How::CpuApart, |s| {
+        let (z, r) = sized(s);
+        let view = sight_input(s, "view", &[("shine", 1)]);
+        let q = s.node("pass_sight").named("q");
+        let n = s.node("vglint").named("n");
+        reads(n, z, r, &FED, |e| marked(e, How::CpuApart));
+        q.read("view", view);
+        n.read("view", q.out("view"));
+        s.output(n.out("out")).named("n");
+    });
+    let Some((mut p, _)) = compiled(&body) else { return };
     assert_eq!(holds(&p, "view.value -> q.view"), ["shine"]);
     assert_eq!(holds(&p, "q.view -> n.view"), ["shine"]);
     assert_eq!(frame(&mut p), [("n".into(), expect(1, 0))]);
@@ -350,12 +437,8 @@ fn a_passer_carries_the_features_forward() {
 /// copied by the compiler.
 #[test]
 fn two_views_give_two_nodes_built_differently() {
-    let body = "node z = size\nnode r = ramp\nnode m = vglint\nnode n = vglint\ninput lit : Vec<Sight<0>> shine=1\n\
-        input plain : Vec<Sight<0>>\nedge z.size -> r.size\nedge z.size -> m.size\nedge z.size -> n.size\n\
-        edge r.out -> m.x MARK\nedge r.out -> m.glow MARK\nedge r.out -> n.x MARK\nedge r.out -> n.glow MARK\n\
-        edge lit -> m.view\nedge plain -> n.view\noutput m = m.out\noutput n = n.out\n";
     for how in HOWS {
-        let Some((mut p, _)) = compiled(&text(body, how)) else { continue };
+        let Some((mut p, _)) = compiled(&lit_and_plain(how)) else { continue };
         assert_eq!(frame(&mut p), [("m".into(), expect(1, 0)), ("n".into(), expect(0, 0))], "{how:?}");
         assert!(p.edges().iter().all(|e| !e.edge.contains(" with ")), "{how:?}: a copy made");
     }
@@ -365,23 +448,23 @@ fn two_views_give_two_nodes_built_differently() {
 /// reason.
 #[test]
 fn a_node_given_two_sets_of_one_type_is_refused() {
-    let body = "node z = size\nnode t = two_views\ninput lit : Vec<Sight<0>> shine=1\ninput plain : Vec<Sight<0>>\n\
-        edge z.size -> t.size\nedge lit -> t.a\nedge plain -> t.b\noutput t = t.out\n";
-    let e = refused(body);
+    let e = refused(&into_two(("lit", &[("shine", 1)]), ("plain", &[])));
     assert!(e.contains("t: its inputs of one type hold different sets") && e.contains("`a` holds shine and `b` holds none"), "{e}");
 }
 
 /// A view requesting a feature none of its readers reads is refused, with the reason.
 #[test]
 fn a_view_requesting_what_no_reader_supports_is_refused() {
-    let body = "node z = size\nnode t = two_views\ninput v : Vec<Sight<0>> gleam=1\nedge z.size -> t.size\n\
-        edge v -> t.a\nedge v -> t.b\noutput t = t.out\n";
-    let e = refused(body);
+    let body = into_two(("v", &[("gleam", 1)]), ("v", &[("gleam", 1)]));
+    let e = refused(&body);
     assert!(e.contains("v: requests `gleam`, which none of its readers supports"), "{e}");
-    let g = Graph::parse(body).unwrap();
-    let all = Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused");
+    let all = Program::compile_with(&body, &library(&Default::default()), Options::default()).err().expect("refused");
     assert!(all.iter().all(|i| i.unfit), "the wiring does not fit, not a fault: {e}");
-    let bad = refused("node z = size\nnode n = vglint\ninput v : Vec<Sight<0>> shine=2\nedge v -> n.view\n");
+    let bad = refused(&built(|s| {
+        s.node("size").named("z");
+        let n = s.node("vglint").named("n");
+        n.read("view", sight_input(s, "v", &[("shine", 2)]));
+    }));
     assert!(bad.contains("knob `shine` requests a feature, 1 (requested) or 0, not 2"), "{bad}");
 }
 
@@ -391,15 +474,11 @@ fn a_view_requesting_what_no_reader_supports_is_refused() {
 /// the view on, so the loss is at `t`), though `n` supports it.
 #[test]
 fn a_request_an_inner_edge_cannot_support_is_refused_naming_it() {
-    let body = "node z = size\nnode r = ramp\nnode n = vglint\nnode q = pass_sight\nnode t = two_views\n\
-        input v : Vec<Sight<0>> shine=1\nedge z.size -> r.size\nedge z.size -> n.size\nedge z.size -> t.size\n\
-        edge r.out -> n.x\nedge r.out -> n.glow\nedge v -> n.view\nedge v -> q.view\nedge q.view -> t.a\n\
-        edge q.view -> t.b\noutput n = n.out\noutput t = t.out\n";
-    let e = refused(body);
+    let body = passed("two_views");
+    let e = refused(&body);
     assert!(e.contains("t: its view `v` requests `shine`, which this output does not support"), "{e}");
     assert!(e.contains("lost at `q.view -> t.a`, `q.view -> t.b`") && !e.contains("n: "), "{e}");
-    let g = Graph::parse(body).unwrap();
-    let all = Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused");
+    let all = Program::compile_with(&body, &library(&Default::default()), Options::default()).err().expect("refused");
     assert!(all.iter().all(|i| i.unfit), "the wiring does not fit, not a fault: {e}");
 }
 
@@ -408,12 +487,7 @@ fn a_request_an_inner_edge_cannot_support_is_refused_naming_it() {
 /// of a type carrying such a kind is refused (above).
 #[test]
 fn an_output_of_a_type_no_feature_concerns_is_asked_nothing() {
-    let body = "node z = size\nnode r = ramp\nnode n = vglint\nnode q = pass_sight\nnode t = unshining\n\
-        input v : Vec<Sight<0>> shine=1\nedge z.size -> r.size\nedge z.size -> n.size\nedge z.size -> t.size\n\
-        edge r.out -> n.x\nedge r.out -> n.glow\nedge v -> n.view\nedge v -> q.view\nedge q.view -> t.a\n\
-        edge q.view -> t.b\noutput n = n.out\noutput t = t.out\n";
-    let g = Graph::parse(body).unwrap();
-    let made = Program::compile_with(&g, &library(&Default::default()), Options::default());
+    let made = Program::compile_with(&passed("unshining"), &library(&Default::default()), Options::default());
     assert!(made.is_ok(), "{:?}", made.err());
 }
 
@@ -425,24 +499,24 @@ fn an_output_of_a_type_no_feature_concerns_is_asked_nothing() {
 /// not over the same grid". Shown with two sizes of equal contents.
 #[test]
 fn two_equal_extents_are_two_grids_to_fusion() {
-    let views = "node z = size
-node r = ramp
-node m = vglint
-node n = vglint
-input lit : Vec<Sight<0>> shine=1
-\
-        input plain : Vec<Sight<0>>\nedge z.size -> r.size\nedge z.size -> m.size\nedge z.size -> n.size\n\
-        edge r.out -> m.x MARK\nedge r.out -> m.glow MARK\nedge r.out -> n.x MARK\nedge r.out -> n.glow MARK\n\
-        edge lit -> m.view\nedge plain -> n.view\noutput m = m.out\noutput n = n.out\n";
-    let sizes = "node z = size\nnode y = size\nnode r = ramp\nnode n = vglint\ninput plain : Vec<Sight<0>>\n\
-        edge z.size -> r.size\nedge y.size -> n.size\nedge r.out -> n.x\nedge plain -> n.view\noutput n = n.out\n";
     for how in [How::CpuFused, How::GpuFused] {
-        let Some((p, _)) = compiled(&text(views, how)) else { continue };
+        let Some((p, _)) = compiled(&lit_and_plain(how)) else { continue };
         let said = |p: &Program, e: &str| p.edges().iter().find(|x| x.edge == e).map(|x| x.to_string()).unwrap_or_default();
         for e in ["r.out -> m.x", "r.out -> n.x"] {
             assert_eq!(said(&p, e), format!("{e}: fused"), "{how:?}");
         }
-        let (p, _) = compiled(&text(sizes, how)).expect("opened once");
+        let sizes = as_how(how, |s| {
+            let z = s.node("size").named("z");
+            let y = s.node("size").named("y");
+            let r = s.node("ramp").named("r");
+            let n = s.node("vglint").named("n");
+            let plain = sight_input(s, "plain", &[]);
+            r.read("size", z.out("size"));
+            reads(n, y, r, &["x", "glow"], |_| {});
+            n.read("view", plain);
+            s.output(n.out("out")).named("n");
+        });
+        let (p, _) = compiled(&sizes).expect("opened once");
         assert!(said(&p, "r.out -> n.x").contains("the writer `r.ramp` is not over the same grid"), "{how:?}: {}", said(&p, "r.out -> n.x"));
     }
 }

@@ -5,21 +5,20 @@
 //! every node on the device; the spine with its storage's open function compiled into the
 //! device's caller (fused). The planted forms, each folded or left, are the backend's own test
 //! (its `fold_planted`).
-use mr_core::Options;
+use mr_core::{Graph, Options};
 use mr_core::compile::StoredOutput;
 use mr_parts::folding::{self, Removed};
-use mr_testing::{behind_the_output, compiled, frame_stored, graph_text};
+use mr_testing::{behind_the_output, compiled, frame_stored, graph};
 
 const SIZE: [u32; 2] = [64, 40];
 
-/// `text`'s stored outputs of one frame with folding on or off, with what folding removed
+/// `g`'s stored outputs of one frame with folding on or off, with what folding removed
 /// meanwhile; `None` where the GPU cannot be opened here.
-fn frame(text: &str, on: bool) -> Option<(Vec<StoredOutput>, Removed)> {
+fn frame(g: &Graph, on: bool) -> Option<(Vec<StoredOutput>, Removed)> {
     folding::set(on);
     let before = folding::tally();
-    let g = mr_core::Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    let mut p = compiled(&g, &mr_parts::library(), Options::default())?.unwrap_or_else(|e| panic!("{e:?}\n{text}"));
-    let out = frame_stored(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let mut p = compiled(g, &mr_parts::library(), Options::default())?.unwrap_or_else(|e| panic!("{e:?}\n{g}"));
+    let out = frame_stored(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}\n{g}"));
     let after = folding::tally();
     folding::set(true);
     let less = |a: usize, b: usize| a - b;
@@ -45,31 +44,30 @@ fn sharpening() -> String {
     found.expect("a sharpening technique").to_string()
 }
 
-/// `text` with every node on the device (a kernel `gpu` added).
-fn on_the_device(text: &str) -> String {
-    let lines = text.lines().map(|l| if l.starts_with("node ") { format!("{l} in gpu\n") } else { format!("{l}\n") });
-    "kernel gpu = gpu\n".to_string() + &lines.collect::<String>()
+/// `g` with every node on the device (a kernel `gpu` added).
+fn on_the_device(mut g: Graph) -> Graph {
+    mr_testing::on_gpu(&mut g, |_| true);
+    g
 }
 
 #[test]
 fn three_graphs_give_the_same_words_folded_and_not() {
-    let post = behind_the_output(&graph_text("spine-gpu"), &sharpening());
-    let off = |l: &str| match l.starts_with("node post = ") {
-        true => format!("{l} in gpu strength=0\n"),
-        false => format!("{l}\n"),
-    };
+    let mut off = behind_the_output(&graph("spine-gpu"), &sharpening());
+    let post = off.nodes.iter_mut().find(|n| n.id == "post").expect("the post effect");
+    post.kernel = Some("gpu".into());
+    post.knobs.push(("strength".into(), 0.0));
     let graphs = [
-        ("a post effect at its off value", post.lines().map(off).collect::<String>()),
-        ("shadow rays on the device", on_the_device(&graph_text("spine-shadow-rays"))),
-        ("the fused spine", graph_text("spine-gpu")),
+        ("a post effect at its off value", off),
+        ("shadow rays on the device", on_the_device(graph("spine-shadow-rays"))),
+        ("the fused spine", graph("spine-gpu")),
     ];
-    for (what, text) in &graphs {
-        let Some((made, none)) = frame(text, false) else {
+    for (what, g) in &graphs {
+        let Some((made, none)) = frame(g, false) else {
             eprintln!("SKIPPED: no GPU");
             return;
         };
         assert_eq!(none, Removed::NONE, "{what}: nothing folded with folding off");
-        let (folded, removed) = frame(text, true).unwrap();
+        let (folded, removed) = frame(g, true).unwrap();
         println!("{what}: {removed:?}");
         assert!(removed.statements > 0 && removed.expressions > 0, "{what}: something folded: {removed:?}");
         assert_eq!(made.len(), folded.len());

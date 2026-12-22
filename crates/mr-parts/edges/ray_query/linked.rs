@@ -4,6 +4,8 @@
 //! against the library as other crates link it (`tests/linked.rs`).
 use mr_parts::edges::ray_query::planted::*;
 use mr_parts::Fed;
+use mr_core::structure::{Node, Structure};
+use mr_testing::{built_in, placed};
 use mr_core::{Graph, Library, Options, Program};
 use std::sync::atomic::Ordering;
 
@@ -26,47 +28,75 @@ enum How {
 
 const HOWS: [How; 3] = [How::CpuApart, How::GpuApart, How::GpuFused];
 
-/// The eye above the plane looking down at it: the lower rows meet it, the upper miss.
-const SCENE: &str = "input view : camera data w=16 h=12 x=0 y=4 z=-12 tx=0 ty=0 tz=0
-node cam = pinhole_camera
-edge view -> cam.view
-input world : world materials.colours.r=0.5 materials.colours.g=0.25 materials.colours.b=1 lighting.sky.r=0.1 lighting.sky.g=0.2 lighting.sky.b=0.3 lighting.sky.xp=0.5 lighting.sky.xn=0.5 lighting.sky.yp=0.75 lighting.sky.yn=0.25 lighting.sky.zp=0.5 lighting.sky.zn=0.5
-node prim = primary
-edge cam.camera -> prim.camera
-edge view -> prim.view
-node shade = face_shade
-edge prim.hits -> shade.hits MARK
-edge world -> shade.materials
-edge world -> shade.lights
-edge view -> shade.view
-";
+/// A query's nodes: the last, which gives it.
+type Query = for<'s> fn(&'s Structure) -> Node<'s>;
 
-const PLANE: &str = "node q = planted_plane\n";
+const PLANE: Query = |s| s.node("planted_plane").named("q");
+const TRIANGLES: Query = |s| {
+    let mesh = s.input("triangles").named("mesh");
+    let q = s.node("triangle_query").named("q");
+    q.read("triangles", mesh);
+    q
+};
+/// The plane joined to the triangle query.
+const JOINED: Query = |s| {
+    let p = PLANE(s).named("p");
+    let mesh = s.input("triangles").named("mesh");
+    let t = s.node("triangle_query").named("t");
+    t.read("triangles", mesh);
+    let q = s.node("query_join").named("q");
+    q.read("first", p.out("query"));
+    q.read("second", t.out("query"));
+    q
+};
 
-/// The query `query` (its nodes, ending in node `q`) feeding the primary rays, through the
-/// reader where `marked`; the shading `lit` (reading the orientation) or not; as `how` says.
-fn text(query: &str, lit: bool, marked: bool, how: How) -> String {
-    let gpu = matches!(how, How::GpuApart | How::GpuFused);
-    let mark = if how == How::GpuFused { "fuse" } else { "apart" };
-    let feed = if marked { "node read = planted_marks\nedge q.query -> read.marked\nedge read.query -> prim.query\n" } else { "edge q.query -> prim.query\n" };
-    let body = format!("{query}{feed}output image = shade.colour\n");
-    let mut out = if gpu { "kernel gpu = gpu\n".to_string() } else { String::new() };
-    for line in SCENE.lines().chain(body.lines()) {
-        let placed = ["= primary", "= face_shade"].iter().any(|n| line.ends_with(n));
-        if lit && line.starts_with("input view : camera data") {
-            out += &format!("{line} lighting=1\n");
-        } else if gpu && line.starts_with("node ") && placed {
-            out += &format!("{line} in gpu\n");
-        } else {
-            out += &format!("{}\n", line.replace("MARK", mark));
+/// The query `query` feeding the primary rays, through the reader where `marked`; the shading
+/// `lit` (reading the orientation) or not; as `how` says. The eye above the plane looks down
+/// at it: the lower rows meet it, the upper miss.
+fn graph(query: Query, lit: bool, marked: bool, how: How) -> Graph {
+    built_in(&library(), |s| {
+        let gpu = matches!(how, How::GpuApart | How::GpuFused).then(|| s.kernel(&["gpu"]).named("gpu"));
+        let mut view = s.input("camera data").named("view").field("w", 16).field("h", 12);
+        view = view.field("x", 0).field("y", 4).field("z", -12).field("tx", 0).field("ty", 0).field("tz", 0);
+        if lit {
+            view = view.field("lighting", 1);
         }
-    }
-    out
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let mut world = s.input("world").named("world");
+        for (field, value) in WORLD {
+            world = world.field(field, value);
+        }
+        let prim = placed(s.node("primary").named("prim"), gpu);
+        prim.read("camera", cam.out("camera"));
+        prim.read("view", view);
+        let shade = placed(s.node("face_shade").named("shade"), gpu);
+        let hits = shade.read("hits", prim.out("hits"));
+        if how == How::GpuFused { hits.fuse() } else { hits.apart() };
+        shade.read("materials", world);
+        shade.read("lights", world);
+        shade.read("view", view);
+        let mut q = query(s);
+        if marked {
+            let read = s.node("planted_marks").named("read");
+            read.read("marked", q.out("query"));
+            q = read;
+        }
+        prim.read("query", q.out("query"));
+        s.output(shade.out("colour")).named("image");
+    })
 }
 
-/// `text` compiled (builds waited for); `None` where a device does not open here.
-fn compiled(text: &str) -> Option<Result<Fed, String>> {
-    let g = Graph::parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+/// The settings of the world's fields.
+const WORLD: [(&str, f64); 12] = [
+    ("materials.colours.r", 0.5), ("materials.colours.g", 0.25), ("materials.colours.b", 1.0),
+    ("lighting.sky.r", 0.1), ("lighting.sky.g", 0.2), ("lighting.sky.b", 0.3),
+    ("lighting.sky.xp", 0.5), ("lighting.sky.xn", 0.5), ("lighting.sky.yp", 0.75),
+    ("lighting.sky.yn", 0.25), ("lighting.sky.zp", 0.5), ("lighting.sky.zn", 0.5),
+];
+
+/// `g` compiled (builds waited for); `None` where a device does not open here.
+fn compiled(g: Graph) -> Option<Result<Fed, String>> {
     match Program::compile_with(&g, &library(), Options { builds: mr_core::Builds::Wait, ..Options::default() }) {
         Err(e) if mr_testing::unopened(&e) => None,
         Err(e) => Some(Err(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
@@ -96,7 +126,7 @@ fn a_hit_holds_both_parts_either_or_none() {
         let mut images: Vec<(How, bool, std::sync::Arc<[u32]>)> = vec![];
         for marked in [false, true] {
             for how in HOWS {
-                let Some(made) = compiled(&text(PLANE, lit, marked, how)) else { continue };
+                let Some(made) = compiled(graph(PLANE, lit, marked, how)) else { continue };
                 let mut prog = made.unwrap_or_else(|e| panic!("{how:?}, lit {lit}, marked {marked}: {e}"));
                 let shown: Vec<&str> = if lit { vec![mr_parts::edges::ray_query::ORIENTATION] } else { vec![] };
                 assert_eq!(holds(&prog, "prim.hits -> shade.hits"), shown, "{how:?}, lit {lit}, marked {marked}");
@@ -122,13 +152,10 @@ fn a_hit_holds_both_parts_either_or_none() {
 /// bound to a join of the plane and the triangle query (which carries the triangle query's).
 #[test]
 fn a_reader_of_the_mark_bound_to_a_query_not_giving_it_is_refused() {
-    let tris = "input mesh : triangles\nnode q = triangle_query\nedge mesh -> q.triangles\n";
-    let joined = "node p = planted_plane\ninput mesh : triangles\nnode t = triangle_query\nedge mesh -> t.triangles\n\
-                  node q = query_join\nedge p.query -> q.first\nedge t.query -> q.second\n";
-    for (query, how, from) in [(tris, "reads", "`q`"), (joined, "carries to a reader", "`t`")] {
-        let Some(made) = compiled(&text(query, true, true, How::CpuApart)) else { continue };
-        let said = made.err().unwrap_or_else(|| panic!("compiled:\n{query}"));
+    for (query, how, from) in [(TRIANGLES, "reads", "`q`"), (JOINED, "carries to a reader", "`t`")] {
+        let Some(made) = compiled(graph(query, true, true, How::CpuApart)) else { continue };
+        let said = made.err().unwrap_or_else(|| panic!("compiled: the query {from} {how} the mark"));
         assert!(said.contains(&format!("{how} the part(s) mark")) && said.contains(&format!("which {from} does not give on demand")), "{said}");
     }
-    assert!(compiled(&text(tris, true, false, How::CpuApart)).is_some_and(|p| p.is_ok()), "the orientation alone is given");
+    assert!(compiled(graph(TRIANGLES, true, false, How::CpuApart)).is_some_and(|p| p.is_ok()), "the orientation alone is given");
 }

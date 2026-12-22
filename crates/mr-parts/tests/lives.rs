@@ -10,7 +10,7 @@
 
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Options, Program};
-use mr_testing::{Framed, graph_text, unopened};
+use mr_testing::{Framed, graph, show, unopened};
 
 /// The graph's shaded output and the two given beside it.
 const SHOWN: &str = "image";
@@ -19,8 +19,10 @@ const VIEW: &str = "seen";
 
 /// The shipped graph with `prim.hits` and the view given as outputs.
 fn three_outputs() -> Graph {
-    let more = format!("output {HITS} = prim.hits\noutput {VIEW} = view\n");
-    Graph::parse(&(graph_text("heights-gpu") + &more)).unwrap()
+    let mut g = graph("heights-gpu");
+    show(&mut g, HITS, "prim.hits");
+    show(&mut g, VIEW, "view");
+    g
 }
 
 /// The graph compiled and fed with the tests' world, its built code not compared with the

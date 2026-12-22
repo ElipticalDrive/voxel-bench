@@ -9,6 +9,7 @@ use mr_core::{
     Access, Cases, Component, Domain, DynNode, EdgeOf, FnDecl, KnobDecl, Library, Loss, Meaning, MetaField, MetaValue,
     NodeType, Out, Port, Read, Stored, Value, Write, known, known_maker, meta, node_maker,
 };
+use mr_core::structure::Structure;
 
 fn maker() -> mr_core::MakeNode {
     node_maker(|_| -> Box<dyn DynNode> { panic!("not made in these tests") })
@@ -165,7 +166,9 @@ fn a_declared_range_reaches_the_library_and_clamps_nothing() {
     let c = lib.component("number").unwrap();
     assert_eq!(c.knobs.iter().map(|k| k.range).collect::<Vec<_>>(), [Some((1.0, 4.0)), None]);
     for v in ["-3", "0.5", "9", "1000"] {
-        let g = mr_core::graph::Graph::parse_in(&format!("node n = number k={v}\n"), &lib).unwrap();
+        let s = Structure::default();
+        s.node("number").named("n").knob("k", v);
+        let g = s.graph_in(&lib).unwrap();
         assert_eq!(g.nodes[0].knobs, [("k".to_string(), v.parse().unwrap())]);
     }
 }

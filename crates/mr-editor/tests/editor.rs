@@ -92,7 +92,13 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
         vec![Edit::RenameOutput { name: o.clone(), to: s("oo") }],
         vec![Edit::RemoveOutput { name: o.clone() }],
         vec![Edit::SetOutputFrom { name: o, from: end(&n, "x") }],
-        vec![Edit::Insert(Box::new(Graph::parse("kernel kk = a\ninput ii : T\nnode nn = c in kk\nedge ii -> nn.x late\noutput oo = nn.y\n").unwrap()))],
+        vec![Edit::Insert(Box::new(mr_testing::built(|s| {
+            let kk = s.kernel(&["a"]).named("kk");
+            let ii = s.input("T").named("ii");
+            let nn = s.node("c").named("nn").within(kk);
+            nn.read("x", ii).late();
+            s.output(nn.out("y")).named("oo");
+        })))],
         vec![Edit::Describe(s("What it is.\n\nAnd more."))],
         vec![Edit::Replace(s("# Another.\nnode a = some_component k=2\noutput o = a.x\n"))],
         vec![Edit::Several(vec![Edit::AddNode { id: s("nn"), component: s("c") }, Edit::Bind(EdgeId { from: end("nn", "x"), to: end(&n, "y") })])],
@@ -269,7 +275,8 @@ fn a_session_follows_its_graph() {
 fn an_output_not_shown_keeps_its_last_value() {
     let drive = Drive::default();
     let (prim, ..) = spine_ids();
-    let g = Graph::parse(&format!("{}output hits = {prim}.hits\n", graph("spine"))).unwrap();
+    let mut g = graph("spine");
+    mr_testing::show(&mut g, "hits", &format!("{prim}.hits"));
     let mut s = Session::start("two", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
@@ -697,11 +704,13 @@ fn a_node_of_many_inputs_fed_in_mixed_order_is_laid_out_without_crossings() {
     for mixed in [&[2, 0, 3, 1][..], &[4, 1, 5, 0, 3, 2]] {
         let made = lib.made();
         let wide = made.parts.iter().find(|p| p.component.inputs.len() >= mixed.len()).expect("a component of as many inputs");
-        let mut text = format!("node wide = {}\n", wide.name);
-        for (port, feeder) in wide.component.inputs.iter().zip(mixed) {
-            text += &format!("node f{feeder} = c\nedge f{feeder}.o -> wide.{}\n", port.name);
-        }
-        let g = Graph::parse(&text).unwrap();
+        let g = mr_testing::built(|s| {
+            let node = s.node(wide.name).named("wide");
+            for (port, feeder) in wide.component.inputs.iter().zip(mixed) {
+                let f = s.node("c").named(&format!("f{feeder}"));
+                node.read(port.name, f.out("o"));
+            }
+        });
         let around = chosen(&g);
         for form in [Form::Full, Form::Ports, Form::Header] {
             let shown = Shown { graph: &g, layout: &Layout::default(), library: &library, reasons: &[], failure: None, status: None, building: &[], form, outside: Outside::of(&around) };
@@ -2741,7 +2750,13 @@ fn a_group_stands_in_the_text_the_canvas_and_the_report() {
     let dir = config("group");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("group.graph");
-    fs::write(&file, "input a : world materials\ninput b : world lighting\ngroup g : world materials=a lighting=b\noutput whole = g\n").unwrap();
+    let grouped = mr_testing::built(|s| {
+        let a = s.input("world materials").named("a");
+        let b = s.input("world lighting").named("b");
+        let g = s.group("world").named("g").member("materials", a).member("lighting", b);
+        s.output(g).named("whole");
+    });
+    fs::write(&file, grouped.to_string()).unwrap();
     let mut app = App::new(&[file.display().to_string()], None);
     let start = Instant::now();
     while app.editor.shown().unwrap().session.status().is_none_or(|s| !s.made) {

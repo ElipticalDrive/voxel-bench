@@ -105,7 +105,10 @@ fn one_failing_leaves_the_others_going_on() {
     let in_work = start(NAMES[0]);
     // A graph that cannot be compiled, and a crash while making the program.
     let invalid = Renderer::start("invalid", || {
-        let g = Graph::parse("node a = no_such_component\noutput image = a.image").map_err(|e| e.to_string())?;
+        let g = mr_testing::built(|s| {
+            let a = s.node("no_such_component").named("a");
+            s.output(a.out("image")).named("image");
+        });
         compile(&g, &mr_parts::library(), Options::default()).unwrap()
     });
     let making = Renderer::start("crash while making", || -> Result<Program, String> { panic!("injected crash") });

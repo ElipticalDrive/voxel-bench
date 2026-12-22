@@ -2,7 +2,8 @@
 //! and a sink of another type) and stand-in APIs: `native` on the host's device `host`, and
 //! `text` (holding words) on a device `dev`.
 use super::{nodes::check_declaration, *};
-use crate::{Io, Knobs, backend::{ApiFacts, Backend}, graph::Graph, model::{Read, Write}};
+use crate::{Io, Knobs, backend::{ApiFacts, Backend}, graph::{End, Graph}, model::{Read, Write}};
+use crate::structure::{Gate, Node, Structure};
 use crate::{ApiDecl, Cache, Component, FnDecl, Out, Port, Reach, model::Access};
 
 struct NativeBackend;
@@ -296,12 +297,19 @@ fn lib() -> Library {
     )
 }
 
-fn compile(text: &str) -> Result<Program, Vec<Invalid>> {
-    Program::compile(&Graph::parse(text).unwrap(), &lib())
+/// The graph `program` builds.
+fn built(program: impl FnOnce(&Structure)) -> Graph {
+    let s = Structure::default();
+    program(&s);
+    s.graph().unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn reasons(text: &str) -> Vec<String> {
-    compile(text)
+fn compile(program: impl FnOnce(&Structure)) -> Result<Program, Vec<Invalid>> {
+    Program::compile(&built(program), &lib())
+}
+
+fn reasons(program: impl FnOnce(&Structure)) -> Vec<String> {
+    compile(program)
         .err()
         .expect("expected invalid")
         .into_iter()
@@ -311,11 +319,12 @@ fn reasons(text: &str) -> Vec<String> {
 
 /// The value of node `id`'s first output, shown, after one run (what nothing reads does not
 /// run).
-fn run(text: &str, id: &str) -> u32 {
-    let graph = Graph::parse(text).unwrap();
+fn run(program: impl FnOnce(&Structure), id: &str) -> u32 {
+    let mut graph = built(program);
     let node = graph.nodes.iter().find(|n| n.id == id).expect("the node");
     let first = lib().component(&node.component).expect("known").outputs[0].name;
-    let mut p = compile(&format!("{text}output shown = {id}.{first}\n")).unwrap_or_else(|e| panic!("{e:?}"));
+    graph.outputs.push(("shown".into(), End { node: id.into(), port: first.into() }));
+    let mut p = Program::compile(&graph, &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     p.next_values().unwrap();
     let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
     let slot = p.plan.nodes[n].slots[0];
@@ -327,55 +336,103 @@ fn run(text: &str, id: &str) -> u32 {
         .unwrap()
 }
 
+/// A source `x` feeding the ports `ports` of a sum `s`.
+fn fed_sum<'s>(s: &'s Structure, ports: &[&str]) -> (Node<'s>, Node<'s>) {
+    let (x, sum) = (s.node("source").named("x"), s.node("sum").named("s"));
+    for port in ports {
+        sum.read(port, x.out("out"));
+    }
+    (x, sum)
+}
+
 #[test]
 fn a_node_needs_only_the_inputs_it_says_it_needs() {
-    let s = "node x = source\nnode s = sum\n";
-    assert_eq!(run(&format!("{s}edge x.out -> s.a\n"), "s"), 1);
-    assert_eq!(run(&format!("{s}edge x.out -> s.b\n"), "s"), 1);
-    let both = format!(
-        "{s}node y = source\nedge x.out -> s.a\nedge y.out -> s.b\nedge y.out -> s.bias\n"
-    );
-    assert_eq!(run(&both, "s"), 3);
+    assert_eq!(run(|s| { fed_sum(s, &["a"]); }, "s"), 1);
+    assert_eq!(run(|s| { fed_sum(s, &["b"]); }, "s"), 1);
+    let both = |s: &Structure| {
+        let (_, sum) = fed_sum(s, &["a"]);
+        let y = s.node("source").named("y");
+        sum.read("b", y.out("out"));
+        sum.read("bias", y.out("out"));
+    };
+    assert_eq!(run(both, "s"), 3);
     assert_eq!(
-        reasons(&format!("{s}edge x.out -> s.bias\n")),
+        reasons(|s| { fed_sum(s, &["bias"]); }),
         ["s: needs one of its inputs `a`, `b` connected (operand)"]
     );
 }
 
 #[test]
 fn a_chain_runs_in_dependency_order_whatever_the_file_order() {
-    let p = compile("node b = double\nnode a = source\nedge a.out -> b.in\noutput o = b.out\n").unwrap();
+    let p = compile(|s: &Structure| {
+        let b = s.node("double").named("b");
+        let a = s.node("source").named("a");
+        b.read("in", a.out("out"));
+        s.output(b.out("out")).named("o");
+    }).unwrap();
     assert_eq!(p.schedule, vec![(1, 0), (0, 0)]);
+}
+
+/// Seeds `s`, halved by `h`, whose done are counted by `c`.
+fn halved(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
+    let (seeds, h, c) = (s.node("seeds").named("s"), s.node("halve").named("h"), s.node("count").named("c"));
+    h.read("in", seeds.out("out"));
+    c.read("in", h.out("done"));
+    (seeds, h, c)
 }
 
 #[test]
 fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
-    let g = "node s = seeds\nnode h = halve\nnode c = count\nedge s.out -> h.in\n\
-             edge h.done -> c.in\n";
-    let rounds = format!("{g}edge h.next -> h.in iterated\n");
+    let rounds = |s: &Structure| {
+        let (_, h, _) = halved(s);
+        h.read("in", h.out("next")).iterated();
+    };
     // 5 and 3 split down to ones: eight, gathered over the rounds.
-    assert_eq!(run(&rounds, "c"), 8);
+    assert_eq!(run(rounds, "c"), 8);
     // Without the iterated edge, one round: nothing is done yet.
-    assert_eq!(run(g, "c"), 0);
+    assert_eq!(run(|s| { halved(s); }, "c"), 0);
     // Read after the rounds, the fed value joins them too (the last round's is empty).
-    let fed = format!("{rounds}node d = count\nedge h.next -> d.in\n");
-    assert_eq!(run(&fed, "d"), 4 + 6 + 2);
+    let fed = |s: &Structure| {
+        let (_, h, _) = halved(s);
+        h.read("in", h.out("next")).iterated();
+        s.node("count").named("d").read("in", h.out("next"));
+    };
+    assert_eq!(run(fed, "d"), 4 + 6 + 2);
     assert_eq!(
-        reasons("node h = halve\nnode c = count\nedge h.done -> c.in\nedge h.next -> h.in iterated\n"),
+        reasons(|s: &Structure| {
+            let h = s.node("halve").named("h");
+            let c = s.node("count").named("c");
+            c.read("in", h.out("done"));
+            h.read("in", h.out("next")).iterated();
+        }),
         [
             "h.next -> h.in: h.in has no value for the first round: bind it by an edge that is not iterated too",
             "h: needs input `in`, which is not connected"
         ]
     );
-    let r = reasons(&format!("{g}node t = seeds\nedge t.out -> h.in iterated\n"));
+    let r = reasons(|s| {
+        let (_, h, _) = halved(s);
+        h.read("in", s.node("seeds").named("t").out("out")).iterated();
+    });
     assert_eq!(r, ["t.out -> h.in: mismatched types: an iterated edge closes a cycle of the frame, and `f` reads the input without leading to `t.f`, which writes the value"]);
     // The only way back is a late edge: the iterated edge closes no cycle of the run.
-    let late = "node s = seeds\nnode t = halve\nnode h = halve\nedge s.out -> t.in\n\
-                edge t.next -> h.in late\nedge h.next -> t.in iterated\n";
+    let late = |s: &Structure| {
+        let s_2 = s.node("seeds").named("s");
+        let t = s.node("halve").named("t");
+        let h = s.node("halve").named("h");
+        t.read("in", s_2.out("out"));
+        h.read("in", t.out("next")).late();
+        t.read("in", h.out("next")).iterated();
+    };
     let r = reasons(late);
     assert_eq!(r.len(), 1, "{r:?}");
     assert!(r[0].starts_with("h.next -> t.in: mismatched types: an iterated edge closes a cycle of the frame"), "{r:?}");
-    let r = reasons("node a = source\nnode b = double\nedge a.out -> b.in\nedge b.out -> b.in iterated\n");
+    let r = reasons(|s: &Structure| {
+        let a = s.node("source").named("a");
+        let b = s.node("double").named("b");
+        b.read("in", a.out("out"));
+        b.read("in", b.out("out")).iterated();
+    });
     assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
 }
 
@@ -438,81 +495,127 @@ fn only_a_once_function_writing_only_state_chooses_among_samplings() {
 
 #[test]
 fn invalid_graphs_say_why_where() {
-    let r = reasons("node a = other\nnode b = double\nedge a.out -> b.in\n");
+    let r = reasons(|s: &Structure| {
+        let a = s.node("other").named("a");
+        let b = s.node("double").named("b");
+        b.read("in", a.out("out"));
+    });
     assert!(r[0].starts_with("a.out -> b.in: mismatched types"), "{r:?}");
     assert_eq!(
-        reasons("node b = double\n"),
+        reasons(|s: &Structure| {
+            s.node("double").named("b");
+        }),
         ["b: needs input `in`, which is not connected"]
     );
     assert_eq!(
-        reasons("node a = source k=1\n"),
+        reasons(|s: &Structure| {
+            s.node("source").named("a").knob("k", 1);
+        }),
         ["a: `source` has no knob `k`"]
     );
     assert_eq!(
-        reasons("node a = nothing\n"),
+        reasons(|s: &Structure| {
+            s.node("nothing").named("a");
+        }),
         ["a: no component `nothing` in the library"]
     );
     let r =
-        reasons("node a = double\nnode b = double\nedge a.out -> b.in\nedge b.out -> a.in\n");
+        reasons(|s: &Structure| {
+            let a = s.node("double").named("a");
+            let b = s.node("double").named("b");
+            b.read("in", a.out("out"));
+            a.read("in", b.out("out"));
+        });
     assert_eq!(r, ["a.f, b.f: a cycle with no timing to break it"]);
-    let r = reasons("node a = bare\nnode b = double\nedge a.out -> b.in gate latency=0\n");
+    let r = reasons(|s: &Structure| {
+        let a = s.node("bare").named("a");
+        let b = s.node("double").named("b");
+        b.read("in", a.out("out")).gate(Gate::default().knob("latency", 0));
+    });
     assert_eq!(
         r,
         ["a.out -> b.in: mismatched types: a gate on an edge carrying u32, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form"]
     );
-    let r = reasons("node a = bare\noutput shown = a.out\n");
+    let r = reasons(|s: &Structure| {
+        let a = s.node("bare").named("a");
+        s.output(a.out("out")).named("shown");
+    });
     assert!(
         r[0].starts_with("a.out: mismatched types: output `shown` carries u32, which has no stored form"),
         "{r:?}"
     );
     // So too where the API holds words: one reason for one fault.
-    let r = reasons("kernel k = dev\nnode a = text_source in k\noutput shown = a.out\n");
+    let r = reasons(|s: &Structure| {
+        let k = s.kernel(&["dev"]).named("k");
+        let a = s.node("text_source").named("a").within(k);
+        s.output(a.out("out")).named("shown");
+    });
     assert_eq!(r, ["a.out: mismatched types: output `shown` carries u32, which has no stored form"]);
 }
 
 #[test]
 fn devices_apis_and_kernels_are_chosen_or_refused_generically() {
     // The default kernel lives on the host's device, whose only API is `native`.
-    assert_eq!(run("node a = source api native\n", "a"), 1);
+    assert_eq!(run(|s: &Structure| {
+        s.node("source").named("a").api("native");
+    }, "a"), 1);
     // An API is refused only for want of a device of the kernel supporting it.
     assert_eq!(
-        reasons("node a = source api text\n"),
+        reasons(|s: &Structure| {
+            s.node("source").named("a").api("text");
+        }),
         ["a: no device of its kernel supports API `text` (`host` supports native)"]
     );
     // On a device supporting it, what is missing is the component's code.
     assert_eq!(
-        reasons("kernel k = dev\nnode a = source in k\n"),
+        reasons(|s: &Structure| {
+            let k = s.kernel(&["dev"]).named("k");
+            s.node("source").named("a").within(k);
+        }),
         ["a.f: runs on `dev` and has no `text` code"]
     );
     // A kernel of two devices: the API decides the device where only one supports it.
-    let both = "kernel k = host,dev\nnode a = source in k";
-    assert_eq!(run(&format!("{both}\n"), "a"), 1);
-    assert_eq!(run(&format!("{both} on host\n"), "a"), 1);
+    let both = |on: &'static [&'static str]| {
+        move |s: &Structure| {
+            let k = s.kernel(&["host", "dev"]).named("k");
+            s.node("source").named("a").within(k).on(on);
+        }
+    };
+    assert_eq!(run(both(&[]), "a"), 1);
+    assert_eq!(run(both(&["host"]), "a"), 1);
     assert_eq!(
-        reasons(&format!("{both} on dev\n")),
+        reasons(both(&["dev"])),
         ["a.f: runs on `dev` and has no `text` code"]
     );
     // Splitting across devices: only per-index work over a grid without state splits.
     assert_eq!(
-        reasons(&format!("{both} on host,dev\n")),
+        reasons(both(&["host", "dev"])),
         [
             "a: is split across devices, and `f` is not a function over a grid writing one value per index and no state"
         ]
     );
     assert_eq!(
-        reasons(&format!("{both} on host,host\n")),
+        reasons(both(&["host", "host"])),
         ["a: device `host` given twice"]
     );
     assert_eq!(
-        reasons("kernel k = elsewhere\n"),
+        reasons(|s: &Structure| {
+            s.kernel(&["elsewhere"]).named("k");
+        }),
         ["k: no device `elsewhere` in this run (there are: host, dev)"]
     );
 }
 
 #[test]
 fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
-    let text = "node x = source\nnode h = slow\nnode l = double\n";
-    let graph = Graph::parse(&format!("{text}edge x.out -> h.in\nedge x.out -> l.in\noutput h = h.out\noutput l = l.out\n")).unwrap();
+    let graph = built(|s| {
+        let x = s.node("source").named("x");
+        let (h, l) = (s.node("slow").named("h"), s.node("double").named("l"));
+        h.read("in", x.out("out"));
+        l.read("in", x.out("out"));
+        s.output(h.out("out")).named("h");
+        s.output(l.out("out")).named("l");
+    });
     let mut off = Program::compile(&graph, &lib()).unwrap();
     off.next_values().unwrap();
     assert!(off.times().is_empty() && crate::Status::of(&off).node_times().is_empty());
@@ -537,7 +640,11 @@ fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
 /// timed, and they with the functions' times fit in the shot's own; off, none of them.
 #[test]
 fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
-    let graph = Graph::parse("node x = source\nnode h = slow\nedge x.out -> h.in\n").unwrap();
+    let graph = built(|s| {
+        let x = s.node("source").named("x");
+        let h = s.node("slow").named("h");
+        h.read("in", x.out("out"));
+    });
     let mut off = Program::compile(&graph, &lib()).unwrap();
     crate::renderer::shoot(&mut off, vec![], vec![], true);
     assert!(off.parts().is_empty() && off.shot_time().is_none());
@@ -561,7 +668,10 @@ fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
 /// with skipping off every run does.
 #[test]
 fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
-    let graph = Graph::parse("node s = seeds\noutput o = s.out\n").unwrap();
+    let graph = built(|s| {
+        let s_2 = s.node("seeds").named("s");
+        s.output(s_2.out("out")).named("o");
+    });
     let mut p = Program::compile(&graph, &lib()).unwrap();
     let first = p.next_values().unwrap();
     assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
@@ -592,7 +702,10 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
 /// [`Program::next_stored`]); a run after a change gives other words, then shared again.
 #[test]
 fn an_unchanged_output_is_handed_out_as_the_same_words() {
-    let graph = Graph::parse("node a = dial\noutput o = a.out\n").unwrap();
+    let graph = built(|s| {
+        let a = s.node("dial").named("a");
+        s.output(a.out("out")).named("o");
+    });
     let mut p = Program::compile(&graph, &lib()).unwrap();
     let mut before = p.next_values().unwrap().remove(0).words;
     for v in 2..4 {
@@ -614,8 +727,13 @@ fn an_unchanged_output_is_handed_out_as_the_same_words() {
 /// refused.
 #[test]
 fn an_output_not_asked_for_is_not_read_back() {
-    let text = "node a = dial\nnode b = dial\noutput oa = a.out\noutput ob = b.out\n";
-    let mut p = Program::compile(&Graph::parse(text).unwrap(), &lib()).unwrap();
+    let text = |s: &Structure| {
+        let a = s.node("dial").named("a");
+        let b = s.node("dial").named("b");
+        s.output(a.out("out")).named("oa");
+        s.output(b.out("out")).named("ob");
+    };
+    let mut p = Program::compile(&built(text), &lib()).unwrap();
     let words =
         |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect::<Vec<_>>();
     let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
@@ -680,8 +798,11 @@ fn a_node_has_code_where_it_runs_its_functions_and_its_open_ones_run_where_calle
         |c: &Component| crate::check::placements(&lib, c).iter().map(|p| p.api).collect::<Vec<_>>();
     assert_eq!(apis(&open), ["native", "text"]);
     // The compiler refuses the node put there whole by the same decision.
-    let text = "kernel k = dev\nnode a = only_open in k\n";
-    let r = Program::compile(&Graph::parse(text).unwrap(), &lib);
+    let text = |s: &Structure| {
+        let k = s.kernel(&["dev"]).named("k");
+        s.node("only_open").named("a").within(k);
+    };
+    let r = Program::compile(&built(text), &lib);
     let r: Vec<String> = r.err().expect("refused").iter().map(ToString::to_string).collect();
     assert!(r.contains(&"a.build: runs on `dev` and has no `text` code".to_string()), "{r:?}");
     // Built in `text` but its open function not: the node may be put there, its callers not.

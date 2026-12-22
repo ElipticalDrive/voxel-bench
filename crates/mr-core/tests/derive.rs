@@ -15,6 +15,7 @@ use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Cache, Component, Domain, DynNode, Extent, FnDecl, Form, FormCode, Graph,
     Io, Library, Need, Out, Port, Program, Reach, Read, Stored, Value, Write, derived,
 };
+use mr_core::structure::Structure;
 
 /// An element of the planted type: a count and a weight.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -266,21 +267,29 @@ fn api() -> ApiDecl {
     }
 }
 
-const GRAPH: &str = "node size = size
-node w = weights
-node look = lookup
-node s = scale
-node c = count
-node t = total
-edge size.out -> s.size
-edge w.out -> s.weights
-edge look.out -> s.lookup
-edge w.out -> c.weights
-edge s.out -> t.weights
-output scaled = s.out
-output counted = c.out
-output total = t.out
-";
+/// The graph the test runs.
+fn built() -> Graph {
+    let s = Structure::default();
+    program(&s);
+    s.graph().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn program(s: &Structure) {
+    let size = s.node("size");
+    let w = s.node("weights").named("w");
+    let look = s.node("lookup").named("look");
+    let s_2 = s.node("scale").named("s");
+    let c = s.node("count").named("c");
+    let t = s.node("total").named("t");
+    s_2.read("size", size.out("out"));
+    s_2.read("weights", w.out("out"));
+    s_2.read("lookup", look.out("out"));
+    c.read("weights", w.out("out"));
+    t.read("weights", s_2.out("out"));
+    s.output(s_2.out("out")).named("scaled");
+    s.output(c.out("out")).named("counted");
+    s.output(t.out("out")).named("total");
+}
 
 fn words(v: &[Weight]) -> Vec<u32> {
     v.iter().flat_map(|e| [e.n, e.w.to_bits()]).collect()
@@ -288,7 +297,7 @@ fn words(v: &[Weight]) -> Vec<u32> {
 
 #[test]
 fn a_made_dynamic_form_equals_its_element_function_called_per_index_and_is_formed_once() {
-    let mut p = Program::compile(&Graph::parse(GRAPH).unwrap(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Program::compile(&built(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     FORMED.store(0, Ordering::SeqCst);
     let frame = p.next_values().unwrap();
     let got = |name: &str| frame.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}")).words.to_vec();

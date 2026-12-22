@@ -26,6 +26,9 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use mr_core::structure::{Node, Structure};
+use mr_core::Graph;
+use mr_testing::built;
 use mr_core::check::{Sampling, Score, Stated, adopt, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
@@ -983,21 +986,53 @@ fn a_kind_added_to_one_type_touches_that_type_and_its_nodes_only() {
 
 /// What the nodes of `pipeline` state, compiled, and what that does to `reference`: the knobs of
 /// its nodes (node, knob, value), and the lines said.
-fn adopted(pipeline: &str, reference: &str) -> (Vec<Stated>, Vec<mr_core::Knob>, Vec<String>) {
+fn adopted(pipeline: &Graph, reference: &Graph) -> (Vec<Stated>, Vec<mr_core::Knob>, Vec<String>) {
     let lib = library();
-    let parse = |t: &str| mr_core::Graph::parse(t).unwrap();
-    let program = mr_testing::compile_feeding(&parse(pipeline), &lib, Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
-    let (set, did) = adopt(&lib, &program.stated(), &parse(reference));
+    let program = mr_testing::compile_feeding(pipeline, &lib, Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let (set, did) = adopt(&lib, &program.stated(), reference);
     let knobs = set.nodes.iter().flat_map(|n| n.knobs.iter().map(|(k, v)| (n.id.clone(), k.clone(), *v))).collect();
     (program.stated(), knobs, did.lines())
 }
 
-const GIVEN: &str = "node v = values\n";
+/// The values `v` every node of these graphs reads.
+fn values_node(s: &Structure) -> Node<'_> {
+    s.node("values").named("v")
+}
+
+/// The node `id` of `component` reading the values, its output `port` shown as `x`.
+fn read_once(component: &str, id: &str, port: &str) -> Graph {
+    built(|s| {
+        let v = values_node(s);
+        let n = s.node(component).named(id);
+        n.read("v", v.out("values"));
+        s.output(n.out(port)).named("x");
+    })
+}
 
 #[test]
 fn a_reference_graph_is_set_to_what_the_pipelines_nodes_agree_on() {
-    let picks = |a: &str, b: &str| format!("{GIVEN}node a = {a}\nnode b = {b}\nedge v.values -> a.v\nedge v.values -> b.v\noutput x = a.at\noutput y = b.at\n");
-    let reference = format!("{GIVEN}node r = pick_ref\nnode s = pick_ref tie=0\nnode e = pick_ref_empty\nedge v.values -> r.v\nedge v.values -> s.v\nedge v.values -> e.v\noutput x = r.at\noutput y = s.at\noutput z = e.at\n");
+    let picks = |a: &str, b: &str| {
+        built(|s| {
+            let v = values_node(s);
+            let (a, b) = (s.node(a).named("a"), s.node(b).named("b"));
+            a.read("v", v.out("values"));
+            b.read("v", v.out("values"));
+            s.output(a.out("at")).named("x");
+            s.output(b.out("at")).named("y");
+        })
+    };
+    let reference = built(|s| {
+        let v = values_node(s);
+        let r = s.node("pick_ref").named("r");
+        let s_2 = s.node("pick_ref").named("s").knob("tie", 0);
+        let e = s.node("pick_ref_empty").named("e");
+        for n in [r, s_2, e] {
+            n.read("v", v.out("values"));
+        }
+        for (name, n) in [("x", r), ("y", s_2), ("z", e)] {
+            s.output(n.out("at")).named(name);
+        }
+    });
     let knob = |n: &str, k: &str, v: f64| (n.to_string(), k.to_string(), v);
     // Agreed (one node states nothing): every knob of the case, one given in the text too.
     for other in ["pick_last", "pick_unstated_last"] {
@@ -1019,12 +1054,12 @@ fn a_reference_graph_is_set_to_what_the_pipelines_nodes_agree_on() {
     assert_eq!((knobs, said.len()), (vec![knob("s", "tie", 0.0)], 1));
     assert!(said[0].starts_with("tie = any: free"), "{said:?}");
     // Declared by none, or not in that mode: named.
-    let (_, knobs, said) = adopted(&picks("pick_middle", "pick_nothing"), &format!("{GIVEN}node r = pick_ref\nedge v.values -> r.v\noutput x = r.at\n"));
+    let (_, knobs, said) = adopted(&picks("pick_middle", "pick_nothing"), &read_once("pick_ref", "r", "at"));
     assert!(knobs.is_empty(), "{knobs:?}");
     assert_eq!(said, ["tie = middle: no reference node declares it", "empty = nothing: no reference node declares it"]);
     // As its API has it, of a node stating nothing itself.
-    let land = format!("{GIVEN}node l = land\nedge v.values -> l.v\noutput x = l.near\n");
-    let (stated, _, said) = adopted(&land, &format!("{GIVEN}node r = land_ref\nedge v.values -> r.v\noutput x = r.near\n"));
+    let land = read_once("land", "l", "near");
+    let (stated, _, said) = adopted(&land, &read_once("land_ref", "r", "near"));
     assert_eq!(stated, [Stated { node: "l".into(), api: api.into(), case: "tie".into(), mode: "first".into() }]);
     assert_eq!(said, ["tie = first (set on r)"]);
 }
