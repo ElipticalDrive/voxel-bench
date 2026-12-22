@@ -297,7 +297,7 @@ fn what_is_no_topology_is_refused_saying_why() {
     };
     assert_eq!(refused(&|s| { s.unit(&[HOST]).cores(1).named("u"); }), Vec::<String>::new());
     let machine = mr_core::cores::Pool::machine().size();
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         (&|s| { s.unit(&[HOST]).cores(0).named("u"); }, "u: a unit owns one core at least".into()),
         (&|s| { s.unit(&[HOST]).cores(1 << 20).named("u"); }, format!("u: it is given {} cores, and there are {machine}", 1 << 20)),
         (
@@ -312,10 +312,20 @@ fn what_is_no_topology_is_refused_saying_why() {
             &|s| { s.unit(&["nowhere"]).cores(2).named("u"); },
             "u: it is given cores, and lives on no device the system runs on (it lives on nowhere)".into(),
         ),
+        // What is placed there, in a program of its own, is said nothing of.
+        (&|s| producers(s, Some(s.unit(&["nowhere"]).named("u")), "p", 0, 1), "u: no device `nowhere` in this run (there are: ".into()),
     ];
     for (state, why) in cases {
         let said = refused(state);
-        assert!(said.iter().any(|e| e.starts_with(&why)), "{why}: {said:?}");
+        assert_eq!(said.iter().filter(|e| e.starts_with(&why)).count(), 1, "{why}: {said:?}");
+        assert!(said.iter().all(|e| e.starts_with("u: ")), "{why}: {said:?}");
+        // Beside a node no unit has to do with, bound to nothing: each says what it says alone.
+        let mut beside = refused(&|s| {
+            state(s);
+            s.node("one").named("other");
+        });
+        assert_eq!(beside.pop().as_deref(), Some("other: needs input `in`, which is not connected"), "{why}");
+        assert_eq!(beside, said);
     }
 }
 

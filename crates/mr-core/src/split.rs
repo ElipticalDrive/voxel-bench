@@ -263,17 +263,24 @@ fn name(word: &str, of: &Port) -> &'static str {
 /// A graph and the library its nodes are made from.
 type Made<'a> = (Cow<'a, Graph>, Cow<'a, Library>);
 
+/// Whether node `n` is a generic part no type is known for: refused where it is given its type
+/// ([`typed`]), or for what is bound to it, so by no check after.
+pub(crate) fn untyped(n: &NodeSpec, lib: &Library) -> bool {
+    GENERIC.iter().any(|g| g.0 == n.component) && lib.component(&n.component).is_none()
+}
+
 /// `graph` with each generic part made for the type bound to it: a component of its own, in the
-/// library returned. Refused: one bound to nothing or to a type stating no split, and whatever is
-/// read in pieces where a whole value is taken, or the other way round ([`Pieces::refused`]).
-pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> Result<Made<'a>, Vec<Invalid>> {
+/// library returned; and what is refused, the checks after it going on. Refused: one bound to
+/// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces
+/// where a whole value is taken, or the other way round ([`Pieces::refused`]).
+pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<Invalid>) {
     let side = |n: &NodeSpec| {
         let own = lib.components().iter().any(|c| c.0 == n.component);
         GENERIC.iter().find(|g| !own && g.0 == n.component).map(|g| g.1)
     };
     let sides: HashMap<&str, Side> = graph.nodes.iter().filter_map(|n| Some((n.id.as_str(), side(n)?))).collect();
     if sides.is_empty() && !graph.topology.units.iter().any(|u| u.is_group()) {
-        return Ok((Cow::Borrowed(graph), Cow::Borrowed(lib)));
+        return ((Cow::Borrowed(graph), Cow::Borrowed(lib)), vec![]);
     }
     let direct = crate::groups::direct(graph);
     let (mut g, mut l) = (graph.clone(), lib.clone());
@@ -293,10 +300,17 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> Result<Made<'a>, 
             if waiting.contains(e.from.node.as_str()) {
                 return true;
             }
+            // Of no known component: refused itself, and nothing says what it gives.
+            if g.nodes.iter().any(|n| n.id == e.from.node && l.component(&n.component).is_none()) {
+                return false;
+            }
             match crate::groups::output(&g, &l, &e.from) {
                 Err(why) => errors.push(Invalid::new(graph.edge_said(e), why)),
-                Ok(port) if port.splitting.is_none() => errors.push(Invalid::new(id, no_split(&port))),
                 Ok(port) => {
+                    // Its type is known all the same, for the checks after this one.
+                    if port.splitting.is_none() {
+                        errors.push(Invalid::new(id, no_split(&port)));
+                    }
                     let name = name(component, &port);
                     if !l.components().iter().any(|c| c.0 == name) {
                         let made = side.component(&port, lib);
@@ -312,10 +326,8 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> Result<Made<'a>, 
             break;
         }
     }
-    if errors.is_empty() {
-        errors = Pieces { graph: &g, lib: &l, sides: &sides }.refused();
-    }
-    if errors.is_empty() { Ok((Cow::Owned(g), Cow::Owned(l))) } else { Err(errors) }
+    errors.extend(Pieces { graph: &g, lib: &l, sides: &sides }.refused());
+    ((Cow::Owned(g), Cow::Owned(l)), errors)
 }
 
 /// Why a value of the type of `port` is not split.
@@ -396,7 +408,8 @@ impl<'a> Pieces<'a> {
         errors
     }
 
-    /// Why node `n`, declared as `decl`, cannot run in pieces, by what it reads and writes.
+    /// Why node `n`, declared as `decl`, cannot run in pieces, by what it reads (by what it
+    /// writes: refused as a node over several devices is, where it is placed).
     fn on_group(&self, n: &NodeSpec, decl: &Component) -> Vec<String> {
         let bound = |port: &Port| self.graph.edges.iter().find(|e| e.to.node == n.id && e.to.port == port.name);
         let read: Vec<Option<In>> = decl.inputs.iter().map(|p| bound(p).map(|e| self.read(&e.from))).collect();
@@ -425,7 +438,6 @@ impl<'a> Pieces<'a> {
                 }
             }
         }
-        out.extend(decl.outputs.iter().filter(|p| p.splitting.is_none()).map(|p| format!("its output `{}`: {}", p.name, no_split(p))));
         out
     }
 }

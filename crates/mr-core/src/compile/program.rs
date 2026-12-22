@@ -21,7 +21,7 @@ use super::{
     failure::{Invalid, Refusals, invalid, panic_text},
     fuse::{fused_schedule, fusions},
     late::{Late, shadow_copies},
-    nodes::{Given, Making, Planned, make_nodes, plan_nodes},
+    nodes::{Given, Making, Planned, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
     order::order,
     place::{handles, host_reads, place, words_refused},
@@ -134,9 +134,24 @@ impl Program {
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut refused = Refusals::default();
             refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
+            // Compiled anew, the program goes on with the running one's producers' lines.
+            let lines = match &old {
+                Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), o.scheduler.clone()),
+                // First: what a topology cannot be depends on nothing else of the graph.
+                None => {
+                    let topology = &graph.topology;
+                    let machine = crate::cores::Pool::machine();
+                    let mut driven = topology.driven(lib, machine.size());
+                    refused.add(std::mem::take(&mut driven.refused));
+                    refused.add(units_refused(graph, lib));
+                    let units = topology.units.iter().map(|u| &u.name);
+                    Lines::of(&[], None, Arc::new(Scheduler::new(driven, units, options.deterministic).sharing(machine.group())))
+                }
+            };
             // The generic parts made for the types bound to them; the graph as given is kept.
             let given_graph = graph;
-            let (typed, made_with) = refused.of(crate::split::typed(graph, lib))?;
+            let ((typed, made_with), unsplit) = crate::split::typed(graph, lib);
+            refused.add(unsplit);
             let (graph, lib) = (&*typed, &*made_with);
             let (mut featured, features, origins, lacking) = refused.of(crate::features::apply_with_origins(graph, lib))?;
             refused.add(lacking);
@@ -158,32 +173,26 @@ impl Program {
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
-            // Compiled anew, the program goes on with the running one's producers' lines.
-            let lines = match &old {
-                Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), o.scheduler.clone()),
-                None => {
-                    let topology = &graph.topology;
-                    let machine = crate::cores::Pool::machine();
-                    let mut driven = topology.driven(lib, machine.size());
-                    refused.add(std::mem::take(&mut driven.refused));
-                    let units = topology.units.iter().map(|u| &u.name);
-                    Lines::of(&[], None, Arc::new(Scheduler::new(driven, units, options.deterministic).sharing(machine.group())))
-                }
-            };
             let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together))?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
-            // Every producer's part and the caller's checked, no code and no node object made:
-            // what makes each, kept for where it is made.
+            // Every producer's part and the caller's checked, no code made: what makes each,
+            // kept for where it is made.
             let producers = old.as_ref().map_or(&[][..], |o| &o.producers[..]);
             refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
-            let planned = refused.of(plan_nodes(&split.callers, lib, given))?;
+            let (planned, wrong) = plan_nodes(&split.callers, lib, given);
+            refused.add(wrong);
+            let Some(planned) = planned else {
+                return Err(refused.done().expect_err("a node of which nothing is known is refused"));
+            };
             let make_callers = refused.of(Program::checked(&split.callers, lib, options, given, &reuse, &planned, (lines.scheduler(), true)))?;
             // Directly before any code is made: every refusal of the graph, or none.
             refused.done()?;
             if !make {
                 return Ok(None);
             }
+            // What fails from here on is no validity fault of the graph: a build, what the
+            // machine gives, what the running program can take over.
             let mut program = (make_callers.make)(&split.callers, lib, given)?;
             program.traffic = traffic;
             if let Some(o) = &old {
@@ -262,10 +271,12 @@ impl Program {
 
     /// A part of a graph (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
-    /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so), on the engines `reuse` where it runs on them, no code and no node object made (the engines it runs on opened): every refusal
-    /// of it, or what makes its objects, its code and its program. Its making fails only where
-    /// what is made says so: a backend's build, a mark read from built code, a node object not
-    /// taking the words its placement gives it, a gate's link that cannot be opened.
+    /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so),
+    /// on the engines `reuse` where it runs on them, no code made (the engines it runs on opened,
+    /// and the node objects asked whether they take words made: [`words_refused`]): every refusal
+    /// of it but those of `planned` (none where those leave nothing more to check), or what makes
+    /// its objects, its code and its program. Its making fails only where what is made says so: a
+    /// backend's build, a mark read from built code, a gate's link that cannot be opened.
     pub(crate) fn checked(
         graph: &Graph,
         lib: &Library,
@@ -276,8 +287,7 @@ impl Program {
         (scheduler, callers): (&Arc<Scheduler>, bool),
     ) -> Result<Checked, Vec<Invalid>> {
         let given = Given { arrivals, gates, inputs };
-        let mut m = make_nodes(graph, lib, given, reuse, planned)?;
-        let mut errors = vec![];
+        let (mut m, mut errors) = make_nodes(graph, lib, given, reuse, planned);
         let mut bound = bind_edges(&mut m, graph, arrivals, &mut errors);
         let MadeAgain { arriving, crossings, shadow } = made_again(&mut m, given, &mut bound.late, &mut errors);
         let Crossings { crossed: crossings, own: crossed_own, root: crossed_root } = crossings;
@@ -285,11 +295,13 @@ impl Program {
         offers(&mut m, &ports, &mut errors);
         let mut outputs = outputs(&m, graph, &mut errors);
         let observed = observed(&m, graph, &bound, &crossed_root, &arriving, &mut outputs, &mut errors);
-        if !errors.is_empty() {
+        // Where a node runs on nothing known (refused as it was planned), nothing says how it is
+        // placed.
+        if !errors.is_empty() || m.exec.iter().any(Vec::is_empty) {
             return Err(errors);
         }
         let Edges { iterated, ends, .. } = bound;
-        let Making { nodes, objects, exec, engines, slot_count, empty, feature_own, .. } = m;
+        let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, .. } = m;
         let is_gate = |n: &Node| gates.iter().any(|g| g.node == n.id) && !arrivals.iter().any(|a| a.node == n.id);
         let mut hands_on: HashSet<usize> = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
         let mut plan = Plan {
@@ -316,15 +328,24 @@ impl Program {
                 ..NodeState::default()
             })
             .collect();
-        let (mut native_open, shadow_engines, wanted) = place(&plan, &engines, &exec, &states)?;
+        let ((mut native_open, shadow_engines, wanted), misplaced) = place(&plan, &engines, &exec, &states);
+        errors.extend(misplaced);
+        errors.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
         // What observes open functions reads their value, as the system's outputs are read.
         let watched: Vec<(String, usize)> = outputs
             .iter()
             .cloned()
             .chain(observed.iter().map(|o| (o.0.clone(), plan.nodes[o.1.0].slots[o.1.1])))
             .collect();
-        let (full, blocks) = order(&plan, &iterated, &given_after(&plan, &crossings))?;
-        let rounds = rounds_of(&plan, &iterated, blocks, &outputs)?;
+        let ordered = order(&plan, &iterated, &given_after(&plan, &crossings))
+            .and_then(|(full, blocks)| Ok((full, rounds_of(&plan, &iterated, blocks, &outputs)?)));
+        let (full, rounds) = match ordered {
+            Ok(ordered) if errors.is_empty() => ordered,
+            ordered => {
+                errors.extend(ordered.err().into_iter().flatten());
+                return Err(errors);
+            }
+        };
         // The slots read beside the functions' reads: what is watched, what rounds feed back.
         let kept: Vec<usize> =
             watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
@@ -358,8 +379,8 @@ impl Program {
         let opened = engines.clone();
         let make = move |graph: &Graph, lib: &Library, (arrivals, gates, inputs): Around| {
             let given = Given { arrivals, gates, inputs };
-            // The node objects, made once every check passed; what only they say (whether one
-            // takes words, a gate's link opened) is compilation's own failure.
+            // The node objects not made for a check; a gate's link that cannot be opened is a
+            // failure of the machine's network, no fault of the graph.
             let mut made = vec![];
             let mut refused = vec![];
             for (object, node) in objects.into_iter().zip(&plan.nodes) {
@@ -373,10 +394,6 @@ impl Program {
             }
             let mut dynamic = made;
             hands_on.extend((0..dynamic.len()).filter(|&n| dynamic[n].hands_on()));
-            let refused = words_refused(wanted, &dynamic);
-            if !refused.is_empty() {
-                return Err(refused);
-            }
             let handles = handles(&plan, &engines, &exec, &states, &dynamic, &mut native_open, observed);
             // Nodes kept apart: their objects are not of the types their built code takes (a node
             // made by other than its component's code: wrapped, substituted).
@@ -384,6 +401,8 @@ impl Program {
             let (edges, form, pending, built, build_costs, fused_keys) = loop {
                 let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&apart, &places));
                 let edges = edge_report(&plan, &engines, &exec, graph, &ends, &inline, &why);
+                // Checked already as the graph stands: refused here only where built code took a
+                // node apart.
                 check_marks(graph, &edges, options.fuse)?;
                 // The dynamic form runs every function something reads, every output stored.
                 let read = fused_schedule(&plan, &HashSet::new(), &full, &kept);
@@ -402,6 +421,7 @@ impl Program {
                     (fused_form, None)
                 };
                 plan.inline = form.inline.clone();
+                // A back end's own failure to build.
                 let (built, build_costs) = build_now(&plan, &engines, to_build(&plan, &exec, &engines, &form))?;
                 let unfit = unfit(&engines, &mut dynamic, &built);
                 if unfit.is_subset(&apart) {

@@ -536,8 +536,8 @@ fn relayed<'s>(f: Faulty<'s>, component: &str) -> Node<'s> {
 }
 
 /// A producer's fault (in a part run asynchronously) beside an output lacking support, for each
-/// check a producer's part passes: both named, by the gathering alone (which makes no code, no
-/// node object of the producer) as by compiling.
+/// check a producer's part passes: both named, by the gathering alone (which makes no code) as by
+/// compiling.
 #[test]
 fn a_producers_fault_is_refused_beside_another() {
     let mut lib = planted_library(&Arc::default());
@@ -552,6 +552,7 @@ fn a_producers_fault_is_refused_beside_another() {
         ("tied_stored", mr_core::component_maker(|| tied(Access::AtAny, false, None))),
         ("tied_requires", mr_core::component_maker(|| tied(Access::Calls, true, None))),
         ("tied_nowhere", mr_core::component_maker(|| tied(Access::Calls, false, Some("unopenable")))),
+        ("wordless", mr_core::component_maker(wordless)),
         ("relay", mr_core::component_maker(|| relay(Access::Calls))),
         ("relay_stored", mr_core::component_maker(|| relay(Access::AtAny))),
     ]);
@@ -580,7 +581,7 @@ fn a_producers_fault_is_refused_beside_another() {
     let observed: Rewrite =
         |g| parse(&g.to_string().replace("edge v.value -> o.view\n", "edge v.value -> o.view observe c\n"));
     let twice: Rewrite = |g| parse(&format!("{g}kernel k = cpu\nkernel k = cpu\n"));
-    let faults: [(Plant, Rewrite, &str, usize); 19] = [
+    let faults: [(Plant, Rewrite, &str, usize); 20] = [
         (|f| { f.o.knob("zz", 1); }, as_built, "o: `opens` has no knob `zz`", 2),
         (|f| { f.o.read("view", f.v); }, as_built, "v.value -> o.view: o.view is already bound", 2),
         (|_| {}, observed, "v.value -> o.view: observed as `c`, a name another output has", 2),
@@ -613,6 +614,12 @@ fn a_producers_fault_is_refused_beside_another() {
             let u = reading(f, "u2", "tied");
             u.read("x", u.out("out")).iterated();
         }, as_built, "has no value for the first round", 3),
+        // What only a node's object says: whether it takes the words of a state that arrives.
+        (|f| {
+            let u = f.s.node("asks").named("u");
+            u.read("f", f.s.node("wordless").named("w").out("f")).asynchronous();
+            f.s.output(u.out("out")).named("d");
+        }, as_built, "no code to rebuild that state here", 2),
     ];
     for (plant, said, named, refusals) in faults {
         let g = said(produced("block", plant));
@@ -905,6 +912,23 @@ fn opens() -> Component {
     let open = |name, port| FnDecl { domain: Domain::Open, writes: vec![Write::Output { port, how: Out::Callable }], ..once(name, &[], &[]) };
     let outputs = vec![opened("sparkle").only_with(SHINE), opened("f")];
     planted(vec![view(&[SHINE])], outputs, vec![open("spark", 0), open("plain", 1)], |_| Box::new(Opens))
+}
+
+/// Open functions over a state its component cannot take as words.
+struct Wordless;
+impl DynNode for Wordless {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 1 {
+            io.put::<Opened>(0, std::sync::Arc::new(|x| x));
+        }
+    }
+}
+
+fn wordless() -> Component {
+    let keep = FnDecl { writes: vec![Write::State], ..once("keep", &[], &[]) };
+    let writes = vec![Write::Output { port: 0, how: Out::Callable }];
+    let give = FnDecl { domain: Domain::Open, reads: vec![Read::State], writes, ..once("give", &[], &[]) };
+    planted(vec![], vec![opened("f")], vec![keep, give], |_| Box::new(Wordless))
 }
 
 fn asks() -> Component {

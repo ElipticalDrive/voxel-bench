@@ -35,7 +35,8 @@ impl Given<'_> {
     }
 }
 
-/// How a node's object is made, once every check of the program passed ([`Object::make`]).
+/// How a node's object is made, once every check of the program passed ([`Object::make`]) but
+/// where a check asks it ([`Object::made`]).
 pub(super) enum Object {
     /// By its component, from its knobs as they end (what its inputs offer among them).
     Component,
@@ -60,13 +61,20 @@ impl Object {
             Object::Gate(g) => given.gates[g].crossing().map_err(|e| invalid(&node.id, e))?,
         })
     }
+
+    /// The object of `node` made now and kept, for a check only it can answer: made once.
+    pub(super) fn made(&mut self, node: &Node, given: Given) -> Result<&dyn DynNode, Invalid> {
+        *self = Object::Made(std::mem::replace(self, Object::Component).make(node, given)?);
+        let Object::Made(object) = self else { unreachable!("made above") };
+        Ok(&**object)
+    }
 }
 
 /// The nodes of a program being compiled, with how their objects are made and their engines.
 pub(super) struct Making<'a> {
     pub(super) lib: &'a Library,
     pub(super) nodes: Vec<Node>,
-    /// Per node, how its object is made; none is made while the program is checked.
+    /// Per node, how its object is made.
     pub(super) objects: Vec<Object>,
     /// Per node, the engines it runs on.
     pub(super) exec: Vec<Vec<usize>>,
@@ -117,13 +125,21 @@ pub(super) fn default_knobs(decl: &Component) -> Knobs {
 /// The devices of each unit by name, those of the default unit under no name; and the host's, where
 /// the nodes the system itself makes run.
 struct Units<'a> {
-    /// A work group's are those of each of its members, apart; any other's are one list.
+    /// A work group's are those of each of its members, apart; any other's are one list. No list
+    /// for what is refused with the unit: its devices, or a member, not there.
     by_name: HashMap<Option<&'a str>, Vec<Vec<usize>>>,
     host: Vec<Vec<usize>>,
 }
 
-/// The devices (indices) of the units of `graph`.
-fn units<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> Units<'a> {
+/// Why units of `graph` are not on the devices they state: once for the whole graph, whatever
+/// parts it runs as.
+pub(super) fn units_refused(graph: &Graph, lib: &Library) -> Vec<Invalid> {
+    units(graph, &Devices::of(lib)).1
+}
+
+/// The devices (indices) of the units of `graph`, and what is refused of them.
+fn units<'a>(graph: &'a Graph, devices: &Devices) -> (Units<'a>, Vec<Invalid>) {
+    let mut errors = vec![];
     let host: Vec<Vec<usize>> = vec![devices.host.into_iter().collect()];
     let mut by_name: HashMap<Option<&str>, Vec<Vec<usize>>> = HashMap::new();
     // Work groups last: made of the others.
@@ -142,20 +158,26 @@ fn units<'a>(graph: &'a Graph, devices: &Devices, errors: &mut Vec<Invalid>) -> 
         }
         // A member that is not there is refused with the topology.
         let apart = members.iter().filter_map(|m| by_name.get(&Some(m.as_str()))?.first().cloned());
-        let all = if members.is_empty() { vec![ds] } else { apart.collect() };
+        let all = match members.is_empty() {
+            true if ds.is_empty() && !list.is_empty() => vec![],
+            true => vec![ds],
+            false => apart.collect(),
+        };
         if by_name.insert(Some(name), all).is_some() {
             errors.push(invalid(name, "a second unit with this name"));
         }
     }
-    // A default unit that is not there is refused with the topology.
-    let default = graph.topology.default.as_deref().and_then(|d| by_name.get(&Some(d)));
+    // A default unit that is not there, or is a work group, is refused with the topology.
+    let default = graph.topology.default.as_deref().and_then(|d| graph.topology.unit(d)).filter(|u| !u.is_group());
+    let default = default.and_then(|u| by_name.get(&Some(u.name.as_str())));
     by_name.insert(None, default.unwrap_or(&host).clone());
-    Units { by_name, host }
+    (Units { by_name, host }, errors)
 }
 
-/// What a node of a graph is made of, every check of it passed and nothing made: its
+/// What a node of a graph is made of, nothing made: its
 /// declaration without the features traced off for it, the index of each function left among
-/// its component's own, the devices and APIs (indices) it runs on, and its knobs.
+/// its component's own, the devices and APIs (indices) it runs on (none where that is refused:
+/// what it is bound to is checked all the same), and its knobs.
 #[derive(Clone)]
 pub(crate) struct Planned {
     decl: Component,
@@ -165,23 +187,27 @@ pub(crate) struct Planned {
 }
 
 /// Every node of `graph` checked, no object made and no engine opened: per node, what it is
-/// made of ([`make_nodes`] makes it), or every refusal found.
+/// made of ([`make_nodes`] makes it), none where that is not known of every node; and every
+/// refusal found, those that leave it known hiding none of the checks after.
 pub(crate) fn plan_nodes(
     graph: &Graph,
     lib: &Library,
     (arrivals, gates, inputs): (&[Arrival], &[Gate], &[Input]),
-) -> Result<Vec<Planned>, Vec<Invalid>> {
+) -> (Option<Vec<Planned>>, Vec<Invalid>) {
     let given = Given { arrivals, gates, inputs };
     let devices = Devices::of(lib);
     let mut errors = vec![];
-    let units = units(graph, &devices, &mut errors);
+    let (units, _) = units(graph, &devices);
     let mut planned = vec![];
     for (k, spec) in graph.nodes.iter().enumerate() {
         if graph.nodes[..k].iter().any(|n| n.id == spec.id) {
             errors.push(invalid(&spec.id, "a second node with this id"));
             continue;
         }
-        match checked(graph, lib, given, &units, &devices, spec) {
+        if crate::split::untyped(spec, lib) {
+            continue;
+        }
+        match checked(graph, lib, given, &units, &devices, spec, &mut errors) {
             Ok((decl, own, chosen)) => {
                 let knobs = knobs_of(lib, graph, spec, &decl, &mut errors);
                 planned.push(Planned { decl, own, chosen, knobs });
@@ -189,18 +215,19 @@ pub(crate) fn plan_nodes(
             Err(e) => errors.push(e),
         }
     }
-    if errors.is_empty() { Ok(planned) } else { Err(errors) }
+    ((planned.len() == graph.nodes.len()).then_some(planned), errors)
 }
 
 /// The nodes of `graph` as `planned` ([`plan_nodes`] of it), opening the engines they run on
-/// beside those of `reuse`; no object made ([`Object`]).
+/// beside those of `reuse`; no object made ([`Object`]). With them, the engines not opened: the
+/// nodes lack those.
 pub(super) fn make_nodes<'a>(
     graph: &Graph,
     lib: &'a Library,
     given: Given,
     reuse: &[Engine],
     planned: &[Planned],
-) -> Result<Making<'a>, Vec<Invalid>> {
+) -> (Making<'a>, Vec<Invalid>) {
     let devices = Devices::of(lib);
     let mut errors = vec![];
     let mut m = Making {
@@ -223,18 +250,15 @@ pub(super) fn make_nodes<'a>(
                 Err(e) => errors.push(e),
             }
         }
-        if !errors.is_empty() {
-            continue;
-        }
         add_node(&mut m, given, spec, decl.clone(), knobs.clone(), engines);
     }
-    if errors.is_empty() { Ok(m) } else { Err(errors) }
+    (m, errors)
 }
 
 /// What a node is made of but its knobs ([`Planned`]).
 type Checked = (Component, Vec<usize>, Vec<(usize, usize)>);
 
-/// What node `spec` is made of, or why it cannot be.
+/// What node `spec` is made of, or why that is not known; what else is refused of it in `errors`.
 fn checked(
     graph: &Graph,
     lib: &Library,
@@ -242,6 +266,7 @@ fn checked(
     units: &Units,
     devices: &Devices,
     spec: &NodeSpec,
+    errors: &mut Vec<Invalid>,
 ) -> Result<Checked, Invalid> {
     let wrong = |e: String| invalid(&spec.id, e);
     let id = &spec.id;
@@ -257,24 +282,41 @@ fn checked(
     check_declaration(&decl, lib).map_err(|e| wrong(format!("component `{}` declares itself wrongly: {e}", spec.component)))?;
     let (decl, own) = crate::features::strip(decl, &graph.without(id));
     let unit = if given.systems(id) { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
-    let unit = unit.ok_or_else(|| wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())))?;
+    if unit.is_none() {
+        errors.push(wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())));
+    }
     let group = !given.systems(id) && spec.unit.as_deref().and_then(|u| graph.topology.unit(u)).is_some_and(UnitSpec::is_group);
     let mut chosen = vec![];
-    for member in unit {
-        let on = choose(lib, devices, member, spec, &decl)?;
+    for member in unit.into_iter().flatten() {
+        let on = match choose(lib, devices, member, spec, &decl) {
+            Ok(on) => on,
+            Err(e) => {
+                errors.push(e);
+                chosen.clear();
+                break;
+            }
+        };
         if group && on.len() > 1 {
-            return Err(wrong("is on a work group, whose members each run it on one device; it names several".into()));
+            errors.push(wrong("is on a work group, whose members each run it on one device; it names several".into()));
+            chosen.clear();
+            break;
         }
         chosen.extend(on);
     }
+    let before = errors.len();
     if group || chosen.len() > 1 {
-        splits(&decl, group).map_err(|e| Invalid::unfit(id, e))?;
+        errors.extend(splits(&decl, group).err().map(|e| Invalid::unfit(id, e)));
     }
     if group && chosen.len() > 1
         && let Some(f) = decl.functions.iter().find(|f| matches!(f.domain, Domain::Items { .. }))
         && let Some((name, _)) = chosen.iter().map(|&(_, a)| &lib.apis()[a]).find(|(_, a)| !a.facts.native)
     {
-        return Err(Invalid::unfit(id, format!("is on a work group, and `{}` runs over the items of a piece, which `{name}` has no way to be given", f.name)));
+        errors.push(Invalid::unfit(id, format!("is on a work group, and `{}` runs over the items of a piece, which `{name}` has no way to be given", f.name)));
+    }
+    // Not run in shares, it has nothing to say of where the others would run: the checks after
+    // go on with the first.
+    if errors.len() > before {
+        chosen.truncate(1);
     }
     Ok((decl, own, chosen))
 }

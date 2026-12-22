@@ -1914,8 +1914,8 @@ impl Split {
         Ok(paused)
     }
 
-    /// Every producer's part checked as the caller's part is ([`Program::checked`]), no code and no
-    /// node object made: what makes each kept in its part, or every refusal found. A part a
+    /// Every producer's part checked as the caller's part is ([`Program::checked`]), no code
+    /// made: what makes each kept in its part, or every refusal found. A part a
     /// running producer of `producers` runs is checked on its engines, which its program
     /// compiled anew runs on.
     pub(crate) fn check_parts(
@@ -1930,9 +1930,10 @@ impl Split {
             let own = own_nodes(part);
             let reuse = producers.iter().find(|p| p.nodes == own).map_or(&[][..], |p| &p.engines[..]);
             let given = (&part.arrivals[..], gates, inputs);
-            let checked = plan_nodes(&part.graph, lib, given)
-                .and_then(|planned| Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, false)));
-            match checked {
+            let (planned, wrong) = plan_nodes(&part.graph, lib, given);
+            refused.extend(wrong);
+            let Some(planned) = planned else { continue };
+            match Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, false)) {
                 Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
             }
@@ -2006,6 +2007,7 @@ fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Inpu
     };
     if producer.fed.is_empty() {
         let shared = &producer.shared;
+        // The machine giving no thread: a failure of the start, no fault of the graph.
         shared.scheduler.staffed(&shared.task).map_err(|e| vec![invalid("a producer", e)])?;
         if on_arrival {
             arrivals.iter().for_each(|a| a.shared.read_by(shared));
@@ -2015,7 +2017,8 @@ fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Inpu
         line.runs = true;
         shared.rouse(&line);
     }
-    // A value the text gives is the first.
+    // A value the text gives is the first: whole elements, as made of its fields; refused only
+    // where the producer failed already, at run time.
     let own = inputs.iter().filter(|i| producer.fed.contains_key(&i.node));
     let given: Vec<_> = own.filter_map(|i| Some((&i.node, i.given()?))).collect();
     for (node, words) in given {

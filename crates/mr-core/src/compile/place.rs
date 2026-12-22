@@ -3,31 +3,42 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{DynNode, backend::Plan, model::{Access, Domain, Out, Read, Write}};
-use super::{Call, NodeState, bind::open_function, engines::Engine, failure::{Invalid, invalid}, nodes::open_functions, rounds::Rounds};
+use super::{
+    Call, Node, NodeState,
+    bind::open_function,
+    engines::Engine,
+    failure::{Invalid, invalid},
+    nodes::{Given, Object, open_functions},
+    rounds::Rounds,
+};
 
 /// The open functions whose callable value a native caller reads, with that caller's engine,
 /// per shadow the engines holding words code calling it runs on, and what is refused unless
 /// its node's object takes words ([`words_refused`]).
 type Placed = (HashMap<Call, usize>, HashMap<usize, HashSet<usize>>, Vec<(usize, Invalid)>);
 
-/// The refusals of placement that need a made object: each of `wanted` whose node's object does
-/// not take words ([`DynNode::takes_words`], which only the object says). Compilation's own
-/// failures, found once the objects are made after every other check passed.
-pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, dynamic: &[Box<dyn DynNode>]) -> Vec<Invalid> {
-    wanted.into_iter().filter(|(n, _)| !dynamic[*n].takes_words()).map(|(_, e)| e).collect()
+/// The refusals of placement only a node's object can give: each of `wanted` whose node's object
+/// does not take words ([`DynNode::takes_words`]). Those objects alone are made for it, and kept
+/// in `objects` for the program.
+pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, objects: &mut [Object], nodes: &[Node], given: Given) -> Vec<Invalid> {
+    let refused = |(n, refusal): (usize, Invalid)| match objects[n].made(&nodes[n], given) {
+        Ok(object) => (!object.takes_words()).then_some(refusal),
+        Err(e) => Some(e),
+    };
+    wanted.into_iter().filter_map(refused).collect()
 }
 
 /// Checks that every function has code for the engine it runs on, that the engine offers what
 /// it does, and that every value read on another engine can cross; returns the open functions
 /// whose callable value a native caller reads, with that caller's engine, and the engines
-/// shadows are called on. No node object is made yet: where only one can say whether it takes
-/// words, placement goes on as if it did, the refusal kept for when it is made.
+/// shadows are called on, and what it refuses. Where only a node's object can say whether it
+/// takes words, placement goes on as if it did, the refusal kept for [`words_refused`].
 pub(super) fn place(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
     states: &[NodeState],
-) -> Result<Placed, Vec<Invalid>> {
+) -> (Placed, Vec<Invalid>) {
     let mut p = Placing {
         plan,
         engines,
@@ -57,7 +68,7 @@ pub(super) fn place(
         }
     }
     given_along(plan, &mut p.shadow_engines);
-    if p.errors.is_empty() { Ok((p.native_open, p.shadow_engines, p.words)) } else { Err(p.errors) }
+    ((p.native_open, p.shadow_engines, p.words), p.errors)
 }
 
 /// [`place`] under way.

@@ -276,16 +276,18 @@ fn a_member_crashing_fails_the_run_naming_the_node() {
     }
 }
 
+/// Every refusal of `g`, no code of it made.
+fn said(g: &Graph, lib: &Library) -> Vec<String> {
+    Program::refused(g, lib, Options::default()).iter().map(|e| e.to_string()).collect()
+}
+
 /// What a program states, and how the refusal of it begins.
 type Case<'a> = (&'a dyn Fn(&Structure), &'a str);
 
 #[test]
 fn what_is_not_split_is_refused_saying_why() {
     let lib = library();
-    let refused = |state: &dyn Fn(&Structure)| -> Vec<String> {
-        let g = mr_testing::built_in(&lib, state);
-        Program::refused(&g, &lib, Options::default()).iter().map(|e| e.to_string()).collect()
-    };
+    let refused = |state: &dyn Fn(&Structure)| said(&mr_testing::built_in(&lib, state), &lib);
     // The frame: its size, its tiles, a colour for each of its cells.
     fn given(s: &Structure) -> [Node<'_>; 2] {
         let view = s.input("camera data").named("view");
@@ -380,10 +382,45 @@ fn what_is_not_split_is_refused_saying_why() {
     for (state, why) in cases {
         let said = refused(state);
         assert!(said.iter().any(|e| e.starts_with(why)), "{why}: {said:?}");
+        // Beside a node of no type to do with it, wrongly made: each says what it says alone.
+        let beside = refused(&|s| {
+            state(s);
+            s.node("binomial_blur").named("other").knob("zz", 1);
+        });
+        let (other, rest): (Vec<_>, Vec<_>) = beside.into_iter().partition(|e| e.starts_with("other: "));
+        assert_eq!(rest, said);
+        let unbound = |port| format!("other: needs input `{port}`, which is not connected");
+        let mut faults = vec!["other: `binomial_blur` has no knob `zz`".to_string()];
+        // A node of no type leaves nothing to say of what is bound.
+        if !why.starts_with("bare: ") {
+            faults.extend(["colour", "view"].map(unbound));
+        }
+        assert_eq!(other, faults, "{why}");
     }
     let empty = Structure::default();
     empty.work_group(&[]);
     assert_eq!(empty.graph().unwrap_err(), "a work group of no unit");
+}
+
+/// A work group a graph states of a unit that is not there: refused once, by the group, beside
+/// whatever else is wrong; what is placed on it is said nothing of.
+#[test]
+fn a_member_that_is_not_there_is_refused_beside_another() {
+    let lib = library();
+    let mut g = split(&graph("spine"), "shade", "hits", "colour", 2);
+    assert_eq!(said(&g, &lib), Vec::<String>::new());
+    let group = g.topology.units.iter_mut().find(|u| u.is_group()).expect("a work group");
+    group.members = vec!["gone".into()];
+    assert_eq!(said(&g, &lib), ["all: a work group of unit `gone`, which is not there"]);
+    g.nodes.push(node_of("other", "fxaa"));
+    assert_eq!(
+        said(&g, &lib),
+        [
+            "all: a work group of unit `gone`, which is not there",
+            "other: needs input `colour`, which is not connected",
+            "other: needs input `view`, which is not connected",
+        ]
+    );
 }
 
 #[test]

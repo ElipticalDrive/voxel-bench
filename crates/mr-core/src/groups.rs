@@ -223,6 +223,8 @@ fn refused(graph: &Graph, lib: &Library) -> Vec<Invalid> {
             }
             let takes = port.member(part);
             match output(graph, lib, from) {
+                // A generic part of no type is refused itself.
+                Err(_) if graph.nodes.iter().any(|n| n.id == from.node && crate::split::untyped(n, lib)) => {}
                 Err(e) => refuse(format!("its member `{member}`: {e}")),
                 Ok(gives) if gives.ty != takes.ty => refuse(format!(
                     "mismatched types: {from} carries {}, its member `{member}` takes {}",
