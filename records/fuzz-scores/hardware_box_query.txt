@@ -6,17 +6,7 @@ hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GP
 		3275/4092	1
 		3317/4092	1
 	query.hits	kind t	4-5
-hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
-	query.hits	equal	4-5
-		3275/4092	1
-		3317/4092	1
-	query.hits	kind t	4-5
 hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; fed by cell_boxes, random_changes)
-	query.hits	equal	4-5
-		3362/4092	1
-		3457/4092	1
-	query.hits	kind t	4-5
-hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; query gives no orientation; fed by cell_boxes, random_changes)
 	query.hits	equal	4-5
 		3362/4092	1
 		3457/4092	1

@@ -13,12 +13,6 @@ slab_cell_walk vs brute_walk (scalar on cpu; query contacts; fed by brick_map, r
 	query.hits	kind orientation	4-5
 	query.hits	kind t	4-5
 	query.hits	kind wrong cell	4-5
-slab_cell_walk vs brute_walk (scalar on cpu; query contacts; query gives no orientation; fed by brick_map, random_changes)
-	query.hits	equal	4-5
-		3938/4092	1
-		4009/4092	1
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4-5
 slab_cell_walk vs brute_walk (scalar on cpu; query contacts; volume offers no cursor; fed by cell_map, random_changes)
 	query.hits	equal	4-5
 		3928/4092	1
@@ -26,23 +20,7 @@ slab_cell_walk vs brute_walk (scalar on cpu; query contacts; volume offers no cu
 	query.hits	kind orientation	4-5
 	query.hits	kind t	4-5
 	query.hits	kind wrong cell	4-5
-slab_cell_walk vs brute_walk (scalar on cpu; query contacts; volume offers no cursor; query gives no orientation; fed by cell_map, random_changes)
-	query.hits	equal	4-5
-		3938/4092	1
-		4009/4092	1
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4-5
-slab_cell_walk vs brute_walk (scalar on cpu; query gives no orientation; fed by brick_map, random_changes)
-	query.hits	equal	4-5
-		4088/4092	1
-		4092/4092	1
-	query.hits	kind wrong cell	4
 slab_cell_walk vs brute_walk (scalar on cpu; volume offers no cursor; fed by cell_map, random_changes)
-	query.hits	equal	4-5
-		4088/4092	1
-		4092/4092	1
-	query.hits	kind wrong cell	4
-slab_cell_walk vs brute_walk (scalar on cpu; volume offers no cursor; query gives no orientation; fed by cell_map, random_changes)
 	query.hits	equal	4-5
 		4088/4092	1
 		4092/4092	1
@@ -60,12 +38,6 @@ slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; q
 	query.hits	kind orientation	4-5
 	query.hits	kind t	4-5
 	query.hits	kind wrong cell	4-5
-slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; query gives no orientation; fed by brick_map, random_changes)
-	query.hits	equal	4-5
-		3280/4092	1
-		3309/4092	1
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4-5
 slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; volume offers no cursor; fed by bitmask_bricks, random_changes)
 	query.hits	equal	4-5
 		3280/4092	1
@@ -73,25 +45,7 @@ slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; q
 	query.hits	kind orientation	4-5
 	query.hits	kind t	4-5
 	query.hits	kind wrong cell	4-5
-slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; volume offers no cursor; query gives no orientation; fed by bitmask_bricks, random_changes)
-	query.hits	equal	4-5
-		3280/4092	1
-		3309/4092	1
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4-5
-slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query gives no orientation; fed by brick_map, random_changes)
-	query.hits	equal	4-5
-		3271/4092	1
-		3317/4092	1
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4
 slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; volume offers no cursor; fed by bitmask_bricks, random_changes)
-	query.hits	equal	4-5
-		3271/4092	1
-		3317/4092	1
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4
-slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; volume offers no cursor; query gives no orientation; fed by bitmask_bricks, random_changes)
 	query.hits	equal	4-5
 		3271/4092	1
 		3317/4092	1
