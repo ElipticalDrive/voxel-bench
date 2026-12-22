@@ -804,6 +804,28 @@ pub fn as_reference_at(
     Some(run())
 }
 
+/// The graph `text` with each node it feeds from its inputs alone that `reference` holds under
+/// the same name (the point of view both render from) made the reference's component there.
+pub fn with_the_camera_of(text: &str, reference: &Graph) -> Graph {
+    let g = Graph::parse(text).unwrap();
+    let sources = |g: &Graph| -> Vec<mr_core::graph::NodeSpec> {
+        let fed_by_a_node = |n: &&mr_core::graph::NodeSpec| {
+            g.edges.iter().any(|e| e.to.node == n.id && g.nodes.iter().any(|m| m.id == e.from.node))
+        };
+        g.nodes.iter().filter(|n| !fed_by_a_node(n)).cloned().collect()
+    };
+    let theirs = sources(reference);
+    let mut made = text.to_string();
+    for ours in sources(&g) {
+        let Some(t) = theirs.iter().find(|t| t.id == ours.id) else { continue };
+        let line = |c: &str| format!("node {} = {c}", ours.id);
+        assert!(text.lines().any(|l| l == line(&ours.component)), "{}: not a line of its own", ours.id);
+        made = made.replace(&line(&ours.component), &line(&t.component));
+    }
+    assert_ne!(made, text, "no source shared with the reference");
+    Graph::parse(&made).unwrap()
+}
+
 /// The tests' world chosen for every input of `g` it feeds: (input, world), as the program
 /// around a graph says which world feeds an input.
 pub fn worlds_chosen(g: &Graph) -> Vec<(String, String)> {

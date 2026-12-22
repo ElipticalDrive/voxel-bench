@@ -202,32 +202,10 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
         let r = mr_testing::graph(&format!("{reference}.graph"));
         // Both fed the reference's camera: what is compared is the technique, within the bound
         // its own components state given equal inputs.
-        let g = with_the_camera_of(&mr_testing::graph_text(&format!("{name}.graph")), &r);
+        let g = mr_testing::with_the_camera_of(&mr_testing::graph_text(&format!("{name}.graph")), &r);
         let steps = mr_testing::rounding_bound(&lib, &g);
         if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
             ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));
         }
     }
-}
-
-/// The graph `text` with each node it feeds from its inputs alone that `reference` holds under
-/// the same name (the point of view both render from) made the reference's component there.
-fn with_the_camera_of(text: &str, reference: &Graph) -> Graph {
-    let g = Graph::parse(text).unwrap();
-    let sources = |g: &Graph| -> Vec<mr_core::graph::NodeSpec> {
-        let fed_by_a_node = |n: &&mr_core::graph::NodeSpec| {
-            g.edges.iter().any(|e| e.to.node == n.id && g.nodes.iter().any(|m| m.id == e.from.node))
-        };
-        g.nodes.iter().filter(|n| !fed_by_a_node(n)).cloned().collect()
-    };
-    let theirs = sources(reference);
-    let mut made = text.to_string();
-    for ours in sources(&g) {
-        let Some(t) = theirs.iter().find(|t| t.id == ours.id) else { continue };
-        let line = |c: &str| format!("node {} = {c}", ours.id);
-        assert!(text.lines().any(|l| l == line(&ours.component)), "{}: not a line of its own", ours.id);
-        made = made.replace(&line(&ours.component), &line(&t.component));
-    }
-    assert_ne!(made, text, "no source shared with the reference");
-    Graph::parse(&made).unwrap()
 }

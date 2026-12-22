@@ -15,12 +15,13 @@ const STRENGTH: f32 = 2.0;
 const LIGHTS: &str = "cells.lighting.lights";
 
 /// The graph shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
-/// world's lights set apart ([`LIGHTS`]).
+/// world's lights set apart ([`LIGHTS`]); its view asks the lights' size (the feature `extent`),
+/// without which each light is seen at its centre.
 fn graph(shade: &str, gpu: bool) -> String {
     let on = if gpu { " in gpu" } else { "" };
     let kernel = if gpu { "kernel gpu = gpu\n" } else { "" };
     format!(
-        "{kernel}input view : camera data w={SIDE} h={SIDE} x=3 y=3 z=-1.5 tx=2.5 ty=0.8 tz=0.5\n\
+        "{kernel}input view : camera data w={SIDE} h={SIDE} x=3 y=3 z=-1.5 tx=2.5 ty=0.8 tz=0.5 extent=1\n\
          input cells : world\n\
          node cam = pinhole_camera\nnode store = dense_grid\n\
          node walk = dda{on}\nnode prim = primary{on}\nnode shade = {shade}{on} rays=16\n\

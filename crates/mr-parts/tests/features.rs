@@ -157,12 +157,12 @@ fn show_lists_each_outputs_features() {
         said
     };
     let said = show(text.clone());
-    assert!(said.contains("# output node image features: supported lighting; left out none; does not apply none; not supported media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("# output node image features: supported lighting; left out none; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
     // The view not requesting lighting: left out; an output beside it supporting none (lit, the
     // hits would be refused: support holds per output).
     let said = show(format!("{}output hits = prim.hits\n", text.replacen(" lighting=1", " lighting=0", 1)));
-    assert!(said.contains("# output node image features: supported lighting; left out lighting; does not apply none; not supported media, mip_levels, textures, transparency\n"), "{said}");
-    assert!(said.contains("# output node hits features: supported none; left out none; does not apply lighting, media, mip_levels, textures, transparency; not supported none\n"), "{said}");
+    assert!(said.contains("# output node image features: supported lighting; left out lighting; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("# output node hits features: supported none; left out none; does not apply extent, lighting, media, mip_levels, textures, transparency; not supported none\n"), "{said}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
