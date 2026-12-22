@@ -1,6 +1,6 @@
 //! Input nodes: the caller's way of talking to the renderer, in the graph's own representation
 //! (see [`crate::graph`]). An input node is a system node of a stored type the library
-//! carries: one function, once a frame, handing on the value its caller set last (in its
+//! carries: one function, once a run, handing on the value its caller set last (in its
 //! stored form, so it crosses to a worker process like everything else), else the value the
 //! graph text gives. Setting it remakes no node and builds nothing: it is a value, not a knob.
 use std::{any::TypeId, sync::Arc};
@@ -351,7 +351,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Input>)
 }
 
 impl Input {
-    /// Its declaration: its type out, one function once a frame writing it whole, with no code
+    /// Its declaration: its type out, one function once a run writing it whole, with no code
     /// of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
         Component {
@@ -389,7 +389,7 @@ pub(crate) struct Giver {
 }
 
 impl Giver {
-    /// Takes `words`, as its knobs make them, as its value from the next frame, or says
+    /// Takes `words`, as its knobs make them, as its value from the next run, or says
     /// why they are not one; whether they differ from the value it held.
     pub(crate) fn set(&mut self, words: Arc<[u32]>) -> Result<bool, String> {
         let stored = self.port.stored.expect("an input's type is stored");

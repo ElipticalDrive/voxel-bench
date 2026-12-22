@@ -277,7 +277,7 @@ pub enum Bind {
     /// by the code, from zero) only where the system asks for them (the scatter read after
     /// rounds it joins); otherwise unbound (`None`) and the back end keeps its own.
     Keys(usize),
-    /// Whether a slot of [`Plan::empty`] holds its type's empty value this frame (one word,
+    /// Whether a slot of [`Plan::empty`] holds its type's empty value this run (one word,
     /// read: 1 if it does, else 0).
     Empty(usize),
 }
@@ -492,10 +492,10 @@ pub struct Plan {
     /// The nodes, in the order of the compiled graph.
     pub nodes: Vec<PlanNode>,
     /// Per slot, the (node, function) writing it. A late slot's is its source's, which wrote
-    /// it in the frame before.
+    /// it in the run before.
     pub writer: HashMap<usize, (usize, usize)>,
     /// The slots bound by edges marked `late`, each with the slot it carries from the previous
-    /// frame (its source): an output's, or another late slot's (a value two frames old).
+    /// run (its source): an output's, or another late slot's (a value two runs old).
     pub late: HashMap<usize, usize>,
     /// Slots given, before the first round of the rounds feeding them, the value another slot
     /// (their source) holds then: the first value of an input fed by an iterated edge whose
@@ -504,13 +504,13 @@ pub struct Plan {
     pub copies: HashMap<usize, usize>,
     /// Per slot, its port (for its stored form).
     pub ports: Vec<Port>,
-    /// Nodes the system made as others' state as it stood at the end of the frame before (what
+    /// Nodes the system made as others' state as it stood at the end of the run before (what
     /// a late edge carrying open functions calls), each with that other node: the same
     /// component and code, its open functions only, its state given by the system.
     pub shadow: HashMap<usize, usize>,
-    /// Slots carrying open functions that hold their type's empty value in some frames, each
+    /// Slots carrying open functions that hold their type's empty value in some runs, each
     /// with the system's node of that value ([`crate::Empty`]): code calling through the slot
-    /// calls that node's functions in a frame in which [`Bind::Empty`] of the slot is 1.
+    /// calls that node's functions in a run in which [`Bind::Empty`] of the slot is 1.
     pub empty: HashMap<usize, usize>,
     /// The reads fused: (node, function, input) whose value the reader computes in place by
     /// calling the writer's function at the reader's own index, compiled in, instead of

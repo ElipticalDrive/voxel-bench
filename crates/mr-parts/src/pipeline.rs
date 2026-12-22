@@ -144,7 +144,7 @@ impl Checked {
             let set = self.pipeline.program.set_input(name, element, words.clone());
             crate::feed::taken(set, &self.pipeline.program)?;
         }
-        let ours = self.pipeline.program.frame()?;
+        let ours = self.pipeline.program.next_values()?;
         if let Some(c) = &mut self.check
             && let Err(why) = c.compare(values, &ours)
         {
@@ -261,7 +261,7 @@ impl Check {
     /// was given before the frame compared. Why it failed, if it did.
     pub fn feed(&mut self, given: Vec<InputValue>) -> Result<(), Failure> {
         self.give(given)?;
-        self.reference.frame().map(drop)
+        self.reference.next_values().map(drop)
     }
 
     /// The reference given the values `given`, those of inputs it has not passed over, each
@@ -284,7 +284,7 @@ impl Check {
     fn compare_frame(&mut self, ours: &[Output]) {
         // The stored form by the reference's own ports (the same types as the pipeline's, by
         // name), the parts each holds counted: a type holding fewer than all has no name of its own.
-        let theirs = match self.reference.frame_stored() {
+        let theirs = match self.reference.next_stored() {
             Ok(t) => t,
             Err(f) => {
                 self.failed = Some(f.to_string());

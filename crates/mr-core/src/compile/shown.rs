@@ -4,9 +4,9 @@ use crate::{Value, check::Stated};
 use super::Program;
 
 impl Program {
-    /// The callable value of the open function observed as `name` in the last frame (the
+    /// The callable value of the open function observed as `name` in the last run (the
     /// edge type's Rust value, as its native readers get it), or why there is none: no such
-    /// observation, no frame yet, or the facts of where the function runs.
+    /// observation, no run yet, or the facts of where the function runs.
     pub fn handle(&self, name: &str) -> Result<&Value, String> {
         let (_, slot) = self
             .handles
@@ -102,7 +102,7 @@ impl Program {
     }
 
     /// Its joining parts: one for each group whose members read together are made by several
-    /// nodes, in the order the graph states the groups ([`crate::groups`]). Within a frame one
+    /// nodes, in the order the graph states the groups ([`crate::groups`]). Within a run one
     /// has nothing to wait for, so no function among [`Program::calls`].
     pub fn joins(&self) -> &[crate::groups::Join] {
         &self.joins
@@ -140,7 +140,7 @@ impl Program {
         all
     }
 
-    /// The functions run each frame, in order, as `node.function` (fused writers are not
+    /// The functions of a run, in order, as `node.function` (fused writers are not
     /// among them unless something reads their output stored).
     pub fn calls(&self) -> Vec<String> {
         self.schedule
@@ -149,61 +149,61 @@ impl Program {
             .collect()
     }
 
-    /// How many times the last frame waited for a device (to read a value back, or to check a
+    /// How many times the last run waited for a device (to read a value back, or to check a
     /// unit's end).
     pub fn waits(&self) -> usize {
         self.waits
     }
 
-    /// How many bytes the last frame wrote from the host to devices (values and states put
-    /// there): only the words differing from those last sent into a buffer kept across frames,
-    /// so a frame in which no value changed writes none.
+    /// How many bytes the last run wrote from the host to devices (values and states put
+    /// there): only the words differing from those last sent into a buffer kept across runs,
+    /// so a run in which no value changed writes none.
     pub fn uploaded(&self) -> usize {
         self.uploaded
     }
 
-    /// How many bytes the last frame read back from devices to the host (values, counts,
+    /// How many bytes the last run read back from devices to the host (values, counts,
     /// checks and states).
     pub fn downloaded(&self) -> usize {
         self.downloaded
     }
 
-    /// How many values the last frame read back to the host for its outputs and the producers
-    /// reading it: an output given last frame's value again, its writer not run since it was
+    /// How many values the last run read back to the host for its outputs and the producers
+    /// reading it: an output given the last run's value again, its writer not run since it was
     /// read, is handed its words as read then, not read again.
     pub fn outputs_read(&self) -> usize {
         self.outputs_read
     }
 
-    /// How many words the last frame copied into the values it handed its outputs and the
+    /// How many words the last run copied into the values it handed its outputs and the
     /// producers reading it: each word of a value read once, from the slot's Rust value or
     /// from what the device gave back; none for a value handed out again as read before.
     pub fn words_copied(&self) -> usize {
         self.words_copied
     }
 
-    /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
+    /// The functions the last run called, in order, as `node.function`, each as often as it ran
     /// (in rounds, once a round): a pure function reading the same values and state as when it
     /// last ran is not run again, its outputs keeping their values.
     pub fn ran(&self) -> Vec<String> {
         self.unchanged.ran.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
     }
 
-    /// With `Options::time_functions` on, each function the last frame ran, as `node.function`
+    /// With `Options::time_functions` on, each function the last run called, as `node.function`
     /// in the order first run, and its wall time: summed over its runs (rounds, a split's shares
-    /// with their join), measured on the thread running the frame (a function's own threads are
+    /// with their join), measured on the thread making the run (a function's own threads are
     /// inside its time, not summed); none where it ran on a device, whose time is not measured
     /// (the host's wait is not the function's). Off, empty.
     pub fn times(&self) -> Vec<(String, Option<std::time::Duration>)> {
         self.times.iter().map(|&((n, f), t)| (self.plan.name(n, f), t)).collect()
     }
 
-    /// How many rounds the last frame ran, over every block of iterated edges.
+    /// How many rounds the last run made, over every block of iterated edges.
     pub fn rounds(&self) -> usize {
         self.rounds_run
     }
 
-    /// How many times the last frame ran a unit (consecutive calls on one engine holding words,
+    /// How many units the last run made (consecutive calls on one engine holding words,
     /// driven from its device): a unit run again, its emission having outgrown its room or a
     /// state having grown, counted again.
     pub fn units(&self) -> usize {

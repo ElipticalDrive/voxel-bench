@@ -1,4 +1,4 @@
-//! Why a graph cannot run and why a frame failed; crashes contained.
+//! Why a graph cannot run and why a run failed; crashes contained.
 
 use super::Program;
 
@@ -87,9 +87,9 @@ impl std::fmt::Display for Invalid {
     }
 }
 
-/// A frame that failed (a crash in a node's call or in the system itself): where, and why.
+/// A run that failed (a crash in a node's call or in the system itself): where, and why.
 /// Defined behaviour: the program lives on and keeps giving this failure for every later
-/// frame, since its state may be half-written; compiling the graph again starts it anew (a
+/// run, since its state may be half-written; compiling the graph again starts it anew (a
 /// held renderer restarts: [`crate::Isolated::restart`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -106,13 +106,13 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// A node's refusal of an input, carried out of the frame as a contained crash is (by
+/// A node's refusal of an input, carried out of the run as a contained crash is (by
 /// [`refuse`]), read there as `refused: REASON`.
 struct Refusal(String);
 
 /// For a node's native code (any form it runs in: the node's own calls, unfused, or fused into
 /// a generated build): refuses an input outside what the node accepts, with `reason`, and
-/// never returns. The frame fails as a crash does, naming the node the system was calling into
+/// never returns. The run fails as a crash does, naming the node the system was calling into
 /// (or the calls running), with the reason `refused: REASON`, the very text a refusal marked
 /// by code in an API holding words gives ([`crate::DynNode::refused`]); the program stays
 /// failed. Nothing is printed: the panic hook is not run. A plain panic stays `panicked: ...`.
@@ -135,20 +135,20 @@ pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 }
 
 impl Program {
-    /// Why a frame failed, if one did: every later frame gives the same failure.
+    /// Why a run failed, if one did: every later run gives the same failure.
     pub fn failure(&self) -> Option<&Failure> {
         self.failed.as_ref()
     }
 
-    /// Runs `frame` with a crash in it contained: it becomes this program's failure, naming
+    /// Runs `run` with a crash in it contained: it becomes this program's failure, naming
     /// the calls running then (or the system), and the program lives on, failed.
-    pub(super) fn contained<T>(&mut self, frame: impl FnOnce(&mut Self) -> T) -> Result<T, Failure> {
+    pub(super) fn contained<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> Result<T, Failure> {
         if let Some(f) = &self.failed {
             return Err(f.clone());
         }
         self.running.clear();
         self.inside = None;
-        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut *self)));
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut *self)));
         out.map_err(|panic| {
             let running = self
                 .running

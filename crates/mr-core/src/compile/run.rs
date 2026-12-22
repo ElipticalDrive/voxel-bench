@@ -1,11 +1,13 @@
-//! Running a frame: the schedule's functions in order, what it gives.
+//! The caller asking for the next values of its outputs: one run of a part of the graph, the
+//! schedule's functions in order, and what it gives. The scheduler runs a producer's part by
+//! asking its program the same way ([`crate::scheduler`]); no part is run otherwise.
 
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{asynchronous, model::{Access, Domain, Read}};
 use super::{ALL, Program, bind::written, failure::Failure};
 
-/// One output of a frame: the output node's name, its type ([`crate::Port::category_name`]), its
+/// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
 /// height. The program outside decides how to show or save it. Its words are shared with the
 /// program, which hands the same words out again while their slot is not written.
@@ -30,7 +32,7 @@ pub struct Output {
 /// An output where it lives: the device's buffer holding it in its type's stored form (its
 /// first `words` words, `stored.words` per element, element after element as the grid's rows
 /// run), for a reader sharing that device to bind. The handle keeps the buffer alive; what it
-/// holds is the frame's value until the program runs again (its next frame, or a change that
+/// holds is the run's value until the program runs again (its next run, or a change that
 /// runs its functions), which may write the same buffer.
 #[derive(Clone)]
 pub struct Lives {
@@ -61,64 +63,55 @@ impl PartialEq for Lives {
 
 impl Eq for Lives {}
 
-/// One output of a frame as [`Program::frame_stored`] gives it: its name, its words (shared as
+/// One output of a run as [`Program::next_stored`] gives it: its name, its words (shared as
 /// [`Output::words`] are) and its type's stored form.
 pub type StoredOutput = (String, Arc<[u32]>, crate::Stored);
 
 impl Program {
-    /// Makes one frame and gives every output ([`Output`]) asked for (all unless
-    /// [`Program::want_outputs`] names fewer), or why the frame failed.
-    pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
-        crate::tally::time("frame", None, || self.frame_untallied())
-    }
-
-    fn frame_untallied(&mut self) -> Result<Vec<Output>, Failure> {
-        self.parts.clear();
-        self.part("feed the producers", Program::feed_producers);
-        self.contained(|p| {
-            p.run();
-            p.part("give to the producers", Program::give);
-            let outputs: Vec<_> = p.outputs.iter().filter(|o| p.wants(&o.0)).cloned().collect();
-            p.part("read the outputs back", |p| {
-                outputs
-                    .into_iter()
-                    .map(|(name, slot)| {
-                        let lives = if p.lives(&name) { p.where_it_lives(slot) } else { None };
-                        let words = match lives {
-                            Some(_) => Arc::from([]),
-                            None => p.output_words(slot),
-                        };
-                        let port = &p.plan.ports[slot];
-                        let parts = crate::parts::names(port, port.held()).into_iter().map(String::from).collect();
-                        Output { name, ty: port.category_name(), parts, words, extent: p.slots[slot].extent, lives }
-                    })
-                    .collect()
-            })
+    /// The next value of every output asked for ([`Output`]; all unless
+    /// [`Program::want_outputs`] names fewer), made by one run of the caller's part on the thread
+    /// asking, or why it failed. It waits for no other part: an asynchronous edge gives it the
+    /// value that is there.
+    pub fn next_values(&mut self) -> Result<Vec<Output>, Failure> {
+        self.next_as(|p, name, slot| {
+            let lives = if p.lives(&name) { p.where_it_lives(slot) } else { None };
+            let words = match lives {
+                Some(_) => Arc::from([]),
+                None => p.output_words(slot),
+            };
+            let port = &p.plan.ports[slot];
+            let parts = crate::parts::names(port, port.held()).into_iter().map(String::from).collect();
+            Output { name, ty: port.category_name(), parts, words, extent: p.slots[slot].extent, lives }
         })
     }
 
-    /// Runs one frame and gives every output in it asked for ([`Program::want_outputs`]): its
-    /// words (also of those asked for where they live) and its type's stored form (words of one element, measure); or why the frame failed.
-    pub fn frame_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
-        crate::tally::time("frame", None, || self.frame_stored_untallied())
+    /// The next value of every output asked for ([`Program::next_values`]) as its words (also of
+    /// those asked for where they live) and its type's stored form (words of one element,
+    /// measure).
+    pub fn next_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
+        self.next_as(|p, name, slot| {
+            let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
+            (name, p.output_words(slot), stored)
+        })
     }
 
-    fn frame_stored_untallied(&mut self) -> Result<Vec<StoredOutput>, Failure> {
-        self.parts.clear();
-        self.part("feed the producers", Program::feed_producers);
-        self.contained(|p| {
-            p.run();
-            p.part("give to the producers", Program::give);
-            let outputs: Vec<_> = p.outputs.iter().filter(|o| p.wants(&o.0)).cloned().collect();
-            p.part("read the outputs back", |p| {
-                outputs
-                    .into_iter()
-                    .map(|(name, slot)| {
-                        let stored = p.plan.ports[slot].stored.expect("checked: an output is stored");
-                        (name, p.output_words(slot), stored)
-                    })
-                    .collect()
-            })
+    /// One run of its part: takes what arrived from the producers it reads, runs the schedule,
+    /// gives the producers reading it theirs, and gives each output asked for as `of` says it
+    /// (its name and slot). Where the schedule is deterministic, its producers run after it.
+    fn next_as<T>(&mut self, mut of: impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
+        crate::tally::time("run", None, || {
+            self.parts.clear();
+            self.part("feed the producers", Program::feed_producers);
+            let out = self.contained(|p| {
+                p.run();
+                p.part("give to the producers", Program::give);
+                let outputs: Vec<_> = p.outputs.iter().filter(|o| p.wants(&o.0)).cloned().collect();
+                p.part("read the outputs back", |p| outputs.into_iter().map(|(name, slot)| of(p, name, slot)).collect())
+            })?;
+            if self.options.deterministic && !self.producers.is_empty() {
+                self.part("run the producers", |p| asynchronous::round(&p.producers));
+            }
+            Ok(out)
         })
     }
 
@@ -145,15 +138,15 @@ impl Program {
     }
 
     /// Slot `slot`'s value in its stored form for an output or a producer: the words last read
-    /// back from it again, shared, not copied, when they were read this frame (after its run,
-    /// for a producer and then an output), or this frame gave it last frame's value (its writer
+    /// back from it again, shared, not copied, when they were read this run (after its run,
+    /// for a producer and then an output), or this run gave it the last run's value (its writer
     /// not run) and no run of its writer wrote it since they were read; else read now into the
     /// slot's scratch memory and copied once into the shared words: into the memory of the words
     /// read last if nothing outside holds them and they are as long, else into new memory.
     fn output_words(&mut self, slot: usize) -> Arc<[u32]> {
-        let (writes, frame) = (self.unwritten(slot), self.frames_run);
+        let (writes, run) = (self.unwritten(slot), self.runs_begun);
         let last = self.read.remove(&slot);
-        if let Some((w, f, words)) = &last && (*f == frame || Some(*w) == writes) {
+        if let Some((w, f, words)) = &last && (*f == run || Some(*w) == writes) {
             let words = words.clone();
             self.read.insert(slot, last.expect("matched"));
             return words;
@@ -171,11 +164,11 @@ impl Program {
             None => Arc::from(&read[..]),
         };
         self.scratch[slot] = read;
-        self.read.insert(slot, (self.writes(slot), frame, words.clone()));
+        self.read.insert(slot, (self.writes(slot), run, words.clone()));
         words
     }
 
-    /// Runs `run`, part `name` of the frame outside its functions: with
+    /// Runs `run`, part `name` of the run outside its functions: with
     /// `Options::time_functions` on, its wall time is added to the part's ([`Program::parts`]).
     /// Off, `run` alone.
     pub(crate) fn part<T>(&mut self, name: &'static str, run: impl FnOnce(&mut Program) -> T) -> T {
@@ -196,31 +189,31 @@ impl Program {
         }
     }
 
-    /// With `Options::time_functions` on, each part of the last shot taking a frame outside the
+    /// With `Options::time_functions` on, each part of the last shot asking for values outside the
     /// functions it ran (setting knobs and inputs, feeding producers, taking builds, carrying
     /// values over, comparing built code, reading outputs back), by name in the order first
-    /// run, and its wall time on the thread running the frame. Off, empty.
+    /// run, and its wall time on the thread making the run. Off, empty.
     pub fn parts(&self) -> Vec<(String, std::time::Duration)> {
         self.parts.iter().map(|&(n, t)| (n.to_string(), t)).collect()
     }
 
-    /// With `Options::time_functions` on, the wall time of the last shot taking a frame: its
+    /// With `Options::time_functions` on, the wall time of the last shot asking for values: its
     /// functions' measured times and its parts ([`Program::parts`]) are inside it. Off, none.
     pub fn shot_time(&self) -> Option<std::time::Duration> {
         self.shot
     }
 
-    /// Whether the times of a frame's functions and parts are measured.
+    /// Whether the times of a run's functions and parts are measured.
     pub(crate) fn timing(&self) -> bool {
         self.options.time_functions
     }
 
-    /// Keeps `took`, the wall time of the last shot taking a frame, if timing.
+    /// Keeps `took`, the wall time of the last shot taking a run, if timing.
     pub(crate) fn shot_took(&mut self, took: std::time::Duration) {
         self.shot = self.timing().then_some(took);
     }
 
-    /// After a frame: what it gives the producers reading it joins what waits for them.
+    /// After a run: what it gives the producers reading it joins what waits for them.
     fn give(&mut self) {
         let Some((gives, given)) = self.gives.take() else { return };
         let mut words: HashMap<&str, asynchronous::Words> = HashMap::new();
@@ -234,9 +227,9 @@ impl Program {
         self.gives = Some((gives, given));
     }
 
-    /// Per source node in the frame read by a producer, or input node alone on its side of an
+    /// Per source node in the run read by a producer, or input node alone on its side of an
     /// asynchronous edge, the most values a part reading it never took because a newer value
-    /// (the frame's, the caller's) replaced them as they waited. Reported by the edge as drawn:
+    /// (the run's, the caller's) replaced them as they waited. Reported by the edge as drawn:
     /// under its source node, whatever gates stand on it.
     pub fn replaced(&self) -> Vec<(String, u64)> {
         let mut all = self.gives.as_ref().map_or(vec![], |(g, _)| g.replaced());
@@ -245,12 +238,12 @@ impl Program {
     }
 
     /// Tells every producer this program reads that it runs; a producer that failed
-    /// fails the program with its failure. The frame and a producer reading producers alike.
+    /// fails the program with its failure. The run and a producer reading producers alike.
     fn feed_producers(&mut self) {
         if self.failed.is_some() {
             return;
         }
-        self.failed = self.feeds.iter().find_map(|f| f.frame());
+        self.failed = self.feeds.iter().find_map(asynchronous::Feed::next);
     }
 
     /// Tells every producer this program reads that it runs, taking nothing: a program run only
@@ -267,8 +260,8 @@ impl Program {
         self.feeds.iter().any(asynchronous::Feed::waiting)
     }
 
-    /// Per source node of an asynchronous edge, how many of its values have arrived in frames
-    /// so far (each in one frame; a frame in which none arrived holds the empty value). Reported
+    /// Per source node of an asynchronous edge, how many of its values have arrived in runs
+    /// so far (each in one run; a run in which none arrived holds the empty value). Reported
     /// by the edge as drawn: under its source node, the values its reader took, whatever gates
     /// stand on it (their part taking a value is no arrival).
     pub fn arrived(&self) -> Vec<(String, u64)> {
@@ -295,17 +288,17 @@ impl Program {
         asynchronous::asked_in_runs(&self.producers)
     }
 
-    /// Whether every producer it owns runs nothing until something changes for it (the frame
-    /// runs, the caller sets something): each waits and nothing woke it since it began to, or
-    /// its thread ended. What the producers did so far is then all they do.
+    /// Whether every producer it owns runs nothing until something changes for it (the caller
+    /// asks for values or sets something): each waits, seen at one moment, and none roused
+    /// another. What the producers did so far is then all they do.
     pub fn settled(&self) -> bool {
-        self.producers.iter().all(asynchronous::Producer::settled)
+        asynchronous::settled(&self.producers)
     }
 
-    /// Runs one frame: every function of the schedule.
+    /// Runs one run: every function of the schedule.
     fn run(&mut self) {
         self.part("take finished builds", |p| p.take_builds(false));
-        // Last frame's values are gone before this frame starts: nothing reads them, and a node
+        // The last run's values are gone before this run starts: nothing reads them, and a node
         // updating its state in place then owns it alone.
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
             *l = std::mem::take(s);
@@ -439,12 +432,12 @@ impl Program {
         {
             self.running = vec![(n, f)];
             self.take_back(n);
-            // Called from the frame's schedule (`kept`), not from a swap check's second run.
+            // Called from the run's schedule (`kept`), not from a swap check's second run.
             self.timed((n, f), kept, |p| p.native_call(n, f, caller, ALL));
         }
     }
 
-    /// Runs `run`, function `call` of the frame: with `Options::time_functions` on, its wall
+    /// Runs `run`, function `call` of the run: with `Options::time_functions` on, its wall
     /// time on this thread is added to the function's when `measured` (it runs in the process's
     /// own code; threads it starts are inside that time, not summed), else the function is
     /// said not measured. Off, `run` alone.
@@ -457,7 +450,7 @@ impl Program {
         self.add_time(call, start.map(|s| s.elapsed()));
     }
 
-    /// Adds `took` to the time of function `call` this frame: not measured once, not measured.
+    /// Adds `took` to the time of function `call` this run: not measured once, not measured.
     fn add_time(&mut self, call: (usize, usize), took: Option<std::time::Duration>) {
         match self.times.iter_mut().find(|(c, _)| *c == call) {
             Some((_, t)) => *t = t.zip(took).map(|(a, b)| a + b),

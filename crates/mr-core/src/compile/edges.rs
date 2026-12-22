@@ -20,10 +20,10 @@ pub enum EdgeHow {
     Called(Option<String>),
     /// Marked `iterated`: stored, read in the next round of its cycle.
     Iterated,
-    /// Marked `late`: stored, read in the next frame.
+    /// Marked `late`: stored, read in the next run.
     Late,
-    /// Marked `async`: each value its producer (on a thread of its own) finishes, read in one
-    /// frame, at most `waiting` of them finished and not yet read (`None`: any number).
+    /// Marked `async`: each value its producer (a part of its own) finishes, read in one
+    /// run, at most `waiting` of them finished and not yet read (`None`: any number).
     Asynchronous {
         /// The edge's knob `waiting`.
         waiting: Option<u64>,
@@ -39,11 +39,11 @@ pub struct EdgeShown {
     pub how: EdgeHow,
     /// The gates on it, each as its knobs say, in the order what crosses passes them.
     pub gates: Vec<String>,
-    /// For a gated in-frame edge when `Options::gates_async` is on: made asynchronous, or
+    /// For a gated plain edge when `Options::gates_async` is on: made asynchronous, or
     /// why it could not be.
     pub forced: Option<Result<(), String>>,
-    /// An asynchronous edge from the frame into a producer: when `waiting` values wait
-    /// untaken, the frame's newest replaces the oldest, counted ([`Program::replaced`]).
+    /// An asynchronous edge from the caller's part into a producer: when `waiting` values wait
+    /// untaken, the newest replaces the oldest, counted ([`Program::replaced`]).
     pub replaces: bool,
     /// Observed under this name ([`Program::observe`]).
     pub observed: Option<String>,
@@ -120,7 +120,7 @@ impl std::fmt::Display for EdgeShown {
     }
 }
 
-/// What an asynchronous edge from the frame into a producer does with values left untaken.
+/// What an asynchronous edge from the caller's part into a producer does with values left untaken.
 pub const REPLACES: &str =
     "from the frame: when `waiting` values wait untaken, its newest replaces the oldest, the number replaced counted";
 

@@ -3,7 +3,7 @@
 //!
 //! The caller hands the renderer work as closures over its [`Program`]; each runs on the
 //! renderer's thread in the order given, and its answer comes back as a [`Reply`] the caller
-//! waits for or polls. A crash the program contains (a frame, a knob change, the compiler) is
+//! waits for or polls. A crash the program contains (a run, a knob change, the compiler) is
 //! the program's own failure, as everywhere; a crash anywhere else on the thread (in the work
 //! handed over, or while making the program) fails the renderer: every later piece of work
 //! gives that failure. A thread shares memory with the rest of the process, so a hard crash
@@ -12,7 +12,7 @@
 //!
 //! A failed renderer stays failed until it is restarted ([`Isolated::restart`], never by
 //! itself): its program is compiled anew by what first made it, the knobs and inputs set since
-//! are set again, and its state starts over as at the first frame. The renderer keeps those
+//! are set again, and its state starts over as at the first run. The renderer keeps those
 //! apart from the program, so they outlive its failure.
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -40,15 +40,15 @@ pub type Knob = (String, String, f64);
 /// type's stored form.
 pub type InputValue = (String, InputElement, Vec<u32>);
 
-/// What one shot gives: the frame's outputs or why it failed (none when no frame was asked
-/// for), the knobs refused and why, the device waits the frame took.
+/// What one shot gives: its outputs' next values or why the run failed (none when none were
+/// asked for), the knobs refused and why, the device waits the run took.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
-    /// The frame's outputs, or why it failed; `Ok` with none when no frame was asked for.
+    /// The outputs' next values, or why the run failed; `Ok` with none when none were asked for.
     pub outputs: Result<Vec<Output>, Failure>,
     /// The knobs refused, each with the reason.
     pub refused: Vec<String>,
-    /// The times the frame waited for a device.
+    /// The times the run waited for a device.
     pub waits: usize,
     /// The input nodes whose readers a knob set here remade ([`Program::restarted`]): the
     /// caller gives each its first value again.
@@ -63,7 +63,7 @@ pub struct Restarted {
     pub refused: Vec<String>,
     /// The input nodes filling the state of the program made anew
     /// ([`Program::state_inputs`]): the caller gives each its first value again (of a world's
-    /// changes: the whole world), as at the first frame.
+    /// changes: the whole world), as at the first run.
     pub restarted: Vec<String>,
 }
 
@@ -108,7 +108,7 @@ impl From<Vec<Invalid>> for Unmade {
     }
 }
 
-/// What the last frame cost of one node ([`Status::node_times`]).
+/// What the last run cost of one node ([`Status::node_times`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NodeTime {
     /// The wall time of its functions that were measured.
@@ -154,14 +154,14 @@ pub struct Status {
     pub arrived: Vec<(String, u64)>,
     /// The input nodes filling its nodes' state ([`Program::state_inputs`]).
     pub state_inputs: Vec<String>,
-    /// The times the last frame waited for a device.
+    /// The times the last run waited for a device.
     pub waits: usize,
-    /// The functions the last frame ran, in order, as `node.function`, each as often as it ran
+    /// The functions the last run called, in order, as `node.function`, each as often as it ran
     /// ([`Program::ran`]).
     pub ran: Vec<String>,
-    /// The units the last frame ran ([`Program::units`]).
+    /// The units the last run made ([`Program::units`]).
     pub units: usize,
-    /// With the option `time_functions`, the wall time of each function the last frame ran,
+    /// With the option `time_functions`, the wall time of each function the last run called,
     /// as `node.function`; none: run on a device, not measured ([`Program::times`]).
     pub times: Vec<(String, Option<Duration>)>,
     /// With the option `time_functions`, the parts of the last shot outside its functions and
@@ -231,7 +231,7 @@ impl Status {
     }
 
     /// Per node with a function in `times`, in their order, its functions' measured time and
-    /// how many of them were not measured: what the last frame cost per node.
+    /// how many of them were not measured: what the last run cost per node.
     pub fn node_times(&self) -> Vec<(String, NodeTime)> {
         let mut per: Vec<(String, NodeTime)> = vec![];
         for (name, took) in &self.times {
@@ -295,18 +295,18 @@ pub trait Isolated {
     /// The name it was started with.
     fn name(&self) -> &str;
 
-    /// Sets `knobs` in order, then makes a frame if `frame`. The reply is the
+    /// Sets `knobs` in order, then asks for the outputs' next values if `ask`. The reply is the
     /// renderer's own failure if it has failed (or was never made), else the shot. Asking for
-    /// no knobs and no frame tells whether it was made and, in the shot's outputs, whether its
+    /// no knobs and no values tells whether it was made and, in the shot's outputs, whether its
     /// program has failed.
-    fn shoot(&self, knobs: Vec<Knob>, frame: bool) -> Reply<Shot> {
-        self.shoot_with(knobs, vec![], frame)
+    fn shoot(&self, knobs: Vec<Knob>, ask: bool) -> Reply<Shot> {
+        self.shoot_with(knobs, vec![], ask)
     }
 
     /// [`Isolated::shoot`], setting `inputs` after the knobs ([`Program::set_input`]); an input
     /// refused is among the shot's refused. To a worker process the values cross in their
     /// stored form.
-    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Reply<Shot>;
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, ask: bool) -> Reply<Shot>;
 
     /// Starts the renderer anew, after the work handed to it before, whether it failed or not:
     /// its program (and a thread or process that died) is dropped, the program is made again
@@ -317,7 +317,7 @@ pub trait Isolated {
     /// is no running program: the failure later answers give too, until a restart succeeds. A
     /// failed restart keeps them all, so it may be tried again. An input's last value is set
     /// again as it was: a world's last edits, not the world; the caller gives the inputs the
-    /// reply names their first value again from the next frame, as at the first.
+    /// reply names their first value again from the next run, as at the first.
     fn restart(&mut self) -> Reply<Restarted>;
 
     /// Everything the renderer reports ([`Status`]), in one call, as of the work handed to it
@@ -327,7 +327,7 @@ pub trait Isolated {
     /// (its thread or process is gone).
     fn status(&self) -> Reply<Status>;
 
-    /// Names the outputs its frames give from now on ([`Program::want_outputs`]; `None`: all,
+    /// Names the outputs it gives from now on ([`Program::want_outputs`]; `None`: all,
     /// as it starts); a name of no output of its program is left out. Kept across a restart.
     fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()>;
 }
@@ -342,15 +342,15 @@ pub(crate) fn want(program: &mut Program, names: &Option<Vec<String>>) {
 
 /// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
 /// [`Isolated::shoot_with`]).
-pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Shot {
+pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, ask: bool) -> Shot {
     let start = std::time::Instant::now();
     let (refused, _) = set(program, &knobs, inputs);
     let set_took = start.elapsed();
-    let outputs = match frame {
-        true => program.frame(),
+    let outputs = match ask {
+        true => program.next_values(),
         false => program.failure().map_or(Ok(vec![]), |f| Err(f.clone())),
     };
-    if frame && program.timing() {
+    if ask && program.timing() {
         program.add_part("set knobs and inputs", set_took);
         program.shot_took(start.elapsed());
     }
@@ -603,8 +603,8 @@ impl Isolated for Renderer {
         &self.name
     }
 
-    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Reply<Shot> {
-        self.ask(move |p| shoot(p, knobs, inputs, frame))
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, ask: bool) -> Reply<Shot> {
+        self.ask(move |p| shoot(p, knobs, inputs, ask))
     }
 
     fn status(&self) -> Reply<Status> {

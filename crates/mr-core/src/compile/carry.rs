@@ -1,4 +1,4 @@
-//! What a frame starts from and what crosses: late values, the states of the nodes made again
+//! What a run starts from and what crosses: late values, the states of the nodes made again
 //! for late, crossing and arriving open functions.
 
 use std::collections::HashMap;
@@ -56,8 +56,8 @@ fn knobs_of(words: &[u32]) -> Vec<f64> {
 }
 
 impl Program {
-    /// Gives each late slot the value its source held at the end of the frame before, or the
-    /// empty value of its type in the first frame. A grid's that changed size is made empty
+    /// Gives each late slot the value its source held at the end of the run before, or the
+    /// empty value of its type in the first run. A grid's that changed size is made empty
     /// where it is read ([`Program::fit_late`]).
     pub(super) fn carry_late(&mut self) {
         let mut late: Vec<(usize, usize)> = self.plan.late.iter().map(|(&l, &s)| (l, s)).collect();
@@ -82,15 +82,15 @@ impl Program {
     }
 
     /// Gives each slot a late edge carrying open functions binds (`Plan::empty`) the value its
-    /// source gave at the end of the frame before (natively: that value, which holds the state
-    /// it was made over), its type's empty value in the first frame or where its source held
-    /// that value as the frame before ended; and each shadow its
-    /// original's state as it stands now, at the frame's start, on every engine code calling it
+    /// source gave at the end of the run before (natively: that value, which holds the state
+    /// it was made over), its type's empty value in the first run or where its source held
+    /// that value as the run before ended; and each shadow its
+    /// original's state as it stands now, at the run's start, on every engine code calling it
     /// runs on: those words themselves, or a copy where they are written in place before a
     /// caller runs ([`Program::shadow_copy`]).
     pub(super) fn carry_open(&mut self) {
-        let first = self.frames_run == 0;
-        self.frames_run += 1;
+        let first = self.runs_begun == 0;
+        self.runs_begun += 1;
         let held_empty = std::mem::take(&mut self.empty_now);
         // Latest made first, as below: each takes its original's knobs and words with its state.
         let mut late: Vec<(usize, usize)> = self.plan.shadow.iter().map(|(&s, &o)| (s, o)).filter(|(s, o)| s != o).collect();
@@ -125,7 +125,7 @@ impl Program {
         }
         let mut given: Vec<(usize, usize)> = self.shadow_engines.iter().flat_map(|(&s, es)| es.iter().map(move |&e| (s, e))).collect();
         // Latest made first: a shadow of a shadow (made after it) takes that one's words as
-        // they stood the frame before, before that one is given this frame's.
+        // they stood the run before, before that one is given this run's.
         given.sort_by(|a, b| b.cmp(a));
         given.retain(|&(s, _)| self.plan.shadow[&s] != s);
         for (s, e) in given {
@@ -153,7 +153,7 @@ impl Program {
             };
             let copy = self.states[s].copies.entry(e).or_default();
             copy.buffers = words;
-            copy.version = Some(self.frames_run);
+            copy.version = Some(self.runs_begun);
         }
     }
 
@@ -206,7 +206,7 @@ impl Program {
                 let buffers = self.upload_all(e, &words);
                 let copy = self.states[s].copies.entry(e).or_default();
                 copy.buffers = buffers;
-                copy.version = Some(self.frames_run);
+                copy.version = Some(self.runs_begun);
             }
             if states.is_some() {
                 self.given.insert(s, words);
@@ -265,7 +265,7 @@ impl Program {
     }
 
     /// The state words of node `m` as they stand now; a node made again for open functions that
-    /// crossed or arrived, or as its original ended the frame before: the words it was given.
+    /// crossed or arrived, or as its original ended the run before: the words it was given.
     fn words_now(&mut self, m: usize) -> Vec<Vec<u32>> {
         match self.states[m].owner {
             _ if self.given.contains_key(&m) => self.given[&m].clone(),
@@ -283,9 +283,9 @@ impl Program {
     fn closure_of(&mut self, nodes: &[usize], values: &[(usize, usize)], empties: &[usize]) -> Vec<Vec<Vec<u32>>> {
         let mut out = vec![];
         for &m in nodes {
-            // Made as its original ended the frame before: given those words from the next
-            // frame on (in this one, the first, it holds the empty value: words unused); one
-            // made so itself is kept too, its words of the frame before taken from there.
+            // Made as its original ended the run before: given those words from the next
+            // run on (in this one, the first, it holds the empty value: words unused); one
+            // made so itself is kept too, its words of the run before taken from there.
             let mut s = m;
             while let Some(&o) = self.plan.shadow.get(&s).filter(|&&o| o != s) {
                 self.kept.insert(s);

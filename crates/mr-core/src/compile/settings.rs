@@ -24,13 +24,13 @@ impl Program {
     }
 
     /// Sets knob `knob` of node `node` to `value`, live: the node is made anew from its knobs
-    /// (its state starts over, as at the first frame), its words are uploaded again where
+    /// (its state starts over, as at the first run), its words are uploaded again where
     /// used, and code holding knob values (by `Backend::bakes_knobs`) is rebuilt on its
     /// engine. The nodes made again for its open functions (late, past a gate, arrived in
     /// another program) take the value with the first state made with it, and have no knobs of
     /// their own to set: refused, naming the node they are made again for. If that code does
     /// not build with the new value, the change is refused and the program runs on as before. A crash while changing it fails the program
-    /// ([`Program::failure`]), as a crash in a frame does; a failed program refuses changes.
+    /// ([`Program::failure`]), as a crash in a run does; a failed program refuses changes.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         self.change_knob(node, knob, value)?;
         self.unchanged.epoch += 1;
@@ -39,9 +39,9 @@ impl Program {
         Ok(())
     }
 
-    /// Names the outputs the frames from now on give and read back (`Program::frame`): `None`
+    /// Names the outputs the runs from now on give and read back ([`Program::next_values`]): `None`
     /// all, as a program starts. An output not named is not read back to the host; named again
-    /// later, the next frame gives its value as the last frame writing it wrote it. A name of
+    /// later, the next run gives its value as the last run writing it wrote it. A name of
     /// no output is refused, the outputs given as before.
     pub fn want_outputs(&mut self, names: Option<&[&str]>) -> Result<(), String> {
         let Some(names) = names else {
@@ -55,7 +55,7 @@ impl Program {
         Ok(())
     }
 
-    /// Names the outputs the frames from now on hand out where they live
+    /// Names the outputs the runs from now on hand out where they live
     /// ([`crate::compile::Output::lives`]), for a reader sharing the device they live on: not
     /// read back to the host. The rest of those given are handed out as words, as a program
     /// starts (none named). An output whose value lives on the host is handed out as its words
@@ -89,7 +89,7 @@ impl Program {
         self.lives.contains(name)
     }
 
-    /// Whether the frames give output `name` ([`Program::want_outputs`]).
+    /// Whether the runs give output `name` ([`Program::want_outputs`]).
     pub(super) fn wants(&self, name: &str) -> bool {
         self.wanted.as_ref().is_none_or(|w| w.contains(name))
     }
@@ -106,7 +106,7 @@ impl Program {
     }
 
     /// Sets input node `name`'s value (in its type's stored form), made of `element`, from the
-    /// next frame on, until set again. Unlike a knob it remakes no node and builds nothing.
+    /// next run on, until set again. Unlike a knob it remakes no node and builds nothing.
     /// A value holding parts besides those its readers read is taken without them
     /// ([`crate::input::narrowed`]). Refused, with nothing changed, when there is no such input
     /// (one nothing reads is dropped), when it holds another element than `element` (but for
@@ -193,9 +193,9 @@ impl Program {
     }
 
     /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade since this
-    /// was last asked, each once: their readers' state started over, as at the first frame, so
+    /// was last asked, each once: their readers' state started over, as at the first run, so
     /// the program around gives each its first value again (of a world's changes: the whole
-    /// world), as it did at the first frame. Asking takes them.
+    /// world), as it did at the first run. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
         std::mem::take(&mut self.restarted)
     }
@@ -328,14 +328,14 @@ impl Program {
 
     /// The input nodes filling the state of every node holding state: those a program made anew
     /// is given their first value of (of a world's changes: the whole world), as at the first
-    /// frame; what [`Program::restarted`] names when every node is remade.
+    /// run; what [`Program::restarted`] names when every node is remade.
     pub fn state_inputs(&self) -> Vec<String> {
         self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>())
     }
 
     /// The input nodes filling the state of those of `nodes` that hold state, as at the first
-    /// frame: those the functions writing the state read, directly or through nodes holding no
-    /// state (whose outputs are made anew from their inputs each frame). A node holding state
+    /// run: those the functions writing the state read, directly or through nodes holding no
+    /// state (whose outputs are made anew from their inputs each run). A node holding state
     /// on the way keeps its outputs: nothing behind it is given again.
     fn inputs_read(&self, nodes: &[usize]) -> Vec<String> {
         use crate::model::{Read, Write};
@@ -376,7 +376,7 @@ impl Program {
     }
 
     /// The nodes made again given the state of one of `nodes`, at any depth: as it ended the
-    /// frame before, past a gate.
+    /// run before, past a gate.
     fn followers(&self, nodes: &[usize]) -> Vec<usize> {
         let mut all: Vec<usize> = nodes.to_vec();
         let mut i = 0;
@@ -389,7 +389,7 @@ impl Program {
     }
 
     /// Node `n`, and the nodes made again given its state as it stands now before anything
-    /// calls them: as the frame before ended, and past gates.
+    /// calls them: as the run before ended, and past gates.
     fn given_next(&self, n: usize) -> Vec<usize> {
         let mut all: Vec<usize> = std::iter::once(n).chain(self.late_of(n)).collect();
         let mut i = 0;
@@ -401,7 +401,7 @@ impl Program {
         all
     }
 
-    /// The node made again as node `n` ended the frame before, if one is.
+    /// The node made again as node `n` ended the run before, if one is.
     fn late_of(&self, n: usize) -> impl Iterator<Item = usize> {
         self.plan.shadow.iter().filter(move |&(&s, &o)| o == n && s != n).map(|(&s, _)| s)
     }

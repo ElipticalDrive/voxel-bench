@@ -103,7 +103,7 @@ fn leads(g: &Graph, from: &str, to: &str) -> bool {
 
 /// Whether node `from` leads to node `to` within one frame: through plain edges only, not late,
 /// asynchronous or iterated ones.
-fn leads_in_frame(g: &Graph, from: &str, to: &str) -> bool {
+fn leads_in_run(g: &Graph, from: &str, to: &str) -> bool {
     reaches(g, from, to, |e| !e.late && !e.asynchronous && !e.iterated)
 }
 
@@ -356,7 +356,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
                 .iter()
                 .enumerate()
                 .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == input.ty).map(move |(o, _)| (n, o)))
-                .filter(|&(n, o)| work(&parts[made[n].part].1, o) && leads_in_frame(&g, &dst, &format!("n{n}")))
+                .filter(|&(n, o)| work(&parts[made[n].part].1, o) && leads_in_run(&g, &dst, &format!("n{n}")))
                 .collect();
             if let Some(&(n, o)) = rng.pick(&back) {
                 let mut e = edge((&format!("n{n}"), parts[made[n].part].1.outputs[o].name), (&dst, input.name));
@@ -463,7 +463,7 @@ impl Feeds {
     pub fn values(&mut self) -> Result<Vec<InputValue>, Failure> {
         let mut all = vec![];
         for (name, element, p) in &mut self.runs {
-            let out = p.frame_stored()?;
+            let out = p.next_stored()?;
             all.push((name.clone(), element.clone(), out.into_iter().next().map(|(_, w, _)| w.to_vec()).unwrap_or_default()));
         }
         Ok(all)

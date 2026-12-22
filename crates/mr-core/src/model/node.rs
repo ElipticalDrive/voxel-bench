@@ -65,7 +65,7 @@ pub trait DynNode: Send + AsAny {
         vec![]
     }
     /// Given the bindings [`DynNode::refusal_reads`] names as the unit left them (`read(K)`):
-    /// why the node refused, if its code marked a refusal. The frame then fails, naming the
+    /// why the node refused, if its code marked a refusal. The run then fails, naming the
     /// node and `refused: REASON` (the text [`crate::refuse`] gives native code), and the
     /// program stays failed.
     fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {

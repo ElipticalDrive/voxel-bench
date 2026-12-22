@@ -26,7 +26,7 @@ impl Eq for Extent {}
 /// What one call of a function covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
-    /// Once per frame.
+    /// Once per run.
     Once,
     /// Once per item of the set an input carries (its index).
     /// Once per item of the set carried by input `input`, in that input's order.
@@ -38,14 +38,14 @@ pub enum Domain {
     /// and row) and the grid's width and height.
     Grid(Extent),
     /// Called with any argument by whoever reads the output (a ray, a cell). In the dynamic
-    /// form the node hands over, once per frame, a value whose functions readers call.
+    /// form the node hands over, once per run, a value whose functions readers call.
     Open,
 }
 
 /// How a function reads one of its inputs or the node's own state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// At the call's own index (pointwise). A once-a-frame function has no index and states
+    /// At the call's own index (pointwise). A once-a-run function has no index and states
     /// none.
     AtOwn,
     /// At any index (gather).
@@ -71,7 +71,7 @@ pub enum Read {
 /// How a function writes an output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Out {
-    /// One value at its own index (for `Once`, the frame's one value).
+    /// One value at its own index (for `Once`, the run's one value).
     One,
     /// Zero or more items into a set.
     Emit,
@@ -141,7 +141,7 @@ pub struct FnDecl {
     pub pure: bool,
     /// The APIs it has code for.
     pub apis: Vec<&'static str>,
-    /// For a once-a-frame function writing only state: that state only chooses among samplings
+    /// For a once-a-run function writing only state: that state only chooses among samplings
     /// the checks hold equally good ([`Samplings`]).
     pub chooses: Option<Samplings>,
     /// Its dynamic form, made by the system from its element code and these facts
@@ -149,9 +149,9 @@ pub struct FnDecl {
     pub dynamic: Option<crate::derive::Runner>,
 }
 
-/// A once-a-frame function's write of state that only chooses among samplings the checks hold
-/// equally good: a frame counter choosing a jitter, or the phase of a checkerboard. Losing one
-/// of its updates leaves a frame sampled otherwise, not worse, so a check need not find it
+/// A once-a-run function's write of state that only chooses among samplings the checks hold
+/// equally good: a run counter choosing a jitter, or the phase of a checkerboard. Losing one
+/// of its updates leaves a run sampled otherwise, not worse, so a check need not find it
 /// worse; in return the check runs the technique with that state at several values and
 /// requires its scores to agree, each share of equal elements within `spread` of the others.
 #[derive(Clone, Copy, Debug, PartialEq)]

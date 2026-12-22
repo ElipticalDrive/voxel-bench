@@ -100,7 +100,7 @@ fn bind_edge(
     }
     let bound = if edge.late || (edge.asynchronous && !arrivals.iter().any(|a| a.node == edge.from.node)) {
         // Bound once every edge is: an open value to the node of the source's state as it ended
-        // the frame before, a stored one to a slot of its own.
+        // the run before, a stored one to a slot of its own.
         let open = open_function(&m.nodes[from.0], from.1).is_some();
         if let Some(reason) = carried_late(out, open) {
             errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", graph.end_said(&edge.from))));

@@ -803,7 +803,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
         let words = |of: &mr_core::Port| vec![1; port.holding(u32::MAX).stored.unwrap().words * of.stored.unwrap().words];
         p.set_input("i", &held, words(port)).unwrap();
         // The program alone: no world feeds the input anew.
-        let before = p.program.frame_stored().unwrap()[0].1.clone();
+        let before = p.program.next_stored().unwrap()[0].1.clone();
         let mut refused = |given: InputElement, words: Vec<u32>| {
             let why = p.set_input("i", &given, words).expect_err("a value of another element was taken");
             assert_eq!(why, format!("input node `i` holds {held}, given {given}"));
@@ -817,7 +817,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
             refused(InputElement::of(name, &some), words(port));
             fewer += 1;
         }
-        assert!(p.program.frame_stored().unwrap()[0].1 == before, "{name}: refused, it runs on as it was");
+        assert!(p.program.next_stored().unwrap()[0].1 == before, "{name}: refused, it runs on as it was");
     }
     assert!(others > 0 && fewer > 0);
     // Fed by a world of another type: the first input of a graph a world feeds and one it does not.

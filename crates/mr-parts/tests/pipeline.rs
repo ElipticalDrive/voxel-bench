@@ -59,7 +59,7 @@ fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Opt
         }
     }
     // Checked beside (as an isolated renderer is): the same verdict.
-    let ours = c.pipeline.program.frame();
+    let ours = c.pipeline.program.next_values();
     if let Ok(ours) = &ours {
         let beside = Check::beside(g, &c.pipeline.program.stated(), reference).and_then(|mut b| b.compare(sized(g), ours));
         assert!(beside.is_ok(), "{name}: checked, but not beside: {beside:?}");
@@ -98,7 +98,7 @@ fn every_graph_with_the_same_ends_is_checked() {
         };
         if let Some(why) = c.not_checked.clone() {
             assert!(why.contains("node `"), "{name}: unchecked without naming the end: {why}");
-            let beside = c.pipeline.program.frame().map(|ours| {
+            let beside = c.pipeline.program.next_values().map(|ours| {
                 Check::beside(&g, &c.pipeline.program.stated(), &reference()).and_then(|mut b| b.compare(sized(&g), &ours))
             });
             assert!(!matches!(beside, Ok(Ok(()))), "{name}: unchecked, but checked beside");

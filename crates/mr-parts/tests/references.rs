@@ -524,7 +524,7 @@ fn probed(
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
     };
-    let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
+    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
     Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
@@ -606,7 +606,7 @@ fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) 
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
     };
-    let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
+    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
     Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
@@ -696,7 +696,7 @@ fn probed_inside(probe: (&str, &Component), feeds: &[(&str, &str, String)], kern
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{text}{e:?}"),
     };
-    let mut frame = || p.frame_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
+    let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{text}{f}")).remove(0);
     Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
@@ -1404,7 +1404,7 @@ fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last
         for id in reseeded.iter().filter(|_| i > 0) {
             p.set_knob(id, "seed", (i + 1) as f64).unwrap_or_else(|e| panic!("{said}:\n{graph}{e}"));
         }
-        let outputs = p.frame_stored().unwrap_or_else(|f| panic!("{said}:\n{graph}{f}"));
+        let outputs = p.next_stored().unwrap_or_else(|f| panic!("{said}:\n{graph}{f}"));
         frames.push(outputs.into_iter().map(|(_, words, _)| words.to_vec()).collect());
     }
     Some((p, frames))
@@ -1422,6 +1422,7 @@ const UNFUSED: mr_core::Options =
         join_on_device: true,
         write_changed: true,
         time_functions: false,
+        deterministic: false,
     };
 
 /// A function that does not declare that it writes its node's state changes none: every
@@ -1724,7 +1725,7 @@ fn a_planted_region_is_respected() {
             let stored = p.stored_form()?;
             let text = format!("node g = {n}\noutput out = g.{}\n", p.name);
             let mut program = mr_testing::compile_feeding(&Graph::parse(&text).unwrap(), &lib, Default::default()).ok()?;
-            Some((stored.download)(&program.frame().unwrap_or_else(|f| panic!("{text}{f}")).remove(0).words, None))
+            Some((stored.download)(&program.next_values().unwrap_or_else(|f| panic!("{text}{f}")).remove(0).words, None))
         };
         c.outputs.iter().flat_map(|p| {
             let value = first(p);

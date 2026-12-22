@@ -191,7 +191,7 @@ impl Program {
         self.restarted = std::mem::take(&mut old.restarted);
         self.failed = old.failed.take();
         self.gives = old.gives.take();
-        self.frames_run = old.frames_run;
+        self.runs_begun = old.runs_begun;
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
         self.build_costs = costs;
@@ -236,16 +236,16 @@ impl Program {
     /// `None`, observes it no longer: the program is compiled anew where that changes what it
     /// stores (a fused value is then also written for the observer), on the same engines, and
     /// takes over what runs (node objects and their state, slots, late values, producers,
-    /// knobs set, input values; a producer reading the edge compiled anew on its thread and
-    /// taking over its own), so frames go on as before. Where it changes the parts an edge's
+    /// knobs set, input values; a producer reading the edge compiled anew between two of its runs and
+    /// taking over its own), so runs go on as before. Where it changes the parts an edge's
     /// value holds ([`crate::parts`]: an observed edge holds all its type states), the nodes
     /// at it are made anew with their state, and a value held there with the parts before is
-    /// none any more: a late edge's is made empty for a frame, those waiting on an asynchronous
+    /// none any more: a late edge's is made empty for a run, those waiting on an asynchronous
     /// edge are dropped, and an input node whose value was set whole has the one the graph's
     /// text gives until it is set again ([`Program::input_element`] tells what it now holds).
     /// Refused, nothing changed, where the graph has no such edge, the observation cannot be
     /// (as in the graph's text), a node to be made anew takes its state from no words, or making
-    /// it anew fails (in the frame or in any producer).
+    /// it anew fails (in the caller's part or in any producer).
     pub fn observe(&mut self, edge: usize, name: Option<&str>) -> Result<(), String> {
         let Some((mut graph, options)) = self.source.clone() else {
             return Err("a producer's program is observed through the program holding the frame".into());

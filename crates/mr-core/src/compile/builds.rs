@@ -39,7 +39,7 @@ pub struct BuildCost {
 /// When a build was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildWhen {
-    /// While the graph was compiled, before its first frame.
+    /// While the graph was compiled, before its first run.
     Compile,
     /// In the background, while the dynamic form ran.
     Background,
@@ -89,7 +89,7 @@ pub(super) fn build_timed(
     (made, cost)
 }
 
-/// What a frame runs: the reads fused, the functions in order, the slots the host reads.
+/// What a run does: the reads fused, the functions in order, the slots the host reads.
 pub(super) struct Form {
     pub(super) inline: HashSet<(usize, usize, usize)>,
     pub(super) schedule: Vec<(usize, usize)>,
@@ -110,7 +110,7 @@ pub(super) fn to_build(plan: &Plan, exec: &[Vec<usize>], engines: &[Engine], for
 /// Builds by the (node, function, engine) they are of, and what each cost.
 type BuiltNow = (HashMap<(usize, usize, usize), (Built, Vec<Bind>)>, Vec<BuildCost>);
 
-/// Builds `keys` before the first frame.
+/// Builds `keys` before the first run.
 pub(super) fn build_now(plan: &Plan, engines: &[Engine], keys: Vec<(usize, usize, usize)>) -> Result<BuiltNow, Vec<Invalid>> {
     let (mut built, mut costs, mut errors) = (HashMap::new(), vec![], vec![]);
     for (n, f, e) in keys {
@@ -280,7 +280,7 @@ impl Program {
         each_once(functions).into_iter().map(|(n, f)| self.plan.name(n, f)).collect()
     }
 
-    /// Waits for the fused form's builds; it runs from the next frame, or after the frames
+    /// Waits for the fused form's builds; it runs from the next run, or after the runs
     /// that check it (`Options::swap_checks`). Does nothing if none is being built.
     pub fn finish_builds(&mut self) {
         self.take_builds(true);
@@ -293,7 +293,7 @@ impl Program {
 
     /// Every build made for the program so far (at compilation, in the background, for knob
     /// changes; failed ones too), in order, with what each cost. A background build shows
-    /// once it is taken in, between frames or by [`Program::finish_builds`].
+    /// once it is taken in, between runs or by [`Program::finish_builds`].
     pub fn builds(&self) -> &[BuildCost] {
         &self.build_costs
     }

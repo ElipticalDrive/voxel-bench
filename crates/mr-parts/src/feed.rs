@@ -269,17 +269,17 @@ impl Fed {
         Fed { program, feeder, frames: 0 }
     }
 
-    /// [`Program::frame`], the worlds and the frame's number fed first; a value an input
+    /// [`Program::next_values`], the worlds and the frame's number fed first; a value an input
     /// refuses fails the frame.
     pub fn frame(&mut self) -> Result<Vec<Output>, Failure> {
         self.fed()?;
-        self.program.frame()
+        self.program.next_values()
     }
 
-    /// [`Program::frame_stored`], the worlds and the frame's number fed first.
+    /// [`Program::next_stored`], the worlds and the frame's number fed first.
     pub fn frame_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         self.fed()?;
-        self.program.frame_stored()
+        self.program.next_stored()
     }
 
     /// The next frame's inputs fed: the worlds, then its number.

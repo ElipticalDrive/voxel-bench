@@ -69,7 +69,7 @@ impl Run {
     fn frame(&mut self, changes: &World) -> (Image, Vec<String>, usize) {
         let words = changes.iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect();
         self.p.set_input("world.geometry", &self.element, words).unwrap();
-        let out = self.p.frame().unwrap();
+        let out = self.p.next_values().unwrap();
         let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
         (image, self.p.ran(), self.p.uploaded())
     }

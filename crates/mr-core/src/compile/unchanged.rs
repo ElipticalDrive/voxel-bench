@@ -1,5 +1,5 @@
 //! What need not run again: a pure function reading the same values and state as when it last
-//! ran gives what it gave then, so it is not run and its outputs keep last frame's values.
+//! ran gives what it gave then, so it is not run and its outputs keep the last run's values.
 //!
 //! The system keeps a count per slot (its writer's runs) and per node (the runs of its
 //! functions writing its state; an input node's value set to other words than it held). A
@@ -8,15 +8,15 @@
 //! state count when it reads its state (a function states what it reads, its state included: one
 //! that writes its state without reading it sets it from its other reads alone, and the checker
 //! shows one that does not). A function is not run when it is pure, its mark equals the one it
-//! had when it last ran and every output it writes holds last frame's value still; nor when it
+//! had when it last ran and every output it writes holds the last run's value still; nor when it
 //! runs once per item of an input holding none and writes nothing but its state. So a function
-//! reading its state, and what reads that, runs in every frame it changes.
+//! reading its state, and what reads that, runs in every run it changes.
 //!
 //! Everything runs where these counts do not reach: in rounds and what writes a value read in
 //! them, while built code is compared with what it replaces, split across engines, through
 //! gates, at late or copied slots, in nodes made again for others' state. Built code swapped in
 //! and knobs set run everything once again. With [`crate::Options::skip_unchanged`] off,
-//! everything runs in every frame.
+//! everything runs in every run.
 
 use std::{
     collections::HashMap,
@@ -26,7 +26,7 @@ use std::{
 use crate::model::{Domain, Read, Write};
 use super::Program;
 
-/// The counts and marks of [`Program`]'s functions, kept across frames.
+/// The counts and marks of [`Program`]'s functions, kept across runs.
 #[derive(Default)]
 pub(super) struct Unchanged {
     /// Per slot, its writer's runs.
@@ -39,9 +39,9 @@ pub(super) struct Unchanged {
     marks: HashMap<(usize, usize), Vec<u64>>,
     /// Whether every function runs now, whatever its mark (in rounds).
     pub(super) all: bool,
-    /// The functions this frame ran, in order.
+    /// The functions this run called, in order.
     pub(super) ran: Vec<(usize, usize)>,
-    /// The slots this frame gave last frame's values again, their writer not run.
+    /// The slots given the last run's values again this run, their writer not run.
     pub(super) kept: Vec<usize>,
 }
 
@@ -49,7 +49,7 @@ pub(super) struct Unchanged {
 const DEPTH: usize = 64;
 
 impl Program {
-    /// Whether function `f` of node `n` runs now. If not, its outputs take last frame's values
+    /// Whether function `f` of node `n` runs now. If not, its outputs take the last run's values
     /// again; if so, its run is counted (before it, so a later function reading what it writes
     /// sees it changed).
     pub(super) fn runs_now(&mut self, n: usize, f: usize) -> bool {
@@ -91,8 +91,8 @@ impl Program {
         true
     }
 
-    /// Slot `s`'s writer's runs, if this frame gave it last frame's value again (its writer
-    /// not run): equal counts at two frames say no run wrote it between them.
+    /// Slot `s`'s writer's runs, if this run gave it the last run's value again (its writer
+    /// not run): equal counts at two runs say no run wrote it between them.
     pub(super) fn unwritten(&self, s: usize) -> Option<u64> {
         self.unchanged.kept.contains(&s).then(|| self.unchanged.slot.get(&s).copied().unwrap_or(0))
     }
@@ -117,10 +117,10 @@ impl Program {
         mark
     }
 
-    /// The count of `slot` (see the module's documentation); one changing every frame where
+    /// The count of `slot` (see the module's documentation); one changing every run where
     /// counts do not reach.
     fn slot_count(&self, slot: usize, depth: usize) -> u64 {
-        let always = u64::MAX - self.frames_run;
+        let always = u64::MAX - self.runs_begun;
         let plan = &self.plan;
         if depth > DEPTH
             || plan.late.contains_key(&slot)
@@ -146,7 +146,7 @@ impl Program {
     /// The count of node `n`'s state: the runs that changed it.
     fn state_count(&self, n: usize) -> u64 {
         if !self.made_by_its_own_runs(n) {
-            return u64::MAX - self.frames_run;
+            return u64::MAX - self.runs_begun;
         }
         self.unchanged.state.get(&n).copied().unwrap_or(0)
     }

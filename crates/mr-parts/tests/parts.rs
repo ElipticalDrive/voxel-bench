@@ -931,7 +931,7 @@ fn refused(seen: &Arc<Seen>, text: &str) -> String {
 
 /// Each output's words of one frame, by name.
 fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
+    let mut out: Vec<_> = p.next_values().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
     out.sort();
     out
 }
@@ -1758,7 +1758,7 @@ fn an_observation_changes_every_producer_or_none() {
         assert!(held(&p).iter().filter(|(e, _)| !e.starts_with("z.")).all(|(_, parts)| parts == &["twice"]), "{:?}", held(&p));
         let start = std::time::Instant::now();
         let failure = loop {
-            match p.frame() {
+            match p.next_values() {
                 Ok(_) => assert!(start.elapsed().as_secs() < 30, "the crash was not shown"),
                 Err(f) => break f,
             }
@@ -1804,7 +1804,7 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
             assert!(p.edges().iter().all(|e| e.observed.is_none()), "{at}");
             // A producer's failure reaches the frame through the producer reading it.
             let failure = loop {
-                match p.frame() {
+                match p.next_values() {
                     Ok(_) => assert!(start.elapsed().as_secs() < 30, "{at}: the crash was not shown"),
                     Err(f) => break f,
                 }

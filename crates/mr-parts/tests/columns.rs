@@ -320,7 +320,7 @@ fn the_view_inputs_level_knob_hands_on_level_views_of_arbitrary_views() {
         for (field, v) in view {
             p.set_input_field("view", field, v).unwrap();
         }
-        let out = p.frame_stored().unwrap();
+        let out = p.next_stored().unwrap();
         let words = |n: &str| out.iter().find(|o| o.0 == n).unwrap().1.clone();
         let given = words("given");
         assert_eq!(given[1], given[4], "case {case}: the target at the eye's height ({view:?})");

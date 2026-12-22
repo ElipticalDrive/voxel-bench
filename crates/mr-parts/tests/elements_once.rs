@@ -175,7 +175,7 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
         let open = p.open_calls();
         for frame in 0..3 {
             open.counting(true);
-            let out = p.frame_stored().unwrap_or_else(|f| panic!("{what}: {f}"));
+            let out = p.next_stored().unwrap_or_else(|f| panic!("{what}: {f}"));
             let calls = open.calls();
             open.counting(false);
             let (_, words, _) = out.iter().find(|(n, _, _)| n == "ask").unwrap_or_else(|| panic!("{what}: no output"));
@@ -221,7 +221,7 @@ fn calls_made_once_a_frame_into_state_are_read_per_item_whichever_way_it_runs() 
         let open = p.open_calls();
         for frame in 0..3 {
             open.counting(true);
-            let out = p.frame_stored().unwrap_or_else(|f| panic!("{what}: {f}"));
+            let out = p.next_stored().unwrap_or_else(|f| panic!("{what}: {f}"));
             let calls = open.calls();
             open.counting(false);
             let (_, words, _) = out.iter().find(|(n, _, _)| n == "each").unwrap_or_else(|| panic!("{what}: no output"));

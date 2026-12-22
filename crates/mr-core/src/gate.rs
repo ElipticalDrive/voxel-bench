@@ -27,19 +27,19 @@
 //! all arrived: the value complete, late.
 //!
 //! A gate stands in the compiled program as a node of the system's own on its edge (never
-//! fused away), its one function, once a frame, carrying the value across. Several gates on an
-//! edge are passed in turn. A gate keeps its edge's timing: on an in-frame edge the frame waits
-//! for what crosses (the latency is added to the frame, each gate's in turn); on an edge from
-//! the previous frame the value crosses within the frame it was made in and is read in the
-//! next; on an asynchronous edge the gate is passed in the producer, the frame never waiting.
+//! fused away), its one function, once a run, carrying the value across. Several gates on an
+//! edge are passed in turn. A gate keeps its edge's timing: on a plain edge the run waits
+//! for what crosses (the latency is added to the run, each gate's in turn); on an edge from
+//! the previous run the value crosses within the run it was made in and is read in the
+//! next; on an asynchronous edge the gate is passed in the producer, the reader never waiting.
 //! A gate and the node it feeds are together an asynchronous node with an asynchronous input:
 //! on an asynchronous edge, whatever its source (an input node the caller sets, a node of the
-//! frame or of a producer, open functions), the source's values reach the first gate over an
-//! asynchronous edge with the edge's knobs, so its part never waits for the gates, and each
-//! value waits its turn as ungated (as many as `waiting` lets; the caller's and the frame's
+//! caller's part or of a producer, open functions), the source's values reach the first gate over
+//! an asynchronous edge with the edge's knobs, so its part never waits for the gates, and each
+//! value waits its turn as ungated (as many as `waiting` lets; the caller's and its part's
 //! newest replacing the oldest, counted; a producer waiting for room), crosses once, in order,
 //! and goes on to its node; the gates run only on a value arriving ([`crate::asynchronous`]).
-//! [`crate::Options::gates_async`] makes a gated in-frame edge asynchronous where its input
+//! [`crate::Options::gates_async`] makes a gated plain edge asynchronous where its input
 //! takes such edges; the edge report says which it changed and which it could not, and why.
 //!
 //! An edge carrying open functions is gated like any other: what crosses is the state they
@@ -67,6 +67,7 @@ use crate::{
     compile::{EdgeShown, Invalid},
     graph::{EdgeSpec, End, GateSpec, Graph, NodeSpec, Through},
     model::{Out, Write},
+    scheduler::waiting,
     wire,
 };
 
@@ -224,7 +225,7 @@ fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
 }
 
 impl Gate {
-    /// Its declaration: the edge's type in and out, one function once a frame reading the
+    /// Its declaration: the edge's type in and out, one function once a run reading the
     /// whole value and writing it whole, with no code of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
         // Its input takes an asynchronous edge: a gate and the node it feeds are together an
@@ -322,8 +323,8 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 }
 
 /// `graph` with every gate a node of its own on its edge: `A.x -> B.y gate gate` becomes
-/// `A.x -> g1`, `g1 -> g2` (in this frame) and `g2 -> B.y` (the edge's own timing). With
-/// `force`, a gated in-frame edge into an input taking asynchronous edges becomes one.
+/// `A.x -> g1`, `g1 -> g2` (in this run) and `g2 -> B.y` (the edge's own timing). With
+/// `force`, a gated plain edge into an input taking asynchronous edges becomes one.
 pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate::input::Input]) -> Result<Expanded, Vec<Invalid>> {
     let mut out = Expanded {
         graph: Graph {
@@ -383,19 +384,19 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             gates: vec![],
             ..e.clone()
         };
-        let in_frame = !(e.iterated || e.late || e.asynchronous);
+        let plain = !(e.iterated || e.late || e.asynchronous);
         let forced = match tc.inputs.iter().find(|p| p.name == e.to.port) {
-            Some(inp) if force && in_frame && inp.asynchronous => {
+            Some(inp) if force && plain && inp.asynchronous => {
                 last.asynchronous = true;
                 last.fuse = None;
                 Some(Ok(()))
             }
-            Some(_) if force && in_frame => {
+            Some(_) if force && plain => {
                 Some(Err(format!("{} does not take an asynchronous edge", e.to)))
             }
             _ => None,
         };
-        // Each gate a node; the value passes them in turn within the frame, then the edge's
+        // Each gate a node; the value passes them in turn within the run, then the edge's
         // own timing takes it to its input. An asynchronous edge reaches its first gate
         // asynchronously too, with the edge's knobs: its source's part never waits for the
         // gates, and the values it gives wait for them as for the node ungated, each crossing
@@ -519,7 +520,7 @@ struct Crossing {
 impl DynNode for Crossing {
     fn call(&mut self, _: usize, io: &mut Io) {
         let words = io.value(0).map(|v| (self.stored.upload)(v)).unwrap_or_default();
-        let (arrived, _) = self.link.cross(&words, &[]).unwrap_or_else(|e| self.link.failed(e));
+        let (arrived, _) = waiting(|| self.link.cross(&words, &[])).unwrap_or_else(|e| self.link.failed(e));
         io.outputs[0] = Some((self.stored.download)(&arrived, None));
     }
 }
@@ -535,7 +536,7 @@ struct Closure {
 
 impl DynNode for Closure {
     fn call(&mut self, _: usize, _: &mut Io) {
-        (self.words, self.layout) = self.link.cross(&self.words, &self.layout).unwrap_or_else(|e| self.link.failed(e));
+        (self.words, self.layout) = waiting(|| self.link.cross(&self.words, &self.layout)).unwrap_or_else(|e| self.link.failed(e));
     }
 
     fn takes_words(&self) -> bool {
@@ -604,8 +605,8 @@ impl Closing {
     }
 }
 
-/// The links opened on a thread whose owner ends them at once when it goes (a producer's
-/// thread, its program running a gate there while the program that owns it is dropped).
+/// The links of a program whose owner ends them at once when it goes (a producer's, its program
+/// running a gate on a core of the scheduler while the program that owns it is dropped).
 /// `None` once closed: a link opened into it then closes at once.
 pub(crate) struct Links(Mutex<Option<Vec<Weak<Closing>>>>);
 
@@ -634,13 +635,21 @@ impl Links {
 }
 
 thread_local! {
-    /// Where links opened on this thread join ([`opened_into`]).
+    /// Where links opened on this thread join ([`opening_into`]).
     static OPENED_INTO: RefCell<Option<Arc<Links>>> = const { RefCell::new(None) };
 }
 
-/// The links opened on this thread from now on join `links`.
-pub(crate) fn opened_into(links: Arc<Links>) {
-    OPENED_INTO.with(|o| *o.borrow_mut() = Some(links));
+/// `work`, the links opened on this thread meanwhile joining `links`.
+pub(crate) fn opening_into<T>(links: &Arc<Links>, work: impl FnOnce() -> T) -> T {
+    /// Puts back what was there, on a panic too.
+    struct Before(Option<Arc<Links>>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            OPENED_INTO.set(self.0.take());
+        }
+    }
+    let _before = Before(OPENED_INTO.replace(Some(links.clone())));
+    work()
 }
 
 /// A message carrying a piece of a value: kind, value no., round, index, count, total bytes,

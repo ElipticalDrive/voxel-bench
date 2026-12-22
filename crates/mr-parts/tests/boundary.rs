@@ -78,7 +78,7 @@ fn value(port: &Port, salt: u32) -> Vec<u32> {
 
 /// The words of the one output of the frame `p` makes.
 fn output(p: &mut Program) -> std::sync::Arc<[u32]> {
-    let mut out = p.frame_stored().unwrap();
+    let mut out = p.next_stored().unwrap();
     assert_eq!(out.len(), 1);
     out.remove(0).1
 }
@@ -365,7 +365,7 @@ fn the_look_the_world_feeds_shades_the_frame() {
         for (input, field, v) in set {
             p.program.set_input_field(input, field, *v).unwrap();
         }
-        mr_parts::images(&p.program.frame().unwrap(), Some(s)).remove(0).1
+        mr_parts::images(&p.program.next_values().unwrap(), Some(s)).remove(0).1
     };
     let (plain, reference) = (shot("spine-reference.graph", &[]), shot("spine-reference.graph", changed));
     assert!(plain.rgb != reference.rgb, "the changed look left the reference's frame as it was");

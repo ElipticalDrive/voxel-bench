@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{DynNode, Value, backend::Buf};
+use crate::{DynNode, Value, backend::Buf, scheduler::waiting};
 use super::{Crossing, Program, Slot};
 
 impl Program {
@@ -37,7 +37,7 @@ impl Program {
         }
     }
 
-    /// Slot `slot`'s value this frame in its stored form (read back from a device if held
+    /// Slot `slot`'s value this run in its stored form (read back from a device if held
     /// there only).
     pub(super) fn words_of(&mut self, slot: usize) -> Vec<u32> {
         let stored = self.plan.ports[slot].stored.expect("a stored form");
@@ -65,7 +65,7 @@ impl Program {
     pub(super) fn download(&mut self, e: usize, buf: &Buf, words: usize) -> Vec<u32> {
         self.waits += 1;
         self.downloaded += 4 * words;
-        self.engines[e].backend.download(buf, words)
+        waiting(|| self.engines[e].backend.download(buf, words))
     }
 
     /// Gives node `n` back its state from its owner's words if they changed since (a wait for
@@ -121,7 +121,7 @@ impl Program {
         let (e, buf, count) = self.slots[slot].held.first().cloned().expect("a value was not produced");
         self.waits += 1;
         self.downloaded += 4 * count * stored.words;
-        self.engines[e].backend.read(&[(&buf, count * stored.words)], std::slice::from_mut(words));
+        waiting(|| self.engines[e].backend.read(&[(&buf, count * stored.words)], std::slice::from_mut(words)));
     }
 
     /// Makes the Rust value of `slot` from its stored form if only that is there.
@@ -140,15 +140,12 @@ impl Program {
         let mut words = std::mem::take(&mut self.scratch[slot]);
         self.waits += 1;
         self.downloaded += 4 * count * stored.words;
-        self.engines[e].backend.read(
-            &[(&buf, count * stored.words)],
-            std::slice::from_mut(&mut words),
-        );
+        waiting(|| self.engines[e].backend.read(&[(&buf, count * stored.words)], std::slice::from_mut(&mut words)));
         self.host_value(slot, words);
     }
 
     /// Sets the Rust value of `slot` from its stored form, read back into `words` (memory kept
-    /// for the next read), in last frame's value's memory if nothing else holds it.
+    /// for the next read), in the last run's value's memory if nothing else holds it.
     pub(super) fn host_value(&mut self, slot: usize, words: Vec<u32>) {
         let stored = self.plan.ports[slot]
             .stored
@@ -158,7 +155,7 @@ impl Program {
         self.scratch[slot] = words;
     }
 
-    /// Last frame's buffer of `slot` on engine `e` if it held `count` elements and nothing else
+    /// The last run's buffer of `slot` on engine `e` if it held `count` elements and nothing else
     /// holds it.
     pub(super) fn spare(&mut self, slot: usize, e: usize, count: usize) -> Option<Buf> {
         let held = &mut self.last[slot].held;
@@ -199,7 +196,7 @@ impl Program {
     /// owner's copy through the host (one wait) whenever the owner's functions changed it
     /// since.
     pub(super) fn state_on(&mut self, e: usize, m: usize) {
-        // A shadow's state is given at the frame's start ([`Program::carry_open`]).
+        // A shadow's state is given at the run's start ([`Program::carry_open`]).
         if self.plan.shadow.contains_key(&m) {
             return;
         }
@@ -216,7 +213,7 @@ impl Program {
             self.waits += 1;
             self.downloaded += from.iter().map(|(_, w)| 4 * w).sum::<usize>();
             let refs: Vec<(&Buf, usize)> = from.iter().map(|(b, w)| (b, *w)).collect();
-            self.engines[o].backend.read(&refs, &mut words);
+            waiting(|| self.engines[o].backend.read(&refs, &mut words));
             self.send_state(e, m, words, version);
             return;
         }
@@ -263,7 +260,7 @@ impl Program {
     pub(super) fn cross(&mut self, e: usize, what: Crossing, words: Vec<u32>) -> Buf {
         let kept = self.crossed.remove(&(what, e));
         if let (Some((buf, _)), Crossing::Value(slot)) = (&kept, what) {
-            // Last frame's value no longer holds it: nothing reads that value.
+            // The last run's value no longer holds it: nothing reads that value.
             self.last[slot].held.retain(|h| !Arc::ptr_eq(&h.1, buf));
         }
         let (buf, words) = self.send(e, kept, words);

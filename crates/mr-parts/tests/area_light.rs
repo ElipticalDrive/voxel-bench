@@ -58,7 +58,7 @@ fn image(text: &str, kind: u32) -> Option<Vec<[f32; 3]>> {
     p.feeder.feed(&mut p.program).unwrap_or_else(|e| panic!("{e}"));
     let element = p.program.input_element(LIGHTS).unwrap_or_else(|e| panic!("{e}: {:?}", p.program.inputs())).clone();
     p.program.set_input(LIGHTS, &element, lamp(kind)).unwrap_or_else(|e| panic!("{e}"));
-    let f = p.program.frame().unwrap_or_else(|e| panic!("{e}"));
+    let f = p.program.next_values().unwrap_or_else(|e| panic!("{e}"));
     let words = f.into_iter().find(|o| o.name == "image").expect("image").words;
     Some(words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect())
 }

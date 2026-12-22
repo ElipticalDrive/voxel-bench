@@ -133,7 +133,7 @@ fn lib() -> Library {
 }
 
 fn shown(p: &mut Program, id: &str) -> u32 {
-    p.frame().unwrap();
+    p.next_values().unwrap();
     let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
     *p.slots[p.plan.nodes[n].slots[0]].native.as_ref().unwrap().downcast_ref().unwrap()
 }

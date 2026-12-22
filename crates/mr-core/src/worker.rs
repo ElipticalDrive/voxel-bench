@@ -1,7 +1,7 @@
 //! A renderer isolated by a process: its program made and run in a worker process of its own,
 //! asked over a local connection, so any crash there (an abort, a segfault, a lost device
 //! ending the process, the process killed) is shown as the renderer's failure while the caller
-//! lives on. The cost: the world is made again in the worker and every frame crosses the
+//! lives on. The cost: the world is made again in the worker and every value crosses the
 //! connection as bytes.
 //!
 //! The caller starts the worker with a command of its choosing ([`Worker::start`]); the
@@ -12,7 +12,7 @@
 //!
 //! A restart ([`Isolated::restart`]) ends the process, whatever its state, starts the command
 //! anew and sets the knobs set since the start: the caller's side keeps them, as each answer
-//! tells them before any frame is made, so a process dying in a frame takes none with it. What
+//! tells them before any run is made, so a process dying in a run takes none with it. What
 //! the program is compiled from is the caller's too ([`Worker::start`]'s `source`), handed to
 //! each process started, so a restart compiles from the same.
 use std::{
@@ -229,9 +229,9 @@ impl Isolated for Worker {
         &self.name
     }
 
-    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, frame: bool) -> Reply<Shot> {
+    fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, values: bool) -> Reply<Shot> {
         let (tell, answer) = channel();
-        let asked = asking(&knobs, &inputs, frame);
+        let asked = asking(&knobs, &inputs, values);
         self.hand(Box::new(move |link, from| {
             let _ = tell.send(ask(link, asked, from, inputs));
         }));
@@ -271,7 +271,7 @@ impl Isolated for Worker {
             });
             let inputs = inputs.collect::<Vec<_>>();
             let asked = asking(&from.knobs, &inputs, false);
-            // The outputs of a shot with no frame say whether the knobs failed the program.
+            // The outputs of a shot asking for no values say whether the knobs failed the program.
             let restarted = ask(link, asked, from, inputs).and_then(|shot| shot.outputs.map(|_| shot.refused));
             let wanted = from.wanted.clone();
             let restarted = restarted.and_then(|r| wanting(link, &wanted).map(|()| r));
@@ -328,12 +328,12 @@ fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
         .collect()
 }
 
-fn asking(knobs: &[Knob], inputs: &[InputValue], frame: bool) -> Out {
+fn asking(knobs: &[Knob], inputs: &[InputValue], values: bool) -> Out {
     let mut m = knobs_out(Out::new().u32(SHOT), knobs).u64(inputs.len() as u64);
     for (name, element, words) in inputs {
         m = strings_out(m.str(name).str(&element.ty), &element.parts).words(words);
     }
-    m.u32(frame as u32)
+    m.u32(values as u32)
 }
 
 fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool)> {
@@ -725,10 +725,10 @@ pub fn serve<E: Into<Unmade>>(
             Ok(SHOT) => {}
             _ => break,
         }
-        let Ok((knobs, inputs, frame)) = asked(&mut m) else {
+        let Ok((knobs, inputs, values)) = asked(&mut m) else {
             break;
         };
-        // The knobs and inputs first, and told before the frame is made: the process may die in it.
+        // The knobs and inputs first, and told before the run: the process may die in it.
         let knobbed = renderer.ask(move |p| renderer::set(p, &knobs, inputs)).wait();
         let set = match &knobbed {
             Ok((_, taken)) => count(knobs_out(Out::new().u32(1), &renderer.knobs_set()), taken, |m, t| m.u32(*t as u32)),
@@ -738,7 +738,7 @@ pub fn serve<E: Into<Unmade>>(
             break;
         }
         let shot = knobbed.and_then(|knobbed| {
-            let mut shot = renderer.shoot(vec![], frame).wait()?;
+            let mut shot = renderer.shoot(vec![], values).wait()?;
             shot.refused = knobbed.0;
             Ok(shot)
         });

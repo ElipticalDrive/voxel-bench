@@ -368,7 +368,7 @@ fn late_edges_calling_each_other_in_a_cycle_are_a_self_reference() {
     let run = |text: &str| -> Result<Vec<u32>, Vec<mr_core::Invalid>> {
         let g = Graph::parse(text).unwrap();
         let mut p = Program::compile_with(&g, &linked(), options(false))?;
-        Ok((0..3).map(|_| p.frame_stored().unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect())
+        Ok((0..3).map(|_| p.next_stored().unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect())
     };
     let cycle = "node g = link\nnode h = link\nnode t = take\noutput t = t.out\nedge g.f -> h.b late\nedge h.f -> g.b late\nedge h.f -> t.f late\n";
     let e = run(cycle).expect_err("refused");

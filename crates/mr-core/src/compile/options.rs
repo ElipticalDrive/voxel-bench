@@ -10,20 +10,20 @@ pub struct Options {
     pub fuse: bool,
     /// When fused code is built ([`Builds`]).
     pub builds: Builds,
-    /// On how many frames built code is run beside the dynamic form it replaces and their
+    /// On how many runs built code is run beside the dynamic form it replaces and their
     /// outputs compared (`Program::swap_checks`): built in the background (before the swap),
-    /// built before the first frame (from it), rebuilt for a knob change (from the next frame).
+    /// built before the first run (from it), rebuilt for a knob change (from the next run).
     /// 0: none, at no cost. A difference is shown, not refused.
     pub swap_checks: u32,
     /// Build for the machine the program runs on, with its own instruction set (on by
     /// default). Off, an API that chooses an instruction set builds for any machine of this
     /// one's architecture. Every valid graph runs either way.
     pub for_machine: bool,
-    /// Make every gated in-frame edge asynchronous where its input takes asynchronous edges
+    /// Make every gated plain edge asynchronous where its input takes asynchronous edges
     /// (off by default); the edge report says which edges it changed and which it could not.
     pub gates_async: bool,
     /// Skip a pure function reading what it read when it last ran, its outputs keeping last
-    /// frame's values (on by default). Off, every function scheduled runs in every frame.
+    /// run's values (on by default). Off, every function scheduled runs in every run.
     pub skip_unchanged: bool,
     /// Join a round's value into the rounds' before it on the device holding both, where its
     /// back end can and the host does not read it between rounds (on by default). Off, each
@@ -32,9 +32,14 @@ pub struct Options {
     /// Write to a device only the runs of words that changed since the buffer was last written,
     /// where its back end writes in place (on by default). Off, a value sent is uploaded whole.
     pub write_changed: bool,
-    /// Measure the wall time of each function the frame runs in the process's own code (off by
+    /// Measure the wall time of each function run in the process's own code (off by
     /// default): `Program::times`. Off, nothing is measured and nothing is paid for it.
     pub time_functions: bool,
+    /// Run the producers of asynchronous edges on the caller's thread, after each run of its
+    /// part, each once at most, in the order of the graph's parts (off by default): the same
+    /// inputs give the same order of runs. Off, the scheduler runs each part when what it needs
+    /// is there, on every core, in no order.
+    pub deterministic: bool,
 }
 
 /// When the code fusion asks for is built. Either way the outputs are those of the same graph;
@@ -42,7 +47,7 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Builds {
     /// In the background: the graph runs at once in its dynamic form (fusion's reads stored),
-    /// and the fused form replaces it between two frames when every build is ready
+    /// and the fused form replaces it between two runs when every build is ready
     /// (`Program::building`, `Program::finish_builds`). A build that fails leaves the
     /// dynamic form running, the failure shown (`Program::build_failures`).
     Background,
@@ -62,6 +67,7 @@ impl Default for Options {
             join_on_device: true,
             write_changed: true,
             time_functions: false,
+            deterministic: false,
         }
     }
 }
@@ -168,6 +174,15 @@ impl Options {
                 ..crate::KnobDecl::NONE
             },
         },
+        OptionDecl {
+            words: "deterministic",
+            knob: crate::KnobDecl {
+                name: "deterministic",
+                doc: "run the producers of asynchronous edges after each run of the caller's part, once at most, in a fixed order; off, whenever what each needs is there",
+                modes: OFF_ON,
+                ..crate::KnobDecl::NONE
+            },
+        },
     ];
 
     /// The option named `name` ([`Options::KNOBS`]).
@@ -182,6 +197,7 @@ impl Options {
             "join_on_device" => self.join_on_device as u8 as f64,
             "write_changed" => self.write_changed as u8 as f64,
             "time_functions" => self.time_functions as u8 as f64,
+            "deterministic" => self.deterministic as u8 as f64,
             _ => return None,
         })
     }
@@ -205,6 +221,7 @@ impl Options {
             "join_on_device" => to.join_on_device = on,
             "write_changed" => to.write_changed = on,
             "time_functions" => to.time_functions = on,
+            "deterministic" => to.deterministic = on,
             "swap_checks" if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) => to.swap_checks = value as u32,
             "swap_checks" => return Err(format!("option `{name}` is a whole number from 0, not {value}")),
             _ => unreachable!("every option declared is set"),

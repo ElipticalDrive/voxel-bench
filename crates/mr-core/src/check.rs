@@ -2293,7 +2293,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         ideal.devices = p.device_names();
         for frame in 0..sampling.frames {
             let outputs = p
-                .frame_stored()
+                .next_stored()
                 .map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}: a run failed: {f}")))?;
             // The reference's answers of output `out`, by rank.
             let answers = |out: &str| -> Vec<&[u32]> {

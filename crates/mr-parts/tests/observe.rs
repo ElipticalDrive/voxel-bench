@@ -48,7 +48,7 @@ fn frame(p: &mut Fed) -> Vec<Output> {
 /// A frame of `p` whose world inputs hold what the frame before fed: a producer runs on the same
 /// value however late (fed anew each frame, one it did not come to is gone).
 fn frame_on(p: &mut Fed) -> Vec<Output> {
-    p.program.frame().unwrap_or_else(|f| panic!("{f}"))
+    p.program.next_values().unwrap_or_else(|f| panic!("{f}"))
 }
 
 fn run(p: &mut Fed, n: usize) -> Vec<Vec<Output>> {

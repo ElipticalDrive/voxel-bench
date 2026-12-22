@@ -309,14 +309,14 @@ fn reasons(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The value of node `id`'s first output, shown, after one frame (what nothing reads does not
+/// The value of node `id`'s first output, shown, after one run (what nothing reads does not
 /// run).
 fn run(text: &str, id: &str) -> u32 {
     let graph = Graph::parse(text).unwrap();
     let node = graph.nodes.iter().find(|n| n.id == id).expect("the node");
     let first = lib().component(&node.component).expect("known").outputs[0].name;
     let mut p = compile(&format!("{text}output shown = {id}.{first}\n")).unwrap_or_else(|e| panic!("{e:?}"));
-    p.frame().unwrap();
+    p.next_values().unwrap();
     let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
     let slot = p.plan.nodes[n].slots[0];
     *p.slots[slot]
@@ -369,7 +369,7 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
     );
     let r = reasons(&format!("{g}node t = seeds\nedge t.out -> h.in iterated\n"));
     assert_eq!(r, ["t.out -> h.in: mismatched types: an iterated edge closes a cycle of the frame, and `f` reads the input without leading to `t.f`, which writes the value"]);
-    // The only way back is a late edge: the iterated edge closes no cycle of the frame.
+    // The only way back is a late edge: the iterated edge closes no cycle of the run.
     let late = "node s = seeds\nnode t = halve\nnode h = halve\nedge s.out -> t.in\n\
                 edge t.next -> h.in late\nedge h.next -> t.in iterated\n";
     let r = reasons(late);
@@ -514,13 +514,13 @@ fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
     let text = "node x = source\nnode h = slow\nnode l = double\n";
     let graph = Graph::parse(&format!("{text}edge x.out -> h.in\nedge x.out -> l.in\noutput h = h.out\noutput l = l.out\n")).unwrap();
     let mut off = Program::compile(&graph, &lib()).unwrap();
-    off.frame().unwrap();
+    off.next_values().unwrap();
     assert!(off.times().is_empty() && crate::Status::of(&off).node_times().is_empty());
     let on = Options { time_functions: true, ..Options::default() };
     let mut p = Program::compile_with(&graph, &lib(), on).unwrap();
     let start = std::time::Instant::now();
-    p.frame().unwrap();
-    let frame = start.elapsed();
+    p.next_values().unwrap();
+    let whole = start.elapsed();
     let times = p.times();
     let names: Vec<&str> = times.iter().map(|t| t.0.as_str()).collect();
     assert_eq!(names, p.ran(), "every function run, once each");
@@ -530,10 +530,10 @@ fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
     assert!(took("h").took >= std::time::Duration::from_millis(30), "{nodes:?}");
     assert!(took("h").took > took("l").took * 10, "{nodes:?}");
     let sum: std::time::Duration = nodes.iter().map(|n| n.1.took).sum();
-    assert!(sum <= frame, "{sum:?} of a frame of {frame:?}");
+    assert!(sum <= whole, "{sum:?} of a run of {whole:?}");
 }
 
-/// A shot taking a frame with the times measured: its parts outside the functions are named and
+/// A shot taking a run with the times measured: its parts outside the functions are named and
 /// timed, and they with the functions' times fit in the shot's own; off, none of them.
 #[test]
 fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
@@ -555,24 +555,24 @@ fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
     assert!(functions + outside <= shot, "{functions:?} + {outside:?} of a shot of {shot:?}");
 }
 
-/// An output nothing wrote since it was last read is not read back again: a frame in which no
+/// An output nothing wrote since it was last read is not read back again: a run in which no
 /// function ran reads none and hands the reader the very words it got before (the same shared
-/// buffer, no word copied); a frame whose writers ran reads them, copying each word once, and
-/// with skipping off every frame does.
+/// buffer, no word copied); a run whose writers ran reads them, copying each word once, and
+/// with skipping off every run does.
 #[test]
 fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
     let graph = Graph::parse("node s = seeds\noutput o = s.out\n").unwrap();
     let mut p = Program::compile(&graph, &lib()).unwrap();
-    let first = p.frame().unwrap();
+    let first = p.next_values().unwrap();
     assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
     assert!(!first[0].words.is_empty());
     assert_eq!(p.words_copied(), first[0].words.len());
     for _ in 0..3 {
-        let again = p.frame().unwrap();
+        let again = p.next_values().unwrap();
         assert_eq!(again, first);
         assert!(std::sync::Arc::ptr_eq(&again[0].words, &first[0].words));
         assert_eq!((p.ran().len(), p.outputs_read(), p.words_copied()), (0, 0, 0));
-        let stored = p.frame_stored().unwrap();
+        let stored = p.next_stored().unwrap();
         let words: Vec<_> = stored.iter().map(|o| (&o.0, &o.1)).collect();
         assert_eq!(words, vec![(&first[0].name, &first[0].words)]);
         assert!(std::sync::Arc::ptr_eq(&stored[0].1, &first[0].words));
@@ -581,35 +581,35 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
     let off = Options { skip_unchanged: false, ..Options::default() };
     let mut p = Program::compile_with(&graph, &lib(), off).unwrap();
     for _ in 0..3 {
-        assert_eq!(p.frame().unwrap(), first);
+        assert_eq!(p.next_values().unwrap(), first);
         assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
         assert_eq!(p.words_copied(), first[0].words.len());
     }
 }
 
-/// An output kept from frame to frame is handed out shared: two frames in which nothing changed
-/// give the very words of the frame before (the same allocation, also by
-/// [`Program::frame_stored`]); a frame after a change gives other words, then shared again.
+/// An output kept from run to run is handed out shared: two runs in which nothing changed
+/// give the very words of the run before (the same allocation, also by
+/// [`Program::next_stored`]); a run after a change gives other words, then shared again.
 #[test]
 fn an_unchanged_output_is_handed_out_as_the_same_words() {
     let graph = Graph::parse("node a = dial\noutput o = a.out\n").unwrap();
     let mut p = Program::compile(&graph, &lib()).unwrap();
-    let mut before = p.frame().unwrap().remove(0).words;
+    let mut before = p.next_values().unwrap().remove(0).words;
     for v in 2..4 {
-        let same = p.frame().unwrap().remove(0).words;
+        let same = p.next_values().unwrap().remove(0).words;
         assert!(std::sync::Arc::ptr_eq(&same, &before));
-        assert!(std::sync::Arc::ptr_eq(&p.frame_stored().unwrap().remove(0).1, &before));
+        assert!(std::sync::Arc::ptr_eq(&p.next_stored().unwrap().remove(0).1, &before));
         p.set_knob("a", "k", f64::from(v)).unwrap();
-        let changed = p.frame().unwrap().remove(0).words;
+        let changed = p.next_values().unwrap().remove(0).words;
         assert!(!std::sync::Arc::ptr_eq(&changed, &before));
         assert_eq!((&*changed, before.as_ref() != changed.as_ref()), (&[1 + v][..], true));
         before = changed;
     }
 }
 
-/// An output not asked for is not read back: with two outputs and one asked for, a frame
-/// changing both reads one; a frame changing none reads none; the other asked for later is
-/// read once, with the value the last frame writing it wrote (not the one read before it was
+/// An output not asked for is not read back: with two outputs and one asked for, a run
+/// changing both reads one; a run changing none reads none; the other asked for later is
+/// read once, with the value the last run writing it wrote (not the one read before it was
 /// left out), and then not again while nothing writes it. Asking for no output by name is
 /// refused.
 #[test]
@@ -619,26 +619,26 @@ fn an_output_not_asked_for_is_not_read_back() {
     let words =
         |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect::<Vec<_>>();
     let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
-    assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1), pair("ob", 1)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 1), pair("ob", 1)]);
     assert_eq!(p.outputs_read(), 2);
     assert!(p.want_outputs(Some(&["oa", "oc"])).unwrap_err().contains("oc"));
     p.want_outputs(Some(&["oa"])).unwrap();
     for v in 2..5 {
         p.set_knob("a", "k", f64::from(v)).unwrap();
         p.set_knob("b", "k", f64::from(10 * v)).unwrap();
-        assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1 + v)]);
+        assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 1 + v)]);
         assert_eq!((p.ran().len(), p.outputs_read()), (2, 1));
-        assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 1 + v)]);
+        assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 1 + v)]);
         assert_eq!((p.ran().len(), p.outputs_read()), (0, 0));
     }
     p.want_outputs(None).unwrap();
-    assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
     assert_eq!((p.ran().len(), p.outputs_read()), (0, 1));
-    assert_eq!(words(&p.frame().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
     assert_eq!(p.outputs_read(), 0);
     p.want_outputs(Some(&["ob"])).unwrap();
     p.set_knob("b", "k", 7.0).unwrap();
-    assert_eq!(words(&p.frame().unwrap()), vec![pair("ob", 8)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("ob", 8)]);
     assert_eq!(p.outputs_read(), 1);
 }
 

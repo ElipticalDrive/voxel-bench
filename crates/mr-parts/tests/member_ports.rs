@@ -226,7 +226,7 @@ fn graph(gpu: bool, readers: &[&str]) -> Graph {
 }
 
 fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
-    p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
+    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
 }
 
 /// A reader by name and the values it reads, before it adds 100.

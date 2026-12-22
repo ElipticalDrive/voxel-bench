@@ -66,7 +66,7 @@ fn hits(text: &str) -> Option<Vec<Pixel>> {
         Err(e) => panic!("{e:?}\n{text}"),
     };
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
-    let f = p.frame_stored().unwrap_or_else(|e| panic!("{e}"));
+    let f = p.next_stored().unwrap_or_else(|e| panic!("{e}"));
     let (_, words, stored) = f.into_iter().find(|o| o.0 == "hits").expect("hits");
     let pixels = (SIDE * SIDE) as usize;
     Some(words.chunks(words.len() / pixels).map(|w| Pixel(w.to_vec(), stored.fields)).collect())

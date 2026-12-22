@@ -2,13 +2,13 @@
 //! asynchronous in turn: one into an input that does not declare it takes one is refused as a
 //! mismatch of types, one the system cannot run yet is refused saying so, one whose source is
 //! joined to the graph's outputs gives the frames of the same edge marked late, and the world
-//! source's edge streams: its producer runs on a thread of its own, and each frame shows the
+//! source's edge streams: its producer runs beside the caller's part, and each frame shows the
 //! world as the plain graph showed it after as many of the source's values as have arrived
 //! (each value in one frame), an empty world before the first; on the CPU, the GPU and across.
 //! A slow producer never holds the frame up (frames end while its run is held); a change asked
 //! of a producer whose thread then dies is answered; a producer set faster than it runs
 //! delivers; a producer that crashes fails the program, naming
-//! its node; a knob of a producer's node is changed on its thread. A source joined to the
+//! its node; a knob of a producer's node is changed between its runs. A source joined to the
 //! graph's outputs is produced by the frame: each frame's input is the value the source made
 //! in the frame before, the empty value in the first, as over the same edge marked late, a
 //! change of the frame's size too. Planted open functions whose type states no empty value are

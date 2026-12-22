@@ -66,14 +66,14 @@ enum Walk {
 
 /// Per gate carrying open functions ([`Gate::open`]): the nodes those functions are made over
 /// (their node, then every node they call, at any depth: through a late edge the nodes made as
-/// its source ended the frame before ([`Late::make_one`], made here when a gate needs them),
+/// its source ended the run before ([`Late::make_one`], made here when a gate needs them),
 /// through an asynchronous one those made as they arrived (`arrived_shadows`)), made again past
 /// the gate ([`gate::across`]: the same component and knobs, open functions only, each calling
 /// the next as there), their state given whenever the gate has carried their words
 /// (`Program::cross_closure`); a stored value they read crosses beside those words, each once,
 /// and is given on the far side by a node of its own (`Carried`); an output that may hold its
 /// type's empty value is made so past the gate where it held it ([`Crossed::empties`]); every
-/// input bound to the gate, in this frame or late, bound to the first one's output instead.
+/// input bound to the gate, in this run or late, bound to the first one's output instead.
 /// `arrived_own`: the functions of the nodes made for what arrived with their index among their
 /// component's own.
 pub(super) fn crossed_shadows(
@@ -183,7 +183,7 @@ impl Crossing<'_, '_> {
                     continue;
                 }
                 if slot == LATE {
-                    // Through a late edge: the nodes made as its source ended the frame
+                    // Through a late edge: the nodes made as its source ended the run
                     // before, once what they call has crossed.
                     let l = self.late.open.iter().position(|l| l.0 == (n, input)).expect("a late input of open functions");
                     return Ok(if self.calls_pending(self.late.open[l].1.0) { Walk::Wait } else { Walk::Late(l) });
@@ -205,7 +205,7 @@ impl Crossing<'_, '_> {
     }
 
     /// The index among its component's own of function `f` of node `c` (a node made again as
-    /// another ended the frame before: that one's).
+    /// another ended the run before: that one's).
     fn own_index(&self, mut c: usize, mut f: usize) -> usize {
         loop {
             if let Some(&t) = self.done.own.get(&(c, f)).or(self.arrived_own.get(&(c, f))) {
@@ -308,7 +308,7 @@ pub(super) fn given_after(plan: &Plan, crossings: &[Crossed]) -> Vec<(Call, Call
         for &s in c.shadows.iter().chain(&c.carried) {
             given_after.extend((0..plan.nodes[s].decl.functions.len()).map(|f| ((s, f), (c.gate, 0))));
         }
-        // The stored values read cross as they are this frame (a late one: as it was).
+        // The stored values read cross as they are this run (a late one: as it was).
         for &(m, i) in &c.values {
             if let Some(slot) = plan.nodes[m].bound[i].filter(|s| !plan.late.contains_key(s))
                 && let Some(&w) = plan.writer.get(&slot)

@@ -1,4 +1,4 @@
-//! Rounds: the cycles iterated edges close, checked while compiling and run in the frame.
+//! Rounds: the cycles iterated edges close, checked while compiling, and run.
 
 use std::collections::{HashMap, HashSet};
 

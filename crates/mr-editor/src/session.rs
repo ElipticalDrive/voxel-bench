@@ -58,7 +58,7 @@ impl Default for Launch {
             let mut command = Command::new(me);
             command.args(["worker", "the graph"]).stdout(std::process::Stdio::null());
             let Options { fuse, builds, swap_checks, for_machine, gates_async, skip_unchanged, join_on_device, write_changed,
-                time_functions } = *options;
+                time_functions, deterministic } = *options;
             let flags = [
                 (!fuse, "--unfused"),
                 (builds == Builds::Wait, "--wait-builds"),
@@ -68,6 +68,7 @@ impl Default for Launch {
                 (!join_on_device, "--join-on-host"),
                 (!write_changed, "--write-whole"),
                 (time_functions, "--time-functions"),
+                (deterministic, "--deterministic"),
             ];
             command.args(flags.iter().filter(|f| f.0).map(|f| f.1));
             command.arg(format!("--swap-checks={swap_checks}"));

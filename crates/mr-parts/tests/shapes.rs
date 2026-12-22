@@ -706,7 +706,7 @@ fn graph(gpu: bool, gathered: bool) -> Graph {
 /// Every output of one frame, emitted ones sorted (they land in any order).
 fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
     let mut got: Vec<(String, Vec<u32>)> = p
-        .frame_stored()
+        .next_stored()
         .unwrap_or_else(|f| panic!("{f}"))
         .into_iter()
         .map(|(n, w, _)| (n, w.to_vec()))
@@ -857,12 +857,12 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
         let built: Vec<&str> = p.builds().iter().map(|b| b.function.as_str()).collect();
         assert_eq!(built, if mark == "fuse" { vec!["k.picky"] } else { vec![] }, "{mark}");
         let before = calls.load(Ordering::SeqCst);
-        let failure = p.frame_stored().map(|_| ()).expect_err("the refused value gave a frame");
+        let failure = p.next_stored().map(|_| ()).expect_err("the refused value gave a frame");
         // Fused, the node's own object never ran: the refusal came from the build.
         let ran = calls.load(Ordering::SeqCst) > before;
         assert_eq!(ran, mark == "apart", "{mark}: the node's own object ran: {ran}");
         assert_eq!(failure.reason, format!("refused: {} is not taken", planted::PICKY_REFUSES), "{mark}");
-        let again = p.frame_stored().map(|_| ()).expect_err("a later frame of a failed program");
+        let again = p.next_stored().map(|_| ()).expect_err("a later frame of a failed program");
         assert_eq!(again, failure, "{mark}: a later frame");
         seen.push(failure);
     }

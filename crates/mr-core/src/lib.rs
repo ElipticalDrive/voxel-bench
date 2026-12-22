@@ -28,6 +28,7 @@ pub mod parts;
 pub mod remake;
 pub mod renderer;
 pub mod requested;
+mod scheduler;
 pub mod speed;
 pub mod structure;
 pub mod tally;

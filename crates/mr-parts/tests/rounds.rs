@@ -413,7 +413,7 @@ fn run_with(text: &str, frames: usize, options: Options) -> Vec<HashMap<String, 
     let all = |p: &mut Program| -> Vec<HashMap<String, Vec<u32>>> {
         (0..frames)
             .map(|_| {
-                let got = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
+                let got = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
                 got.into_iter()
                     .map(|(n, w, _)| {
                         let mut w = w.to_vec();
@@ -475,7 +475,7 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
     // A node not handing its nearest-wins scatter's keys when asked fails the frame.
     let near = format!("{}output near = t.near\n", text.replace("= tree\n", "= tree_near\n"));
     let mut p = Program::compile(&graph(&near, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
-    let failure = p.frame().expect_err("failed").to_string();
+    let failure = p.next_values().expect_err("failed").to_string();
     assert!(failure.contains("t did not hand the keys of its nearest-wins scatter `near`"), "{failure}");
 }
 
@@ -591,7 +591,7 @@ fn two_edges_between_the_same_ports_are_told_apart() {
         );
         let g = graph(&text, false);
         let mut p = Program::compile(&g, &library()).unwrap_or_else(|e| panic!("{text}{e:?}"));
-        p.frame().unwrap_or_else(|f| panic!("{text}{f}"));
+        p.next_values().unwrap_or_else(|f| panic!("{text}{f}"));
         let hows: Vec<_> = p.edges().iter().map(|e| e.how.clone()).collect();
         assert_eq!(hows, [Late, Iterated], "{text}");
         for (k, how) in [Late, Iterated].into_iter().enumerate() {
@@ -681,7 +681,7 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
     assert!(calls > 3, "several rounds: {calls}");
     let mut p = Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
     for k in 1..=3u32 {
-        let got: HashMap<String, Vec<u32>> = p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
+        let got: HashMap<String, Vec<u32>> = p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
         assert_eq!(got["total"], [calls * k], "the stored total: as the last round left the state");
         assert_eq!(got["asked"], got["total"], "the open count equals the stored total");
     }
@@ -735,7 +735,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
     // Not read after the rounds, the same node runs.
     let text = "node s = seed\nnode x = step_bare_seen\nedge s.out -> x.in\nedge x.a -> x.in iterated\noutput last = x.last\n";
     let plain = text.replace("step_bare_seen", "step");
-    let frame = |text: &str| Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}")).frame_stored().unwrap_or_else(|f| panic!("{f}"));
+    let frame = |text: &str| Program::compile(&graph(text, false), &library()).unwrap_or_else(|e| panic!("{e:?}")).next_stored().unwrap_or_else(|f| panic!("{f}"));
     assert_eq!(frame(text)[0].1, frame(&plain)[0].1);
 }
 
@@ -751,7 +751,7 @@ fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
         Err(e) if unopened(&e) => None,
         made => {
             let mut p = made.unwrap_or_else(|e| panic!("{e:?}"));
-            Some((0..2).map(|_| p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, { let mut w = w.to_vec(); w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())
+            Some((0..2).map(|_| p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, { let mut w = w.to_vec(); w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())
         }
     };
     let Some(plain) = frames(&lib) else {

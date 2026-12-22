@@ -397,7 +397,7 @@ fn refused(g: &Graph, lib: &Library) -> String {
 
 /// Each output's first word, by name.
 fn first_words(p: &mut Program) -> Vec<(String, u32)> {
-    p.frame().unwrap().into_iter().map(|o| (o.name, o.words.first().copied().unwrap_or(0))).collect()
+    p.next_values().unwrap().into_iter().map(|o| (o.name, o.words.first().copied().unwrap_or(0))).collect()
 }
 
 /// The view `v` requesting `shine` as `shine` says; shiny glows from the input `g`; `a` shows it

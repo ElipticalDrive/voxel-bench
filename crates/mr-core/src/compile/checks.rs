@@ -6,33 +6,33 @@ use crate::backend::{Bind, Built};
 use super::{ALL, Program, Slot, bind::written, builds::{BuildWhen, Form, Made, build_timed}};
 
 /// Built code being compared beside the dynamic form it replaces: the functions compared,
-/// which form the frame runs, and the frames left to compare on.
+/// which form runs, and the runs left to compare on.
 pub(super) struct Checking {
     pub(super) functions: Vec<(usize, usize)>,
     pub(super) shown: Shown,
     pub(super) left: u32,
 }
 
-/// Which form a frame runs while built code is checked; the other runs beside it.
+/// Which form runs while built code is checked; the other runs beside it.
 pub(super) enum Shown {
     /// The dynamic form (built in the background): the built form `form`, with its builds
-    /// `made`, runs beside and replaces it after the last frame checked.
+    /// `made`, runs beside and replaces it after the last run checked.
     Dynamic { form: Form, made: Made },
-    /// The built form (built before the first frame, or rebuilt for a knob change): the
+    /// The built form (built before the first run, or rebuilt for a knob change): the
     /// dynamic form runs beside, with `made` its builds on APIs that are not native.
     Built { made: Made },
 }
 
-/// How a built function's outputs compared with the dynamic form's, on the frames checked
+/// How a built function's outputs compared with the dynamic form's, on the runs checked
 /// where it replaced that form: when built in the background, when built before the first
-/// frame, when rebuilt for a knob change.
+/// run, when rebuilt for a knob change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwapCheck {
     /// `node.function`.
     pub function: String,
-    /// Frames compared.
+    /// Runs compared.
     pub frames: u32,
-    /// The smallest share of elements equal in one frame, 0 to 1: of each output (grid
+    /// The smallest share of elements equal in one run, 0 to 1: of each output (grid
     /// elements, items) and, for a function writing state, of the state it wrote (words). `Err`: why it
     /// could not be compared.
     pub equal: Result<f64, String>,
@@ -46,8 +46,8 @@ fn equal_share(a: &[u32], b: &[u32], per: usize) -> f64 {
 }
 
 impl Program {
-    /// Starts comparing `functions`, built code the frame runs, with the dynamic form beside
-    /// it for the next frames checked: builds the dynamic form of each (its fused writers and
+    /// Starts comparing `functions`, built code in the schedule, with the dynamic form beside
+    /// it for the next runs checked: builds the dynamic form of each (its fused writers and
     /// itself, reads apart) on the APIs that are not native. One whose dynamic form does not
     /// build is shown as not compared, and why.
     pub(super) fn check_beside(&mut self, functions: Vec<(usize, usize)>, when: BuildWhen) {
@@ -110,7 +110,7 @@ impl Program {
     }
 
     /// While checking: keeps the state of each node a compared function of `calls` writes, as
-    /// it is before they run, once a frame.
+    /// it is before they run, once a run.
     pub(super) fn keep_starts(&mut self, calls: &[(usize, usize)]) {
         let Some(c) = &self.checking else {
             return;
@@ -128,10 +128,10 @@ impl Program {
         }
     }
 
-    /// After a frame while built code is checked: runs each compared function's other form
-    /// beside the one the frame ran, on that frame's values and from the state the function
-    /// started with, and compares their outputs and written state; the frame's own are put
-    /// back. When the last frame to check is done, the built form replaces the dynamic one if
+    /// After a run while built code is checked: runs each compared function's other form
+    /// beside the one that ran, on that run's values and from the state the function
+    /// started with, and compares their outputs and written state; the run's own are put
+    /// back. When the last run to check is done, the built form replaces the dynamic one if
     /// that ran.
     pub(super) fn check_built(&mut self) {
         let Some(mut c) = self.checking.take() else {
@@ -175,7 +175,7 @@ impl Program {
 
     /// Runs function `f` of node `n` again in its other form (the dynamic form if `dynamic`,
     /// else the built one), with `made` its builds swapped in, and gives the smallest share of
-    /// elements equal to the frame's; or why it cannot be compared.
+    /// elements equal to the run's; or why it cannot be compared.
     fn compare_beside(
         &mut self,
         n: usize,

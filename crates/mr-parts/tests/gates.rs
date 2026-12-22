@@ -280,7 +280,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
             p.feeder.feed(&mut p.program).unwrap();
             set += 1;
         }
-        let shown: Vec<Image> = match p.program.frame() {
+        let shown: Vec<Image> = match p.program.next_values() {
             Ok(o) => mr_parts::images(&o, Some(SCREEN)).into_iter().map(|(_, i)| i).collect(),
             Err(f) => panic!("{f}"),
         };
@@ -873,7 +873,7 @@ fn arrive(p: &mut Program, got: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) {
     let start = Instant::now();
     while !done(got) {
         assert!(start.elapsed() < Duration::from_secs(30), "arrived {got:?}");
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
+        got.extend(p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
 }
 
@@ -889,12 +889,12 @@ fn every_value_set_through_a_gate_arrives_once_in_order() {
     for v in 6..=20 {
         set(&mut p, v);
         if v % 3 == 0 {
-            got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
+            got.extend(p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
         }
     }
     arrive(&mut p, &mut got, |got| got.len() >= 20);
     for _ in 0..20 {
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
+        got.extend(p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     assert_eq!(got, (1..=20).collect::<Vec<u32>>());
     assert_eq!(p.replaced(), []);
@@ -912,7 +912,7 @@ fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
     assert_eq!(p.replaced(), [("k".to_string(), 8)]);
     arrive(&mut p, &mut got, |got| got.len() >= 2);
     for _ in 0..20 {
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
+        got.extend(p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     assert_eq!(got, [9, 10]);
     (11..=30).for_each(|v| set(&mut p, v));
@@ -920,7 +920,7 @@ fn values_set_through_a_gate_wait_as_many_as_the_edge_lets() {
     let start = Instant::now();
     while got.len() + replaced(&p) < 30 {
         assert!(start.elapsed() < Duration::from_secs(30), "arrived {got:?}, replaced {}", replaced(&p));
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
+        got.extend(p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     let late = &got[2..];
     assert!(late.windows(2).all(|w| w[0] < w[1]) && late.last() == Some(&30), "{got:?}");
@@ -1077,7 +1077,7 @@ fn gated_source(counts: &Counts, text: &str, waiting: &str, latency: u32) -> Pro
 
 /// The numbers the reader `f` gave in a frame of `p`.
 fn at_f(p: &mut Program) -> Vec<u32> {
-    let out = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
+    let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
     out.into_iter().find(|o| o.0 == "f").expect("an output f").1.to_vec()
 }
 
@@ -1147,7 +1147,7 @@ fn arrivals_through_gates_are_reported_by_the_edge_drawn() {
     let mut got = vec![];
     arrive(&mut p, &mut got, |got| got.len() >= 2);
     for _ in 0..5 {
-        got.extend(p.frame_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
+        got.extend(p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.iter());
     }
     assert_eq!(got, [9, 10]);
     let k = |n: u64| vec![("k".to_string(), n)];
@@ -1183,7 +1183,7 @@ fn an_observation_in_a_producer_is_no_arrival() {
         let (mut seen, mut got, start) = (0, 0, Instant::now());
         while seen < 3 || got < 3 {
             assert!(start.elapsed() < Duration::from_secs(30), "{timing}: seen {seen}, arrived {got}");
-            let out = p.frame_stored().unwrap_or_else(|f| panic!("{f}"));
+            let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
             let of = |name: &str| out.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("an output {name}")).1.len();
             seen += of("seen").min(1);
             got += of("f").min(1);

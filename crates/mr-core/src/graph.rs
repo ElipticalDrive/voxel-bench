@@ -23,7 +23,7 @@
 //! An input node (`input NAME : TYPE [field=value]...`) is the caller's way of talking to the
 //! renderer: a value of a stored type, named by its category ([`crate::Port::category_name`],
 //! one or more words: those before the first `field=value`), set by
-//! whoever runs the program ([`crate::Program::set_input`]) and holding from the next frame
+//! whoever runs the program ([`crate::Program::set_input`]) and holding from the next run
 //! until set again. Its one output, `NAME.value` (or just `NAME`), is bound by ordinary edges.
 //! Before it is set its value is what the text gives: the type's empty value (its stored form
 //! read from no words), each field given set in its first
@@ -49,16 +49,16 @@
 //! marked `apart` never is, and an unmarked edge is fused where the rules allow. The compiled
 //! program shows how every edge came out and why ([`crate::Program::edges`]).
 //!
-//! Every edge carries its value within the frame. An edge marked `iterated` closes a cycle
-//! within the frame: the input it binds takes its other edge's value in the first round and
+//! Every edge carries its value within the run. An edge marked `iterated` closes a cycle
+//! within the run: the input it binds takes its other edge's value in the first round and
 //! this edge's value, written in the round before, in each round after; the system repeats the
 //! functions of the cycle until the edge carries nothing (see [`crate::Program`]). An edge
-//! marked `late` carries the value its output had at the end of the previous frame, so a cycle
-//! it closes runs once per frame; in the first frame the input takes the empty value of its
+//! marked `late` carries the value its output had at the end of the previous run, so a cycle
+//! it closes runs once per run; in the first run the input takes the empty value of its
 //! type (a grid: also when its grid changes size). An edge marked `async` is asynchronous: its producer (the
-//! nodes joined to its source by other edges) runs on a thread of its own, at its own pace, and
+//! nodes joined to its source by other edges) is run by the scheduler, at its own pace, and
 //! the input, which must declare it takes such an edge, holds each value the producer finished
-//! in one frame, the frame never waiting for it (see [`crate::Program`]).
+//! in one run, the reader never waiting for it (see [`crate::Program`]).
 //!
 //! After its mark an edge takes knobs, written like a node's; which it has is its timing's to
 //! declare ([`EdgeSpec::declared_knobs`]). An `async` edge has `waiting`: how many finished
@@ -69,7 +69,7 @@
 //! (see [`crate::gate`]). A gate keeps its edge's timing.
 //!
 //! An edge marked `observe NAME` (after its knobs, before its gates) is observed: its value
-//! each frame, as its input takes it (after its gates; with its timing: last frame's, the one
+//! each run, as its input takes it (after its gates; with its timing: the last run's, the one
 //! arrived, the value joined after the rounds of an iterated edge), is handed to the caller
 //! under `NAME` as an output node's is. An observed edge exists in the compiled program even
 //! where fusion would erase it (see [`crate::Program::observe`]). An edge left out by a feature
@@ -118,9 +118,9 @@ pub struct EdgeSpec {
     pub to: End,
     /// `Some(true)`: marked `fuse`; `Some(false)`: marked `apart`; `None`: the rules decide.
     pub fuse: Option<bool>,
-    /// Marked `iterated`: its value reaches the input in the next round of the frame.
+    /// Marked `iterated`: its value reaches the input in the next round of the run.
     pub iterated: bool,
-    /// Marked `late`: its value reaches the input in the next frame.
+    /// Marked `late`: its value reaches the input in the next run.
     pub late: bool,
     /// Marked `async`: its value reaches the input whenever its producer finishes one.
     pub asynchronous: bool,

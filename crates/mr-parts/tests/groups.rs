@@ -183,7 +183,7 @@ fn compile(graph: &Graph) -> Program {
 }
 
 fn output(p: &mut Program, name: &str) -> u32 {
-    p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().find(|o| o.0 == name).expect("an output").1[0]
+    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().find(|o| o.0 == name).expect("an output").1[0]
 }
 
 fn join(name: &str, ty: &str, members: &[(&str, &str)], readers: &[&str]) -> Join {

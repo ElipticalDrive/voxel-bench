@@ -290,7 +290,7 @@ fn words(v: &[Weight]) -> Vec<u32> {
 fn a_made_dynamic_form_equals_its_element_function_called_per_index_and_is_formed_once() {
     let mut p = Program::compile(&Graph::parse(GRAPH).unwrap(), &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     FORMED.store(0, Ordering::SeqCst);
-    let frame = p.frame().unwrap();
+    let frame = p.next_values().unwrap();
     let got = |name: &str| frame.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}")).words.to_vec();
     // The element functions called as the built form calls them, each value put in the form.
     let given: Vec<Weight> = start().into_iter().map(capped).collect();

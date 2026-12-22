@@ -85,7 +85,7 @@ impl Placing<'_> {
         let decl = &node.decl.functions[f];
         // A shadow called by code holding words: its state is given on the caller's engine, and
         // the empty value's code is compiled in beside it. Called natively, its value is its
-        // original's of the frame before (a native value of open functions holds the state it
+        // original's of the run before (a native value of open functions holds the state it
         // was made over), so the original's function runs.
         let empty = (0..node.slots.len())
             .filter(|&p| decl.writes_output(p))
@@ -229,7 +229,7 @@ fn given_along(plan: &Plan, shadow_engines: &mut HashMap<usize, HashSet<usize>>)
     }
 }
 
-/// Observed open functions: each called on a native engine its node runs on, every frame,
+/// Observed open functions: each called on a native engine its node runs on, every run,
 /// its callable value handed out; or why it cannot be, from the facts.
 pub(super) fn handles(
     plan: &Plan,

@@ -10,7 +10,7 @@
 //! it writes state); its index by its domain (over a grid `px: [u32; 2], extent: [u32; 2]`, the
 //! index and the grid's width and height; over items `i: u32, count: u32, area: [u32; 2]`, the
 //! item's index, the number of items and the grid the call knows, `[0, 0]` for none; once a
-//! frame none); one argument per input it reads, in input order, each an [`Arg`]; and it
+//! run none); one argument per input it reads, in input order, each an [`Arg`]; and it
 //! returns the value of its write of one value per index (`()` where it writes none).
 //! [`derived!`] names it once and gives its [`Runner`].
 use std::any::Any;
@@ -27,7 +27,7 @@ pub type Runner = fn(&mut dyn DynNode, &mut Io<'_>) -> bool;
 pub type Elements = fn(&Value) -> (&dyn Any, usize);
 
 /// A value from its elements, one per index in order (a boxed `Vec` of the element type), written
-/// over rows `[first, end]` of a grid `[w, h]` (items: `[n, 1]` and `[0, 1]`; once a frame:
+/// over rows `[first, end]` of a grid `[w, h]` (items: `[n, 1]` and `[0, 1]`; once a run:
 /// `[1, 1]` and `[0, 1]`).
 pub type Collect = fn(grid: [u32; 2], rows: [u32; 2], elements: Box<dyn Any>) -> Value;
 
@@ -152,7 +152,7 @@ pub mod shapes {
     pub struct Grid;
     /// Over items: `i: u32, count: u32, area: [u32; 2]`.
     pub struct Items;
-    /// Once a frame: no index.
+    /// Once a run: no index.
     pub struct Once;
     /// `&Node`.
     pub struct Shared;

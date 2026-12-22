@@ -131,7 +131,7 @@ fn first(g: &Graph, options: Options) -> Option<Vec<(String, [f32; 3])>> {
         Err(e) => panic!("{e:?}"),
     };
     let mut got: Vec<(String, [f32; 3])> = p
-        .frame_stored()
+        .next_stored()
         .unwrap_or_else(|f| panic!("{f}"))
         .into_iter()
         .map(|(n, w, _)| {
@@ -172,6 +172,7 @@ const DEFAULT: Options = Options {
     join_on_device: true,
     write_changed: true,
     time_functions: false,
+    deterministic: false,
 };
 
 #[test]

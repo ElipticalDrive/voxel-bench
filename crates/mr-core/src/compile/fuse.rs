@@ -24,7 +24,7 @@ pub(super) type Refusals = HashMap<(usize, usize), String>;
 /// The general fusion rule (module doc): every read (node, function, input) computed in place,
 /// and why each other read at its own index of a bound input is not. `marks` are the graph's
 /// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused. `full`:
-/// every function a frame runs, in order; `kept`: the slots read beside the functions' reads (the
+/// every function of a run, in order; `kept`: the slots read beside the functions' reads (the
 /// system's outputs, what is observed, what rounds feed back).
 pub(super) fn fusions(
     plan: &Plan,
@@ -217,7 +217,7 @@ fn needed(
 ) -> HashSet<usize> {
     let mut needed: HashSet<usize> = outputs.collect();
     // The slot of a shadow's original its own slot stands for (a late edge carrying open
-    // functions binds its input to a shadow: natively the original's value of the frame before).
+    // functions binds its input to a shadow: natively the original's value of the run before).
     let original = |slot: usize| {
         let &(s, _) = plan.writer.get(&slot)?;
         let o = *plan.shadow.get(&s).filter(|&&o| o != s)?;
@@ -248,7 +248,7 @@ fn needed(
                     && decl.reads_input(i)
                     && !inline.contains(&(n, f, i))
                 {
-                    // A late read needs its source written the frame before.
+                    // A late read needs its source written the run before.
                     needed.insert(*slot);
                     needed.insert(plan.late_source(*slot));
                     let mut at = *slot;

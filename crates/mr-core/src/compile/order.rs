@@ -109,7 +109,7 @@ fn dependencies(plan: &Plan, index: &HashMap<Call, usize>) -> Links {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             let me = index[&(n, f)];
             for (i, slot) in node.bound.iter().enumerate() {
-                // A late slot's value was written the frame before: no wait for its writer (nor
+                // A late slot's value was written the run before: no wait for its writer (nor
                 // for a copy of one).
                 if let Some(slot) = slot
                     && decl.reads_input(i)

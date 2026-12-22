@@ -77,7 +77,7 @@ pub(super) fn arrived_shadows(
             }
             let out = m.nodes[n].decl.outputs[port].clone();
             // Checked when the graph was split for an asynchronous edge; an observation of a
-            // type with no empty value holds none in a frame in which nothing arrived.
+            // type with no empty value holds none in a run in which nothing arrived.
             assert!(out.empty.is_some() || a.observed.is_some(), "checked when the graph was split");
             empty_for(m, root, &out, n);
             // Open functions they call that may hold the empty value of their type there.

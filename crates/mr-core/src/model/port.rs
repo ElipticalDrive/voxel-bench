@@ -472,7 +472,7 @@ impl Port {
         self.within.push(Within { region, when });
         self
     }
-    /// An input that takes an asynchronous edge as well as an edge in the frame: each frame it
+    /// An input that takes an asynchronous edge as well as an edge in the run: each run it
     /// holds the next value its producer finished, or the empty value of its type.
     pub fn asynchronous(mut self) -> Port {
         self.asynchronous = true;

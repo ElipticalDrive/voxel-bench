@@ -86,7 +86,7 @@ impl Run {
     /// One frame with `changes`: its image and the bytes it uploaded.
     fn frame(&mut self, changes: &World) -> (Image, usize) {
         self.set(changes);
-        let out = self.p.frame().unwrap();
+        let out = self.p.next_values().unwrap();
         let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
         (image, self.p.uploaded())
     }

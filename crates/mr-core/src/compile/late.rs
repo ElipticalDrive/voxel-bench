@@ -1,4 +1,4 @@
-//! The nodes made again as their originals ended the frame before, for late edges carrying
+//! The nodes made again as their originals ended the run before, for late edges carrying
 //! open functions.
 
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,7 @@ use super::{
 pub(super) const LATE: usize = usize::MAX;
 
 /// Why a late or asynchronous edge cannot carry what output `out` gives (open functions if
-/// `open`): it holds the empty value of its type in a frame with no value, so an open type
+/// `open`): it holds the empty value of its type in a run with no value, so an open type
 /// states one, and any other has a stored form to make it from and to keep it in.
 pub(crate) fn carried_late(out: &crate::Port, open: bool) -> Option<String> {
     match (open, out.empty.is_some(), out.stored.is_some()) {
@@ -33,10 +33,10 @@ pub(crate) fn carried_late(out: &crate::Port, open: bool) -> Option<String> {
     }
 }
 
-/// The (shadow, engine) of `shadow_engines` whose state must be copied at a frame's start: its
+/// The (shadow, engine) of `shadow_engines` whose state must be copied at a run's start: its
 /// original's state lives on that engine (so its writers write it in place) and one of them
 /// runs before a function whose code calls the shadow, or in the same rounds, or another shadow
-/// takes its words at the next frame's start. Code calling it is followed through open functions
+/// takes its words at the next run's start. Code calling it is followed through open functions
 /// and through reads a writer may be fused into.
 pub(super) fn shadow_copies(
     plan: &Plan,
@@ -84,7 +84,7 @@ pub(super) fn shadow_copies(
             }
         }
     }
-    // A shadow of a shadow takes that one's words of the frame before, at the next frame's
+    // A shadow of a shadow takes that one's words of the run before, at the next run's
     // start: that one must hold a copy of its own where its words are those of a node writing
     // its state in place, which has overwritten them by then (along a chain, the first made).
     for (&s, engines) in shadow_engines {
@@ -111,12 +111,12 @@ pub(super) fn shadow_copies(
     copy
 }
 
-/// The id of the node made again as node `id` ended the frame before ([`Late::make_one`]).
+/// The id of the node made again as node `id` ended the run before ([`Late::make_one`]).
 pub(crate) fn late_id(id: &str) -> String {
     format!("{id} as the frame before ended")
 }
 
-/// What an input bound late carries as it stood at the end of the frame before: an output's
+/// What an input bound late carries as it stood at the end of the run before: an output's
 /// slot, or what another input bound late (node, input) held then.
 #[derive(Clone, Copy)]
 pub(super) enum LateOf {
@@ -133,7 +133,7 @@ pub(super) struct Late {
     pub(super) open: Vec<((usize, usize), (usize, usize))>,
     /// Per edge of `open`, whether its nodes are made.
     pub(super) done: Vec<bool>,
-    /// Per node, the one made as it ended the frame before ([`Late::make_one`]).
+    /// Per node, the one made as it ended the run before ([`Late::make_one`]).
     pub(super) of: HashMap<usize, usize>,
 }
 
@@ -158,10 +158,10 @@ impl Late {
 
     /// Makes the nodes of the edges `which` (indices into `open`) as [`Late::make_one`] does,
     /// each once the open functions of its source, at any depth, call none through a late edge
-    /// not made yet: that one is made first, so the nodes made as the source ended the frame
-    /// before call the nodes made as that edge's source's did (functions two frames old, and
+    /// not made yet: that one is made first, so the nodes made as the source ended the run
+    /// before call the nodes made as that edge's source's did (functions two runs old, and
     /// so on along a chain of late edges). Late edges calling each other in a cycle would need
-    /// as many frames as have run, and are refused by [`Late::make_one`].
+    /// as many runs as have run, and are refused by [`Late::make_one`].
     pub(super) fn make(&mut self, m: &mut Making, which: &[usize]) -> Result<(), Vec<Invalid>> {
         let mut errors = vec![];
         let mut stack: Vec<usize> = which.iter().rev().copied().collect();
@@ -212,13 +212,13 @@ impl Late {
     }
 
     /// Binds the input of late edge `open[l]` to the output of a node the system makes as its
-    /// source's state as it ended the frame before (`Plan::shadow`): the same component, its
+    /// source's state as it ended the run before (`Plan::shadow`): the same component, its
     /// open functions only. Every node those functions call, at any depth, gets one too, called
     /// by it in its original's place; a stored value they read is read late (`stored`): as it
-    /// stood at the end of the frame before, so one read late itself is given as it was two
-    /// frames before. Records each shadow by its original in `of` (made once, however many late
+    /// stood at the end of the run before, so one read late itself is given as it was two
+    /// runs before. Records each shadow by its original in `of` (made once, however many late
     /// edges reach it), and per slot so bound the node of its type's empty value, the value in
-    /// the first frame ([`Making::empty`]).
+    /// the first run ([`Making::empty`]).
     fn make_one(&mut self, m: &mut Making, l: usize) -> Result<(), Vec<Invalid>> {
         let ((n, i), (source, port)) = self.open[l];
         let mut errors = vec![];
@@ -256,7 +256,7 @@ impl Late {
         for &o in &made {
             self.bind_shadow(m, o);
         }
-        // An output that may hold its type's empty value may hold it as the frame before ended.
+        // An output that may hold its type's empty value may hold it as the run before ended.
         for &o in &made {
             for p in 0..m.nodes[o].slots.len() {
                 if m.empty.contains_key(&m.nodes[o].slots[p]) {

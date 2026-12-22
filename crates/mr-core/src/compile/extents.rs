@@ -79,7 +79,7 @@ impl Program {
     }
 
     /// The width and height of the grid extent `e` of node `n` states now, from the value bound
-    /// to its input (this frame's once written, else the last frame's); `None` without one.
+    /// to its input (this run's once written, else the last run's); `None` without one.
     pub(super) fn extent_now(&mut self, n: usize, e: Extent) -> Option<[u32; 2]> {
         let slot = self.plan.nodes[n].bound[e.input]?;
         let stored = self.plan.nodes[n].decl.inputs[e.input].stored?;

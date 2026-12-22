@@ -400,7 +400,7 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
 }
 
 fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
-    p.frame_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
+    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
 }
 
 /// One reader over providers whose cursors differ in type and size (one graph), over a
@@ -501,7 +501,7 @@ fn images(lib: &Library, g: &Graph) -> (mr_core::Program, Vec<Image>) {
     let images = (0..2)
         .map(|_| {
             let _ = mr_parts::set_size(&mut p, SCREEN);
-            let out = p.frame().unwrap_or_else(|f| panic!("{f}"));
+            let out = p.next_values().unwrap_or_else(|f| panic!("{f}"));
             mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1
         })
         .collect();

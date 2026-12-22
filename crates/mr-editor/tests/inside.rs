@@ -92,7 +92,7 @@ fn every_value_of_the_shipped_graphs_is_shown() {
             Ok(p) => p,
             Err(e) => panic!("{name}: {e:?}"),
         };
-        for v in p.frame().unwrap_or_else(|f| panic!("{name}: {f}")) {
+        for v in p.next_values().unwrap_or_else(|f| panic!("{name}: {f}")) {
             let s = library.value(&v).unwrap_or_else(|| panic!("{name}: no stored type {}", v.ty));
             let ways = ways(&library, &v);
             let usual = values::usual(&v, &s, library.shows(&v.ty));

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     Library,
-    asynchronous::{self, Arrival},
+    asynchronous::{self, Arrival, Lines},
     backend::Plan,
     gate,
     graph::Graph,
@@ -154,33 +154,36 @@ impl Program {
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
             // Compiled anew, the program goes on with the running one's producers' lines.
-            let lines = old.as_ref().map_or_else(Default::default, |o| asynchronous::lines(&o.producers, o.gives.as_ref().map(|g| &g.0)));
+            let lines = match &old {
+                Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), options.deterministic),
+                None => Lines::new(options.deterministic),
+            };
             let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together))?;
             let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
-            // Every producer's part and the frame checked, no code and no node object made:
+            // Every producer's part and the caller's checked, no code and no node object made:
             // what makes each, kept for where it is made.
             let producers = old.as_ref().map_or(&[][..], |o| &o.producers[..]);
             refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
-            let planned = refused.of(plan_nodes(&split.frame, lib, given))?;
-            let make_frame = refused.of(Program::checked(&split.frame, lib, options, given, &reuse, &planned))?;
+            let planned = refused.of(plan_nodes(&split.callers, lib, given))?;
+            let make_callers = refused.of(Program::checked(&split.callers, lib, options, given, &reuse, &planned))?;
             // Directly before any code is made: every refusal of the graph, or none.
             refused.done()?;
             if !make {
                 return Ok(None);
             }
-            let mut program = (make_frame.make)(&split.frame, lib, given)?;
+            let mut program = (make_callers.make)(&split.callers, lib, given)?;
             program.traffic = traffic;
             if let Some(o) = &old {
                 program.open_calls = o.open_calls.clone();
             }
             let gives = split.gives.take();
-            let in_frame = std::mem::take(&mut split.edges);
+            let in_callers = std::mem::take(&mut split.edges);
             let old_gives = match old {
                 Some(old) => {
-                    // Nothing changed where the frame or any producer cannot take over: then each
+                    // Nothing changed where any part cannot take over: then each
                     // producer compiled anew, with the queues an observation adds, what the
-                    // frame runs, and the queues no observation needs any more removed.
+                    // run runs, and the queues no observation needs any more removed.
                     let refused = |e| vec![invalid("the program", e)];
                     let map = program.mapping(old).map_err(refused)?;
                     program.make_ready(old, &map).map_err(refused)?;
@@ -196,7 +199,7 @@ impl Program {
                 }
             };
             let mut shown = vec![None; gated.graph.edges.len()];
-            for (k, e) in in_frame.into_iter().zip(std::mem::take(&mut program.edges)) {
+            for (k, e) in in_callers.into_iter().zip(std::mem::take(&mut program.edges)) {
                 shown[k] = Some(e);
             }
             for (k, e) in program.producers.iter().flat_map(|p| &p.edges) {
@@ -221,7 +224,7 @@ impl Program {
         }))
     }
 
-    /// Holds what the frame gives the producers reading it, of `graph` (its gates expanded):
+    /// Holds what the caller's part gives its readers, of `graph` (its gates expanded):
     /// the outputs it gives are no outputs of the graph, and the edges from it (`shown`, per edge
     /// of `graph`) replace what waits untaken.
     fn hold_gives(&mut self, gives: asynchronous::Gives, graph: &Graph, shown: &mut [Option<EdgeShown>]) {
@@ -236,7 +239,7 @@ impl Program {
         self.gives = Some((gives, given));
     }
 
-    /// A part of a graph (its frame's, a producer's), expanded and split, checked as
+    /// A part of a graph (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
     /// `planned` ([`plan_nodes`]), on the engines `reuse` where it runs on them, no code and no node object made (the engines it runs on opened): every refusal
     /// of it, or what makes its objects, its code and its program. Its making fails only where
@@ -378,7 +381,7 @@ impl Program {
                 native_open,
                 shadow_engines,
                 shadow_copy,
-                frames_run: 0,
+                runs_begun: 0,
                 empty_now: HashSet::new(),
                 own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
                 crossings,

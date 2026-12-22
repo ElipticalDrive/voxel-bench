@@ -192,7 +192,7 @@ impl Chain {
                 program.set_input(&given_name(k), &element, words)?;
             }
         }
-        let made = program.frame().map_err(|f| f.to_string())?;
+        let made = program.next_values().map_err(|f| f.to_string())?;
         made.into_iter().find(|o| o.name == OUTPUT).ok_or(format!("the chain gave no `{OUTPUT}`"))
     }
 }

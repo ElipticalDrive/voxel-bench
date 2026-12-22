@@ -216,11 +216,11 @@ impl Framed for Program {
     }
     fn outputs(&mut self) -> Result<Vec<Output>, Failure> {
         let _ = feeder(&self.inputs()).feed(self);
-        self.frame()
+        self.next_values()
     }
     fn stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         let _ = feeder(&self.inputs()).feed(self);
-        self.frame_stored()
+        self.next_stored()
     }
 }
 

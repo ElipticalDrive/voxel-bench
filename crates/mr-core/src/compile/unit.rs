@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}};
+use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
 use super::{Crossing, Held, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
 /// A count of items a unit's call wrote on the device, for the unit's later calls: the counter
@@ -88,7 +88,7 @@ impl Program {
                 self.waits += 1;
                 self.downloaded += reads.buffers.iter().map(|(_, w)| 4 * w).sum::<usize>();
                 let refs: Vec<(&Buf, usize)> = reads.buffers.iter().map(|(b, w)| (b, *w)).collect();
-                self.engines[e].backend.read(&refs, &mut got);
+                waiting(|| self.engines[e].backend.read(&refs, &mut got));
             }
             let host_words = got.split_off(checks);
             let mut outgrown = false;
@@ -219,7 +219,7 @@ impl Program {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     bytes += 4 * words;
-                    backend.download(buf, *words)
+                    waiting(|| backend.download(buf, *words))
                 })
             };
             self.inside = Some(n);
@@ -249,7 +249,7 @@ impl Program {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     bytes += 4 * words;
-                    backend.download(buf, *words)
+                    waiting(|| backend.download(buf, *words))
                 })
             };
             self.inside = Some(n);

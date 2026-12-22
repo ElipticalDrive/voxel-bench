@@ -319,7 +319,7 @@ fn run(p: &mut Program, feeds: &mut Feeds, sizes: &[Size]) -> Result<Vec<Frame>,
                 // A failed program refuses inputs; its frame says why.
                 let _ = p.set_input(&name, &element, words);
             }
-            let out = p.frame_stored().map_err(|f| f.to_string())?;
+            let out = p.next_stored().map_err(|f| f.to_string())?;
             let replaced = p.replaced().into_iter().map(|(n, k)| (format!("replaced {n}"), k));
             frames.push((out, p.arrived().into_iter().chain(replaced).collect()));
         }
@@ -564,7 +564,7 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
         let given = (stored.upload)(&(stored.download)(&words(held), None));
         assert_eq!(feeds.values().unwrap(), [("i".to_string(), element, given.clone())]);
         feeds.feed(&mut p).unwrap();
-        assert_eq!(p.frame_stored().unwrap()[0].1[..], given[..], "{node}");
+        assert_eq!(p.next_stored().unwrap()[0].1[..], given[..], "{node}");
     }
 }
 

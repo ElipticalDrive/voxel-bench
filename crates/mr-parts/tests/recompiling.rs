@@ -166,7 +166,7 @@ fn compiled(text: &str, builds: Builds) -> Option<(Program, String)> {
 
 /// Each output's words of one frame, by name.
 fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut out: Vec<_> = p.frame().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
+    let mut out: Vec<_> = p.next_values().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
     out.sort();
     out
 }
