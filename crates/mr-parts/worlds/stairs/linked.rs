@@ -3,7 +3,7 @@
 
 #[test]
 fn it_is_shown_by_the_spine_as_the_reference_shows_it() {
-    for graph in ["spine.graph", "spine-all-gpu.graph"] {
+    for graph in ["spine", "spine-all-gpu"] {
         let knobs = [("size", 24.0), ("run", 3.0), ("slant", 5.0), ("rise", 6.0)];
         match mr_testing::as_the_reference(graph, "stairs", &knobs, [64, 40], 3) {
             None => println!("{graph}: its devices cannot be opened here"),

@@ -27,7 +27,7 @@ use mr_parts::planted::within;
 
 const SIZE: [u32; 2] = [48, 32];
 const FRAMES: usize = 3;
-const NAMES: [&str; 4] = ["spine.graph", "spine-all-gpu.graph", "faces.graph", "discover.graph"];
+const NAMES: [&str; 4] = ["spine", "spine-all-gpu", "faces.rs", "discover"];
 const SEEN: &str = "seen";
 
 /// `g` compiled, its world input fed the test world with `edits` cells changed a frame.
@@ -139,7 +139,7 @@ fn every_edge_observed_in_turn() {
 fn observed_with_every_timing() {
     within(std::time::Duration::from_secs(60), || (), || {
         let edits = 24.0;
-        let g = graph("spine.graph");
+        let g = graph("spine");
         let lib = mr_parts::library();
         let (mut late, mut late_open, mut gated) = (0, 0, 0);
         for k in 0..g.edges.len() {
@@ -190,7 +190,7 @@ fn observed_with_every_timing() {
         // Asynchronous (the world unchanging after its first frame): each frame the value that
         // arrived, one the source gave, or the empty value.
         let edits = 0.0;
-        let g = graph("spine.graph");
+        let g = graph("spine");
         let mut streamed = 0;
         for k in 0..g.edges.len() {
             let edge = shown(&g.edges[k]);
@@ -308,7 +308,7 @@ fn open(lib: &Library, g: &Graph, e: &End) -> bool {
 fn an_open_edge_is_called_from_outside() {
     let lib = mr_parts::library();
     let mut agreed = 0;
-    for name in ["spine.graph", "faces.graph", "spine-all-gpu.graph"] {
+    for name in ["spine", "faces.rs", "spine-all-gpu"] {
         let edits = 24.0;
         let g = graph(name);
         for k in 0..g.edges.len() {
@@ -395,7 +395,7 @@ fn an_open_edge_is_called_from_outside() {
 
 #[test]
 fn observing_on_and_off_while_running() {
-    let of = [("spine.graph", "prim"), ("spine-all-gpu.graph", "prim"), ("reference.graph", "rays"), ("spine-mesh.graph", "prim")];
+    let of = [("spine", "prim"), ("spine-all-gpu", "prim"), ("reference", "rays"), ("spine-mesh", "prim")];
     // Without lighting nothing reads the hits' orientation: observed, they hold it from then
     // on, and what gives it is made anew with its state (a world's cells, a mesh).
     for ((name, from), lit) in of.into_iter().flat_map(|g| [(g, true), (g, false)]) {
@@ -452,7 +452,7 @@ fn the_text_names_observed_edges() {
     assert!(Graph::parse("edge a.out -> b.in observe").is_err());
     // Two observations, or an observation and an output, of one name.
     let edits = 0.0;
-    let mut g = graph("spine.graph");
+    let mut g = graph("spine");
     g.edges[0].observe = Some("image".into());
     let e = compile(&g, true, edits).unwrap().err().expect("a name taken twice");
     assert!(e.iter().any(|e| e.reason.contains("another output")), "{e:?}");
@@ -463,7 +463,7 @@ fn an_edge_a_producer_reads_is_observed() {
     // The world streamed to the storage, and a second storage beside it in the world's
     // producer, reading the world there: that edge is the producer's.
     let edits = 24.0;
-    let mut g = graph("spine.graph");
+    let mut g = graph("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
     let mut plain_g = g.clone();
     plain_g.outputs.push((SEEN.into(), g.edges[k].from.clone()));
@@ -569,7 +569,7 @@ fn open_functions_a_producer_reads_are_observed() {
     // in the world's producer a second storage and a walk over it: the open functions on the
     // edge between those two are the producer's, called in its runs.
     let edits = 0.0;
-    let mut g = graph("spine.graph");
+    let mut g = graph("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
     let v = g.edges.iter().position(|e| e.to.node == "walk" && open(&lib, &g, &e.from)).expect("the walk's open input");
     let ty = carried(&lib, &g, &g.edges[v].to).expect("its type");

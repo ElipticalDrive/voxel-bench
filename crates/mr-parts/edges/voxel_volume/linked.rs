@@ -136,7 +136,7 @@ type Named<'a> = (&'a str, &'a str, &'a str);
 
 /// The spine's hits by its shape (camera, storage, walk, rays found as the tests find them).
 fn spine() -> Spine {
-    let full = mr_testing::graph("spine.graph");
+    let full = mr_testing::graph("spine");
     let (cam, store) = (mr_testing::unfed(&full), mr_testing::storage(&full));
     let ids = [cam, store, mr_testing::walk(&full), mr_testing::rays(&full)];
     let kept: Vec<String> = ids.iter().map(|n| n.id.clone()).collect();

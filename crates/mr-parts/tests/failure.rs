@@ -17,7 +17,7 @@ use std::sync::Arc;
 use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
 
 const SCREEN: [u32; 2] = [64, 48];
-const GRAPH_NAMES: [&str; 2] = ["spine.graph", "spine-all-gpu.graph"];
+const GRAPH_NAMES: [&str; 2] = ["spine", "spine-all-gpu"];
 
 /// The injection's state, one per library: tests run side by side.
 #[derive(Default)]

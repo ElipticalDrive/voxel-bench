@@ -24,12 +24,12 @@ fn makes(g: &Graph, lib: &mr_core::Library) -> Option<usize> {
 
 #[test]
 fn a_compile_makes_each_named_component_once() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let named: HashSet<&str> = g.nodes.iter().map(|n| n.component.as_str()).collect();
     let lib = mr_parts::library();
     let first = makes(&g, &lib).unwrap();
     let again = makes(&g, &lib).unwrap();
-    println!("spine.graph: {} nodes, {} edges, {} components named; makes {first}, then {again}", g.nodes.len(), g.edges.len(), named.len());
+    println!("spine: {} nodes, {} edges, {} components named; makes {first}, then {again}", g.nodes.len(), g.edges.len(), named.len());
     let bound = if g.inputs.is_empty() { named.len() } else { lib.components().len() };
     assert!(first <= bound, "{first} makes, more than {bound}");
     assert_eq!(again, 0, "a second compile made declarations again");
@@ -42,7 +42,7 @@ fn a_compile_makes_each_named_component_once() {
 /// wrapping is never handed out.
 #[test]
 fn a_replaced_component_is_made_anew() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let name = g.nodes[0].component.clone();
     let wrapped = |lib: &mr_core::Library, calls: Arc<AtomicUsize>| {
         let mut lib = lib.clone();

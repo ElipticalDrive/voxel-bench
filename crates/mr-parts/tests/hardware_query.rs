@@ -50,7 +50,7 @@ fn assert_matches(name: &str, knobs: &[(&str, &str, f64)], screen: [u32; 2], cou
     let Some(mut ours) = program(&graph(name, knobs)) else {
         return;
     };
-    let mut theirs = program(&graph("spine-reference.graph", knobs)).unwrap();
+    let mut theirs = program(&graph("spine-reference", knobs)).unwrap();
     // Settings of the world fed to an input.
     for &(node, setting, value) in knobs {
         for p in [&mut ours, &mut theirs] {
@@ -80,11 +80,11 @@ fn assert_matches(name: &str, knobs: &[(&str, &str, f64)], screen: [u32; 2], cou
 
 #[test]
 fn follows_edits() {
-    assert_matches("cells-hardware.graph", &[("world", "edits", 32.0)], [160, 100], 6, "edits");
+    assert_matches("cells-hardware", &[("world", "edits", 32.0)], [160, 100], 6, "edits");
 }
 
 /// The same of blocks: the world's solid cells merged into blocks, one box per block.
 #[test]
 fn blocks_follow_edits() {
-    assert_matches("blocks-hardware.graph", &[("world", "edits", 32.0)], [160, 100], 6, "blocks, edits");
+    assert_matches("blocks-hardware", &[("world", "edits", 32.0)], [160, 100], 6, "blocks, edits");
 }

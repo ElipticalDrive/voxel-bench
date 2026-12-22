@@ -1,7 +1,6 @@
-//! The renderer of `graphs/reference-height-fog.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/reference-height-fog.graph DIR`.
+//! The reference renderer with height fog: the reference renderer's nodes, and the
+//! reference of height fog ahead of the output, led by the rays' hits. What a pipeline with
+//! it is checked against, when the user names it for that pipeline.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

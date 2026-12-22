@@ -1,13 +1,11 @@
-//! A renderer written as a Rust program (`mr_core::structure`) builds the same graph as graph
-//! text saying it: every file of `graphs/` has its program under `programs/`, as the converter
-//! writes it, and the two are equal; so for a graph of made-up names holding everything graph
-//! text can say; and what the builder names, takes and refuses of its own.
+//! A renderer written as a Rust program (`mr_core::structure`): every shipped one builds, and
+//! is as the converter writes the graph it builds, so what the converter writes builds an equal
+//! graph; so for a graph of made-up names holding everything graph text can say; and what the
+//! builder names, takes and refuses of its own.
 use mr_core::{
     Graph,
     structure::{Gate, Structure, written},
 };
-
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 #[path = "programs/every-statement.rs"]
 mod every_statement;
@@ -19,40 +17,41 @@ fn built(program: fn(&Structure)) -> Graph {
     s.graph_in(&mr_parts::library()).unwrap()
 }
 
+/// The text of the program the converter writes of the graph text `text`.
+fn converted(text: &str) -> String {
+    let description: String = text.lines().map_while(|l| l.strip_prefix('#')).map(|l| format!("{}\n", l.trim())).collect();
+    written(&Graph::parse(text).unwrap(), &description).unwrap()
+}
+
 #[test]
-fn every_shipped_graph_file_has_its_program_building_the_same_graph() {
-    let lib = mr_parts::library();
+fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_graph() {
     let programs = mr_parts::programs();
-    let mut files: Vec<_> = std::fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).collect();
-    files.retain(|p| p.extension().is_some_and(|x| x == "graph"));
-    files.sort();
-    assert!(!files.is_empty());
+    assert!(!programs.is_empty());
     let mut wrong = vec![];
-    for file in &files {
-        let name = file.file_stem().unwrap().to_str().unwrap();
-        let shown = format!("graphs/{name}.graph");
-        let graph = Graph::parse_in(&std::fs::read_to_string(file).unwrap(), &lib).unwrap();
-        let again = format!("run `multirenderer program {shown} crates/mr-parts/programs`");
-        match programs.iter().find(|p| p.name == name) {
-            None => wrong.push(format!("{shown} has no program: {again}")),
-            Some(p) if built(p.program) != graph => wrong.push(format!("{shown}: its program builds another graph: {again}")),
-            Some(p) if p.text != written(&graph, &shown).unwrap() => {
-                wrong.push(format!("{shown}: its program is not as the converter writes it: {again}"))
-            }
-            Some(_) => {}
+    for p in &programs {
+        let (graph, text) = (built(p.program), p.graph_text().unwrap());
+        assert_eq!(p.graph().unwrap(), graph, "{}", p.name);
+        assert_eq!(Graph::parse(&text).unwrap(), graph, "{}", p.name);
+        // Read by its name and by its file.
+        let file = format!("{}/programs/{}.rs", env!("CARGO_MANIFEST_DIR"), p.name);
+        assert_eq!(mr_parts::graph_text(p.name).unwrap(), text);
+        assert_eq!(mr_parts::graph_text(file).unwrap(), text);
+        if !text.starts_with("# ") {
+            wrong.push(format!("programs/{}.rs: no head comment saying what it is", p.name));
+        }
+        if converted(&text) != p.text {
+            wrong.push(format!("programs/{0}.rs: not as the converter writes it: run `multirenderer program {0} crates/mr-parts/programs`", p.name));
         }
     }
-    let gone = programs.iter().filter(|p| !files.iter().any(|f| f.file_stem().unwrap() == p.name));
-    wrong.extend(gone.map(|p| format!("programs/{}.rs: no graph file of that name", p.name)));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
 fn everything_graph_text_says_a_program_says() {
-    let graph = Graph::parse(include_str!("programs/every-statement.graph")).unwrap();
+    let text = include_str!("programs/every-statement.graph");
+    let graph = Graph::parse(text).unwrap();
     assert_eq!(built(every_statement::program), graph);
-    let text = written(&graph, "crates/mr-parts/tests/programs/every-statement.graph").unwrap();
-    assert_eq!(include_str!("programs/every-statement.rs"), text);
+    assert_eq!(include_str!("programs/every-statement.rs"), converted(text));
 }
 
 /// The example of the module's documentation.
@@ -150,7 +149,7 @@ fn what_no_structure_is_is_refused() {
         ("node a = b in k", "no kernel is named `k`"),
         ("node a = b\nnode a = b", "more than one input node, node or group named `a`"),
     ] {
-        let e = written(&Graph::parse(text).unwrap(), "some.graph").unwrap_err();
+        let e = written(&Graph::parse(text).unwrap(), "").unwrap_err();
         assert!(e.contains(says), "{e}");
     }
 }

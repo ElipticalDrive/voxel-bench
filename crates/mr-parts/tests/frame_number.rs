@@ -1,8 +1,8 @@
 //! The frame's number belongs to the view and is fed with it from outside, held only where a
-//! reader reads it. A graph with a reader of it (spine.graph with one refining its output, swapped
+//! reader reads it. A graph with a reader of it (spine with one refining its output, swapped
 //! for every component whose input reads the number, on each API its function offers) gives
 //! another image on frames 1 and 2 and the same image when the same number is fed again, every
-//! component and API the same words at one number; a graph with none (spine.graph) holds the
+//! component and API the same words at one number; a graph with none (spine) holds the
 //! part on no edge and hands out the same words on a still view while the number advances.
 use std::sync::Arc;
 
@@ -66,7 +66,7 @@ fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let first = lib.components().iter().map(|(c, _)| *c).find(|c| reads_the_number(&lib, c) && refines(&lib, c)).expect("a reader of the number");
-    let text = mr_testing::behind_the_output(&graph_text("spine.graph"), first) + "kernel gpu = gpu\n";
+    let text = mr_testing::behind_the_output(&graph_text("spine"), first) + "kernel gpu = gpu\n";
     let base = Graph::parse(&text).unwrap();
     let at = base.nodes.iter().position(|n| reads_the_number(&lib, &n.component)).unwrap();
     let readers: Vec<&str> = lib.components().iter().map(|(c, _)| *c).filter(|c| reads_the_number(&lib, c)).collect();
@@ -105,8 +105,8 @@ fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
 fn a_graph_reading_no_number_holds_none_and_stays_still_as_it_advances() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let g = graph("spine.graph");
-    assert!(!g.nodes.iter().any(|n| reads_the_number(&lib, &n.component)), "spine.graph reads no number");
+    let g = graph("spine");
+    assert!(!g.nodes.iter().any(|n| reads_the_number(&lib, &n.component)), "spine reads no number");
     assert_eq!(holding_the_number(&g, &lib), vec![], "ports holding the number");
     let mut p = match Program::compile(&g, &lib) {
         Ok(p) => mr_testing::fed(p),

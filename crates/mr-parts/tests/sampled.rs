@@ -740,22 +740,14 @@ fn generator_nodes(g: &Graph) -> Vec<String> {
     g.nodes.iter().filter(|n| generator(&n.component)).map(|n| format!("{} = {}", n.id, n.component)).collect()
 }
 
-/// No graph under `graphs/`, no graph held here, no graph of the seeds sampled by default and no
+/// No shipped graph, no graph held here, no graph of the seeds sampled by default and no
 /// graph a check builds has a generator node; a graph with one is told by [`generator_nodes`]
 /// and refused by the compiler.
 #[test]
 fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
     let lib = mr_parts::library();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../graphs");
-    let mut graphs: Vec<(String, Graph)> = vec![];
-    for path in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
-        if path.extension().is_some_and(|e| e == "graph") {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            graphs.push((path.display().to_string(), g));
-        }
-    }
-    assert!(graphs.len() > 1, "graph files read from {}", dir.display());
+    let mut graphs = mr_testing::shipped();
+    assert!(graphs.len() > 1);
     for h in REPLAY.iter().chain(LEFT_OUT) {
         let (found, seed, g, _) = unheld(h).unwrap();
         graphs.push((format!("held graph of seed {seed} ({found})"), g));

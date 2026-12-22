@@ -15,7 +15,7 @@ fn help_prints_the_usage() {
         let out = Command::new(env!("CARGO_BIN_EXE_multirenderer")).args(args).output().unwrap();
         assert!(out.status.success(), "{args:?}");
         let said = String::from_utf8(out.stdout).unwrap();
-        assert!(said.starts_with("usage:") && said.contains("multirenderer --help"), "{args:?}: {said}");
+        assert!(said.starts_with("usage") && said.contains("multirenderer --help"), "{args:?}: {said}");
     }
 }
 
@@ -23,7 +23,7 @@ fn help_prints_the_usage() {
 #[test]
 fn compare_names_the_corner_cases_set() {
     let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(["compare", "graphs/spine.graph", "graphs/reference.graph", "33x21"])
+        .args(["compare", "spine", "reference", "33x21"])
         .arg(world())
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -39,7 +39,7 @@ fn compare_names_the_corner_cases_set() {
 fn run_to_a_file_ends() {
     let out = std::env::temp_dir().join(format!("mr-cli-run-{}.ppm", std::process::id()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(["run", "graphs/columns.graph", "320x200"])
+        .args(["run", "columns", "320x200"])
         .arg(world())
         .arg(format!("image=file:{}", out.display()))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -78,12 +78,12 @@ fn multirenderer(args: &[&str]) -> (bool, String, String) {
 #[test]
 fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     for (args, has) in [
-        (&["show", "graphs/spine.graph", "--bogus"][..], "--unfused"),
-        (&["run", "graphs/spine.graph", "--bogus=3"], "--reference=PATH"),
+        (&["show", "spine", "--bogus"][..], "--unfused"),
+        (&["run", "spine", "--bogus=3"], "--reference=PATH"),
         (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
-        (&["time", "graphs/spine.graph", "--seconds=3"], "--judge"),
-        (&["time", "graphs/spine.graph", "--stretch=3"], "--judge"),
-        (&["time", "graphs/spine.graph", "--speed=3"], "--judge"),
+        (&["time", "spine", "--seconds=3"], "--judge"),
+        (&["time", "spine", "--stretch=3"], "--judge"),
+        (&["time", "spine", "--speed=3"], "--judge"),
         (&["parts", "--unfused"], "none"),
         (&["--bogus"], "none"),
     ] {
@@ -92,11 +92,11 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
         assert!(!ok && said.contains(&format!("no option `{name}`")) && said.contains(has), "{args:?}: {said}");
     }
     // Options it has are not refused.
-    let (_, _, said) = multirenderer(&["show", "graphs/spine.graph", "--unfused"]);
+    let (_, _, said) = multirenderer(&["show", "spine", "--unfused"]);
     assert!(!said.contains("no option"), "{said}");
     // A flight's are fly's, a number that is none refused before any window opens.
     for option in ["--pitch-limit=-1", "--mouse=x", "--look=x", "--speed=x", "--fast=x"] {
-        let (ok, _, said) = multirenderer(&["fly", "graphs/spine.graph", "64x40", option]);
+        let (ok, _, said) = multirenderer(&["fly", "spine", "64x40", option]);
         assert!(!ok && said.contains(&format!("bad `{option}`")), "{option}: {said}");
     }
 }
@@ -128,7 +128,7 @@ fn a_remake_without_the_kind_gained_is_refused() {
 fn a_knob_takes_the_name_of_a_mode() {
     let dir = std::env::temp_dir().join(format!("mr-cli-modes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/faces.graph")).unwrap();
+    let text = mr_testing::graph_text("faces.rs");
     let (named, number) = (dir.join("named.graph"), dir.join("number.graph"));
     let with = |v: &str| text.replace("node exposed = exposed_faces", &format!("node exposed = exposed_faces update={v}"));
     std::fs::write(&named, with("rebuild")).unwrap();
@@ -137,9 +137,9 @@ fn a_knob_takes_the_name_of_a_mode() {
     assert!(ok, "{said}");
     let (_, b, _) = multirenderer(&["show", number.to_str().unwrap()]);
     assert_eq!(a.lines().filter(|l| l.starts_with("edge")).collect::<Vec<_>>(), b.lines().filter(|l| l.starts_with("edge")).collect::<Vec<_>>());
-    let (ok, _, said) = multirenderer(&["show", "graphs/faces.graph", "exposed.update=rebuild"]);
+    let (ok, _, said) = multirenderer(&["show", "crates/mr-parts/programs/faces.rs", "exposed.update=rebuild"]);
     assert!(ok, "{said}");
-    let (ok, _, said) = multirenderer(&["show", "graphs/faces.graph", "exposed.update=bogus"]);
+    let (ok, _, said) = multirenderer(&["show", "crates/mr-parts/programs/faces.rs", "exposed.update=bogus"]);
     assert!(!ok && said.contains("`bogus`") && said.contains("rebuild = 0"), "{said}");
     std::fs::write(&named, with("bogus")).unwrap();
     let (ok, _, said) = multirenderer(&["show", named.to_str().unwrap()]);
@@ -153,15 +153,15 @@ fn a_knob_takes_the_name_of_a_mode() {
 fn show_pairs_edges_with_their_lines_by_identity() {
     let dir = std::env::temp_dir().join(format!("mr-cli-show-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/spine.graph")).unwrap();
+    let text = mr_testing::graph_text("spine");
     let lit = dir.join("lit.graph");
     std::fs::write(&lit, &text).unwrap();
     let (ok, said, err) = multirenderer(&["show", lit.to_str().unwrap()]);
     assert!(ok, "{err}");
     let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
     // Each line its own edge's notes: what it holds of the view's features among them.
-    assert!(line("edge world -> shade.lights").contains("`shade` reads it"), "{said}");
-    assert!(line("edge view -> prim.view").contains("`prim` reads it") && line("edge view -> prim.view").contains("holds lighting"), "{said}");
+    assert!(line("edge world.value -> shade.lights").contains("`shade` reads it"), "{said}");
+    assert!(line("edge view.value -> prim.view").contains("`prim` reads it") && line("edge view.value -> prim.view").contains("holds lighting"), "{said}");
     // A feature the view does not request leaves an edge out: the line says so, the others keep
     // their notes.
     let off = dir.join("off.graph");
@@ -169,9 +169,9 @@ fn show_pairs_edges_with_their_lines_by_identity() {
     let (ok, said, err) = multirenderer(&["show", off.to_str().unwrap()]);
     assert!(ok, "{err}");
     let line = |start: &str| said.lines().find(|l| l.starts_with(start)).unwrap().to_string();
-    assert!(line("edge world -> shade.lights").contains("left out"), "{said}");
-    assert!(line("edge view -> shade.view").contains("`shade` reads it"), "{said}");
-    assert!(line("edge view -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
+    assert!(line("edge world.value -> shade.lights").contains("left out"), "{said}");
+    assert!(line("edge view.value -> shade.view").contains("`shade` reads it"), "{said}");
+    assert!(line("edge view.value -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -180,7 +180,7 @@ fn show_pairs_edges_with_their_lines_by_identity() {
 fn the_default_reference_is_found_from_another_directory() {
     let out = std::env::temp_dir().join(format!("mr-cli-reference-{}.ppm", std::process::id()));
     let ran = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(["run", concat!(env!("CARGO_MANIFEST_DIR"), "/graphs/spine.graph"), "32x20"])
+        .args(["run", "spine", "32x20"])
         .arg(world())
         .arg(format!("image=file:{}", out.display()))
         .current_dir(std::env::temp_dir())
@@ -188,7 +188,7 @@ fn the_default_reference_is_found_from_another_directory() {
         .unwrap();
     let _ = std::fs::remove_file(&out);
     let (said, why) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
-    assert!(ran.status.success() && said.contains("pipeline check against") && said.contains("reference.graph"), "{said}{why}");
+    assert!(ran.status.success() && said.contains("pipeline check against reference:"), "{said}{why}");
 }
 
 /// Without `--world`, a graph whose inputs several worlds could feed is refused, naming the
@@ -198,9 +198,9 @@ fn a_graph_several_worlds_could_feed_needs_one_chosen() {
     if mr_parts::worlds().len() < 2 {
         return;
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer")).args(["show", "graphs/spine.graph"]).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer")).args(["show", "spine"]).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
     let why = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && why.contains("`world`") && why.contains(mr_testing::tests_world()) && why.contains("--world=NAME"), "{why}");
-    let (ok, _, why) = multirenderer(&["show", "graphs/spine.graph", "--world=none_such"]);
+    let (ok, _, why) = multirenderer(&["show", "spine", "--world=none_such"]);
     assert!(!ok && why.contains("no world `none_such`"), "{why}");
 }

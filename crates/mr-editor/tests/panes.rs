@@ -45,7 +45,7 @@ fn world_lines(g: &mr_core::Graph) -> Vec<String> {
 
 fn editor(name: &str, more: &[&str]) -> Editor {
     let mut e = Editor::default();
-    let path = format!("open {ROOT}/graphs/{name}");
+    let path = format!("open {name}");
     make(&mut e, &["pause", &path, "check off"]);
     let worlds = world_lines(&mr_testing::graph(name));
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
@@ -83,7 +83,7 @@ fn said(e: &Editor, kind: Kind) -> Vec<String> {
 
 #[test]
 fn the_status_lists_what_the_program_reports() {
-    for name in ["spine.graph", "spine-async.graph"] {
+    for name in ["spine", "spine-async"] {
         let mut e = editor(name, &[]);
         until(&mut e, "frames", |e| open(e).session.status().is_some() && open(e).session.over(Duration::from_secs(1)).is_some());
         let (g, status) = (open(&e).doc.graph().clone(), open(&e).session.status().unwrap().clone());
@@ -115,7 +115,7 @@ fn the_status_lists_what_the_program_reports() {
 
 #[test]
 fn builds_and_swap_checks_appear_as_they_finish() {
-    let mut e = editor("spine.graph", &["option swap_checks 2"]);
+    let mut e = editor("spine", &["option swap_checks 2"]);
     until(&mut e, "a build and its swap check", |e| {
         open(e).session.status().is_some_and(|s| s.building.is_empty() && !s.builds.is_empty() && !s.swap_checks.is_empty()) && !said(e, Kind::Swap).is_empty()
     });
@@ -132,7 +132,7 @@ fn builds_and_swap_checks_appear_as_they_finish() {
 
 #[test]
 fn a_failure_appears_and_clears_on_restart() {
-    let mut e = editor("columns.graph", &[]);
+    let mut e = editor("columns", &[]);
     until(&mut e, "a frame", |e| !open(e).session.outputs().is_empty());
     assert!(group(&e, "reasons").is_none());
     let level = Pose { pitch: 0.0, ..e.pose.unwrap() };
@@ -187,7 +187,7 @@ fn the_library_lists_everything_once() {
 
 #[test]
 fn the_log_is_filtered_and_copied() {
-    let mut e = editor("spine.graph", &[]);
+    let mut e = editor("spine", &[]);
     until(&mut e, "a frame", |e| !open(e).session.outputs().is_empty());
     let node = open(&e).doc.graph().nodes[0].id.clone();
     assert!(!refused(&mut e, "undo").is_empty());
@@ -216,7 +216,7 @@ fn the_log_is_filtered_and_copied() {
 
 #[test]
 fn groups_are_remembered_and_a_component_is_added_where_it_is_dropped() {
-    let mut e = editor("spine.graph", &["section status/builds off", "section library/type a b on", "filter some words"]);
+    let mut e = editor("spine", &["section status/builds off", "section library/type a b on", "filter some words"]);
     assert!(!e.section("status/builds", true) && e.section("library/type a b", false) && e.section("status/edges", true));
     assert_eq!(e.filter, "some words");
     assert_eq!(prefs::read_sections(&prefs::sections(&e.sections)).unwrap(), e.sections);
@@ -256,7 +256,7 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 #[test]
 fn a_name_clicked_in_the_status_is_selected() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut app = App::new(&["spine".to_string()], None);
     let mut lines = vec!["check off", "dock status centre", "dock graph bottom", "show library", "show log"];
     lines.extend(["section status/frames off", "section status/counts off", "section status/builds off"]);
     app.logic(&ctx);
@@ -294,7 +294,7 @@ fn a_name_clicked_in_the_status_is_selected() {
 /// drawn dimmed as unchanged).
 #[test]
 fn the_canvas_marks_what_the_last_frame_ran() {
-    let mut e = editor("spine.graph", &[]);
+    let mut e = editor("spine", &[]);
     let listed = |e: &Editor| open(e).session.status().map(|s| (scene::ran(open(e).doc.graph(), s), s.ran.clone()));
     until(&mut e, "a frame ran", |e| listed(e).is_some_and(|(_, ran)| !ran.is_empty()));
     let (nodes, ran) = listed(&e).unwrap();
@@ -349,7 +349,7 @@ fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
 /// again, the times stop.
 #[test]
 fn the_heat_map_asks_the_run_for_times_only_while_on() {
-    let mut e = editor("spine.graph", &[]);
+    let mut e = editor("spine", &[]);
     let times = |e: &Editor| open(e).session.status().map(|s| s.times.clone());
     until(&mut e, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
     assert!(!open(&e).around.options.time_functions && times(&e).unwrap().is_empty(), "off by default");
@@ -374,7 +374,7 @@ fn the_heat_map_asks_the_run_for_times_only_while_on() {
 /// times summing to the frame's; hidden again, the measuring it turned on stops.
 #[test]
 fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
-    let mut e = editor("spine.graph", &[]);
+    let mut e = editor("spine", &[]);
     let times = |e: &Editor| open(e).session.status().map(|s| s.times.clone());
     until(&mut e, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
     assert!(open(&e).session.cost().is_none() && times(&e).unwrap().is_empty(), "off by default");
@@ -407,7 +407,7 @@ fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
 #[test]
 fn the_explain_pane_gives_the_legend_or_the_selection_in_sentences() {
     use mr_editor::explain::{self, Explained, MARKS};
-    let mut e = editor("spine.graph", &[]);
+    let mut e = editor("spine", &[]);
     make(&mut e, &["show explain"]);
     assert_eq!(explain::of(&e), Explained::Legend);
     assert!(!MARKS.is_empty() && MARKS.iter().all(|m| !m.mark.is_empty() && !m.means.is_empty()));

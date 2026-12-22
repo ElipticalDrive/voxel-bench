@@ -1,5 +1,5 @@
 # A guided first graph: a camera and a world, one voxel storage, a walk, primary rays and
-# shading (graphs/spine.graph), ending with a picture in the view. The words in braces are the library's own.
+# shading (spine), ending with a picture in the view. The words in braces are the library's own.
 
 say Add an input node of the type camera data: right-click the canvas's background, choose "{menu input}"
 say and pick its type, camera data.

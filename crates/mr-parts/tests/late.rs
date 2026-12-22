@@ -22,11 +22,11 @@ use mr_core::{Builds, EdgeHow, Graph, Options, Program};
 const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 4;
 const NAMES: [&str; 5] = [
-    "spine.graph",
-    "spine-gpu.graph",
-    "spine-all-gpu.graph",
-    "faces.graph",
-    "faces-gpu.graph",
+    "spine",
+    "spine-gpu",
+    "spine-all-gpu",
+    "faces.rs",
+    "faces-gpu",
 ];
 
 /// `p` fed the test world with 24 edits a frame.
@@ -96,7 +96,7 @@ fn a_late_edge_carries_the_previous_frame() {
     let mut families: std::collections::HashMap<(String, String, bool), Vec<Image>> = Default::default();
     for name in NAMES {
         let g = graph(name);
-        let family = name.split('-').next().unwrap().trim_end_matches(".graph").to_string();
+        let family = name.trim_end_matches(".rs").split('-').next().unwrap().to_string();
         for fuse in [true, false] {
             let Some(plain) = compile(&g, fuse) else {
                 eprintln!("SKIPPED: {name}");
@@ -207,12 +207,12 @@ fn late_edges_from_one_output_each_carry_its_value() {
     }
 }
 
-/// spine.graph with the library's grading technique behind its output.
+/// spine with the library's grading technique behind its output.
 fn spine_graded() -> String {
     let lib = mr_parts::library();
     let graded = |c: &mr_core::Component| c.meta.contains(&("is", "technique")) && c.meta.contains(&("effect", "grading"));
     let name = lib.components().iter().map(|(n, _)| *n).find(|n| lib.component(n).is_some_and(|c| graded(&c))).unwrap();
-    mr_testing::behind_the_output(&graph_text("spine.graph"), name)
+    mr_testing::behind_the_output(&graph_text("spine"), name)
 }
 
 /// A value carried late into a writer compiled into its reader (the spine with a grading node
@@ -272,7 +272,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
 
 #[test]
 fn a_cycle_needs_a_timing() {
-    for name in ["discover.graph", "discover-gpu.graph"] {
+    for name in ["discover", "discover-gpu"] {
         let g = graph(name);
         let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
         // The cycle closed by a plain edge, the input's other edge removed.
@@ -462,7 +462,7 @@ type Frame = Vec<(String, Vec<u32>)>;
 #[test]
 fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
     let _keep = mr_core::Keep::new();
-    for name in ["spine.graph", "spine-gpu.graph"] {
+    for name in ["spine", "spine-gpu"] {
         let g = graph(name);
         let sized = mr_parts::inputs_of(&g);
         let size = g.inputs.iter().find(|i| mr_parts::dimensioned(&sized).iter().any(|(n, _)| *n == i.name)).expect("an input holding the size");

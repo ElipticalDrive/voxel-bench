@@ -401,7 +401,7 @@ fn corner_discovery_shows_the_texel_at_the_place_hit() {
 /// `planted`: the shipped component making the shaded hits, but its hits giving no place; with
 /// `planted` in its place where `plant`.
 fn planted(plant: bool) -> (String, mr_core::Library) {
-    let shipped = include_str!("../../../graphs/discover-incremental.graph");
+    let shipped = &mr_testing::graph_text("discover-incremental");
     let g = Graph::parse(shipped).unwrap_or_else(|e| panic!("{e}"));
     let edge = g.edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").expect("shaded hits");
     let maker = g.nodes.iter().find(|n| n.id == edge.from.node).expect("its maker").component.clone();
@@ -478,13 +478,8 @@ fn every_shipped_graph_builds_with_textures() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut fed = 0;
-    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs")).expect("graphs") {
-        let path = entry.expect("entry").path();
-        if path.extension().is_none_or(|e| e != "graph") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).expect("read");
-        let g = Graph::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+    for (name, g) in mr_testing::shipped() {
+        let text = mr_testing::graph_text(&name);
         let mut more = String::new();
         for n in &g.nodes {
             let Some(c) = lib.component(&n.component) else { continue };
@@ -506,8 +501,8 @@ fn every_shipped_graph_builds_with_textures() {
         let options = Options { builds: Builds::Wait, ..Options::default() };
         match Program::compile_with(&g, &lib, options) {
             Ok(_) => {}
-            Err(e) if unopened(&e) => eprintln!("{}: no device, skipped", path.display()),
-            Err(e) => panic!("{}: {e:?}", path.display()),
+            Err(e) if unopened(&e) => eprintln!("{name}: no device, skipped"),
+            Err(e) => panic!("{name}: {e:?}"),
         }
     }
     assert!(fed > 0, "no graph shades with textures");

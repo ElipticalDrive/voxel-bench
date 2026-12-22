@@ -1,7 +1,5 @@
-//! The renderer of `graphs/columns-reference.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/columns-reference.graph DIR`.
+//! The column march's reference: the reference walk over the voxel volume the same top surface
+//! fills, with the same camera.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

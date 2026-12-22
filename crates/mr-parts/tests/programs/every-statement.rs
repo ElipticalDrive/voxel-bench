@@ -1,7 +1,4 @@
-//! The renderer of `crates/mr-parts/tests/programs/every-statement.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program crates/mr-parts/tests/programs/every-statement.graph DIR`.
+//! Everything graph text can say of a renderer, by made-up names (never compiled).
 use mr_core::structure::{Gate, Structure};
 
 /// Builds it in `s`.

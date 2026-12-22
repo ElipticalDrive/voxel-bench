@@ -17,7 +17,7 @@ const FRAME: Duration = Duration::from_millis(30);
 /// and the one it is taken in, are as short as any.
 #[test]
 fn a_large_frame_is_shown_without_the_window_waiting() {
-    let mut h = Hand::new("spine.graph", "");
+    let mut h = Hand::new("spine", "");
     h.size = vec2(6000.0, 4500.0);
     h.run("dock view centre");
     h.settle();
@@ -51,7 +51,7 @@ fn a_large_frame_is_shown_without_the_window_waiting() {
 /// The window is gone at once, its renderer in the middle of a frame.
 #[test]
 fn closing_does_not_wait_for_a_renderer() {
-    let mut h = Hand::new("reference.graph", "");
+    let mut h = Hand::new("reference", "");
     h.settle();
     let t = Instant::now();
     while h.app.editor.graphs[0].session.counts().1 == 0 || t.elapsed() < Duration::from_millis(500) {

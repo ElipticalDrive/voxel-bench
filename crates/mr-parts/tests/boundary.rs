@@ -1,6 +1,6 @@
 //! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
 //! planted pass-through component is made for each stored type of the library; the graphs
-//! with a pose are read from `graphs/` and their input found by what the program says of it.
+//! with a pose are the shipped ones and their input found by what the program says of it.
 use mr_testing::{frame, graph, graph_text};
 use mr_parts::image::Image;
 use std::{
@@ -12,7 +12,6 @@ use std::{
 use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Stored, Worker, Write, input, worker};
 
 const SCREEN: [u32; 2] = [4, 3];
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 /// What a worker started by this test serves: a graph's text.
 const CHILD: &str = "MR_BOUNDARY_CHILD";
 
@@ -189,7 +188,7 @@ fn moved(g: &Graph, lib: &Library, v: f64) -> InputValue {
 fn a_pose_set_by_the_caller_equals_one_given_in_the_text() {
     let lib = mr_parts::library();
     let wait = Options { builds: Builds::Wait, ..Options::default() };
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let (name, element, words) = moved(&g, &lib, 3.0);
     let mut text = g.clone();
     let f = input::stored_type(&lib, &g.inputs[0].ty).unwrap().stored.unwrap().fields[0];
@@ -225,7 +224,7 @@ fn child() {
 /// on one on a thread: equal frames, and the value shows.
 #[test]
 fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
-    let text = graph_text("spine.graph");
+    let text = graph_text("spine");
     let lib = mr_parts::library();
     let (name, element, words) = moved(&Graph::parse(&text).unwrap(), &lib, 3.0);
     let source = text.clone();
@@ -264,7 +263,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
 #[test]
 fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
-    let spine = graph_text("spine.graph");
+    let spine = graph_text("spine");
     let text = "input big : camera data w=40 h=30 lighting=1\ninput small : camera data w=16 h=8 lighting=1\n\
                 node cam_big = pinhole_camera\nedge big -> cam_big.view\nnode cam_small = pinhole_camera\nedge small -> cam_small.view\n\
                 input world : world\nnode store = dense_grid\n\
@@ -315,13 +314,13 @@ fn kept(name: &str) -> (u32, u32, Vec<[u8; 3]>) {
     (fields[1].parse().unwrap(), fields[2].parse().unwrap(), pixels)
 }
 
-/// The world given through spine.graph's input by the program (the test world, 24 edits a
+/// The world given through spine's input by the program (the test world, 24 edits a
 /// frame after the first) equals the world the graph's own world node made before the world
 /// became an input: four frames at 64x40, pixel for pixel the frames kept from then
 /// (`tests/fixtures/world/`); the edits change the image.
 #[test]
 fn a_world_given_through_the_input_equals_the_node_it_replaced() {
-    let mut p = mr_testing::fed(Program::compile(&graph("spine.graph"), &mr_parts::library()).unwrap());
+    let mut p = mr_testing::fed(Program::compile(&graph("spine"), &mr_parts::library()).unwrap());
     p.feeder.set("world", "edits", 24.0).unwrap();
     let mut images = vec![];
     for k in 0..4 {
@@ -339,11 +338,11 @@ fn a_world_given_through_the_input_equals_the_node_it_replaced() {
 #[test]
 fn the_size_changes_between_frames() {
     let lib = mr_parts::library();
-    let mut p = mr_testing::fed(Program::compile(&graph("spine.graph"), &lib).unwrap());
+    let mut p = mr_testing::fed(Program::compile(&graph("spine"), &lib).unwrap());
     for s in [[40, 30], [16, 8], [16, 8], [40, 30], [7, 5]] {
         let got = frame(&mut p, s).unwrap().remove(0).1;
         assert_eq!([got.w, got.h], s);
-        let mut fresh = mr_testing::fed(Program::compile(&graph("spine.graph"), &lib).unwrap());
+        let mut fresh = mr_testing::fed(Program::compile(&graph("spine"), &lib).unwrap());
         assert!(frame(&mut fresh, s).unwrap().remove(0).1 == got, "at {s:?}");
     }
 }
@@ -367,9 +366,9 @@ fn the_look_the_world_feeds_shades_the_frame() {
         }
         mr_parts::images(&p.program.next_values().unwrap(), Some(s)).remove(0).1
     };
-    let (plain, reference) = (shot("spine-reference.graph", &[]), shot("spine-reference.graph", changed));
+    let (plain, reference) = (shot("spine-reference", &[]), shot("spine-reference", changed));
     assert!(plain.rgb != reference.rgb, "the changed look left the reference's frame as it was");
-    for name in ["spine.graph", "spine-gpu.graph"] {
+    for name in ["spine", "spine-gpu"] {
         let got = shot(name, &[]);
         assert!(got == plain, "{name} as fed: {} of the reference's pixels", got.matching(&plain));
         let got = shot(name, changed);
@@ -381,8 +380,8 @@ fn the_look_the_world_feeds_shades_the_frame() {
 /// without those input nodes is refused, saying which inputs its shading node lacks.
 #[test]
 fn a_graph_without_the_look_cannot_shade() {
-    let text = graph_text("spine.graph");
-    let text: Vec<&str> = text.lines().filter(|l| !l.starts_with("edge world -> shade.")).collect();
+    let text = graph_text("spine");
+    let text: Vec<&str> = text.lines().filter(|l| !l.starts_with("edge world.value -> shade.")).collect();
     let err = Program::compile(&Graph::parse(&text.join("\n")).unwrap(), &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
@@ -413,9 +412,8 @@ fn binary() -> Option<std::path::PathBuf> {
 fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     use mr_parts::sink::{self, Sink};
     let lib = mr_parts::library();
-    let path = format!("{GRAPHS}/spine.graph");
-    let text = std::fs::read_to_string(&path).unwrap();
-    let g = Graph::parse(&text).unwrap();
+    let path = "spine";
+    let g = mr_testing::graph(path);
     let size = [64, 40];
     let run = || {
         let mut p = mr_testing::fed(Program::compile(&g, &lib).unwrap());
@@ -448,7 +446,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     assert!(sink::connect(&named, &[(headless.name.clone(), Sink::Window)], false, &dir, false).is_err());
     assert!(sink::connect(&named, &[("nobody".into(), Sink::Nowhere)], true, &dir, false).is_err());
     // The window's renderer on a thread gives the same words.
-    let source = text.clone();
+    let source = mr_testing::graph_text(path);
     let thread = Renderer::start("window", move || Program::compile(&Graph::parse(&source)?, &mr_parts::library()).map_err(|e| format!("{e:?}")));
     let mut inputs = mr_parts::sized(&g, size).unwrap();
     inputs.extend(mr_testing::feeder(&mr_parts::inputs_of(&g)).values());
@@ -462,7 +460,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let out = |connection: &str, display: bool| {
         let mut c = Command::new(&bin);
         // Its own libraries, found beside it, not those cargo points this test at.
-        c.args(["run", &path, "64x40"]).arg(dir.join("bin")).arg(connection).arg(format!("--world={}", mr_testing::tests_world())).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
+        c.args(["run", path, "64x40"]).arg(dir.join("bin")).arg(connection).arg(format!("--world={}", mr_testing::tests_world())).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
         if !display {
             c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
         }
@@ -479,7 +477,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     // In a worker process: the caller connects the sink, the worker never sees it.
     let to_words = format!("image=file:{}", dir.join("bin/process.words").display());
     let mut c = Command::new(&bin);
-    c.args(["run", &path, "64x40", "--process"]).arg(dir.join("bin")).arg(&to_words).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
+    c.args(["run", path, "64x40", "--process"]).arg(dir.join("bin")).arg(&to_words).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
     let process_out = c.output().unwrap();
     assert!(process_out.status.success(), "{}", String::from_utf8_lossy(&process_out.stderr));
     assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/process.words")).unwrap()), *headless.words, "the words file from a worker process");

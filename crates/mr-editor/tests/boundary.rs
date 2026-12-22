@@ -24,14 +24,13 @@ use mr_parts::image::Image;
 /// The spine's rays and its edges, found by the graph's shape: the rays' id, the camera's edge
 /// into them (as `unbind` gives it), the rays' hits and the graph's output (the shading's).
 fn spine_ids() -> (String, String, String, String) {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let prim = rays(&g);
     let wire = edge_between(&g, &unfed(&g).id, &prim.id);
     let hits = edge_between(&g, &prim.id, &shown(&g).id);
     (prim.id.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string(), g.outputs[0].1.to_string())
 }
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// Set for a worker process this test binary is.
 const CHILD: &str = "MR_EDITOR_BOUNDARY_CHILD";
 
@@ -133,7 +132,7 @@ fn says(lines: &[Line], text: &str) -> bool {
 
 #[test]
 fn fields_are_driven_until_typed() {
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     let before = settled(&mut e, SIZE);
     assert_eq!(open(&e).session.outputs()[0].extent, Some(SIZE));
     // At first flown and following the view, the other fields typed.
@@ -196,7 +195,7 @@ fn fields_are_driven_until_typed() {
 /// The spine with its lights from a second world input, `sky`: a graph of two inputs of type
 /// world.
 fn two_worlds() -> String {
-    let text = graph_text("spine.graph").replace("edge world -> shade.lights", "edge sky -> shade.lights");
+    let text = graph_text("spine").replace("edge world.value -> shade.lights", "edge sky -> shade.lights");
     text.replace("input world : world\n", "input world : world\ninput sky : world\n")
 }
 
@@ -261,7 +260,7 @@ fn the_world_chooser_feeds_every_world_input_of_a_graph() {
 /// feeds none is refused, naming those that do; the graph runs.
 #[test]
 fn one_world_picked_feeds_every_input_it_can() {
-    let mut e = unchosen(&graph_text("spine.graph"));
+    let mut e = unchosen(&graph_text("spine"));
     let tests = mr_testing::tests_world();
     let listed = boundary::feeders(open(&e).doc.graph(), &e.library);
     let feeding = |i: &str| e.library.feeding(&open(&e).doc.graph().inputs.iter().find(|n| n.name == i).unwrap().ty).len();
@@ -280,7 +279,7 @@ fn one_world_picked_feeds_every_input_it_can() {
 
 #[test]
 fn one_world_feeds_its_inputs() {
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     let before = settled(&mut e, SIZE);
     let world = e.library.worlds.iter().find(|w| w.name == mr_testing::tests_world()).unwrap().clone();
     let named = format!("world: {}", world.name);
@@ -296,7 +295,7 @@ fn one_world_feeds_its_inputs() {
     e.push(Command::Ask(Ask::pick(choice.clone(), None)));
     e.push(Command::Choose(world.name.into()));
     assert!(e.frame().is_empty() && e.asked.is_none());
-    let mut all = mr_testing::worlds_chosen(&graph("spine.graph"));
+    let mut all = mr_testing::worlds_chosen(&graph("spine"));
     all.sort();
     assert_eq!(fed(&e), all);
     settled(&mut e, SIZE);
@@ -334,7 +333,7 @@ fn one_world_feeds_its_inputs() {
 
 #[test]
 fn inputs_nothing_feeds_or_reads_say_so() {
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     // Every stored type of the library names its fields: one it has not is what has none.
     make(&mut e, &["add-input nobodys SomeType"]);
     let l = lines(&e, "nobodys");
@@ -356,7 +355,7 @@ fn inputs_nothing_feeds_or_reads_say_so() {
 
 #[test]
 fn features_are_rows_of_outputs() {
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     let lit = settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let features = open(&e).session.status().unwrap().features.clone();
@@ -441,7 +440,7 @@ fn an_output_is_written_once_off_the_ui_thread() {
     fs::create_dir_all(&dir).unwrap();
     let held = dir.join("hits");
     assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
-    let mut e = editor(&(graph_text("spine.graph") + &format!("output hits = {}\n", spine_ids().2)));
+    let mut e = editor(&(graph_text("spine") + &format!("output hits = {}\n", spine_ids().2)));
     settled(&mut e, SIZE);
     make(&mut e, &[&format!("goes hits file {}", held.display()), "pause"]);
     until(&mut e, SIZE, "idle", |e| !open(e).session.busy());
@@ -469,7 +468,7 @@ fn outputs_go_where_they_are_told() {
     let _ = fs::remove_dir_all(&dir);
     let (ppm, words) = (dir.join("image.ppm"), dir.join("hits"));
     fs::create_dir_all(&dir).unwrap();
-    let mut e = editor(&(graph_text("spine.graph") + &format!("output hits = {}\n", spine_ids().2)));
+    let mut e = editor(&(graph_text("spine") + &format!("output hits = {}\n", spine_ids().2)));
     settled(&mut e, SIZE);
     assert!(says(&lines(&e, "image"), "to view") && says(&lines(&e, "hits"), "to view"));
     assert!(refused(&mut e, "goes seen view").contains("no output node or observed edge"));
@@ -536,7 +535,7 @@ fn alike(s: &Status) -> Status {
 /// setting it back gives the image before; so too while the world is held, and in a process.
 #[test]
 fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let store = mr_testing::storage(&g).clone();
     let knobs = mr_parts::library().component(&store.component).expect("the storage's component").knobs;
     let mut cases = vec![];
@@ -569,7 +568,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
 
 #[test]
 fn options_and_isolation_compile_anew() {
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     let by_thread = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
@@ -620,8 +619,8 @@ fn options_and_isolation_compile_anew() {
 
 #[test]
 fn a_frame_is_checked_against_the_reference() {
-    let mut e = editor(&graph_text("spine.graph"));
-    make(&mut e, &[&format!("reference {ROOT}/graphs/reference.graph")]);
+    let mut e = editor(&graph_text("spine"));
+    make(&mut e, &["reference reference"]);
     settled(&mut e, SIZE);
     assert!(open(&e).session.checked().is_none());
     let done = |e: &mut Editor| -> Vec<(String, usize, usize)> {
@@ -670,7 +669,7 @@ fn the_reference_is_read_off_the_ui_thread() {
     fs::create_dir_all(&dir).unwrap();
     let held = dir.join("reference.graph");
     assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     make(&mut e, &[&format!("reference {}", held.display())]);
     settled(&mut e, SIZE);
     make(&mut e, &["check now"]);
@@ -678,7 +677,7 @@ fn the_reference_is_read_off_the_ui_thread() {
     let during: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let asked = open(&e).session.checked().cloned();
     // Written before any assertion: a test that fails with the read held never ends.
-    fs::write(&held, fs::read(format!("{ROOT}/graphs/reference.graph")).unwrap()).unwrap();
+    fs::write(&held, graph_text("reference")).unwrap();
     assert!(during.is_empty(), "{during:?}");
     assert_eq!(asked, Some(Checked::Asked));
     until(&mut e, SIZE, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
@@ -691,8 +690,8 @@ fn the_reference_is_read_off_the_ui_thread() {
 
 #[test]
 fn a_check_names_the_corner_cases_the_reference_is_set_to() {
-    let mut e = editor(&graph_text("spine.graph"));
-    make(&mut e, &[&format!("reference {ROOT}/graphs/reference.graph")]);
+    let mut e = editor(&graph_text("spine"));
+    make(&mut e, &["reference reference"]);
     let odd = [SIZE[0] + 1, SIZE[1]];
     settled(&mut e, odd);
     make(&mut e, &["check now"]);
@@ -761,7 +760,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
 
 #[test]
 fn a_graph_fed_no_pictures_says_textures_are_not_supported() {
-    let mut e = editor(&graph_text("spine.graph"));
+    let mut e = editor(&graph_text("spine"));
     settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let l = lines(&e, "image");

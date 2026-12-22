@@ -1,6 +1,6 @@
 # The spine after edits that do not compile: an edge of two types and an input bound to
 # nothing, then a kernel there is not and a component the library lacks too.
-open graphs/spine-gpu.graph
+open spine-gpu
 wait compiled
 wait 1 s
 unbind walk.query prim.query

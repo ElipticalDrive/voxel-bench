@@ -1,7 +1,5 @@
-//! The renderer of `graphs/discover-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/discover-gpu.graph DIR`.
+//! Quadtree discovery on the GPU: the rounds of the discoverer run there, each round's count
+//! read back at its end. Its reference is the spine's.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

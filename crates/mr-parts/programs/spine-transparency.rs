@@ -1,7 +1,6 @@
-//! The renderer of `graphs/spine-transparency.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-transparency.graph DIR`.
+//! The spine through panes: the walk of cells (it gives where a ray leaves a cell), primary rays
+//! and shading front to back through surfaces letting light through, the walk asked again behind
+//! each. Checked against reference-transparency, whose ends it has.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

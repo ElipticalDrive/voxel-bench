@@ -41,10 +41,10 @@ fn third_fed(text: &str) -> Vec<u32> {
 #[test]
 fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
     let _keep = mr_core::Keep::new();
-    let soft = graph_text("spine-soft-shadows.graph");
+    let soft = graph_text("spine-soft-shadows");
     assert!(soft.lines().any(|l| l == format!("{VIEW} extent=1")), "the soft graph asks the extent");
     let without = soft.replace(&format!("{VIEW} extent=1"), VIEW);
-    let hard = graph_text("spine-shadow-rays.graph");
+    let hard = graph_text("spine-shadow-rays");
     for (world, _) in mr_parts::worlds().iter() {
         for (s, h) in [(without.clone(), hard.clone()), (on_gpu(&without), on_gpu(&hard))] {
             let Some(a) = third(&s, world) else { continue };
@@ -52,7 +52,7 @@ fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
         }
     }
     // Asked, the extent shows: a sun 0.3 radians across shades otherwise than its centre.
-    let sized = |t: &str| t.replace("edge world -> shade.lights", "node sun = day_sunlight hour=10 latitude=45 sun_size=0.3\nedge sun.lights -> shade.lights");
+    let sized = |t: &str| t.replace("edge world.value -> shade.lights", "node sun = day_sunlight hour=10 latitude=45 sun_size=0.3\nedge sun.lights -> shade.lights");
     let (asked, centre) = (third_fed(&sized(&soft)), third_fed(&sized(&hard)));
     let differs = asked.iter().zip(&centre).filter(|(a, b)| a != b).count();
     eprintln!("{differs} words of the extent asked differ from shadow rays");
@@ -62,14 +62,14 @@ fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
 #[test]
 fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
     let lib = mr_parts::library();
-    let spine = graph_text("spine-shadow-rays.graph");
+    let spine = graph_text("spine-shadow-rays");
     let graphs = [
         ("shadow rays", spine.clone()),
         ("ambient occlusion", spine.replace("node shade = shadow_rays", "node shade = ambient_occlusion")),
         ("corner ambient occlusion", spine.replace("node shade = shadow_rays", "node shade = corner_ao")),
-        ("the reference of shadow rays", graph_text("reference-shadow-rays.graph")),
-        ("a sunlit medium", graph_text("spine-sunlit-medium.graph")),
-        ("the reference of a sunlit medium", graph_text("reference-sunlit-medium.graph")),
+        ("the reference of shadow rays", graph_text("reference-shadow-rays")),
+        ("a sunlit medium", graph_text("spine-sunlit-medium")),
+        ("the reference of a sunlit medium", graph_text("reference-sunlit-medium")),
     ];
     for (holding, text) in graphs {
         let view = text.lines().find(|l| l.starts_with(VIEW)).unwrap_or_else(|| panic!("{holding}: a view"));

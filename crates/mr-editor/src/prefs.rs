@@ -23,7 +23,7 @@ use mr_parts::flown::Pose;
 use crate::{
     boundary::{Around, Change},
     command,
-    doc::{Item, Layout},
+    doc::{Item, Layout, is_program, kept_as},
     docks::Docks,
     editor::{Editor, Open, same_file},
     files::{Then, Way},
@@ -129,7 +129,9 @@ pub struct Was {
 
 impl Was {
     fn of(o: &Open, shown: bool) -> Was {
-        let path = o.doc.path.as_ref().map(|p| std::path::absolute(p).unwrap_or(p.clone()));
+        // A copy of a Rust program is opened from it again.
+        let from = o.doc.from.as_ref().filter(|f| is_program(f));
+        let path = o.doc.path.as_ref().or(from).map(|p| kept_as(p));
         Was { path, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.text()) }
     }
 
@@ -223,9 +225,9 @@ pub struct Kept {
 impl Kept {
     fn of(editor: &Editor) -> Kept {
         let shown = editor.shown().map(|o| o.id);
-        let graphs = editor.graphs.iter().filter(|o| o.doc.path.is_some());
+        let graphs = editor.graphs.iter().map(|o| Was { text: None, ..Was::of(o, Some(o.id) == shown) });
         Kept {
-            graphs: graphs.map(|o| Was { text: None, ..Was::of(o, Some(o.id) == shown) }).collect(),
+            graphs: graphs.filter(|w| w.path.is_some()).collect(),
             pose: editor.pose,
             speed: Some(editor.speed),
             cap: editor.cap,
@@ -530,7 +532,7 @@ impl Store {
         let failed = self.draft(editor, now);
         if now {
             self.looked = Some(Instant::now());
-            let recent = editor.recent.iter().map(|p| format!("{}\n", std::path::absolute(p).unwrap_or(p.clone()).display()));
+            let recent = editor.recent.iter().map(|p| format!("{}\n", kept_as(p).display()));
             let all = [(SCALES, editor.scales.text()), (DOCKS, editor.docks.text()), (RECENT, recent.collect()), (SECTIONS, sections(&editor.sections)), (SESSION, Kept::of(editor).text())];
             for (file, text) in all {
                 if self.written.get(file) == Some(&text) {

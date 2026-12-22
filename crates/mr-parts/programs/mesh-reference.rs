@@ -1,7 +1,7 @@
-//! The renderer of `graphs/mesh-reference.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/mesh-reference.graph DIR`.
+//! The reference of mesh: the mesh alone asked by reference components (the camera, the
+//! triangles tried in turn, each pixel's camera ray, a colour per material under the world's
+//! lights). What a pipeline of a mesh alone is checked against, when the user names it for that
+//! pipeline.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

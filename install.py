@@ -16,7 +16,7 @@ and the prerequisites this installer installed).
 What it puts down (and removes again):
 - the sources and their build under the data directory (`~/.local/share/multirenderer`,
   Windows `%LOCALAPPDATA%\\multirenderer`): generated builds compile against these sources
-  with the Rust toolchain at run time, so both stay installed, and the shipped graphs are read
+  with the Rust toolchain at run time, so both stay installed, and the records are read
   from them;
 - the program in `<data>/bin` with the shared libraries it runs on (the workspace's own and
   Rust's std, which the build links dynamically), linked as `~/.local/bin/multirenderer`

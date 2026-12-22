@@ -3,7 +3,7 @@ window 1600 1000
 collapse left on
 collapse bottom on
 dock-size right 0.71
-open graphs/spine-gpu.graph
+open spine-gpu
 wait compiled
 wait 1 s
 shot target/editor/p-spine-gpu-450.png
@@ -20,7 +20,7 @@ zoom 0.4
 wait 0.5 s
 shot target/editor/p-spine-gpu-header.png
 discard
-open graphs/discover.graph
+open discover
 wait compiled
 wait 1 s
 shot target/editor/p-discover-1300.png
@@ -31,7 +31,7 @@ dock-size right 0.71
 wait 0.5 s
 shot target/editor/p-discover-450.png
 discard
-open graphs/spine-mesh.graph
+open spine-mesh
 wait compiled
 wait 1 s
 shot target/editor/p-spine-mesh-450.png

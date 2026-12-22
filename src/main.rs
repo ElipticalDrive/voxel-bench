@@ -16,7 +16,7 @@ use mr_parts::{
     sink::{self, Sink},
 };
 
-const USAGE: &str = "usage:
+const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine, or a graph file's path):
   multirenderer --help                         this text
   multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
@@ -41,8 +41,8 @@ const USAGE: &str = "usage:
                                                why) and what each build cost
   multirenderer program GRAPH... [DIR]         each graph written as the Rust program building its
                                                structure (mr_core::structure): to DIR/NAME.rs, else
-                                               printed; crates/mr-parts/programs holds those of
-                                               graphs/
+                                               printed; crates/mr-parts/programs holds the
+                                               shipped ones
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's,
                                                its corner-case knobs set to the modes GRAPH's
                                                nodes state where they agree (named)
@@ -71,7 +71,7 @@ const USAGE: &str = "usage:
                                                (default 3), before that unsettled and recorded
   multirenderer readback [GRAPH...] [WxH...]   what reading the outputs back costs (the Cost
                                                pane's row, functions timed): per graph (default
-                                               graphs/spine.graph graphs/spine-gpu.graph) and
+                                               spine spine-gpu) and
                                                size (default 1920x1080 640x400), camera still
                                                and turning every frame, every output asked for
                                                and only the first: medians of that part and of
@@ -194,13 +194,13 @@ const USAGE: &str = "usage:
                                                its name, or why it was not made; fly: the first
                                                frame after each compile and restart only)
   --reference=PATH (anywhere)                  run and fly: the reference renderer's graph (default
-                                               graphs/reference.graph)
+                                               reference)
   --reference-for=GRAPH=PATH (anywhere)        run and fly: the reference graph one pipeline is
                                                checked against, GRAPH as given on the command
                                                line (each pipeline may name its own; the others
                                                use --reference's or the default): a pipeline
-                                               with ends of its own (graphs/textured.graph with
-                                               graphs/textured-reference.graph)
+                                               with ends of its own (textured with
+                                               textured-reference)
   --process (anywhere)                         run and fly: each graph in a worker process of its
                                                own instead of a thread (survives any crash there,
                                                an abort or a segfault too; costs the world made
@@ -282,13 +282,13 @@ fn no_check() -> bool {
 }
 
 /// The reference renderer's graph for the pipeline given as `graph`: the one named for it
-/// (`--reference-for=GRAPH=PATH`), else `--reference=PATH`, else the shipped `graphs/reference.graph`.
+/// (`--reference-for=GRAPH=PATH`), else `--reference=PATH`, else the shipped one ([`mr_parts::pipeline::REFERENCE`]).
 fn reference(graph: &str) -> String {
     let args: Vec<String> = std::env::args().collect();
     let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
     named("--reference-for=", &|rest| rest.rsplit_once('=').filter(|(g, _)| *g == graph).map(|(_, p)| p.to_string()))
         .or_else(|| named("--reference=", &|p| Some(p.to_string())))
-        .unwrap_or_else(|| mr_parts::pipeline::shipped(mr_parts::pipeline::REFERENCE).to_string_lossy().into_owned())
+        .unwrap_or_else(|| mr_parts::pipeline::REFERENCE.to_string())
 }
 
 /// Whether `--process` was given.
@@ -455,8 +455,9 @@ fn frames(arg: Option<&String>) -> Result<usize, String> {
     })
 }
 
+/// The graph text of the renderer at `path`: a shipped one's name, or a file.
 fn read(path: &str) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
+    mr_parts::graph_text(path).map_err(|e| format!("{path}: {e}"))
 }
 
 fn compile(path: &str) -> Result<(Graph, Program), String> {
@@ -1117,8 +1118,8 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             for (path, name) in paths.iter().zip(stems(paths)) {
                 let said = |e: String| format!("{path}: {e}");
-                let graph = parse_graph(&read(path)?).map_err(said)?;
-                let text = mr_core::structure::written(&graph, path).map_err(said)?;
+                let read = mr_editor::doc::Content::parse(&read(path)?).map_err(said)?;
+                let text = mr_core::structure::written(&read.graph, &read.description()).map_err(said)?;
                 match dir {
                     Some(dir) => {
                         let to = Path::new(dir).join(name + ".rs");
@@ -1129,7 +1130,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         Some("show") if args.len() >= 2 => {
-            let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
+            let text = read(&args[1])?;
             let (_, mut program) = compile(&args[1])?;
             // Edges are paired with their lines by the edge of the graph each is made from (an
             // edge the view's features leave out is made from none).

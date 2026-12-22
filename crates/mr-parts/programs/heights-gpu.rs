@@ -1,7 +1,5 @@
-//! The renderer of `graphs/heights-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/heights-gpu.graph DIR`.
+//! The heightfield march on the GPU: the march compiled into the per-pixel query there, over
+//! the top surface's heightfield as words. Its reference: columns-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

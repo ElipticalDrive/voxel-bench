@@ -87,7 +87,7 @@ fn floats(o: &Output) -> Vec<f32> {
 /// changes.
 #[test]
 fn a_tone_curve_is_the_curve_on_the_host() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let Some(given) = outputs(&g) else { return };
     let colours = floats(&given[0]);
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(curve), &[("white", 4.0)])]);
@@ -149,7 +149,7 @@ fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> 
 /// runs by a chain on the spine's outputs, two frames, each as large as what it refines.
 #[test]
 fn each_post_effect_runs_after_the_spine() {
-    let g = giving_more(&graph("spine.graph"));
+    let g = giving_more(&graph("spine"));
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
     assert!(!effects.is_empty(), "no post effect fed by the spine");
@@ -168,7 +168,7 @@ fn each_post_effect_runs_after_the_spine() {
 #[test]
 fn each_post_effect_by_the_chain_is_its_reference() {
     let lib = mr_parts::library();
-    let g = giving_more(&graph("spine.graph"));
+    let g = giving_more(&graph("spine"));
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
     let bounded: Vec<_> = effects.iter().filter(|(_, c)| !matches!(c.loss, mr_core::Loss::Design)).collect();
@@ -202,7 +202,7 @@ fn each_post_effect_by_the_chain_is_its_reference() {
 #[test]
 fn a_missing_type_is_refused_by_name() {
     let lib = mr_parts::library();
-    let view = view(&graph("spine.graph")).1;
+    let view = view(&graph("spine")).1;
     let refined = |c: &Component| c.inputs.iter().find(|i| i.name == c.outputs[0].carries[0]).unwrap().category_name();
     let others = |c: &Component| -> Vec<String> {
         let own = [refined(c), view.ty.clone()];
@@ -219,7 +219,7 @@ fn a_missing_type_is_refused_by_name() {
 /// An effect's history is kept between frames, and a restart drops it.
 #[test]
 fn a_restart_drops_the_history() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let Some(given) = outputs(&g) else { return };
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])]);
     let first = chain.frame(&given, &[view(&g)]).unwrap().words;
@@ -233,7 +233,7 @@ fn a_restart_drops_the_history() {
 /// is not (the history is used).
 #[test]
 fn a_restarted_chain_gives_a_fresh_chains_first_frame() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let Some(given) = outputs(&g) else { return };
     let effects = || vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])];
     let fresh = Chain::new(mr_parts::library(), effects()).frame(&given, &[view(&g)]).unwrap().words;

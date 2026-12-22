@@ -1,5 +1,5 @@
 # Zoomed in on one node with its knobs, one of them set.
-open graphs/columns.graph
+open columns
 wait compiled
 knob march tilt 1
 wait compiled

@@ -1,7 +1,5 @@
-//! The renderer of `graphs/columns-filled-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/columns-filled-gpu.graph DIR`.
+//! The volume the top surface fills, read on the GPU by a walk compiled there (next to the
+//! heightfield in the same node's code). Its reference: columns-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

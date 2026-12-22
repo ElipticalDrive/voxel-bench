@@ -1,7 +1,6 @@
-//! The renderer of `graphs/columns-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/columns-gpu.graph DIR`.
+//! The column march on the GPU: the top surface kept on the CPU, its heightfield compiled into
+//! the march, marched once per screen column, then shaded there. Its reference:
+//! columns-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

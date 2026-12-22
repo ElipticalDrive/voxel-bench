@@ -1,4 +1,4 @@
-//! Every node of every shipped graph (`graphs/`) with every component of its node type in its
+//! Every node of every shipped graph with every component of its node type in its
 //! place, placed where the graph places the node and at every placement the component's code
 //! offers (`mr_core::check::placements`): each compiles (or lacks only code for its place), runs,
 //! and a technique is compared with the same graph where its type's reference stands, set as its

@@ -257,7 +257,7 @@ impl Ui {
                         saves.push(Command::Save);
                         return;
                     }
-                    let path = self.files.entry(o.id).or_insert_with(|| "graphs/new.graph".into());
+                    let path = self.files.entry(o.id).or_insert_with(|| "new.graph".into());
                     ui.add(TextEdit::singleline(path).desired_width(300.0));
                     if std::path::Path::new(path).exists() {
                         ui.label(RichText::new("replaces the file there").color(ORANGE));

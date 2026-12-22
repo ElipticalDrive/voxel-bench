@@ -1,7 +1,7 @@
-//! The renderer of `graphs/reference-sunlit-medium.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/reference-sunlit-medium.graph DIR`.
+//! The reference renderer under the world's lights with shadows, seen through the world's media:
+//! the reference renderer's camera, cells and rays, shaded by the reference of shadow rays and
+//! seen through the media by the reference of light shafts. What a pipeline with media lit by the
+//! world's lights is checked against.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

@@ -1,4 +1,4 @@
-//! An output not asked for is not read back from the device: heights-gpu.graph with its
+//! An output not asked for is not read back from the device: heights-gpu with its
 //! primary hits given as a second output beside the shaded one, both written by the GPU unit.
 //! Two programs run the same frames, one asked for both outputs, one for the shaded one alone
 //! (`Program::want_outputs`): the second reads one value a frame and the bytes of the hits
@@ -15,7 +15,7 @@ const SECOND: &str = "hits";
 
 /// The shipped graph with `prim.hits` given as a second output.
 fn two_outputs() -> Graph {
-    let text = graph_text("heights-gpu.graph") + &format!("output {SECOND} = prim.hits\n");
+    let text = graph_text("heights-gpu") + &format!("output {SECOND} = prim.hits\n");
     Graph::parse(&text).unwrap()
 }
 

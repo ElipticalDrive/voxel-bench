@@ -62,20 +62,20 @@ fn share_of(name: &str, against: &str, knobs: &[(&str, &str, f64)]) -> Option<f6
 }
 
 fn share(knobs: &[(&str, &str, f64)]) -> f64 {
-    share_of("columns.graph", "columns-reference.graph", knobs).unwrap()
+    share_of("columns", "columns-reference", knobs).unwrap()
 }
 
 /// Level cameras (looking down and up by lens shift, high and low), both ways of treating
 /// tilted cameras: exactly the reference.
 #[test]
 fn level_columns_match_reference() {
-    level_columns_of("columns.graph");
+    level_columns_of("columns");
 }
 
 /// The same with the march and shading on the GPU (skipped where `gpu` cannot be opened).
 #[test]
 fn level_columns_on_the_gpu_match_reference() {
-    level_columns_of("columns-gpu.graph");
+    level_columns_of("columns-gpu");
 }
 
 fn level_columns_of(name: &str) {
@@ -96,7 +96,7 @@ fn level_columns_of(name: &str) {
                 .copied()
                 .chain([("march", "tilt", tilt)])
                 .collect();
-            let Some(s) = share_of(name, "columns-reference.graph", &knobs) else {
+            let Some(s) = share_of(name, "columns-reference", &knobs) else {
                 return;
             };
             assert_eq!(
@@ -114,7 +114,7 @@ fn level_columns_of(name: &str) {
 /// pixels, and at a size with pixels the image is again that of a program never run at none.
 #[test]
 fn an_output_of_no_pixels_is_an_image_of_none() {
-    for name in ["columns.graph", "columns-gpu.graph"] {
+    for name in ["columns", "columns-gpu"] {
         for tilt in [0.0, 1.0] {
             let g = set(&graph(name), &[("march", "tilt", tilt)]);
             let Some(whole) = frames(&g) else { break };
@@ -134,7 +134,7 @@ fn an_output_of_no_pixels_is_an_image_of_none() {
 #[test]
 fn tilted_camera_projected_on_the_gpu() {
     let projected = [("view", "ty", 4.0), ("view", "shift", 0.0), ("march", "tilt", 1.0)];
-    let Some(s) = share_of("columns-gpu.graph", "columns.graph", &projected) else {
+    let Some(s) = share_of("columns-gpu", "columns", &projected) else {
         return;
     };
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
@@ -146,7 +146,7 @@ fn tilted_camera_projected_on_the_gpu() {
 #[test]
 fn chunks_of_the_gpu_march_change_nothing_in_the_image() {
     for chunk in [1.0, 7.0, 0.0, 32.0] {
-        let Some(s) = share_of("columns-gpu.graph", "columns.graph", &[("march", "chunk", chunk)]) else {
+        let Some(s) = share_of("columns-gpu", "columns", &[("march", "chunk", chunk)]) else {
             return;
         };
         assert_eq!(s, 1.0, "chunk {chunk}: {:.3} % equal to the CPU", 100.0 * s);
@@ -176,7 +176,7 @@ fn tilted_camera_refused_when_exact() {
     let unfused = Options { fuse: false, ..Options::default() };
     let fused = Options { builds: Builds::Wait, ..Options::default() };
     let mut reasons = vec![];
-    for name in ["columns.graph", "columns-gpu.graph"] {
+    for name in ["columns", "columns-gpu"] {
         let mut first = None;
         for options in [unfused, fused] {
             let tilted = set(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
@@ -217,7 +217,7 @@ fn tilted_camera_refused_when_exact() {
 /// the knob's default, taken at 0.1, and a camera tilted more is refused there too.
 #[test]
 fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
-    for name in ["columns.graph", "columns-gpu.graph"] {
+    for name in ["columns", "columns-gpu"] {
         let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
             let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
             let g = set(&graph(name), &[&view, knobs].concat());
@@ -242,7 +242,7 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
 /// heightfield in the same node's code): the same image as the reference walk's on the CPU.
 #[test]
 fn filled_volume_on_the_gpu_matches_reference() {
-    let Some(s) = share_of("columns-filled-gpu.graph", "columns-reference.graph", &[]) else {
+    let Some(s) = share_of("columns-filled-gpu", "columns-reference", &[]) else {
         return;
     };
     assert_eq!(s, 1.0, "{:.3} % equal", 100.0 * s);
@@ -253,8 +253,8 @@ fn filled_volume_on_the_gpu_matches_reference() {
 /// volume the heightfield fills.
 #[test]
 fn heightfield_march_matches_reference() {
-    for name in ["heights.graph", "heights-gpu.graph"] {
-        let Some(s) = share_of(name, "columns-reference.graph", &[]) else {
+    for name in ["heights", "heights-gpu"] {
+        let Some(s) = share_of(name, "columns-reference", &[]) else {
             return;
         };
         assert_eq!(s, 1.0, "{name}: {:.3} % equal", 100.0 * s);
@@ -281,8 +281,8 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
         let mut fed = mr_parts::Fed::with(p, other).unwrap();
         Some((0..2).map(|_| frame(&mut fed, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
     };
-    for name in ["columns.graph", "columns-gpu.graph"] {
-        let (Some(images), Some(reference)) = (run(name), run("columns-reference.graph")) else { continue };
+    for name in ["columns", "columns-gpu"] {
+        let (Some(images), Some(reference)) = (run(name), run("columns-reference")) else { continue };
         for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
             assert_eq!(a.matching(b), 1.0, "{name} on {other}, frame {f}: {:.3} % equal", 100.0 * a.matching(b));
         }

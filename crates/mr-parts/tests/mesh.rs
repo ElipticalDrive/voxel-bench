@@ -1,4 +1,4 @@
-//! Meshes with the voxels through the general model: spine-mesh.graph (the spine, a mesh from an
+//! Meshes with the voxels through the general model: spine-mesh (the spine, a mesh from an
 //! input node asked by a triangle query, the two queries joined, nearest wins) against its
 //! reference graph of reference components, on the CPU and the GPU; a mesh in front of, behind
 //! and inside the voxels resolved by the nearest hit, pixel by pixel; a mesh moved through its
@@ -103,9 +103,9 @@ fn the_mesh_graph_equals_its_reference_on_cpu_and_gpu() {
     for (m, mesh) in meshes.iter().enumerate() {
         for view in [&[][..], LOW] {
             // An empty mesh set by the caller leaves the graph's own triangle out: the voxels only.
-            let reference = frames("spine-mesh-reference.graph", false, mesh, view).unwrap();
+            let reference = frames("spine-mesh-reference", false, mesh, view).unwrap();
             for gpu in [false, true] {
-                let Some(ours) = frames("spine-mesh.graph", gpu, mesh, view) else { continue };
+                let Some(ours) = frames("spine-mesh", gpu, mesh, view) else { continue };
                 for (f, ((a, _), (b, _))) in ours.iter().zip(&reference).enumerate() {
                     let share = a.matching(b);
                     assert_eq!(share, 1.0, "mesh {m}, view {view:?}, gpu {gpu}, frame {f}: {:.3} % equal", 100.0 * share);
@@ -119,8 +119,8 @@ fn the_mesh_graph_equals_its_reference_on_cpu_and_gpu() {
 /// voxels alone and equals the reference's.
 #[test]
 fn the_graphs_own_triangle_shows() {
-    let mut ours = program(&graph("spine-mesh.graph", false)).unwrap();
-    let mut reference = program(&graph("spine-mesh-reference.graph", false)).unwrap();
+    let mut ours = program(&graph("spine-mesh", false)).unwrap();
+    let mut reference = program(&graph("spine-mesh-reference", false)).unwrap();
     let (a, _) = frame(&mut ours, None);
     let (b, _) = frame(&mut reference, None);
     assert_eq!(a.matching(&b), 1.0);
@@ -139,9 +139,9 @@ fn a_mesh_in_front_behind_or_inside_resolves_by_nearest_hit() {
     let cases = [("in front", around([3.3, 14.6, 2.8], 1.1)), ("behind", around([23.4, 9.1, 24.2], 3.1)), ("inside", around([16.2, 9.3, 15.8], 2.1))];
     for gpu in [false, true] {
         for (what, mesh) in &cases {
-            let Some(both) = frames("spine-mesh.graph", gpu, mesh, &[]) else { return };
-            let voxels = frames("spine-mesh.graph", gpu, &[], &[]).unwrap();
-            let alone = frames("mesh.graph", gpu, mesh, &[]).unwrap();
+            let Some(both) = frames("spine-mesh", gpu, mesh, &[]) else { return };
+            let voxels = frames("spine-mesh", gpu, &[], &[]).unwrap();
+            let alone = frames("mesh", gpu, mesh, &[]).unwrap();
             let (both, voxels, alone) = (&both[1].1, &voxels[1].1, &alone[1].1);
             let t = |h: &[u32; 8]| f32::from_bits(h[0]);
             for (i, ((b, v), m)) in both.iter().zip(voxels).zip(alone).enumerate() {
@@ -172,11 +172,11 @@ fn a_mesh_in_front_behind_or_inside_resolves_by_nearest_hit() {
 fn moving_the_mesh_through_its_input_moves_it_in_the_image() {
     let (here, there) = (around([9.3, 10.2, 8.6], 1.7), around([11.8, 10.2, 7.1], 1.7));
     for gpu in [false, true] {
-        let Some(mut p) = program(&graph("spine-mesh.graph", gpu)) else { return };
+        let Some(mut p) = program(&graph("spine-mesh", gpu)) else { return };
         let (first, _) = frame(&mut p, Some(&here));
         let (moved, _) = frame(&mut p, Some(&there));
         let (back, _) = frame(&mut p, Some(&here));
-        let mut fresh = program(&graph("spine-mesh.graph", gpu)).unwrap();
+        let mut fresh = program(&graph("spine-mesh", gpu)).unwrap();
         let (expected, _) = frame(&mut fresh, Some(&there));
         assert!(first.matching(&moved) < 0.99, "gpu {gpu}: the mesh moved in the image");
         assert_eq!(moved.matching(&expected), 1.0, "gpu {gpu}: moved = placed there from the start");

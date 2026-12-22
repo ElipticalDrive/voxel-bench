@@ -1,5 +1,5 @@
 # Gates, a fusion mark, an observed edge and a late one.
-open graphs/spine.graph
+open spine
 wait compiled
 fusion prim.hits shade.hits apart
 observe prim.hits shade.hits seen

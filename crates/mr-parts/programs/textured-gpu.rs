@@ -1,7 +1,6 @@
-//! The renderer of `graphs/textured-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/textured-gpu.graph DIR`.
+//! The spine with textures, its walk, primary rays and shading on the GPU; the camera, world and
+//! storage on the CPU (pictures fed by the world of textured blocks). Checked against the
+//! reference renderer with textures (textured-reference), whose ends it has.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

@@ -1,26 +1,26 @@
 //! Gates on edges. Every edge of the spine, spine-all-gpu and faces graphs gated in turn with
 //! no latency gives the plain graph's frames (marked late too: the late graph's frames), or is
-//! refused as a type mismatch, saying why. On the first edge of spine.graph that takes a gate
+//! refused as a type mismatch, saying why. On the first edge of spine that takes a gate
 //! (found by trying, none named): latency L makes every frame take at least L with the same
 //! frames, two gates add up, bandwidth B makes every frame take at least the bytes the relay
 //! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
-//! asynchronous edge of spine-async.graph gated: the first frame runs before any value arrives,
+//! asynchronous edge of spine-async gated: the first frame runs before any value arrives,
 //! which takes at least the latency, and each frame shows the plain graph's world after some
 //! number of its values, never fewer than before and never more than arrived, each value set
 //! once the one before is shown. With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
-//! so. The iterated edge of discover.graph (on the CPU) and discover-gpu.graph gated: it stays
+//! so. The iterated edge of discover (on the CPU) and discover-gpu gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
 //! frame takes at least each gate's latency once per round, a round's values crossing it, the
 //! empty one ending the rounds among them. The graph text names gates and their knobs; a knob a gate lacks is refused.
-//! Loss: the edge out of spine.graph's node `prim` led through a planted pass-through whose
+//! Loss: the edge out of spine's node `prim` led through a planted pass-through whose
 //! output is shown in its stored form: at loss 0 the plain frames; at loss 1 without resending
 //! the reader gets zeros of the value's length and the frame runs; at loss 0.5 with a seed the
 //! same holes every run, each piece's words either the plain run's or zeros, some of each;
 //! resending, the plain frames, later (at least three latencies a frame: pieces, notice, pieces
-//! again), the relays counting drops. Every edge of spine.graph gated at loss 0.3, in its frame
-//! and late, the world's asynchronous edge of spine-async.graph too, runs or fails contained;
-//! the iterated edge of discover.graph resending gives its plain frames. Every edge carrying
+//! again), the relays counting drops. Every edge of spine gated at loss 0.3, in its frame
+//! and late, the world's asynchronous edge of spine-async too, runs or fails contained;
+//! the iterated edge of discover resending gives its plain frames. Every edge carrying
 //! open functions of spine, spine-gpu, spine-all-gpu and spine-mesh gated (latency 0
 //! and 5 ms): the state they run over crosses (the relay passes bytes), with the stored value
 //! they read where they read one (the triangles of spine-mesh), and the frames are
@@ -124,7 +124,7 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    for name in ["spine.graph", "spine-all-gpu.graph", "faces.graph"] {
+    for name in ["spine", "spine-all-gpu", "faces.rs"] {
         let g = graph(name);
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
@@ -167,10 +167,10 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
     }
 }
 
-/// spine.graph and the first of its edges that takes a gate.
+/// spine and the first of its edges that takes a gate.
 fn spine() -> (Graph, usize, Vec<Vec<Image>>) {
     let lib = mr_parts::library();
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let want = frames(&mut compile(&g, &lib).unwrap().unwrap());
     let k = (0..g.edges.len())
         .find(|&k| compile(&gated(&g, k, vec![gate(&[])]), &lib).unwrap().is_ok())
@@ -241,7 +241,7 @@ fn arrived(p: &Program, e: &mr_core::graph::EdgeSpec) -> u64 {
 #[test]
 fn a_gated_asynchronous_edge_never_holds_the_frame() {
     let lib = mr_parts::library();
-    let g = graph("spine-async.graph");
+    let g = graph("spine-async");
     let k = g.edges.iter().position(|e| e.asynchronous).expect("an asynchronous edge");
     let edge = shown(&g.edges[k]);
     let mut sync = g.clone();
@@ -301,7 +301,7 @@ fn a_gated_asynchronous_edge_never_holds_the_frame() {
 #[test]
 fn the_option_makes_gated_edges_asynchronous_where_their_input_takes_it() {
     let lib = mr_parts::library();
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let forcing = Options {
         gates_async: true,
         ..options()
@@ -391,7 +391,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut lib = mr_parts::library();
-    let g = graph("discover.graph");
+    let g = graph("discover");
     let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
     let (edge, node) = (shown(&g.edges[k]), g.edges[k].to.node.clone());
     // The same graph, the calls of the node taking the rounds counted, the items fed back
@@ -428,7 +428,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
         assert_eq!((report.gates.len(), &report.forced), (latencies.len(), &None), "{report}");
         assert_eq!(stored_frames(&mut p), want, "{edge} {latencies:?}: frames differ");
         let latency = Duration::from_secs_f64(latencies.iter().sum::<f64>() / 1e3);
-        for name in ["discover.graph", "discover-gpu.graph"] {
+        for name in ["discover", "discover-gpu"] {
             let g = graph(name);
             let Some(plain) = compile(&g, &lib) else {
                 eprintln!("SKIPPED: {name}");
@@ -450,7 +450,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
 
 #[test]
 fn gates_are_written_on_edges() {
-    let text = graph_text("spine-async.graph");
+    let text = graph_text("spine-async");
     let line = text.lines().find(|l| l.contains(" async")).unwrap();
     let bare = line.split(" waiting=").next().unwrap();
     let with = text.replace(line, &format!("{bare} waiting=2 gate latency=5 gate bandwidth=3 piece=500"));
@@ -520,12 +520,12 @@ fn pass(ty: Port) -> Component {
     }
 }
 
-/// spine.graph with the edge out of `prim` led through a planted pass-through (`pass`), its
+/// spine with the edge out of `prim` led through a planted pass-through (`pass`), its
 /// first part gated by `gates` and the pass-through's output shown as `crossed`; the library
 /// with the pass-through.
 fn through_pass(gates: Vec<GateSpec>) -> (Graph, Library) {
     let mut lib = mr_parts::library();
-    let mut g = graph("spine.graph");
+    let mut g = graph("spine");
     let k = g.edges.iter().position(|e| e.from.node == "prim").expect("an edge out of prim");
     let from = g.edges[k].from.clone();
     let spec = g.nodes.iter().find(|n| n.id == from.node).unwrap();
@@ -630,7 +630,7 @@ fn a_lossy_gate_leaves_zeros_where_pieces_were_lost() {
 fn every_edge_at_loss_runs_or_fails_contained() {
     let lib = mr_parts::library();
     let lossy = || vec![gate(&[("loss", 0.3), ("seed", 3.0), ("piece", 64.0)])];
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let (mut ran, mut failed) = (0, vec![]);
     for k in 0..g.edges.len() {
         for late in [false, true] {
@@ -659,7 +659,7 @@ fn every_edge_at_loss_runs_or_fails_contained() {
     println!("spine at loss 0.3: {ran} frames ran; failed contained: {failed:?}");
     assert!(ran > 0);
     // The world's asynchronous edge: frames run while values arrive with holes.
-    let g = graph("spine-async.graph");
+    let g = graph("spine-async");
     let k = g.edges.iter().position(|e| e.asynchronous).expect("an asynchronous edge");
     let mut p = compile(&gated(&g, k, lossy()), &lib).unwrap().unwrap();
     let start = Instant::now();
@@ -671,7 +671,7 @@ fn every_edge_at_loss_runs_or_fails_contained() {
         }
     }
     // The iterated edge, resending: its plain frames.
-    let g = graph("discover.graph");
+    let g = graph("discover");
     let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
     let want = frames(&mut compile(&g, &lib).unwrap().unwrap());
     let resend = vec![gate(&[("loss", 0.5), ("resend", 1.0), ("piece", 64.0)])];
@@ -693,7 +693,7 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut crossed = 0;
-    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh.graph"] {
+    for name in ["spine", "spine-gpu", "spine-all-gpu", "spine-mesh"] {
         let g = graph(name);
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
@@ -769,7 +769,7 @@ fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut crossed = 0;
-    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph", "spine-mesh.graph"] {
+    for name in ["spine", "spine-gpu", "spine-all-gpu", "spine-mesh"] {
         let g = graph(name);
         if compile(&g, &lib).is_none() {
             eprintln!("SKIPPED: {name}");

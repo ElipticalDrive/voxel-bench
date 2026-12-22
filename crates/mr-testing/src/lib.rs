@@ -1,4 +1,4 @@
-//! What the crates' tests share: the shipped graphs read, a program's frames at a size.
+//! What the crates' tests share: the shipped renderers' graphs, a program's frames at a size.
 
 pub mod exact;
 pub mod recorded;
@@ -7,21 +7,20 @@ use mr_core::compile::Output;
 use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
 
-/// The directory of the shipped graphs.
-pub const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-
-/// The text of the shipped graph `name` (a file name in [`GRAPHS`]).
-pub fn graph_text(name: &str) -> String {
-    let path = format!("{GRAPHS}/{name}");
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+/// The shipped renderer (`mr_parts::programs`) `name`, also said as its program's file
+/// (`NAME.rs`): what code calls one whose bare name is a part's too, which only that part may say.
+fn program(name: &str) -> mr_parts::Written {
+    mr_parts::program(name.strip_suffix(".rs").unwrap_or(name)).unwrap_or_else(|| panic!("no shipped renderer is named {name}"))
 }
 
-/// The shipped graphs, by file name, in its order.
+/// The graph text of the shipped renderer `name`.
+pub fn graph_text(name: &str) -> String {
+    program(name).graph_text().unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The graphs of the shipped renderers, by name, in its order.
 pub fn shipped() -> Vec<(String, Graph)> {
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(GRAPHS).unwrap().map(|e| e.unwrap().path()).collect();
-    paths.retain(|p| p.extension().is_some_and(|x| x == "graph"));
-    paths.sort();
-    paths.into_iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).map(|n| (n.clone(), graph(&n))).collect()
+    mr_parts::programs().iter().map(|p| (p.name.to_string(), graph(p.name))).collect()
 }
 
 /// The shipped reference graphs: those whose every node is a reference component.
@@ -121,9 +120,9 @@ fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
     reference_graphs().into_iter().filter(|(_, r)| covers(r)).collect()
 }
 
-/// The shipped graph `name`, parsed.
+/// The graph of the shipped renderer `name`.
 pub fn graph(name: &str) -> Graph {
-    Graph::parse(&graph_text(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    program(name).graph().unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 /// The settings by which the tests know their world, in its order, with their defaults: they
@@ -699,11 +698,11 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
 }
 
 /// The shipped graph `name` fed world `world` (its `settings` set, the others at their
-/// defaults) and checked against the reference renderer (`graphs/reference.graph`) for
+/// defaults) and checked against the reference renderer (`reference`) for
 /// `frames` frames at the frame size `s`: `None` where its devices cannot be opened here, else
 /// whether every output was the reference's in every frame, or why not.
 pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
-    as_reference(name, &graph("reference.graph"), world, settings, s, frames)
+    as_reference(name, &graph("reference"), world, settings, s, frames)
 }
 
 /// As [`as_the_reference`], checked against the reference graph `reference`, every element

@@ -1,5 +1,5 @@
 # The spine on the GPU, its canvas fitted.
-open graphs/spine-gpu.graph
+open spine-gpu
 wait compiled
 wait 2 s
 shot target/editor/a-spine-gpu.png

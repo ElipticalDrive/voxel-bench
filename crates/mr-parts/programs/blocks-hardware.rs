@@ -1,7 +1,5 @@
-//! The renderer of `graphs/blocks-hardware.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/blocks-hardware.graph DIR`.
+//! The world's solid cells merged into blocks, asked by the GPU's ray-query hardware over one
+//! box per block. Its reference: spine-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

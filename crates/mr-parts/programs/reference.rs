@@ -1,7 +1,7 @@
-//! The renderer of `graphs/reference.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/reference.graph DIR`.
+//! The reference renderer: reference components only (the camera, the cells kept from the world's
+//! changes and each ray met with the nearest, each pixel's camera ray asked, a colour per
+//! material under the world's lights). Its input and output nodes are the pipelines' it checks, by name and type: a
+//! pipeline compiled is fed with it through them and its outputs compared with these.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

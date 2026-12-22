@@ -53,15 +53,15 @@ fn on_the_device(text: &str) -> String {
 
 #[test]
 fn three_graphs_give_the_same_words_folded_and_not() {
-    let post = behind_the_output(&graph_text("spine-gpu.graph"), &sharpening());
+    let post = behind_the_output(&graph_text("spine-gpu"), &sharpening());
     let off = |l: &str| match l.starts_with("node post = ") {
         true => format!("{l} in gpu strength=0\n"),
         false => format!("{l}\n"),
     };
     let graphs = [
         ("a post effect at its off value", post.lines().map(off).collect::<String>()),
-        ("shadow rays on the device", on_the_device(&graph_text("spine-shadow-rays.graph"))),
-        ("the fused spine", graph_text("spine-gpu.graph")),
+        ("shadow rays on the device", on_the_device(&graph_text("spine-shadow-rays"))),
+        ("the fused spine", graph_text("spine-gpu")),
     ];
     for (what, text) in &graphs {
         let Some((made, none)) = frame(text, false) else {

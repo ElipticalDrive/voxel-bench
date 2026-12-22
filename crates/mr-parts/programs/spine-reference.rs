@@ -1,7 +1,4 @@
-//! The renderer of `graphs/spine-reference.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-reference.graph DIR`.
+//! The spine's reference: the same graph with the walk replaced by the brute-force reference walk.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

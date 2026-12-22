@@ -1,7 +1,5 @@
-//! The renderer of `graphs/faces-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/faces-gpu.graph DIR`.
+//! Rasterised faces with the raster and shading on the GPU: the faces found on the CPU,
+//! scattered into the screen there, nearest wins. Its reference is the spine's.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

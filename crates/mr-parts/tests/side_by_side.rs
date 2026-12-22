@@ -17,9 +17,9 @@ use mr_core::{Component, DynNode, MakeComponent, Graph, InputElement, Io, Isolat
 
 const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
-const MEDIUM: &str = "spine-sunlit-medium.graph";
+const MEDIUM: &str = "spine-sunlit-medium";
 const FRAMES: usize = 3;
-const NAMES: [&str; 4] = ["spine.graph", "faces.graph", "spine-all-gpu.graph", "faces-gpu.graph"];
+const NAMES: [&str; 4] = ["spine", "faces.rs", "spine-all-gpu", "faces-gpu"];
 
 /// `g` compiled, or `None` where its devices cannot be opened here.
 fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program, String>> {
@@ -213,7 +213,7 @@ impl Failing {
     }
 }
 
-/// spine-sunlit-medium.graph (the spine shaded through a medium: primary rays and shading, two
+/// spine-sunlit-medium (the spine shaded through a medium: primary rays and shading, two
 /// nodes with knobs) with its node `prim` failing when told to, compiled unfused as `steer.making`
 /// says.
 fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
@@ -267,7 +267,7 @@ impl Drop for Bomb {
 
 #[test]
 fn a_restart_compiles_anew_and_sets_the_knobs_again() {
-    if compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).is_none() {
+    if compile(&graph("spine"), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
     let steer = Arc::new(Steer::default());
@@ -381,14 +381,14 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 /// force after it, the crash of a frame or none between.
 #[test]
 fn a_restart_sets_the_inputs_again() {
-    let make = || compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).unwrap();
-    if compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).is_none() {
+    let make = || compile(&graph("spine"), &mr_parts::library(), Options::default()).unwrap();
+    if compile(&graph("spine"), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
     let mut r = Renderer::start("inputs", make);
-    let view = mr_testing::input_of(&graph("spine.graph"), "camera data").to_string();
+    let view = mr_testing::input_of(&graph("spine"), "camera data").to_string();
     let plain = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
-    let shot = r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), false).wait().unwrap();
+    let shot = r.shoot_with(vec![], sized(&graph("spine"), SCREEN), false).wait().unwrap();
     assert_eq!(shot.refused, Vec::<String>::new());
     r.ask({ let view = view.clone(); move |p| p.set_input_field(&view, "x", 3.0) }).wait().unwrap().unwrap();
     let refused = r.shoot_with(vec![], vec![(view.clone(), InputElement::of("camera data", &[]), vec![1])], false).wait().unwrap().refused;
@@ -406,7 +406,7 @@ fn a_restart_sets_the_inputs_again() {
 
 #[test]
 fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
-    let name = "spine.graph";
+    let name = "spine";
     let Some(Ok(_)) = compile(&graph(name), &mr_parts::library(), Options::default()) else { return };
     let r = Renderer::start(name, move || {
         let waiting = Options {
@@ -415,7 +415,7 @@ fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
         };
         Program::compile_with(&graph(name), &mr_parts::library(), waiting)
     });
-    r.shoot_with(vec![], sized(&graph("spine.graph"), SCREEN), true).wait().unwrap();
+    r.shoot_with(vec![], sized(&graph("spine"), SCREEN), true).wait().unwrap();
     let status = r.status().wait().unwrap();
     assert!(status.made && status.failure.is_none() && status.invalid.is_empty());
     assert_eq!(status.edges.len(), graph(name).edges.len(), "every edge, shown");
@@ -442,7 +442,7 @@ fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
 
 #[test]
 fn a_renderer_failed_by_its_work_reports_the_failure() {
-    let r = Renderer::start("crashed", || compile(&graph("spine.graph"), &mr_parts::library(), Options::default()).unwrap());
+    let r = Renderer::start("crashed", || compile(&graph("spine"), &mr_parts::library(), Options::default()).unwrap());
     let failure = r.ask(|_| -> () { panic!("injected crash") }).wait().unwrap_err();
     let status = r.status().wait().unwrap();
     assert!(!status.made);

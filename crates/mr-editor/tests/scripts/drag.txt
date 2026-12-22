@@ -1,5 +1,5 @@
 # A wire held over empty canvas, over a port that fits, over one that does not.
-open graphs/spine.graph
+open spine
 wait compiled
 drag from cam.camera 420 420
 wait 10

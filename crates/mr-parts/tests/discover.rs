@@ -44,8 +44,8 @@ fn frames(g: &Graph, knobs: &[(&str, &str, f64)], count: usize) -> Vec<Image> {
 }
 
 fn assert_equal(knobs: &[(&str, &str, f64)], count: usize) {
-    let reference = frames(&set(&graph("spine-reference.graph"), knobs), knobs, count);
-    for name in ["discover.graph", "discover-gpu.graph"] {
+    let reference = frames(&set(&graph("spine-reference"), knobs), knobs, count);
+    for name in ["discover", "discover-gpu"] {
         let images = frames(&set(&graph(name), knobs), knobs, count);
         for (k, (a, b)) in images.iter().zip(&reference).enumerate() {
             assert_eq!(a.matching(b), 1.0, "{name}, frame {k}, knobs {knobs:?}");

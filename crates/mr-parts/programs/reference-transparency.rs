@@ -1,7 +1,5 @@
-//! The renderer of `graphs/reference-transparency.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/reference-transparency.graph DIR`.
+//! The reference renderer through panes: its camera, cells and rays, shaded back to front in f64
+//! through surfaces letting light through. What a pipeline with transparency is checked against.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

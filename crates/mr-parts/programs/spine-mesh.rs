@@ -1,7 +1,6 @@
-//! The renderer of `graphs/spine-mesh.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-mesh.graph DIR`.
+//! The spine plus a mesh: the mesh's triangles enter through an input node (here one triangle;
+//! a caller sets any mesh), are asked by a brute-force triangle query, and its query is joined
+//! with the voxel walk's, nearest hit wins; primary rays and shading ask the joined query.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

@@ -24,7 +24,7 @@ pub const THIRD_PARTY: &[&str] = &["vendor"];
 /// licences, images.
 pub const NOT_CODE: &[&str] = &["md", "graph", "tour", "lock", "ppm", "png", "txt"];
 
-/// The renderers written as Rust programs: like the graph files they stand beside, they say by
+/// The renderers written as Rust programs: like a graph file, they say by
 /// name which components they are made of (a string handed to `mr_core::Structure`); a path into
 /// a part is no name and is held against them as against any code.
 pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs", "crates/mr-parts/tests/programs"];

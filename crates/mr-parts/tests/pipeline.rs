@@ -1,5 +1,5 @@
 //! The check of a compiled pipeline as a black box ([`mr_parts::pipeline`]): every graph in
-//! `graphs/` with the reference renderer's ends is checked and its result read, a graph with
+//! the shipped ones with the reference renderer's ends is checked and its result read, a graph with
 //! other ends is said to be unchecked, and checked against each shipped reference graph with
 //! its ends (as a user names one); a technique planted broken inside a pipeline is caught at
 //! its ends; turned off, the reference runs not and the pipeline's frames are its own. The same
@@ -23,12 +23,8 @@ const CHILD: &str = "MR_PIPELINE_CHILD";
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
 
-fn root() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 fn reference() -> Graph {
-    graph("reference.graph")
+    graph("reference")
 }
 
 fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
@@ -84,11 +80,7 @@ fn every_graph_with_the_same_ends_is_checked() {
         assert_eq!(meaning, Some(mr_core::Meaning::Reference), "the reference renderer's node `{}` is no reference component", n.id);
     }
     let (mut checked_n, mut unchecked_n, mut own_n) = (0, 0, 0);
-    let mut paths: Vec<_> = std::fs::read_dir(root().join("graphs")).unwrap().map(|e| e.unwrap().path()).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let g = graph(&name);
+    for (name, g) in mr_testing::shipped() {
         let mut c = match checked(&g, &lib, true) {
             Ok(c) => c,
             Err(e) => {
@@ -112,7 +104,7 @@ fn every_graph_with_the_same_ends_is_checked() {
             continue;
         }
         let Some(equal) = runs_checked(&name, &g, c, &reference()) else { continue };
-        if name == "reference.graph" || name == "spine.graph" {
+        if name == "reference" || name == "spine" {
             assert!(equal, "{name}: not the reference's");
         }
         checked_n += 1;
@@ -157,7 +149,7 @@ fn planted(g: &Graph) -> Library {
 
 #[test]
 fn a_planted_broken_technique_is_caught_at_the_ends() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let mut c = checked(&g, &planted(&g), true).unwrap();
     assert!(c.not_checked.is_none(), "{:?}", c.not_checked);
     for _ in 0..FRAMES {
@@ -171,7 +163,7 @@ fn a_planted_broken_technique_is_caught_at_the_ends() {
 #[test]
 fn turned_off_nothing_is_run() {
     let lib = mr_parts::library();
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let mut off = checked(&g, &lib, false).unwrap();
     let mut plain = mr_testing::fed(compiled(&g, &lib).unwrap());
     mr_parts::set_size(&mut plain, SIZE).unwrap();
@@ -208,10 +200,10 @@ fn clean(check: &Check) -> bool {
     check.compared.iter().all(|o| o.equal == o.total)
 }
 
-/// One frame of each renderer of `spine.graph` (the second planted broken) side by side, each
+/// One frame of each renderer of `spine` (the second planted broken) side by side, each
 /// checked: the broken one caught, the other clean, each said under its name.
 fn checked_side_by_side(renderers: &[Box<dyn Isolated>]) {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let asked: Vec<_> = renderers.iter().map(|r| (&**r, &g, first_inputs(&g))).collect();
     let shown = side_by_side(&asked, Some(&reference()));
     assert_eq!(shown.len(), 2);
@@ -232,8 +224,8 @@ fn checked_side_by_side(renderers: &[Box<dyn Isolated>]) {
 #[test]
 fn side_by_side_each_renderer_is_checked() {
     let renderers: Vec<Box<dyn Isolated>> = vec![
-        Box::new(Renderer::start("plain", || make("spine.graph", false))),
-        Box::new(Renderer::start("broken", || make("spine.graph", true))),
+        Box::new(Renderer::start("plain", || make("spine", false))),
+        Box::new(Renderer::start("broken", || make("spine", true))),
     ];
     checked_side_by_side(&renderers);
 }
@@ -256,7 +248,7 @@ fn start(what: &str) -> Worker {
 
 #[test]
 fn in_worker_processes_each_renderer_is_checked_here() {
-    let renderers: Vec<Box<dyn Isolated>> = vec![Box::new(start("spine.graph")), Box::new(start("spine.graph planted"))];
+    let renderers: Vec<Box<dyn Isolated>> = vec![Box::new(start("spine")), Box::new(start("spine planted"))];
     checked_side_by_side(&renderers);
 }
 
@@ -265,9 +257,9 @@ fn in_worker_processes_each_renderer_is_checked_here() {
 /// one clean both times.
 #[test]
 fn fly_checks_each_compile_and_restart() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     for broken in [false, true] {
-        let mut r = Renderer::start("flown", move || make("spine.graph", broken));
+        let mut r = Renderer::start("flown", move || make("spine", broken));
         for compile in ["start", "restart"] {
             if compile == "restart" {
                 r.restart().wait().unwrap();
@@ -296,16 +288,16 @@ fn measured(check: &Check) -> (usize, usize, Option<u64>) {
 }
 
 /// Each pipeline may be given a reference of its own: the plain spine against the plain
-/// reference and the column march against its own (columns-reference.graph), in one call; the
+/// reference and the column march against its own (columns-reference), in one call; the
 /// plain one equal, the other closer to its own than the same pipeline against the plain
 /// reference.
 #[test]
 fn each_pipeline_is_checked_against_its_own_reference() {
-    let (plain, post) = (graph("spine.graph"), graph("columns.graph"));
-    let (plain_ref, post_ref) = (reference(), graph("columns-reference.graph"));
+    let (plain, post) = (graph("spine"), graph("columns"));
+    let (plain_ref, post_ref) = (reference(), graph("columns-reference"));
     let renderers: Vec<Box<dyn Isolated>> = vec![
-        Box::new(Renderer::start("plain", || make("spine.graph", false))),
-        Box::new(Renderer::start("columns", || make("columns.graph", false))),
+        Box::new(Renderer::start("plain", || make("spine", false))),
+        Box::new(Renderer::start("columns", || make("columns", false))),
     ];
     let asked = [
         (&*renderers[0], &plain, first_inputs(&plain), Some(&plain_ref)),
@@ -339,19 +331,19 @@ fn odd(g: &Graph, lib: &Library) -> Checked {
 
 #[test]
 fn the_reference_is_set_to_the_corner_cases_the_pipeline_states() {
-    for (name, lib) in [("spine.graph", mr_parts::library()), ("spine-async.graph", mr_parts::library())] {
+    for (name, lib) in [("spine", mr_parts::library()), ("spine-async", mr_parts::library())] {
         let c = odd(&graph(name), &lib);
         let check = c.check().unwrap();
         println!("{name}: {}", check.said());
         assert!(check.said().contains("contact = step (set on cells)"), "{name}: {}", check.said());
-        if name == "spine.graph" {
+        if name == "spine" {
             assert!(clean(check), "{}", check.said());
         }
     }
     // Out of reach, the same: the program is asked what its nodes state.
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let given = || mr_parts::sized(&g, ODD).unwrap().into_iter().chain(first_inputs(&g).into_iter().skip(sized(&g).len())).collect::<Vec<_>>();
-    let renderers: [Box<dyn Isolated>; 2] = [Box::new(Renderer::start("thread", || make("spine.graph", false))), Box::new(start("spine.graph"))];
+    let renderers: [Box<dyn Isolated>; 2] = [Box::new(Renderer::start("thread", || make("spine", false))), Box::new(start("spine"))];
     let asked: Vec<_> = renderers.iter().map(|r| (&**r, &g, given())).collect();
     for s in side_by_side(&asked, Some(&reference())) {
         let check = s.check.unwrap().unwrap();
@@ -374,14 +366,14 @@ fn in_a_plane(g: &Graph) -> Graph {
 #[test]
 fn a_scatters_tie_is_adopted_by_the_reference() {
     let lib = mr_parts::library();
-    let c = odd(&in_a_plane(&graph("faces.graph")), &lib);
+    let c = odd(&in_a_plane(&graph("faces.rs")), &lib);
     let check = c.check().unwrap();
     assert!(check.said().contains("tie = first (set on cells)"), "{}", check.said());
     assert!(clean(check), "{}", check.said());
     let first = reference().to_string().replace("= cell_walk", "= cell_walk tie=1");
     let c = odd(&in_a_plane(&Graph::parse(&first).unwrap()), &lib);
     assert!(!clean(c.check().unwrap()), "the pose meets no tie");
-    let c = odd(&graph("faces-gpu.graph"), &lib);
+    let c = odd(&graph("faces-gpu"), &lib);
     assert!(c.check().unwrap().said().contains("tie = any: free"), "{}", c.check().unwrap().said());
 }
 
@@ -392,7 +384,7 @@ fn a_scatters_tie_is_adopted_by_the_reference() {
 #[test]
 fn a_mesh_pipelines_cases_are_decided_by_its_reference_graph() {
     let lib = mr_parts::library();
-    for name in ["mesh.graph", "spine-mesh.graph"] {
+    for name in ["mesh", "spine-mesh"] {
         let g = graph(name);
         let (_, named) = mr_testing::reference_of(name, &g).unwrap_or_else(|e| panic!("{e}"));
         let stated = compiled(&g, &lib).unwrap().stated();
@@ -414,7 +406,7 @@ fn a_mesh_pipelines_cases_are_decided_by_its_reference_graph() {
 
 #[test]
 fn a_case_stated_two_ways_leaves_the_default_and_one_unknown_is_named() {
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let lib = mr_parts::library();
     let plain = compiled(&g, &lib).unwrap().stated();
     let one = plain.iter().find(|s| s.case == "contact").expect("a node states it");

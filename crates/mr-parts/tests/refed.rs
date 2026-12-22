@@ -1,6 +1,6 @@
 //! A knob changed live remakes its node, its state starting over as at the first frame: a
 //! storage made anew is filled again from the world, as at the first frame. For every storage
-//! fitting the spine (spine.graph, its storage's component swapped) and every knob it declares,
+//! fitting the spine (spine, its storage's component swapped) and every knob it declares,
 //! set to another value (each mode other than its default; a magnitude: twice its default, or
 //! 1), the image of the frame after `Program::set_knob` equals the image of a program compiled
 //! with that knob value from the start: the same world, the same camera. A value a fresh program
@@ -30,7 +30,7 @@ fn image(g: &Graph, change: impl FnOnce(&mut Program) -> Result<(), String>) -> 
 fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let spine = graph("spine.graph");
+    let spine = graph("spine");
     let store = mr_testing::storage(&spine).id.clone();
     if let Err(e) = Program::compile(&spine, &lib) {
         assert!(unopened(&e), "{e:?}");
@@ -77,7 +77,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
 fn a_renderer_started_anew_is_given_the_whole_world() {
     use mr_core::{Isolated, Renderer};
     let _keep = mr_core::Keep::new();
-    let g = graph("spine.graph");
+    let g = graph("spine");
     if let Err(e) = Program::compile(&g, &mr_parts::library()) {
         assert!(unopened(&e), "{e:?}");
         eprintln!("SKIPPED: {e:?}");

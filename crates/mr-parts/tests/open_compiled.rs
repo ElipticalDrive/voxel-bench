@@ -3,13 +3,11 @@
 //! form calls none so, every caller built with its providers in place, whatever its domain,
 //! and both give the same images. And every native component offering or calling open
 //! functions states the element function a build needs.
-use mr_testing::graph;
-use std::fs;
+use mr_testing::shipped;
 
 use mr_core::{Access, Builds, Domain, Graph, Options, Read};
 use mr_parts::image::Image;
 
-const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
 const SCREEN: [u32; 2] = [64, 40];
 
 /// The images of the third frame of `g` (the world arrives on the first; the third runs after
@@ -32,12 +30,8 @@ fn counted(g: &Graph, options: Options) -> (Vec<(String, Image)>, u64) {
 #[test]
 fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
     let _keep = mr_core::Keep::new();
-    let files = fs::read_dir(GRAPHS).unwrap();
-    let mut names: Vec<String> = files.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-    names.sort();
     let mut seen = 0;
-    for name in names.iter().filter(|n| n.ends_with(".graph")) {
-        let g = graph(name);
+    for (name, g) in shipped() {
         let (dynamic, through) = counted(&g, Options { fuse: false, ..Options::default() });
         if through == 0 {
             // No open function called natively (on a device, or none at all).

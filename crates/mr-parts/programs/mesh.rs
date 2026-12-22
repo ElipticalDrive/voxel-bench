@@ -1,7 +1,5 @@
-//! The renderer of `graphs/mesh.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/mesh.graph DIR`.
+//! A mesh alone (spine-mesh without the voxels): the camera, the triangles from an input
+//! node asked by the brute-force triangle query, primary rays, shading.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

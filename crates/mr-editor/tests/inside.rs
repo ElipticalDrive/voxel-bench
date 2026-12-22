@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Field, Graph, Number, Program, Stored, Value, compile::Output, input};
+use mr_core::{Field, Number, Program, Stored, Value, compile::Output, input};
 use mr_editor::{
     App,
     boundary::{Around, Checked},
@@ -22,14 +22,6 @@ use mr_editor::{
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const SIZE: [u32; 2] = [48, 32];
-
-fn shipped() -> Vec<(String, Graph)> {
-    let mut all: Vec<_> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).collect();
-    all.retain(|p| p.extension().is_some_and(|x| x == "graph"));
-    all.sort();
-    let read = |p: &std::path::PathBuf| (p.file_name().unwrap().to_string_lossy().into_owned(), Graph::parse(&fs::read_to_string(p).unwrap()).unwrap());
-    all.iter().map(read).collect()
-}
 
 fn stored(words: usize, fields: &'static [Field]) -> Stored {
     fn upload(_: &Value) -> Vec<u32> {
@@ -76,7 +68,7 @@ fn every_value_of_the_shipped_graphs_is_shown() {
         }
     }
     let (mut seen, mut fields) = (0, 0);
-    for (name, mut g) in shipped() {
+    for (name, mut g) in mr_testing::shipped() {
         // Its outputs and its edges, those of open functions apart.
         for k in 0..g.edges.len() {
             if gesture::handed_out(&library, &g, &g.edges[k].from).is_ok() {
@@ -220,12 +212,12 @@ fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
 #[test]
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::default();
-    assert!(make(&mut e, &format!("open {ROOT}/graphs/spine.graph")).is_empty());
-    for l in world_lines(&mr_testing::graph("spine.graph")) {
+    assert!(make(&mut e, "open spine").is_empty());
+    for l in world_lines(&mr_testing::graph("spine")) {
         assert!(make(&mut e, &l).is_empty(), "{l}");
     }
     make(&mut e, "hold on");
-    make(&mut e, "reference graphs/reference.graph");
+    make(&mut e, "reference reference");
     until(&mut e, "a frame", |e| e.compiled() && named(e, "image").is_some_and(|o| o.extent == Some(SIZE)));
     let n = e.shown().unwrap().session.counts().1;
     until(&mut e, "more", |e| e.shown().unwrap().session.counts().1 > n + 1);
@@ -283,7 +275,7 @@ fn every_edge_of_the_spine_is_seen() {
 #[test]
 fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let mut e = Editor::default();
-    assert!(make(&mut e, &format!("open {ROOT}/graphs/textured.graph")).is_empty());
+    assert!(make(&mut e, "open textured").is_empty());
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
     assert!(e.library.feeding("pictures").iter().any(|w| w.name == feeding), "{feeding}");
@@ -318,7 +310,7 @@ fn looks_and_maxima_are_kept() {
     assert_eq!(around.lines(), lines);
     assert_eq!((around.look("o"), around.max("o", "t"), around.max("p", "t")), (Some(&Look::Field("t".into())), Some(40.0), None));
     let mut e = Editor::default();
-    make(&mut e, &format!("open {ROOT}/graphs/spine.graph"));
+    make(&mut e, "open spine");
     for no in ["show-as nothing table", "max image t 0", "max image t -1", "max nothing t 2"] {
         assert_eq!(make(&mut e, no).len(), 1, "{no}");
     }
@@ -369,7 +361,7 @@ fn shapes(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event
 #[test]
 fn a_tile_is_shown_as_its_menu_says() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut app = App::new(&["spine".to_string()], None);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -451,7 +443,7 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let wider = format!("{tmp}/{}far-end.graph", "a-very-long-common-start/".repeat(40));
     for p in [&wide, &wider] {
         fs::create_dir_all(std::path::Path::new(p).parent().unwrap()).unwrap();
-        fs::copy(format!("{ROOT}/graphs/spine.graph"), p).unwrap();
+        fs::write(p, mr_testing::graph_text("spine")).unwrap();
     }
     let mut texts = painted(&mut app, &ctx, 0.0, vec![]);
     app.editor.recent = vec![wide.clone().into(), wider.into()];
@@ -476,7 +468,7 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
 #[test]
 fn fullscreen_shows_the_pane_pressed_in_last() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut app = App::new(&["spine".to_string()], None);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;
@@ -510,7 +502,7 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
 #[test]
 fn paused_an_edit_waits_until_it_runs_again() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut app = App::new(&["spine".to_string()], None);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;
@@ -549,7 +541,7 @@ fn paused_an_edit_waits_until_it_runs_again() {
 #[test]
 fn the_canvas_stays_where_it_is_when_the_program_lands() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[format!("{ROOT}/graphs/spine.graph")], None);
+    let mut app = App::new(&["spine".to_string()], None);
     // A narrow graph pane: a state said at length took more rows than a short one.
     for c in ["dock graph left", "dock-size left 0.12"] {
         app.editor.push(Command::parse(c).unwrap());
@@ -711,8 +703,8 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
     use mr_editor::{session::State, ui::mark};
     for place in ["centre", "window"] {
         let ctx = egui::Context::default();
-        let mut app = App::new(&[format!("{ROOT}/graphs/columns.graph")], None);
-        for c in world_lines(&mr_testing::graph("columns.graph")).iter().map(String::as_str).chain(["check off", &format!("dock view {place}")]) {
+        let mut app = App::new(&["columns".to_string()], None);
+        for c in world_lines(&mr_testing::graph("columns")).iter().map(String::as_str).chain(["check off", &format!("dock view {place}")]) {
             app.editor.push(Command::parse(c).unwrap());
         }
         let t = Instant::now();
@@ -809,7 +801,7 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
         texts = frame(&mut app, vec![]);
     }
     // Folded: the first rank's branches with their counts, no file of them.
-    assert!(has(&texts, "▸ query_hits  (") && has(&texts, "tree") && !has(&texts, "spine.graph"), "{texts:?}");
+    assert!(has(&texts, "▸ query_hits  (") && has(&texts, "tree") && !has(&texts, "spine"), "{texts:?}");
     // From New down to the first branch; the right arrow opens it, the left folds it again.
     frame(&mut app, key(egui::Key::ArrowDown));
     frame(&mut app, key(egui::Key::ArrowRight));
@@ -822,12 +814,12 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     frame(&mut app, vec![egui::Event::Text("async".into())]);
     frame(&mut app, vec![]);
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "spine-async.graph") && !has(&texts, "face_hits  ("), "{texts:?}");
+    assert!(has(&texts, "spine-async") && !has(&texts, "face_hits  ("), "{texts:?}");
     // Listed, as it was, and kept so.
     app.editor.push(Command::parse("picker list").unwrap());
     frame(&mut app, vec![]);
     let texts = frame(&mut app, vec![]);
-    assert!(app.editor.picker_list && has(&texts, "graphs/") && !has(&texts, "query_hits  ("), "{texts:?}");
+    assert!(app.editor.picker_list && has(&texts, "shipped") && !has(&texts, "query_hits  ("), "{texts:?}");
     // Listed, the header over it orders it, and its choice is kept as the command makes it.
     assert!(has(&texts, "order by") && has(&texts, "name ▲") && !has(&texts, "▼"), "{texts:?}");
     app.editor.push(Command::parse("picker-sort nodes down").unwrap());
@@ -851,7 +843,7 @@ fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rec
 /// `before` set first).
 fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
     let path = scratch().join(name);
-    fs::write(&path, graph_text("spine.graph")).unwrap();
+    fs::write(&path, graph_text("spine")).unwrap();
     let mut app = App::new(&[], None);
     for c in before.iter().copied().chain([format!("open {}", path.display()).as_str()]) {
         app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));

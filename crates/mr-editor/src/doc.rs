@@ -38,21 +38,12 @@ impl Content {
         Ok(Content { header, graph })
     }
 
-    /// Read from the file at `path`: a graph file's text, or the structure a Rust program of the
-    /// library (`mr_parts::programs`) builds, its head comment as the leading comment; with
-    /// how many comments it does not keep. A program is run as this editor was built with it, so
-    /// one it was not built with is refused.
+    /// Read from `path`, a graph file or a shipped renderer ([`mr_parts::graph_text`]: its name,
+    /// or its program's file), a program's head comment as the leading comment; with how many
+    /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        if !is_program(path) {
-            return Ok((Content::parse(&text)?, dropped_comments(&text)));
-        }
-        let built = mr_parts::programs().into_iter().find(|p| p.text == text);
-        let built = built.ok_or("a Rust program other than those this editor was built with: put it in crates/mr-parts/programs and build the editor again")?;
-        let s = mr_core::Structure::default();
-        (built.program)(&s);
-        let header = text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
-        Ok((Content { header, graph: s.graph_in(&mr_parts::library())? }, 0))
+        let text = mr_parts::graph_text(path)?;
+        Ok((Content::parse(&text)?, dropped_comments(&text)))
     }
 
     /// The file's text.
@@ -67,9 +58,20 @@ impl Content {
     }
 }
 
-/// Whether the file at `path` is a Rust program building a structure, not a graph file.
+/// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's
+/// file), not a graph file.
 pub fn is_program(path: &Path) -> bool {
-    path.extension().is_some_and(|x| x == "rs")
+    is_shipped(path) || path.extension().is_some_and(|x| x == "rs")
+}
+
+/// Whether `path` is the name of a shipped renderer.
+pub fn is_shipped(path: &Path) -> bool {
+    path.to_str().is_some_and(|name| mr_parts::program(name).is_some())
+}
+
+/// `path` as it is kept to be read from anywhere: a shipped renderer's name as it is.
+pub fn kept_as(path: &Path) -> PathBuf {
+    if is_shipped(path) { path.into() } else { std::path::absolute(path).unwrap_or(path.into()) }
 }
 
 /// The comments of `text` that [`Content`] does not keep: those on and after its first line
@@ -744,6 +746,9 @@ impl Document {
             }
             None => self.path.clone().ok_or("it has no file yet: save it as one")?,
         };
+        if is_program(&path) {
+            return Err(format!("{}: a Rust program; saving writes graph text, never a program", path.display()));
+        }
         Ok((path, self.content.text()))
     }
 

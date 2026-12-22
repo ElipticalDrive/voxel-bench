@@ -1,7 +1,10 @@
-//! The renderer of `graphs/discover-incremental-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/discover-incremental-gpu.graph DIR`.
+//! Incremental discovery with the volume, its walk, the discoverer, the raster and the shading on
+//! the GPU; the blocks still to ask and the kept face set on the host (each a once-a-frame set
+//! built from state of their own: hole_tiles' sky and blocks asked, kept_faces' counts by face).
+//! The kept set asks exposure of a volume of its own on the host (the world stored twice), so
+//! its calls are compiled in rather than made through the device's volume. Crossing each frame:
+//! the discoverer's hits to the host, the kept faces to the device, the raster's hits to the host
+//! (late, read by both host nodes), the blocks to the device.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

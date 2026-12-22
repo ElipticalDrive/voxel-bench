@@ -3,9 +3,9 @@
 //! the one meant; `-` takes a value out (its declared default, or none).
 //!
 //! ```text
-//! open graphs/some.graph
-//! open-beside graphs/some.graph
-//! open-copy graphs/some.graph
+//! open some.graph
+//! open-beside some.graph
+//! open-copy some.graph
 //! new
 //! select some
 //! save
@@ -172,7 +172,7 @@
 //! option fuse -
 //! check off
 //! check now
-//! reference graphs/some.graph
+//! reference some.graph
 //! reference -
 //! describe The first line.\nThe second.
 //! insert node n = some_component\nnode m = some_component

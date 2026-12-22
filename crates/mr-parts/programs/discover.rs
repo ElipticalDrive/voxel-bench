@@ -1,7 +1,5 @@
-//! The renderer of `graphs/discover.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/discover.graph DIR`.
+//! Quadtree discovery: screen tiles split round by round (the discoverer's children come back to
+//! its own tiles, iterated) until single pixels, which ask the walk. Its reference is the spine's.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

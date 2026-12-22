@@ -21,7 +21,7 @@ fn threads() -> BTreeSet<(String, String)> {
 #[test]
 fn no_thread_is_left_once_a_program_is_dropped() {
     let lib = mr_parts::library();
-    for name in ["spine.graph", "spine-all-gpu.graph", "faces-gpu.graph"] {
+    for name in ["spine", "spine-all-gpu", "faces-gpu"] {
         let graph = graph(name);
         let before = threads();
         let mut p = match Program::compile(&graph, &lib).map(mr_testing::fed) {

@@ -1,5 +1,5 @@
 # The discovery's iterated edge.
-open graphs/discover.graph
+open discover
 wait compiled
 wait 2 s
 shot target/editor/b-discover.png

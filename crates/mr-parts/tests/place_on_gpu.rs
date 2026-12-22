@@ -35,7 +35,7 @@ fn base(lib: &Library) -> (String, String, Graph, (String, String)) {
             let port = c.inputs.iter().find(|p| p.reads.iter().any(|r| r.0 == "place"))?;
             Some((n.id.clone(), port.name.to_string()))
         })?;
-        Some((name.clone(), std::fs::read_to_string(mr_parts::pipeline::shipped("graphs").join(name)).ok()?, g.clone(), reader))
+        Some((name.clone(), mr_testing::graph_text(name), g.clone(), reader))
     });
     found.expect("a shipped graph reading pictures with its shading on the GPU")
 }

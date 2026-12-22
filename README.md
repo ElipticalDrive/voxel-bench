@@ -12,15 +12,15 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 
 - `crates/mr-core`: what every part shares; it names no component and no edge type.
 - `crates/mr-parts`: the library. One directory per component (`components/<name>/`) and per
-  edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory.
+  edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory. The
+  shipped renderers are Rust programs, one file each (`programs/<name>.rs`), known by that name.
 - `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [GRAPH...]`):
   graphs built on a canvas or as text, every edit and knob live, several graphs run side by side
   and flown, any value looked into, with the boundary, status, library and log in panes.
   Described in [docs/editor.md](docs/editor.md).
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
-- `graphs/`: renderers as graph files.
 - `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
-  `time` and `fly` take graph files (`fly` opens a window to fly in, its speeds and limits
+  `time` and `fly` take a shipped renderer's name (`spine`) or a graph file (`fly` opens a window to fly in, its speeds and limits
   options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options, each
   turning a default off or on, are `--unfused`, `--wait-builds`, `--swap-checks=N`,
   `--baseline-builds`, `--gates-async`, `--run-unchanged`, `--join-on-host`, `--write-whole`,
@@ -55,7 +55,7 @@ Windows it exits at once, missing DLLs); its `update` does the same. Run this ch
 ## Trying it
 
     cargo build --release
-    target/release/multirenderer edit graphs/spine.graph
+    target/release/multirenderer edit spine
 
 On Windows, `target\release\multirenderer.exe` runs as built too: the build puts Rust's std DLL
 beside it.

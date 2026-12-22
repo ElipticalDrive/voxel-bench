@@ -1,4 +1,4 @@
-//! An output asked for where it lives is not read back: heights-gpu.graph with its primary hits
+//! An output asked for where it lives is not read back: heights-gpu with its primary hits
 //! (written by the GPU unit) and its view (an input, on the host) given beside the shaded
 //! output. Two programs run the same frames, one handing every output out as words, one asked
 //! for the shaded output and the view where they live (`Program::take_where_it_lives`):
@@ -20,7 +20,7 @@ const VIEW: &str = "seen";
 /// The shipped graph with `prim.hits` and the view given as outputs.
 fn three_outputs() -> Graph {
     let more = format!("output {HITS} = prim.hits\noutput {VIEW} = view\n");
-    Graph::parse(&(graph_text("heights-gpu.graph") + &more)).unwrap()
+    Graph::parse(&(graph_text("heights-gpu") + &more)).unwrap()
 }
 
 /// The graph compiled and fed with the tests' world, its built code not compared with the

@@ -1,4 +1,4 @@
-//! The rounds of an iterated edge kept on the device that runs them: discover-gpu.graph runs
+//! The rounds of an iterated edge kept on the device that runs them: discover-gpu runs
 //! its discoverer's rounds on the GPU, and its hits (a unique scatter over the screen) are read
 //! after the rounds, by the shading on the same GPU. Each round waits once for the device, at
 //! its unit's end, reading the count of the tiles it emitted (4 bytes) and nothing else: the
@@ -10,11 +10,10 @@
 //! bytes a round at 320 by 200), joined on the host and uploaded again for the shading: as
 //! with joining on the device off (`Options::join_on_device`), whose image is the same.
 use mr_testing::unopened;
-use std::fs;
 
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, Options, Program};
 
-const GRAPH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs/discover-gpu.graph");
+const GRAPH: &str = "discover-gpu";
 
 /// What a steady frame (the third with the same seed size) counted: rounds, waits, bytes read
 /// back, bytes uploaded.
@@ -28,7 +27,7 @@ struct Counts {
 
 #[test]
 fn rounds_on_one_device_wait_once_each_and_cross_only_their_count() {
-    let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
+    let g = mr_testing::graph(GRAPH);
     // Built code in place from the first frame: no build swapped in between frames.
     let wait = Options { builds: Builds::Wait, ..Options::default() };
     let mut p = match Program::compile_with(&g, &mr_parts::library(), wait).map(mr_testing::fed) {
@@ -64,7 +63,7 @@ fn rounds_on_one_device_wait_once_each_and_cross_only_their_count() {
 
 #[test]
 fn rounds_joined_on_the_host_read_more_back_and_give_the_same_image() {
-    let g = Graph::parse(&fs::read_to_string(GRAPH).unwrap()).unwrap();
+    let g = mr_testing::graph(GRAPH);
     let steady = |join_on_device: bool| {
         let options = Options { builds: Builds::Wait, join_on_device, ..Options::default() };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), options).map(mr_testing::fed) {

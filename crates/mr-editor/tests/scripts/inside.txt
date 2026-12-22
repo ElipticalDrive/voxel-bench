@@ -3,7 +3,7 @@
 window 1700 950
 dock view centre
 dock graph right
-open graphs/spine-gpu.graph
+open spine-gpu
 wait compiled
 show-edge prim.hits shade.hits
 show-as prim_hits_shade by t
@@ -27,7 +27,7 @@ large -
 point -
 close
 discard
-open graphs/discover.graph
+open discover
 wait compiled
 show-edge seed.tiles disc.tiles
 wait compiled

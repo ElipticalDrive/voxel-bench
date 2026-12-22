@@ -96,7 +96,7 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
         Err(Some(e)) => panic!("{name}: {e}"),
     };
     let sources = seen.recorded();
-    let reference = parse(&graph_text("reference.graph"));
+    let reference = parse(&graph_text("reference"));
     let mut c = Checked::new(mr_testing::fed(program), &g, Some(&reference));
     assert!(c.not_checked.is_none(), "{name}: {:?}", c.not_checked);
     c.set_size(SIZE).unwrap();
@@ -111,10 +111,10 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
 
 #[test]
 fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
-    let (lit, lit_src, lit_p) = rendered("spine.graph", None).unwrap();
-    let (unlit, unlit_src, unlit_p) = rendered("spine.graph", Some(0.0)).unwrap();
+    let (lit, lit_src, lit_p) = rendered("spine", None).unwrap();
+    let (unlit, unlit_src, unlit_p) = rendered("spine", Some(0.0)).unwrap();
     assert_ne!(lit, unlit, "lit and unlit give the same image");
-    assert_eq!(rendered("spine.graph", Some(1.0)).unwrap().0, lit);
+    assert_eq!(rendered("spine", Some(1.0)).unwrap().0, lit);
     // Unlit: nothing binds the lights, no built source holds the lit code.
     assert!(lit_p.inputs().iter().any(|(n, _)| n == "world.lighting.sky"));
     assert!(lit_p.edges().iter().any(|e| e.edge.contains(".lights")));
@@ -125,8 +125,8 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     // Beside the module of the code made without lighting, nothing names the lights.
     let unlit_only = |s: &String| !s.contains("::lighting::on::") && !s.replace("::lighting::off::", "").contains("ights");
     assert!(!unlit_src.is_empty() && unlit_src.iter().all(unlit_only), "{unlit_src:?}");
-    let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine-gpu.graph", None) else { return };
-    let (gpu_unlit, gpu_unlit_src, _) = rendered("spine-gpu.graph", Some(0.0)).unwrap();
+    let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine-gpu", None) else { return };
+    let (gpu_unlit, gpu_unlit_src, _) = rendered("spine-gpu", Some(0.0)).unwrap();
     assert_eq!((gpu_lit, gpu_unlit), (lit, unlit), "GPU = CPU");
     assert!(gpu_lit_src.iter().any(|s| s.contains("ights")), "the lights in the lit shader");
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
@@ -148,7 +148,7 @@ fn show_lists_each_outputs_features() {
     let dir = std::env::temp_dir().join(format!("mr-features-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("two.graph");
-    let text = graph_text("spine.graph");
+    let text = graph_text("spine");
     let show = |text: String| {
         std::fs::write(&path, text).unwrap();
         let out = Command::new(target.join("verify/multirenderer")).arg("show").arg(&path).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
@@ -166,22 +166,17 @@ fn show_lists_each_outputs_features() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Every shipped graph (`graphs/`) supports, at each of its outputs, every feature its views
+/// Every shipped graph supports, at each of its outputs, every feature its views
 /// request (or states that the feature does not apply): support holds per output. Checked by the
 /// trace alone, without a device.
 #[test]
 fn every_shipped_graph_supports_per_output_what_its_views_request() {
     let lib = mr_parts::library();
-    let mut names: Vec<String> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs"))
-        .expect("graphs")
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".graph"))
-        .collect();
-    names.sort();
-    assert!(!names.is_empty());
-    let refused: Vec<String> = names
+    let graphs = mr_testing::shipped();
+    assert!(!graphs.is_empty());
+    let refused: Vec<String> = graphs
         .iter()
-        .flat_map(|name| match mr_core::features::apply_with_origins(&mr_testing::graph(name), &lib) {
+        .flat_map(|(name, g)| match mr_core::features::apply_with_origins(g, &lib) {
             Ok((_, _, _, lacking)) => lacking.iter().map(|i| format!("{name}: {i}")).collect(),
             Err(e) => e.iter().map(|i| format!("{name}: {i}")).collect::<Vec<_>>(),
         })
@@ -195,7 +190,7 @@ fn every_shipped_graph_supports_per_output_what_its_views_request() {
 #[test]
 fn a_lit_graph_shows_hits_as_a_second_output() {
     let lib = mr_parts::library();
-    let mut g = mr_testing::graph("blocks.graph");
+    let mut g = mr_testing::graph("blocks.rs");
     let hits = mr_core::graph::End { node: "prim".into(), port: "hits".into() };
     g.outputs.push(("hits".into(), hits));
     let (_, supported, _, lacking) = mr_core::features::apply_with_origins(&g, &lib).expect("applied");
@@ -209,7 +204,7 @@ fn a_lit_graph_shows_hits_as_a_second_output() {
 /// it is given are passed over.
 #[test]
 fn isolated_renderers_lit_and_unlit_are_checked_beside() {
-    let graphs = [spine("spine.graph", None), spine("spine.graph", Some(0.0))];
+    let graphs = [spine("spine", None), spine("spine", Some(0.0))];
     let renderers: Vec<mr_core::Renderer> = graphs
         .iter()
         .map(|g| {
@@ -217,7 +212,7 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
             mr_core::Renderer::start("spine", move || compiled(&g, &mr_parts::library()))
         })
         .collect();
-    let reference = parse(&graph_text("reference.graph"));
+    let reference = parse(&graph_text("reference"));
     let given = |g: &Graph| {
         let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
         let mut v = mr_parts::sized(g, SIZE).unwrap();

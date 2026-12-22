@@ -56,11 +56,10 @@ fn list(devices: &[String]) -> String {
     format!("&{devices:?}")
 }
 
-/// The Rust program building `graph`, read from the file `from` (named in its head, with how
-/// the command line makes it again): a module whose `program` builds it in the
+/// The Rust program building `graph`, headed by `description` (what it is): a module whose `program` builds it in the
 /// [`Structure`](super::Structure) given. Refused where the program could not build it: a graph
 /// that graph text does not say, or whose edges, nodes and outputs name what is not there.
-pub fn written(graph: &Graph, from: &str) -> Result<String, String> {
+pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     said_by_text(graph)?;
     let mut taken = BTreeSet::new();
     let mut named = |what: &str, names: Vec<&String>| -> Result<Vec<(String, String)>, String> {
@@ -97,10 +96,9 @@ pub fn written(graph: &Graph, from: &str) -> Result<String, String> {
 
     let gated = graph.edges.iter().any(|e| !e.gates.is_empty());
     let mut out = String::new();
-    writeln!(out, "//! The renderer of `{from}`, as a Rust program building its structure.").unwrap();
-    writeln!(out, "//!").unwrap();
-    writeln!(out, "//! Made from that file, not written by hand; made again (DIR: this file's directory) by").unwrap();
-    writeln!(out, "//! `multirenderer program {from} DIR`.").unwrap();
+    for line in description.lines() {
+        writeln!(out, "{}", format!("//! {line}").trim_end()).unwrap();
+    }
     writeln!(out, "use mr_core::structure::{};\n", if gated { "{Gate, Structure}" } else { "Structure" }).unwrap();
     writeln!(out, "/// Builds it in `s`.").unwrap();
     writeln!(out, "pub fn program(s: &Structure) {{").unwrap();

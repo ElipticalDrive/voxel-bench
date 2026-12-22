@@ -1,7 +1,6 @@
-//! The renderer of `graphs/spine-height-fog.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-height-fog.graph DIR`.
+//! The spine with height fog over its shaded colours (rendering: it reads the world's lights):
+//! its colours seen through fog thinning with height along the primary hits' rays, by height_fog
+//! ahead of the output node.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

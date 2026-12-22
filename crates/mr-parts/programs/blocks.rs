@@ -1,7 +1,5 @@
-//! The renderer of `graphs/blocks.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/blocks.graph DIR`.
+//! The world's solid cells merged into blocks, asked through a bounding volume hierarchy over
+//! them. Its reference: spine-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

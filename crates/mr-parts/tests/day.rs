@@ -78,7 +78,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     // The types of the world's lighting as the graph lit by the world's sun reads them.
-    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-sunlit-medium.graph"));
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-sunlit-medium"));
     let ty = |input: &str| {
         let shown = inputs.iter().find(|i| i.0 == input);
         let shown = &shown.unwrap_or_else(|| panic!("{input}: {inputs:?}")).1;
@@ -117,7 +117,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
 fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-sunlit-medium.graph"));
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-sunlit-medium"));
     let shown = &inputs.iter().find(|i| i.0 == "world.lighting.lights").expect("its lights").1;
     let lights = mr_core::input::stored_type(&lib, shown).expect("a stored type");
     let (n, all) = (lights.stored.expect("stored").words, mr_parts::worlds());
@@ -142,7 +142,7 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
 fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-shadow-rays.graph"));
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-shadow-rays"));
     let shown = &inputs.iter().find(|i| i.0 == "world.lighting.lights").expect("its lights").1;
     let lights = mr_core::input::stored_type(&lib, shown).expect("a stored type");
     let n = lights.stored.expect("stored").words;
@@ -171,7 +171,7 @@ fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
 fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-shadow-rays.graph"));
+    let inputs = mr_parts::inputs_of(&mr_testing::graph("spine-shadow-rays"));
     let shown = &inputs.iter().find(|i| i.0 == "world.lighting.lights").expect("its lights").1;
     let lights = mr_core::input::stored_type(&lib, shown).expect("a stored type");
     let n = lights.stored.expect("stored").words;
@@ -188,7 +188,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
         .collect();
     assert_eq!(moving.len(), 1, "one world's lights move by its feed: {moving:?}");
     let world = moving[0];
-    let g = mr_testing::graph("spine-shadow-rays.graph");
+    let g = mr_testing::graph("spine-shadow-rays");
     let options = mr_core::Options { builds: mr_core::Builds::Wait, ..Default::default() };
     if let Some(program) = mr_testing::compiled(&g, &lib, options) {
         let mut fed = mr_parts::Fed::with(program.unwrap_or_else(|e| panic!("{e:?}")), world).unwrap();
@@ -199,10 +199,10 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
     }
     let pairs = [("shadow-rays", "shadow-rays"), ("soft-shadows", "soft-shadows"), ("sunlit-medium", "sunlit-medium")];
     for (name, reference) in pairs.map(|(n, r)| (format!("spine-{n}"), format!("reference-{r}"))) {
-        let r = mr_testing::graph(&format!("{reference}.graph"));
+        let r = mr_testing::graph(&reference);
         // Both fed the reference's camera: what is compared is the technique, within the bound
         // its own components state given equal inputs.
-        let g = mr_testing::with_the_camera_of(&mr_testing::graph_text(&format!("{name}.graph")), &r);
+        let g = mr_testing::with_the_camera_of(&mr_testing::graph_text(&name), &r);
         let steps = mr_testing::rounding_bound(&lib, &g);
         if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
             ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));

@@ -1,7 +1,5 @@
-//! The renderer of `graphs/spine-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-gpu.graph DIR`.
+//! The spine with its walk, primary rays and shading on the GPU; the camera, world and storage
+//! on the CPU. The storage's open function is compiled into the GPU caller with its state.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

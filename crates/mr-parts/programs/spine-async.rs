@@ -1,7 +1,6 @@
-//! The renderer of `graphs/spine-async.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-async.graph DIR`.
+//! The spine with its world streamed: each value the caller sets at the world input (the world,
+//! then edits) waits for the storage and reaches it in a frame of its own; any number may wait,
+//! so none is lost.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

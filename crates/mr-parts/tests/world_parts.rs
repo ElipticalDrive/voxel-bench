@@ -12,7 +12,7 @@ fn inputs(text: &str) -> Vec<String> {
 
 #[test]
 fn a_graph_reading_no_lighting_is_fed_none() {
-    let lit = mr_testing::graph_text("spine.graph");
+    let lit = mr_testing::graph_text("spine");
     let unlit = lit.replace("lighting=1", "lighting=0");
     assert_ne!(lit, unlit);
     let (lit, unlit) = (inputs(&lit), inputs(&unlit));
@@ -23,12 +23,12 @@ fn a_graph_reading_no_lighting_is_fed_none() {
 
 #[test]
 fn a_graph_without_textures_holds_no_pictures() {
-    let textured = mr_testing::graph_text("textured.graph");
+    let textured = mr_testing::graph_text("textured.rs");
     let plain = textured.replace(" textures=1", "");
     assert_ne!(textured, plain);
     let (textured, plain) = (inputs(&textured), inputs(&plain));
     assert!(textured.iter().any(|n| n == "world.materials.pictures"), "{textured:?}");
     assert!(plain.iter().all(|n| n != "world.materials.pictures"), "{plain:?}");
-    let spine = inputs(&mr_testing::graph_text("spine.graph"));
+    let spine = inputs(&mr_testing::graph_text("spine"));
     assert!(spine.iter().all(|n| !n.contains("pictures")), "{spine:?}");
 }

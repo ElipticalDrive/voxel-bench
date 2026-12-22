@@ -11,7 +11,7 @@ use mr_core::{Program, compile::unreachable, renderer::shoot};
 use mr_parts::flown::{Given, Pose, steered};
 
 /// The graphs and sizes measured when none are given.
-const GRAPHS: &[&str] = &["graphs/spine.graph", "graphs/spine-gpu.graph"];
+const GRAPHS: &[&str] = &["spine", "spine-gpu"];
 const SIZES: &[[u32; 2]] = &[[1920, 1080], [640, 400]];
 /// The part of a shot the Cost pane calls reading the outputs back.
 const READ_BACK: &str = "read the outputs back";

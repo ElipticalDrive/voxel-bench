@@ -1,7 +1,6 @@
-//! The renderer of `graphs/textured-reference.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/textured-reference.graph DIR`.
+//! The reference renderer with textures: the reference renderer's nodes, the pictures fed to its
+//! shading (the texel at the place hit in place of the flat colour). What a pipeline reading
+//! pictures is checked against, with the same ends.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

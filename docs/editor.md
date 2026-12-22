@@ -1,7 +1,9 @@
 # The editor
 
 Reference for a person using the editor: what it shows, what each gesture does and what it
-keeps. The graph is the document: a graph file is what is opened, edited, saved, run and flown.
+keeps. The graph is the document: a graph file, or a copy of a shipped renderer, is what is opened,
+edited, saved, run and flown. The shipped renderers are Rust programs built in, known by name
+(`spine`); wherever a graph is asked for, one of those names or a graph file's path is given.
 Names of parts and graphs in this text are examples of what is typed.
 
 Contents: [Starting it](#starting-it) · [The window](#the-window) · [The canvas](#the-canvas) ·
@@ -13,12 +15,13 @@ Contents: [Starting it](#starting-it) · [The window](#the-window) · [The canva
 ## Starting it
 
 `multirenderer` alone opens the editor as it was left. `multirenderer edit GRAPH...` opens the
-graph files named, in place of the graphs that were open; how each was arranged last time (its
+graphs named, in place of the graphs that were open; how each was arranged last time (its
 node positions, folds, what feeds its inputs, where its outputs go, how it is run and checked)
 is applied to it again. The command line's `run`, `show`, `compare`, `time` and `fly` stand
 beside it.
 
-What is opened again from the last session: the graphs that had a file, the one shown, the
+What is opened again from the last session: the graphs that had a file or were
+copies of a shipped renderer, the one shown, the
 flown camera and its speed, the frame cap and the rate wanted, the scales, the docks, the
 recent files and which groups of the Status and Library were folded. Graphs with unsaved edits
 when an editor ended without closing (a crash, a kill) are opened again with those edits, and
@@ -87,14 +90,14 @@ graph step by step, up to a picture in the view: each step says what to do and w
 library's own words for what it names, and goes on once the graph or its program is as the step
 says, however it was done. `do it for me` makes the step's script lines, `back` shows the step
 before (it stays until the graph changes), `leave` closes it. The tour is a file of steps
-(`tours/`, beside `graphs/`), its format in `tour.rs`.
+(`tours/`), its format in `tour.rs`.
 
 **The toolbar,** left to right:
 
 - 📂 Open: a window of its own (as a pane's window; Esc or closing it closes it, opening
   nothing) holding the picker of an empty graph (`New`), the file typed if there is one, the recent files
-  and the graphs shipped, the basic graphs (`graphs/` beside the executable, else in the
-  source tree it was built from), every one of them listed there and opened as a copy. The
+  and the shipped renderers, by name, every one of them listed there and opened as a copy of
+  the structure its program builds. The
   repository records no graph as verified correct (its scores are per component), so the list
   marks none. Each file says what it is, read from the file: its leading comment, then what it
   is made of (node types, components, input types, devices and APIs it states; with no comment,
@@ -126,7 +129,8 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   no kind (not read, or `New`) stands at the top. As a list, the files are in their groups as
   before. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
-  and the file read is refused there: a copy never writes it. Its picker is the same window,
+  and the file read is refused there: a copy never writes it. A shipped renderer is only ever
+  opened as a copy; saving writes graph text, so a Rust program (`.rs`) is refused as a place. Its picker is the same window,
   and so is that of the reference graph. The list takes the window's room; a path too
   long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
   where the editor was started) and says when it replaces a file; Esc or a click beside the
@@ -692,6 +696,7 @@ script whole before the window opens; a command that cannot be made is said in t
 the error output, and the script goes on. In arguments, `-` takes a value out (its default, or
 none); `ITEM` is `node ID`, `input NAME`, `output NAME` or `edge A.out B.in`; `A.out` is a node's
 port (a bare name is an input node); a node's or a kernel's devices are comma-separated.
+A `PATH` read is a graph file's or a shipped renderer's name (always opened as a copy).
 
 | Command | Arguments | Does |
 |---|---|---|

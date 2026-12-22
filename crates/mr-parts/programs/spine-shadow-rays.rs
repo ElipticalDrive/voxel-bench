@@ -1,7 +1,5 @@
-//! The renderer of `graphs/spine-shadow-rays.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-shadow-rays.graph DIR`.
+//! The spine shaded under the world's lights by shadow rays: each light's ray from the hit point
+//! through the same walk, the sky the world's.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

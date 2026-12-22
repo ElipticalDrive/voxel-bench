@@ -13,13 +13,9 @@ fn rust_named(texts: &[(String, String)]) -> Vec<String> {
     named.map(|(at, t)| format!("{at}: {t}")).collect()
 }
 
-/// The graph files, by name.
+/// The shipped renderers' graph text, by name.
 fn graphs() -> Vec<(String, String)> {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-    let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
-    all.retain(|p| p.extension().is_some_and(|e| e == "graph"));
-    all.sort();
-    all.iter().map(|p| (p.display().to_string(), std::fs::read_to_string(p).unwrap())).collect()
+    mr_parts::programs().iter().map(|p| (p.name.to_string(), p.graph_text().unwrap())).collect()
 }
 
 #[test]
@@ -93,9 +89,7 @@ fn no_refusal_names_a_rust_type() {
 #[test]
 fn the_image_of_a_shipped_graph_reads_field_of_colours() {
     let lib = mr_parts::library();
-    let spine = graphs().into_iter().find(|(at, _)| at.ends_with("/spine.graph"));
-    let (_, text) = spine.expect("spine");
-    let g = Graph::parse(&text).unwrap();
+    let g = mr_testing::graph("spine");
     let (_, end) = g.outputs.iter().find(|(name, _)| name == "image").expect("an output image");
     let node = g.nodes.iter().find(|n| n.id == end.node).expect("its writer");
     let c = lib.component(&node.component).expect("a component of the library");

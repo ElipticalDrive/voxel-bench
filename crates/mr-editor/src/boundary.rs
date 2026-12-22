@@ -82,7 +82,7 @@ pub struct Around {
     pub options: Options,
     /// Whether the first frame after each compile is checked.
     pub check: bool,
-    /// The reference graph's file, where it is not the default.
+    /// The reference graph (a shipped renderer's name, or a file), where it is not the default.
     pub reference: Option<String>,
 }
 
@@ -355,14 +355,9 @@ impl Around {
         self.sinks.iter().find(|s| s.0 == output && matches!(s.1, Sink::File(_))).map(|s| &s.1)
     }
 
-    /// The reference graph's file.
+    /// The reference graph: a shipped renderer's name, or a file.
     pub fn reference(&self) -> &str {
         self.reference.as_deref().unwrap_or(pipeline::REFERENCE)
-    }
-
-    /// Where it is.
-    pub fn reference_at(&self) -> String {
-        self.reference.clone().unwrap_or_else(|| pipeline::shipped(pipeline::REFERENCE).to_string_lossy().into_owned())
     }
 }
 
@@ -842,7 +837,7 @@ pub struct ToCheck {
 /// frame. `None`: told to stop.
 pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
     let checked = || -> Result<Option<Checked>, String> {
-        let path = of.around.reference_at();
+        let path = of.around.reference();
         let reference = crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.0.graph;
         let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
         let mut before = Boundary::of(&of.graph, &mr_parts::library(), &Around { typed: vec![], ..(*of.around).clone() })?;

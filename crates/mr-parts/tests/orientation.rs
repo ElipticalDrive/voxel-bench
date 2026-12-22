@@ -257,9 +257,8 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
 
 #[test]
 fn voxel_hits_give_the_axis_of_the_face_entered() {
-    let graphs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../graphs");
-    for name in ["spine.graph", "spine-all-gpu.graph"] {
-        let text = std::fs::read_to_string(format!("{graphs}/{name}")).unwrap() + "output hits = prim.hits\n";
+    for name in ["spine", "spine-all-gpu"] {
+        let text = mr_testing::graph_text(name) + "output hits = prim.hits\n";
         let g = Graph::parse(&text).unwrap();
         let mut prog = match Program::compile(&g, &mr_parts::library()) {
             Ok(p) => mr_testing::fed(p),

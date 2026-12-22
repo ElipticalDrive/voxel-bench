@@ -29,6 +29,41 @@ pub struct Written {
     pub program: fn(&mr_core::Structure),
 }
 
+impl Written {
+    /// The graph it builds.
+    pub fn graph(&self) -> Result<mr_core::Graph, String> {
+        let s = mr_core::Structure::default();
+        (self.program)(&s);
+        s.graph_in(&library())
+    }
+
+    /// The graph it builds as graph text, its head comment (what it is) as the leading one.
+    pub fn graph_text(&self) -> Result<String, String> {
+        let head: String = self.text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
+        Ok(format!("{head}{}", self.graph()?))
+    }
+}
+
+/// The renderer of [`programs`] named `name`.
+pub fn program(name: &str) -> Option<Written> {
+    programs().into_iter().find(|p| p.name == name)
+}
+
+/// The graph text of the renderer at `at`: the name of one of [`programs`], or the path of a
+/// file, holding graph text or (`.rs`) the text of one of them.
+pub fn graph_text(at: impl AsRef<std::path::Path>) -> Result<String, String> {
+    let at = at.as_ref();
+    if let Some(p) = at.to_str().and_then(program) {
+        return p.graph_text();
+    }
+    let text = std::fs::read_to_string(at).map_err(|e| e.to_string())?;
+    if at.extension().is_none_or(|x| x != "rs") {
+        return Ok(text);
+    }
+    let built = programs().into_iter().find(|p| p.text == text);
+    built.ok_or("a Rust program other than those built in: put it in crates/mr-parts/programs and build again")?.graph_text()
+}
+
 /// A way to steer values of one stored type as a viewpoint (an eye and a point looked at), as
 /// a fly window does; edge types offer them (`viewpoints()` in their `mod.rs`), found by type.
 #[derive(Clone, Copy)]

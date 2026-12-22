@@ -129,8 +129,8 @@ impl Hand {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("mr-editor-pointer-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(graph);
-        fs::copy(format!("{ROOT}/graphs/{graph}"), &file).unwrap();
+        let file = dir.join(format!("{graph}.graph"));
+        fs::write(&file, mr_testing::graph_text(graph)).unwrap();
         let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
         let steps = script::parse(&format!("check off\n{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)));
@@ -394,11 +394,9 @@ impl Drop for Hand {
     }
 }
 
-/// The shipped graphs' files.
+/// The shipped renderers, by name.
 pub fn shipped() -> Vec<PathBuf> {
-    let mut all: Vec<_> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).collect();
-    all.retain(|p| p.extension().is_some_and(|x| x == "graph"));
-    all.sort();
+    let all: Vec<PathBuf> = mr_parts::programs().iter().map(|p| p.name.into()).collect();
     assert!(!all.is_empty());
     all
 }

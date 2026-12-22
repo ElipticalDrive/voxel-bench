@@ -276,27 +276,20 @@ const NEW: &str = "New";
 /// Before a file's path, the key of opening it as a copy.
 pub const COPY: &str = "copy of ";
 
-/// Where the renderers written as Rust programs are.
-const PROGRAMS: &str = "crates/mr-parts/programs";
-
-/// The graph files shipped.
+/// The shipped renderers, by name.
 fn shipped() -> Vec<PathBuf> {
-    files_in("graphs", "graph")
-}
-
-/// The files of the shipped directory `dir` with the extension `kind`.
-fn files_in(dir: &str, kind: &str) -> Vec<PathBuf> {
-    let of = |p: &PathBuf| p.extension().is_some_and(|x| x == kind);
-    let mut all: Vec<PathBuf> = std::fs::read_dir(mr_parts::pipeline::shipped(dir)).map_or(vec![], |d| d.flatten().map(|e| e.path()).filter(of).collect());
-    all.sort();
-    all
+    mr_parts::programs().iter().map(|p| p.name.into()).collect()
 }
 
 /// A file's modification time and size.
 pub type Stamp = (std::time::SystemTime, u64);
 
-/// The modification time and size of the file at `path`, if it has them.
+/// The modification time and size of the file at `path`, if it has them; a shipped renderer,
+/// built in, never changes.
 pub fn stamp(path: &Path) -> Option<Stamp> {
+    if crate::doc::is_shipped(path) {
+        return Some((std::time::SystemTime::UNIX_EPOCH, 0));
+    }
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
@@ -336,20 +329,10 @@ pub fn facets_of(library: &Described, graph: &Graph) -> Vec<(&'static str, Vec<S
     said
 }
 
-/// The kinds of a renderer written as a Rust program, of the kinds its graph has: all such are
-/// one branch of their own, their first two ranks one, so a renderer shipped both ways is
-/// counted once among the graph files.
-fn program_kinds(of: Vec<String>) -> Vec<String> {
-    let mut of = of.into_iter();
-    let first: Vec<String> = of.by_ref().take(2).collect();
-    ["written as a Rust program".into(), first.join(" · ")].into_iter().chain(of).collect()
-}
-
 /// A graph file, once read: its leading comment, else what it is made of, first; then what it is
 /// made of (nothing shown before).
 fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
     let kinds = match heads.get(path) {
-        Some(Ok(head)) if crate::doc::is_program(path) => program_kinds(kinds(library, &head.graph)),
         Some(Ok(head)) => kinds(library, &head.graph),
         _ => vec![],
     };
@@ -580,10 +563,10 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
 }
 
 /// The graph files listed: the one typed (if not listed otherwise), those opened last, those
-/// shipped (`copies`: every one, else those not opened last), the Rust programs after them.
+/// shipped (`copies`: every one, else those not opened last).
 fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
     let typed = Path::new(o.typed.trim());
-    let shipped: Vec<PathBuf> = shipped().into_iter().chain(files_in(PROGRAMS, "rs")).collect();
+    let shipped = shipped();
     let listed = |p: &Path| o.recent.iter().any(|r| same_file(r, p)) || !copies && shipped.iter().any(|s| same_file(s, p));
     let typed = (typed.is_file() && !listed(typed)).then(|| typed.to_path_buf());
     (typed, shipped.into_iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p))).collect())
@@ -618,11 +601,8 @@ fn files(o: &Offer, copies: bool) -> Vec<Group> {
         e if copies => Entry { key: format!("{COPY}{}", e.key), ..e },
         e => e,
     };
-    let (programs, graphs): (Vec<PathBuf>, Vec<PathBuf>) = rest.into_iter().partition(|p| crate::doc::is_program(p));
-    let doc = if copies { "the graphs shipped, each opened as a copy: saving never writes it" } else { "the graphs shipped" };
-    out.push(Group { name: "graphs/".into(), doc: doc.into(), entries: graphs.iter().map(entry).collect() });
-    let doc = "the renderers written as Rust programs, each opened as a copy of the structure it builds: saving writes a graph file";
-    out.push(Group { name: "programs/".into(), doc: doc.into(), entries: programs.iter().map(entry).collect() });
+    let doc = "the renderers shipped, Rust programs, each opened as a copy of the structure it builds: saving writes a graph file";
+    out.push(Group { name: "shipped".into(), doc: doc.into(), entries: rest.iter().map(entry).collect() });
     out
 }
 

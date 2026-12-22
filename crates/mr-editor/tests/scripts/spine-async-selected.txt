@@ -1,5 +1,5 @@
 # The spine with its world streamed, its storage selected, then the asynchronous edge.
-open graphs/spine-async.graph
+open spine-async
 wait compiled
 wait 1 s
 pick node store

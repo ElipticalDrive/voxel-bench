@@ -11,7 +11,7 @@ const SIZE: [u32; 2] = [64, 40];
 /// the graph before it with its walk, primary rays and shading on the GPU.
 fn at(name: &str, headroom: u32) -> Graph {
     let (file, gpu) = name.strip_suffix("+gpu").map_or((name, false), |f| (f, true));
-    let text = mr_testing::graph_text(&format!("{file}.graph"));
+    let text = mr_testing::graph_text(file);
     let moved = |l: &str| gpu && ["node walk ", "node prim ", "node shade "].iter().any(|n| l.starts_with(n));
     let text: String = (if gpu { "kernel gpu = gpu\n" } else { "" }).to_string()
         + &text
@@ -110,7 +110,7 @@ fn formless_rewriter(g: &Graph, knob: &str) -> &'static str {
 fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let p = program("spine", 0).expect("the CPU");
     assert_eq!(p.incomplete("headroom", 2.0), ["shade"]);
-    let spine = mr_testing::graph_text("spine.graph");
+    let spine = mr_testing::graph_text("spine");
     let rewriter = formless_rewriter(&Graph::parse(&spine).unwrap(), "headroom");
     eprintln!("the rewriter behind the output: {rewriter}");
     let text = mr_testing::behind_the_output(&spine, rewriter);

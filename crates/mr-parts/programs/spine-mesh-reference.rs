@@ -1,7 +1,5 @@
-//! The renderer of `graphs/spine-mesh-reference.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-mesh-reference.graph DIR`.
+//! The reference of spine-mesh: every node a reference component (the camera, the cell
+//! map and its brute walk, the triangle walk, the join, the pixel rays, the shading).
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

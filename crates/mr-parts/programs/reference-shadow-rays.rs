@@ -1,7 +1,6 @@
-//! The renderer of `graphs/reference-shadow-rays.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/reference-shadow-rays.graph DIR`.
+//! The reference renderer under the world's lights with shadows: the reference renderer's camera,
+//! cells and rays, shaded by the reference of shadow rays. What a pipeline shading by shadow rays
+//! is checked against.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

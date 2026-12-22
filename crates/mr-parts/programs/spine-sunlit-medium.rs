@@ -1,7 +1,5 @@
-//! The renderer of `graphs/spine-sunlit-medium.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-sunlit-medium.graph DIR`.
+//! The spine shaded under the world's lights by shadow rays, seen through the world's media lit
+//! by its lights: light shafts by sunlit_medium, its shadow rays cast through the same walk.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

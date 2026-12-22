@@ -20,7 +20,7 @@ fn with_planted() -> Vec<(&'static str, World)> {
 }
 
 fn inputs() -> Vec<(String, String)> {
-    mr_parts::inputs_of(&mr_testing::graph("spine.graph"))
+    mr_parts::inputs_of(&mr_testing::graph("spine"))
 }
 
 #[test]

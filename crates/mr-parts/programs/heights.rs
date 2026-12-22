@@ -1,7 +1,5 @@
-//! The renderer of `graphs/heights.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/heights.graph DIR`.
+//! A heightfield march: one ray per pixel, each stepped column by column over the world's top
+//! surface, then the spine's shading. Any camera. Its reference: columns-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

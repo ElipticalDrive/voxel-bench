@@ -1,4 +1,4 @@
-//! Incremental discovery (discover-incremental.graph) counted, not timed: over a still camera
+//! Incremental discovery (discover-incremental) counted, not timed: over a still camera
 //! the picture against the spine reference's frame by frame (the share of pixels equal printed;
 //! the pixels left differing are the faces no corner ray met: lossy by design), the rays a frame
 //! casts at most (four per tile asked, every round's tiles counted) against its pixels, and
@@ -76,7 +76,7 @@ fn observed(mut g: Graph) -> Graph {
 
 fn compare(name: &str, view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
     let Some(mut a) = program(&observed(set(&graph(name), view)), world) else { return vec![] };
-    let mut r = program(&set(&graph("spine-reference.graph"), view), world).unwrap();
+    let mut r = program(&set(&graph("spine-reference"), view), world).unwrap();
     println!("{name}:");
     (0..count)
         .map(|k| {
@@ -110,7 +110,7 @@ fn phases(name: &str) -> Vec<(f64, usize, usize)> {
 #[test]
 fn rays_fall_to_a_small_share_and_the_picture_follows() {
     let _keep = mr_core::Keep::new();
-    for name in ["discover-incremental.graph", "discover-incremental-gpu.graph"] {
+    for name in ["discover-incremental", "discover-incremental-gpu"] {
         let frames = phases(name);
         if frames.is_empty() {
             continue;
@@ -140,7 +140,7 @@ fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
     let text = mr_testing::graph_text(name)
         .replace("input world : world\n", "input world : world\nnode cells = stated_cells\n")
         .lines()
-        .map(|l| match l.strip_prefix("edge world -> ") {
+        .map(|l| match l.strip_prefix("edge world.value -> ") {
             Some(to) if to.contains(".changes") => format!("edge cells.changes -> {to}\n"),
             _ => format!("{l}\n"),
         })
@@ -160,7 +160,7 @@ fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
 /// reference's.
 fn planted_differing(name: &str, knobs: &[(&str, &str, f64)], count: usize) -> Vec<usize> {
     let mut a = program(&planted(name, knobs), &[]).unwrap();
-    let mut r = program(&planted("spine-reference.graph", &[]), &[]).unwrap();
+    let mut r = program(&planted("spine-reference", &[]), &[]).unwrap();
     (0..count)
         .map(|_| {
             let (f, want) = (run(&mut a), run(&mut r));
@@ -175,7 +175,7 @@ fn planted_differing(name: &str, knobs: &[(&str, &str, f64)], count: usize) -> V
 #[test]
 fn jitter_finds_a_thin_pole_between_corners() {
     let _keep = mr_core::Keep::new();
-    let name = "discover-incremental.graph";
+    let name = "discover-incremental";
     let fixed = planted_differing(name, &[("disc", "sky", 4.0), ("holes", "jitter", 0.0)], 48);
     let moving = planted_differing(name, &[("disc", "sky", 4.0), ("holes", "jitter", 1.0)], 48);
     println!("without jitter, pixels differing per frame: {fixed:?}");

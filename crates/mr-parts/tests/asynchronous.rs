@@ -35,7 +35,7 @@
 //! empty value in its first, each value once, oldest first; with no frame taking, the
 //! producer the frame reads finishes as many as may wait and stops, and so does the other.
 //! An input node read by a producer: the value the caller sets reaches every later run. The
-//! world input of spine-async.graph streams to the storage. Elsewhere each reader of the graphs'
+//! world input of spine-async streams to the storage. Elsewhere each reader of the graphs'
 //! world input that takes an asynchronous edge reads a planted node `world` in its place (the
 //! nodes this test builds itself keep the names it gave them: world, relay, q, k, b; the nodes
 //! of a loaded graph are found by the graph's shape) standing in for a loader of the test world
@@ -68,13 +68,13 @@ const SCREEN: [u32; 2] = [80, 50];
 /// Values of the source each streaming run waits for.
 const VALUES: u64 = 5;
 const NAMES: [&str; 7] = [
-    "spine.graph",
-    "spine-gpu.graph",
-    "spine-all-gpu.graph",
-    "faces.graph",
-    "faces-gpu.graph",
-    "heights.graph",
-    "heights-gpu.graph",
+    "spine",
+    "spine-gpu",
+    "spine-all-gpu",
+    "faces.rs",
+    "faces-gpu",
+    "heights",
+    "heights-gpu",
 ];
 
 /// An asynchronous edge as it comes out unless it says otherwise.
@@ -171,9 +171,9 @@ fn stream(port: Port) -> Component {
     }
 }
 
-/// The library with the planted stream, of the type of spine.graph's world input.
+/// The library with the planted stream, of the type of spine's world input.
 fn library() -> Library {
-    let g = mr_testing::graph("spine.graph");
+    let g = mr_testing::graph("spine");
     let name = mr_testing::world(&g);
     let ty = g.inputs.iter().find(|i| i.name == name).unwrap().ty.clone();
     let port = mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap();
@@ -428,9 +428,9 @@ fn slowed(make: mr_core::MakeComponent, slow: &Arc<Slow>) -> mr_core::MakeCompon
     })
 }
 
-/// spine.graph with its world source wrapped and its edge made asynchronous.
+/// spine with its world source wrapped and its edge made asynchronous.
 fn wrapped_spine(slow: &Arc<Slow>) -> (Graph, Library) {
-    let mut g = graph("spine.graph");
+    let mut g = graph("spine");
     let mut lib = library();
     let w = g.nodes.iter().position(|n| n.id == "world").unwrap();
     let make = lib
@@ -517,7 +517,7 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
     let slow = Arc::new(Slow::default());
     // The world, shown too, and read asynchronously: the frames of the edge marked late.
     let lib = library();
-    let mut g = graph("spine.graph");
+    let mut g = graph("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
     g.outputs.push(("world".into(), g.edges[k].from.clone()));
     let (mut with, mut late) = (g.clone(), g);
@@ -815,7 +815,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
 fn a_producer_reading_itself_runs() {
     let slow = Arc::new(Slow::default());
     let mut lib = library();
-    let (mut g, world, [to_relay, _]) = relayed(&graph("spine.graph"), &mut lib, &slow);
+    let (mut g, world, [to_relay, _]) = relayed(&graph("spine"), &mut lib, &slow);
     // The relay reads what it gives, and the frame reads it too.
     g.edges[to_relay].from = g.edges[world].from.clone();
     for e in &mut g.edges {
@@ -846,7 +846,7 @@ fn runs_stop_at_with(p: &Program, runs: impl Fn() -> u64, want: impl Fn() -> u64
 /// The empty world's image and the plain graph's first `n` frames.
 fn plain_frames(n: usize) -> (Image, Vec<Image>) {
     let lib = library();
-    let g = graph("spine.graph");
+    let g = graph("spine");
     let mut late = g.clone();
     let world = late.edges.iter().position(|e| e.from.node == "world").unwrap();
     late.edges[world].late = true;
@@ -1212,8 +1212,8 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
 #[test]
 fn a_knob_an_edge_does_not_have_is_refused() {
     let lib = library();
-    let text = mr_testing::graph_text("spine.graph");
-    let edge = "edge world -> store.changes";
+    let text = mr_testing::graph_text("spine");
+    let edge = "edge world.value -> store.changes";
     let refused = |with: &str, says: &str| {
         let g = Graph::parse(&text.replace(edge, &format!("{edge} {with}"))).unwrap();
         let e = compile(&g, &lib).unwrap().err().unwrap_or_else(|| panic!("`{with}` compiled"));
@@ -1245,7 +1245,7 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     image(&mut compile(&g, &lib).unwrap().unwrap());
 }
 
-/// spine-async.graph: its world input streamed to the storage, any number of values waiting.
+/// spine-async: its world input streamed to the storage, any number of values waiting.
 /// The caller never waits: values set with no frame between all wait, none replaced, and each
 /// reaches a frame of its own, oldest first, so the frames are the plain graph's (24 edits a
 /// frame) after as many values as arrived. With one value let wait, the newest set replaces
@@ -1254,9 +1254,9 @@ fn a_knob_an_edge_does_not_have_is_refused() {
 fn an_input_node_streams_to_its_reader() {
     let lib = mr_parts::library();
     let parse = mr_testing::graph;
-    let mut plain = fed(&parse("spine.graph"), &lib).unwrap().unwrap();
+    let mut plain = fed(&parse("spine"), &lib).unwrap().unwrap();
     let plain: Vec<Image> = (0..2 * VALUES).map(|_| fed_image(&mut plain)).collect();
-    let g = parse("spine-async.graph");
+    let g = parse("spine-async");
     let mut p = fed(&g, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
     let k = g.edges.iter().position(|e| e.asynchronous).unwrap();
     assert_eq!(p.edge_shown(k).map(|e| &e.how), Some(&EdgeHow::Asynchronous { waiting: None }), "{:?}", p.edges());

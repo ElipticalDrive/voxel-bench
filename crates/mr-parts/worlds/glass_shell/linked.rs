@@ -8,7 +8,7 @@
 #[test]
 fn the_transparent_graph_shows_it_as_its_reference() {
     let _keep = mr_core::Keep::new();
-    let graph = "spine-transparency.graph";
+    let graph = "spine-transparency";
     let (name, r) = mr_testing::reference_of(graph, &mr_testing::graph(graph)).unwrap_or_else(|e| panic!("{e}"));
     let plain = [("size", 1.0), ("edits", 0.0), ("seed", 0.0)];
     for settings in [plain, [("size", 2.0), ("edits", 3.0), ("seed", 5.0)]] {

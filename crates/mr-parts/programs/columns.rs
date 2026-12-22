@@ -1,7 +1,6 @@
-//! The renderer of `graphs/columns.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/columns.graph DIR`.
+//! A column march: the world's top surface as a heightfield, marched once per screen column,
+//! then the spine's shading. The camera is level, looking down by lens shift (exact). Its
+//! reference: columns-reference.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

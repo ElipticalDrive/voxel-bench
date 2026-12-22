@@ -183,7 +183,7 @@ fn both(text: &str, program: fn(&Structure), says: &[&str]) -> Graph {
     program(&s);
     assert_eq!(s.graph().unwrap(), graph);
     assert_eq!(Graph::parse(&graph.to_string()).unwrap(), graph);
-    let rust = written(&graph, "some.graph").unwrap();
+    let rust = written(&graph, "").unwrap();
     says.iter().for_each(|w| assert!(rust.contains(w), "{w} in\n{rust}"));
     graph
 }
@@ -466,7 +466,7 @@ fn a_status_tells_the_joining_parts() {
 #[test]
 fn a_world_put_together_by_a_group_compiles_as_one_that_comes_whole() {
     let lib = mr_parts::library();
-    let shipped = mr_testing::graph_text("spine.graph");
+    let shipped = mr_testing::graph_text("spine");
     let line = shipped.lines().find(|l| l.starts_with("input ") && l.ends_with(": world")).expect("its world");
     let world = line.split(' ').nth(1).unwrap();
     let port = mr_core::input::stored_type(&lib, "world").unwrap();

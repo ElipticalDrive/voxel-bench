@@ -5,7 +5,7 @@ dock status centre
 dock graph left
 dock-size left 0.2
 dock-size right 0.3
-open graphs/spine.graph
+open spine
 option swap_checks 2
 want 30
 wait compiled
@@ -27,7 +27,7 @@ section status/judged on
 section status/counts on
 section status/edges off
 want -
-open graphs/spine-gpu.graph
+open spine-gpu
 option swap_checks 2
 wait compiled
 wait 2
@@ -59,7 +59,7 @@ knob prim nothing 1
 wait compiled
 undo
 wait compiled
-open graphs/columns.graph
+open columns
 wait compiled
 wait 1 s
 fly 0 0 0 0 -0.3

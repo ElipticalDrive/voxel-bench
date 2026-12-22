@@ -19,8 +19,9 @@ use mr_core::{Failure, Graph, InputElement, InputValue, Isolated, Options, Progr
 
 use crate::Fed;
 
-/// The reference renderer's graph, where none is named for a pipeline.
-pub const REFERENCE: &str = "graphs/reference.graph";
+/// The reference renderer (one of [`crate::programs`], by name), where none is named for a
+/// pipeline.
+pub const REFERENCE: &str = "reference";
 
 /// Where the shipped file or directory `name` is: beside the executable, else in the source tree
 /// it was built from.

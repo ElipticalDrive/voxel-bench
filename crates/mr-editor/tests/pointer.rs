@@ -26,7 +26,7 @@ use common::*;
 /// A fit keeps what is drawn readable, a larger graph from its inputs on.
 #[test]
 fn a_fit_stays_readable() {
-    let mut h = Hand::new("spine-mesh.graph", "wait compiled");
+    let mut h = Hand::new("spine-mesh", "wait compiled");
     h.settle();
     for share in [0.2, 0.5, 0.7] {
         h.run(&format!("dock-size right {share}"));
@@ -51,7 +51,7 @@ fn node(name: &str) -> Item {
 
 /// A node of the spine, found by the graph's shape.
 fn spine(find: for<'a> fn(&'a mr_core::Graph) -> &'a mr_core::graph::NodeSpec) -> mr_core::graph::NodeSpec {
-    find(&mr_testing::graph("spine.graph")).clone()
+    find(&mr_testing::graph("spine")).clone()
 }
 
 /// The spine's rays, walk, camera and storage.
@@ -74,8 +74,8 @@ fn store_id() -> String {
 #[test]
 fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
     // The rays: found by the graph's shape.
-    let prim = mr_testing::rays(&mr_testing::graph("spine.graph")).id.clone();
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let prim = mr_testing::rays(&mr_testing::graph("spine")).id.clone();
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     for by in [LEFT, MIDDLE, RIGHT] {
         let was = h.find(&prim).center();
@@ -104,8 +104,8 @@ fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
 #[test]
 fn nodes_are_selected_and_dragged() {
     // The rays: found by the graph's shape.
-    let prim = mr_testing::rays(&mr_testing::graph("spine.graph")).id.clone();
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let prim = mr_testing::rays(&mr_testing::graph("spine")).id.clone();
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let p = h.find(&prim).center();
     h.click(p);
@@ -148,7 +148,7 @@ fn nodes_are_selected_and_dragged() {
 
 #[test]
 fn a_double_click_renames() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let has = |h: &Hand, n: &str| h.graph().nodes.iter().any(|m| m.id == n);
     let p = h.find(&walk_id()).center();
@@ -177,7 +177,7 @@ fn a_double_click_renames() {
 
 #[test]
 fn the_menus_of_background_and_node_do_what_they_say() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let was = h.text();
     let undo = |h: &mut Hand| {
@@ -263,7 +263,7 @@ fn the_menus_of_background_and_node_do_what_they_say() {
 
 #[test]
 fn the_menus_of_edge_and_port_do_what_they_say() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let was = h.text();
     let edge = |h: &Hand| h.graph().edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").unwrap().clone();
@@ -364,7 +364,7 @@ fn the_menus_of_edge_and_port_do_what_they_say() {
 
 #[test]
 fn wires_are_dragged_and_the_picker_goes_by_keys() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let was = h.text();
     // Port to port: cam's view unbound, bound again from the input.
@@ -435,7 +435,7 @@ fn wires_are_dragged_and_the_picker_goes_by_keys() {
 
 #[test]
 fn copied_pasted_duplicated_and_deleted_by_keys() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let was = h.text();
     let p = h.find(&walk_id()).center();
@@ -467,7 +467,7 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
 
 #[test]
 fn a_value_is_typed_taken_and_put_back() {
-    let mut h = Hand::new("spine.graph", &format!("zoom 1.2 node {}\n{CANVAS}", prim_id()));
+    let mut h = Hand::new("spine", &format!("zoom 1.2 node {}\n{CANVAS}", prim_id()));
     h.settle();
     let value = |h: &Hand| {
         // The value left of its name.
@@ -505,7 +505,7 @@ fn a_value_is_typed_taken_and_put_back() {
 
 #[test]
 fn a_tile_is_flown_by_every_key() {
-    let mut h = Hand::new("spine.graph", "wait compiled");
+    let mut h = Hand::new("spine", "wait compiled");
     h.settle();
     let tile = pos2(1000.0, 300.0);
     let pose = |h: &Hand| h.app.editor.pose.unwrap();
@@ -586,7 +586,7 @@ fn a_tile_is_flown_by_every_key() {
 
 #[test]
 fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
-    let mut h = Hand::new("spine.graph", "wait compiled");
+    let mut h = Hand::new("spine", "wait compiled");
     h.settle();
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
@@ -609,7 +609,7 @@ fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
 
 #[test]
 fn unsaved_edits_are_asked_about() {
-    let mut h = Hand::new("spine.graph", "wait compiled");
+    let mut h = Hand::new("spine", "wait compiled");
     h.settle();
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
@@ -655,7 +655,7 @@ fn unsaved_edits_are_asked_about() {
 
 #[test]
 fn tabs_go_to_docks_and_the_centre() {
-    let mut h = Hand::new("spine.graph", "wait compiled");
+    let mut h = Hand::new("spine", "wait compiled");
     h.settle();
     let pane = |n: &str| Pane::named(n).unwrap();
     let to = |h: &mut Hand, n: &str, p: Pos2| {
@@ -677,7 +677,7 @@ fn tabs_go_to_docks_and_the_centre() {
 
 #[test]
 fn a_kernel_wraps_whole() {
-    let mut h = Hand::new("spine.graph", "collapse right on\nwait compiled");
+    let mut h = Hand::new("spine", "collapse right on\nwait compiled");
     h.size = vec2(700.0, 800.0);
     for k in ["gpu", "second", "third", "fourth", "fifth"] {
         h.app.editor.push(Command::parse(&format!("add-kernel {k} gpu")).unwrap());
@@ -700,7 +700,7 @@ fn a_kernel_wraps_whole() {
 /// graph files' window is a window of its own: the editor's buttons stay beside it.
 #[test]
 fn a_button_works_while_a_picker_or_menu_is_open() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let file = |h: &Hand| match h.asked() {
         Some(Asked::Pick(Choice::File { beside })) => Some(*beside),
@@ -723,7 +723,7 @@ fn a_button_works_while_a_picker_or_menu_is_open() {
 /// wherever they were taken; only pointed at, they do nothing.
 #[test]
 fn the_bars_between_panes_go_with_the_pointer() {
-    let mut h = Hand::new("spine.graph", "wait compiled\nshow log\ndock inspector left");
+    let mut h = Hand::new("spine", "wait compiled\nshow log\ndock inspector left");
     h.settle();
     const SIDES: [docks::Side; 3] = [docks::Side::Left, docks::Side::Right, docks::Side::Bottom];
     let sizes = |h: &Hand| {
@@ -775,7 +775,7 @@ fn the_bars_between_panes_go_with_the_pointer() {
 /// Beside the plot of the frames' times nothing offers to be dragged: it is not zoomed.
 #[test]
 fn the_plot_of_times_offers_no_drag() {
-    let mut h = Hand::new("spine.graph", "wait compiled\nshow status");
+    let mut h = Hand::new("spine", "wait compiled\nshow status");
     h.settle();
     let icons: Vec<egui::CursorIcon> = (450..800).map(|y| {
         h.at(pos2(1150.0, y as f32));
@@ -788,7 +788,7 @@ fn the_plot_of_times_offers_no_drag() {
 /// The question where to save is closed by Escape and by a click beside it, as the others are.
 #[test]
 fn the_question_where_to_save_is_left() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     for by_key in [true, false] {
         h.press("Save as");
@@ -805,7 +805,7 @@ fn the_question_where_to_save_is_left() {
 /// A value of several modes is clicked for the list of them; its right click offers its default.
 #[test]
 fn a_value_of_modes_opens_its_list() {
-    let mut h = Hand::new("spine.graph", "wait compiled\nshow inspector");
+    let mut h = Hand::new("spine", "wait compiled\nshow inspector");
     h.settle();
     let process = |h: &Hand| h.app.editor.shown().unwrap().around.process;
     h.press("thread");
@@ -822,7 +822,7 @@ fn a_value_of_modes_opens_its_list() {
 /// read after an edit is where the box stays.
 #[test]
 fn a_place_read_after_an_edit_is_where_the_box_stays() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let p = h.find(&walk_id()).center();
     h.click(p);
@@ -837,7 +837,7 @@ fn a_place_read_after_an_edit_is_where_the_box_stays() {
 /// the canvas (undone alike), and the filter keeps what has its words.
 #[test]
 fn every_knob_is_in_the_knobs_pane() {
-    let mut h = Hand::new("spine.graph", "wait compiled\nshow knobs");
+    let mut h = Hand::new("spine", "wait compiled\nshow knobs");
     h.settle();
     // The texts painted together under the pane's filter: the pane.
     let f = h.find("filter: node, component or knob");
@@ -869,7 +869,7 @@ fn every_knob_is_in_the_knobs_pane() {
 /// own group or another.
 #[test]
 fn tabs_are_dragged_into_another_order() {
-    let mut h = Hand::new("spine.graph", "wait compiled");
+    let mut h = Hand::new("spine", "wait compiled");
     h.settle();
     let pane = |n: &str| Pane::named(n).unwrap();
     let names = |h: &Hand, g| h.app.editor.docks.tabs(g).panes.iter().map(|p| p.name()).collect::<Vec<_>>();
@@ -896,16 +896,15 @@ fn tabs_are_dragged_into_another_order() {
 fn the_open_picker_opens_the_first_graph_file_typed_for() {
     let library = mr_editor::describe::Described::new(&mr_parts::library());
     let ty_of = |n: &mr_core::graph::NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
-    let mut shipped: Vec<PathBuf> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "graph")).collect();
-    shipped.sort();
+    let shipped = shipped();
     let graphs: Vec<(PathBuf, mr_core::Graph)> = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).collect();
     let has = |g: &mr_core::Graph, ty: &str| g.nodes.iter().any(|n| ty_of(n).as_deref() == Some(ty));
     // A node type the spine has not whose name no description of a file without it holds.
-    let spine = mr_testing::graph("spine.graph");
+    let spine = mr_testing::graph("spine");
     let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
-    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && fs::read_to_string(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
+    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && mr_parts::graph_text(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
     let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
-    let mut h = Hand::new("spine.graph", "");
+    let mut h = Hand::new("spine", "");
     h.click(h.find("📂 Open").center());
     assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
     h.write(&ty);
@@ -930,7 +929,7 @@ fn the_open_picker_opens_the_first_graph_file_typed_for() {
 #[test]
 fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     use mr_editor::ui::keys::{self, At, On};
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     // The line painted that starts with `what`.
     let line = |h: &Hand, what: &str| h.texts.iter().map(|t| t.0.clone()).find(|t| t.starts_with(what)).unwrap_or_else(|| panic!("no line of `{what}` in {:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>()));
@@ -1047,7 +1046,7 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
 #[test]
 fn the_explain_pane_says_what_the_pointer_is_over() {
     let prim = prim_id();
-    let mut h = Hand::new("spine.graph", &format!("zoom 1.2 node {prim}\nshow explain\npick node {prim}\nwait compiled"));
+    let mut h = Hand::new("spine", &format!("zoom 1.2 node {prim}\nshow explain\npick node {prim}\nwait compiled"));
     h.settle();
     let says = |h: &Hand, what: &str| h.texts.iter().any(|t| t.0.starts_with(what));
     let shown = |h: &Hand| h.texts.iter().map(|t| t.0.clone()).collect::<Vec<_>>();
@@ -1087,7 +1086,7 @@ fn the_explain_pane_says_what_the_pointer_is_over() {
 #[test]
 fn the_hint_line_over_a_collapsed_docks_strip_and_the_dock_peeked() {
     use mr_editor::ui::keys::{self, At, On};
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let docs: Vec<_> = keys::ALL.iter().filter(|g| g.on == On::Panes && g.at.contains(&At::Strip)).map(|g| g.doc).collect();
     assert!(docs.len() >= 2, "{docs:?}");
@@ -1106,7 +1105,7 @@ fn the_hint_line_over_a_collapsed_docks_strip_and_the_dock_peeked() {
 #[test]
 fn the_hint_line_over_a_name_in_the_status_log_and_cost_lists() {
     use mr_editor::ui::keys::{self, At, On};
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let removed = cam_id();
     h.run(&format!("remove-node {removed}"));
@@ -1165,7 +1164,7 @@ fn every_mark_is_painted_as_its_row_says() {
         }
     };
     let prim = prim_id();
-    let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+    let mut h = Hand::new("spine", &format!("{CANVAS}\nzoom 1"));
     h.settle();
     let cam = cam_id();
     let carried = h.edge_from(&cam);
@@ -1248,14 +1247,14 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::Nowhere], &["add-kernel k0 nodevice"], |h| h.window()),
     ];
     for (keys, lines, on) in by_script {
-        let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+        let mut h = Hand::new("spine", &format!("{CANVAS}\nzoom 1"));
         h.settle();
         lines.iter().for_each(|l| h.run(l));
         h.settle();
         check(&h, &lines.join("; "), keys, on(&h));
     }
     // A value typed into a knob's row that is no number: clicked, typed and taken, as a user does.
-    let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+    let mut h = Hand::new("spine", &format!("{CANVAS}\nzoom 1"));
     h.settle();
     let name = h.near(&prim, "tmax");
     h.click(pos2(name.min.x - 40.0, name.center().y));
@@ -1264,7 +1263,7 @@ fn every_mark_is_painted_as_its_row_says() {
     check(&h, "a value typed that is no number", &[Mark::RowRefused], h.row_box(&prim, "tmax"));
     // A program that fails: columns' march refuses a camera that is not level (the spine's does
     // not), as tests/inside.rs sets the pose.
-    let mut h = Hand::new("columns.graph", &format!("{CANVAS}\nzoom 1"));
+    let mut h = Hand::new("columns", &format!("{CANVAS}\nzoom 1"));
     h.settle();
     let level = h.app.editor.pose.unwrap();
     h.app.editor.pose = Some(mr_parts::flown::Pose { pitch: -0.5, ..level });
@@ -1283,7 +1282,7 @@ fn every_mark_is_painted_as_its_row_says() {
     check(&h, "a program that failed", &[Mark::Failed], h.window());
     // Inputs no shipped component declares: a node of the test's own component, `prim`'s with
     // an optional input and one of a group more, nothing bound to it.
-    let mut h = Hand::new("spine.graph", &format!("{CANVAS}\nzoom 1"));
+    let mut h = Hand::new("spine", &format!("{CANVAS}\nzoom 1"));
     h.settle();
     let mut library = mr_parts::library();
     let component = h.graph().nodes.iter().find(|n| n.id == prim).unwrap().component.clone();
@@ -1315,9 +1314,9 @@ fn every_mark_is_painted_as_its_row_says() {
     let rounds: Holds = |h| ran(h).into_iter().find(|n| n.1 > 1).map(|n| n.0);
     let unchanged: Holds = |h| ran(h).into_iter().find(|n| n.1 == 0).map(|n| n.0);
     let by_run: &[(&[Mark], &str, &[&str], Holds)] = &[
-        (&[Mark::Building], "spine.graph", &["option swap_checks 2"], building),
-        (&[Mark::Rounds], "discover.graph", &[], rounds),
-        (&[Mark::Unchanged], "spine.graph", &[], unchanged),
+        (&[Mark::Building], "spine", &["option swap_checks 2"], building),
+        (&[Mark::Rounds], "discover", &[], rounds),
+        (&[Mark::Unchanged], "spine", &[], unchanged),
     ];
     for (keys, graph, lines, holds) in by_run {
         let mut h = Hand::new(graph, &format!("{CANVAS}\nzoom 1"));
@@ -1342,7 +1341,7 @@ fn every_mark_is_painted_as_its_row_says() {
 /// turn, and the toggle `all notes` turns on and off, the document unchanged by either.
 #[test]
 fn the_switch_and_the_notes_toggle_clicked_leave_the_document_unchanged() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let doc = |h: &Hand| {
         let o = h.app.editor.shown().unwrap();
@@ -1368,7 +1367,7 @@ fn the_switch_and_the_notes_toggle_clicked_leave_the_document_unchanged() {
 /// sideways as far as it goes, shows the note's right end; the text is where it was before.
 #[test]
 fn a_note_wider_than_the_pane_is_reached_by_scrolling_sideways() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.size = vec2(900.0, 800.0);
     h.settle();
     for c in ["notes all", "form text"] {
@@ -1406,7 +1405,7 @@ fn areas(h: &Hand, order: egui::Order) -> Vec<Rect> {
 /// Resting on the canvas's nodes, ports and wires paints no tip there: the hint line says it.
 #[test]
 fn a_tip_never_covers_the_canvas() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let cam = cam_id();
     let carried = h.edge_from(&cam);
@@ -1438,7 +1437,7 @@ fn a_tip_never_covers_the_canvas() {
 /// A row of a menu or picker has its tip beside the whole of it, over none of its rows.
 #[test]
 fn a_tip_in_a_menu_covers_none_of_its_rows() {
-    let mut h = Hand::new("spine.graph", CANVAS);
+    let mut h = Hand::new("spine", CANVAS);
     h.settle();
     h.menu(EMPTY);
     h.press("add a node ⏵");
@@ -1460,12 +1459,11 @@ fn a_tip_in_a_menu_covers_none_of_its_rows() {
 /// by a double click, and the tab shows it; Escape closes it, opening nothing.
 #[test]
 fn the_graph_files_are_a_window_of_their_own() {
-    let mut shipped: Vec<PathBuf> = fs::read_dir(format!("{ROOT}/graphs")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "graph")).collect();
-    shipped.sort();
-    let spine = mr_testing::graph("spine.graph");
+    let shipped = shipped();
+    let spine = mr_testing::graph("spine");
     let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a graph file not the spine's");
     let stem = other.0.file_stem().unwrap().to_string_lossy().into_owned();
-    let mut h = Hand::new("spine.graph", "");
+    let mut h = Hand::new("spine", "");
     let open = |h: &mut Hand| {
         h.click(h.find("📂 Open").center());
         assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
@@ -1505,9 +1503,9 @@ fn the_graph_files_are_a_window_of_their_own() {
     let title = h.find("MultiRenderer: open");
     // Its row names its file; within the window, under its title.
     let window = areas(&h, egui::Order::Middle).into_iter().find(|w| w.contains_rect(title)).expect("the window");
-    let file = format!("{stem}.graph");
-    let rows: Vec<_> = h.texts.iter().filter(|t| t.0.ends_with(&file) && window.contains_rect(t.1) && t.1.min.y > title.max.y).collect();
-    let row = rows.first().unwrap_or_else(|| panic!("no row of {stem} in {:?}", h.texts)).1;
+    let rows: Vec<_> = h.texts.iter().filter(|t| t.0 == stem && window.contains_rect(t.1) && t.1.min.y > title.max.y).collect();
+    // The filter above the rows says the same.
+    let row = rows.iter().max_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y)).unwrap_or_else(|| panic!("no row of {stem} in {:?}", h.texts)).1;
     h.click(row.center());
     assert!(matches!(h.asked(), Some(Asked::Pick(_))), "a click keys it, opening nothing");
     h.double(row.center());
@@ -1520,7 +1518,7 @@ fn the_graph_files_are_a_window_of_their_own() {
 /// as typed. The sentences explaining a row say the range where one is declared, else none.
 #[test]
 fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
-    let mut h = Hand::new("spine.graph", "wait compiled\nshow knobs");
+    let mut h = Hand::new("spine", "wait compiled\nshow knobs");
     let lib = &h.app.editor.library;
     let ranged = |n: &str| lib.component(n).and_then(|c| c.knobs.iter().find(|k| k.range.is_some()).cloned());
     let (component, knob) = lib.components().iter().find_map(|(n, _)| ranged(n).map(|k| (n.to_string(), k))).expect("a knob declaring a range");

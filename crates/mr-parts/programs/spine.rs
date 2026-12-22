@@ -1,7 +1,4 @@
-//! The renderer of `graphs/spine.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine.graph DIR`.
+//! The spine: a camera and a world, one voxel storage, a walk, primary rays, shading.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

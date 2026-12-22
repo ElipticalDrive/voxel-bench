@@ -1,7 +1,9 @@
-//! The renderer of `graphs/discover-incremental.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/discover-incremental.graph DIR`.
+//! Incremental discovery: the blocks of the screen still to ask (where the frame before drew a
+//! hole that is not known sky, where the view changed or a changed cell is seen, one in `period`
+//! in turn), as tiles accepted where their corner rays meet one face (lossy:
+//! something small between agreeing corners is missed), the faces they meet joined with the set
+//! kept from the frame before (a late edge; faces leave when no longer exposed or not met for
+//! `keep` frames, a face still drawn counting as met), the set rasterised and shaded.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

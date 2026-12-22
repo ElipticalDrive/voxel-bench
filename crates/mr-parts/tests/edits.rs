@@ -68,7 +68,7 @@ fn assert_matches(g: &Graph, reference: &Graph, what: &str) {
 /// The edits are seen: the last frame differs from the second.
 #[test]
 fn edits_change_the_image() {
-    let images = frames(&set(&graph("spine-reference.graph"), &[])).unwrap();
+    let images = frames(&set(&graph("spine-reference"), &[])).unwrap();
     assert!(
         images[1].matching(&images[FRAMES - 1]) < 0.99,
         "the edits left the image as it was"
@@ -80,8 +80,8 @@ fn edits_change_the_image() {
 /// the GPU.
 #[test]
 fn spines_follow_edits() {
-    let reference = set(&graph("spine-reference.graph"), &[]);
-    for name in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph"] {
+    let reference = set(&graph("spine-reference"), &[]);
+    for name in ["spine", "spine-gpu", "spine-all-gpu"] {
         assert_matches(&set(&graph(name), &[]), &reference, name);
     }
 }
@@ -90,12 +90,12 @@ fn spines_follow_edits() {
 /// (a knob the component checks do not vary).
 #[test]
 fn faces_follow_edits() {
-    let reference = set(&graph("spine-reference.graph"), &[]);
-    for name in ["faces.graph", "faces-gpu.graph", "faces-hardware.graph"] {
+    let reference = set(&graph("spine-reference"), &[]);
+    for name in ["faces.rs", "faces-gpu", "faces-hardware"] {
         assert_matches(&set(&graph(name), &[]), &reference, name);
     }
-    let rebuilt = set(&graph("faces.graph"), &[("exposed", "update", 0.0)]);
-    assert_matches(&rebuilt, &reference, "faces.graph, rebuilt");
+    let rebuilt = set(&graph("faces.rs"), &[("exposed", "update", 0.0)]);
+    assert_matches(&rebuilt, &reference, "faces, rebuilt");
 }
 
 /// The top surface patched, marched by column and by pixel, CPU and GPU, against the reference
@@ -103,12 +103,12 @@ fn faces_follow_edits() {
 /// component checks do not vary).
 #[test]
 fn top_surface_follows_edits() {
-    let reference = set(&graph("columns-reference.graph"), &[("surface", "update", 0.0)]);
+    let reference = set(&graph("columns-reference"), &[("surface", "update", 0.0)]);
     for name in [
-        "columns.graph",
-        "columns-gpu.graph",
-        "heights.graph",
-        "heights-gpu.graph",
+        "columns",
+        "columns-gpu",
+        "heights",
+        "heights-gpu",
     ] {
         assert_matches(&set(&graph(name), &[]), &reference, name);
     }

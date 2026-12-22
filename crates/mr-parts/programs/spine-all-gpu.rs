@@ -1,7 +1,4 @@
-//! The renderer of `graphs/spine-all-gpu.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-all-gpu.graph DIR`.
+//! The whole spine in one GPU kernel: the world the caller gives stored, walked and shaded on the device.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

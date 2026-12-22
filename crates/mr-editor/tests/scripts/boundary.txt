@@ -1,7 +1,7 @@
 # The boundary: an input's driven and typed fields, a world's settings, an output's features and
 # file, the graph's own page, a check's result in the tile.
 window 1700 1000
-open graphs/spine-gpu.graph
+open spine-gpu
 wait compiled
 lock view fov 70
 lock view y

@@ -1,7 +1,5 @@
-//! The renderer of `graphs/spine-soft-shadows.graph`, as a Rust program building its structure.
-//!
-//! Made from that file, not written by hand; made again (DIR: this file's directory) by
-//! `multirenderer program graphs/spine-soft-shadows.graph DIR`.
+//! The spine shaded under the world's lights by soft shadows: shadow rays towards places across
+//! each light's extent through the same walk, the sky the world's.
 use mr_core::structure::Structure;
 
 /// Builds it in `s`.

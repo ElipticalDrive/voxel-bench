@@ -26,11 +26,10 @@ fn no_mark_is_unstated() {
 /// it, what that word means.
 #[test]
 fn a_compiled_wire_is_explained_with_its_words_meaning() {
-    const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let name = "spine.graph";
+    let name = "spine";
     let mut e = Editor::default();
     let worlds = mr_testing::worlds_chosen(&mr_testing::graph(name));
-    let lines = [format!("open {ROOT}/graphs/{name}"), "check off".into()].into_iter();
+    let lines = [format!("open {name}"), "check off".into()].into_iter();
     for l in lines.chain(worlds.iter().take(1).map(|(_, w)| format!("world {w}"))) {
         e.push(Command::parse(&l).unwrap());
         assert_eq!(e.settle(), Vec::<String>::new(), "{l}");

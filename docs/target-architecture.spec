@@ -222,7 +222,7 @@ G3  o  must   all x | casts_rays(x) => decides(x, method(x))
 G4  o  must   all c, d | "c and d are alternative mechanisms for one job" => some n: Node | fits(c, n) and fits(d, n)
 G4a o:11-29 must "several ways of implementing a technique are all built: as knobs where the difference lies at the level of the technique, generic down to the level of the node"
 G4b o:11-29 must all n: Node | unwieldy(n) => "n is split into nodes"
-G5  o  must   "starting points are graph files"
+G5  o:12-21 must "starting points are Rust programs: the shipped renderers are programs, and no graph file is shipped"
 G5a o  never  some x | preset(x) and knows(Code, x)           -- no presets, bases or kinds of pipeline
 
 # The boundary

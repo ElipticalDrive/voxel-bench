@@ -15,7 +15,7 @@ use mr_core::requested::{Circumstance, Clock, Pacer};
 use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
 use mr_core::{Component, DynNode, Graph, Io, Library, Options, Program};
 
-const GRAPH: &str = "spine.graph";
+const GRAPH: &str = "spine";
 /// The fewest runs a pool needs here.
 const LEAST: usize = 3;
 

@@ -1,7 +1,7 @@
 //! Structures derived from the world are kept while nothing they are made from changes, and
-//! patched by what changed: the spine on the CPU (spine.graph), with its walk on the GPU
-//! reading the storage kept on the CPU (spine-gpu.graph) and all on the GPU
-//! (spine-all-gpu.graph). The world reaches the storage as a list of changes, which the
+//! patched by what changed: the spine on the CPU (spine), with its walk on the GPU
+//! reading the storage kept on the CPU (spine-gpu) and all on the GPU
+//! (spine-all-gpu). The world reaches the storage as a list of changes, which the
 //! storage applies cell by cell. Counted by `Program::ran` (the functions a frame ran) and
 //! `Program::uploaded` (bytes written from the host in a frame): a frame in which no input
 //! changed runs neither the inputs nor the storage, uploads nothing, and its image is the one
@@ -14,19 +14,15 @@
 //! inputs and the storage again; with writing whole (`Options::write_changed` off) the edit's
 //! frame uploads more; the images are the same either way.
 use mr_testing::unopened;
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
 
-use mr_core::{Builds, Graph, InputElement, Options, Program};
+use mr_core::{Builds, InputElement, Options, Program};
 use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
 
 /// A world as cells and their materials (no entry: empty).
 type World = BTreeMap<[i32; 3], u32>;
-
-fn path(graph: &str) -> String {
-    format!("{}/../../graphs/{graph}", env!("CARGO_MANIFEST_DIR"))
-}
 
 /// A program of a graph, its inputs given their first values but `world`, set per frame.
 struct Run {
@@ -42,7 +38,7 @@ impl Run {
 
     /// [`Run::new`] compiled with `options`.
     fn with(graph: &str, options: Options) -> Option<Run> {
-        let g = Graph::parse(&fs::read_to_string(path(graph)).unwrap()).unwrap();
+        let g = mr_testing::graph(graph);
         // Built code in place from the first frame: no build swapped in between frames.
         let wait = Options { builds: Builds::Wait, ..options };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
@@ -77,7 +73,7 @@ impl Run {
 
 /// The first world's geometry the graph's world source gives (all of it, as changes).
 fn first_world(graph: &str) -> World {
-    let g = Graph::parse(&fs::read_to_string(path(graph)).unwrap()).unwrap();
+    let g = mr_testing::graph(graph);
     let inputs = mr_parts::inputs_of(&g);
     let (_, _, w) = mr_testing::feeder(&inputs).values().into_iter().find(|v| v.0 == "world.geometry").unwrap();
     w.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect()
@@ -99,7 +95,7 @@ fn kept(ran: &[String]) -> bool {
 fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
     let _keep = mr_core::Keep::new();
     let mut shown = 0;
-    for graph in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph"] {
+    for graph in ["spine", "spine-gpu", "spine-all-gpu"] {
         let mut world = first_world(graph);
         let Some(mut run) = Run::new(graph) else { continue };
         let calls = run.p.calls();
@@ -156,7 +152,7 @@ fn steady_and_edit(graph: &str, options: Options) -> Option<Frames> {
 fn each_option_off_gives_the_same_images_and_counts_its_difference() {
     let _keep = mr_core::Keep::new();
     let (mut shown, mut more) = (0, 0);
-    for graph in ["spine.graph", "spine-gpu.graph", "spine-all-gpu.graph"] {
+    for graph in ["spine", "spine-gpu", "spine-all-gpu"] {
         let Some(on) = steady_and_edit(graph, Options::default()) else { continue };
         let run_all = Options { skip_unchanged: false, ..Options::default() };
         let whole = Options { write_changed: false, ..Options::default() };
