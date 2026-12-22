@@ -39,6 +39,10 @@ const USAGE: &str = "usage:
                                                failing leaves the others going on)
   multirenderer show GRAPH                     the graph with how each edge compiled (fused or not,
                                                why) and what each build cost
+  multirenderer program GRAPH... [DIR]         each graph written as the Rust program building its
+                                               structure (mr_core::structure): to DIR/NAME.rs, else
+                                               printed; crates/mr-parts/programs holds those of
+                                               graphs/
   multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's,
                                                its corner-case knobs set to the modes GRAPH's
                                                nodes state where they agree (named)
@@ -1099,6 +1103,25 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("worker") if args.len() == 2 && worker::asked_to_serve() => {
             let path = args[1].clone();
             worker::serve(move |text| compile_text(&path, text).map(|(_, program)| program))?;
+        }
+        Some("program") if args.len() >= 2 => {
+            // A directory given last takes the programs.
+            let (paths, dir) = match args[1..].split_last() {
+                Some((dir, paths)) if Path::new(dir).is_dir() => (paths, Some(dir)),
+                _ => (&args[1..], None),
+            };
+            for (path, name) in paths.iter().zip(stems(paths)) {
+                let said = |e: String| format!("{path}: {e}");
+                let graph = parse_graph(&read(path)?).map_err(said)?;
+                let text = mr_core::structure::written(&graph, path).map_err(said)?;
+                match dir {
+                    Some(dir) => {
+                        let to = Path::new(dir).join(name + ".rs");
+                        fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
+                    }
+                    None => print!("{text}"),
+                }
+            }
         }
         Some("show") if args.len() >= 2 => {
             let text = fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;

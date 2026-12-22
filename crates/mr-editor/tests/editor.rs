@@ -1696,6 +1696,41 @@ fn the_shipped_graphs_are_chosen_from_another_directory() {
     }
 }
 
+/// A renderer written as a Rust program is listed beside the graph files and opens as a copy of
+/// the structure it builds, its text the graph's: saving never writes it, and asks for a file. One
+/// the editor was not built with is refused, saying so.
+#[test]
+fn a_rust_program_opens_as_the_structure_it_builds() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&[], None);
+    let choice = Choice::File { beside: false };
+    let groups = choose::groups(&app.editor.offer(""), &choice);
+    let listed = groups.into_iter().find(|g| g.name == "programs/").unwrap().entries;
+    assert_eq!(listed.len(), mr_parts::programs().len());
+    let entry = listed.iter().find(|e| e.key.ends_with("/spine.rs")).unwrap();
+    let picked = choose::pick(&app.editor.offer(""), &choice, &entry.key).unwrap();
+    let [Command::OpenCopy(path)] = &picked.commands[..] else { panic!("{}", entry.key) };
+    let before = fs::read_to_string(path).unwrap();
+    for how in ["open", "open-copy"] {
+        run(&mut app, &ctx, &[&format!("{how} {path}")]);
+        let doc = &app.editor.shown().unwrap().doc;
+        assert_eq!((doc.graph(), doc.path.as_ref(), doc.dirty()), (&graph("spine.graph"), None, false), "{how}");
+        assert_eq!(doc.from.as_deref(), Some(std::path::Path::new(path)));
+        assert_eq!(&Content::parse(&doc.text()).unwrap(), doc.content());
+        assert!(doc.content().description().contains("graphs/spine.graph"));
+        run(&mut app, &ctx, &["save"]);
+        assert!(app.editor.refused.is_some());
+        run(&mut app, &ctx, &[&format!("save-as {path}")]);
+        assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains("never writes")), "{:?}", app.editor.refused);
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), before);
+    let dir = config("program");
+    fs::create_dir_all(&dir).unwrap();
+    let other = dir.join("other.rs");
+    fs::write(&other, before + "// changed\n").unwrap();
+    assert!(Document::open(&other).err().unwrap().contains("build the editor again"));
+}
+
 /// A graph opened as a copy has no file: `save` is refused, `save-as` onto the file read too
 /// (the file stays as it was), another place is written and is its file from then on. In the
 /// chooser the shipped graphs open as copies, every one listed; 📄 Copy opens any as one.
@@ -1959,7 +1994,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(shown, ((String::new(), None), (String::new(), None)));
     assert!(words.is_empty(), "the chooser's reads are not said: {words:?}");
-    assert_eq!(given as usize, 2 + shipped().len(), "every file listed is read once");
+    assert_eq!(given as usize, 2 + shipped().len() + mr_parts::programs().len(), "every file listed is read once");
     assert!(e.settle().is_empty());
     let description = Content::parse(&spine).unwrap().description();
     assert!(!description.is_empty());
@@ -1970,7 +2005,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     for _ in 0..3 {
         e.frame();
     }
-    assert_eq!(e.files.given as usize, 2 + shipped().len());
+    assert_eq!(e.files.given as usize, 2 + shipped().len() + mr_parts::programs().len());
 }
 
 #[cfg(unix)]
@@ -2065,7 +2100,7 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &heads, open: &[] };
     let groups = choose::groups(&offer, &Choice::File { beside: false });
     let entries: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
-    assert_eq!(entries.len(), shipped().len() + 1);
+    assert_eq!(entries.len(), shipped().len() + mr_parts::programs().len() + 1);
     let of = |key: &str| entries.iter().find(|e| e.key.ends_with(key)).unwrap();
     // No comment: what it is made of comes first, each component and node type named.
     let doc = &of("bare.graph").doc;
@@ -2109,7 +2144,7 @@ fn the_open_picker_draws_each_graph_small_a_box_per_node_inside_its_place() {
     let g = graph("spine.graph");
     let (heads, groups) = open_picker(&library, &g);
     let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
-    assert_eq!(files.len(), shipped().len());
+    assert_eq!(files.len(), shipped().len() + mr_parts::programs().len());
     for e in files {
         let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
         let (sketch, tints) = e.sketch.as_ref().unwrap();
@@ -2250,12 +2285,12 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     };
     let first = open(&mut e);
     let read = e.files.given;
-    assert_eq!(read as usize, 2 + shipped().len(), "every file listed is read once");
+    assert_eq!(read as usize, 2 + shipped().len() + mr_parts::programs().len(), "every file listed is read once");
     assert_eq!(e.heads[&changed].as_ref().unwrap().description, Content::parse(&spine).unwrap().description());
     // Opened again: no file unchanged is read again, what was read is still there.
     let second = open(&mut e);
     assert_eq!(e.files.given, read);
-    assert_eq!(e.heads.len(), 2 + shipped().len());
+    assert_eq!(e.heads.len(), 2 + shipped().len() + mr_parts::programs().len());
     eprintln!("opening the picker over graphs/: {first:?} first, {second:?} again");
     // A file changed (here its size) is read again, alone.
     fs::write(&changed, format!("# Changed since.\n{spine}")).unwrap();
@@ -2381,7 +2416,7 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
     let g = graph("spine.graph");
     let (_, groups) = open_picker(&library, &g);
     let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
-    assert_eq!(files.len(), shipped().len());
+    assert_eq!(files.len(), shipped().len() + mr_parts::programs().len());
     for e in &files {
         assert_eq!(e.kinds.len(), choose::RANKS.len(), "{} is unclassified", e.key);
         assert!(e.kinds.iter().all(|k| !k.is_empty()), "{}: {:?}", e.key, e.kinds);
@@ -2398,6 +2433,8 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
     }).collect();
     assert!(top.len() > 1 && top.iter().all(|c| *c < files.len()), "{top:?} over {all:?}");
     assert_eq!(top.iter().sum::<usize>(), files.len());
+    // The renderers written as Rust programs are one branch of it.
+    assert_eq!(top.last(), Some(&mr_parts::programs().len()));
     let leaves = twigs.iter().filter(|t| matches!(t, choose::Twig::Leaf { entry, .. } if entry.key != "New")).count();
     assert_eq!(leaves, files.len());
     // The same files give the same tree, read again; folded, only the first rank shows.

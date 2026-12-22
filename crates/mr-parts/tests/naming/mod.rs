@@ -24,6 +24,11 @@ pub const THIRD_PARTY: &[&str] = &["vendor"];
 /// licences, images.
 pub const NOT_CODE: &[&str] = &["md", "graph", "tour", "lock", "ppm", "png", "txt"];
 
+/// The renderers written as Rust programs: like the graph files they stand beside, they say by
+/// name which components they are made of (a string handed to `mr_core::Structure`); a path into
+/// a part is no name and is held against them as against any code.
+pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs", "crates/mr-parts/tests/programs"];
+
 pub fn root() -> PathBuf {
     fs::canonicalize(ROOT).unwrap()
 }
@@ -182,7 +187,10 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
     let mut out = vec![];
     for file in &all {
         let own = mine.as_ref().is_none_or(|d| file.starts_with(d));
-        let code = code_of(&fs::read_to_string(file).unwrap_or_default());
+        let mut code = code_of(&fs::read_to_string(file).unwrap_or_default());
+        if PROGRAMS.iter().any(|p| file.starts_with(root.join(p))) {
+            code = code.replace('"', " ");
+        }
         for (kind, name, dir) in &parts {
             if !own && only.is_some_and(|o| o != (*kind, name.as_str())) {
                 continue;

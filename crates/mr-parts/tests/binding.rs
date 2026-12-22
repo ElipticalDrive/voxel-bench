@@ -10,6 +10,9 @@
 //! - the core names no image, colour, screen or pixel: no word of its source, comments
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
+//! A renderer written as a Rust program (`programs/`) names components as a graph file does, as
+//! strings (`naming::PROGRAMS`).
+//!
 //! "Names" means, in code (comments and text for people left out, `naming::code_of`): the
 //! string `"name"`, or `name` joined to a path by `::`.
 //! The fixture parts are read from `tests/fixtures/` by directory, so this file names none.
@@ -142,6 +145,28 @@ fn a_node_type_is_named_by_its_components_alone() {
     }
     let v = violations_typed(&tree, None, &[("of_a", "kind_a"), ("of_b", "kind_b")]);
     assert_eq!(v, ["crates/mr-parts/components/of_b/mod.rs names nodes/kind_a"]);
+}
+
+/// A renderer written as a Rust program says its components' names to the structure it builds,
+/// and reaches into none by path; the same words elsewhere are a violation.
+#[test]
+fn a_program_names_components_only_as_a_graph_file_does() {
+    let tree = root().join("target/binding/programs");
+    let _ = fs::remove_dir_all(&tree);
+    for (file, text) in [
+        ("components/some_part/mod.rs", "pub fn shared() {}\n"),
+        ("programs/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
+        ("programs/reaches.rs", "use mr_parts::components::some_part::shared;\n"),
+        ("src/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
+    ] {
+        let file = tree.join(PARTS).join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let mut v = violations_typed(&tree, None, &[]);
+    v.sort();
+    let named = |f: &str| format!("crates/mr-parts/{f} names components/some_part");
+    assert_eq!(v, [named("programs/reaches.rs"), named("src/says.rs")]);
 }
 
 /// The words the core never says (lower case), with what each would name.

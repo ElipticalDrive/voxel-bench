@@ -6,6 +6,8 @@
 //! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() ->
 //! Vec<crate::Dimensions>`, `pub fn frame_numbers() -> Vec<crate::FrameNumber>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a world's
 //! `pub fn world() -> crate::World` (worlds are the program's, not the library's: not in `PARTS`).
+//! Beside the parts, every `programs/<name>.rs` is a renderer written as a Rust program: a module
+//! with `pub fn program(s: &mr_core::Structure)`.
 use std::{env, fmt::Write as _, fs, path::Path};
 
 fn main() {
@@ -104,6 +106,22 @@ fn main() {
         writeln!(code, "}}").unwrap();
         writeln!(linked, "}}").unwrap();
     }
+    let mut programs = String::new();
+    let base = Path::new(&manifest).join("programs");
+    println!("cargo::rerun-if-changed={}", base.display());
+    let mut found: Vec<_> = fs::read_dir(&base).map_or(vec![], |d| d.flatten().map(|e| e.path()).collect());
+    found.retain(|p| p.extension().is_some_and(|x| x == "rs"));
+    found.sort();
+    writeln!(code, "mod programs {{").unwrap();
+    for path in &found {
+        let name = path.file_stem().unwrap().to_str().expect("program names are UTF-8");
+        let (module, path) = (name.replace('-', "_"), path.display().to_string());
+        // A knob's value may lie near a constant of mathematics without being it.
+        writeln!(code, "    #[allow(clippy::approx_constant)]\n    #[path = {path:?}]\n    pub mod {module};").unwrap();
+        writeln!(programs, "        Written {{ name: {name:?}, text: include_str!({path:?}), program: programs::{module}::program }},").unwrap();
+    }
+    writeln!(code, "}}").unwrap();
+    writeln!(code, "/// Every renderer written as a Rust program (`programs/`), by name.\npub fn programs() -> Vec<Written> {{\n    vec![\n{programs}    ]\n}}").unwrap();
     writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,

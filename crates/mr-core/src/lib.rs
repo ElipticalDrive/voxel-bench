@@ -28,6 +28,7 @@ pub mod remake;
 pub mod renderer;
 pub mod requested;
 pub mod speed;
+pub mod structure;
 pub mod tally;
 pub mod wire;
 pub mod worker;
@@ -39,6 +40,7 @@ pub use backend::{
 pub use compile::{BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Options, Program, REPLACES, SwapCheck, refuse};
 pub use graph::Graph;
 pub use open_calls::OpenCalls;
+pub use structure::Structure;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Container, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Func, Group, InPort, Io, Kind, NodeRef,

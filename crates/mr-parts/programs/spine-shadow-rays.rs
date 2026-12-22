@@ -1,0 +1,30 @@
+//! The renderer of `graphs/spine-shadow-rays.graph`, as a Rust program building its structure.
+//!
+//! Made from that file, not written by hand; made again (DIR: this file's directory) by
+//! `multirenderer program graphs/spine-shadow-rays.graph DIR`.
+use mr_core::structure::Structure;
+
+/// Builds it in `s`.
+pub fn program(s: &Structure) {
+    let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
+    let world = s.input("world").named("world");
+    let cam = s.node("pinhole_camera").named("cam");
+    let store = s.node("dense_grid").named("store");
+    let walk = s.node("dda").named("walk");
+    let prim = s.node("primary").named("prim");
+    let shade = s.node("shadow_rays").named("shade");
+    cam.read("view", view);
+    store.read("changes", world);
+    walk.read("volume", store.out("volume"));
+    prim.read("camera", cam.out("camera"));
+    prim.read("query", walk.out("query"));
+    shade.read("hits", prim.out("hits"));
+    shade.read("materials", world);
+    shade.read("sky", world);
+    shade.read("lights", world);
+    shade.read("camera", cam.out("camera"));
+    shade.read("query", walk.out("query"));
+    prim.read("view", view);
+    shade.read("view", view);
+    s.output(shade.out("colour")).named("image");
+}

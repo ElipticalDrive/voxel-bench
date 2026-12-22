@@ -38,6 +38,23 @@ impl Content {
         Ok(Content { header, graph })
     }
 
+    /// Read from the file at `path`: a graph file's text, or the structure a Rust program of the
+    /// library (`mr_parts::programs`) builds, its head comment as the leading comment; with
+    /// how many comments it does not keep. A program is run as this editor was built with it, so
+    /// one it was not built with is refused.
+    pub fn read(path: &Path) -> Result<(Content, usize), String> {
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        if !is_program(path) {
+            return Ok((Content::parse(&text)?, dropped_comments(&text)));
+        }
+        let built = mr_parts::programs().into_iter().find(|p| p.text == text);
+        let built = built.ok_or("a Rust program other than those this editor was built with: put it in crates/mr-parts/programs and build the editor again")?;
+        let s = mr_core::Structure::default();
+        (built.program)(&s);
+        let header = text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
+        Ok((Content { header, graph: s.graph_in(&mr_parts::library())? }, 0))
+    }
+
     /// The file's text.
     pub fn text(&self) -> String {
         format!("{}{}", self.header, self.graph)
@@ -48,6 +65,11 @@ impl Content {
         let lines = self.header.lines().map(|l| l.trim_start().strip_prefix('#').unwrap_or("").trim());
         lines.collect::<Vec<_>>().join("\n").trim().to_string()
     }
+}
+
+/// Whether the file at `path` is a Rust program building a structure, not a graph file.
+pub fn is_program(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "rs")
 }
 
 /// The comments of `text` that [`Content`] does not keep: those on and after its first line
@@ -596,23 +618,24 @@ pub struct Document {
 }
 
 impl Document {
-    /// Read from a file, and what saving it would not keep, if anything.
+    /// Read from a file, and what saving it would not keep, if anything. A Rust program is read
+    /// as a copy: what is saved is graph text, never the program.
     pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
         let path = path.into();
         let said = |e: String| format!("{}: {e}", path.display());
-        let text = fs::read_to_string(&path).map_err(|e| said(e.to_string()))?;
-        let content = Content::parse(&text).map_err(said)?;
-        let lost = match dropped_comments(&text) {
+        let (content, dropped) = Content::read(&path).map_err(said)?;
+        let lost = match dropped {
             0 => None,
             n => Some(format!("{}: saving keeps the leading comment only, not the comments on {n} later lines", path.display())),
         };
-        Ok((Document { saved: Some(content.text()), path: Some(path), content, ..Document::default() }, lost))
+        let (path, from) = if is_program(&path) { (None, Some(path)) } else { (Some(path), None) };
+        Ok((Document { saved: Some(content.text()), path, from, content, ..Document::default() }, lost))
     }
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
     pub fn copy_of(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
         let (mut doc, lost) = Document::open(path)?;
-        doc.from = doc.path.take();
+        doc.from = doc.path.take().or(doc.from);
         Ok((doc, lost))
     }
 

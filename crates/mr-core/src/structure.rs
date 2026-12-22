@@ -1,0 +1,501 @@
+//! A renderer's structure as a Rust program builds it: the program creates objects (input
+//! nodes, nodes, kernels, outputs) and hands each a reference to the objects it reads; the
+//! structure it built is a [`Graph`], the same as graph text saying it reads to.
+//!
+//! ```
+//! use mr_core::structure::{Gate, Structure};
+//!
+//! let s = Structure::default();
+//! let k = s.kernel(&["dev", "dev1"]);
+//! let view = s.input("some category").named("view").field("x", 1);
+//! let cam = s.node("some_camera").named("cam").knob("tilt", 0.5);
+//! let walk = s.node("some_walk").within(k).api("some_api").on(&["dev1"]);
+//! cam.read("pose", view);
+//! walk.read("eye", cam.out("eye")).late();
+//! walk.read("rays", cam.out("rays")).asynchronous().knob("waiting", f64::INFINITY);
+//! walk.read("more", cam.out("more")).observe("seen").gate(Gate::default().knob("latency", 20));
+//! s.output(walk.out("hits")).named("shown");
+//! let graph = s.graph().unwrap();
+//! assert_eq!(graph.nodes[1].id, "some_walk");
+//! ```
+//!
+//! An object keeps its place among those of its kind in the order they were created, an edge
+//! in the order of the reads. An object is created before it is read, and may read one created
+//! after it, so cycles are closed by reading.
+//!
+//! **Names.** An object has the name it is given. One given none is named, once the structure
+//! is asked for as a graph, after what it is: a node after its component, an input node after
+//! its type (its words joined by `_`), a kernel after its devices (joined by `_`), an output
+//! after the port it shows (an input node's: that node). Where that name is taken a number
+//! follows it, the first free from 2; objects named so are named in the order they were created,
+//! after every name given. Two objects given one name are refused, for a name says which is
+//! read: input nodes and nodes share theirs, outputs and observed edges theirs, kernels have
+//! their own.
+
+use std::{cell::RefCell, collections::BTreeSet};
+
+use crate::{
+    Graph, KnobDecl, Library, asynchronous,
+    graph::{EdgeSpec, End, GateSpec, INPUT_PORT, InputSpec, NodeSpec},
+    model::knob_value,
+};
+
+mod written;
+pub use written::written;
+
+/// A value given to a knob or a field: a number, or the name of one of the knob's modes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    /// The number itself.
+    Number(f64),
+    /// A mode by name, or a number in words: what graph text writes after `=`.
+    Word(String),
+}
+
+impl From<f64> for Setting {
+    fn from(v: f64) -> Setting {
+        Setting::Number(v)
+    }
+}
+
+impl From<i32> for Setting {
+    fn from(v: i32) -> Setting {
+        Setting::Number(v.into())
+    }
+}
+
+impl From<&str> for Setting {
+    fn from(v: &str) -> Setting {
+        Setting::Word(v.into())
+    }
+}
+
+type Settings = Vec<(String, Setting)>;
+
+/// The numbers `set` gives the knobs `decls` declares.
+fn numbers(set: &Settings, decls: &[KnobDecl]) -> Result<Vec<(String, f64)>, String> {
+    let number = |(name, v): &(String, Setting)| {
+        let v = match v {
+            Setting::Number(v) => *v,
+            Setting::Word(w) => knob_value(decls, name, w)?,
+        };
+        Ok((name.clone(), v))
+    };
+    set.iter().map(number).collect()
+}
+
+/// What an edge or an output reads, by place.
+#[derive(Clone, Debug)]
+enum Source {
+    Input(usize),
+    Node(usize, String),
+}
+
+struct MadeKernel {
+    name: Option<String>,
+    devices: Vec<String>,
+}
+
+struct MadeInput {
+    name: Option<String>,
+    ty: String,
+    fields: Settings,
+}
+
+struct MadeNode {
+    name: Option<String>,
+    component: String,
+    knobs: Settings,
+    kernel: Option<usize>,
+    api: Option<String>,
+    on: Vec<String>,
+}
+
+struct MadeEdge {
+    from: Source,
+    to: usize,
+    port: String,
+    marks: Vec<Mark>,
+    knobs: Settings,
+    gates: Vec<Gate>,
+    observe: Option<String>,
+}
+
+struct MadeOutput {
+    name: Option<String>,
+    from: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Fuse,
+    Apart,
+    Iterated,
+    Late,
+    Async,
+}
+
+#[derive(Default)]
+struct Made {
+    kernels: Vec<MadeKernel>,
+    inputs: Vec<MadeInput>,
+    nodes: Vec<MadeNode>,
+    edges: Vec<MadeEdge>,
+    outputs: Vec<MadeOutput>,
+    /// What was asked that no structure is, in words.
+    wrong: Vec<String>,
+}
+
+/// A structure being built: its objects are created here and refer to one another.
+#[derive(Default)]
+pub struct Structure {
+    made: RefCell<Made>,
+}
+
+/// A kernel of a [`Structure`].
+#[derive(Clone, Copy)]
+pub struct Kernel<'s> {
+    of: &'s Structure,
+    at: usize,
+}
+
+/// An input node of a [`Structure`]; read as it stands, it is its one output.
+#[derive(Clone, Copy)]
+pub struct Input<'s> {
+    of: &'s Structure,
+    at: usize,
+}
+
+/// A node of a [`Structure`].
+#[derive(Clone, Copy)]
+pub struct Node<'s> {
+    of: &'s Structure,
+    at: usize,
+}
+
+/// A reference to what an object of a [`Structure`] gives: what another reads.
+#[derive(Clone)]
+pub struct Output<'s> {
+    of: &'s Structure,
+    from: Source,
+}
+
+/// An edge of a [`Structure`]: one port reading one output. It has one mark at most.
+#[derive(Clone, Copy)]
+pub struct Edge<'s> {
+    of: &'s Structure,
+    at: usize,
+}
+
+/// An output node of a [`Structure`].
+#[derive(Clone, Copy)]
+pub struct Shown<'s> {
+    of: &'s Structure,
+    at: usize,
+}
+
+/// A gate to stand on an edge ([`crate::gate`]), its knobs at their defaults until set.
+#[derive(Clone, Debug, Default)]
+pub struct Gate {
+    knobs: Settings,
+}
+
+impl Gate {
+    /// Sets the knob `name`.
+    pub fn knob(mut self, name: &str, value: impl Into<Setting>) -> Gate {
+        self.knobs.push((name.into(), value.into()));
+        self
+    }
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+impl Structure {
+    /// A kernel living on `devices` (slots of the run's device configuration).
+    pub fn kernel(&self, devices: &[&str]) -> Kernel<'_> {
+        let all = &mut self.made.borrow_mut().kernels;
+        all.push(MadeKernel { name: None, devices: owned(devices) });
+        Kernel { of: self, at: all.len() - 1 }
+    }
+
+    /// An input node of the type named `ty` ([`crate::Port::category_name`]).
+    pub fn input(&self, ty: &str) -> Input<'_> {
+        let all = &mut self.made.borrow_mut().inputs;
+        all.push(MadeInput { name: None, ty: ty.into(), fields: vec![] });
+        Input { of: self, at: all.len() - 1 }
+    }
+
+    /// A node: an instance of the component named `component`.
+    pub fn node(&self, component: &str) -> Node<'_> {
+        let all = &mut self.made.borrow_mut().nodes;
+        let component = component.into();
+        all.push(MadeNode { name: None, component, knobs: vec![], kernel: None, api: None, on: vec![] });
+        Node { of: self, at: all.len() - 1 }
+    }
+
+    /// An output node handing what `from` gives to the caller.
+    pub fn output<'s>(&'s self, from: impl Into<Output<'s>>) -> Shown<'s> {
+        let from = from.into();
+        self.own(from.of, "an output shows");
+        let all = &mut self.made.borrow_mut().outputs;
+        all.push(MadeOutput { name: None, from: from.from });
+        Shown { of: self, at: all.len() - 1 }
+    }
+
+    /// Notes an object handed over by another structure, `of`.
+    fn own(&self, of: &Structure, what: &str) {
+        if !std::ptr::eq(self, of) {
+            self.made.borrow_mut().wrong.push(format!("{what} an object of another structure"));
+        }
+    }
+
+    /// The structure as a graph, every value a number.
+    pub fn graph(&self) -> Result<Graph, String> {
+        self.graph_with(None)
+    }
+
+    /// [`Structure::graph`], a knob's value also given as the name of one of its modes, as
+    /// `lib`'s components declare them.
+    pub fn graph_in(&self, lib: &Library) -> Result<Graph, String> {
+        self.graph_with(Some(lib))
+    }
+
+    fn graph_with(&self, lib: Option<&Library>) -> Result<Graph, String> {
+        let made = self.made.borrow();
+        if let Some(wrong) = made.wrong.first() {
+            return Err(wrong.clone());
+        }
+        let given = made.kernels.iter().map(|k| (k.name.as_ref(), k.devices.join("_")));
+        let kernels = names("kernel", given, [])?;
+        // Input nodes and nodes are named together, input nodes first.
+        let given = made.inputs.iter().map(|i| (i.name.as_ref(), i.ty.split_whitespace().collect::<Vec<_>>().join("_")));
+        let given = given.chain(made.nodes.iter().map(|n| (n.name.as_ref(), n.component.clone())));
+        let mut inputs = names("input node or node", given, [])?;
+        let nodes = inputs.split_off(made.inputs.len());
+        let end = |from: &Source| match from {
+            Source::Input(at) => End { node: inputs[*at].clone(), port: INPUT_PORT.into() },
+            Source::Node(at, port) => End { node: nodes[*at].clone(), port: port.clone() },
+        };
+        let given = made.outputs.iter().map(|o| {
+            let shown = end(&o.from);
+            (o.name.as_ref(), if matches!(o.from, Source::Input(_)) { shown.node } else { shown.port })
+        });
+        let outputs = names("output or observed edge", given, made.edges.iter().filter_map(|e| e.observe.as_ref()))?;
+
+        let mut g = Graph::default();
+        for (k, name) in made.kernels.iter().zip(&kernels) {
+            g.kernels.push((name.clone(), k.devices.clone()));
+        }
+        for (i, name) in made.inputs.iter().zip(&inputs) {
+            let fields = numbers(&i.fields, &[]).map_err(|e| format!("input node `{name}`: {e}"))?;
+            g.inputs.push(InputSpec { name: name.clone(), ty: i.ty.clone(), fields, knobs: vec![] });
+        }
+        for (n, name) in made.nodes.iter().zip(&nodes) {
+            let decls = lib.and_then(|l| l.component(&n.component)).map_or(vec![], |c| c.knobs);
+            g.nodes.push(NodeSpec {
+                id: name.clone(),
+                component: n.component.clone(),
+                knobs: numbers(&n.knobs, &decls).map_err(|e| format!("node `{name}`: {e}"))?,
+                kernel: n.kernel.map(|k| kernels[k].clone()),
+                api: n.api.clone(),
+                on: n.on.clone(),
+            });
+        }
+        for e in &made.edges {
+            let (from, to) = (end(&e.from), End { node: nodes[e.to].clone(), port: e.port.clone() });
+            let said = |why: String| format!("edge {from} -> {to}: {why}");
+            if e.marks.len() > 1 {
+                return Err(said(format!("marked more than once ({:?})", e.marks)));
+            }
+            let is = |m: Mark| e.marks.contains(&m);
+            let decls = if is(Mark::Async) { asynchronous::KNOBS } else { &[] };
+            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)? });
+            g.edges.push(EdgeSpec {
+                fuse: (is(Mark::Fuse) || is(Mark::Apart)).then(|| is(Mark::Fuse)),
+                iterated: is(Mark::Iterated),
+                late: is(Mark::Late),
+                asynchronous: is(Mark::Async),
+                knobs: numbers(&e.knobs, decls).map_err(said)?,
+                gates: e.gates.iter().map(gate).collect::<Result<_, String>>().map_err(said)?,
+                observe: e.observe.clone(),
+                from,
+                to,
+            });
+        }
+        for (o, name) in made.outputs.iter().zip(outputs) {
+            g.outputs.push((name, end(&o.from)));
+        }
+        said_by_text(&g)?;
+        Ok(g)
+    }
+}
+
+/// Refuses a graph its own text does not read back to: one holding a name graph text cannot
+/// (with a space in it, say), or something only the system sets.
+fn said_by_text(g: &Graph) -> Result<(), String> {
+    let text = g.to_string();
+    match Graph::parse(&text) {
+        Ok(read) if read == *g => Ok(()),
+        Ok(_) => Err(format!("graph text cannot say this structure; it would read as another:\n{text}")),
+        Err(e) => Err(format!("graph text cannot say this structure ({e}):\n{text}")),
+    }
+}
+
+/// The names of the objects `made` of one kind (each: the name given, what it is), beside the
+/// names `others`: the module's rule.
+fn names<'a>(
+    kind: &str,
+    made: impl Iterator<Item = (Option<&'a String>, String)>,
+    others: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<String>, String> {
+    let made: Vec<_> = made.collect();
+    let mut taken = BTreeSet::new();
+    for name in others.into_iter().chain(made.iter().filter_map(|m| m.0)) {
+        if !taken.insert(name.clone()) {
+            return Err(format!("more than one {kind} named `{name}`"));
+        }
+    }
+    let mut name = |(given, is): (Option<&String>, String)| match given {
+        Some(name) => name.clone(),
+        None => {
+            let numbered = (2..).map(|n| format!("{is}{n}"));
+            let free = std::iter::once(is.clone()).chain(numbered).find(|n| !taken.contains(n)).expect("endless");
+            taken.insert(free.clone());
+            free
+        }
+    };
+    Ok(made.into_iter().map(&mut name).collect())
+}
+
+impl Kernel<'_> {
+    /// Names it.
+    pub fn named(self, name: &str) -> Self {
+        self.of.made.borrow_mut().kernels[self.at].name = Some(name.into());
+        self
+    }
+}
+
+impl Input<'_> {
+    /// Names it.
+    pub fn named(self, name: &str) -> Self {
+        self.of.made.borrow_mut().inputs[self.at].name = Some(name.into());
+        self
+    }
+
+    /// Gives its value, before the caller sets one, with the field `name` set.
+    pub fn field(self, name: &str, value: impl Into<Setting>) -> Self {
+        self.of.made.borrow_mut().inputs[self.at].fields.push((name.into(), value.into()));
+        self
+    }
+}
+
+impl<'s> From<Input<'s>> for Output<'s> {
+    fn from(i: Input<'s>) -> Output<'s> {
+        Output { of: i.of, from: Source::Input(i.at) }
+    }
+}
+
+impl<'s> Node<'s> {
+    fn with(self, set: impl FnOnce(&mut MadeNode)) -> Self {
+        set(&mut self.of.made.borrow_mut().nodes[self.at]);
+        self
+    }
+
+    /// Names it.
+    pub fn named(self, name: &str) -> Self {
+        self.with(|n| n.name = Some(name.into()))
+    }
+
+    /// Sets its knob `name`.
+    pub fn knob(self, name: &str, value: impl Into<Setting>) -> Self {
+        self.with(|n| n.knobs.push((name.into(), value.into())))
+    }
+
+    /// Puts it in the kernel `kernel` (else it is in the default one).
+    pub fn within(self, kernel: Kernel<'s>) -> Self {
+        self.of.own(kernel.of, "a node is put in");
+        self.with(|n| n.kernel = Some(kernel.at))
+    }
+
+    /// States the API it runs in.
+    pub fn api(self, name: &str) -> Self {
+        self.with(|n| n.api = Some(name.into()))
+    }
+
+    /// States its devices, among its kernel's; several split it.
+    pub fn on(self, devices: &[&str]) -> Self {
+        self.with(|n| n.on = owned(devices))
+    }
+
+    /// What its output port `port` gives.
+    pub fn out(self, port: &str) -> Output<'s> {
+        Output { of: self.of, from: Source::Node(self.at, port.into()) }
+    }
+
+    /// Hands its input port `port` a reference to `from`: the edge between them.
+    pub fn read(self, port: &str, from: impl Into<Output<'s>>) -> Edge<'s> {
+        let from = from.into();
+        self.of.own(from.of, "a node reads");
+        let all = &mut self.of.made.borrow_mut().edges;
+        let (marks, knobs, gates) = (vec![], vec![], vec![]);
+        all.push(MadeEdge { from: from.from, to: self.at, port: port.into(), marks, knobs, gates, observe: None });
+        Edge { of: self.of, at: all.len() - 1 }
+    }
+}
+
+impl Edge<'_> {
+    fn with(self, set: impl FnOnce(&mut MadeEdge)) -> Self {
+        set(&mut self.of.made.borrow_mut().edges[self.at]);
+        self
+    }
+
+    /// Marks it `fuse`: it must be fused.
+    pub fn fuse(self) -> Self {
+        self.with(|e| e.marks.push(Mark::Fuse))
+    }
+
+    /// Marks it `apart`: it is never fused.
+    pub fn apart(self) -> Self {
+        self.with(|e| e.marks.push(Mark::Apart))
+    }
+
+    /// Marks it `iterated`: its value is read in the next round.
+    pub fn iterated(self) -> Self {
+        self.with(|e| e.marks.push(Mark::Iterated))
+    }
+
+    /// Marks it `late`: the value read is the one before.
+    pub fn late(self) -> Self {
+        self.with(|e| e.marks.push(Mark::Late))
+    }
+
+    /// Marks it `async`: its producer runs at its own pace.
+    pub fn asynchronous(self) -> Self {
+        self.with(|e| e.marks.push(Mark::Async))
+    }
+
+    /// Sets its knob `name`, one its mark declares.
+    pub fn knob(self, name: &str, value: impl Into<Setting>) -> Self {
+        self.with(|e| e.knobs.push((name.into(), value.into())))
+    }
+
+    /// Hands its value to the caller under `name`.
+    pub fn observe(self, name: &str) -> Self {
+        self.with(|e| e.observe = Some(name.into()))
+    }
+
+    /// Puts a gate on it, after those it has.
+    pub fn gate(self, gate: Gate) -> Self {
+        self.with(|e| e.gates.push(gate))
+    }
+}
+
+impl Shown<'_> {
+    /// Names it.
+    pub fn named(self, name: &str) -> Self {
+        self.of.made.borrow_mut().outputs[self.at].name = Some(name.into());
+        self
+    }
+}

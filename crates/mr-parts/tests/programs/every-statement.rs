@@ -1,0 +1,54 @@
+//! The renderer of `crates/mr-parts/tests/programs/every-statement.graph`, as a Rust program building its structure.
+//!
+//! Made from that file, not written by hand; made again (DIR: this file's directory) by
+//! `multirenderer program crates/mr-parts/tests/programs/every-statement.graph DIR`.
+use mr_core::structure::{Gate, Structure};
+
+/// Builds it in `s`.
+pub fn program(s: &Structure) {
+    s.kernel(&["dev"]).named("k");
+    let both_of = s.kernel(&["dev", "dev1"]).named("both-of");
+    s.kernel(&["dev2"]).named("idle");
+    let view = s.input("some category")
+        .named("view")
+        .field("x", 1)
+        .field("y", 2.5)
+        .field("far", -3e38);
+    let for_2 = s.input("other").named("for");
+    s.input("other").named("unread");
+    let cam = s.node("some_camera")
+        .named("cam")
+        .knob("tilt", 1)
+        .knob("roll", -0.0)
+        .knob("tilt", 0.1);
+    let n2nd = s.node("some_walk").named("2nd").within(both_of).api("some_api").on(&["dev1"]);
+    let split = s.node("some_walk")
+        .named("split")
+        .within(both_of)
+        .on(&["dev", "dev1"])
+        .knob("a", 1)
+        .knob("b", 2)
+        .knob("c", 3)
+        .knob("d", 4)
+        .knob("e", 5)
+        .knob("f", 6)
+        .knob("g", 7);
+    s.node("some_walk").named("alone").api("some_api");
+    cam.read("pose", view);
+    split.read("pose", view);
+    split.read("camera", cam.out("camera")).fuse();
+    split.read("rays", cam.out("rays")).apart();
+    split.read("last", split.out("next")).iterated();
+    n2nd.read("kept", split.out("next")).late();
+    n2nd.read("changes", cam.out("chunks")).asynchronous().knob("waiting", f64::INFINITY);
+    split.read("changes", cam.out("chunks"))
+        .asynchronous()
+        .knob("waiting", 3)
+        .observe("chunks")
+        .gate(Gate::default())
+        .gate(Gate::default().knob("latency", 20))
+        .gate(Gate::default().knob("latency", 5).knob("bandwidth", 12.5));
+    n2nd.read("lights", for_2).observe("lights");
+    s.output(split.out("out")).named("shown");
+    s.output(for_2).named("given");
+}

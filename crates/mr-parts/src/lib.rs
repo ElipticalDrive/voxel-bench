@@ -18,6 +18,17 @@ macro_rules! far {
     };
 }
 
+/// A renderer written as a Rust program (`programs/<name>.rs`), built into the library.
+#[derive(Clone, Copy)]
+pub struct Written {
+    /// Its file's name, without the extension.
+    pub name: &'static str,
+    /// Its file's text, as built in.
+    pub text: &'static str,
+    /// Builds its structure in the one given.
+    pub program: fn(&mr_core::Structure),
+}
+
 /// A way to steer values of one stored type as a viewpoint (an eye and a point looked at), as
 /// a fly window does; edge types offer them (`viewpoints()` in their `mod.rs`), found by type.
 #[derive(Clone, Copy)]
