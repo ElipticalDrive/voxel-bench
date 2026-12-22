@@ -108,7 +108,8 @@ fn calls_nested_three_deep_from_many_threads_start_no_more_threads_than_cores() 
         }
     });
     let most = most.into_inner();
-    assert!((1..=TOKENS).contains(&most), "{most} threads alive at once on {TOKENS} cores");
+    // The callers step tasks too, so a loaded machine may finish before any thread starts.
+    assert!(most <= TOKENS, "{most} threads alive at once on {TOKENS} cores");
 }
 
 #[test]
