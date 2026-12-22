@@ -33,7 +33,7 @@
 //! says so in a third head line). None changed is a failure ([`unchanged`]): the technique and
 //! its reference both did nothing where checked, and the record would read as exact while
 //! comparing the identity with the identity (but at an end of a knob's range, where the
-//! identity may be what the setting means: [`verdict_of`]). It is written only when asked
+//! identity may be what the setting means: [`verdict`]). It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
@@ -163,7 +163,7 @@ impl std::fmt::Display for Judged {
 }
 
 /// The component a key is of: its first words, before ` vs ` ([`key`]).
-pub fn component_of(key: &str) -> &str {
+pub(crate) fn component_of(key: &str) -> &str {
     key.split_once(" vs ").map_or(key, |(c, _)| c)
 }
 
@@ -262,7 +262,7 @@ impl Checked {
 
     /// Knows the components of `lib`, so a key fed by them alone can be aside, and the parts
     /// its types state, so a key of another library is told.
-    pub fn knowing(mut self, lib: &crate::Library) -> Checked {
+    pub(crate) fn knowing(mut self, lib: &crate::Library) -> Checked {
         self.3 = lib.components().iter().map(|c| c.0.to_string()).collect();
         for c in lib.components().iter().filter_map(|(n, _)| lib.component(n)) {
             let parts = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.parts.as_ref());
@@ -273,7 +273,7 @@ impl Checked {
 
     /// Whether key `key` names a part (`PORT gives no PART`, `PORT holds no PART`) the known
     /// library's types do not state.
-    pub fn of_another_library(&self, key: &str) -> bool {
+    fn of_another_library(&self, key: &str) -> bool {
         let inside = split_fed(key).0;
         let inside = inside.split_once(" (").map_or("", |(_, r)| r.strip_suffix(')').unwrap_or(r));
         let part = |s: &str| s.split_once(" gives no ").or_else(|| s.split_once(" holds no ")).map(|(_, p)| p.to_string());
@@ -282,7 +282,7 @@ impl Checked {
 
     /// Whether recorded key `key`, given by no score now, is aside: fed by components all of
     /// them still in the library, and given now apart from its providers (fed by others).
-    pub fn aside(&self, key: &str) -> bool {
+    pub(crate) fn aside(&self, key: &str) -> bool {
         let (apart, fed) = split_fed(key);
         !fed.is_empty() && fed.iter().all(|c| self.3.contains(*c)) && self.2.contains(&apart)
     }
@@ -291,7 +291,7 @@ impl Checked {
     /// [`Checked::aside`]): of this library, its component ran, no
     /// score of it at the key's placement went unchecked, and the key was recorded on devices
     /// the placement ran on now (where no score of the placement was checked, on any).
-    pub fn judges(&self, key: &str) -> bool {
+    pub(crate) fn judges(&self, key: &str) -> bool {
         let placement = placement_of(key);
         let here = || {
             let after = key.split_once(" (").map_or("", |(_, r)| &r[placement.len()..]);
@@ -303,14 +303,10 @@ impl Checked {
 
 /// A score's outcome as recorded, if it is recorded, and judged against the record `was`: one
 /// that compared no element is no score, not checked (as the fuzz counts it), never recorded.
-pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>) -> (Option<Recorded>, Verdict) {
-    verdict_of(was, outcome, false)
-}
-
-/// [`verdict`], with `identity` an output that changed none of an input's elements may stand
+/// With `identity` an output that changed none of an input's elements may stand
 /// (a score at an end of a knob's range, [`crate::check::Score::end`], where giving the input
 /// back may be what the setting means; the reference judges it).
-pub fn verdict_of(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>, identity: bool) -> (Option<Recorded>, Verdict) {
+pub(crate) fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>, identity: bool) -> (Option<Recorded>, Verdict) {
     match outcome {
         Err(e) if e.unreachable => (None, Verdict::Unchecked(e.why.clone())),
         Err(e) => (None, Verdict::Failed(e.why.clone())),
@@ -435,7 +431,7 @@ pub fn files(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
 /// (`COMPONENT.txt`, through a file beside it, so a stop never leaves half): of the components
 /// in `only` (all when none), only files whose text changed are written, and the file of one
 /// with no text is removed.
-pub fn write_per_component(dir: &Path, texts: &BTreeMap<String, String>, only: Option<&[&str]>) -> Result<(), String> {
+pub(crate) fn write_per_component(dir: &Path, texts: &BTreeMap<String, String>, only: Option<&[&str]>) -> Result<(), String> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let asked = |c: &str| only.is_none_or(|o| o.contains(&c));
     std::fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
@@ -591,7 +587,7 @@ impl Records {
             .map(|s| {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
-                let (now, verdict) = verdict_of(was.as_ref(), &s.outcome, s.end);
+                let (now, verdict) = verdict(was.as_ref(), &s.outcome, s.end);
                 let verdict = beyond(lib, s).map_or(verdict, Verdict::Failed);
                 Judged { key, now, was, verdict }
             })
@@ -744,12 +740,12 @@ mod tests {
         let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
         let was = vec![Output { name: "out".into(), equal: 3, total: 3, kinds: vec![], changed: vec![] }];
         for w in [None, Some(&was)] {
-            let (now, v) = verdict(w, &Ok(none.clone()));
+            let (now, v) = verdict(w, &Ok(none.clone()), false);
             assert!(now.is_none() && matches!(&v, Verdict::Unchecked(why) if why == NO_SCORE), "{v:?}");
         }
         let mut one = Compared::new("out", &stored);
         one.add_any(&[1], &[&[1]]);
-        let (now, v) = verdict(None, &Ok(Ideal { equal: 1, total: 1, outputs: vec![one], ..Default::default() }));
+        let (now, v) = verdict(None, &Ok(Ideal { equal: 1, total: 1, outputs: vec![one], ..Default::default() }), false);
         assert!(now.is_some() && matches!(v, Verdict::New), "{v:?}");
     }
 
@@ -802,11 +798,11 @@ mod tests {
         out.add_changed("in", &[1, 2], &[1, 2]);
         let ideal = Ideal { equal: 2, total: 2, outputs: vec![out.clone()], ..Default::default() };
         for was in [None, Some(&recorded(&ideal))] {
-            let (now, v) = verdict(was, &Ok(ideal.clone()));
+            let (now, v) = verdict(was, &Ok(ideal.clone()), false);
             assert!(now.is_some() && matches!(&v, Verdict::Failed(why) if why.contains("changed=0/2 of in") && why.contains("did nothing on the probe") && why.contains("knob values that do something")), "{v:?}");
         }
         out.add_changed("in", &[1, 2], &[1, 3]);
-        let (_, v) = verdict(None, &Ok(Ideal { equal: 2, total: 2, outputs: vec![out], ..Default::default() }));
+        let (_, v) = verdict(None, &Ok(Ideal { equal: 2, total: 2, outputs: vec![out], ..Default::default() }), false);
         assert!(matches!(v, Verdict::New), "{v:?}");
     }
 

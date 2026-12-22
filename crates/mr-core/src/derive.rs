@@ -24,12 +24,12 @@ pub type Runner = fn(&mut dyn DynNode, &mut Io<'_>) -> bool;
 
 /// The elements of a value, one per index, for code of the host reading them one by one: a
 /// `Vec` of the element type (as [`Any`]), and how many.
-pub type Elements = fn(&Value) -> (&dyn Any, usize);
+pub(crate) type Elements = fn(&Value) -> (&dyn Any, usize);
 
 /// A value from its elements, one per index in order (a boxed `Vec` of the element type), written
 /// over rows `[first, end]` of a grid `[w, h]` (items: `[n, 1]` and `[0, 1]`; once a run:
 /// `[1, 1]` and `[0, 1]`).
-pub type Collect = fn(grid: [u32; 2], rows: [u32; 2], elements: Box<dyn Any>) -> Value;
+pub(crate) type Collect = fn(grid: [u32; 2], rows: [u32; 2], elements: Box<dyn Any>) -> Value;
 
 /// What a made dynamic form reads besides its node and values: the function's facts, the inputs
 /// it reads in argument order, and the stored form of each input's and output's value.

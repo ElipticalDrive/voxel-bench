@@ -15,7 +15,7 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 struct Node(BTreeMap<[i32; 3], u16>);
 
 /// The blocks merging `cells`.
-pub fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Block> {
+pub(crate) fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Block> {
     // The cells by (z, y, x).
     let mut left: BTreeMap<[i32; 3], u16> = cells.iter().map(|(c, &m)| ([c[2], c[1], c[0]], m)).collect();
     let mut out = vec![];

@@ -57,7 +57,7 @@ pub fn dir_of(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 }
 
 /// The file eframe keeps its part in.
-pub fn eframe_file(dir: &Path) -> PathBuf {
+pub(crate) fn eframe_file(dir: &Path) -> PathBuf {
     dir.join("editor.ron")
 }
 
@@ -75,7 +75,7 @@ impl Default for Scales {
 }
 
 impl Scales {
-    pub const RANGE: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+    pub(crate) const RANGE: std::ops::RangeInclusive<f32> = 0.5..=3.0;
 
     /// `s`, if it is a scale.
     pub fn one(s: f32) -> Result<f32, String> {
@@ -330,7 +330,7 @@ struct Left {
 }
 
 /// The directory kept in, by one editor.
-pub struct Store {
+pub(crate) struct Store {
     dir: PathBuf,
     /// What each file holds.
     written: HashMap<&'static str, String>,
@@ -384,7 +384,7 @@ impl Store {
 
     /// Gives `editor` what is kept: the graphs at `paths` open, or those that were where none
     /// are named, and every graph a draft was left of.
-    pub fn restore(&mut self, editor: &mut Editor, paths: &[String]) {
+    pub(crate) fn restore(&mut self, editor: &mut Editor, paths: &[String]) {
         if let Some(s) = self.read(editor, SCALES, Scales::parse) {
             editor.scales = s;
         }

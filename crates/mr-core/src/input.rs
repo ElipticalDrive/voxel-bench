@@ -258,7 +258,7 @@ impl std::fmt::Display for InputElement {
 /// What a program's caller set at one input node ([`crate::Program::inputs_set`]): the value set
 /// whole last, if any, and the fields set since, each once with its latest value.
 #[derive(Clone, Debug, PartialEq)]
-pub struct InputSet {
+pub(crate) struct InputSet {
     /// The input node's name.
     pub name: String,
     /// The value set whole, what it is made of and its stored words, last time it was.

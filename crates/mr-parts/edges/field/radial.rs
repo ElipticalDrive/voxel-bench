@@ -17,7 +17,7 @@ use mr_core::{KnobDecl, Knobs};
 use crate::image::Rgb;
 
 /// The most samples.
-pub const MOST: u32 = 16;
+pub(crate) const MOST: u32 = 16;
 
 /// The knobs of a zoom blur.
 pub const KNOBS: [KnobDecl; 4] = [
@@ -53,7 +53,7 @@ pub const KNOBS: [KnobDecl; 4] = [
 
 /// The knobs as the blur reads them, whole numbers.
 #[derive(Debug)]
-pub struct Radial {
+pub(crate) struct Radial {
     /// 1 ..= [`MOST`].
     pub samples: u32,
     /// The strength in 256ths, 0 ..= 256.
@@ -81,7 +81,7 @@ impl Radial {
 
     /// The divisor of the offsets, `256 (samples - 1)`, 1 for one sample.
     #[inline]
-    pub fn den(&self) -> i32 {
+    pub(crate) fn den(&self) -> i32 {
         (256 * (self.samples as i32 - 1)).max(1)
     }
 }

@@ -57,7 +57,7 @@ pub enum Choice {
 
 impl Choice {
     /// Whether an entry is put in or taken out, the picker staying open.
-    pub fn several(&self) -> bool {
+    pub(crate) fn several(&self) -> bool {
         matches!(self, Choice::Devices { .. } | Choice::UnitDevices { .. })
     }
 }
@@ -125,7 +125,7 @@ impl Sort {
         Sort { by, down: self.by == by && !self.down }
     }
 
-    pub fn is_default(self) -> bool {
+    pub(crate) fn is_default(self) -> bool {
         self == Sort::default()
     }
 }
@@ -169,7 +169,7 @@ pub struct Card {
 
 /// A card's sketch placed: its rectangle (left, top, right, bottom), each box's rectangle and
 /// name, the wires.
-pub type CardSketch = ([f32; 4], Vec<([f32; 4], String)>, Vec<[[f32; 2]; 2]>);
+type CardSketch = ([f32; 4], Vec<([f32; 4], String)>, Vec<[[f32; 2]; 2]>);
 
 impl Card {
     /// The card of `e`, if it is a graph file read or a world.
@@ -282,11 +282,11 @@ fn shipped() -> Vec<PathBuf> {
 }
 
 /// A file's modification time and size.
-pub type Stamp = (std::time::SystemTime, u64);
+pub(crate) type Stamp = (std::time::SystemTime, u64);
 
 /// The modification time and size of the file at `path`, if it has them; a shipped renderer,
 /// built in, never changes.
-pub fn stamp(path: &Path) -> Option<Stamp> {
+pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     if crate::doc::is_shipped(path) {
         return Some((std::time::SystemTime::UNIX_EPOCH, 0));
     }
@@ -573,7 +573,7 @@ fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
 }
 
 /// Whether a choice is of graph files: its picker is a window of its own.
-pub fn of_files(choice: &Choice) -> bool {
+pub(crate) fn of_files(choice: &Choice) -> bool {
     matches!(choice, Choice::File { .. } | Choice::Copy | Choice::Reference)
 }
 

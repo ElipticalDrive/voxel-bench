@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// A provider's value of open functions as its edge type's trait object holds it: each call of
 /// the trait through it counted in the second field (an edge type implements its trait for it,
 /// forwarding).
-pub struct Indirect<T>(pub T, pub Arc<OpenCalls>);
+pub(crate) struct Indirect<T>(pub T, pub Arc<OpenCalls>);
 
 impl<T> Indirect<T> {
     /// Counts one call through this dynamic form.
@@ -22,6 +22,6 @@ impl<T> Indirect<T> {
 
 /// `value` as its edge type's trait object holds it: in an [`Indirect`], shared, counting in
 /// `calls`.
-pub fn shared<T>(value: T, calls: &Arc<OpenCalls>) -> Arc<Indirect<T>> {
+pub(crate) fn shared<T>(value: T, calls: &Arc<OpenCalls>) -> Arc<Indirect<T>> {
     Arc::new(Indirect(value, calls.clone()))
 }

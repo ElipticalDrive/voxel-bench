@@ -20,7 +20,7 @@ const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0
 struct Node(BTreeMap<[i32; 3], u16>);
 
 /// The quads merging the exposed faces of `cells`, by masks.
-pub fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Quad> {
+pub(crate) fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Quad> {
     let mut out = vec![];
     for normal in SIDES {
         let a = normal.iter().position(|&n| n != 0).expect("an axis");

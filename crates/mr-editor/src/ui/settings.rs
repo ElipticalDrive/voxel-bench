@@ -12,7 +12,7 @@ use crate::{
 };
 
 #[derive(Default)]
-pub struct Settings {
+pub(crate) struct Settings {
     /// The words a heading or a knob's name must have, each anywhere.
     filter: String,
 }

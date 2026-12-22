@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// The declared default of knob `knob` of `component`; `None`: it declares none of that name.
-pub fn knob_default(lib: &Library, component: &str, knob: &str) -> Option<f64> {
+pub(crate) fn knob_default(lib: &Library, component: &str, knob: &str) -> Option<f64> {
     lib.component(component)?.knobs.iter().find(|k| k.name == knob).map(|k| k.default)
 }
 
@@ -418,7 +418,7 @@ impl Described {
     }
 
     /// The viewpoint steering values of type `ty`.
-    pub fn viewpoint(&self, ty: &str) -> Option<&Viewpoint> {
+    pub(crate) fn viewpoint(&self, ty: &str) -> Option<&Viewpoint> {
         let ty = self.stored_type(ty)?;
         self.viewpoints.iter().find(|v| v.ty == ty)
     }
@@ -430,7 +430,7 @@ impl Described {
     }
 
     /// What drives field `field` of an input of type `ty` unless it is typed, if anything does.
-    pub fn driver(&self, ty: &str, field: &str) -> Option<By> {
+    pub(crate) fn driver(&self, ty: &str, field: &str) -> Option<By> {
         if self.viewpoint(ty).is_some_and(|v| v.fields.contains(&field)) {
             return Some(By::Flown);
         }
@@ -443,7 +443,7 @@ impl Described {
     }
 
     /// The devices of a node's unit (those of them this host has).
-    pub fn devices_of(&self, graph: &Graph, unit: Option<&str>) -> Vec<&Device> {
+    pub(crate) fn devices_of(&self, graph: &Graph, unit: Option<&str>) -> Vec<&Device> {
         match unit {
             None => self.host().into_iter().collect(),
             Some(k) => {

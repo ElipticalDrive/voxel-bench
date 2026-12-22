@@ -6,13 +6,11 @@
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// A number of either width: the operations a reference's formula uses.
-pub trait Real: Copy + PartialOrd + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self> + Neg<Output = Self> {
+pub(crate) trait Real: Copy + PartialOrd + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self> + Neg<Output = Self> {
     /// The constant or knob `x` at this width (an f32 correctly rounded from it).
     fn of(x: f64) -> Self;
     /// The value at f32, rounded once.
     fn f32(self) -> f32;
-    /// The value at f64 (exact).
-    fn f64(self) -> f64;
     /// The larger, as f32::max.
     fn max(self, other: Self) -> Self;
     /// The smaller, as f32::min.
@@ -29,9 +27,6 @@ macro_rules! real {
             }
             fn f32(self) -> f32 {
                 self as f32
-            }
-            fn f64(self) -> f64 {
-                self as f64
             }
             fn max(self, other: Self) -> Self {
                 <$t>::max(self, other)

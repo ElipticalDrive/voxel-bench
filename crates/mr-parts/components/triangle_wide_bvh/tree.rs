@@ -20,11 +20,11 @@ pub struct Tree {
 pub const NONE: u32 = u32::MAX;
 /// A child word of a leaf: this bit, the count of items in bits 28 to 30, the first item (in
 /// [`Tree::order`]) below; of an inner child: the index of its wide node.
-pub const LEAFBIT: u32 = 1 << 31;
+const LEAFBIT: u32 = 1 << 31;
 
 /// A node of up to four children: their boxes and words (unused: [`NONE`]).
 #[derive(Clone, Copy, Debug)]
-pub struct Wide {
+pub(crate) struct Wide {
     pub lo: [[f32; 3]; 4],
     pub hi: [[f32; 3]; 4],
     pub kid: [u32; 4],
@@ -101,7 +101,7 @@ impl Tree {
 
     /// The stored form: per wide node 28 words: the four boxes (`lo`, `hi` as `f32` bits), the
     /// four child words.
-    pub fn node_words(&self) -> Vec<u32> {
+    pub(crate) fn node_words(&self) -> Vec<u32> {
         self.wide
             .iter()
             .flat_map(|w| {

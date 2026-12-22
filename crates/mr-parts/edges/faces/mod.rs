@@ -17,7 +17,7 @@ pub struct Face {
 
 impl Face {
     /// The axis of its normal.
-    pub fn axis(&self) -> usize {
+    pub(crate) fn axis(&self) -> usize {
         self.normal.iter().position(|&n| n != 0).expect("a face has a normal")
     }
 }
@@ -26,7 +26,7 @@ impl Face {
 /// it does: t >= 0, edges included. The exact test shared by the references and probes of faces.
 /// Whether the point met is within the square is decided by products of distances ([`within`]),
 /// so of two faces sharing an edge one is met by every ray through it.
-pub fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+pub(crate) fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
     let a = f.axis();
     let s = f.normal[a] as f32;
     if d[a] * s >= 0.0 {
@@ -54,7 +54,7 @@ pub fn within(w: f32, da: f32, lo: f32, hi: f32, db: f32) -> bool {
 }
 
 /// Orders faces of equal t for references and probes: by cell (z, y, x), then normal.
-pub fn tie_key(f: &Face) -> ([i32; 3], [i8; 3]) {
+pub(crate) fn tie_key(f: &Face) -> ([i32; 3], [i8; 3]) {
     ([f.cell[2], f.cell[1], f.cell[0]], f.normal)
 }
 
@@ -178,7 +178,7 @@ pub fn seen(faces: impl IntoIterator<Item = Face>) -> Vec<Seen> {
 
 /// The sides of the cells of a set of (cell, material) that face no cell of it, each with how
 /// many times the set holds its cell (the material of its first time).
-pub fn seen_cells(cells: impl IntoIterator<Item = ([i32; 3], u16)>) -> Vec<Seen> {
+pub(crate) fn seen_cells(cells: impl IntoIterator<Item = ([i32; 3], u16)>) -> Vec<Seen> {
     const SIDES: [[i8; 3]; 6] =
         [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
     let mut held: std::collections::HashMap<[i32; 3], (u16, u32)> = Default::default();

@@ -70,7 +70,7 @@ impl Measure {
 }
 
 /// The measures of a key: per output, per measure.
-pub type Measures = BTreeMap<(String, String), Measure>;
+type Measures = BTreeMap<(String, String), Measure>;
 
 /// The quantile `q` of `sorted` values (between two of them, in proportion).
 pub fn quantile(sorted: &[f64], q: f64) -> f64 {

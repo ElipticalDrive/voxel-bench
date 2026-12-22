@@ -7,11 +7,11 @@ use crate::{
 };
 
 /// A section: its key and its groups.
-pub type Section = (&'static str, Vec<Group>);
+pub(crate) type Section = (&'static str, Vec<Group>);
 
 pub const COMPONENTS: &str = "components";
 pub const TYPES: &str = "edge types";
-pub const APIS: &str = "APIs";
+pub(crate) const APIS: &str = "APIs";
 pub const WORLDS: &str = "worlds";
 
 /// Every component by node type, every edge type, API and world, those with each word of

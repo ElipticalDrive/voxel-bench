@@ -4,7 +4,7 @@
 use mr_core::KnobDecl;
 
 /// The largest reach a pixel takes.
-pub const MOST: u32 = 4;
+pub(crate) const MOST: u32 = 4;
 
 /// The knobs of such a blur.
 pub const KNOBS: [KnobDecl; 3] = [

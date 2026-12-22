@@ -44,7 +44,7 @@ pub const TEXTURES: Feature = Feature {
 /// Transparency: a material letting through a share of the light, described by a texture of the
 /// world's map used as data; what lies behind seen through it. Without it every surface is
 /// opaque.
-pub const TRANSPARENCY: Feature = Feature {
+pub(crate) const TRANSPARENCY: Feature = Feature {
     name: "transparency",
     doc: "a surface letting through the share of light its material's texture describes, what lies behind seen through it; without it: every surface opaque",
     concerns: &[COLOUR],
@@ -128,7 +128,7 @@ macro_rules! featured {
             #[allow(unused_imports)]
             use super::*;
             /// The features stated, every one held.
-            pub type Features = $crate::featured::features!([$($feat)*]);
+            pub(crate) type Features = $crate::featured::features!([$($feat)*]);
             $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
                 [$crate::featured::featured_leaf] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
@@ -238,7 +238,7 @@ pub(crate) use featured_end;
 /// features ([`mr_core::Parts::stated`](field@mr_core::Parts::stated), the view's) reads every
 /// one of them that a port of `c` declares ([`mr_core::Port::features`]), so `c` is made with
 /// those its view holds (`mr_core::features`), none where it holds none. Nothing of its work reads the view for it.
-pub fn by_view(mut c: mr_core::Component) -> mr_core::Component {
+pub(crate) fn by_view(mut c: mr_core::Component) -> mr_core::Component {
     let own: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(mr_core::Port::features).map(|f| f.name).collect();
     for input in &mut c.inputs {
         let stated = input.parts.as_ref().map_or(&[][..], |p| p.stated);

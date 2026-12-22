@@ -126,14 +126,14 @@ pub fn sink(to: &Sink) -> String {
 }
 
 /// The first word of each place an output goes in a script with what it is.
-pub const SINKS: [(&str, &str); 3] = [
+pub(crate) const SINKS: [(&str, &str); 3] = [
     ("view", "shown in a tile of the view"),
     ("nowhere", "made, neither shown nor written"),
     ("file", "file PATH: written to a file"),
 ];
 
 /// Reads [`sink`].
-pub fn parse_sink(text: &str) -> Result<Sink, String> {
+pub(crate) fn parse_sink(text: &str) -> Result<Sink, String> {
     match text.trim() {
         "view" => Ok(Sink::Window),
         "nowhere" => Ok(Sink::Nowhere),
@@ -288,7 +288,7 @@ impl Around {
     }
 
     /// What was said of `from` is said of `to` (the renaming may be undone).
-    pub fn renamed(&mut self, from: &Item, to: &Item) {
+    pub(crate) fn renamed(&mut self, from: &Item, to: &Item) {
         match (from, to) {
             (Item::Input(a), Item::Input(b)) => {
                 let typed: Vec<_> = self.typed.iter().filter(|t| t.0 == *a).map(|t| (b.clone(), t.1.clone())).collect();
@@ -484,7 +484,7 @@ impl Row {
 }
 
 /// Whether `graph` reads its input `name`: its program has no other.
-pub fn is_read(graph: &Graph, name: &str) -> bool {
+pub(crate) fn is_read(graph: &Graph, name: &str) -> bool {
     let ends = graph.edges.iter().map(|e| &e.from).chain(graph.outputs.iter().map(|o| &o.1));
     ends.flat_map(|e| graph.sources(e)).any(|e| e.node == name)
 }
@@ -682,7 +682,7 @@ fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
 }
 
 /// The feeds of one program's input nodes.
-pub struct Boundary {
+pub(crate) struct Boundary {
     given: Given,
     /// The same inputs holding every part of their types: the chain's.
     whole: Given,
@@ -699,7 +699,7 @@ pub struct Boundary {
 
 /// The values of a frame's inputs.
 #[derive(Clone, Default)]
-pub struct Values {
+pub(crate) struct Values {
     /// Those steered and sized.
     pub driven: Vec<InputValue>,
     /// Those of the worlds (none: as they were).
@@ -765,7 +765,7 @@ impl Boundary {
 
     /// The worlds' first values again (the whole world) for the fed inputs of `inputs`, whose
     /// readers' state started over ([`mr_core::Program::restarted`]); given even while held.
-    pub fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
+    pub(crate) fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
         self.feeder.refed(inputs)
     }
 
@@ -866,6 +866,6 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
 }
 
 /// Where an output may be written, where nothing else is said.
-pub fn file_of(output: &str, shown: bool) -> PathBuf {
+pub(crate) fn file_of(output: &str, shown: bool) -> PathBuf {
     format!("{output}.{}", if shown { "ppm" } else { "words" }).into()
 }

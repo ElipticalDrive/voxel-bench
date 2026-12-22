@@ -7,9 +7,9 @@
 use crate::box_tree::widen;
 
 /// The deepest a tree grows (the walk's stack holds one more).
-pub const DEPTH: usize = 30;
+pub(crate) const DEPTH: usize = 30;
 /// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
+pub(crate) const INNER: u32 = u32::MAX;
 /// The relative margin the ray's `t` at a plane and at a node's limit is given.
 pub const MARGIN: f32 = 1.0 / 16384.0;
 
@@ -88,12 +88,12 @@ fn split(
 
 impl Tree {
     /// The stored form: per node four words, `s` (as `f32` bits), `axis`, `first`, `count`.
-    pub fn node_words(&self) -> Vec<u32> {
+    pub(crate) fn node_words(&self) -> Vec<u32> {
         self.nodes.iter().flat_map(|n| [n.s.to_bits(), n.axis, n.first, n.count]).collect()
     }
 
     /// The root box's six words, `lo` then `hi` (as `f32` bits).
-    pub fn root_words(&self) -> Vec<u32> {
+    pub(crate) fn root_words(&self) -> Vec<u32> {
         self.lo.iter().chain(&self.hi).map(|x| x.to_bits()).collect()
     }
 

@@ -329,7 +329,7 @@ impl Program {
     /// The input nodes filling the state of every node holding state: those a program made anew
     /// is given their first value of (of a world's changes: the whole world), as at the first
     /// run; what [`Program::restarted`] names when every node is remade.
-    pub fn state_inputs(&self) -> Vec<String> {
+    pub(crate) fn state_inputs(&self) -> Vec<String> {
         self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>())
     }
 

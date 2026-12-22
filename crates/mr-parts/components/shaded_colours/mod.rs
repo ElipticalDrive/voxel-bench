@@ -20,7 +20,7 @@ struct Node {
 
 /// Channel `k` of pixel `i` of seed word `s`: albedo times (sun times facing plus ambient),
 /// below 4.
-pub fn shaded(s: u32, i: u32, k: u32) -> f32 {
+pub(crate) fn shaded(s: u32, i: u32, k: u32) -> f32 {
     let draw = |n: u32, lo: f32, hi: f32| number(hash(s ^ (12 * i + 4 * k + n)), lo, hi, &[lo, hi.next_down()]);
     let (albedo, sun, facing, ambient) = (draw(0, 0.0, 1.0), draw(1, 0.0, 3.0), draw(2, 0.0, 1.0), draw(3, 0.0, 1.0));
     (albedo * (sun * facing + ambient)).min(4f32.next_down())

@@ -33,7 +33,7 @@ pub use crate::featured::MIP_LEVELS;
 
 /// [`MIP_LEVELS`] as a member of the set of features a node is made with (`crate::featured`):
 /// the levels are passed beside the set, by reference.
-pub struct Mipped;
+pub(crate) struct Mipped;
 
 impl ElementPart for Mipped {
     const PART: TypePart = crate::featured::part(MIP_LEVELS);
@@ -52,7 +52,7 @@ pub type Value = Arc<Levels>;
 
 /// The level after `p`: per texel the mean of the 2 by 2 under it, an odd size's last column
 /// or row averaged alone.
-pub fn halved(p: &Picture) -> Picture {
+pub(crate) fn halved(p: &Picture) -> Picture {
     let [w, h] = p.size;
     let size = [w.div_ceil(2), h.div_ceil(2)];
     let texels = (0..size[1])
@@ -129,7 +129,8 @@ pub fn nearest(p: &Picture, place: [f32; 2]) -> Option<Vec3> {
 /// pixels. A pixel spans `2 tan(fov / 2) / h` across per unit of distance, the distance is `t
 /// |dir|`, and a face aslant stretches it by `|dir| / |dir . n|` along the slope. The same in
 /// WGSL: `levels_footprint` ([`FOOTPRINT_WGSL`]); in `f64` [`footprint64`].
-pub fn footprint(size: u32, t: f32, dir: [f32; 3], n: [f32; 3], fov: f32, h: u32) -> f32 {
+#[cfg(test)]
+pub(crate) fn footprint(size: u32, t: f32, dir: [f32; 3], n: [f32; 3], fov: f32, h: u32) -> f32 {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let cos = (dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]).abs() / len;
     let spread = 2.0 * (fov.to_radians() / 2.0).tan() / h.max(1) as f32;
@@ -137,7 +138,7 @@ pub fn footprint(size: u32, t: f32, dir: [f32; 3], n: [f32; 3], fov: f32, h: u32
 }
 
 /// [`footprint`] in `f64` (the references').
-pub fn footprint64(size: u32, t: f64, dir: [f64; 3], n: [f64; 3], fov: f64, h: u32) -> f64 {
+pub(crate) fn footprint64(size: u32, t: f64, dir: [f64; 3], n: [f64; 3], fov: f64, h: u32) -> f64 {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let cos = (dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]).abs() / len;
     let spread = 2.0 * (fov.to_radians() / 2.0).tan() / f64::from(h.max(1));
@@ -155,7 +156,7 @@ impl Levels {
     /// function of the texture's larger side, [`footprint`]): the nearest texel of the level it
     /// chooses ([`level`]), level 0 as [`Textures::texel`] reads it; `None` where the material
     /// has no texture there.
-    pub fn texel(&self, textures: &Textures, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(u32) -> f64) -> Option<Vec3> {
+    pub(crate) fn texel(&self, textures: &Textures, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(u32) -> f64) -> Option<Vec3> {
         let k = (material as usize).checked_sub(1)?;
         let f = textures.faces.get(k)?[side]?;
         let levels = self.textures.get(f.id as usize).map_or(&[][..], Vec::as_slice);
@@ -208,7 +209,7 @@ impl Levels {
 }
 
 /// [`footprint`] in WGSL, `levels_footprint(size, t, dir, n, fov, h)`.
-pub const FOOTPRINT_WGSL: &str = "
+const FOOTPRINT_WGSL: &str = "
 fn levels_footprint(size: u32, t: f32, dir: vec3<f32>, n: vec3<f32>, fov: f32, h: u32) -> f32 {
     let len = length(dir);
     let cos = abs(dot(dir, n)) / len;

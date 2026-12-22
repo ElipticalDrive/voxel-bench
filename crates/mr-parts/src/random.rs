@@ -5,12 +5,12 @@
 //! (an end of the range, a value exact in its meaning), so those are met as well.
 
 /// One draw in this many is special.
-pub const SPECIAL: u32 = 4;
+pub(crate) const SPECIAL: u32 = 4;
 
 use mr_core::Ray;
 
 /// A well mixed word of `x`.
-pub fn hash(mut x: u32) -> u32 {
+pub(crate) fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;
@@ -19,7 +19,7 @@ pub fn hash(mut x: u32) -> u32 {
 }
 
 /// A well mixed word of a seed and a cell `(a, b, c)`.
-pub fn hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
+pub(crate) fn hash3(seed: u32, a: i32, b: i32, c: i32) -> u32 {
     hash(hash(hash(seed.wrapping_mul(0x9e37_79b9) ^ a as u32).wrapping_add(b as u32)) ^ c as u32)
 }
 
@@ -45,7 +45,7 @@ pub(crate) use hash_wgsl;
 
 /// The word of frame `frame` of a generator of seed `seed`, from which its numbers of that frame
 /// are drawn.
-pub fn of_frame(seed: u32, frame: u32) -> u32 {
+pub(crate) fn of_frame(seed: u32, frame: u32) -> u32 {
     hash(hash(seed) ^ frame.wrapping_mul(0x9e37_79b9))
 }
 
@@ -65,14 +65,14 @@ pub fn direction(u: f32, v: f32) -> [f32; 3] {
 /// A random eye and target of the frame's word `s` (its draws `s ^ 0` to `s ^ 5`): the eye
 /// between a fifth of `distance` and `distance` cells from the origin, the target within 4 cells
 /// of the origin along each axis.
-pub fn eye_and_target(s: u32, distance: f32) -> [[f32; 3]; 2] {
+pub(crate) fn eye_and_target(s: u32, distance: f32) -> [[f32; 3]; 2] {
     let r = |i: u32| unit(hash(s ^ i));
     let far = distance * (0.2 + 0.8 * r(2));
     [direction(r(0), r(1)).map(|c| c * far), [3, 4, 5].map(|i| 8.0 * r(i) - 4.0)]
 }
 
 /// The slot of a table of `room` slots (a power of two) at which to start looking for cell `c`.
-pub fn first_slot(c: [i32; 3], room: usize) -> usize {
+pub(crate) fn first_slot(c: [i32; 3], room: usize) -> usize {
     let h = (c[0] as u32).wrapping_mul(73856093) ^ (c[1] as u32).wrapping_mul(19349663) ^ (c[2] as u32).wrapping_mul(83492791);
     h as usize & (room - 1)
 }
@@ -91,13 +91,13 @@ macro_rules! cell_hash_wgsl {
 pub(crate) use cell_hash_wgsl;
 
 /// Whether the draw of random word `w` is a special one.
-pub fn special(w: u32) -> bool {
+pub(crate) fn special(w: u32) -> bool {
     w.is_multiple_of(SPECIAL)
 }
 
 /// A number in `[lo, hi)` from random word `w`, its 24 bits random (the precision of an `f32`),
 /// independent of whether the draw is [`special`].
-pub fn uniform(w: u32, lo: f32, hi: f32) -> f32 {
+pub(crate) fn uniform(w: u32, lo: f32, hi: f32) -> f32 {
     (lo + (hi - lo) * unit(hash(w))).min(hi.next_down())
 }
 
@@ -122,7 +122,7 @@ pub fn exact(w: u32, range: u32) -> f32 {
 /// [`exact`]'s grid for `range` (at most 2^23): how many steps reach `range`, and the step, `2^-m` with `m` the
 /// largest that keeps twice the steps within 24 bits (as WGSL computes it: `m = 23 -
 /// (firstLeadingBit(range - 1) + 1)`, 23 for a range of 1).
-pub fn exact_grid(range: u32) -> (u32, f32) {
+fn exact_grid(range: u32) -> (u32, f32) {
     let range = range.max(1);
     let m = 23 - (32 - (range - 1).leading_zeros());
     (range << m, f32::from_bits((127 - m) << 23))

@@ -7,7 +7,7 @@ use super::{CONTACTS, Hit, Set, WRONG_CELL};
 
 /// How a planted query decides a free case, a ray at a time.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Resolve {
+pub(crate) enum Resolve {
     /// One mode for one ray, the other for the next (by the ray's numbers).
     Mixed,
     /// Every ray by the case's first mode; where the modes' answers differ, the answer of neither.
@@ -15,7 +15,7 @@ pub enum Resolve {
 }
 
 /// The answer by `resolve` of the two a free case's modes give for `ray`.
-pub fn resolved<O: Set>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) -> Option<Hit<O>>) -> Option<Hit<O>> {
+pub(crate) fn resolved<O: Set>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) -> Option<Hit<O>>) -> Option<Hit<O>> {
     if resolve == Resolve::Mixed {
         let bits = ray.origin.iter().chain(&ray.dir).fold(0u32, |a, x| (a ^ x.to_bits()).wrapping_mul(0x9e37_79b1).rotate_left(13));
         return modes((bits.wrapping_mul(0x85eb_ca6b) >> 31) as usize);
@@ -30,7 +30,7 @@ pub fn resolved<O: Set>(resolve: Resolve, ray: &Ray, modes: impl Fn(usize) -> Op
 
 /// A technique with the ports and functions of `reference`, made by `new`, stating `mode` of
 /// `case`.
-pub fn like(reference: Component, new: fn(&Knobs) -> Box<dyn DynNode>, case: &'static str, mode: &'static str) -> Component {
+pub(crate) fn like(reference: Component, new: fn(&Knobs) -> Box<dyn DynNode>, case: &'static str, mode: &'static str) -> Component {
     let cases = Cases { keeps: vec![Keeps { case, mode, ..Default::default() }], ..Cases::default() };
     Component { doc: "Planted technique.", new: mr_core::node_maker(new), meta: &[("is", "technique")], knobs: vec![], known: mr_core::known_maker(mr_core::known::none), cases, ..reference }
 }
@@ -78,7 +78,7 @@ fn made(scores: &[Score]) -> Vec<Made> {
 /// step of t, as a reference deciding each mode may round otherwise), where off is right; and
 /// which rays its modes differ at depends on the parts held (a part such as the orientation may
 /// differ alone), so the variants differ in it.
-pub fn free_of_each_ray(mixed: fn() -> Component, decided: [fn() -> Component; 2], off: fn() -> Component) {
+pub(crate) fn free_of_each_ray(mixed: fn() -> Component, decided: [fn() -> Component; 2], off: fn() -> Component) {
     let mut lib = crate::library();
     lib.components_mut().extend([("planted_mixed", mr_core::component_maker(mixed)), ("planted_first", mr_core::component_maker(decided[0])), ("planted_second", mr_core::component_maker(decided[1])), ("planted_off", mr_core::component_maker(off))]);
     let s = scores(&lib, "planted_mixed");

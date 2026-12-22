@@ -68,7 +68,8 @@ fn unpacked(bits: u32) -> (u32, i32) {
 
 /// The square root of `x` correctly rounded, by the arithmetic of [`root_wgsl!`] (what Rust's
 /// `x.sqrt()` gives over the domain; for the tests that hold the two equal).
-pub fn root(x: f32) -> f32 {
+#[cfg(test)]
+pub(crate) fn root(x: f32) -> f32 {
     if x == 0.0 {
         return x;
     }

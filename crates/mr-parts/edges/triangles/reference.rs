@@ -22,7 +22,7 @@ pub fn dot(a: V, b: V) -> f64 {
 
 /// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
 /// inside decided exactly ([`super::sides`]), the distance in `f64`.
-pub fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
+pub(crate) fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
     let sign = super::within(super::sides(ray.origin, ray.dir, tri.corners), closed)?;
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
     let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
@@ -37,7 +37,7 @@ pub fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, 
 
 /// Which of equally near triangles is hit.
 #[derive(Clone, Copy)]
-pub enum Overlap {
+enum Overlap {
     First,
     Last,
     Any,
@@ -111,7 +111,8 @@ pub fn nearest<H: Copy>(
 /// makes with the other two corners, signed along the triangle's normal, over the whole
 /// triangle's area. At a corner its own coordinate; on an edge the two ends' alone. A triangle
 /// of no area (normal 0) has no coordinate inside it: its first corner's is given.
-pub fn interpolated(corners: [V; 3], at: [[f64; 2]; 3], p: V) -> [f64; 2] {
+#[cfg(test)]
+pub(crate) fn interpolated(corners: [V; 3], at: [[f64; 2]; 3], p: V) -> [f64; 2] {
     let w = weights(corners, p);
     [0, 1].map(|i| w[0] * at[0][i] + w[1] * at[1][i] + w[2] * at[2][i])
 }
@@ -135,7 +136,7 @@ pub fn weights(corners: [V; 3], p: V) -> [f64; 3] {
 /// The hit's part [`crate::edges::ray_query::Weights`] on triangle `tri`, listed `i`th, met at
 /// `t` along the ray from `o` along `d`: the [`weights`] of its second and third corner at the
 /// point met, rounded, and its id `i + 1` (0 is no triangle).
-pub fn weights_of<S>(tri: &Triangle<S>, i: u32, o: V, d: V, t: f64) -> ([f32; 2], u32) {
+pub(crate) fn weights_of<S>(tri: &Triangle<S>, i: u32, o: V, d: V, t: f64) -> ([f32; 2], u32) {
     let p = [0, 1, 2].map(|k| o[k] + d[k] * t);
     let w = weights(tri.corners.map(|c| c.map(f64::from)), p);
     ([w[1] as f32, w[2] as f32], i + 1)

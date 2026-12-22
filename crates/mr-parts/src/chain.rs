@@ -10,16 +10,11 @@
 //! none is of it the chain is refused, naming the type. Nothing depends on which effects these
 //! are.
 //!
-//! Resampling to the display's resolution comes last in every chain: [`RESAMPLING`] is its place.
-//! The library holds no resampling component yet, so nothing stands there.
+//! Resampling to the display's resolution comes last in every chain; the library holds no resampling component yet, so nothing stands there.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::structure::{self, Input, Structure};
 use mr_core::{Component, Graph, Library, Options, Port, Program};
-
-/// The place of the step bringing the chain's output to the display's resolution, the last of
-/// every chain: none while the library holds no resampling component.
-pub const RESAMPLING: Option<&str> = None;
 
 /// One post effect of a chain: a library component by its name, and its knobs.
 #[derive(Clone, Debug, PartialEq)]

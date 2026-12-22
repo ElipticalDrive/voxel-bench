@@ -19,14 +19,14 @@
 //! same mean by exact f64 expansions ([`grow`], [`sign`], [`rounded_correctly`]).
 
 /// The digits of the sum: 2^-149 to past 2^128 times the largest weight sum, and two to spare.
-pub const LIMBS: usize = 20;
+const LIMBS: usize = 20;
 
 /// The largest sum of weights an [`Exact`] takes: every digit stays below 2^30 in size.
-pub const MOST_WEIGHT: i32 = 1 << 14;
+pub(crate) const MOST_WEIGHT: i32 = 1 << 14;
 
 /// An exact weighted sum of f32 values, read as their correctly rounded mean.
 #[derive(Clone, Copy)]
-pub struct Exact {
+pub(crate) struct Exact {
     digits: [i32; LIMBS],
     weight: i32,
 }
@@ -62,7 +62,7 @@ impl Exact {
     /// -103 (or a factor is 0) and `|x y|` stays below 2^127; past that each product is
     /// rounded once.
     #[inline]
-    pub fn add_product(&mut self, x: f32, y: f32) {
+    pub(crate) fn add_product(&mut self, x: f32, y: f32) {
         let (xs, ys) = (halves(x), halves(y));
         for a in xs {
             for b in ys {
@@ -139,7 +139,7 @@ impl Exact {
 /// `x` as two f32 of at most 12 significant bits each whose sum is `x` exactly: its bits with
 /// the lowest 12 cleared, and the rest (an exact difference).
 #[inline]
-pub fn halves(x: f32) -> [f32; 2] {
+pub(crate) fn halves(x: f32) -> [f32; 2] {
     let hi = f32::from_bits(x.to_bits() & 0xffff_f000);
     [hi, x - hi]
 }
@@ -295,7 +295,7 @@ pub fn grow(e: &mut Vec<f64>, x: f64) {
 
 /// The sign of `Σ w x - W t` for a midpoint `t`, by exact f64 expansions (each `w x` exact
 /// in f64: 24 bits times at most 15).
-pub fn sign(values: &[(f32, i32)], t: f64) -> f64 {
+pub(crate) fn sign(values: &[(f32, i32)], t: f64) -> f64 {
     let mut e = Vec::new();
     for &(x, w) in values {
         grow(&mut e, f64::from(x) * f64::from(w));
@@ -307,7 +307,8 @@ pub fn sign(values: &[(f32, i32)], t: f64) -> f64 {
 
 /// `r` is the correctly rounded mean: the exact mean lies between the midpoints to its
 /// neighbours, on a midpoint only where `r` is even.
-pub fn rounded_correctly(values: &[(f32, i32)], r: f32) -> bool {
+#[cfg(test)]
+fn rounded_correctly(values: &[(f32, i32)], r: f32) -> bool {
     nearest(&|t| sign(values, t), r)
 }
 
@@ -344,7 +345,7 @@ pub fn rounded(values: &[(f32, i32)]) -> f32 {
 /// is +0; past the largest f32 the largest. The references' side of sums of
 /// [`Exact::add_product`]s: a product `a b` of f64 enters as `a * b` and its error
 /// `a.mul_add(b, -(a * b))`, both exact.
-pub fn rounded_sum(e: &[f64]) -> f32 {
+pub(crate) fn rounded_sum(e: &[f64]) -> f32 {
     let mut whole = Vec::new();
     e.iter().for_each(|&x| grow(&mut whole, x));
     let above = |t: f64| {

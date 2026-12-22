@@ -110,7 +110,7 @@ impl Text {
 
 /// The node, input, output or edge of `graph` a line of its text form gives, by its leading
 /// words (`node ID`, `input NAME`, `output NAME`, `edge FROM -> TO`).
-pub fn item_of(graph: &Graph, line: &str) -> Option<Item> {
+fn item_of(graph: &Graph, line: &str) -> Option<Item> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let item = match words.as_slice() {
         ["edge", from, "->", to, ..] => {

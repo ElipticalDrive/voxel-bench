@@ -38,11 +38,11 @@ impl Cell {
         Cell { text: text.into(), ..Cell::default() }
     }
 
-    pub fn weak(text: impl Into<String>) -> Cell {
+    pub(crate) fn weak(text: impl Into<String>) -> Cell {
         Cell { tone: Tone::Weak, ..Cell::new(text) }
     }
 
-    pub fn bad(text: impl Into<String>) -> Cell {
+    pub(crate) fn bad(text: impl Into<String>) -> Cell {
         Cell { tone: Tone::Bad, ..Cell::new(text) }
     }
 

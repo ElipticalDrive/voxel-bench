@@ -230,7 +230,7 @@ impl Queue {
     }
 
     /// Before what is waiting.
-    pub fn precede(&mut self, c: Command) {
+    pub(crate) fn precede(&mut self, c: Command) {
         self.0.insert(0, c);
     }
 
@@ -239,7 +239,7 @@ impl Queue {
         self.0.splice(0..0, held);
     }
 
-    pub fn drain(&mut self) -> Vec<Command> {
+    pub(crate) fn drain(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.0)
     }
 }
@@ -305,7 +305,7 @@ pub fn named(word: &str) -> String {
     out + rest
 }
 
-pub fn on_off(word: &str) -> Result<bool, String> {
+pub(crate) fn on_off(word: &str) -> Result<bool, String> {
     match word {
         "on" => Ok(true),
         "off" => Ok(false),
@@ -524,7 +524,7 @@ fn drag(words: &[&str]) -> Result<Drag, String> {
 
 impl Command {
     /// Whether it asks whether a graph is saved: it waits for a graph being written.
-    pub fn asks_saved(&self) -> bool {
+    pub(crate) fn asks_saved(&self) -> bool {
         matches!(self, Command::Close(_) | Command::Quit)
     }
 

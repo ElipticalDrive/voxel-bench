@@ -3,7 +3,7 @@
 use mr_core::KnobDecl;
 
 /// The knobs of occlusion rays.
-pub const OCCLUSION_RAYS: [KnobDecl; 1] = [
+pub(crate) const OCCLUSION_RAYS: [KnobDecl; 1] = [
     KnobDecl {
         name: "rays",
         default: 4.0,
@@ -14,7 +14,7 @@ pub const OCCLUSION_RAYS: [KnobDecl; 1] = [
 ];
 
 /// The knobs of soft shadows: rays towards places across each light's extent.
-pub const SOFT_SHADOWS: [KnobDecl; 1] = [
+pub(crate) const SOFT_SHADOWS: [KnobDecl; 1] = [
     KnobDecl {
         name: "rays",
         default: 8.0,
@@ -25,7 +25,7 @@ pub const SOFT_SHADOWS: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a sunlit medium (its density the world's media's).
-pub const SUNLIT_MEDIUM: [KnobDecl; 1] = [
+pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
     KnobDecl {
         name: "steps",
         default: 8.0,
@@ -36,7 +36,7 @@ pub const SUNLIT_MEDIUM: [KnobDecl; 1] = [
 ];
 
 /// The knobs of bounced rays.
-pub const BOUNCES: [KnobDecl; 1] = [
+pub(crate) const BOUNCES: [KnobDecl; 1] = [
     KnobDecl {
         name: "seed",
         default: 1.0,

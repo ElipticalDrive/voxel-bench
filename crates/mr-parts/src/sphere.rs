@@ -4,18 +4,18 @@
 use crate::edits::Cell;
 
 /// The centre of the sphere, on each axis.
-pub const CENTRE: i32 = 8;
+pub(crate) const CENTRE: i32 = 8;
 
 /// A hollow sphere centred on [`CENTRE`]: its outer radius and the cells through it.
 #[derive(Clone, Copy, Debug)]
-pub struct Sphere {
+pub(crate) struct Sphere {
     pub radius: i32,
     pub thickness: i32,
 }
 
 impl Sphere {
     /// The cube it fills: its least coordinate on each axis, and its edge.
-    pub fn cube(&self) -> (i32, i32) {
+    pub(crate) fn cube(&self) -> (i32, i32) {
         (CENTRE - self.radius, 2 * self.radius + 1)
     }
 

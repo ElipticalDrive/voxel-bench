@@ -14,7 +14,7 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The most levels; this many gives the input back.
-pub const MOST: u32 = 256;
+pub(crate) const MOST: u32 = 256;
 
 /// Channel `c` taken to the nearest of the levels k / `n`, k = 0 ..= `n` (`n` 1 to 255).
 #[inline]

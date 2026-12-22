@@ -54,7 +54,7 @@ fn seen_channel(tau: f32, c: f32, sky: f32) -> f32 {
 
 /// The knobs of a medium thinning with height, density `density` exp(-`falloff` (y - `base`)) at
 /// height y counted up from where the ray starts.
-pub const HEIGHT_KNOBS: [KnobDecl; 3] = [
+pub(crate) const HEIGHT_KNOBS: [KnobDecl; 3] = [
     KnobDecl {
         name: "density",
         default: 0.05,
@@ -82,7 +82,7 @@ pub const HEIGHT_KNOBS: [KnobDecl; 3] = [
 /// direction `d` from its start to `t`, in f64: the integral of the density over the ray's
 /// length L = t |d|, `density` L exp(`falloff` `base`) (1 - exp(-x)) / x with x = `falloff` t
 /// d_y (by `exp_m1`; x 0: 1); 0 for density 0 or less or L 0.
-pub fn height_depth(knobs: [f64; 3], t: f64, d: [f64; 3]) -> f64 {
+pub(crate) fn height_depth(knobs: [f64; 3], t: f64, d: [f64; 3]) -> f64 {
     let [density, base, falloff] = knobs;
     let length = t * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     if density <= 0.0 || length == 0.0 {

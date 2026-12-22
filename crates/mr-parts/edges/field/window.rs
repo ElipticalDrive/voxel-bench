@@ -43,13 +43,13 @@ pub fn whole(n: f64, lo: u32, hi: u32) -> u32 {
 /// The eight directions of a knob in eighth turns, clockwise from the upper left, as the offset
 /// of the pixel ahead: upper left, up, upper right, right, lower right, down, lower left, left.
 /// The WGSL of a technique spells them as its own arrays.
-pub const DIRECTIONS: [[i32; 2]; 8] =
+pub(crate) const DIRECTIONS: [[i32; 2]; 8] =
     [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
 
 /// The nine values of the window around `px` in a frame `size` large, row by row from the top
 /// left, each by [`super::clamped_at`]. The scalar side of [`window_wgsl!`].
 #[inline]
-pub fn gather<T: Copy + Default>(values: &[T], px: [u32; 2], size: [u32; 2]) -> [T; 9] {
+pub(crate) fn gather<T: Copy + Default>(values: &[T], px: [u32; 2], size: [u32; 2]) -> [T; 9] {
     std::array::from_fn(|i| super::clamped_at(values, px, [i as i32 % 3 - 1, i as i32 / 3 - 1], size))
 }
 
@@ -83,7 +83,7 @@ pub fn rows(colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> [[Rgb; 3]; 3] {
 /// by row from the top left, by indices clamped in i64 (one past the colours' end black): the
 /// references' side of a window of any radius, of colours or of any other values (the
 /// default one past their end).
-pub fn square<T: Copy + Default>(colours: &[T], [w, h]: [i64; 2], x: i64, y: i64, r: i64) -> Vec<T> {
+pub(crate) fn square<T: Copy + Default>(colours: &[T], [w, h]: [i64; 2], x: i64, y: i64, r: i64) -> Vec<T> {
     let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
     let mut v = Vec::new();
     for dy in -r..=r {
@@ -110,7 +110,7 @@ pub fn sorted(colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> [[f32; 9]; 3] 
 /// ([`super::mean::Exact`]); `r` 0 the pixel itself (but -0, given as +0). `r` at most 63 (the
 /// weights' sum within [`super::mean::MOST_WEIGHT`]). The scalar side of [`square_mean_wgsl!`].
 #[inline]
-pub fn square_mean(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb {
+pub(crate) fn square_mean(colours: &[Rgb], px: [u32; 2], size: [u32; 2], r: u32) -> Rgb {
     let r = r as i32;
     let mut sum = [super::mean::Exact::default(); 3];
     for dy in -r..=r {

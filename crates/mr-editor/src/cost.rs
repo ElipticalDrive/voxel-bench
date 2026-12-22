@@ -50,12 +50,12 @@ pub fn rows(cost: &Cost) -> Vec<Row> {
 pub const UNACCOUNTED: &str = "unaccounted";
 
 /// The share of `cost.whole` its rows other than `unaccounted` hold.
-pub fn measured_share(cost: &Cost) -> f64 {
+pub(crate) fn measured_share(cost: &Cost) -> f64 {
     let left = rows(cost).iter().find(|r| r.what == UNACCOUNTED).and_then(|r| r.took).unwrap_or_default();
     if cost.whole.is_zero() { 0.0 } else { 1.0 - left.as_secs_f64() / cost.whole.as_secs_f64() }
 }
 
-pub const COLUMNS: &[Column] = &[("what", false), ("ms", true), ("share", false), ("runs", true), ("node ms", true)];
+pub(crate) const COLUMNS: &[Column] = &[("what", false), ("ms", true), ("share", false), ("runs", true), ("node ms", true)];
 
 /// How many characters a share of the whole is as a bar.
 const BAR: usize = 20;

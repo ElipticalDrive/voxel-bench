@@ -63,7 +63,7 @@ fn painted(image: Image) -> egui::ColorImage {
 }
 
 /// A tile being saved: it shows its value as it was until the window's picture came.
-pub struct Saving {
+pub(crate) struct Saving {
     graph: u64,
     output: String,
     /// The frame it is of.

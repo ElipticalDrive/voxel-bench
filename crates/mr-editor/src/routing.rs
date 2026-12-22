@@ -19,7 +19,7 @@ pub type Ends = [[f32; 2]; 2];
 pub type Way = Vec<[f32; 2]>;
 
 /// How long a frame waits for its routing before it draws the plain ways.
-pub const WAIT: Duration = Duration::from_millis(3);
+pub(crate) const WAIT: Duration = Duration::from_millis(3);
 
 /// A routing done: what it read, the ways.
 type Routed = (Key, Vec<Way>);

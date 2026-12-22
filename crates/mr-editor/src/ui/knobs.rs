@@ -10,8 +10,8 @@ use crate::{
     scene::{BODY, KNOB, MARK, MARKED, VALUE, number},
 };
 
-pub const BRIGHT: Color32 = Color32::from_gray(235);
-pub const DIM: Color32 = Color32::from_gray(140);
+pub(crate) const BRIGHT: Color32 = Color32::from_gray(235);
+pub(crate) const DIM: Color32 = Color32::from_gray(140);
 
 /// A value to list.
 pub struct Row<'a> {

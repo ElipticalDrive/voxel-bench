@@ -51,7 +51,7 @@ fn clip(t: &Tile, r: [u32; 4]) -> Option<Tile> {
 /// The face of `hit` (met along `ray`): of the sides of its cell the ray can cross going in, the
 /// one whose plane the point met lies nearest, among those exposed in the volume (the cell
 /// beside it empty); none where no such side is exposed.
-pub fn face_of<S: Set, V: VoxelVolume + ?Sized>(volume: &V, ray: &Ray, hit: &Hit<S>) -> Option<Face> {
+fn face_of<S: Set, V: VoxelVolume + ?Sized>(volume: &V, ray: &Ray, hit: &Hit<S>) -> Option<Face> {
     let p = [0, 1, 2].map(|a| ray.origin[a] + ray.dir[a] * hit.t);
     let mut sides: Vec<(f32, usize)> = (0..3)
         .filter(|&a| ray.dir[a] != 0.0)

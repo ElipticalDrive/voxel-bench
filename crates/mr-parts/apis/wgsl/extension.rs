@@ -4,7 +4,7 @@
 use mr_core::FormCode;
 
 /// The forms' code: `fn $form(e: T) -> T`, the knobs as `$knob.NAME`.
-pub const FORMS: &[(&str, FormCode)] = &[(
+pub(crate) const FORMS: &[(&str, FormCode)] = &[(
     "Rgb",
     // Light as written: each channel saturated at 2^headroom, below zero kept.
     FormCode::Text(

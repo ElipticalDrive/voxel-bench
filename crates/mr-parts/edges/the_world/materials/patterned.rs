@@ -11,7 +11,7 @@ use super::{
 use mr_core::Vec3;
 
 /// The pictures' width and height in texels.
-pub const SIZE: u32 = 16;
+pub(crate) const SIZE: u32 = 16;
 
 /// How far a channel strays, as a part of its distance to the nearer of 0 and 1.
 const DEPTH: f32 = 0.5;

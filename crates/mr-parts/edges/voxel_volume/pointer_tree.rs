@@ -136,7 +136,7 @@ impl PointerTree {
     }
 
     /// One change kept ([`super::kept::Layout::apply`]).
-    pub fn change(&mut self, cell: [i32; 3], material: u16) {
+    pub(crate) fn change(&mut self, cell: [i32; 3], material: u16) {
         let old = self.cells.get(&cell).copied().unwrap_or(0);
         if old == material {
             return;
@@ -177,7 +177,7 @@ impl PointerTree {
 }
 
 /// The octant of the offset `r` below the bit `bit`.
-pub fn octant(r: [i32; 3], bit: u32) -> usize {
+pub(crate) fn octant(r: [i32; 3], bit: u32) -> usize {
     (0..3).map(|a| (((r[a] >> bit) & 1) as usize) << a).sum()
 }
 
@@ -193,7 +193,7 @@ pub fn within(r: [i32; 3], org: [i32; 3], side: i64) -> bool {
 /// through, sixteen per level the root grows and `more` of the storage's own, and all is made
 /// afresh in few batches (for the storages' tests).
 #[cfg(test)]
-pub fn kept_as_made_afresh<T>(seed: u64, more: u64, made: impl Fn(&HashMap<[i32; 3], u16>) -> T)
+pub(crate) fn kept_as_made_afresh<T>(seed: u64, more: u64, made: impl Fn(&HashMap<[i32; 3], u16>) -> T)
 where
     T: super::kept::Layout + std::ops::DerefMut<Target = PointerTree>,
     T::By: Default,

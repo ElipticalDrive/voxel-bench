@@ -3,7 +3,7 @@
 use mr_core::{KnobDecl, Mode};
 
 /// The knobs of an edge-keeping blur.
-pub const BILATERAL: [KnobDecl; 2] = [
+pub(crate) const BILATERAL: [KnobDecl; 2] = [
     KnobDecl {
         name: "radius",
         default: 2.0,
@@ -21,7 +21,7 @@ pub const BILATERAL: [KnobDecl; 2] = [
 ];
 
 /// The knobs of a binomial blur.
-pub const BINOMIAL: [KnobDecl; 1] = [
+pub(crate) const BINOMIAL: [KnobDecl; 1] = [
     KnobDecl {
         name: "strength",
         default: 1.0,
@@ -32,7 +32,7 @@ pub const BINOMIAL: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a bloom.
-pub const BLOOM: [KnobDecl; 1] = [
+pub(crate) const BLOOM: [KnobDecl; 1] = [
     KnobDecl {
         name: "threshold",
         default: 1.0,
@@ -43,7 +43,7 @@ pub const BLOOM: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a shift of red and blue apart.
-pub const SHIFT: [KnobDecl; 1] = [
+pub(crate) const SHIFT: [KnobDecl; 1] = [
     KnobDecl {
         name: "n",
         default: 2.0,
@@ -54,7 +54,7 @@ pub const SHIFT: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a blend with the last frame.
-pub const HISTORY: [KnobDecl; 1] = [
+pub(crate) const HISTORY: [KnobDecl; 1] = [
     KnobDecl {
         name: "weight",
         default: 0.25,
@@ -65,7 +65,7 @@ pub const HISTORY: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a blur along edges.
-pub const DIRECTIONAL_AA: [KnobDecl; 3] = [
+pub(crate) const DIRECTIONAL_AA: [KnobDecl; 3] = [
     KnobDecl {
         name: "threshold",
         default: 0.0625,
@@ -90,7 +90,7 @@ pub const DIRECTIONAL_AA: [KnobDecl; 3] = [
 ];
 
 /// The knobs of a blend with the neighbours along an edge.
-pub const EDGE_BLEND: [KnobDecl; 2] = [
+pub(crate) const EDGE_BLEND: [KnobDecl; 2] = [
     KnobDecl {
         name: "threshold",
         default: 0.0625,
@@ -108,7 +108,7 @@ pub const EDGE_BLEND: [KnobDecl; 2] = [
 ];
 
 /// The knobs of an outline of edges.
-pub const OUTLINE: [KnobDecl; 1] = [
+pub(crate) const OUTLINE: [KnobDecl; 1] = [
     KnobDecl {
         name: "strength",
         default: 1.0,
@@ -119,7 +119,7 @@ pub const OUTLINE: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a grain.
-pub const GRAIN: [KnobDecl; 2] = [
+pub(crate) const GRAIN: [KnobDecl; 2] = [
     KnobDecl {
         name: "strength",
         default: 0.1,
@@ -137,7 +137,7 @@ pub const GRAIN: [KnobDecl; 2] = [
 ];
 
 /// The knobs of a smoothing along searched edges.
-pub const EDGE_SEARCH: [KnobDecl; 3] = [
+pub(crate) const EDGE_SEARCH: [KnobDecl; 3] = [
     KnobDecl {
         name: "contrast",
         default: 0.125,
@@ -162,7 +162,7 @@ pub const EDGE_SEARCH: [KnobDecl; 3] = [
 ];
 
 /// The knobs of a mean of the calmest quadrant.
-pub const QUADRANTS: [KnobDecl; 1] = [
+pub(crate) const QUADRANTS: [KnobDecl; 1] = [
     KnobDecl {
         name: "radius",
         default: 3.0,
@@ -173,7 +173,7 @@ pub const QUADRANTS: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a median.
-pub const MEDIAN: [KnobDecl; 1] = [
+pub(crate) const MEDIAN: [KnobDecl; 1] = [
     KnobDecl {
         name: "radius",
         default: 1.0,
@@ -184,7 +184,7 @@ pub const MEDIAN: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a blend along runs of edges.
-pub const RUNS: [KnobDecl; 3] = [
+pub(crate) const RUNS: [KnobDecl; 3] = [
     KnobDecl {
         name: "threshold",
         default: 0.0625,
@@ -209,7 +209,7 @@ pub const RUNS: [KnobDecl; 3] = [
 ];
 
 /// The knobs of a dilation or erosion.
-pub const GROW: [KnobDecl; 1] = [
+pub(crate) const GROW: [KnobDecl; 1] = [
     KnobDecl {
         name: "grow",
         default: 1.0,
@@ -220,7 +220,7 @@ pub const GROW: [KnobDecl; 1] = [
 ];
 
 /// The knobs of square blocks.
-pub const BLOCKS: [KnobDecl; 1] = [
+pub(crate) const BLOCKS: [KnobDecl; 1] = [
     KnobDecl {
         name: "n",
         default: 4.0,
@@ -231,7 +231,7 @@ pub const BLOCKS: [KnobDecl; 1] = [
 ];
 
 /// The knobs of levels kept.
-pub const LEVELS: [KnobDecl; 1] = [
+pub(crate) const LEVELS: [KnobDecl; 1] = [
     KnobDecl {
         name: "levels",
         default: 5.0,
@@ -242,7 +242,7 @@ pub const LEVELS: [KnobDecl; 1] = [
 ];
 
 /// The knobs of an emboss.
-pub const EMBOSS: [KnobDecl; 2] = [
+pub(crate) const EMBOSS: [KnobDecl; 2] = [
     KnobDecl {
         name: "strength",
         default: 256.0,
@@ -260,7 +260,7 @@ pub const EMBOSS: [KnobDecl; 2] = [
 ];
 
 /// The knobs of a sharpening.
-pub const SHARPENING: [KnobDecl; 2] = [
+pub(crate) const SHARPENING: [KnobDecl; 2] = [
     KnobDecl {
         name: "strength",
         default: 0.5,
@@ -278,7 +278,7 @@ pub const SHARPENING: [KnobDecl; 2] = [
 ];
 
 /// The knobs of a tone curve to a white point.
-pub const WHITE: [KnobDecl; 1] = [
+pub(crate) const WHITE: [KnobDecl; 1] = [
     KnobDecl {
         name: "white",
         default: 2.0,
@@ -289,7 +289,7 @@ pub const WHITE: [KnobDecl; 1] = [
 ];
 
 /// The knobs of darkened corners.
-pub const CORNERS: [KnobDecl; 1] = [
+pub(crate) const CORNERS: [KnobDecl; 1] = [
     KnobDecl {
         name: "strength",
         default: 0.5,
@@ -300,7 +300,7 @@ pub const CORNERS: [KnobDecl; 1] = [
 ];
 
 /// The knobs of a ripple moving pixels along.
-pub const RIPPLE: [KnobDecl; 3] = [
+pub(crate) const RIPPLE: [KnobDecl; 3] = [
     KnobDecl {
         name: "strength",
         default: 3.0,

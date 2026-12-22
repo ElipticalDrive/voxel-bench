@@ -33,20 +33,20 @@ pub const ORIENTATION: &str = "orientation";
 /// The part of a hit given on demand: the place on the face where the ray met it ([`Place`]).
 pub const PLACE: &str = "place";
 /// The part of a hit given on demand: the direction of the ray it was met along ([`Direction`]).
-pub const DIRECTION: &str = "direction";
+pub(crate) const DIRECTION: &str = "direction";
 /// The part of a hit given on demand: where the ray leaves what it hit ([`Exit`]).
-pub const EXIT: &str = "exit";
+pub(crate) const EXIT: &str = "exit";
 /// The part of a hit given on demand: the weights of the corners of the triangle met and its
 /// index ([`Weights`]).
-pub const WEIGHTS: &str = "weights";
+pub(crate) const WEIGHTS: &str = "weights";
 /// The parts whoever casts the rays gives itself ([`Hit::placed`], [`placed_wgsl`]), never asked
 /// of the query it casts them into.
-pub const CAST: [&str; 2] = [PLACE, DIRECTION];
+const CAST: [&str; 2] = [PLACE, DIRECTION];
 /// The kind of difference of a hit of another cell or material, or a hit for a miss.
-pub const WRONG_CELL: &str = "wrong cell";
+pub(crate) const WRONG_CELL: &str = "wrong cell";
 /// The kind of difference of a hit at the same distance in the same cell naming another triangle
 /// ([`Weights`]' id).
-pub const WRONG_TRIANGLE: &str = "wrong triangle";
+const WRONG_TRIANGLE: &str = "wrong triangle";
 
 /// The orientation, as a part of hits: the outward unit normal (all zero where the ray starts
 /// inside a cell).
@@ -291,7 +291,7 @@ pub(crate) use crate::featured::set_of;
 
 /// The parts of hits and ray queries (one list: an output of hits carrying a query passes the
 /// demand on by name).
-pub const PARTS: &[TypePart] = declared!(part_list);
+pub(crate) const PARTS: &[TypePart] = declared!(part_list);
 
 /// Every part held.
 pub type Full = declared!(every, Has);
@@ -329,7 +329,7 @@ impl<S: Set> Default for Hit<S> {
 }
 
 impl<S: Set> Hit<S> {
-    pub const MISS: Hit<S> = Hit { t: 0.0, cell: [0; 3], material: 0, parts: S::NONE };
+    pub(crate) const MISS: Hit<S> = Hit { t: 0.0, cell: [0; 3], material: 0, parts: S::NONE };
 
     /// A hit, giving no part yet.
     #[inline]
@@ -368,14 +368,14 @@ impl<S: Set> Hit<S> {
 /// `hits`, each made along the ray of its place in `rays`, given the place on the face where
 /// held ([`Hit::placed`]), misses as they are: the known answers of whoever makes hits along
 /// rays, the place derived from the hit as every producer derives it (by hand: `pixel_rays`).
-pub fn placed_along<S: Set>(hits: Vec<Hit<S>>, rays: &[Ray]) -> Vec<Hit<S>> {
+pub(crate) fn placed_along<S: Set>(hits: Vec<Hit<S>>, rays: &[Ray]) -> Vec<Hit<S>> {
     hits.into_iter().zip(rays).map(|(h, r)| if h.material == 0 { h } else { h.placed(r) }).collect()
 }
 
 /// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving what the
 /// caster gives where held ([`Hit::placed`]): every caster of rays the same way.
 #[inline]
-pub fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray, tmax: f32) -> Hit<O> {
+pub(crate) fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray, tmax: f32) -> Hit<O> {
     query.cast(ray, tmax).map_or(Hit::MISS, |h| h.to::<O>().placed(ray))
 }
 
@@ -437,26 +437,26 @@ pub(crate) use after_first;
 
 /// For known answers: a hit holding every part (those but the orientation at their value of
 /// none), a voxel face's axis given as `[0, 0, -1]` (all zero: none).
-pub const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) -> Hit<Full> {
+pub(crate) const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) -> Hit<Full> {
     let n = [normal[0] as f32, normal[1] as f32, normal[2] as f32];
     Hit { t, cell, material, parts: mr_core::Has(n, <declared!(after_first) as Set>::NONE) }
 }
 
 /// How far behind the surface, along the ray (in units of length), the point naming a hit's
 /// cell is taken: the edge type's contract, which its references keep.
-pub const BEHIND: f32 = 1.0 / 1024.0;
+pub(crate) const BEHIND: f32 = 1.0 / 1024.0;
 
 /// The cell of a hit at `t` along `ray` met on a surface that is not a cell's face: the cell
 /// holding the point `behind` ([`BEHIND`] by the contract) past the hit along the ray.
 #[inline]
-pub fn cell_behind(ray: &Ray, t: f32, behind: f32) -> [i32; 3] {
+pub(crate) fn cell_behind(ray: &Ray, t: f32, behind: f32) -> [i32; 3] {
     let d = ray.dir;
     let s = behind / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [0, 1, 2].map(|a| (ray.origin[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
 /// [`cell_behind`] in `f64`, [`BEHIND`] past the hit (the references').
-pub fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
+pub(crate) fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
     let s = f64::from(BEHIND) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
 }
@@ -466,7 +466,7 @@ pub use crate::side::WGSL as SIDE_WGSL;
 /// The WGSL of [`place`], `ray_query_place(ray, t, cell, n)` (with [`SIDE_WGSL`]): declared by
 /// every ray query port and by a port of hits holding the place, so whoever makes hits can give
 /// it ([`placed_wgsl`]).
-pub const PLACE_WGSL: &str = "// The place on the face of a hit at t in cell, of orientation n (ray_query::place).
+const PLACE_WGSL: &str = "// The place on the face of a hit at t in cell, of orientation n (ray_query::place).
 fn ray_query_place(ray: Ray, t: f32, cell: vec3<i32>, n: vec3<f32>) -> vec2<f32> {
     let p = clamp(ray.origin + ray.dir * t - vec3<f32>(cell), vec3<f32>(0.0), vec3<f32>(1.0));
     switch ray_query_side(n) {
@@ -675,12 +675,12 @@ pub fn pick<M: PickParts>(held: u32, make: M) -> M::Out {
 }
 
 /// The bits of the parts the value on output `output` holds, as its node's knobs say.
-pub fn held_out(k: &Knobs, output: usize) -> u32 {
+pub(crate) fn held_out(k: &Knobs, output: usize) -> u32 {
     PARTS.iter().enumerate().filter(|(_, p)| k.output_holds(output, p.name)).fold(0, |m, (b, _)| m | 1 << b)
 }
 
 /// The bits of the parts the value on input `input` holds, as its node's knobs say.
-pub fn held_in(k: &Knobs, input: usize) -> u32 {
+pub(crate) fn held_in(k: &Knobs, input: usize) -> u32 {
     PARTS.iter().enumerate().filter(|(_, p)| k.input_holds(input, p.name)).fold(0, |m, (b, _)| m | 1 << b)
 }
 
@@ -694,7 +694,7 @@ pub trait Holding {
 /// index, the item count, the item, a list to fill with the pixel, the distance and the hit of
 /// each pixel it lands on) over `size` pixels, the nearest hit per pixel winning, of equally
 /// near ones the first.
-pub fn nearest_wins<S: Set, T>(
+pub(crate) fn nearest_wins<S: Set, T>(
     size: usize,
     items: impl ExactSizeIterator<Item = T>,
     mut landed: impl FnMut(u32, u32, T, &mut Vec<(u32, f32, Hit<S>)>),
@@ -735,7 +735,7 @@ pub fn settled<S: Set, T, C>(
 }
 
 /// The distances at output 0 as its keys if a reader wants them (`None` for a miss).
-pub fn put_distances(io: &mut Io, near: &[f32]) {
+pub(crate) fn put_distances(io: &mut Io, near: &[f32]) {
     if io.wants_keys(0) {
         io.put_keys(0, &near.iter().map(|&t| t.is_finite().then_some(t)).collect::<Vec<_>>());
     }
@@ -877,7 +877,7 @@ macro_rules! holdings {
             #[allow(unused_imports)]
             use super::*;
             /// The features stated, every one held.
-            pub type Features = $crate::featured::features!([$($feat)*]);
+            pub(crate) type Features = $crate::featured::features!([$($feat)*]);
             $crate::edges::ray_query::declared!(holdings_names);
             $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
                 [$crate::edges::ray_query::holdings_parts] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; [$($($k),*)?] });
@@ -1183,7 +1183,7 @@ impl PickParts for Taking<'_> {
 pub type Cell = ([i32; 3], u16);
 
 /// The references' walk as it stands by default ([`Rules::default`]).
-pub fn nearest_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+pub(crate) fn nearest_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
     touched_cell(cells, ray, tmax, Rules::default())
 }
 
@@ -1206,7 +1206,7 @@ pub enum Contact {
 
 impl Contact {
     /// The modes of the knob `contact`, in its values' order.
-    pub const MODES: &'static [mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "touch" }, mr_core::Mode { value: 1.0, name: "step" }];
+    const MODES: &'static [mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "touch" }, mr_core::Mode { value: 1.0, name: "step" }];
 
     /// The mode the knob's value picks.
     pub fn of(value: f64) -> Contact {
@@ -1263,16 +1263,16 @@ pub const fn any(value: f64) -> Option<mr_core::Mode> {
 }
 
 /// The rank of a reference of hits ([`rank_knob`]).
-pub const RANK: mr_core::Rank = mr_core::Rank { knob: "rank", most: 64 };
+pub(crate) const RANK: mr_core::Rank = mr_core::Rank { knob: "rank", most: 64 };
 
 /// The knob of [`RANK`].
-pub fn rank_knob() -> mr_core::KnobDecl {
+pub(crate) fn rank_knob() -> mr_core::KnobDecl {
     mr_core::KnobDecl { name: RANK.knob, doc: "where a case is left free (`any`): which of the distinct answers allowed, the last where there are fewer", ..Default::default() }
 }
 
 /// What a walk reference's knobs allow: the ways to decide, and which of the answers they give.
 #[derive(Clone, Debug)]
-pub struct Allowed {
+pub(crate) struct Allowed {
     /// Each way to decide: one, or where a case is free one per mode of it.
     rules: Vec<Rules>,
     /// Every cell touched at the nearest t is an answer ([`Tie`] left free).
@@ -1309,7 +1309,7 @@ impl Allowed {
     }
     /// As it is, its hits given where the ray leaves the cell met ([`Rules::exit`]): for a walk
     /// whose query gives [`EXIT`].
-    pub fn exits(mut self) -> Allowed {
+    pub(crate) fn exits(mut self) -> Allowed {
         self.rules.iter_mut().for_each(|r| r.exit = true);
         self
     }
@@ -1320,7 +1320,7 @@ const TIE_MODES: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "held" }
 /// The rays asked of a ray query that exercise [`Contact`]: from points on faces, through edges
 /// and corners between cells, along faces. A region of what is asked of the query, not of the
 /// query itself (every query lies inside); a probe states the knobs making its rays so.
-pub const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, takes: mr_core::Takes::Nothing, test: |_, _| true };
+pub(crate) const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, takes: mr_core::Takes::Nothing, test: |_, _| true };
 
 impl Rules {
     /// The walk references' knobs, at their defaults [`Rules::default`].
@@ -1335,7 +1335,7 @@ impl Rules {
     }
 
     /// The walk references' cases, exercised by [`CONTACTS`].
-    pub fn cases() -> mr_core::Cases {
+    pub(crate) fn cases() -> mr_core::Cases {
         let case = |knob, any, made| mr_core::Case { knob, any, made };
         mr_core::Cases { decides: vec![case("contact", any(2.0), &[CONTACTS]), case("crossing", any(6.0), &[]), case("tie", any(2.0), &[])], rank: Some(RANK), ..Default::default() }
     }
@@ -1344,7 +1344,7 @@ impl Rules {
     /// its distances round as the reference's (`exact`), in any where they do not (`rounded`:
     /// WGSL's division is exact to a few rounding steps, so which of two faces met at once is
     /// nearer is the device's rounding).
-    pub fn stepping(exact: &'static [&'static str], rounded: &'static [&'static str]) -> mr_core::Cases {
+    pub(crate) fn stepping(exact: &'static [&'static str], rounded: &'static [&'static str]) -> mr_core::Cases {
         let keeps = |case, mode, apis| mr_core::Keeps { case, mode, apis };
         mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", exact), keeps("crossing", "any", rounded)], ..Default::default() }
     }
@@ -1353,7 +1353,7 @@ impl Rules {
 /// The references' walk, by `rules`: `ray` against the box of every cell of `cells`, the
 /// nearest kept (references list cells in (z, y, x) order). Slow by design and simple enough to
 /// trust.
-pub fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+pub(crate) fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
     match rules.contact {
         Contact::Touch => touched_cell(cells, ray, tmax, rules),
         Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing, rules.exit),
@@ -1361,7 +1361,7 @@ pub fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, 
 }
 
 /// The answer by `allowed`: of one way to decide as [`nearest_cell_in`], else the one of its rank.
-pub fn nearest_cell_by<O: Set>(world: &Binned, ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
+pub(crate) fn nearest_cell_by<O: Set>(world: &Binned, ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
     let cells = &world.touchable(ray, tmax)[..];
     let mut answers = vec![];
     for &rules in &allowed.rules {
@@ -1389,7 +1389,7 @@ const CLOSED: Rules = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie:
 /// A world's cells as listed, binned once into nested boxes (each half of its parent's cells,
 /// split at the median along its longest side) so that a ray looks only into the boxes it
 /// meets.
-pub struct Binned {
+pub(crate) struct Binned {
     cells: Vec<Cell>,
     /// The boxes, the root first; a parent before its children.
     bins: Vec<Bin>,
@@ -1488,7 +1488,7 @@ fn meets(lo: [f32; 3], hi: [f32; 3], ray: &Ray, tmax: f32) -> bool {
 }
 
 /// Adds `h` to the hits `near` (all of one t) if it is as near, in their place if nearer.
-pub fn tied<O: Set>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
+pub(crate) fn tied<O: Set>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
     if near.first().is_some_and(|n| h.t < n.t) {
         near.clear();
     }
@@ -1510,7 +1510,7 @@ pub fn allow<O: Set>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>>) 
 
 /// Adds each of the equally near hits `near` to the distinct answers `answers`; a miss where
 /// there is none.
-pub fn allow_all<O: Set>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) {
+pub(crate) fn allow_all<O: Set>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) {
     if near.is_empty() {
         allow(answers, None);
     }
@@ -1523,7 +1523,7 @@ fn same<O: Set>(a: &Hit<O>, b: &Hit<O>) -> bool {
 }
 
 /// The answer of rank `rank`; the last where there are fewer, none where there is none.
-pub fn ranked<A: Copy>(answers: &[A], rank: usize) -> Option<A> {
+pub(crate) fn ranked<A: Copy>(answers: &[A], rank: usize) -> Option<A> {
     answers.get(rank).or(answers.last()).copied()
 }
 
@@ -1627,7 +1627,7 @@ fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossin
 /// its orientation too (known answers are run on whole values).
 /// `asked`, each hit expected given where its ray leaves the cell expected (its box's far side
 /// along the ray, [`Exit`]): the answers of a query giving [`EXIT`], worked from the cells.
-pub fn exiting(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Vec<(Ray, f32, Option<Hit<Full>>)> {
+pub(crate) fn exiting(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Vec<(Ray, f32, Option<Hit<Full>>)> {
     let far = |ray: &Ray, cell: [i32; 3]| {
         (0..3).filter(|&a| ray.dir[a] != 0.0).fold(f32::INFINITY, |m, a| {
             let side = cell[a] as f32 + if ray.dir[a] > 0.0 { 1.0 } else { 0.0 };
@@ -1639,7 +1639,8 @@ pub fn exiting(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Vec<(Ray, f32, Opti
 
 /// The answers of a query whose output `port` declares: `asked` as [`exiting`] where it gives
 /// [`EXIT`], else as they are.
-pub fn declared_answers(port: &Port, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
+#[cfg(test)]
+fn declared_answers(port: &Port, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
     answers(if port.gives.contains(&EXIT) { exiting(asked) } else { asked })
 }
 
@@ -1656,8 +1657,9 @@ pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Exp
 }
 
 #[cfg(test)]
-pub mod mixed;
-pub mod batch;
+pub(crate) mod mixed;
+#[cfg(feature = "planted")]
+pub(crate) mod batch;
 pub mod trees;
 
 #[cfg(feature = "planted")]

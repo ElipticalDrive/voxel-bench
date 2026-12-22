@@ -69,10 +69,10 @@ pub struct Ui {
     inputs: inputs::Inputs,
 }
 
-pub const GREEN: Color32 = Color32::from_rgb(90, 190, 100);
-pub const BLUE: Color32 = Color32::from_rgb(90, 150, 240);
-pub const ORANGE: Color32 = Color32::from_rgb(240, 160, 60);
-pub const RED: Color32 = Color32::from_rgb(235, 90, 80);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(90, 190, 100);
+pub(crate) const BLUE: Color32 = Color32::from_rgb(90, 150, 240);
+pub(crate) const ORANGE: Color32 = Color32::from_rgb(240, 160, 60);
+pub(crate) const RED: Color32 = Color32::from_rgb(235, 90, 80);
 
 /// A state's colour.
 pub fn colour(state: &State) -> Color32 {
@@ -130,7 +130,7 @@ pub fn shoot(ctx: &egui::Context, path: PathBuf) {
 }
 
 /// The pictures of the window that came, with where each is to be saved.
-pub fn shots(ctx: &egui::Context) -> Vec<(PathBuf, Arc<egui::ColorImage>)> {
+pub(crate) fn shots(ctx: &egui::Context) -> Vec<(PathBuf, Arc<egui::ColorImage>)> {
     ctx.input(|i| {
         let shot = |e: &egui::Event| match e {
             egui::Event::Screenshot { user_data, image, .. } => {
@@ -294,6 +294,6 @@ impl Ui {
 }
 
 /// How much larger than its own size text is.
-pub fn text_scale(ui: &egui::Ui) -> f32 {
+pub(crate) fn text_scale(ui: &egui::Ui) -> f32 {
     ui.style().text_styles[&egui::TextStyle::Body].size / egui::Style::default().text_styles[&egui::TextStyle::Body].size
 }

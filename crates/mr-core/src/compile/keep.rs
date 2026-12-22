@@ -70,7 +70,7 @@ impl Keep {
     /// they end, programs made later open devices anew, and the keeps go on. A driver's host
     /// memory per device (a software one's) is freed once the last program on it ends, though
     /// keeps live on.
-    pub fn recycle() {
+    pub(crate) fn recycle() {
         let gone = std::mem::take(&mut holding().backends);
         // Closed outside the lock: closing a device may wait for its driver.
         drop(gone);

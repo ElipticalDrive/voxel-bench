@@ -147,7 +147,7 @@ const WHITE: Color32 = Color32::WHITE;
 const RING: Look = Look { line: RED, width: 1.8, words: RED, fill: BACK, ..Look::NONE };
 const WIRE: Look = Look { width: 2.0, ..Look::NONE };
 /// How much wider than a selected wire its halo is.
-pub const HALO: f32 = 4.0;
+pub(crate) const HALO: f32 = 4.0;
 const WEAK: Color32 = Color32::from_gray(160);
 /// A chip over a node's top edge, edged in its words' colour (its box is the background).
 const ABOVE: Look = Look { width: 1.0, ..Look::NONE };

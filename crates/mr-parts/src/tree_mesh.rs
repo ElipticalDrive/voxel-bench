@@ -11,7 +11,7 @@ use std::sync::Arc;
 use mr_core::Knobs;
 
 /// The corners of an item, as a rule is given them.
-pub type Corners = [[f32; 3]; 3];
+pub(crate) type Corners = [[f32; 3]; 3];
 
 /// Items a ray meets, by index.
 pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
@@ -107,7 +107,7 @@ impl<I: Items, T: Walk> Mesh<I, T> {
 /// The nearest of the items a walk offers a ray: t, the item's index, the side met; of equal t
 /// the first listed, so it answers as trying every item does whatever order they are offered in.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Nearest(pub Option<(f32, u32, bool)>);
+pub(crate) struct Nearest(pub Option<(f32, u32, bool)>);
 
 impl Nearest {
     /// Meets item `i` of `items` by a ray from `o` along `d` before `tmax`, kept if nearer than

@@ -5,7 +5,7 @@ use mr_core::{Field, Number, Stored, compile::Output};
 use mr_parts::image::Image;
 
 /// A whole-number field with at most this many values in a frame is shown as categories.
-pub const CATEGORIES: usize = 12;
+const CATEGORIES: usize = 12;
 /// Above the ramp's largest value, below 0, and no finite number.
 pub const OVER: [u8; 3] = [255; 3];
 pub const BELOW: [u8; 3] = [0; 3];

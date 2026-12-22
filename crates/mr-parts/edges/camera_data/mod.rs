@@ -22,7 +22,7 @@ use mr_core::{ApiType, Category, Field, InputKnob, Number, Parts, Port, Region, 
 use crate::featured::{EXTENT, LIGHTING, MEDIA, MIP_LEVELS, TEXTURES, TRANSPARENCY, part};
 
 /// The part of the view given on demand: the frame's number.
-pub const FRAME: &str = "frame";
+pub(crate) const FRAME: &str = "frame";
 
 const PARTS: &[TypePart] = &[
     TypePart {
@@ -63,7 +63,7 @@ impl View {
     /// The empty value of the type (its stored form read from no words): standing above the
     /// corner of the test world, looking at its middle, an output of no pixels, a field of view
     /// of 60 degrees, no lens shift.
-    pub const EMPTY: View = View { eye: [-10.0, 20.0, -10.0], target: [16.0, 4.0, 16.0], w: 0, h: 0, fov: 60.0, shift: 0.0, frame: 0 };
+    pub(crate) const EMPTY: View = View { eye: [-10.0, 20.0, -10.0], target: [16.0, 4.0, 16.0], w: 0, h: 0, fov: 60.0, shift: 0.0, frame: 0 };
 
     /// Its stored form: eye, then target, each x y z as `f32` bits, then width and height, then
     /// field of view and shift as `f32` bits.
@@ -73,7 +73,7 @@ impl View {
     }
 
     /// Its stored form holding the frame's number: [`View::words`], then the number.
-    pub fn words_numbered(&self) -> Vec<u32> {
+    fn words_numbered(&self) -> Vec<u32> {
         [self.words(), vec![self.frame]].concat()
     }
 
@@ -144,7 +144,7 @@ fn download(words: &[u32], _: Option<Value>) -> Value {
 }
 
 /// The grid of one index per pixel of the output, row by row from the top left.
-pub fn pixels(words: &[u32]) -> [u32; 2] {
+pub(crate) fn pixels(words: &[u32]) -> [u32; 2] {
     let v = View::of(words);
     [v.w, v.h]
 }
@@ -183,7 +183,7 @@ fn variant(held: u32) -> Port {
 const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE];
 
 /// The headroom of the colour form above full white, in whole bits; 0 (none): SDR.
-pub const HEADROOM: InputKnob = InputKnob {
+const HEADROOM: InputKnob = InputKnob {
     name: "headroom",
     default: 0.0,
     doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
@@ -194,7 +194,7 @@ pub const HEADROOM: InputKnob = InputKnob {
 };
 
 /// The precision of the colour form, in bits after the point: met or exceeded, never missed.
-pub const PRECISION: InputKnob = InputKnob {
+pub(crate) const PRECISION: InputKnob = InputKnob {
     name: "precision",
     default: 8.0,
     doc: "The bits after the point the colour given out holds at least.",
@@ -206,7 +206,7 @@ pub const PRECISION: InputKnob = InputKnob {
 
 /// The white point's offset from its default, [`WHITE_POINT`](crate::display::WHITE_POINT), in cd/m2: it scales nothing in
 /// the graph; the program's mapping to a display reads it.
-pub const WHITE: InputKnob = InputKnob {
+pub(crate) const WHITE: InputKnob = InputKnob {
     name: "white",
     default: 0.0,
     doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
@@ -257,7 +257,7 @@ pub fn level(v: &View) -> View {
 }
 
 /// Outputs of an odd width and height: they have a middle column and a middle row of pixels.
-pub const ODD: Region = Region {
+pub(crate) const ODD: Region = Region {
     name: "odd",
     ty: std::any::TypeId::of::<View>,
     takes: Takes::Nothing,

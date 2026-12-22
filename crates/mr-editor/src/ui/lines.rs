@@ -67,7 +67,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, line: &Line, scale: f32, at: Option<[
 }
 
 /// The line in the flow of `ui`, the reasons under it.
-pub fn flow(ui: &mut Ui, id: Id, line: &Line) -> Vec<Command> {
+pub(crate) fn flow(ui: &mut Ui, id: Id, line: &Line) -> Vec<Command> {
     let scale = super::text_scale(ui);
     if let Line::Said(words) = line {
         ui.horizontal_wrapped(|ui| {

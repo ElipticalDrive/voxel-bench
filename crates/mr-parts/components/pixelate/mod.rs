@@ -9,7 +9,7 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest block side; the knob is clamped to 1 ..= this.
-pub const MOST: u32 = 64;
+pub(crate) const MOST: u32 = 64;
 
 /// The block side the knob `n` asks for: its whole part (taken in f32, as the WGSL reads it)
 /// clamped to 1 ..= [`MOST`].

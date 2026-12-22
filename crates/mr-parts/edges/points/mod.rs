@@ -62,7 +62,7 @@ pub fn len(v: &Value) -> usize {
 }
 
 /// A cell stood in: the cell and its material.
-pub type Covered = ([i32; 3], u16);
+pub(crate) type Covered = ([i32; 3], u16);
 
 /// The order cells are listed in to compare sets: by (z, y, x).
 fn key(c: &Covered) -> [i32; 3] {
@@ -70,7 +70,7 @@ fn key(c: &Covered) -> [i32; 3] {
 }
 
 /// Every cell the points stand in (with repeats), in the order of [`key`].
-pub fn covered(v: &[Point]) -> Vec<Covered> {
+pub(crate) fn covered(v: &[Point]) -> Vec<Covered> {
     let mut all: Vec<Covered> = v.iter().map(|p| (p.cell(), p.material)).collect();
     all.sort_by_key(key);
     all
@@ -99,7 +99,7 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
 
 /// Where the ray from `o` along `d` covers `p`, if it does: the distance of the closest
 /// approach and the normal of the face the main axis of the ray runs against.
-pub fn cover(p: &Point, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i8; 3])> {
+pub(crate) fn cover(p: &Point, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i8; 3])> {
     let dd: f32 = d.iter().map(|v| v * v).sum();
     if dd == 0.0 {
         return None;

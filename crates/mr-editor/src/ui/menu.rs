@@ -17,7 +17,7 @@ const WIDTH: f32 = 330.0;
 
 /// What the open menu keeps.
 #[derive(Default)]
-pub struct Menu {
+pub(crate) struct Menu {
     of: u64,
     /// The name an edge is to be observed under, being typed.
     observe: String,
@@ -185,11 +185,11 @@ fn shown(ui: &mut Ui, library: &Described, graph: &Graph, from: &End, see: Comma
 
 /// The background menu's entries that begin a graph.
 /// The background menu's entries, by the key a tour names them with (`{menu KEY}`).
-pub const ENTRIES: [(&str, &str); 3] = [("node", ADD_NODE), ("input", ADD_INPUT), ("output", ADD_OUTPUT)];
+pub(crate) const ENTRIES: [(&str, &str); 3] = [("node", ADD_NODE), ("input", ADD_INPUT), ("output", ADD_OUTPUT)];
 
-pub const ADD_NODE: &str = "add a node";
-pub const ADD_INPUT: &str = "add an input node";
-pub const ADD_OUTPUT: &str = "add an output node";
+pub(crate) const ADD_NODE: &str = "add a node";
+pub(crate) const ADD_INPUT: &str = "add an input node";
+const ADD_OUTPUT: &str = "add an output node";
 
 fn background(ui: &mut Ui, at: [f32; 2], given: &mut Given) {
     given.pick(ui, ADD_NODE, Choice::Node { at, wire: None }, Some(at));

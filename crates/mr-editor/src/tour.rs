@@ -266,7 +266,7 @@ impl Playing {
     }
 
     /// Whether the step shown reads the outputs of the graph shown (looks for a picture).
-    pub fn reads_outputs(&self) -> bool {
+    pub(crate) fn reads_outputs(&self) -> bool {
         self.steps.get(self.at).is_some_and(|s| s.done.contains(&Done::Picture))
     }
 
@@ -304,7 +304,7 @@ pub fn empty(g: &Graph) -> bool {
 
 impl crate::editor::Editor {
     /// Makes a `tour` command.
-    pub fn touring(&mut self, t: Touring) -> Result<(), String> {
+    pub(crate) fn touring(&mut self, t: Touring) -> Result<(), String> {
         match t {
             Touring::Start => {
                 if self.shown().is_none_or(|o| !empty(o.doc.graph())) {
@@ -329,7 +329,7 @@ impl crate::editor::Editor {
     }
 
     /// The tour played goes on past the steps done in the shown graph.
-    pub fn follow_tour(&mut self) {
+    pub(crate) fn follow_tour(&mut self) {
         let Some(mut playing) = self.tour.take() else { return };
         if let Some(open) = self.shown() {
             playing.follow(open, &self.library);

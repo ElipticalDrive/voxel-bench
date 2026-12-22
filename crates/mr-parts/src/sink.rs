@@ -98,7 +98,7 @@ pub fn deliver(output: &Output, sink: &Sink, extent: Option<[u32; 2]>) -> Result
 }
 
 /// Words as the bytes a words file holds.
-pub fn words_bytes(words: &[u32]) -> Vec<u8> {
+fn words_bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 

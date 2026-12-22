@@ -23,7 +23,7 @@ pub fn function(name: &'static str, shape: fn(&[u32]) -> [u32; 2]) -> FnDecl {
 
 /// `map` (a [`function`]) also reading its node's input `input` whole, at any index (as a value
 /// the map's every pixel reads alike).
-pub fn also_whole(map: FnDecl, input: usize) -> FnDecl {
+pub(crate) fn also_whole(map: FnDecl, input: usize) -> FnDecl {
     let mut reads = map.reads;
     reads.push(Read::Input { input, how: Access::AtAny });
     FnDecl { reads, ..map }
@@ -42,7 +42,7 @@ pub fn run<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2]
 
 /// `map` (a [`function`]) also writing its node's output 1, the truth of output 0
 /// ([`mr_core::Port::truth_of`]).
-pub fn with_truth(map: FnDecl) -> FnDecl {
+pub(crate) fn with_truth(map: FnDecl) -> FnDecl {
     let mut writes = map.writes;
     writes.push(Write::Output { port: 1, how: Out::One });
     FnDecl { writes, ..map }
@@ -50,7 +50,7 @@ pub fn with_truth(map: FnDecl) -> FnDecl {
 
 /// A map's run giving a truth beside its output ([`with_truth`]): outputs 0 and 1 the fields of
 /// the two values `f` gives of each pixel and its value of the field at input 0.
-pub fn run_with_truth<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> (B, B)) {
+pub(crate) fn run_with_truth<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> (B, B)) {
     let (extent, rows) = (io.extent, io.rows);
     let input: &Value<A> = io.input(0);
     let row = input.rows(extent[0], rows);

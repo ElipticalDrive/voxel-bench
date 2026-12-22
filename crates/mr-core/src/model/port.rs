@@ -273,7 +273,7 @@ impl Port {
     /// The features the members on the way to `part` (`PART.SUB`: the member `PART`, then its
     /// member `SUB`, to any depth) exist only with, as their type states them; none for a part
     /// that is no member.
-    pub fn members_with(&self, part: &str) -> Vec<Feature> {
+    fn members_with(&self, part: &str) -> Vec<Feature> {
         let Some(parts) = self.parts.as_ref().filter(|p| p.members) else { return vec![] };
         let (head, sub) = part.split_once('.').map_or((part, None), |(h, s)| (h, Some(s)));
         let Some(k) = parts.parts.iter().position(|p| p.name == head) else { return vec![] };
@@ -314,7 +314,7 @@ impl Port {
         self.reads.iter().filter(|(p, _)| on_demand(p)).filter_map(|(_, f)| *f).collect()
     }
     /// Every feature it or a member of it, to any depth, declares ([`Port::features`]).
-    pub fn all_features(&self) -> Vec<Feature> {
+    pub(crate) fn all_features(&self) -> Vec<Feature> {
         let mut out = self.features();
         let n = self.parts.as_ref().filter(|p| p.members).map_or(0, |p| p.parts.len());
         for f in (0..n).flat_map(|k| self.member(k).all_features()) {

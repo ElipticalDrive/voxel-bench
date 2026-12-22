@@ -14,7 +14,7 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest radius; the knob is clamped to 0 ..= this.
-pub const MOST: u32 = 8;
+pub(crate) const MOST: u32 = 8;
 
 /// The colour of pixel `px` of `colours`, a frame `size` large, smoothed over windows of side
 /// `r + 1`.

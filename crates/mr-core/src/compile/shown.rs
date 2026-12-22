@@ -31,7 +31,7 @@ impl Program {
     /// The choices the code of node `id` tested and how they are answered: the variant of its
     /// code it was made in ([`crate::Knobs::choices`]; of every node compiled from it, each
     /// once).
-    pub fn choices_of(&self, id: &str) -> Vec<(crate::Choice, bool)> {
+    pub(crate) fn choices_of(&self, id: &str) -> Vec<(crate::Choice, bool)> {
         let mut all: Vec<(crate::Choice, bool)> = self.plan.nodes.iter().filter(|n| n.id == id).flat_map(|n| n.knobs.choices()).collect();
         all.sort();
         all.dedup();

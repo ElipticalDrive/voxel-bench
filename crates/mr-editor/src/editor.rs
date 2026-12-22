@@ -273,7 +273,7 @@ impl Default for Editor {
 }
 
 /// `path` as one file is told from another.
-pub fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     let full = |p: &Path| p.canonicalize().unwrap_or(p.to_path_buf());
     full(a) == full(b)
 }
@@ -306,7 +306,7 @@ impl Editor {
     }
 
     /// Adds what was said of `graph` to the log.
-    pub fn note(&mut self, graph: &str, said: Said) {
+    pub(crate) fn note(&mut self, graph: &str, said: Said) {
         if self.log.len() >= LOG {
             self.log.drain(..LOG / 4);
         }
@@ -501,7 +501,7 @@ impl Editor {
     /// Reads on threads, once per picker opened, the graph files the picker open lists with
     /// `typed` in its filter that are not read yet or changed (modification time or size) since
     /// they were; each shows what was read once it is. What was read is kept across openings.
-    pub fn read_heads(&mut self, typed: &str) {
+    pub(crate) fn read_heads(&mut self, typed: &str) {
         let Some((count, Ask { asked: Asked::Pick(choice), .. })) = &self.asked else { return };
         let (count, choice) = (*count, choice.clone());
         if self.heads_of != count {
@@ -530,7 +530,7 @@ impl Editor {
     }
 
     /// Waits for every file's work to end, making what each found; what was refused.
-    pub fn finish_files(&mut self) -> Vec<String> {
+    pub(crate) fn finish_files(&mut self) -> Vec<String> {
         let mut refused = vec![];
         while self.files.busy() {
             for then in self.files.wait() {
@@ -619,7 +619,7 @@ impl Editor {
     }
 
     /// Why the command of a word cannot be made now (one with arguments: none known).
-    pub fn unable(&self, word: &str) -> Option<String> {
+    fn unable(&self, word: &str) -> Option<String> {
         let shown = self.shown();
         let why = match crate::script::Step::parse(word) {
             Ok(crate::script::Step::Command(c)) => match c {
@@ -643,7 +643,7 @@ impl Editor {
     /// What the boundary of `open` is drawn from.
     /// What the canvas of `open` is of, drawn in `form`: its graph, the reasons it does not
     /// compile, what its running program reports.
-    pub fn shown_of<'a>(&'a self, open: &'a Open, form: crate::scene::Form) -> crate::scene::Shown<'a> {
+    pub(crate) fn shown_of<'a>(&'a self, open: &'a Open, form: crate::scene::Form) -> crate::scene::Shown<'a> {
         let session = &open.session;
         crate::scene::Shown {
             graph: open.doc.graph(),
@@ -718,7 +718,7 @@ impl Editor {
     }
 
     /// Opens a graph as it was; its number.
-    pub fn reopen(&mut self, was: &Was) -> Result<u64, String> {
+    pub(crate) fn reopen(&mut self, was: &Was) -> Result<u64, String> {
         let (mut doc, lost) = match (&was.text, &was.path) {
             (Some(text), path) => (Document::draft(path.clone(), text)?, None),
             (None, Some(path)) => Document::open(path)?,
@@ -742,7 +742,7 @@ impl Editor {
         self.asking = None;
     }
 
-    pub fn remember(&mut self, path: &Path) {
+    pub(crate) fn remember(&mut self, path: &Path) {
         self.recent.retain(|p| !same_file(p, path));
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(RECENT);

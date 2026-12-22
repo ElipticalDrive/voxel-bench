@@ -9,7 +9,7 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest offset; the knob is clamped to 0 ..= this.
-pub const MOST: u32 = 16;
+pub(crate) const MOST: u32 = 16;
 
 /// The colour of pixel `px` of `colours`, a frame `size` large, its red read `n` to the left
 /// and its blue `n` to the right.

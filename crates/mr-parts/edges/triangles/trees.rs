@@ -82,10 +82,10 @@ pub mod kd_family {
 }
 
 /// The family of bounding volume hierarchies ([`box_tree`]).
-pub const BOX_TREE: Family = (BOX_WGSL, concat!(module_path!(), "::box_family::{query}"));
+pub(crate) const BOX_TREE: Family = (BOX_WGSL, concat!(module_path!(), "::box_family::{query}"));
 
 /// The family of kd-trees ([`kd_tree`]).
-pub const KD_TREE: Family = (KD_WGSL, concat!(module_path!(), "::kd_family::{query}"));
+pub(crate) const KD_TREE: Family = (KD_WGSL, concat!(module_path!(), "::kd_family::{query}"));
 
 /// The same in WGSL. Bindings: 0 the triangles, ten words each (their stored form); 1 the
 /// tree's nodes, eight words each (`lo`, `hi`, `first`, `count`, as

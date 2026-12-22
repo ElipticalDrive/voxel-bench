@@ -16,7 +16,7 @@ use crate::image::Image;
 pub const NONE: [Vec3; 2] = [[0.5; 3], [0.25; 3]];
 
 /// The lines between the cells.
-pub const GAP: Vec3 = [0.0; 3];
+pub(crate) const GAP: Vec3 = [0.0; 3];
 
 /// The size of a cell: the widest and the highest rectangle mapped, at least 4 by 4.
 pub fn cell(p: &Textures) -> [u32; 2] {
@@ -25,7 +25,7 @@ pub fn cell(p: &Textures) -> [u32; 2] {
 }
 
 /// The sheet of `p`.
-pub fn sheet(p: &Textures) -> Image {
+pub(crate) fn sheet(p: &Textures) -> Image {
     let [cw, ch] = cell(p);
     let rows = p.faces.len().max(1) as u32;
     let (w, h) = (6 * cw + 5, rows * ch + rows - 1);

@@ -49,7 +49,7 @@ pub fn node_type() -> NodeType {
 /// `view`, `sky` (the sky's light, as `sky`), `lights` (the list, declaring `lights::WGSL`),
 /// `camera`, `query`, `media` (the list, only with media: last, as a feature's argument comes
 /// after the others).
-pub fn ports(sky: Port) -> Vec<Port> {
+pub(crate) fn ports(sky: Port) -> Vec<Port> {
     vec![
         field::port::<Rgb>("colour"),
         camera_data::port("view"),
@@ -89,9 +89,9 @@ pub fn function(name: &'static str, apis: Vec<&'static str>) -> FnDecl {
 }
 
 /// How far the camera's rays are asked of the query.
-pub const TMAX: f32 = 1000.0;
+pub(crate) const TMAX: f32 = 1000.0;
 /// How far the media reach along a ray meeting nothing.
-pub const FAR: f32 = 128.0;
+pub(crate) const FAR: f32 = 128.0;
 
 /// How far `ray` reaches: the t of what the query meets up to [`TMAX`], [`FAR`] on a miss.
 pub fn length<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> f32 {
@@ -102,7 +102,7 @@ pub fn length<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> f32 {
 /// some: per axis the t where the ray crosses the box's two sides (an infinite side never
 /// crossed, a ray along a side's plane taken as crossing it nowhere), the latest entry and the
 /// earliest exit.
-pub fn span(m: &Medium, ray: &Ray, length: f32) -> Option<(f32, f32)> {
+pub(crate) fn span(m: &Medium, ray: &Ray, length: f32) -> Option<(f32, f32)> {
     let (mut from, mut to) = (0.0f32, length);
     for k in 0..3 {
         let a = (m.lo[k] - ray.origin[k]) / ray.dir[k];

@@ -17,9 +17,10 @@ use crate::image::Rgb;
 use crate::random::hash;
 
 /// How far the hit point is moved off the face, along its orientation.
-pub const OFFSET: f32 = 1.0 / 1024.0;
+pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 /// How far a shadow ray towards a direction light goes.
-pub const TMAX: f32 = lights::FAR;
+#[cfg(test)]
+pub(crate) const TMAX: f32 = lights::FAR;
 
 /// The point `t` along `ray`, each step an f32 one.
 #[inline]
@@ -161,9 +162,9 @@ macro_rules! shadow_wgsl {
 pub(crate) use shadow_wgsl;
 
 /// Half the side of the square of whole numbers a place is drawn from.
-pub const HALF: i32 = 2048;
+pub(crate) const HALF: i32 = 2048;
 /// How many draws a place takes at most before it is the disc's centre.
-pub const TRIES: u32 = 16;
+const TRIES: u32 = 16;
 
 /// The word place `i` of pixel `px` is drawn from first.
 fn word(px: [u32; 2], i: u32) -> u32 {
@@ -194,7 +195,7 @@ pub fn place(px: [u32; 2], i: u32) -> [i32; 2] {
 
 /// Place `i` of pixel `px` on the square from -1 to 1, in units of 1 / [`HALF`]: the first
 /// whole numbers [`place`] draws, kept wherever they lie.
-pub fn square(px: [u32; 2], i: u32) -> [i32; 2] {
+pub(crate) fn square(px: [u32; 2], i: u32) -> [i32; 2] {
     drawn(word(px, i))
 }
 

@@ -8,7 +8,7 @@ include!(concat!(env!("OUT_DIR"), "/parts.rs"));
 /// The far value ("infinity"): farther than any distance a ray reaches and greater than any
 /// value compared with it, yet finite, so arithmetic on it stays defined. Every WGSL shader
 /// holds it as `FAR` (the wgsl API's prelude), made from the same literal ([`far!`]).
-pub const FAR: f32 = crate::far!();
+pub(crate) const FAR: f32 = crate::far!();
 
 /// [`FAR`]'s literal, for text assembled at compile time (`concat!`), as the WGSL prelude is.
 #[macro_export]
@@ -245,12 +245,12 @@ pub mod flown;
 pub mod folding;
 pub mod frames;
 pub mod image;
-pub mod indirect;
+pub(crate) mod indirect;
 pub mod blend;
 pub mod double;
 pub mod paced;
 pub mod pipeline;
-pub mod real;
+pub(crate) mod real;
 pub mod probe;
 pub mod tree_mesh;
 pub mod random;
@@ -258,7 +258,7 @@ pub mod random;
 pub(crate) mod same_bits;
 pub mod side;
 pub mod sink;
-pub mod sphere;
+pub(crate) mod sphere;
 
 pub use feed::{Fed, Feeder};
 

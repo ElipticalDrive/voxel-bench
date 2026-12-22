@@ -36,7 +36,7 @@ impl Made {
     }
 
     /// True `k` times in `n`.
-    pub fn chance(&mut self, k: u32, n: u32) -> bool {
+    pub(crate) fn chance(&mut self, k: u32, n: u32) -> bool {
         self.below(n) < k
     }
 
@@ -78,7 +78,7 @@ impl Made {
     /// A ray from in or around the box `[lo, hi)` (one cell beyond each side) aimed at a point
     /// inside it, so most rays meet what lies in the box; one in eight not aimed (a
     /// [`Made::dir`]), so some miss.
-    pub fn ray_at(&mut self, lo: [i32; 3], hi: [i32; 3]) -> Ray {
+    pub(crate) fn ray_at(&mut self, lo: [i32; 3], hi: [i32; 3]) -> Ray {
         let around = |m: &mut Made, a: usize| m.tie(lo[a] as f32 - 1.0, hi[a] as f32 + 1.0);
         let origin = [around(self, 0), around(self, 1), around(self, 2)];
         let dir = if self.chance(1, 8) {
@@ -113,7 +113,7 @@ impl Made {
 /// tuple of fields): panics at the first input on which they differ, saying it and both
 /// answers. Returns the reference's answers, so the test can say its inputs were telling
 /// (e.g. that between a tenth and nine tenths of rays hit).
-pub fn same_bits<I: Debug, O: PartialEq + Debug>(
+pub(crate) fn same_bits<I: Debug, O: PartialEq + Debug>(
     n: usize,
     seed: u64,
     mut make: impl FnMut(&mut Made, usize) -> I,

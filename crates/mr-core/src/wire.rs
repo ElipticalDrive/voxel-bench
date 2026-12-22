@@ -57,7 +57,7 @@ impl Out {
     }
 
     /// Sends the message: its length, then its bytes.
-    pub fn send(&self, to: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn send(&self, to: &mut impl Write) -> io::Result<()> {
         self.put(to)?;
         to.flush()
     }
@@ -71,7 +71,7 @@ impl Out {
 }
 
 /// A message received, its fields taken out in the order they were put in.
-pub struct In {
+pub(crate) struct In {
     bytes: Vec<u8>,
     at: usize,
 }
@@ -82,7 +82,7 @@ fn malformed(what: &str) -> io::Error {
 
 impl In {
     /// Waits for the next message.
-    pub fn receive(from: &mut impl Read) -> io::Result<In> {
+    pub(crate) fn receive(from: &mut impl Read) -> io::Result<In> {
         let mut len = [0; 8];
         from.read_exact(&mut len)?;
         let len = usize::try_from(u64::from_le_bytes(len)).map_err(|_| malformed("its length"))?;

@@ -84,12 +84,12 @@ pub fn lines(on: On, at: &[At]) -> String {
 }
 
 /// How an entry of the canvas's background menu is reached, in words.
-pub fn reached(entry: &str) -> String {
+pub(crate) fn reached(entry: &str) -> String {
     format!("{} on the canvas's background: {entry}", keys::MENU.names())
 }
 
 /// How to begin, in the middle of an empty graph's `rect`.
-pub fn begin(ui: &Ui, rect: Rect) {
+pub(crate) fn begin(ui: &Ui, rect: Rect) {
     let lines = [
         "An empty graph. To begin:".to_string(),
         format!("{}: {}: {}, {}", keys::MENU.names(), keys::MENU.doc, menu::ADD_NODE, menu::ADD_INPUT),

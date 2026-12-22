@@ -41,7 +41,7 @@ fn cube(cells: &[([u32; 3], u16)], origin: [u32; 3], level: u32, low: [i32; 3], 
 }
 
 /// The blocks cutting `cells`: the largest aligned cubes of one material.
-pub fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Block> {
+pub(crate) fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Block> {
     let mut out = vec![];
     if cells.is_empty() {
         return out;

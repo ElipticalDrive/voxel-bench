@@ -233,7 +233,7 @@ const HELD: [&str; 3] = ["Shift", "Alt", "Ctrl"];
 /// The gestures of `on` made where `now` holds (a gesture of no place: anywhere there, but
 /// while a wire is dragged), each with its ways made with what `mods` holds, in words ("left
 /// click: select it"); then the modifiers that would make others there.
-pub fn here(on: On, now: &[At], mods: Modifiers) -> (Vec<String>, Vec<&'static str>) {
+pub(crate) fn here(on: On, now: &[At], mods: Modifiers) -> (Vec<String>, Vec<&'static str>) {
     let held = |b: &By| b.held() == [mods.shift, mods.alt, mods.ctrl || mods.command];
     let place = |g: &&Gesture| g.at.is_empty() && !now.contains(&At::Dragged) || g.at.iter().any(|a| now.contains(a));
     // What is held with a modifier makes the window's gestures too.
@@ -273,12 +273,12 @@ impl Gesture {
     }
 
     /// Which of its keys was pressed.
-    pub fn which(&self, i: &InputState) -> Option<usize> {
+    pub(crate) fn which(&self, i: &InputState) -> Option<usize> {
         self.by.iter().position(|b| matches!(b, By::Key(m, k) if i.key_pressed(*k) && i.modifiers.command == m.command))
     }
 
     /// Its key was pressed.
-    pub fn pressed(&self, i: &InputState) -> bool {
+    pub(crate) fn pressed(&self, i: &InputState) -> bool {
         self.which(i).is_some()
     }
 
@@ -303,7 +303,7 @@ impl Gesture {
     }
 
     /// Its click on `r`, whatever is held with it.
-    pub fn clicked_at_all(&self, r: &Response) -> bool {
+    pub(crate) fn clicked_at_all(&self, r: &Response) -> bool {
         self.by.iter().any(|b| matches!(b, By::Click(_, b) if r.clicked_by(*b)))
     }
 
@@ -313,22 +313,22 @@ impl Gesture {
     }
 
     /// Its drag of `r` started.
-    pub fn started(&self, r: &Response) -> bool {
+    pub(crate) fn started(&self, r: &Response) -> bool {
         self.drags(r, |b| r.drag_started_by(b))
     }
 
     /// `r` is dragged so.
-    pub fn dragged(&self, r: &Response) -> bool {
+    pub(crate) fn dragged(&self, r: &Response) -> bool {
         self.drags(r, |b| r.dragged_by(b))
     }
 
     /// The wheel's turn.
-    pub fn turned(&self, i: &InputState) -> f32 {
+    pub(crate) fn turned(&self, i: &InputState) -> f32 {
         if self.by.contains(&By::Wheel) { i.smooth_scroll_delta.y } else { 0.0 }
     }
 
     /// The factor pinched by.
-    pub fn pinched(&self, i: &InputState) -> f32 {
+    pub(crate) fn pinched(&self, i: &InputState) -> f32 {
         if self.by.contains(&By::Pinch) { i.zoom_delta() } else { 1.0 }
     }
 
@@ -364,7 +364,7 @@ pub fn pane(ui: &mut egui::Ui) {
 }
 
 /// The window's shortcuts; `flying`: a tile has the keyboard (its keys are its own).
-pub fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
+pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
     let typing = ctx.egui_wants_keyboard_input();
     if !flying && SAVE.taken(ctx) {
         match editor.shown().is_some_and(|o| o.doc.path.is_some()) {

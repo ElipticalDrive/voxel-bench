@@ -67,7 +67,7 @@ pub fn build(boxes: &[[[f32; 3]; 2]], density: f32) -> Grid {
 
 impl Grid {
     /// The stored form of the grid's shape: `lo`, `size` (as `f32` bits), `res`.
-    pub fn shape_words(&self) -> Vec<u32> {
+    pub(crate) fn shape_words(&self) -> Vec<u32> {
         self.lo.iter().chain(&self.size).map(|x| x.to_bits()).chain(self.res).collect()
     }
 

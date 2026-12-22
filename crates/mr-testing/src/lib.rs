@@ -21,7 +21,7 @@ pub fn shipped() -> Vec<(String, Graph)> {
 }
 
 /// The shipped reference graphs: those whose every node is a reference component.
-pub fn reference_graphs() -> Vec<(String, Graph)> {
+fn reference_graphs() -> Vec<(String, Graph)> {
     let lib = mr_parts::library();
     let reference = |c: &str| lib.component(c).and_then(|c| mr_core::meta::meaning(&lib, &c)) == Some(mr_core::Meaning::Reference);
     shipped().into_iter().filter(|(_, g)| !g.nodes.is_empty() && g.nodes.iter().all(|n| reference(&n.component))).collect()
@@ -246,7 +246,7 @@ pub fn graph(name: &str) -> Graph {
 /// name no world (no part is named outside itself), and a program feeds no world unless one is
 /// chosen where several could feed an input. Its sky gives it a sun: the sun's angular size
 /// after its own (its day is the world input's knobs).
-pub const TEST_WORLD_SETTINGS: [(&str, f64); 4] = [
+const TEST_WORLD_SETTINGS: [(&str, f64); 4] = [
     ("size", 32.0),
     ("edits", 0.0),
     ("seed", 0.0),
@@ -808,7 +808,7 @@ pub fn refused_beside_each_other(lib: &Library, faults: &[(Graph, &[&str])]) {
 }
 
 /// The edge type the node type planted by [`formless`] gives.
-pub struct Formless;
+struct Formless;
 
 /// Planted: a node type `planted_formless` giving [`Formless`], its form left as `Default` gives
 /// it (empty), and a component `planted_unformed` of it stating no metadata, beside `lib`'s: the
@@ -898,7 +898,7 @@ pub fn rounding_bound(lib: &Library, g: &Graph) -> u64 {
 
 /// As [`as_reference`], every element of every frame equal to the reference's or differing by
 /// at most `steps` rounding steps (for a graph whose technique loses by rounding).
-pub fn as_reference_within(
+fn as_reference_within(
     name: &str,
     reference: &Graph,
     world: &str,

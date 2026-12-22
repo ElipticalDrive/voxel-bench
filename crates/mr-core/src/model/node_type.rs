@@ -46,10 +46,10 @@ impl MetaValue {
     pub const TECHNIQUE: MetaValue =
         MetaValue { name: "technique", meaning: Some(Meaning::Compared) };
     /// `generator`: makes sampled values for the checks ([`Meaning::Generator`]).
-    pub const GENERATOR: MetaValue =
+    pub(crate) const GENERATOR: MetaValue =
         MetaValue { name: "generator", meaning: Some(Meaning::Generator) };
     /// `probe`: turns an open value into stored values for the checks ([`Meaning::Probe`]).
-    pub const PROBE: MetaValue = MetaValue { name: "probe", meaning: Some(Meaning::Probe) };
+    const PROBE: MetaValue = MetaValue { name: "probe", meaning: Some(Meaning::Probe) };
 }
 
 /// A field of a node type's metadata form: every node of the type states one of its values, or

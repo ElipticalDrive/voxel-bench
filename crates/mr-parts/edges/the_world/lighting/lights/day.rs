@@ -33,7 +33,7 @@ pub fn knobs() -> Vec<KnobDecl> {
 
 /// The day as knobs of the world's input node: the hour, latitude and day the world is shown
 /// at, acting on its lights ([`follow`]).
-pub const INPUT_KNOBS: &[InputKnob] = &[input_knob(0), input_knob(1), input_knob(2)];
+pub(crate) const INPUT_KNOBS: &[InputKnob] = &[input_knob(0), input_knob(1), input_knob(2)];
 
 const fn input_knob(i: usize) -> InputKnob {
     let (name, default, doc, _) = DAY[i];
@@ -82,14 +82,14 @@ impl Day {
     }
 
     /// The sine of the sun's elevation, -1 to 1 (0 on the horizon).
-    pub fn elevation(&self) -> f64 {
+    pub(crate) fn elevation(&self) -> f64 {
         self.sun()[1]
     }
 }
 
 /// The smooth step: 0 at or below `lo`, 1 at or above `hi`, 3 w^2 - 2 w^3 between (w the
 /// share of the way), its slope continuous.
-pub fn smooth(lo: f64, hi: f64, x: f64) -> f64 {
+pub(crate) fn smooth(lo: f64, hi: f64, x: f64) -> f64 {
     let w = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     w * w * (3.0 - 2.0 * w)
 }
@@ -108,7 +108,7 @@ pub fn narrow(c: [f64; 3]) -> Vec3 {
 /// sun's elevation: towards the sun mirrored in the horizon plane (up taken as |s|: a unit
 /// vector never down, continuous over the horizon), its strength smooth(0, 0.1, s) times
 /// (1, 0.5, 0.2) turning white by smooth(0, 0.5, s).
-pub fn sun_light(d: &Day, size: f32) -> Light {
+pub(crate) fn sun_light(d: &Day, size: f32) -> Light {
     let [x, s, z] = d.sun();
     let colour = blend([1.0, 0.5, 0.2], [1.0; 3], smooth(0.0, 0.5, s));
     let strength = colour.map(|c| c * smooth(0.0, 0.1, s));
@@ -116,7 +116,7 @@ pub fn sun_light(d: &Day, size: f32) -> Light {
 }
 
 /// The knob of the sun's angular size, radians (0: a point, the hard shadow exactly).
-pub fn size_knob() -> KnobDecl {
+pub(crate) fn size_knob() -> KnobDecl {
     KnobDecl { name: "sun_size", default: 0.0, doc: "the sun's angular size, radians (0: hard shadows)", range: Some((0.0, 1.5)), ..Default::default() }
 }
 

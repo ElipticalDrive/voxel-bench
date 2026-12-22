@@ -48,7 +48,8 @@ fn narrow(light: &Light, origin: [f32; 3]) -> bool {
 /// fraction only by the cells the shadow's outline crosses, within `lights::Shape::bound` per
 /// straight edge of the outline crossing the shape (the disc 130 / 4096, the square 127 / 4096).
 /// No extent: one ray along d.
-pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
+#[cfg(test)]
+pub(crate) fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
     if narrow(light, origin) {
         return f64::from(sunlit_shading::shadow(query, origin, light, lights::toward(light, origin)));
     }

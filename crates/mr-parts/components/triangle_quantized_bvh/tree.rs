@@ -32,7 +32,7 @@ pub fn build(boxes: &[[[f32; 3]; 2]]) -> Tree {
 
 /// The box a step `q` of a parent box `lo`, `hi` decodes to on one axis (255: the parent's `hi`).
 #[inline]
-pub fn decode(q: u32, lo: f32, hi: f32) -> f32 {
+pub(crate) fn decode(q: u32, lo: f32, hi: f32) -> f32 {
     if q >= 255 { hi } else { lo + q as f32 * ((hi - lo) * (1.0 / 255.0)) }
 }
 
@@ -90,12 +90,12 @@ impl Tree {
 
 impl Tree {
     /// The stored form: [`Tree::packed`].
-    pub fn node_words(&self) -> Vec<u32> {
+    pub(crate) fn node_words(&self) -> Vec<u32> {
         self.packed.clone()
     }
 
     /// The root's box as words (`f32` bits).
-    pub fn root_words(&self) -> Vec<u32> {
+    pub(crate) fn root_words(&self) -> Vec<u32> {
         self.root.map(f32::to_bits).to_vec()
     }
 

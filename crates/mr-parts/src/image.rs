@@ -7,7 +7,7 @@ use crate::display::Display;
 /// Colour: the kind of information a colour of any form carries, declared once here with the
 /// colour types ([`mr_core::Category::carrying`]); the features changing what is seen concern it
 /// ([`crate::featured`]).
-pub const COLOUR: mr_core::Kind =
+pub(crate) const COLOUR: mr_core::Kind =
     mr_core::Kind { name: "colour", doc: "what is seen at a place: red, green and blue, of any form" };
 
 /// A linear colour: red, green and blue in linear light, in the form colour leaves the renderer:

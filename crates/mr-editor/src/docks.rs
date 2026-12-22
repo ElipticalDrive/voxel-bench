@@ -118,7 +118,7 @@ pub struct Docks {
 }
 
 /// The shares of the window a dock can have.
-pub const SHARES: std::ops::RangeInclusive<f32> = 0.05..=0.85;
+const SHARES: std::ops::RangeInclusive<f32> = 0.05..=0.85;
 
 impl Docks {
     /// No pane anywhere.
@@ -284,7 +284,7 @@ impl Docks {
         self.sizes[s as usize] = share.clamp(*SHARES.start(), *SHARES.end());
     }
 
-    pub fn set_split(&mut self, share: f32) {
+    pub(crate) fn set_split(&mut self, share: f32) {
         self.split = share.clamp(*SHARES.start(), *SHARES.end());
     }
 

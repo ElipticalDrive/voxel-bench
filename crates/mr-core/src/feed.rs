@@ -27,7 +27,7 @@ impl Fed {
     }
 
     /// Whether node `id` is a generator feeding the graph.
-    pub fn is_generator(&self, id: &str) -> bool {
+    fn is_generator(&self, id: &str) -> bool {
         self.generators.iter().any(|(_, n)| n.id == id)
     }
 
@@ -89,7 +89,7 @@ impl Fed {
 
     /// Copies `way`'s nodes and edges (as joined) into this, their ids prefixed with `prefix`,
     /// each generator staying one; gives the id of its node `id`.
-    pub fn splice(&mut self, lib: &Library, way: &Fed, prefix: &str, id: &str) -> String {
+    pub(crate) fn splice(&mut self, lib: &Library, way: &Fed, prefix: &str, id: &str) -> String {
         let renamed = |s: &str| format!("{prefix}{s}");
         let joined = way.joined();
         for n in &joined.nodes {

@@ -19,7 +19,7 @@ pub enum Curve {
 impl Curve {
     /// The share of the full code for `light` (0..1 of the display's full code).
     #[inline]
-    pub fn encode(self, light: f32) -> f32 {
+    pub(crate) fn encode(self, light: f32) -> f32 {
         match self {
             Curve::Srgb if light <= 0.003_130_8 => 12.92 * light,
             Curve::Srgb => 1.055 * light.powf(1.0 / 2.4) - 0.055,

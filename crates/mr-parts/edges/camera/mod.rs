@@ -139,7 +139,7 @@ fn is_level(v: &mr_core::Value, in_plane: f64) -> bool {
 
 /// Cameras whose middle column of a frame of odd width runs exactly in the plane between two
 /// layers of cells along x: its rays meet faces on edges they share.
-pub const BETWEEN: Region = Region { name: "between", ty: std::any::TypeId::of::<Value>, takes: Takes::Nothing, test: between };
+pub(crate) const BETWEEN: Region = Region { name: "between", ty: std::any::TypeId::of::<Value>, takes: Takes::Nothing, test: between };
 
 /// Tested at two sizes of frame, square and wide.
 fn between(v: &mr_core::Value, _: f64) -> bool {

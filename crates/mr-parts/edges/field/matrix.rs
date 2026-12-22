@@ -15,14 +15,14 @@ use super::mean::MOST_WEIGHT;
 use mr_core::KnobDecl;
 
 /// The whole numbers of the matrix are of 1 / `ONE`: I is `ONE` on the diagonal.
-pub const ONE: i32 = MOST_WEIGHT / SPREAD;
+pub(crate) const ONE: i32 = MOST_WEIGHT / SPREAD;
 
 /// The largest sum of an entry row's sizes, in [`ONE`]s: the technique's exact mean scales its
 /// channels by this (a power of two, so exactly) and pads the weights to [`MOST_WEIGHT`].
-pub const SPREAD: i32 = 8;
+pub(crate) const SPREAD: i32 = 8;
 
 /// The stated sepia matrix (rows: red, green, blue out of red, green, blue in).
-pub const SEPIA: [[f64; 3]; 3] = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
+const SEPIA: [[f64; 3]; 3] = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
 
 type M = [[f64; 3]; 3];
 

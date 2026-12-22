@@ -11,7 +11,7 @@ use crate::edges::the_world::lighting::lights::{self, day::{self, Day}, Light};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Write};
 
 /// The lights of the day `d`, the sun of angular size `sun`, the second direction light `sky`.
-pub fn mix(d: &Day, sun: f32, sky: f32) -> Vec<Light> {
+pub(crate) fn mix(d: &Day, sun: f32, sky: f32) -> Vec<Light> {
     vec![
         day::sun_light(d, sun),
         Light::direction(lights::unit([-0.8, 0.5, -0.3]), [0.25, 0.3, 0.45], sky),

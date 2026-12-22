@@ -38,7 +38,8 @@ pub fn keep(cells: &mut std::collections::BTreeMap<[i32; 3], u16>, changes: &[Ch
 }
 
 /// Changes of material 1 at `cells` as a value of the port, for tests of regions.
-pub fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
+#[cfg(test)]
+pub(crate) fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
     let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
     Box::new(Arc::new(changes) as Value)
 }
@@ -58,7 +59,7 @@ pub trait Built: Send + 'static {
 
 /// A world whose edits' number and seed are its last two settings, the seed shaping the whole
 /// world too: what [`Edited`] needs of it to be [`Built`].
-pub trait Seeded: Send + 'static {
+pub(crate) trait Seeded: Send + 'static {
     /// How many settings are the world's own, `edits` and `seed` the last two of them (settings
     /// every world with a sky has follow them).
     const SETTINGS: usize;
@@ -72,7 +73,7 @@ pub trait Seeded: Send + 'static {
 
 /// A [`Seeded`] world with its seed and its edits' number, its last own setting and the one
 /// before.
-pub struct Edited<S> {
+pub(crate) struct Edited<S> {
     world: S,
     seed: u32,
     edits: u32,
@@ -160,17 +161,17 @@ fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
 /// A region of world changes: every cell changed lies within 2^20 cells of the origin along
 /// each axis (`-2^20 <= c < 2^20`), so the cells of a world made of such changes span less than
 /// 2^21 a side.
-pub const NEAR_2_20: Region = near::<20>("cells within 2^20 of the origin");
+pub(crate) const NEAR_2_20: Region = near::<20>("cells within 2^20 of the origin");
 
 /// As [`NEAR_2_20`], within 2^29 cells of the origin (spans less than 2^30 a side).
-pub const NEAR_2_29: Region = near::<29>("cells within 2^29 of the origin");
+pub(crate) const NEAR_2_29: Region = near::<29>("cells within 2^29 of the origin");
 
 const fn near<const BITS: u32>(name: &'static str) -> Region {
     Region { name, ty: std::any::TypeId::of::<Value>, takes: Takes::Nothing, test: is_near::<BITS> }
 }
 
 /// Whether every cell changed lies within 2^BITS of the origin along each axis.
-pub fn is_near<const BITS: u32>(v: &mr_core::Value, _: f64) -> bool {
+fn is_near<const BITS: u32>(v: &mr_core::Value, _: f64) -> bool {
     let changes = v.downcast_ref::<Value>().expect("world changes");
     changes.iter().all(|c| c.cell.iter().all(|&x| (-(1 << BITS)..1 << BITS).contains(&x)))
 }

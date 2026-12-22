@@ -52,12 +52,12 @@ pub fn node_type() -> NodeType {
 /// The inputs of a component of this type, in this order: `hits` (holding `hits`' parts),
 /// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`), `lights` (the list,
 /// declaring `lights::WGSL`), `camera`, `query`, `pictures` (only with textures).
-pub fn ports(hits: Port, sky: Port) -> Vec<Port> {
+pub(crate) fn ports(hits: Port, sky: Port) -> Vec<Port> {
     ports_reading(hits, sky, lights::reading("lights"))
 }
 
 /// [`ports`], the lights read by `lights` (a port of [`lights::reading`] or [`lights::across`]).
-pub fn ports_reading(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
+pub(crate) fn ports_reading(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
     vec![
         hits,
         camera_data::port("view"),
@@ -98,7 +98,7 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
 /// A light's share seen from `origin` by one shadow ray along `d`: 1 where it meets nothing
 /// before the light ([`lights::reach`]), else 0.
 #[inline]
-pub fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3]) -> f32 {
+pub(crate) fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3]) -> f32 {
     if query.cast(&Ray { origin, dir: d }, lights::reach(light, origin)).is_none() { 1.0 } else { 0.0 }
 }
 
@@ -121,7 +121,7 @@ pub fn shadowed<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
 /// The knob `layers` of a component seeing through surfaces ([`through`]): the most surfaces
 /// met along one ray, the light let through the last of them lost; its technique and its
 /// reference state it alike.
-pub fn layers_knob() -> mr_core::KnobDecl {
+pub(crate) fn layers_knob() -> mr_core::KnobDecl {
     mr_core::KnobDecl {
         name: "layers",
         default: 8.0,
@@ -137,14 +137,14 @@ pub fn layers(k: &mr_core::Knobs) -> u32 {
 }
 
 /// How far the references move the hit point off the face, along its orientation.
-pub const OFFSET: f32 = 1.0 / 1024.0;
+pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read), as plainly as it is stated: a miss shows the sky; the surface's colour (by `pics` where
 /// given) times the side's light, plus [`added`]'s direct terms from the hit point (the ray at
 /// `t` moved [`OFFSET`] along the orientation, each step an f32 one). For the references.
 #[allow(clippy::too_many_arguments)]
-pub fn shadowed_plainly<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+pub(crate) fn shadowed_plainly<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
@@ -222,7 +222,7 @@ impl ElementPart for Transparent {
 
 /// The hits a transparent component reads: as [`hits`], and with transparency where the ray
 /// leaves what it hit.
-pub fn hits_through() -> Port {
+fn hits_through() -> Port {
     hits().reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY)
 }
 
@@ -230,7 +230,7 @@ pub fn hits_through() -> Port {
 /// one whose hits hold their orientation and where the ray leaves them with transparency, to
 /// ask again behind a surface letting light through (so a walk giving no exit cannot feed it
 /// there); shadow rays read none of its parts.
-pub fn ports_through(sky: Port) -> Vec<Port> {
+pub(crate) fn ports_through(sky: Port) -> Vec<Port> {
     let mut inputs = ports(hits_through(), sky);
     inputs[6] = ray_query::port("query")
         .reads_with(ray_query::ORIENTATION, crate::featured::TRANSPARENCY)
@@ -239,7 +239,7 @@ pub fn ports_through(sky: Port) -> Vec<Port> {
 }
 
 /// How far a query behind a surface reaches, in units of the ray's direction.
-pub const BEHIND: f32 = 1000.0;
+pub(crate) const BEHIND: f32 = 1000.0;
 
 /// The share of light `material` (not 0) lets through on `side` at `place`: the texel of
 /// [`TRANSMISSION`], each component kept within 0 to 1; none (all 0) without textures or where
@@ -263,7 +263,7 @@ pub fn share(h: &Hit<Full>, pics: Option<&Textures>) -> [f32; 3] {
 /// The ray past hit `h` of `ray`: from where `ray` leaves what it hit plus `offset`, in the same
 /// direction.
 #[inline]
-pub fn past(h: &Hit<Full>, ray: &Ray, offset: f32) -> Ray {
+pub(crate) fn past(h: &Hit<Full>, ray: &Ray, offset: f32) -> Ray {
     let t = h.part::<Exit>() + offset;
     Ray { origin: [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t), dir: ray.dir }
 }
@@ -271,7 +271,7 @@ pub fn past(h: &Hit<Full>, ray: &Ray, offset: f32) -> Ray {
 /// The hit of `query` along `ray` up to [`BEHIND`], holding every part: those it gives, and the
 /// place its caster gives ([`Hit::placed`]); a miss where it meets nothing.
 #[inline]
-pub fn behind_hit<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> Hit<Full> {
+pub(crate) fn behind_hit<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> Hit<Full> {
     query.cast(ray, BEHIND).map_or(Hit::MISS, |b| b.to::<Full>().placed(ray))
 }
 

@@ -177,7 +177,7 @@ pub fn apply(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<Supported>), Ve
 /// What [`apply_with_origins`] gives: the graph, what each output supports, per edge the edge
 /// (index) of the graph given it is kept of, and the refusals of support per output (see the
 /// module's text), for the compiler to give where no other refusal of the graph masks them.
-pub type Applied = (Graph, Vec<Supported>, Vec<usize>, Vec<Invalid>);
+type Applied = (Graph, Vec<Supported>, Vec<usize>, Vec<Invalid>);
 
 /// [`apply`], with per edge kept its index in `graph`.
 pub fn apply_with_origins(graph: &Graph, lib: &Library) -> Result<Applied, Vec<Invalid>> {

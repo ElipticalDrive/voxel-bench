@@ -14,11 +14,11 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest offset; `strength` is clamped to 0 ..= this.
-pub const MOST: u32 = 32;
+pub(crate) const MOST: u32 = 32;
 /// The ripple's period is clamped to 2 ..= this.
-pub const LONGEST: u32 = 1024;
+pub(crate) const LONGEST: u32 = 1024;
 /// The phase is clamped to -this ..= this.
-pub const FARTHEST: i32 = 1 << 20;
+const FARTHEST: i32 = 1 << 20;
 
 /// The ripple's offset at coordinate `v` (a row's or a column's).
 #[inline]

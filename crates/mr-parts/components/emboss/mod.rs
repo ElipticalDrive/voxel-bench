@@ -12,7 +12,7 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest strength a knob gives, in 256ths.
-pub const STRONGEST: u32 = 1024;
+pub(crate) const STRONGEST: u32 = 1024;
 
 /// The embossed colour of pixel `px` of `colours`, a frame `size` large, by `strength` in 256ths
 /// and `direction` in eighth turns.

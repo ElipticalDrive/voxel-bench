@@ -440,7 +440,7 @@ impl Ui {
     }
 
     /// The active pane alone, else the centre's.
-    pub fn alone(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
+    pub(crate) fn alone(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         let all = ui.available_rect_before_wrap();
         ui.allocate_rect(all, Sense::hover());
         ui.painter().rect_filled(all, 0.0, ui.visuals().panel_fill);

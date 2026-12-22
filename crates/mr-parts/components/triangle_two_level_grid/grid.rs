@@ -31,7 +31,7 @@ pub struct Grid {
 }
 
 /// The sub-cells along each axis of a top cell of extent `e` holding `n` items.
-pub fn sub_res(n: usize, e: [f32; 3], density: f32) -> [u32; 3] {
+fn sub_res(n: usize, e: [f32; 3], density: f32) -> [u32; 3] {
     if n == 0 {
         return [0; 3];
     }
@@ -151,12 +151,12 @@ fn dda(
 
 impl Grid {
     /// The stored form of the grid's shape: `lo`, `size` (as `f32` bits), `res`.
-    pub fn shape_words(&self) -> Vec<u32> {
+    pub(crate) fn shape_words(&self) -> Vec<u32> {
         self.lo.iter().chain(&self.size).map(|x| x.to_bits()).chain(self.res).collect()
     }
 
     /// The stored form of the top cells: two words each.
-    pub fn top_words(&self) -> Vec<u32> {
+    pub(crate) fn top_words(&self) -> Vec<u32> {
         self.top.iter().flatten().copied().collect()
     }
 

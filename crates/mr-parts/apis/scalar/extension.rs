@@ -6,7 +6,7 @@ use crate::image::Rgb;
 
 /// The forms' code: a function putting one element in the form, the knobs' values given in the
 /// order the type states them.
-pub const FORMS: &[(&str, FormCode)] = &[("Rgb", FormCode::Native(|e, k| {
+pub(crate) const FORMS: &[(&str, FormCode)] = &[("Rgb", FormCode::Native(|e, k| {
     let c = e.downcast_mut::<Rgb>().expect("an Rgb");
     *c = rgb(*c, k);
 }))];

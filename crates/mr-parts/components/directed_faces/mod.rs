@@ -23,7 +23,7 @@ fn plane(face: &Face) -> f32 {
 
 /// The faces of `set` whose front `view`'s eye can be on, in order.
 #[inline]
-pub fn directed(set: &faces::Value, view: &View) -> Vec<Face> {
+pub(crate) fn directed(set: &faces::Value, view: &View) -> Vec<Face> {
     // Per side: the indices of its faces, and the least and greatest plane.
     let mut sides: [(Vec<u32>, f32, f32); 6] = std::array::from_fn(|_| (vec![], f32::INFINITY, f32::NEG_INFINITY));
     for (i, f) in set.iter().enumerate() {

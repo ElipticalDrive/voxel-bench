@@ -160,7 +160,7 @@ impl Textures {
 
     /// [`Textures::packed`], and per datum named in `data` its mapping as `faces` gives the
     /// images': a picture used as data is packed as any other.
-    pub fn packed_with(pictures: &[Picture], faces: &[[Option<u32>; 6]], data: &[(&str, &[[Option<u32>; 6]])]) -> Textures {
+    pub(crate) fn packed_with(pictures: &[Picture], faces: &[[Option<u32>; 6]], data: &[(&str, &[[Option<u32>; 6]])]) -> Textures {
         let mut at = vec![];
         let w = pictures.iter().fold(0, |x, p| {
             at.push(x);
@@ -185,14 +185,14 @@ impl Textures {
 
     /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its rectangle;
     /// `None` where it has no texture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
-    pub fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
+    pub(crate) fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
         through(&self.map, &self.faces, material, side, place)
     }
 
     /// The texel of the datum named `name` of `material` on `side` at `place`, read as
     /// [`Textures::texel`] reads an image's; `None` where the world names no such datum or it
     /// maps no texture there.
-    pub fn datum(&self, name: &str, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
+    pub(crate) fn datum(&self, name: &str, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
         let d = self.data.iter().find(|d| d.key == key(name))?;
         through(&self.map, &d.faces, material, side, place)
     }
@@ -240,7 +240,7 @@ impl Textures {
 /// without textures) its flat colour by the list `list` ([`super::colour`]). The shaders' one
 /// statement of it; in WGSL `$self.texel` ([`texel_wgsl`]).
 #[inline]
-pub fn surface(list: &[Material], pics: Option<&Textures>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> Vec3 {
+pub(crate) fn surface(list: &[Material], pics: Option<&Textures>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> Vec3 {
     let flat = || super::colour(list, material);
     match pics {
         Some(p) => {
@@ -270,7 +270,7 @@ pub fn feed<P: Pictured>(_: &[f64]) -> crate::Feed {
 /// colour and a picture made in code are; grey is the same in all three. Alpha is dropped: a
 /// picture is opaque, a texel its colour however transparent the file has it. Anything else
 /// (16 bits per sample, bytes no PNG decoder reads) is an error saying what.
-pub fn decoded(bytes: &[u8]) -> Result<Picture, String> {
+pub(crate) fn decoded(bytes: &[u8]) -> Result<Picture, String> {
     let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
     d.set_transformations(png::Transformations::EXPAND);
     let mut r = d.read_info().map_err(|e| format!("not read as PNG: {e}"))?;

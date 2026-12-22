@@ -58,7 +58,7 @@ impl Pose {
 
     /// Turns the look direction by `yaw` and `pitch` (radians), the pitch kept within `limit`
     /// of level.
-    pub fn turn_within(&mut self, yaw: f64, pitch: f64, limit: f64) {
+    fn turn_within(&mut self, yaw: f64, pitch: f64, limit: f64) {
         self.yaw += yaw;
         self.pitch = (self.pitch + pitch).clamp(-limit, limit);
     }

@@ -7,12 +7,12 @@
 //! margin, the walk and the flattening are shared too by the trees built by other rules ([`sah`],
 //! and the techniques' own: Morton codes, clustering, spatial splits), each keeping only its rule.
 
-pub mod sah;
+pub(crate) mod sah;
 
 /// The most items a leaf holds.
-pub const LEAF: usize = 4;
+pub(crate) const LEAF: usize = 4;
 /// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
+pub(crate) const INNER: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Bound {
@@ -35,17 +35,17 @@ pub struct Tree {
 
 /// The margin a bound at `x` is widened by: 2^-18 of its size, and 2^-18.
 #[inline]
-pub fn margin(x: f32) -> f32 {
+pub(crate) fn margin(x: f32) -> f32 {
     x.abs() * (1.0 / 262144.0) + 1.0 / 262144.0
 }
 
 /// The box `lo` .. `hi` widened by the [`margin`].
-pub fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+pub(crate) fn widen(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     (lo.map(|x| x - margin(x)), hi.map(|x| x + margin(x)))
 }
 
 /// The surface area of the box `lo` .. `hi` (an empty extent counts 0).
-pub fn area(lo: [f32; 3], hi: [f32; 3]) -> f32 {
+pub(crate) fn area(lo: [f32; 3], hi: [f32; 3]) -> f32 {
     let e = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.0));
     2.0 * (e[0] * e[1] + e[1] * e[2] + e[2] * e[0])
 }
@@ -59,11 +59,11 @@ pub fn grow(b: &mut [[f32; 3]; 2], x: &[[f32; 3]; 2]) {
 }
 
 /// The box holding nothing.
-pub const EMPTY: [[f32; 3]; 2] = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+pub(crate) const EMPTY: [[f32; 3]; 2] = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
 
 /// The 30-bit Morton code of a centroid: 10 bits per axis of its place in the centroids' bounds
 /// (size 0: 0), interleaved with x lowest of each triple.
-pub fn morton(c: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> u32 {
+pub(crate) fn morton(c: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> u32 {
     let spread = |mut v: u32| {
         v = (v | (v << 16)) & 0x0300_00FF;
         v = (v | (v << 8)) & 0x0300_F00F;
@@ -118,7 +118,7 @@ fn split(boxes: &[[[f32; 3]; 2]], tree: &mut Tree, start: usize, end: usize, at:
 /// the axes it moves on, half-open along one it does not: where it starts (0 where it starts
 /// inside) and the axis entered across there (of axes entered at once the first; none: it
 /// starts inside).
-pub fn slab(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>)> {
+pub(crate) fn slab(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>)> {
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
     for a in 0..3 {
         if d[a] == 0.0 {
@@ -144,7 +144,7 @@ pub fn slab(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> 
 /// of it along each axis the ray moves on but the one entered across, each met on its own
 /// ([`slab`]), the nearest, of equally near ones the least by (z, y, x), as the walk references
 /// choose among cells.
-pub fn meet(base: [i32; 3], extent: [u32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>, [i32; 3])> {
+pub(crate) fn meet(base: [i32; 3], extent: [u32; 3], o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, Option<usize>, [i32; 3])> {
     let lo = base.map(|c| c as f32);
     let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + extent[a] as f32);
     let (t0, axis) = slab(lo, hi, o, d, tmax)?;
@@ -219,7 +219,7 @@ pub fn box_enter(lo: [f32; 3], hi: [f32; 3], o: [f32; 3], d: [f32; 3], limit: f3
 
 impl Tree {
     /// The stored form: per node eight words, `lo`, `hi` (as `f32` bits), `first`, `count`.
-    pub fn node_words(&self) -> Vec<u32> {
+    pub(crate) fn node_words(&self) -> Vec<u32> {
         self.nodes
             .iter()
             .flat_map(|b| {

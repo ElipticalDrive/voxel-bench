@@ -75,23 +75,23 @@ pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
 
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's
 /// file), not a graph file.
-pub fn is_program(path: &Path) -> bool {
+pub(crate) fn is_program(path: &Path) -> bool {
     is_shipped(path) || path.extension().is_some_and(|x| x == "rs")
 }
 
 /// Whether `path` is the name of a shipped renderer.
-pub fn is_shipped(path: &Path) -> bool {
+pub(crate) fn is_shipped(path: &Path) -> bool {
     path.to_str().is_some_and(|name| mr_parts::program(name).is_some())
 }
 
 /// `path` as it is kept to be read from anywhere: a shipped renderer's name as it is.
-pub fn kept_as(path: &Path) -> PathBuf {
+pub(crate) fn kept_as(path: &Path) -> PathBuf {
     if is_shipped(path) { path.into() } else { std::path::absolute(path).unwrap_or(path.into()) }
 }
 
 /// The comments of `text` that [`Content`] does not keep: those on and after its first line
 /// that is not one.
-pub fn dropped_comments(text: &str) -> usize {
+fn dropped_comments(text: &str) -> usize {
     text.lines().skip_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#')).filter(|l| l.contains('#')).count()
 }
 
@@ -125,7 +125,7 @@ pub enum Item {
 
 impl Item {
     /// Whether `g` has it.
-    pub fn is_in(&self, g: &Graph) -> bool {
+    pub(crate) fn is_in(&self, g: &Graph) -> bool {
         match self {
             Item::Node(id) => g.nodes.iter().any(|n| n.id == *id),
             Item::Input(name) => g.inputs.iter().any(|i| i.name == *name),
@@ -135,7 +135,7 @@ impl Item {
     }
 
     /// The edit taking it out.
-    pub fn removed(&self) -> Edit {
+    pub(crate) fn removed(&self) -> Edit {
         match self.clone() {
             Item::Node(id) => Edit::RemoveNode { id },
             Item::Input(name) => Edit::RemoveInput { name },
@@ -189,7 +189,7 @@ pub fn row_label(word: &str, line: &str) -> String {
 }
 
 /// The word of an edge's fusion mark: `fuse` (true) or `apart`.
-pub fn fusion_word(fuse: bool) -> &'static str {
+pub(crate) fn fusion_word(fuse: bool) -> &'static str {
     FUSIONS.iter().find(|f| f.0 == Some(fuse)).expect("a fusion mark has its row").1
 }
 
@@ -335,7 +335,7 @@ pub enum Edit {
 
 impl Edit {
     /// What it renames: from, to.
-    pub fn renames(&self) -> Option<(Item, Item)> {
+    pub(crate) fn renames(&self) -> Option<(Item, Item)> {
         let (item, from, to): (fn(String) -> Item, _, _) = match self {
             Edit::RenameNode { id, to } => (Item::Node, id, to),
             Edit::RenameInput { name, to } => (Item::Input, name, to),
@@ -658,14 +658,14 @@ impl Document {
     }
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
-    pub fn copy_of(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
+    pub(crate) fn copy_of(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
         let (mut doc, lost) = Document::open(path)?;
         doc.from = doc.path.take().or(doc.from);
         Ok((doc, lost))
     }
 
     /// Of the file `path`, with `text` in place of its own as an edit.
-    pub fn draft(path: Option<PathBuf>, text: &str) -> Result<Document, String> {
+    pub(crate) fn draft(path: Option<PathBuf>, text: &str) -> Result<Document, String> {
         let file = path.as_ref().and_then(|p| Document::open(p).ok());
         let mut doc = file.map_or(Document { path, ..Document::default() }, |f| f.0);
         doc.edit(&Edit::Replace(text.into()))?;
@@ -722,7 +722,7 @@ impl Document {
         !self.undo.is_empty()
     }
 
-    pub fn can_redo(&self) -> bool {
+    pub(crate) fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
@@ -752,7 +752,7 @@ impl Document {
     }
 
     /// What writing it to `to` (`None`: its file) writes, and where; refused as saving is.
-    pub fn to_write(&self, to: Option<&Path>) -> Result<(PathBuf, String), String> {
+    pub(crate) fn to_write(&self, to: Option<&Path>) -> Result<(PathBuf, String), String> {
         let path = match to {
             Some(to) => {
                 if let Some(from) = self.from.as_ref().filter(|f| same_file(f, to)) {
@@ -777,17 +777,5 @@ impl Document {
             return;
         }
         self.saved = Some(text);
-    }
-
-    /// Writes it to `path`, its file from then on.
-    pub fn save_as(&mut self, path: impl Into<PathBuf>) -> Result<(), String> {
-        let path = path.into();
-        if let Some(from) = self.from.as_ref().filter(|f| same_file(f, &path)) {
-            return Err(format!("{}: the file this copy was read from; a copy never writes it", from.display()));
-        }
-        let was = self.path.replace(path);
-        self.save().inspect_err(|_| self.path = was.clone())?;
-        self.from = None;
-        Ok(())
     }
 }

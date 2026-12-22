@@ -153,7 +153,7 @@ impl Library {
 
     /// Whether every open function of `decl` runs in API `api` ([`Component::runs_in`]): then
     /// callers there may call them.
-    pub fn open_in(&self, decl: &Component, api: &str) -> bool {
+    pub(crate) fn open_in(&self, decl: &Component, api: &str) -> bool {
         self.runs(decl, api, |f| f.domain == Domain::Open)
     }
 

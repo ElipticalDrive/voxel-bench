@@ -988,7 +988,7 @@ pub fn route(boxes: &[Rect], wires: &[[[f32; 2]; 2]]) -> Vec<Vec<[f32; 2]>> {
 }
 
 /// Whether a routing is to be given up (a newer one is asked).
-pub type Stop<'a> = &'a dyn Fn() -> bool;
+pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
 
 /// The same, given up (`None`) once `stop` says so.
 pub fn route_unless(boxes: &[Rect], wires: &[[[f32; 2]; 2]], stop: Stop) -> Option<Vec<Vec<[f32; 2]>>> {

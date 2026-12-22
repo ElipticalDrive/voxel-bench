@@ -23,7 +23,7 @@ pub struct About {
     pub draw: fn(&mut Ui, &mut Editor, &mut egui::Ui),
 }
 
-pub static PANES: &[About] = &[
+pub(crate) static PANES: &[About] = &[
     About {
         pane: Pane::GRAPH,
         icon: "✏",

@@ -163,7 +163,7 @@ impl Component {
     /// lists the API and, unless native, the component gives code text for it. The compiler
     /// refuses a function running anywhere else; a called function runs where its node is put,
     /// an open one where its callers run.
-    pub fn runs_in(&self, f: usize, api: &str, native: bool) -> bool {
+    pub(crate) fn runs_in(&self, f: usize, api: &str, native: bool) -> bool {
         self.functions[f].apis.contains(&api) && (native || self.code(api).is_some())
     }
 }

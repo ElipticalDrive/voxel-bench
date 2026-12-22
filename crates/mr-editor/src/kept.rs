@@ -46,7 +46,7 @@ impl<T: Send + 'static> Asked<T> {
     }
 
     /// The answer, once.
-    pub fn once(&mut self) -> Option<T> {
+    pub(crate) fn once(&mut self) -> Option<T> {
         self.take();
         self.now.take()
     }
@@ -57,7 +57,7 @@ impl<T: Send + 'static> Asked<T> {
     }
 
     /// The last answer is out of date.
-    pub fn stale(&mut self) {
+    pub(crate) fn stale(&mut self) {
         self.looked = None;
     }
 }
@@ -112,7 +112,7 @@ pub fn clear(lib: &Library) -> Vec<String> {
 
 /// Per device slot an API reaches here, the device's own name (empty: it has none) or why its
 /// back end does not open.
-pub type Names = Vec<(&'static str, &'static str, Result<String, String>)>;
+pub(crate) type Names = Vec<(&'static str, &'static str, Result<String, String>)>;
 
 pub fn names(lib: &Library) -> Names {
     let of = |(api, decl): &(&'static str, mr_core::ApiDecl)| {

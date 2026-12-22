@@ -13,10 +13,10 @@ use crate::{
 };
 
 /// Set in egui's memory: Save as asks for a path.
-pub const SAVE_AS: &str = "save as";
+pub(crate) const SAVE_AS: &str = "save as";
 
 #[derive(Default)]
-pub struct Toolbar {
+pub(crate) struct Toolbar {
     /// What is typed: a path to save as, the rates.
     save_as: Option<String>,
     cap: Rate,

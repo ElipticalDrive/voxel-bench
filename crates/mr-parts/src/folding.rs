@@ -47,7 +47,7 @@ impl Removed {
         Removed { branches: 0, loops: 0, operations: 0, statements: 0, expressions: 0, functions: 0, declarations: 0 };
 
     /// The two summed.
-    pub fn plus(self, o: Removed) -> Removed {
+    pub(crate) fn plus(self, o: Removed) -> Removed {
         Removed {
             branches: self.branches + o.branches,
             loops: self.loops + o.loops,

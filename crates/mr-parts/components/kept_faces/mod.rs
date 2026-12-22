@@ -38,7 +38,7 @@ pub struct Node {
 
 /// The face `hit` meets: its cell, the axis of its orientation signed; none for a miss or a hit
 /// holding no orientation.
-pub fn face_met<S: Set>(hit: &Hit<S>) -> Option<Face> {
+fn face_met<S: Set>(hit: &Hit<S>) -> Option<Face> {
     let n = hit.part::<Orientation>();
     let a = (0..3).max_by(|&x, &y| n[x].abs().total_cmp(&n[y].abs()).then(y.cmp(&x)))?;
     if hit.material == 0 || n[a] == 0.0 {
@@ -50,7 +50,7 @@ pub fn face_met<S: Set>(hit: &Hit<S>) -> Option<Face> {
 }
 
 /// `face` as the volume has it: its material where it is exposed, else none.
-pub fn exposed<V: VoxelVolume + ?Sized>(volume: &V, face: &Face) -> Option<Face> {
+pub(crate) fn exposed<V: VoxelVolume + ?Sized>(volume: &V, face: &Face) -> Option<Face> {
     let m = volume.material(face.cell);
     let beside = [0, 1, 2].map(|a| face.cell[a] + face.normal[a] as i32);
     (m != 0 && volume.material(beside) == 0).then_some(Face { material: m, ..*face })
@@ -58,7 +58,7 @@ pub fn exposed<V: VoxelVolume + ?Sized>(volume: &V, face: &Face) -> Option<Face>
 
 /// The set kept from `last` and the faces `hits` meet, `unmet` counted on; the faces `drawn`
 /// shows count as met.
-pub fn keeping<S: Set, V: VoxelVolume + ?Sized>(keep: u32, unmet: &mut HashMap<Key, u32>, hits: &[Hit<S>], drawn: &HashSet<Key>, last: &[Face], volume: &V) -> Vec<Face> {
+pub(crate) fn keeping<S: Set, V: VoxelVolume + ?Sized>(keep: u32, unmet: &mut HashMap<Key, u32>, hits: &[Hit<S>], drawn: &HashSet<Key>, last: &[Face], volume: &V) -> Vec<Face> {
     let met: Vec<Face> = hits.iter().filter_map(face_met).collect();
     let mut now: HashSet<Key> = met.iter().map(|f| (f.cell, f.normal)).collect();
     now.extend(drawn);

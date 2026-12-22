@@ -18,7 +18,7 @@ use mr_core::{PickParts, Ray, Set, Access, Component, Domain, DynNode, FnDecl, I
 /// after the normal's, `b` then `c`, in the cell's own order), (p00, p10, p11) and (p00, p11,
 /// p01) turn from `b` to `c`, which is towards +a; a face towards -a takes the other turn.
 #[inline]
-pub fn triangles_of(face: &Face) -> [Triangle; 2] {
+fn triangles_of(face: &Face) -> [Triangle; 2] {
     let a = face.axis();
     let (b, c) = ((a + 1) % 3, (a + 2) % 3);
     let corner = |u: f32, v: f32| {
@@ -41,7 +41,7 @@ pub fn triangles_of(face: &Face) -> [Triangle; 2] {
 /// corner's place on the face ([`ray_query::place`], the same as a hit there) taken into the
 /// rectangle of the face's mapping in `textures` (`at + place * size`, in texels); none where
 /// the face has no mapping.
-pub fn triangles_mapped<S: Set>(face: &Face, textures: &Textures) -> [Triangle<S>; 2] {
+fn triangles_mapped<S: Set>(face: &Face, textures: &Textures) -> [Triangle<S>; 2] {
     let n = face.normal.map(f32::from);
     let mapping = (face.material as usize).checked_sub(1).and_then(|k| textures.faces.get(k)).and_then(|f| f[side(n)]);
     triangles_of(face).map(|t| {

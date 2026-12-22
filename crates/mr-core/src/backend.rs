@@ -539,7 +539,7 @@ impl Plan {
     }
     /// The output's slot a late slot carries, through late slots carrying late ones and copies
     /// ([`Plan::copies`]); any other slot itself.
-    pub fn late_source(&self, mut slot: usize) -> usize {
+    pub(crate) fn late_source(&self, mut slot: usize) -> usize {
         while let Some(&s) = self.late.get(&slot).or(self.copies.get(&slot)) {
             slot = s;
         }

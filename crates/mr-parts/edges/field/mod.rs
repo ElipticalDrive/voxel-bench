@@ -6,11 +6,11 @@
 pub use crate::divide;
 pub mod knobs;
 pub mod focus;
-pub mod history;
+pub(crate) mod history;
 pub mod map;
-pub mod matrix;
+pub(crate) mod matrix;
 pub mod occlusion;
-pub mod radial;
+pub(crate) mod radial;
 pub mod exposure;
 pub use crate::mean;
 pub mod window;
@@ -32,7 +32,7 @@ impl<T> Field<T> {
     /// What a function over a grid of `extent` (width, height) writes over `rows` (first, one
     /// past the last; see `Io::rows`): `f` called for every index of those rows. Its values
     /// are those rows' only; the system joins the shares of a split node into the whole grid.
-    pub fn from_fn(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> T) -> Field<T> {
+    pub(crate) fn from_fn(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> T) -> Field<T> {
         let mut values = Vec::with_capacity(extent[0] as usize * (rows[1] - rows[0]) as usize);
         for y in rows[0]..rows[1] {
             for x in 0..extent[0] {
@@ -160,7 +160,7 @@ fn parted_variant<F: Family>(held: u32) -> Port {
 /// A port carrying fields of the elements of family `F` (as declared: holding no part): each
 /// edge's value holds the parts its readers read ([`mr_core::Parts`]), its elements those of `F`
 /// holding them.
-pub fn parted<F: Family>(name: &'static str) -> Port {
+pub(crate) fn parted<F: Family>(name: &'static str) -> Port {
     Port { name, ..parted_variant::<F>(0) }
 }
 
@@ -197,7 +197,7 @@ pub(crate) use clamped_wgsl;
 /// whose largest nonzero part has the sum's sign. Where the terms cancel in real numbers it is
 /// exactly 0, so two sides working in different precisions agree on every tie of their own
 /// values (fxaa and its reference, which compare second differences this way). Overflow aside.
-pub fn sum_at_least_zero<T, const N: usize>(terms: [T; N]) -> bool
+pub(crate) fn sum_at_least_zero<T, const N: usize>(terms: [T; N]) -> bool
 where
     T: Copy + Default + PartialOrd + std::ops::Add<Output = T> + std::ops::Sub<Output = T>,
 {
@@ -242,12 +242,12 @@ macro_rules! sum_at_least_zero_wgsl {
 pub(crate) use sum_at_least_zero_wgsl;
 
 /// The family's luma weights of red, green and blue.
-pub const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
+pub(crate) const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
 
 /// The luma of colour `c`, 0.299 r + 0.587 g + 0.114 b ([`LUMA`]), added in this order (fxaa,
 /// the edge outline). The scalar side of [`luma_wgsl!`].
 #[inline]
-pub fn luma(c: crate::image::Rgb) -> f32 {
+pub(crate) fn luma(c: crate::image::Rgb) -> f32 {
     LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2]
 }
 

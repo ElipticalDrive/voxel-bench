@@ -23,7 +23,7 @@ const CHIPS: f32 = 110.0;
 
 /// What the open picker keeps.
 #[derive(Default)]
-pub struct Picker {
+pub(crate) struct Picker {
     /// Which opening it is of.
     of: u64,
     filter: String,

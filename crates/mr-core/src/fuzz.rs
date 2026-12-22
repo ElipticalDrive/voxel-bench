@@ -38,7 +38,7 @@
 //! Between rounds a run holds while the file named by `MR_PAUSE_FILE` exists, writing
 //! `<file>.held` (its process id) meanwhile ([`hold`]): the background queue's way of asking a
 //! job to pause.
-pub mod ranks;
+pub(crate) mod ranks;
 pub mod scores;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -12,7 +12,7 @@ use crate::random;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest seed.
-pub const MOST_SEED: u32 = 1 << 24;
+const MOST_SEED: u32 = 1 << 24;
 
 /// The knob `strength` within 0 ..= 1, taken down to a whole number of 4096ths (each step exact).
 pub fn strength(knob: f64) -> f32 {

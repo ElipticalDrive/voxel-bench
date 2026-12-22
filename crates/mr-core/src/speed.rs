@@ -67,7 +67,7 @@ pub(crate) const DIR_SETTING: &str = "MR_PERF_RECORDS";
 /// The record's directory unless [`DIR_SETTING`] names another, from the repository's root.
 pub(crate) const DIR: &str = "records/perf";
 /// The record's file in its directory.
-pub const FILE: &str = "speed.txt";
+pub(crate) const FILE: &str = "speed.txt";
 /// The environment setting giving the fewest runs a pool of an inexact measure needs to be
 /// judged by.
 pub(crate) const LEAST_SETTING: &str = "MR_SPEED_LEAST_RUNS";
@@ -269,7 +269,7 @@ fn numbers(s: &str) -> Result<Vec<f64>, String> {
 
 impl Entry {
     /// The entry's measure, if this build knows it.
-    pub fn known_measure(&self) -> Option<Measure> {
+    fn known_measure(&self) -> Option<Measure> {
         MEASURES.iter().copied().find(|m| m.name == self.measure)
     }
 
@@ -280,7 +280,7 @@ impl Entry {
 
     /// Whether `self` and `other` measure the same thing alike: everything measured, the
     /// machine, the build options, the measure and the method (not the commit, not the name).
-    pub fn alike(&self, other: &Entry) -> bool {
+    pub(crate) fn alike(&self, other: &Entry) -> bool {
         let (a, b) = (&self.what, &other.what);
         (&a.graph, &a.knobs, &a.sizes, &a.devices, &a.placement, &a.circumstance, &a.build)
             == (&b.graph, &b.knobs, &b.sizes, &b.devices, &b.placement, &b.circumstance, &b.build)
@@ -605,7 +605,7 @@ pub fn timed<C: Clock>(
 }
 
 /// An entry of `measure` by `method` of `samples` measured as `what` under `under`.
-pub fn entry(what: &What, under: &Under, measure: Measure, method: &str, samples: Vec<f64>) -> Entry {
+pub(crate) fn entry(what: &What, under: &Under, measure: Measure, method: &str, samples: Vec<f64>) -> Entry {
     Entry {
         what: what.clone(),
         under: under.clone(),

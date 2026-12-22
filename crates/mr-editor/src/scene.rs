@@ -20,19 +20,19 @@ type Route<'a> = &'a mut dyn FnMut(&[layout::Rect], &[Ends]) -> Vec<Way>;
 pub type Measure<'a> = dyn FnMut(&str, f32, f32) -> [f32; 2] + 'a;
 
 /// The font sizes: a node's id, everything else, a chip.
-pub const TITLE: f32 = 14.5;
-pub const BODY: f32 = 12.5;
-pub const CHIP: f32 = 11.0;
+pub(crate) const TITLE: f32 = 14.5;
+pub(crate) const BODY: f32 = 12.5;
+pub(crate) const CHIP: f32 = 11.0;
 
-pub const PAD: f32 = 8.5;
+pub(crate) const PAD: f32 = 8.5;
 pub const HEAD: f32 = 39.0;
-pub const ROW: f32 = 17.5;
+pub(crate) const ROW: f32 = 17.5;
 /// A knob's row: its height, its mark's and its value's widths.
 pub const KNOB: f32 = 21.0;
-pub const MARK: f32 = 5.0;
+pub(crate) const MARK: f32 = 5.0;
 pub const VALUE: f32 = 64.0;
 /// The width of a mark that says who sets a value.
-pub const MARKED: f32 = 20.0;
+pub(crate) const MARKED: f32 = 20.0;
 const LEAST: f32 = 104.0;
 /// What says a fault is this wide at least.
 const FAULT: f32 = 215.0;
@@ -41,21 +41,21 @@ const FAULT: f32 = 215.0;
 const TYPE: f32 = 150.0;
 const SUMMARY: f32 = 235.0;
 /// What says that code of a node is being built: on its upper edge, taking no room in it.
-pub const BUILDING: &str = glyph!(building);
+pub(crate) const BUILDING: &str = glyph!(building);
 /// On a box none of whose functions the last frame ran, and on one run in rounds.
-pub const UNCHANGED: &str = glyph!(unchanged);
-pub const ROUNDS: &str = glyph!(rounds);
+pub(crate) const UNCHANGED: &str = glyph!(unchanged);
+pub(crate) const ROUNDS: &str = glyph!(rounds);
 /// On a node a reason names, and in the legend's sample of it.
-pub const WARNING: &str = glyph!(warning);
+pub(crate) const WARNING: &str = glyph!(warning);
 /// Before the number of gates on an edge.
-pub const GATES: &str = glyph!(gates);
+const GATES: &str = glyph!(gates);
 /// Before the name an edge is observed under.
-pub const OBSERVED: &str = glyph!(observed);
+pub(crate) const OBSERVED: &str = glyph!(observed);
 /// Before a node's knobs, shown / folded away.
-pub const OPEN: &str = glyph!(open);
-pub const CLOSED: &str = glyph!(closed);
+pub(crate) const OPEN: &str = glyph!(open);
+pub(crate) const CLOSED: &str = glyph!(closed);
 /// The badge of an iterated wire.
-pub const ITERATED: &str = glyph!(iterated);
+const ITERATED: &str = glyph!(iterated);
 /// Every glyph and text above, as the scan of the drawing's sources knows them.
 pub const GLYPHS: &[&str] = &[BUILDING, UNCHANGED, ROUNDS, WARNING, GATES, OBSERVED, OPEN, CLOSED, ITERATED];
 /// How much larger a header alone is.
@@ -219,7 +219,7 @@ pub(crate) fn outcome(how: &EdgeHow) -> Option<&'static str> {
 
 impl Line {
     /// The words of its badges: its timing, how it came out (each outcome once), its marks.
-    pub fn badges(&self) -> Vec<String> {
+    pub(crate) fn badges(&self) -> Vec<String> {
         let timing = match self.timing {
             Timing::InFrame => None,
             Timing::Late => Some(Timing::Late.word()),
@@ -420,7 +420,7 @@ impl Scene {
     }
 
     /// The same, its wires routed by `router` (again only when boxes or wires changed).
-    pub fn routed(shown: &Shown, measure: &mut Measure, router: &mut Router) -> Scene {
+    pub(crate) fn routed(shown: &Shown, measure: &mut Measure, router: &mut Router) -> Scene {
         Scene::made(shown, measure, &mut |boxes, wires| router.ways(boxes, wires))
     }
 
@@ -497,7 +497,7 @@ impl Scene {
     }
 
     /// Made without routing its wires: for what it says, not where.
-    pub fn unrouted(shown: &Shown, measure: &mut Measure) -> Scene {
+    pub(crate) fn unrouted(shown: &Shown, measure: &mut Measure) -> Scene {
         Scene::made(shown, measure, &mut |_, wires| vec![vec![]; wires.len()])
     }
 

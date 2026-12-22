@@ -4,7 +4,7 @@
 //! a technique states otherwise (the corner case `overlap` of its reference).
 #[cfg(test)]
 mod exact;
-pub mod meet;
+pub(crate) mod meet;
 pub mod reference;
 pub mod trees;
 
@@ -74,7 +74,7 @@ pub(crate) use hit_wgsl;
 pub use crate::featured::MESH_TEXTURES;
 
 /// The name of the triangles' part [`Coordinates`].
-pub const COORDINATES: &str = "coordinates";
+pub(crate) const COORDINATES: &str = "coordinates";
 
 /// Texture coordinates, as a part of triangles: per corner (a, b, c), where in the world's one
 /// texture map it lies, `[u, v]` in texels from the map's top left (the texel `[x, y]` covers
@@ -108,7 +108,7 @@ impl ElementPart for Coordinates {
 }
 
 /// The parts of triangles, in the order of their bits.
-pub const PARTS: &[TypePart] = &[<Coordinates as ElementPart>::PART];
+pub(crate) const PARTS: &[TypePart] = &[<Coordinates as ElementPart>::PART];
 
 /// No part held: a triangle as declared.
 pub type Plain = Not<Coordinates, Nil>;
@@ -171,7 +171,7 @@ pub fn orientation(n: [f64; 3], facing: bool) -> [f32; 3] {
 /// [`orientation`] in `f32`, as code in `f32` computes it (the same in WGSL: `n / sqrt(dot(n,
 /// n))`, negated where not facing).
 #[inline]
-pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
+fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
     let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     let s = if facing { l } else { -l };
     n.map(|c| c / s)
@@ -181,7 +181,8 @@ pub fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
 /// ([`Coordinates`]), from the hit's weights `w` of corners b and c ([`weights`]): the corners'
 /// coordinates weighted, `a + w1 (b - a) + w2 (c - a)`, in `f32`; what
 /// [`reference::interpolated`] gives of the point met, rounded.
-pub fn mapped(at: [[f32; 2]; 3], w: [f32; 2]) -> [f32; 2] {
+#[cfg(test)]
+pub(crate) fn mapped(at: [[f32; 2]; 3], w: [f32; 2]) -> [f32; 2] {
     let [a, b, c] = at;
     [0, 1].map(|i| a[i] + w[0] * (b[i] - a[i]) + w[1] * (c[i] - a[i]))
 }
@@ -211,7 +212,7 @@ pub fn weights(corners: [[f32; 3]; 3], o: [f32; 3], d: [f32; 3]) -> [f32; 2] {
 /// ([`orientation32`]), each against one rounding of the `f64` answer. Which triangle is met
 /// is decided exactly ([`sides`]), so every difference is of rounding: up to 1291 steps of the
 /// distance on a CPU, 1640 on a GPU, where the ray grazes (the largest seen).
-pub const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 1291), ("gpu", 1640)]);
+pub(crate) const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 1291), ("gpu", 1640)]);
 
 /// Where a ray passes a triangle's edges, exactly, for any finite `f32` corners and ray: the
 /// signs (-1, 0, 1) of `det[d, x - o, y - o]` for the edges (x, y) = (a, c), (b, a), (c, b),
@@ -221,7 +222,7 @@ pub const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 1291), ("gpu",
 /// number times a power of two, each product of three added exactly into numbers of 16-bit
 /// digits), so no rounding and no fused operation can change them; the same in WGSL
 /// (`triangle_sides`, declared with the type).
-pub fn sides(o: [f32; 3], d: [f32; 3], [a, b, c]: [[f32; 3]; 3]) -> [i32; 3] {
+pub(crate) fn sides(o: [f32; 3], d: [f32; 3], [a, b, c]: [[f32; 3]; 3]) -> [i32; 3] {
     [(a, c), (b, a), (c, b)].map(|(x, y)| side(o, d, x, y))
 }
 
@@ -550,7 +551,7 @@ pub type Value<S = Plain> = Arc<Vec<Triangle<S>>>;
 /// planes with their corners on the cell grid, in pairs sharing an edge and folded at edges, some
 /// listed twice (so rays asked through cells' edges and corners and along their faces, a query's
 /// `contacts`, pass through triangles' edges and corners and run in their planes).
-pub const TOUCHING: mr_core::Region = mr_core::Region {
+pub(crate) const TOUCHING: mr_core::Region = mr_core::Region {
     name: "touching",
     ty: std::any::TypeId::of::<Value>,
     takes: mr_core::Takes::Nothing,
@@ -565,7 +566,7 @@ pub const TOUCHING: mr_core::Region = mr_core::Region {
 /// legs 1, 2 or 4 cells long: so few planes and places that any two of them lie on each other in
 /// some, and a ray's distance to the same plane rounds alike for both (divided by a power of two).
 /// Triangles of two meshes are met at one distance.
-pub const CROWDED: mr_core::Region = mr_core::Region {
+pub(crate) const CROWDED: mr_core::Region = mr_core::Region {
     name: "crowded",
     ty: std::any::TypeId::of::<Value>,
     takes: mr_core::Takes::Nothing,
@@ -636,7 +637,7 @@ fn variant(held: u32) -> Port {
 }
 
 /// The bits of the parts the value on output `output` holds, as its node's knobs say.
-pub fn held_out(k: &mr_core::Knobs, output: usize) -> u32 {
+pub(crate) fn held_out(k: &mr_core::Knobs, output: usize) -> u32 {
     PARTS.iter().enumerate().filter(|(_, p)| k.output_holds(output, p.name)).fold(0, |m, (b, _)| m | 1 << b)
 }
 

@@ -86,7 +86,7 @@ impl Splitting {
     }
     /// The split every stored form gives, for a type whose elements stand each alone: runs of
     /// whole elements, their words one after the other.
-    pub fn as_stored(stored: Stored, reach: Across) -> Splitting {
+    pub(crate) fn as_stored(stored: Stored, reach: Across) -> Splitting {
         Splitting { reach, by: Arc::new(stored) }
     }
     /// [`Split::count`].

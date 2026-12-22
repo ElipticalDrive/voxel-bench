@@ -7,7 +7,7 @@ use mr_core::{Port, Ray};
 
 /// A ray's walk through the cells of the bounds `[lo, hi)`: the distance `t` it stands at, in
 /// cell `cell`, entered across axis `axis` (`None`: it started inside), until `t_out`.
-pub struct Dda {
+pub(crate) struct Dda {
     pub t: f32,
     pub t_out: f32,
     pub cell: [i32; 3],
@@ -23,7 +23,7 @@ pub struct Dda {
 /// Where a ray enters the box `[lo, hi)` within `[0, tmax]`: `(t_in, t_out, axis entered)`, the
 /// axis `None` when it starts inside (each axis `[lo, hi)`: from `hi` a ray going down enters
 /// across it at once), of axes entered at once the highest (crossed last).
-pub fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, Option<usize>)> {
+pub(crate) fn enter(ray: &Ray, lo: [f32; 3], hi: [f32; 3], tmax: f32) -> Option<(f32, f32, Option<usize>)> {
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
     for a in 0..3 {
         let (o, d) = (ray.origin[a], ray.dir[a]);
@@ -48,7 +48,7 @@ impl Dda {
     /// The walk of `ray` within `[0, tmax]` from the cell it enters the bounds `[lo, hi)` in, if
     /// it meets them: on every axis but the one entered the cell reached by the faces crossed
     /// before it (nearer, or as near and the axis lower), found from the point of entry.
-    pub fn enter(ray: &Ray, lo: [i32; 3], hi: [i32; 3], tmax: f32) -> Option<Dda> {
+    pub(crate) fn enter(ray: &Ray, lo: [i32; 3], hi: [i32; 3], tmax: f32) -> Option<Dda> {
         if (0..3).any(|a| hi[a] <= lo[a]) {
             return None;
         }
@@ -72,7 +72,7 @@ impl Dda {
     /// The cell on axis `a` once the faces crossed before the crossing of axis `by` at `t`
     /// (nearer, or as near and the axis lower) are, from cell `start` it stood in on that axis,
     /// found from the point there; one past the bounds where it leaves them.
-    pub fn reached(&self, a: usize, t: f32, by: usize, start: i32) -> i32 {
+    pub(crate) fn reached(&self, a: usize, t: f32, by: usize, start: i32) -> i32 {
         if self.d[a] == 0.0 {
             return start;
         }
@@ -100,7 +100,7 @@ impl Dda {
 
     /// The distance to each face the cell is left through, computed afresh (no drift).
     #[inline]
-    pub fn exits(&self) -> [f32; 3] {
+    pub(crate) fn exits(&self) -> [f32; 3] {
         [0, 1, 2].map(|a| self.face(a, self.cell[a] + (self.step[a] > 0) as i32))
     }
 
@@ -133,7 +133,7 @@ impl Dda {
     /// three faces compared into masks (the lowest axis on a tie) by which the cell and the
     /// distance are moved and selected.
     #[inline]
-    pub fn step_masked(&mut self) -> bool {
+    pub(crate) fn step_masked(&mut self) -> bool {
         let n = self.exits();
         let x = (n[0] <= n[1]) & (n[0] <= n[2]);
         let y = !x & (n[1] <= n[2]);
@@ -152,7 +152,7 @@ impl Dda {
     /// leave it or the bounds, crossing the same faces; false when it leaves the bounds or
     /// passes `t_out`.
     #[inline]
-    pub fn jump(&mut self, clo: [i32; 3], chi: [i32; 3]) -> bool {
+    pub(crate) fn jump(&mut self, clo: [i32; 3], chi: [i32; 3]) -> bool {
         let (lo, hi, step) = (self.lo, self.hi, self.step);
         // Per axis the face crossed on leaving the box or the bounds; the first crossed (the
         // lowest axis on a tie, as each step chooses) ends the jump.
@@ -178,7 +178,7 @@ impl Dda {
 
     /// The face of the cell it stands in last crossed, outwards (zero where it started).
     #[inline]
-    pub fn normal(&self) -> [i8; 3] {
+    pub(crate) fn normal(&self) -> [i8; 3] {
         let mut n = [0i8; 3];
         if let Some(a) = self.axis {
             n[a] = -self.step[a] as i8;

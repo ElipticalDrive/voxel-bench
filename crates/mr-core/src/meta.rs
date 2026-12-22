@@ -177,7 +177,7 @@ pub fn fit(t: &NodeType, meta: &[(&'static str, &'static str)]) -> Result<Option
 
 /// Whether `t`'s form offers a value carrying a meaning to the checks: else no node of the type
 /// could state whether it is checked, and every component of it is refused ([`refused`]).
-pub fn offers_meaning(t: &NodeType) -> bool {
+pub(crate) fn offers_meaning(t: &NodeType) -> bool {
     t.form.iter().any(|f| f.values.iter().any(|v| v.meaning.is_some()))
 }
 

@@ -20,7 +20,7 @@ pub fn unit(a: V) -> V {
 }
 
 /// A camera's eye and the three axes of its view.
-pub struct Axes {
+pub(crate) struct Axes {
     pub eye: V,
     pub forward: V,
     pub right: V,
@@ -28,7 +28,7 @@ pub struct Axes {
 }
 
 /// The axes of a camera looking from `eye` at `target`, y up: right is forward × up.
-pub fn aimed(eye: [f32; 3], target: [f32; 3]) -> Axes {
+pub(crate) fn aimed(eye: [f32; 3], target: [f32; 3]) -> Axes {
     let eye = eye.map(f64::from);
     let forward = unit(sub(target.map(f64::from), eye));
     let right = unit(cross(forward, [0.0, 1.0, 0.0]));

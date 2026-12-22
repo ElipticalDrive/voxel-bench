@@ -32,7 +32,7 @@ impl Invalid {
     }
 
     /// A refusal saying only that the way at `at` does not fit ([`Invalid::unfit`]).
-    pub fn unfit(at: impl ToString, reason: impl ToString) -> Invalid {
+    pub(crate) fn unfit(at: impl ToString, reason: impl ToString) -> Invalid {
         Invalid { unfit: true, ..Invalid::new(at, reason) }
     }
 }

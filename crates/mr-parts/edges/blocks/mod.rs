@@ -21,7 +21,7 @@ impl Block {
     /// Where the ray from `o` along `d` enters it from outside, within `tmax`: the distance and
     /// the face entered as a face of the cell of the box it belongs to: that cell and the
     /// face's normal (of faces entered at once, the least by cell (z, y, x), then normal).
-    pub fn enter(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i32; 3], [i8; 3])> {
+    pub(crate) fn enter(&self, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, [i32; 3], [i8; 3])> {
         let lo = self.cell.map(|c| c as f32);
         let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + self.extent[a] as f32);
         let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
@@ -67,7 +67,7 @@ impl Block {
     }
 
     /// The cells it covers as (cell, material), x innermost, z outermost.
-    pub fn covers(&self) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
+    pub(crate) fn covers(&self) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
         (0..self.extent[2]).flat_map(move |k| {
             (0..self.extent[1]).flat_map(move |j| {
                 (0..self.extent[0]).map(move |i| {
@@ -118,7 +118,7 @@ pub fn len(v: &Value) -> usize {
 }
 
 /// A cell covered: the cell and its material.
-pub type Covered = ([i32; 3], u16);
+pub(crate) type Covered = ([i32; 3], u16);
 
 /// The order cells are listed in to compare sets: by (z, y, x).
 fn key(c: &Covered) -> [i32; 3] {
@@ -126,7 +126,7 @@ fn key(c: &Covered) -> [i32; 3] {
 }
 
 /// Every cell the blocks cover, in the order of [`key`].
-pub fn covered(v: &[Block]) -> Vec<Covered> {
+pub(crate) fn covered(v: &[Block]) -> Vec<Covered> {
     let mut all: Vec<Covered> = v.iter().flat_map(Block::covers).collect();
     all.sort_by_key(key);
     all

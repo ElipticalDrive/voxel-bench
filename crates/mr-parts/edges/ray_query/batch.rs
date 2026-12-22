@@ -19,7 +19,7 @@ const FIELDS: &[Field] = &[
 
 /// How a batch divides: contiguous shares, each a batch, joined in order. No ray's answer depends
 /// on another ray, so a piece reads nothing of its neighbours and no query crosses pieces.
-pub struct Batch;
+struct Batch;
 
 impl Split for Batch {
     type Value = Value;

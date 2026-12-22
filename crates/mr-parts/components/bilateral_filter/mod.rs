@@ -13,7 +13,7 @@ use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
 
 /// The largest radius; the knob is clamped to 0 ..= this.
-pub const MOST: u32 = 4;
+pub(crate) const MOST: u32 = 4;
 
 /// The weight of a neighbour as like as the pixel itself.
 const TOP: i32 = 16;

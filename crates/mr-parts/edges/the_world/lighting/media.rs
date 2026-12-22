@@ -103,7 +103,7 @@ medium! {
 
 impl Medium {
     /// This medium taking away `e` of the light in each channel.
-    pub const fn with_extinction(self, e: f32) -> Medium {
+    const fn with_extinction(self, e: f32) -> Medium {
         Medium { extinction: [e; 3], ..self }
     }
 }

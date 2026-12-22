@@ -6,19 +6,19 @@
 //! near or a run grows longer.
 
 /// An entry of the array: its key, and the slot no entry is (the gaps past the last).
-pub trait Slot: Copy + PartialEq {
+pub(crate) trait Slot: Copy + PartialEq {
     /// The gap past every entry: a key above every entry's.
     const END: Self;
     fn key(&self) -> u64;
 }
 
 /// The slots a change may move entries over before all is spread afresh.
-pub const REACH: usize = 64;
+pub(crate) const REACH: usize = 64;
 
 /// The array: its slots, the entries held, slots written (for the tests) and times spread
 /// afresh.
 #[derive(Clone)]
-pub struct Gapped<E> {
+pub(crate) struct Gapped<E> {
     slots: Vec<E>,
     entries: usize,
     touched: u64,
@@ -33,18 +33,21 @@ impl<E> Default for Gapped<E> {
 
 impl<E: Slot> Gapped<E> {
     /// Every slot, entries and gaps, in order.
-    pub fn slots(&self) -> &[E] {
+    pub(crate) fn slots(&self) -> &[E] {
         &self.slots
     }
     /// The entries held.
+    #[cfg(test)]
     pub fn count(&self) -> usize {
         self.entries
     }
     /// Slots written so far.
-    pub fn touched(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn touched(&self) -> u64 {
         self.touched
     }
     /// Times spread afresh so far.
+    #[cfg(test)]
     pub fn made(&self) -> u64 {
         self.made
     }
@@ -65,7 +68,7 @@ impl<E: Slot> Gapped<E> {
     }
 
     /// The last entry whose key is at or below `k`.
-    pub fn last_at(&self, k: u64) -> Option<E> {
+    pub(crate) fn last_at(&self, k: u64) -> Option<E> {
         let i = self.slots.partition_point(|e| e.key() <= k);
         i.checked_sub(1).map(|i| self.slots[i])
     }

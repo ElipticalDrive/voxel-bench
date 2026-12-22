@@ -3,7 +3,7 @@
 
 /// The digit of the offset `r` at `level` (of the node whose children it picks): the bits of `r`
 /// at `level - 1`, z the highest.
-pub fn digit(r: [i32; 3], level: u32) -> usize {
+pub(crate) fn digit(r: [i32; 3], level: u32) -> usize {
     let d = |a: usize| ((r[a] >> (level - 1)) & 1) as usize;
     (d(2) * 2 + d(1)) * 2 + d(0)
 }
@@ -19,7 +19,7 @@ pub fn empty(nodes: &[u32], org: [i32; 3], levels: u32, lo: [i32; 3], hi: [i32; 
 /// The same for any tree whose nodes have `2^bits` children a side (`bits` 1: eight children,
 /// 2: sixty-four) in the order x lowest: `child(node, d)` is the node child `d` of `node` names,
 /// `None` for an empty one; the root is `root`, a cube of `levels` levels at `org`.
-pub fn empty_with(
+pub(crate) fn empty_with(
     org: [i32; 3],
     root: usize,
     levels: u32,

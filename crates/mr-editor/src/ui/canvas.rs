@@ -36,12 +36,12 @@ const TEXT: Color32 = Color32::from_gray(225);
 const WEAK: Color32 = Color32::from_gray(160);
 const NONE: Color32 = Color32::from_gray(150);
 
-pub fn rgb([r, g, b]: [u8; 3]) -> Color32 {
+pub(crate) fn rgb([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
 /// A type's colour (`None`: not known).
-pub fn type_colour(ty: Option<&str>) -> Color32 {
+pub(crate) fn type_colour(ty: Option<&str>) -> Color32 {
     ty.map_or(look(Key::Typed).line, |t| rgb(describe::colour(t)))
 }
 
@@ -60,7 +60,7 @@ fn unit_colour(name: &str) -> Color32 {
 
 /// What the canvas keeps of its own.
 #[derive(Default)]
-pub struct Canvas {
+pub(crate) struct Canvas {
     /// What was selected when it was drawn.
     selected: Vec<Item>,
     /// A selecting rectangle's start.
@@ -223,7 +223,7 @@ impl Canvas {
     }
 
     /// A node's id is to be typed where it is drawn.
-    pub fn rename_item(&mut self, item: Item) {
+    pub(crate) fn rename_item(&mut self, item: Item) {
         let (Item::Node(n) | Item::Input(n) | Item::Output(n)) = &item else { return };
         self.renaming = Some((item.clone(), n.clone()));
     }

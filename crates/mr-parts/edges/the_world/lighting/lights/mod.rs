@@ -35,7 +35,7 @@ impl ElementPart for Extended {
 }
 
 /// How far a shadow ray towards a direction light goes, in units of its direction.
-pub const FAR: f32 = 1000.0;
+pub(crate) const FAR: f32 = 1000.0;
 
 /// A light's kind, its first word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,7 +94,7 @@ fn offset(l: &Light, p: [f32; 3]) -> (Vec3, f32) {
 }
 
 /// The unit direction from `p` toward the light (an area's centre).
-pub fn toward(l: &Light, p: [f32; 3]) -> Vec3 {
+pub(crate) fn toward(l: &Light, p: [f32; 3]) -> Vec3 {
     match l.kind {
         Kind::Direction => l.at,
         _ => {
@@ -167,9 +167,9 @@ pub fn shape(l: &Light) -> Shape {
 }
 
 /// Rings of the disc's quadrature ([`Shape::cells`]).
-pub const RINGS: u32 = 32;
+const RINGS: u32 = 32;
 /// Spokes of the disc's quadrature.
-pub const SPOKES: u32 = 128;
+const SPOKES: u32 = 128;
 /// Cells along each side of the square's quadrature.
 pub const SIDE: u32 = 64;
 
@@ -227,7 +227,7 @@ impl Shape {
 /// Two unit vectors across unit vector `d` and each other (Duff et al., 2017): with s = 1 where
 /// d's z is at least 0, else -1, a = -1 / (s + z) and b = x y a, u = (1 + s x^2 a, s b, -s x)
 /// and v = (b, s + y^2 a, -y), each step an f32 one in that order.
-pub fn basis(d: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+fn basis(d: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let [x, y, z] = d;
     let s = if z >= 0.0 { 1.0 } else { -1.0 };
     let a = -1.0 / (s + z);

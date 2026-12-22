@@ -7,13 +7,13 @@ use crate::indirect::Indirect;
 use mr_core::{ApiType, Category, Cursor, Difference, Element, Field, Number, Port, TypeFn};
 
 pub mod dag;
-pub mod gapped;
+pub(crate) mod gapped;
 pub mod kept;
-pub mod octants;
-pub mod pointer_tree;
-pub mod stepping;
+pub(crate) mod octants;
+pub(crate) mod pointer_tree;
+pub(crate) mod stepping;
 #[cfg(test)]
-pub mod agree;
+pub(crate) mod agree;
 
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
@@ -54,7 +54,7 @@ pub trait VoxelVolume {
 /// u32`, `fn $self.PORT.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function,
 /// $self.PORT.cursor>) -> bool`. A reader chooses its code with it or without; there is no
 /// adapter (without a cursor, the reader's code without it is the one that costs nothing).
-pub const CURSOR: TypeFn = TypeFn { name: "cursor", ..TypeFn::NONE };
+pub(crate) const CURSOR: TypeFn = TypeFn { name: "cursor", ..TypeFn::NONE };
 
 /// [`DEFAULT_SIDE`], as a macro, so that the WGSL default says the same number.
 macro_rules! default_side {
@@ -63,13 +63,13 @@ macro_rules! default_side {
     };
 }
 /// The side a storage stating none answers `empty` at ([`VoxelVolume::empty_side`]).
-pub const DEFAULT_SIDE: i32 = default_side!();
+const DEFAULT_SIDE: i32 = default_side!();
 
 /// The optional function `empty_side`: the side of the aligned cubes `empty` answers best at
 /// ([`VoxelVolume::empty_side`]); a provider offers it (`.offers("empty_side")`) where it has a
 /// size of its own; the default says [`DEFAULT_SIDE`]. In WGSL `fn $self.PORT.empty_side() ->
 /// i32`.
-pub const EMPTY_SIDE: TypeFn = TypeFn {
+const EMPTY_SIDE: TypeFn = TypeFn {
     name: "empty_side",
     default: &[("wgsl", concat!("fn $self.PORT.empty_side() -> i32 { return ", default_side!(), "; }\n"))],
     ..TypeFn::NONE
@@ -79,7 +79,7 @@ pub const EMPTY_SIDE: TypeFn = TypeFn {
 /// (`.offers("empty")` on its output) when it answers better than "cannot say"; the default
 /// says `false`; the adapter asks [`VoxelVolume::material`] of every cell of the box inside the
 /// bounds ([`empty_adapted`]).
-pub const EMPTY: TypeFn = TypeFn {
+pub(crate) const EMPTY: TypeFn = TypeFn {
     name: "empty",
     default: &[("wgsl", "fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool { return false; }\n")],
     adapter: &[("scalar", concat!(module_path!(), "::empty_adapted")), ("wgsl", EMPTY_ADAPTED_WGSL)],
@@ -107,12 +107,6 @@ pub fn empty_adapted(v: &(dyn VoxelVolume + Send + Sync), lo: [i32; 3], hi: [i32
     let (blo, bhi) = v.bounds();
     let (a, b) = ([0, 1, 2].map(|i| lo[i].max(blo[i])), [0, 1, 2].map(|i| hi[i].min(bhi[i])));
     (a[2]..b[2]).all(|z| (a[1]..b[1]).all(|y| (a[0]..b[0]).all(|x| v.material([x, y, z]) == 0)))
-}
-
-/// How a node object that requires `empty` asks it, chosen when it is made from whether its
-/// input offers it ([`mr_core::Knobs::offered`]): the provider's own, else the adapter.
-pub fn empty_given(offered: bool) -> fn(&(dyn VoxelVolume + Send + Sync), [i32; 3], [i32; 3]) -> bool {
-    if offered { |v, lo, hi| v.empty(lo, hi) } else { empty_adapted }
 }
 
 /// What a voxel-volume edge carries.
@@ -212,7 +206,7 @@ pub fn within(cell: [i32; 3], min: [i32; 3], size: [i32; 3]) -> Option<[i32; 3]>
 
 /// The bounds of `cells`, `(min, max)` as [`VoxelVolume::bounds`] says them: the least box
 /// holding every cell (zeros when there is none).
-pub fn enclosing(mut cells: impl Iterator<Item = [i32; 3]>) -> ([i32; 3], [i32; 3]) {
+pub(crate) fn enclosing(mut cells: impl Iterator<Item = [i32; 3]>) -> ([i32; 3], [i32; 3]) {
     let Some(first) = cells.next() else { return ([0; 3], [0; 3]) };
     let (mut lo, mut hi) = (first, first.map(|v| v + 1));
     for c in cells {

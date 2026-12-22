@@ -21,7 +21,7 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn pixels(self) -> usize {
+    pub(crate) fn pixels(self) -> usize {
         self.w as usize * self.h as usize
     }
 }

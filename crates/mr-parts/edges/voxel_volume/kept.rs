@@ -193,7 +193,7 @@ pub fn component<T: Layout>(
 
 /// A storage's component of several outputs, each a view of its layout ([`Layout::give`]):
 /// as [`component`], with per output a function of the output's name.
-pub fn component_of<T: Layout>(
+pub(crate) fn component_of<T: Layout>(
     doc: &'static str,
     changes: Port,
     outputs: Vec<Port>,
@@ -232,7 +232,7 @@ pub fn component_of<T: Layout>(
 
 /// `layout` kept by a batch of changes, as its node keeps it (for the storages' tests).
 #[cfg(test)]
-pub fn updated<T: Layout>(layout: &mut T, changes: &T::By) {
+pub(crate) fn updated<T: Layout>(layout: &mut T, changes: &T::By) {
     let mut node = Kept::new(std::mem::take(layout));
     node.update(changes);
     let volume = node.volume();

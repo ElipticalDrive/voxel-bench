@@ -35,14 +35,14 @@ fn ln_factorials(n: usize) -> Vec<f64> {
 }
 
 /// The least the test can give for samples of these sizes: one way of `n + m` choose `m`.
-pub fn least(n: usize, m: usize) -> f64 {
+pub(crate) fn least(n: usize, m: usize) -> f64 {
     let l = ln_factorials(n + m);
     (l[n] + l[m] - l[n + m]).exp()
 }
 
 /// The chance that sample `now` would lie as low against `was` as it does, or lower, were both
 /// of one distribution (1 with either empty).
-pub fn worse(was: &[f64], now: &[f64]) -> f64 {
+pub(crate) fn worse(was: &[f64], now: &[f64]) -> f64 {
     if was.is_empty() || now.is_empty() {
         return 1.0;
     }
@@ -86,7 +86,7 @@ pub fn exact(was: &[f64], now: &[f64], steps: usize) -> Option<f64> {
 }
 
 /// [`worse`] by the normal approximation.
-pub fn normal(was: &[f64], now: &[f64]) -> f64 {
+pub(crate) fn normal(was: &[f64], now: &[f64]) -> f64 {
     let (n, m) = (was.len() as f64, now.len() as f64);
     let all = n + m;
     let (mut before, mut sum, mut ties) = (0.0, 0.0, 0.0);

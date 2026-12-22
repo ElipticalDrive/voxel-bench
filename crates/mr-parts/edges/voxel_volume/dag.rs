@@ -469,7 +469,7 @@ pub(crate) use dag_wgsl;
 /// and two nodes per level it grew; and all is made afresh in few batches. Gives the most
 /// times made afresh in a round (of 40 batches) and the most words a change wrote.
 #[cfg(test)]
-pub fn kept_as_made_afresh<S: Sharing>(seed: u64) -> (u64, u64) {
+pub(crate) fn kept_as_made_afresh<S: Sharing>(seed: u64) -> (u64, u64) {
     let (mut s, mut most, mut wrote) = (seed, 0, 0);
     for round in 0..30 {
         let mut kept = Dag::<S>::default();

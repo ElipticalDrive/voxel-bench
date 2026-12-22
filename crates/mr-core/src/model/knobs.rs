@@ -130,7 +130,7 @@ impl Knobs {
         self.recompiling.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
     }
     /// The values of the knobs needing recompilation its code asked ([`Knobs::recompiled`]).
-    pub fn asked_recompiling(&self) -> Vec<(&'static str, f64)> {
+    pub(crate) fn asked_recompiling(&self) -> Vec<(&'static str, f64)> {
         let list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let asked = |n: &str| list.iter().any(|c| matches!(c, Choice::Recompiled(m) if m == n));
         self.recompiling.iter().copied().filter(|(n, _)| asked(n)).collect()
@@ -173,7 +173,7 @@ impl Knobs {
     }
     /// Each choice its code tested ([`Knobs::tested`]), sorted, with how its knobs answer it
     /// now: the variant of its code it is made in.
-    pub fn choices(&self) -> Vec<(Choice, bool)> {
+    pub(crate) fn choices(&self) -> Vec<(Choice, bool)> {
         let mut list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         list.sort();
         let answer = |c: &Choice| match c {

@@ -25,11 +25,11 @@ pub fn member(path: &str, parts: &[mr_core::TypePart], members: &[Member]) -> Op
 }
 
 /// The feed of a member at a path within it ([`member`]).
-pub type Member = fn(&str) -> Option<crate::NewFeed>;
+pub(crate) type Member = fn(&str) -> Option<crate::NewFeed>;
 
 /// A member holding no members: `new` at its own path (the empty rest of [`member`]'s), none
 /// below it.
-pub fn leaf(path: &str, new: crate::NewFeed) -> Option<crate::NewFeed> {
+pub(crate) fn leaf(path: &str, new: crate::NewFeed) -> Option<crate::NewFeed> {
     path.is_empty().then_some(new)
 }
 

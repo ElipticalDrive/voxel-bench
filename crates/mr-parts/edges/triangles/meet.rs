@@ -18,7 +18,7 @@ pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// A triangle's geometric normal (corners b - a cross c - a), as computed in `f32`.
-pub fn normal(tri: &Triangle) -> [f32; 3] {
+pub(crate) fn normal(tri: &Triangle) -> [f32; 3] {
     let [a, b, c] = tri.corners;
     cross(sub(b, a), sub(c, a))
 }
@@ -43,14 +43,14 @@ pub fn bounds(d: [f32; 3], e1: [f32; 3], e2: [f32; 3], s: [f32; 3]) -> [f32; 3] 
 /// ([`prepare`]; WGSL `triangle_prepare(a, b, c) -> TrianglePrepared`): its corners and its edges
 /// from the first corner, `e1` = b - a and `e2` = c - a.
 #[derive(Clone, Copy, Debug)]
-pub struct Prepared {
+pub(crate) struct Prepared {
     pub corners: [[f32; 3]; 3],
     pub e1: [f32; 3],
     pub e2: [f32; 3],
 }
 
 /// The part of [`meet`] that depends on `tri` alone.
-pub fn prepare(tri: &Triangle) -> Prepared {
+pub(crate) fn prepare(tri: &Triangle) -> Prepared {
     let [a, b, c] = tri.corners;
     Prepared { corners: tri.corners, e1: sub(b, a), e2: sub(c, a) }
 }
@@ -59,13 +59,13 @@ pub fn prepare(tri: &Triangle) -> Prepared {
 /// from the side its normal points to. Inside by the signs of `u`, `v` and `det - u - v` where
 /// each is clear of its rounding ([`bounds`]), else decided exactly; a ray in the plane misses.
 /// [`prepare`] and then [`meet_prepared`], for one ray.
-pub fn meet(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
+pub(crate) fn meet(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
     meet_prepared(&prepare(tri), o, d, tmax)
 }
 
 /// [`meet`] of the triangle `tri` was prepared from, per ray (WGSL
 /// `triangle_meet_prepared(tri, o, d, tmax) -> vec2<f32>`).
-pub fn meet_prepared(tri: &Prepared, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
+pub(crate) fn meet_prepared(tri: &Prepared, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
     let (e1, e2) = (tri.e1, tri.e2);
     let p = cross(d, e2);
     let det = dot(e1, p);

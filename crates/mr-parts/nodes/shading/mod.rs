@@ -28,7 +28,7 @@ pub fn node_type() -> NodeType {
 /// lit or textured, the place where textured), `view`, `materials` (their colours), `lights`
 /// (as the component reads them, only with lighting), `pictures` (only with textures). A
 /// component with further inputs adds them after these.
-pub fn ports(lights: Port) -> Vec<Port> {
+pub(crate) fn ports(lights: Port) -> Vec<Port> {
     vec![
         field::parted::<ray_query::Hits>("hits")
             .reads_with(ray_query::ORIENTATION, sky::LIGHTING)
@@ -60,7 +60,7 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
 /// The colour of the surface hit: the texel at the place on the side hit where its material has
 /// a picture there, else the material's colour.
 #[inline]
-pub fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>) -> Vec3 {
+pub(crate) fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>) -> Vec3 {
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
     pictures::surface(list, pics, h.material, at)
 }
@@ -70,7 +70,7 @@ pub fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Option<&T
 /// definition ([`levels::footprint64`]), level 0 the nearest texel; without textures or levels
 /// [`surface`].
 #[inline]
-pub fn surface_seen<S: Set>(
+pub(crate) fn surface_seen<S: Set>(
     h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>, mips: Option<(&Levels, &camera_data::View)>,
 ) -> Vec3 {
     match (pics, mips) {

@@ -18,7 +18,7 @@ impl Tile {
     }
     /// Its quarters (halves for a tile one pixel wide or high), none empty: split at the middle,
     /// rounded up, in x and in y.
-    pub fn quarters(&self) -> impl Iterator<Item = Tile> {
+    pub(crate) fn quarters(&self) -> impl Iterator<Item = Tile> {
         let (xm, ym) = ((self.x0 + self.x1).div_ceil(2), (self.y0 + self.y1).div_ceil(2));
         let t = *self;
         [(t.x0, xm), (xm, t.x1)]

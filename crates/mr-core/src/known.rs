@@ -38,7 +38,7 @@ pub enum Expect {
 }
 
 /// Questions put to an output's value: what differed from their answers.
-pub type Questions = Box<dyn Fn(&Value) -> Vec<String>>;
+type Questions = Box<dyn Fn(&Value) -> Vec<String>>;
 
 impl Expect {
     /// A value of a stored type.

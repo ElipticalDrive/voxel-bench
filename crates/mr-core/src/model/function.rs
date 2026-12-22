@@ -173,7 +173,7 @@ impl FnDecl {
         self.writes.contains(&Write::State)
     }
     /// Whether it reads the node's state.
-    pub fn reads_state(&self) -> bool {
+    pub(crate) fn reads_state(&self) -> bool {
         self.reads.contains(&Read::State)
     }
     /// Whether it reads input `input`: by a read it states, or as the value its grid's extent
@@ -195,7 +195,7 @@ impl FnDecl {
     }
     /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else the grid of
     /// its first scatter.
-    pub fn known_extent(&self) -> Option<Extent> {
+    pub(crate) fn known_extent(&self) -> Option<Extent> {
         self.extents().next()
     }
     /// Whether it writes output `port` (index).

@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// A component dragged.
-pub struct Dragged(pub String);
+pub(crate) struct Dragged(pub String);
 
 #[derive(Default)]
 pub struct Library {

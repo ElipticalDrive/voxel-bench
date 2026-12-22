@@ -2,17 +2,17 @@
 //! of material `k` (1 and up; 0 is empty space, which has none) at index `k` - 1. A material past
 //! the end of the list has the list's last colour; an empty list colours nothing (black). Each
 //! colour is red, green and blue, 0 to 1 for what a white light shows as white.
-pub mod patterned;
+pub(crate) mod patterned;
 pub mod levels;
 pub mod pictures;
-pub mod sheet;
+pub(crate) mod sheet;
 
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, Difference, Element, Field, Number, Parts, Port, Stored, TypePart, Vec3, measure_of};
 
 /// The materials as a whole; never a value of its own (its members are).
-pub struct Materials;
+pub(crate) struct Materials;
 
 const PARTS: &[TypePart] = &[
     TypePart { name: "colours", doc: "the colour of each material", needs: &[] },

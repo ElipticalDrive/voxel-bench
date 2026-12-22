@@ -44,7 +44,7 @@ pub enum Target {
 }
 
 /// `base`, or with the first number from 2 that makes it none of `taken`.
-pub fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(base) {
         return base.into();
     }
@@ -77,19 +77,19 @@ pub fn new_id(graph: &Graph, component: &str) -> String {
 }
 
 /// The name of a new input node of a type: the type's last word in lower case.
-pub fn new_input(graph: &Graph, ty: &str) -> String {
+pub(crate) fn new_input(graph: &Graph, ty: &str) -> String {
     let word = ty.split(|c: char| !c.is_alphanumeric() && c != '_').rfind(|w| !w.is_empty()).unwrap_or("input");
     unique(&word.to_lowercase(), |n| taken(graph, n))
 }
 
 /// The name of a new output node showing `from`.
-pub fn new_output(graph: &Graph, from: &End) -> String {
+pub(crate) fn new_output(graph: &Graph, from: &End) -> String {
     let base = if graph.inputs.iter().any(|i| i.name == from.node) { &from.node } else { &from.port };
     unique(base, |n| names_values(graph, n))
 }
 
 /// Whether an output node or an observed edge has the name.
-pub fn names_values(graph: &Graph, name: &str) -> bool {
+pub(crate) fn names_values(graph: &Graph, name: &str) -> bool {
     graph.outputs.iter().any(|o| o.0 == name) || graph.edges.iter().any(|e| e.observe.as_deref() == Some(name))
 }
 

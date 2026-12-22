@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 /// on it (buffers, built functions) holds it, so it closes with the last of them: the driver
 /// compiles on threads of its own, and one still compiling when the process runs its exit
 /// handlers crashes it; closing the device ends them.
-pub struct Gpu {
+pub(crate) struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     /// Turns a count on the device into the system words and workgroups of an items run.
@@ -32,7 +32,7 @@ type Made = (String, Vec<Binding>, bool, bool);
 
 /// How a binding of a pipeline is bound.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Binding {
+pub(crate) enum Binding {
     Read,
     Write,
     /// An acceleration structure over the boxes in the buffer given for it (six floats each:
@@ -97,7 +97,7 @@ fn main() {
 ";
 
 /// How many workgroups a dispatch runs.
-pub enum Groups<'a> {
+pub(crate) enum Groups<'a> {
     Fixed([u32; 2]),
     /// As three words of this buffer say, written by work before.
     Indirect(&'a wgpu::Buffer),
@@ -175,7 +175,7 @@ impl Gpu {
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
-    pub fn upload(&self, words: &[u32]) -> wgpu::Buffer {
+    pub(crate) fn upload(&self, words: &[u32]) -> wgpu::Buffer {
         let buf = self.output(words.len());
         if !words.is_empty() {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -220,14 +220,14 @@ impl Gpu {
     }
 
     /// Copies word `from_word` of `from` to word `to_word` of `to` (after the work writing it).
-    pub fn copy_word(&self, from: &wgpu::Buffer, from_word: u64, to: &wgpu::Buffer, to_word: u64) {
+    pub(crate) fn copy_word(&self, from: &wgpu::Buffer, from_word: u64, to: &wgpu::Buffer, to_word: u64) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(from, 4 * from_word, to, 4 * to_word, 4);
         self.queue.submit([enc.finish()]);
     }
 
     /// Copies `words` words of `from` into `to` from word `at` on (after the work writing it).
-    pub fn copy_at(&self, from: &wgpu::Buffer, to: &wgpu::Buffer, at: usize, words: usize) {
+    pub(crate) fn copy_at(&self, from: &wgpu::Buffer, to: &wgpu::Buffer, at: usize, words: usize) {
         if words > 0 {
             let mut enc = self.device.create_command_encoder(&Default::default());
             enc.copy_buffer_to_buffer(from, 0, to, 4 * at as u64, 4 * words as u64);
@@ -305,7 +305,7 @@ impl Gpu {
 
     /// [`Gpu::pipeline`] folded or not, whatever [`crate::folding::on`] says.
     #[cfg(test)]
-    pub fn pipeline_folded(&self, src: &str, bindings: &[Binding], fold: bool) -> Result<Pipeline, String> {
+    pub(crate) fn pipeline_folded(&self, src: &str, bindings: &[Binding], fold: bool) -> Result<Pipeline, String> {
         self.build(src, bindings, false, fold)
     }
 
@@ -313,7 +313,7 @@ impl Gpu {
     /// render entries `vs` and `fs` (run by [`Gpu::draw`]: triangle lists into a target it
     /// writes nothing to, its fragments writing storage), with bindings as [`Gpu::pipeline`]'s;
     /// read-write ones are not seen by the vertex stage.
-    pub fn render_pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
+    pub(crate) fn render_pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
         self.build(src, bindings, true, crate::folding::on())
     }
 
@@ -444,7 +444,7 @@ impl Gpu {
 
     /// Runs `p` over `groups` workgroups with `buffers` bound in order, each holding as many
     /// words as `words` says (where it says nothing, its whole size).
-    pub fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], groups: Groups) {
+    pub(crate) fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], groups: Groups) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         let structures = self.structures(&mut enc, p, buffers, words);
         let stand_ins = self.stand_ins(&mut enc, p, buffers);
@@ -625,7 +625,7 @@ impl Gpu {
 const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// How many instances a draw runs.
-pub enum Instances<'a> {
+pub(crate) enum Instances<'a> {
     Fixed(u32),
     /// As the four words of this buffer say (vertices, instances, first vertex, first
     /// instance), written by work before.
@@ -651,13 +651,13 @@ impl Held {
     pub fn words(&self) -> usize {
         self.words.load(std::sync::atomic::Ordering::Relaxed)
     }
-    pub fn set_words(&self, words: usize) {
+    pub(crate) fn set_words(&self, words: usize) {
         self.words.store(words, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 #[derive(Clone)]
-pub struct Pipeline {
+pub(crate) struct Pipeline {
     pipeline: Kind,
     layout: wgpu::BindGroupLayout,
     bindings: Vec<Binding>,
@@ -714,7 +714,7 @@ enum Kind {
 /// Rewrites every `$HEAD.NAME` in `src` to what `resolve(HEAD, NAME, SUB)` gives, where `SUB`
 /// is the word after a following `.`, if any; `resolve` says whether it took `.SUB` too. A
 /// name of `dotted` (a member's port, `PORT.PART`) stands as one word where HEAD or NAME is.
-pub fn rewrite(
+pub(crate) fn rewrite(
     src: &str,
     dotted: &[&str],
     mut resolve: impl FnMut(&str, &str, Option<&str>) -> Result<(String, bool), String>,

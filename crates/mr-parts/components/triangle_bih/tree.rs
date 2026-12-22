@@ -11,9 +11,9 @@ use crate::box_tree::margin;
 /// The most items a leaf holds (more where the centres coincide).
 const LEAF: usize = 4;
 /// The deepest a node lies (the walk's stack holds a few more).
-pub const DEPTH: usize = 60;
+pub(crate) const DEPTH: usize = 60;
 /// A node's `count` where it is an inner node.
-pub const INNER: u32 = u32::MAX;
+pub(crate) const INNER: u32 = u32::MAX;
 
 /// One node. A leaf: `first` its first item in [`Tree::order`], `count` how many.
 /// An inner node: `count` is [`INNER`], `first` its left child (the right follows it), `axis`
@@ -116,7 +116,7 @@ impl Tree {
     /// The stored form, eight words per node: first a header (the box `lo`, `hi` as `f32`
     /// bits, two zeros), then per node `l`, `r` (bits), `axis`, three zeros, `first`, `count`;
     /// an inner node's `first` is its left child's place in this form (one after its index).
-    pub fn node_words(&self) -> Vec<u32> {
+    pub(crate) fn node_words(&self) -> Vec<u32> {
         let [lx, ly, lz] = self.lo.map(f32::to_bits);
         let [hx, hy, hz] = self.hi.map(f32::to_bits);
         let mut w = vec![lx, ly, lz, hx, hy, hz, 0, 0];

@@ -94,7 +94,7 @@ pub fn pick_parts<Shape: Set, M: PickParts>(held: u32, make: M) -> M::Out {
 
 /// The bits of the members of shape `Shape` a node is made with, as features by their names
 /// ([`Knobs::with`]).
-pub fn with_bits<Shape: Set>(k: &Knobs) -> u32 {
+pub(crate) fn with_bits<Shape: Set>(k: &Knobs) -> u32 {
     let mut members = vec![];
     Shape::parts(&mut members);
     members.iter().enumerate().filter(|(_, m)| k.with(m.name)).fold(0, |m, (b, _)| m | 1 << b)

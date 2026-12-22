@@ -6,12 +6,12 @@
 use mr_core::{KnobDecl, Knobs};
 
 /// The largest reach.
-pub const MOST: u32 = 4;
+pub(crate) const MOST: u32 = 4;
 
 /// The steps of `strength`: it is read as a whole number of `1 / STEPS`, so the darkening
 /// `1 - strength n / m` is a quotient of whole numbers (`STEPS` m at most
 /// [`super::mean::MOST_WEIGHT`]).
-pub const STEPS: u32 = 128;
+pub(crate) const STEPS: u32 = 128;
 
 const _: () = assert!(STEPS * (2 * MOST + 1).pow(2) <= super::mean::MOST_WEIGHT as u32);
 
@@ -48,7 +48,7 @@ pub const KNOBS: [KnobDecl; 4] = [
 ];
 
 /// The knobs as the darkening reads them.
-pub struct Occlusion {
+pub(crate) struct Occlusion {
     /// The window's half side, 0 ..= [`MOST`].
     pub reach: u32,
     /// `bias`, held to 0 or more.

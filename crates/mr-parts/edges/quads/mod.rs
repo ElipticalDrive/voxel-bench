@@ -23,7 +23,7 @@ pub struct Quad {
 
 impl Quad {
     /// The faces it covers as (cell, normal, material), `c` outermost, `b` innermost.
-    pub fn covers(&self) -> impl Iterator<Item = ([i32; 3], [i8; 3], u16)> + '_ {
+    pub(crate) fn covers(&self) -> impl Iterator<Item = ([i32; 3], [i8; 3], u16)> + '_ {
         let a = self.normal.iter().position(|&n| n != 0).expect("a quad has a normal");
         let (b, c) = ((a + 1) % 3, (a + 2) % 3);
         (0..self.extent[1]).flat_map(move |j| {
@@ -80,7 +80,7 @@ pub fn len(v: &Value) -> usize {
 }
 
 /// A face covered: its cell, normal and material.
-pub type Covered = ([i32; 3], [i8; 3], u16);
+pub(crate) type Covered = ([i32; 3], [i8; 3], u16);
 
 /// The order faces are listed in to compare sets: by cell (z, y, x), then normal.
 fn key(f: &Covered) -> ([i32; 3], [i8; 3]) {
@@ -88,7 +88,7 @@ fn key(f: &Covered) -> ([i32; 3], [i8; 3]) {
 }
 
 /// Every face the quads cover, in the order of [`key`].
-pub fn covered(v: &[Quad]) -> Vec<Covered> {
+pub(crate) fn covered(v: &[Quad]) -> Vec<Covered> {
     let mut all: Vec<Covered> = v.iter().flat_map(Quad::covers).collect();
     all.sort_by_key(key);
     all

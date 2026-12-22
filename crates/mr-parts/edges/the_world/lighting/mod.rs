@@ -9,7 +9,7 @@ pub mod sky;
 use mr_core::{Category, Parts, Port, TypePart};
 
 /// The lighting as a whole; never a value of its own (its members are).
-pub struct Lighting;
+pub(crate) struct Lighting;
 
 const PARTS: &[TypePart] = &[
     TypePart { name: "sky", doc: "the sky's colour and its light on a face by the side it faces", needs: &[] },

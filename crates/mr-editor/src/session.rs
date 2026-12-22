@@ -44,7 +44,7 @@ const TOLD: Duration = Duration::from_millis(250);
 /// The stretch frame rates are counted over.
 const STRETCH: Duration = Duration::from_secs(1);
 /// The stretch frame times are kept for.
-pub const SEEN: Duration = Duration::from_secs(10);
+pub(crate) const SEEN: Duration = Duration::from_secs(10);
 
 /// The command that serves as a worker process, compiling with the options given.
 #[derive(Clone, Copy)]
@@ -447,7 +447,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
 }
 
 /// How a swap check came out.
-pub fn swapped(c: &SwapCheck) -> String {
+pub(crate) fn swapped(c: &SwapCheck) -> String {
     let frames = if c.frames == 1 { "1 frame".to_string() } else { format!("{} frames", c.frames) };
     match &c.equal {
         Ok(share) if *share >= 1.0 => format!("100 % equal over {frames}"),
@@ -463,7 +463,7 @@ pub fn write(output: &Output, to: &Sink, size: Option<[u32; 2]>) -> Result<Strin
 }
 
 /// An output of the last frame, to be written once to a file where it goes.
-pub struct WriteOne {
+pub(crate) struct WriteOne {
     given: Arc<Vec<Output>>,
     at: usize,
     pub to: Sink,
@@ -684,7 +684,7 @@ impl Leaving {
     }
 
     /// Does `work` on a thread of its own.
-    pub fn spawn(&self, work: impl FnOnce() + Send + 'static) {
+    pub(crate) fn spawn(&self, work: impl FnOnce() + Send + 'static) {
         self.leave(Work(Some(work)));
     }
 
@@ -839,7 +839,7 @@ impl Session {
 
     /// Feeds and runs its graph as `around` says from now on: by the newest program, or by one
     /// made anew where it takes one.
-    pub fn surround(&mut self, around: &Around, drive: &Drive) {
+    pub(crate) fn surround(&mut self, around: &Around, drive: &Drive) {
         if *self.around == *around {
             return;
         }
@@ -863,7 +863,7 @@ impl Session {
     }
 
     /// Writes `output` of the frame shown to the file it goes to; what is said of it.
-    pub fn write_one(&self, around: &Around, output: &str) -> Result<WriteOne, String> {
+    pub(crate) fn write_one(&self, around: &Around, output: &str) -> Result<WriteOne, String> {
         let to = around.file(output).ok_or(format!("output `{output}` goes to no file"))?.clone();
         let given = self.given();
         let at = given.iter().position(|o| o.name == output).ok_or(format!("no frame gave output `{output}` yet"))?;
@@ -871,7 +871,7 @@ impl Session {
     }
 
     /// Says that `output` was written once ([`WriteOne::write`] said how).
-    pub fn wrote_one(&mut self, output: &str, said: String) -> Said {
+    pub(crate) fn wrote_one(&mut self, output: &str, said: String) -> Said {
         self.written.retain(|w| w.0 != output);
         self.written.push((output.into(), said.clone()));
         Said::new(Kind::File, output, format!("output {output}: {said}"))
@@ -1149,7 +1149,7 @@ impl Session {
     }
 
     /// Its failure, if it failed.
-    pub fn failure(&self) -> Option<&Failure> {
+    pub(crate) fn failure(&self) -> Option<&Failure> {
         self.current.as_ref()?.failure.as_ref()
     }
 

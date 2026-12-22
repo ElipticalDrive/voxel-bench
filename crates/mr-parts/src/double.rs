@@ -40,7 +40,7 @@ impl Double {
 /// `x` itself, through a step a compiler cannot see as the identity (in WGSL; nothing in Rust,
 /// which reorders no floating-point arithmetic).
 #[inline]
-pub fn opaque(x: f32) -> f32 {
+pub(crate) fn opaque(x: f32) -> f32 {
     x
 }
 
@@ -70,7 +70,7 @@ pub fn split(x: f32) -> [f32; 2] {
 
 /// `a + b` for an f32 `b`.
 #[inline]
-pub fn add_f32(a: Double, b: f32) -> Double {
+pub(crate) fn add_f32(a: Double, b: f32) -> Double {
     let s = two_sum(a.hi, b);
     fast_two_sum(s.hi, opaque(s.lo + a.lo))
 }
@@ -86,7 +86,7 @@ pub fn add(a: Double, b: Double) -> Double {
 
 /// `-a`.
 #[inline]
-pub fn neg(a: Double) -> Double {
+pub(crate) fn neg(a: Double) -> Double {
     Double { hi: -a.hi, lo: -a.lo }
 }
 

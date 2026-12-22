@@ -110,7 +110,7 @@ pub fn component<I: Items, T: Walk>(
 /// The hit of a ray trying every item in turn, the nearest kept by the computed t (of equal ones
 /// the first listed): what a query through any tree answers.
 #[cfg(test)]
-pub fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32, behind: f32)
+pub(crate) fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32, behind: f32)
 -> Option<Hit<O>> {
     let mut want: Option<(f32, u32, bool)> = None;
     for i in 0..items.corners().len() as u32 {
@@ -127,7 +127,7 @@ pub fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32, behin
 /// every item in turn does, over random items ([`Items::random`]) and random rays (through
 /// corners and in planes).
 #[cfg(test)]
-pub fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
+pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
     use super::Full;
     use mr_seeded::next;
     let build = rule.build;

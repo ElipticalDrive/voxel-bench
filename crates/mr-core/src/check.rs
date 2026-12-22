@@ -188,7 +188,7 @@ pub struct Ideal {
 impl Ideal {
     /// Whether it compared no element: no score, neither passing nor failing (as the fuzz
     /// counts it).
-    pub fn compared_none(&self) -> bool {
+    pub(crate) fn compared_none(&self) -> bool {
         self.total == 0
     }
 
@@ -217,7 +217,7 @@ impl Ideal {
 }
 
 /// What a score that compared no element is said to be.
-pub const NO_SCORE: &str = "no score: no element compared";
+pub(crate) const NO_SCORE: &str = "no score: no element compared";
 
 /// The kind of difference of an element one side has and the other has not.
 pub const MISSING: &str = "missing";
@@ -290,7 +290,7 @@ impl Compared {
 
     /// Counts one frame's elements of the output, `ours`, differing bit for bit from those of
     /// input `input`, `fed` ([`Changed`]); a frame where they hold not as many is not counted.
-    pub fn add_changed(&mut self, input: &str, ours: &[u32], fed: &[u32]) {
+    pub(crate) fn add_changed(&mut self, input: &str, ours: &[u32], fed: &[u32]) {
         let k = match self.changed.iter().position(|c| c.input == input) {
             Some(k) => k,
             None => {
@@ -323,7 +323,7 @@ impl Compared {
     /// difference but steps before any other, then the fewest steps; the first of equally near
     /// ones). Gives the index
     /// of the first that differs, if any.
-    pub fn add_any(&mut self, ours: &[u32], theirs: &[&[u32]]) -> Option<usize> {
+    pub(crate) fn add_any(&mut self, ours: &[u32], theirs: &[&[u32]]) -> Option<usize> {
         let (a, b) = (ours.chunks(self.words), theirs[0].chunks(self.words));
         let (both, n) = (a.len().min(b.len()), a.len().max(b.len()));
         let mut first = None;
@@ -359,7 +359,7 @@ impl Compared {
     /// Scores one frame's elements, `ours`, against the truth the reference gives, `truth`
     /// ([`TRUTH`]): an element differing in the type's measure (or in a word, a type stating
     /// none) counts once, by its largest steps where every difference is in steps.
-    pub fn add_truth(&mut self, ours: &[u32], truth: &[u32]) {
+    fn add_truth(&mut self, ours: &[u32], truth: &[u32]) {
         for (x, y) in ours.chunks(self.words).zip(truth.chunks(self.words)) {
             let differences = match self.measure {
                 _ if x == y => continue,
@@ -1092,7 +1092,7 @@ pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
 
 /// Why `c`'s code offers no placement ([`placements`] empty): of each API its functions list,
 /// what keeps it from being one.
-pub fn unplaced(lib: &Library, c: &Component) -> String {
+pub(crate) fn unplaced(lib: &Library, c: &Component) -> String {
     let mut apis: Vec<&'static str> = vec![];
     for a in c.functions.iter().flat_map(|f| &f.apis) {
         if !apis.contains(a) {
@@ -2463,10 +2463,10 @@ mod tests {
         out.add_any(&[1, 2], &[&[1, 2]]);
         out.add_changed("in", &[1, 2], &[1, 2]);
         let identity = Ideal { equal: 2, total: 2, outputs: vec![out], ..Default::default() };
-        let (_, v) = crate::guard::verdict_of(None, &Ok(identity), as_an_end(&c, &left_out, false));
+        let (_, v) = crate::guard::verdict(None, &Ok(identity), as_an_end(&c, &left_out, false));
         assert!(matches!(v, crate::guard::Verdict::New), "{v:?}");
-        let (was, _) = crate::guard::verdict_of(None, &Ok(score(100, None)), true);
-        let (_, v) = crate::guard::verdict_of(was.as_ref(), &Ok(score(90, Some(3))), as_an_end(&c, &left_out, false));
+        let (was, _) = crate::guard::verdict(None, &Ok(score(100, None)), true);
+        let (_, v) = crate::guard::verdict(was.as_ref(), &Ok(score(90, Some(3))), as_an_end(&c, &left_out, false));
         assert!(matches!(v, crate::guard::Verdict::Worse(_)), "{v:?}");
     }
 

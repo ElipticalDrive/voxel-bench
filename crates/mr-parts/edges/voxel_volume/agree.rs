@@ -6,7 +6,7 @@ use crate::same_bits::{Made, same_bits};
 
 /// Random cells in a box, 64 random cells asked of the storage `made` from them and of the
 /// reference: the same materials, over inputs holding both empty and filled answers.
-pub fn gives_the_materials_of_the_reference<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
+pub(crate) fn gives_the_materials_of_the_reference<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
     let answers = same_bits(
         200,
         5,
@@ -36,7 +36,7 @@ pub fn gives_the_materials_of_the_reference<V: VoxelVolume>(made: impl Fn(&[([i3
 /// At the bound of the region the component's first input states, `made` from cells at both
 /// ends of it (the widest span it accepts, `±2^29`) holds them, a cell one past either end lies
 /// outside the region, the bounds are the span, no end is said empty, the inside between is.
-pub fn holds_the_ends_of_its_region<V: VoxelVolume>(
+pub(crate) fn holds_the_ends_of_its_region<V: VoxelVolume>(
     component: &mr_core::Component,
     changes: fn(&[[i32; 3]]) -> mr_core::Value,
     made: impl Fn(&[([i32; 3], u16)]) -> V,
@@ -60,7 +60,7 @@ pub fn holds_the_ends_of_its_region<V: VoxelVolume>(
 }
 
 /// Five thousand cells in a box of 20 a side, all found as given, a cell beside them not.
-pub fn finds_five_thousand_cells<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
+pub(crate) fn finds_five_thousand_cells<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
     let cells = Made::new(1).cells([0; 3], [20; 3], 5000, 8000, 5);
     assert!(cells.len() > 4000);
     let t = made(&cells);
@@ -72,7 +72,7 @@ pub fn finds_five_thousand_cells<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)
 
 /// One cell, two beside the origin, and cells at the far ends of a span of `±2^bits` (the
 /// widest the storage takes), found as given, the bounds the span.
-pub fn holds_one_cell_and_the_far_ends<V: VoxelVolume>(bits: u32, made: impl Fn(&[([i32; 3], u16)]) -> V) {
+pub(crate) fn holds_one_cell_and_the_far_ends<V: VoxelVolume>(bits: u32, made: impl Fn(&[([i32; 3], u16)]) -> V) {
     let t = made(&[([-1, 0, 0], 3), ([0, 0, 0], 4)]);
     assert_eq!((t.material([-1, 0, 0]), t.material([0, 0, 0]), t.material([1, 0, 0])), (3, 4, 0));
     let t = made(&[([0; 3], 1)]);
@@ -88,7 +88,7 @@ pub fn holds_one_cell_and_the_far_ends<V: VoxelVolume>(bits: u32, made: impl Fn(
 
 /// Random small boxes in cells of a box of 5 a side: where the storage says a box empty, the
 /// reference's adapter (every cell asked) agrees.
-pub fn says_empty_only_where_it_is<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
+pub(crate) fn says_empty_only_where_it_is<V: VoxelVolume>(made: impl Fn(&[([i32; 3], u16)]) -> V) {
     let mut m = Made::new(9);
     for _ in 0..200 {
         let cells = m.cells([-4; 3], [5; 3], 1, 6, 3);

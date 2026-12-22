@@ -230,7 +230,7 @@ fn unsaved(graph: &str, output: &str) -> String {
 }
 
 /// A value as its tile shows it.
-pub struct Shows<'a> {
+pub(crate) struct Shows<'a> {
     pub output: &'a Output,
     pub stored: &'a Stored,
     /// An observer shows its type.

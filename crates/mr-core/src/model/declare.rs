@@ -119,10 +119,6 @@ impl Io<'_> {
     pub fn read<T: Any>(&self, input: InPort) -> &T {
         self.input(input.0)
     }
-    /// The value on input `input` if it is connected (an optional or alternative input).
-    pub fn read_if<T: Any>(&self, input: InPort) -> Option<&T> {
-        self.input_if(input.0)
-    }
     /// Stores output `output`.
     pub fn write<T: Any + Send + Sync>(&mut self, output: OutPort, value: T) {
         self.put(output.0, value)

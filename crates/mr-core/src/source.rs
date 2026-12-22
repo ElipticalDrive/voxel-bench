@@ -27,7 +27,7 @@ pub struct Place {
 impl Place {
     /// That of the call of the function asking (which is `#[track_caller]`, else this one's own).
     #[track_caller]
-    pub fn of_caller() -> Place {
+    pub(crate) fn of_caller() -> Place {
         let at = Location::caller();
         Place { file: at.file(), line: at.line(), column: at.column() }
     }

@@ -11,7 +11,7 @@ const BESIDE_MENU: [RectAlign; 2] = [RectAlign::RIGHT_START, RectAlign::LEFT_STA
 const BESIDE_WIDGET: [RectAlign; 2] = [RectAlign::BOTTOM_START, RectAlign::TOP_START];
 
 /// A widget's tip: every tip of the editor is given by these two.
-pub trait Tip: Sized {
+pub(crate) trait Tip: Sized {
     /// The tip of the words `text`.
     fn tip(self, text: impl Into<WidgetText>) -> Self;
     /// The tip drawn by `add`.
