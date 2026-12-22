@@ -962,6 +962,7 @@ E4a p  must   all k: Knob, x | "k changed live" and rebuilt(x) => holds_knob_val
 E4b p  must   all i: Input | "a state i fills started over" => "the core states i" and "the program around gives i its first value again"   -- by its first-frame path: the core cannot make a whole world from changes
 E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situation"
 E6  o  may    text_form(Graph)                                -- concise, convertible to and from the canvas
+E7  o:12-22 must "the editor edits a program's Rust source, with full Rust editing" and "existing libraries are used for it rather than reinvented"
 
 ## Keeping to this document
 rel changes(Any, Any), grants_exception(Any), differs(Any), violation(Any), by_design(Any)

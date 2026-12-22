@@ -1348,6 +1348,8 @@ is checked at compile time.
   whole world from a list of changes.
 - Views show how a pipeline is running, per pixel and per situation.
 - A concise text form of graphs, convertible to and from the canvas, may be added.
+- The editor has full Rust editing: what it edits is a program's Rust source, and existing
+  libraries are used for it rather than reinventing them (owner, 2026-12-22).
 
 ## Keeping to this document
 
