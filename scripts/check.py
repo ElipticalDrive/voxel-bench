@@ -235,7 +235,6 @@ SHARD = int(os.environ.get("MR_CHECK_SHARD", "0"))
 # itself here.
 DIVIDED = {
     "every_technique_scores_against_its_reference",
-    "a_planted_bug_is_caught",
     "values_made_for_a_case_meet_it",
 }
 

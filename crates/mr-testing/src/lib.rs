@@ -1,5 +1,6 @@
 //! What the crates' tests share: the shipped renderers' graphs, a program's frames at a size.
 
+pub mod drawn;
 pub mod exact;
 pub mod recorded;
 

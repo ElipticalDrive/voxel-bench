@@ -4,8 +4,8 @@
 //! devices, APIs chosen, one-unit units, live knobs, fusion), each variant matching the
 //! reference. Components themselves are checked against their types' references by the
 //! component checks (`tests/references.rs`).
+use mr_testing::drawn::{Rng, seed};
 use mr_testing::{unfed, edge_between, frame, graph, rays, shown, storage, unopened, walk};
-use std::sync::OnceLock;
 
 use mr_parts::image::Image;
 use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program, UnitSpec};
@@ -189,8 +189,9 @@ fn scattered_faces_on_the_gpu_match_reference() {
 /// component checks (`tests/references.rs`, at every placement; `tests/swaps.rs`, in the place
 /// of its type in the shipped graphs at every placement its code offers); here each edge type
 /// crossing between devices (or engines) is tried once each way ([`crossings`]), and of the
-/// rest a fixed number is drawn per run ([`DRAWN`], from [`seed`]), so the work grows with the
-/// edge types and never with the product of nodes, components and places.
+/// rest a fixed number is drawn per run ([`DRAWN`], from [`seed`]: `MR_DRAW_SEED` draws them
+/// again), so the work grows with the edge types and never with the product of nodes,
+/// components and places.
 const DRAWN: usize = 12;
 
 /// The node of `g` with the most alternatives ([`alternatives`]; the first among equals), so
@@ -230,40 +231,6 @@ fn alternatives_are_of_the_slot_s_subtype() {
     let alt = alternatives(&made, &cam);
     assert!(alt.contains(&"planted_same") && alt.contains(&cam.as_str()), "{alt:?}");
     assert!(!alt.contains(&"planted_other"), "{alt:?}");
-}
-
-/// A small deterministic generator (splitmix64), drawing placements.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-    /// A number below `n` (0 when `n` is 0).
-    fn below(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
-    }
-    fn heads(&mut self) -> bool {
-        self.next() & 1 == 1
-    }
-}
-
-/// The seed of this run's drawn placements: `MR_PLACEMENTS_SEED` where set (a failure's message
-/// says its seed, so it replays), else one from the clock, so each run draws others; printed.
-fn seed() -> u64 {
-    static SEED: OnceLock<u64> = OnceLock::new();
-    *SEED.get_or_init(|| {
-        let s = match std::env::var("MR_PLACEMENTS_SEED") {
-            Ok(s) => s.parse().expect("MR_PLACEMENTS_SEED: a number"),
-            Err(_) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64,
-        };
-        eprintln!("placements drawn from seed {s} (MR_PLACEMENTS_SEED={s} draws them again)");
-        s
-    })
 }
 
 /// The index of node `id` in `g`; `None` for a graph input.

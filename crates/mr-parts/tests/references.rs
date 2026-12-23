@@ -204,6 +204,34 @@ fn every_technique_scores_against_its_reference() {
     // Across the library: a share's slice may hold no knob with modes, so the whole run asserts
     // this at once and CI's shares report it for `scripts/check.py counts` to sum.
     mr_core::check::whole_count("every_technique: knob modes tried", modes);
+    // Values made inside the regions a reference states for a corner case: every technique
+    // compared with the reference is scored on them, and one stating the case gives there an
+    // answer it allows, its numbers off by steps of the type's measure at most: no other answer,
+    // no element missing. (That the values made meet the case: values_made_for_a_case_meet_it.)
+    let mut stated = 0;
+    for name in references(&lib) {
+        let r = lib.component(name).unwrap();
+        for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
+            let on_made = |s: &Score| case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
+            let compared = |s: &&Score| s.reference == name && meaning(&lib, &lib.component(&s.component).unwrap()) == Some(Meaning::Compared);
+            let mut techniques: Vec<&str> = scores.iter().filter(compared).map(|s| s.component.as_str()).collect();
+            techniques.dedup();
+            for technique in techniques {
+                let of: Vec<&Score> = scores.iter().filter(compared).filter(|s| s.component == technique).collect();
+                for s in of.iter().filter(|s| on_made(s) && s.cases.iter().any(|(c, _)| *c == case.knob)) {
+                    let Ok(ideal) = &s.outcome else { continue };
+                    for o in &ideal.outputs {
+                        let other: Vec<_> = o.kinds.iter().filter(|k| k.largest.is_none()).collect();
+                        assert!(other.is_empty(), "{s}: answers {} does not allow: {other:?}", case.knob);
+                    }
+                    stated += 1;
+                }
+                let there = of.iter().any(|s| on_made(s) && s.outcome.is_ok());
+                assert!(there, "{technique}: not scored on made {}", case.knob);
+            }
+        }
+    }
+    mr_core::check::whole_count("every_technique: technique stating a case scored on made values", stated);
 }
 
 /// The component `MR_CHECK_ONE` names (`scripts/check.py one NAME`), for one adding it: what
@@ -422,8 +450,9 @@ fn set_otherwise(name: &'static str, knob: &'static str, value: f64) -> Componen
 }
 
 /// A technique's tolerance is a knob of its code on every API: of every technique declaring a
-/// knob `behind`, at the default every score is the library's own, at another value every one is
-/// lower.
+/// knob `behind`, at another value every score is lower than at the default, and it is scored on
+/// every API. (That a copy at the default scores as the library's own is
+/// [`a_region_takes_its_number_from_a_knob`]'s claim.)
 #[test]
 fn a_tolerance_of_another_value_scores_otherwise() {
     const KNOB: &str = "behind";
@@ -439,31 +468,23 @@ fn a_tolerance_of_another_value_scores_otherwise() {
         .collect();
     assert!(!found.is_empty(), "no technique declares the knob `{KNOB}`");
     let sampling = Sampling { seeds: vec![1], frames: 2, ways: Sampling::WAYS };
-    // Each technique at its default, at 0.5 and as the library's own, all checked at once first,
-    // judged after in order.
-    let jobs: Vec<(&'static str, Option<f64>)> = found
-        .iter()
-        .flat_map(|&(name, default)| [(name, Some(default)), (name, Some(0.5)), (name, None)])
-        .collect();
-    let mut checked = mr_core::check::each_at_once(&jobs, |&(name, value)| match value {
-        Some(value) => {
-            let mut lib = lib.clone();
-            lib.components_mut().push(("set_otherwise", mr_core::component_maker(move || set_otherwise(name, KNOB, value))));
-            check(&lib, "set_otherwise", &sampling)
-        }
-        None => check(&lib, name, &sampling),
+    // Each technique at its default and at 0.5, all checked at once first, judged after in order.
+    let jobs: Vec<(&'static str, f64)> = found.iter().flat_map(|&(name, default)| [(name, default), (name, 0.5)]).collect();
+    let mut checked = mr_core::check::each_at_once(&jobs, |&(name, value)| {
+        let mut lib = lib.clone();
+        lib.components_mut().push(("set_otherwise", mr_core::component_maker(move || set_otherwise(name, KNOB, value))));
+        check(&lib, "set_otherwise", &sampling)
     })
     .into_iter();
     for (name, _) in found {
-        let (same, other, own) = (checked.next().unwrap(), checked.next().unwrap(), checked.next().unwrap());
-        assert!(!own.is_empty() && own.len() == same.len() && own.len() == other.len(), "{name}");
-        for ((own, same), other) in own.iter().zip(&same).zip(&other) {
-            println!("{own}\n  {KNOB} 0.5: {other}");
-            let [a, b, c] = [own, same, other].map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")));
-            assert_eq!((a.equal, a.total), (b.equal, b.total), "{same}");
-            assert!(c.total == a.total && c.equal < a.equal, "{other} against {own}");
+        let (same, other) = (checked.next().unwrap(), checked.next().unwrap());
+        assert!(!same.is_empty() && same.len() == other.len(), "{name}");
+        for (same, other) in same.iter().zip(&other) {
+            println!("{same}\n  {KNOB} 0.5: {other}");
+            let [a, c] = [same, other].map(|s| s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")));
+            assert!(c.total == a.total && c.equal < a.equal, "{other} against {same}");
         }
-        let apis: Vec<&str> = own.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
+        let apis: Vec<&str> = same.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
         let code = lib.component(name).unwrap().functions.into_iter().flat_map(|f| f.apis);
         for api in code {
             assert!(apis.contains(&api), "{name}: not scored on {api}");
@@ -870,17 +891,22 @@ fn plantable(lib: &Library) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
+/// How many techniques [`a_planted_bug_is_caught`] plants a bug in per run: the piece under test
+/// is the check, so its work does not grow with the library; each run draws others.
+const PLANTED: usize = 4;
+
 /// A planted bug is caught: each technique whose node drops one frame's state update scores
 /// worse than the technique itself ([`mr_core::check::Ideal::worse_than`]: fewer elements equal,
 /// or as many and farther, so a technique rarely exact is not blind) at some placement where
-/// both are checked (techniques checked
-/// nowhere, for want of a device, are skipped; one at least is checked).
+/// both are checked (techniques checked nowhere, for want of a device, are skipped; one at least
+/// is checked). [`PLANTED`] of the techniques it can be planted in are drawn per run
+/// ([`mr_testing::drawn`], the seed printed).
 #[test]
 fn a_planted_bug_is_caught() {
     let lib = mr_parts::library();
     let candidates = plantable(&lib);
     assert!(!candidates.is_empty(), "no technique with a state update to plant a bug in");
-    let candidates = mr_core::check::my_share("a_planted_bug_is_caught", &candidates, |i, _| i);
+    let candidates = mr_testing::drawn::drawn("a_planted_bug_is_caught", &candidates, PLANTED);
     let sampling = Sampling::default();
     let both = mr_core::check::each_at_once(&candidates, |&(name, f)| {
         let mut lib = lib.clone();
@@ -902,11 +928,10 @@ fn a_planted_bug_is_caught() {
             (Ok(g), Ok(b)) => b.worse_than(g),
             _ => true,
         });
-        assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught");
+        let s = mr_testing::drawn::seed();
+        assert!(caught, "the bug planted in {name} (function {f}'s second call dropped) was not caught (MR_DRAW_SEED={s})");
     }
-    // Across the library: a share's slice may hold none that can be checked, so the whole run
-    // asserts this at once and CI's shares report it for `scripts/check.py counts` to sum.
-    mr_core::check::whole_count("a_planted_bug: techniques checked with a bug planted", checked);
+    assert!(checked > 0, "none of the techniques drawn was checked with a bug planted");
 }
 
 /// Technique `make` with the state its once-a-frame function `function` writes moved on: its
@@ -1681,7 +1706,13 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
 /// Technique `name` narrowed: its nodes accept less than the original, failing on a value of
 /// input `input` outside `region`; with the region stated on that input when `stated`.
 fn narrowed(name: &'static str, input: usize, region: Region, stated: bool) -> Component {
-    let mut c = mr_parts::library().component(name).unwrap();
+    let lib = mr_parts::library();
+    let mut c = lib.component(name).unwrap();
+    // Its native code alone: the wrapper watches what native code is fed, and only native
+    // placements are judged, so none on another device is checked for nothing.
+    let native = |a: &&str| lib.apis().iter().any(|(n, d)| n == a && d.facts.native);
+    c.functions.iter_mut().for_each(|f| f.apis.retain(native));
+    c.code.retain(|(a, _)| native(a));
     let new = c.new.clone();
     if stated {
         c.inputs[input] = c.inputs[input].clone().within(region, &[]);
@@ -2356,24 +2387,17 @@ fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str)
 }
 
 /// Values made inside the regions a reference states for a corner case meet it: there each of the
-/// case's modes gives other answers than another does; some case is met there only, its modes
-/// alike on values sampled as usual; and every technique compared with the reference is scored
-/// there too, one stating the case with no answer there but those the case allows.
+/// case's modes gives other answers than another does; and some case is met there only, its
+/// modes alike on values sampled as usual. (That every technique compared with the reference is
+/// scored there too, one stating the case with no answer there but those the case allows, is
+/// judged on the scores of [`every_technique_scores_against_its_reference`].)
 #[test]
 fn values_made_for_a_case_meet_it() {
     let lib = mr_parts::library();
     let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
-    // What the loops below check (a technique once, though several cases look at it), checked
-    // at once first, judged after in the loops' order.
-    let compares = |name: &'static str| {
-        let lib = &lib;
-        let compared = mr_core::meta::meanings(lib).into_iter().filter(move |(_, c, meaning)| {
-            *meaning == Some(Meaning::Compared) && mr_core::check::references_of(lib, c).contains(&name)
-        });
-        compared.map(|(technique, _, _)| technique)
-    };
-    // Each job under the key of its group, which stays in one share: the jobs of one planted
-    // mode (what its `differs` is judged on), and of a case's techniques.
+    // What the loops below check, checked at once first, judged after in the loops' order. Each
+    // job under the key of its group, which stays in one share: the jobs of one planted mode
+    // (what its `differs` is judged on).
     type Group = (&'static str, &'static str, &'static str);
     let mut jobs: Vec<(Group, (&'static str, SetAs))> = vec![];
     for name in references(&lib) {
@@ -2387,26 +2411,19 @@ fn values_made_for_a_case_meet_it() {
                     jobs.push(((name, case.knob, planted.name), (name, Some((case.knob, *planted, stated.name)))));
                 }
             }
-            for technique in compares(name) {
-                if !jobs.contains(&((name, case.knob, ""), (technique, None))) {
-                    jobs.push(((name, case.knob, ""), (technique, None)));
-                }
-            }
         }
     }
     let jobs = mr_core::check::my_share("values_made_for_a_case_meet_it", &jobs, |_, j| j.0);
-    let each = |&(_, (name, set_as)): &(Group, (&'static str, SetAs))| match set_as {
-        Some((knob, mode, said)) => {
-            let mut with = lib.clone();
-            with.components_mut().push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
-            check(&with, "set", &sampling)
-        }
-        None => check(&lib, name, &sampling),
+    let each = |&(_, (name, set_as)): &(Group, (&'static str, SetAs))| {
+        let (knob, mode, said) = set_as.expect("a reference set");
+        let mut with = lib.clone();
+        with.components_mut().push(("set", mr_core::component_maker(move || set(name, knob, mode, said))));
+        check(&with, "set", &sampling)
     };
     let checked = mr_core::check::in_spans(&jobs, |some| mr_core::check::each_at_once(some, each));
     // None: the job is another share's.
     let scores_of = |group, job| jobs.iter().position(|j| *j == (group, job)).map(|i| checked[i].clone());
-    let (mut tried, mut met_only_there, mut stated) = (0, 0, 0);
+    let (mut tried, mut met_only_there) = (0, 0);
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
         for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
@@ -2446,33 +2463,12 @@ fn values_made_for_a_case_meet_it() {
                 assert!(differs || !held, "{name}: the values made for {case} tell {mode} from no other mode");
             }
             met_only_there += usize::from(usual_alike);
-            for technique in compares(name) {
-                let Some(mut scores) = scores_of((name, case.knob, ""), (technique, None)) else { continue };
-                case_held = true;
-                scores.retain(|s| s.reference == name);
-                for s in &scores {
-                    println!("{s}");
-                }
-                // A technique stating the case gives an answer it allows, its numbers off by steps
-                // of the type's measure at most: no other answer, no element missing.
-                for s in scores.iter().filter(|s| on_made(s) && s.cases.iter().any(|(c, _)| *c == case.knob)) {
-                    let Ok(ideal) = &s.outcome else { continue };
-                    for o in &ideal.outputs {
-                        let other: Vec<_> = o.kinds.iter().filter(|k| k.largest.is_none()).collect();
-                        assert!(other.is_empty(), "{s}: answers {} does not allow: {other:?}", case.knob);
-                    }
-                    stated += 1;
-                }
-                let there = scores.iter().any(|s| on_made(s) && s.outcome.is_ok());
-                assert!(scores.is_empty() || there, "{technique}: not scored on made {}", case.knob);
-            }
             tried += usize::from(case_held);
         }
     }
     // Per share: each holds some group or none; tried counts the cases it held a group of.
     assert!(tried > 0 || jobs.is_empty(), "no case of the library has values made for it");
-    // Across the library: no share holds every case's techniques, so the whole run asserts
-    // these at once and CI's shares report them for `scripts/check.py counts` to sum.
-    mr_core::check::whole_count("values_made: technique stating a case scored on made values", stated);
+    // Across the library: no share holds every case, so the whole run asserts this at once and
+    // CI's shares report it for `scripts/check.py counts` to sum.
     mr_core::check::whole_count("values_made: case met by values sampled as usual", met_only_there);
 }
