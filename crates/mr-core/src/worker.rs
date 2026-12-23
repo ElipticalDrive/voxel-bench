@@ -42,6 +42,7 @@ use crate::{
     groups::Join,
     input::{InputElement, InputSet},
     graph::Graph,
+    structure::Assembled,
     renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out},
 };
@@ -294,11 +295,22 @@ impl Isolated for Worker {
     }
 }
 
+/// The structure a worker's program built, as the worker reports it ([`Worker::structure`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reported {
+    /// The structure as a graph, with the places of its calls.
+    pub graph: Graph,
+    /// The components its program defines, by name ([`crate::Structure::own_node`]): added to
+    /// the library it was compiled with.
+    pub own: Vec<String>,
+}
+
 impl Worker {
-    /// The structure its program built, with the places of its calls, as the worker process
-    /// reports it once its program is made (or failed); why there is none: it was built by no
-    /// structure ([`serve`]), the building failed, or the process did.
-    pub fn structure(&self) -> Reply<Result<Graph, String>> {
+    /// The structure its program built, with the places of its calls and the components it
+    /// defines, as the worker process reports it once its program is made (or failed); why
+    /// there is none: it was built by no structure ([`serve`]), the building failed, or the
+    /// process did.
+    pub fn structure(&self) -> Reply<Result<Reported, String>> {
         let (tell, answer) = channel();
         self.hand(Box::new(move |link, _| {
             let _ = tell.send(Worker::structure_of(link));
@@ -306,12 +318,13 @@ impl Worker {
         Reply { answer }
     }
 
-    fn structure_of(link: &mut Link) -> Result<Result<Graph, String>, Failure> {
+    fn structure_of(link: &mut Link) -> Result<Result<Reported, String>, Failure> {
         let mut m = exchange(link, |stream| {
             Out::new().u32(STRUCTURE).send(stream)?;
             In::receive(stream)
         })?;
-        results(&mut m, report::graph_in, |m| m.str()).map_err(|e| failure(format!("answered wrongly: {e}")))
+        let reported = |m: &mut In| Ok(Reported { graph: report::graph_in(m)?, own: strings_in(m)? });
+        results(&mut m, reported, |m| m.str()).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
 
     /// The status asked of the worker process, which answers with its program's (or, with none,
@@ -735,26 +748,28 @@ pub fn serve<E: Into<Unmade>>(
     serving(Arc::default(), move |source| make(source).map_err(Into::into))
 }
 
-/// [`serve`], the program a structure `build` builds from the source handed (a structure's
-/// graph, [`crate::Structure::graph_in`]), compiled by `compile`; asked, it reports that
-/// structure with its places ([`Worker::structure`]), or why it was not built.
+/// [`serve`], the program a structure `build` builds from the source handed (a structure made
+/// ready to compile, [`crate::Structure::assembled`]), compiled by `compile`; asked, it reports
+/// that structure with its places and the components it defines ([`Worker::structure`]), or why
+/// it was not built.
 pub fn serve_built<E: Into<Unmade>>(
-    mut build: impl FnMut(&str) -> Result<Graph, String> + Send + 'static,
-    mut compile: impl FnMut(&Graph) -> Result<Program, E> + Send + 'static,
+    mut build: impl FnMut(&str) -> Result<Assembled, String> + Send + 'static,
+    mut compile: impl FnMut(&Assembled) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
     let built: Built = Arc::default();
     let kept = built.clone();
     serving(built, move |source| {
         // Said where the building ends the program's making, a panic say.
         *lock(&kept) = Some(Err("its building did not end: see the program's failure".into()));
-        let graph = build(source);
-        *lock(&kept) = Some(graph.clone());
-        compile(&graph?).map_err(Into::into)
+        let assembled = build(source);
+        let reported = assembled.as_ref().map(|a| Reported { graph: a.graph.clone(), own: a.own.clone() });
+        *lock(&kept) = Some(reported.map_err(Clone::clone));
+        compile(&assembled?).map_err(Into::into)
     })
 }
 
 /// The structure a worker's program was last built by; `None`: by none.
-type Built = Arc<Mutex<Option<Result<Graph, String>>>>;
+type Built = Arc<Mutex<Option<Result<Reported, String>>>>;
 
 fn serving(
     built: Built,
@@ -794,7 +809,7 @@ fn serving(
                     break;
                 }
                 let answer = match &*lock(&built) {
-                    Some(Ok(graph)) => report::graph_out(Out::new().u32(1), graph),
+                    Some(Ok(r)) => report::graph_out(Out::new().u32(1), &r.graph).map(|m| strings_out(m, &r.own)),
                     Some(Err(e)) => Err(e.clone()),
                     None => Err("its program was built by no structure".into()),
                 };

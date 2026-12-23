@@ -1,17 +1,27 @@
 //! A renderer's source built through its host and run in a worker process (`mr_parts::host`):
 //! the structure the worker reports is the one the same source builds in this process, each
-//! place the same; a source that does not compile is a diagnostic on its line. The hosts are
-//! built once and kept (under `target/hosts/`): a run after the first builds nothing.
+//! place the same; a source that does not compile is a diagnostic on its line. A component a
+//! source defines (`sources/own.rs`) runs among the library's, built through its host and in
+//! this process alike, giving what its code computes, and meets the library's checks there
+//! (the host's check request) and here; a wrong one fails them. The hosts are built once and
+//! kept (under `target/hosts/`): a run after the first builds nothing.
 use std::path::{Path, PathBuf};
 
 use mr_core::{
-    Graph,
+    Component, Graph, Isolated, Options, Program,
+    check::Sampling,
+    compile::Output,
     source::Places,
     structure::{Build, Structure},
 };
+use mr_testing::{outputs_at, sized};
 
 #[path = "sources/small.rs"]
 mod small;
+#[path = "sources/own.rs"]
+mod own;
+
+const SIZE: [u32; 2] = [64, 48];
 
 fn source(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sources").join(name)
@@ -50,4 +60,71 @@ fn a_source_that_does_not_compile_is_a_diagnostic_on_its_line() {
     let d = said.iter().find(on).unwrap_or_else(|| panic!("{said:?}"));
     assert_eq!((d.line, d.column), (12, 26), "{d}");
     assert!(d.message.contains("mismatched types"), "{d}");
+}
+
+/// The words of output `name` of `outputs`.
+fn words<'a>(outputs: &'a [Output], name: &str) -> &'a [u32] {
+    &outputs.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no output `{name}`")).words
+}
+
+/// `posterized` is `image` posterized by the source's own code, and differs from it.
+fn posterized_by_its_code(outputs: &[Output]) {
+    let (image, posterized) = (words(outputs, "image"), words(outputs, "posterized"));
+    let want: Vec<u32> = image.iter().map(|w| own::level(f32::from_bits(*w), own::LEVELS).to_bits()).collect();
+    assert_eq!(posterized, want);
+    assert_ne!(posterized, image, "nothing posterized");
+}
+
+#[test]
+fn a_component_of_the_program_runs_among_the_library_s_here_and_through_its_host() {
+    let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
+    assert_eq!(here.own, ["own_levels"]);
+    let mut program = Program::compile_with(&here.graph, &here.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let outputs = outputs_at(&mut program, SIZE).unwrap();
+    posterized_by_its_code(&outputs);
+
+    let worker = mr_parts::host::start(&source("own.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    let reported = worker.structure().wait().unwrap().unwrap();
+    assert_eq!((&reported.graph, &reported.own), (&here.graph, &here.own));
+    let shot = worker.shoot_with(vec![], sized(&here.graph, SIZE), true).wait().unwrap();
+    let there = shot.outputs.unwrap();
+    posterized_by_its_code(&there);
+    assert_eq!(words(&there, "posterized"), words(&outputs, "posterized"));
+}
+
+#[test]
+fn a_component_of_the_program_meets_the_library_s_checks_there_and_here() {
+    let lines = |c: &mr_parts::host::Checked| c.lines.join("\n");
+    let there = mr_parts::host::check(&source("own.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    assert!(there.failures.is_empty(), "{:?}", there.failures);
+    let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
+    let judges = mr_core::check::references_of(&here.library, &own::component());
+    let compared = |l: &String| judges.iter().any(|r| l.starts_with(&format!("own_levels vs {r} ")));
+    assert!(!judges.is_empty() && there.lines.iter().any(compared), "{}", lines(&there));
+    let checked = mr_parts::host::checks(&here, &Sampling::default());
+    assert_eq!(checked, there);
+
+    // A wrong one, its declaration the same, fails its check against the reference: it keeps
+    // a level more than its knob says.
+    let wrong = || Component { new: mr_core::node_maker(|k| own::node(k.get("levels") as u32 + 1)), ..own::component() };
+    let s = Structure::default();
+    own::Renderer.build(&s);
+    s.own_node("own_wrong", wrong);
+    let wrong = s.assembled(mr_parts::library()).unwrap();
+    let checked = mr_parts::host::checks(&wrong, &Sampling::default());
+    assert!(checked.failures.iter().any(|f| f.contains("own_wrong")), "{checked:?}");
+    assert!(checked.failures.iter().all(|f| !f.contains("own_levels")), "{checked:?}");
+}
+
+#[test]
+fn a_component_of_the_program_is_defined_once_under_a_name_the_library_lacks() {
+    let s = Structure::default();
+    s.own_node("own_levels", own::component);
+    s.own_node("own_levels", own::component);
+    let twice = s.assembled(mr_parts::library()).err().unwrap();
+    assert!(twice.contains("defined twice"), "{twice}");
+    let s = Structure::default();
+    s.own_node(mr_parts::library().components()[0].0, own::component);
+    let taken = s.assembled(mr_parts::library()).err().unwrap();
+    assert!(taken.contains("one of the library's"), "{taken}");
 }

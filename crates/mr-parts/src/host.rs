@@ -13,6 +13,12 @@
 //! What cargo says of the build is read from its JSON messages: the compiler's diagnostics of
 //! the host and its source each with its file, line and column ([`Diagnostic`]); a build that
 //! fails is reported so, never a panic.
+//!
+//! The components a source defines ([`mr_core::Structure::own_node`]) are added to the library
+//! its host compiles with ([`crate::assembled`]), and the worker reports them ([`reported`]).
+//! They meet the checks a library component meets, through the same functions, asked of the
+//! host's program by its argument [`CHECK`] ([`check`]; in this process: [`checks`]); a
+//! program's own component costs its own checks only.
 use std::{
     fmt, fs,
     io::{BufReader, Read},
@@ -23,9 +29,14 @@ use std::{
 use cargo_metadata::{Message, diagnostic::DiagnosticLevel};
 use mr_core::{
     Graph, Options, Program, Worker,
-    structure::{self, Build, RENDERER, Structure},
-    worker,
+    check::{self, Sampling},
+    guard::{self, Verdict},
+    known::StateReads,
+    meta,
+    structure::{self, Assembled, Build, RENDERER},
+    worker::{self, Reported},
 };
+
 
 /// What the compiler (or cargo) said of a build.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,7 +149,7 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let main = format!(
         "//! The host of the renderer in {0}, made by mr_parts::host: it serves its struct `{RENDERER}`.\n\
          #[path = {0:?}]\nmod renderer;\n\n\
-         fn main() -> Result<(), String> {{\n    mr_parts::host::serve::<renderer::{RENDERER}>()\n}}\n",
+         fn main() -> Result<(), String> {{\n    mr_parts::host::main::<renderer::{RENDERER}>()\n}}\n",
         source.display(),
     );
     let lock = dir.join("Cargo.lock");
@@ -213,21 +224,117 @@ pub fn start(source: &Path) -> Result<Worker, Vec<Diagnostic>> {
     Ok(Worker::start(&name, command, ""))
 }
 
+/// Each diagnostic a line.
+fn lines(d: Vec<Diagnostic>) -> String {
+    d.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n")
+}
+
 /// The structure the renderer source `source` builds, with the places of its calls, as the
 /// worker process of its host reports it; why there is none in words, each diagnostic a line.
 pub fn structure(source: &Path) -> Result<Graph, String> {
-    let lines = |d: Vec<Diagnostic>| d.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");
+    reported(source).map(|r| r.graph)
+}
+
+/// [`structure`] with the components the source defines, as the worker reports them.
+pub fn reported(source: &Path) -> Result<Reported, String> {
     let worker = start(source).map_err(lines)?;
     worker.structure().wait().map_err(|f| f.to_string())?
 }
 
 /// Serves the renderer `R` as a worker ([`worker::serve_built`]): its structure, as an instance
-/// of it builds it, compiled with this library. What the host's program runs.
+/// of it builds it, compiled with this library and the components it defines.
 pub fn serve<R: Build>() -> Result<(), String> {
-    let build = |_: &str| {
-        let s = Structure::default();
-        structure::build::<R>(&s);
-        s.graph_in(&crate::library())
-    };
-    worker::serve_built(build, |graph| Program::compile_with(graph, &crate::library(), Options::default()))
+    let compile = |a: &Assembled| Program::compile_with(&a.graph, &a.library, Options::default());
+    worker::serve_built(|_| crate::assembled(structure::build::<R>), compile)
+}
+
+/// The argument asking a host's program for the checks of the components its renderer defines
+/// ([`main`]).
+pub const CHECK: &str = "check";
+
+/// What a check of a program's own components says ([`checks`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked {
+    /// What each check gave: a score, or a check not made and why.
+    pub lines: Vec<String>,
+    /// Each failure, in words.
+    pub failures: Vec<String>,
+}
+
+/// The line of a host's program saying a failure ([`main`]).
+const FAILED: &str = "failed: ";
+
+/// The checks of the components `a`'s program defines, each as a component of the library is
+/// checked: the library takes it ([`meta::refusal`]), it declares the state it reads
+/// ([`check::state_reads`]), and, where some reference of its type judges it, its check against
+/// that reference at every placement its code offers ([`check::check`], over `sampling`), each
+/// score judged by the loss the component states alone ([`guard::within`]: one not reachable on
+/// this machine is no failure). One no reference judges meets the first two. The library's own
+/// components are not checked again, nor scores held against the records (the library's).
+pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
+    let (lib, mut out) = (&a.library, Checked::default());
+    for name in &a.own {
+        let c = lib.component(name).expect("assembled with the library");
+        if let Some(why) = meta::refusal(lib, name, &c) {
+            out.failures.push(why);
+            continue;
+        }
+        match check::state_reads(lib, &c) {
+            Err(why) => {
+                out.failures.push(format!("{name}: reads its state without declaring it: {why}"));
+                continue;
+            }
+            Ok(StateReads::NotCovered(why)) => out.lines.push(format!("{name}: state reads not covered: {why}")),
+            Ok(_) => {}
+        }
+        if !check::has_reference(lib, &c) {
+            out.lines.push(format!("{name}: no reference of its type judges it: checked by its declaration alone"));
+            continue;
+        }
+        for s in check::check(lib, name, sampling) {
+            match guard::within(lib, &s).1 {
+                Verdict::Failed(why) | Verdict::Worse(why) => out.failures.push(format!("{s}: {why}")),
+                _ => out.lines.push(s.to_string()),
+            }
+        }
+    }
+    out
+}
+
+/// What a host's program runs: asked [`CHECK`] (its first argument), the checks of the
+/// components `R` defines ([`checks`], at the default sampling), each line said on its own
+/// (a failure's led by `failed: `), an error where one fails; else it serves `R` ([`serve`]).
+pub fn main<R: Build>() -> Result<(), String> {
+    if std::env::args().nth(1).as_deref() != Some(CHECK) {
+        return serve::<R>();
+    }
+    let checked = checks(&crate::assembled(structure::build::<R>)?, &Sampling::default());
+    checked.lines.iter().for_each(|l| println!("{}", l.replace('\n', " ")));
+    checked.failures.iter().for_each(|f| println!("{FAILED}{}", f.replace('\n', " ")));
+    match checked.failures.len() {
+        0 => Ok(()),
+        n => Err(format!("{n} checks of its own components failed")),
+    }
+}
+
+/// The checks of the components the renderer source `source` defines ([`checks`]), as the
+/// program of its host, built ([`build`]), makes them when asked [`CHECK`]; the build's
+/// diagnostics where it fails. A program that ends otherwise than its checks say is a failure.
+pub fn check(source: &Path) -> Result<Checked, Vec<Diagnostic>> {
+    let host = build(source)?;
+    let mut command = Command::new(&host.program);
+    command.arg(CHECK).env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
+    let ran = command.output().map_err(|e| said(format!("{}: {e}", host.program.display())))?;
+    let mut checked = Checked::default();
+    for line in String::from_utf8_lossy(&ran.stdout).lines() {
+        match line.strip_prefix(FAILED) {
+            Some(f) => checked.failures.push(f.into()),
+            None => checked.lines.push(line.into()),
+        }
+    }
+    if ran.status.success() != checked.failures.is_empty() {
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        checked.failures.push(format!("its checks ended so ({}): {}", ran.status, stderr.trim()));
+    }
+    Ok(checked)
 }

@@ -32,9 +32,12 @@ pub struct Written {
 impl Written {
     /// The graph it builds.
     pub fn graph(&self) -> Result<mr_core::Graph, String> {
-        let s = mr_core::Structure::default();
-        (self.program)(&s);
-        s.graph_in(&library())
+        self.assembled().map(|a| a.graph)
+    }
+
+    /// What it builds, ready to compile ([`assembled`]).
+    pub fn assembled(&self) -> Result<mr_core::structure::Assembled, String> {
+        assembled(self.program)
     }
 
     /// What its head comment says it is.
@@ -48,6 +51,15 @@ impl Written {
     pub fn rewritten(&self) -> Result<String, String> {
         mr_core::structure::written(&self.graph()?, &self.description())
     }
+}
+
+/// What `program` builds, ready to compile ([`mr_core::Structure::assembled`]): its graph, and
+/// the library with the components it defines added, as a program built in this process and one
+/// built through its host ([`host`]) are compiled.
+pub fn assembled(program: impl FnOnce(&mr_core::Structure)) -> Result<mr_core::structure::Assembled, String> {
+    let s = mr_core::Structure::default();
+    program(&s);
+    s.assembled(library())
 }
 
 /// The renderer of [`programs`] named `name`.

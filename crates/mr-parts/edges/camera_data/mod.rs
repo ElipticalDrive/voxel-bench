@@ -144,7 +144,7 @@ fn download(words: &[u32], _: Option<Value>) -> Value {
 }
 
 /// The grid of one index per pixel of the output, row by row from the top left.
-pub(crate) fn pixels(words: &[u32]) -> [u32; 2] {
+pub fn pixels(words: &[u32]) -> [u32; 2] {
     let v = View::of(words);
     [v.w, v.h]
 }

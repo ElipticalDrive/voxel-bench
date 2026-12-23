@@ -42,6 +42,25 @@
 //! Every call creating or changing an object records where in the program's source it is
 //! ([`crate::source`]): the graph's objects say it.
 //!
+//! **Components of its own.** A program may define a component itself, a declaration as a
+//! library component gives one ([`crate::Component`]), and place it ([`Structure::own_node`]):
+//! the structure is compiled with the library it is given and those components added
+//! ([`Structure::assembled`]), so they meet the checks of the library's components.
+//!
+//! ```
+//! use mr_core::{Component, Library, structure::Structure};
+//!
+//! fn mine() -> Component {
+//!     Component::new("Gives nothing.", mr_core::node_maker(|_| unimplemented!()))
+//! }
+//! let s = Structure::default();
+//! let n = s.own_node("my_part", mine).knob("k", 1.0);
+//! s.node("some_reader").read("in", n.out("out"));
+//! let a = s.assembled(Library::new(vec![], vec![], vec![])).unwrap();
+//! assert_eq!((a.own, a.graph.nodes[0].component.as_str()), (vec!["my_part".to_string()], "my_part"));
+//! assert!(a.library.component("my_part").is_some());
+//! ```
+//!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for as a graph, after what it is: a node after its component, an input node after
 //! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), a work group `work_group`, an output
@@ -54,7 +73,7 @@
 use std::{cell::RefCell, collections::BTreeSet};
 
 use crate::{
-    Graph, KnobDecl, Library, UnitSpec, asynchronous,
+    Component, Graph, KnobDecl, Library, MakeComponent, UnitSpec, asynchronous,
     graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec},
     model::knob_value,
     source::{Call, Place, Places},
@@ -184,6 +203,8 @@ struct Made {
     groups: Vec<MadeGroup>,
     edges: Vec<MadeEdge>,
     outputs: Vec<MadeOutput>,
+    /// The components the program defines, by name ([`Structure::own_node`]).
+    own: Vec<(&'static str, MakeComponent)>,
     /// What was asked that no structure is, in words.
     wrong: Vec<String>,
 }
@@ -208,6 +229,17 @@ pub fn build<R: Build>(s: &Structure) {
 #[derive(Default)]
 pub struct Structure {
     made: RefCell<Made>,
+}
+
+/// A structure made ready to compile ([`Structure::assembled`]).
+pub struct Assembled {
+    /// The structure as a graph.
+    pub graph: Graph,
+    /// The library it is compiled with: the one given, the components the program defines
+    /// added.
+    pub library: Library,
+    /// Those components by name, in the order they were defined.
+    pub own: Vec<String>,
 }
 
 /// A unit of a [`Structure`].
@@ -333,6 +365,38 @@ impl Structure {
         Node { of: self, at: all.len() - 1 }
     }
 
+    /// A node: an instance of a component the program defines, named `name` (no component of
+    /// the library it is compiled with has that name), whose declaration `make` gives as a
+    /// library component's `component()` does. It is defined once, by the first node of it;
+    /// more nodes of it are placed by its name ([`Structure::node`]).
+    #[track_caller]
+    pub fn own_node(&self, name: &'static str, make: impl Fn() -> Component + Send + Sync + 'static) -> Node<'_> {
+        {
+            let mut made = self.made.borrow_mut();
+            if made.own.iter().any(|(n, _)| *n == name) {
+                made.wrong.push(format!("component `{name}`, the program's own, is defined twice: more nodes of it are placed by its name"));
+            } else {
+                made.own.push((name, crate::component_maker(make)));
+            }
+        }
+        self.node(name)
+    }
+
+    /// The structure ready to compile: its graph ([`Structure::graph_in`]) in `lib` with the
+    /// components the program defines added ([`Structure::own_node`]); `lib` as it is where it
+    /// defines none. Refused where one has the name of a component of `lib`.
+    pub fn assembled(&self, mut lib: Library) -> Result<Assembled, String> {
+        let own = self.made.borrow().own.clone();
+        if let Some((name, _)) = own.iter().find(|(n, _)| lib.components().iter().any(|(m, _)| m == n)) {
+            return Err(format!("component `{name}`, the program's own, has the name of one of the library's"));
+        }
+        if !own.is_empty() {
+            lib.components_mut().extend(own.iter().cloned());
+        }
+        let graph = self.graph_in(&lib)?;
+        Ok(Assembled { graph, library: lib, own: own.iter().map(|(n, _)| n.to_string()).collect() })
+    }
+
     /// A group: a value of the type of members named `ty`, its members given by
     /// [`Group::member`].
     #[track_caller]
@@ -365,7 +429,7 @@ impl Structure {
     }
 
     /// [`Structure::graph`], a knob's value also given as the name of one of its modes, as
-    /// `lib`'s components declare them.
+    /// `lib`'s components and the program's own ([`Structure::own_node`]) declare them.
     pub fn graph_in(&self, lib: &Library) -> Result<Graph, String> {
         self.graph_with(Some(lib))
     }
@@ -409,7 +473,8 @@ impl Structure {
             g.inputs.push(InputSpec { name: name.clone(), ty: i.ty.clone(), fields, knobs: vec![], places: i.places.clone() });
         }
         for (n, name) in made.nodes.iter().zip(&nodes) {
-            let decls = lib.and_then(|l| l.component(&n.component)).map_or(vec![], |c| c.knobs);
+            let own = lib.and_then(|_| made.own.iter().find(|(c, _)| *c == n.component)).map(|(_, make)| make());
+            let decls = own.or_else(|| lib.and_then(|l| l.component(&n.component))).map_or(vec![], |c| c.knobs);
             g.nodes.push(NodeSpec {
                 id: name.clone(),
                 component: n.component.clone(),

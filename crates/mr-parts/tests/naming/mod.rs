@@ -1,7 +1,8 @@
 //! The naming rule of the binding tests, shared by `binding.rs` (over the whole tree) and
 //! `component.rs` (for one part): code outside a part's directory never names it (an edge type
-//! may be named by components, node types and worlds, an API by components and edge types, a
-//! node type by the components of that type, as the library finds their types).
+//! may be named by components, node types, worlds and renderers' sources, an API by components
+//! and edge types, a node type by the components of that type, as the library finds their
+//! types).
 //! "Names" means, in code (comments and text for people left out, see [`code_of`]): the string
 //! `"name"`, or `name` joined to a path by `::`.
 // Each test binary including this module uses a part of it.
@@ -26,8 +27,14 @@ pub const NOT_CODE: &[&str] = &["md", "tour", "lock", "ppm", "png", "txt"];
 
 /// The renderers written as Rust programs: they say by
 /// name which components they are made of (a string handed to `mr_core::Structure`); a path into
-/// a part is no name and is held against them as against any code.
+/// a part is no name and is held against them as against any code, but for an edge type's
+/// ([`SOURCES`]).
 pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs"];
+
+/// The renderers' sources besides [`PROGRAMS`]: those the tests build through a host. A source
+/// may define components of its own, which name the edge types of their ports as a component
+/// of the library does; so a source may name edge types.
+pub const SOURCES: &[&str] = &["crates/mr-parts/tests/sources"];
 
 /// Whether `file` (its path in the tree) is test code, read as a program is: tests state
 /// graphs, as programs do, so they say the names of the parts in them as strings.
@@ -203,8 +210,9 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
                 continue;
             }
             let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
+            let source = PROGRAMS.iter().chain(SOURCES).any(|p| file.starts_with(root.join(p)));
             let user = match *kind {
-                "edges" => under("components") || under("nodes") || under("worlds"),
+                "edges" => under("components") || under("nodes") || under("worlds") || source,
                 "apis" => under("components") || under("edges"),
                 "nodes" => types.iter().any(|(c, t)| t == name && file.starts_with(root.join(PARTS).join("components").join(c))),
                 _ => false,
