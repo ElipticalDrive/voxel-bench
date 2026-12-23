@@ -34,3 +34,7 @@ corrects it by saying so.
 9. **Judge by purpose, not by the letter.** The owner states the aim and expects the agent to
    find "the best, smartest thing" under it (2026-12-23), to say when a step is wrong or could
    be better, and to stop and ask when the meaning is the owner's.
+10. **A guarantee is offered, and paid for only by who requires it.** A joined value (the view)
+    is read by many at whatever time suits them; only the few that need the alignment ask for it
+    and are held to it. "It's a node that just provides a joined output that many read but few
+    actually require the joinedness" (2026-12-23).
