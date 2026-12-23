@@ -36,12 +36,13 @@ const WGSL: &str = concat!(
     field::clamped_wgsl!("colour"),
     field::mean::exact_wgsl!(),
     "fn $self.embossed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let ax = array<i32, 8>(-1, 0, 1, 1, 1, 0, -1, -1);
-    let ay = array<i32, 8>(-1, -1, -1, 0, 1, 1, 1, 0);
+    let ahead = ",
+    field::window::directions!(wgsl),
+    ";
     let k = u32(clamp(floor(f32($knob.direction)), 0.0, 7.0));
     let n = i32(clamp(floor(f32($knob.strength)), 0.0, 1024.0));
-    let a = $self.at(px, ax[k], ay[k], screen);
-    let b = $self.at(px, -ax[k], -ay[k], screen);
+    let a = $self.at(px, ahead[k].x, ahead[k].y, screen);
+    let b = $self.at(px, -ahead[k].x, -ahead[k].y, screen);
     var s0: array<i32, 21>;
     var s1: array<i32, 21>;
     var s2: array<i32, 21>;

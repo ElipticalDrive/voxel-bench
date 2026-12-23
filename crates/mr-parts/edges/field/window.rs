@@ -42,9 +42,23 @@ pub fn whole(n: f64, lo: u32, hi: u32) -> u32 {
 
 /// The eight directions of a knob in eighth turns, clockwise from the upper left, as the offset
 /// of the pixel ahead: upper left, up, upper right, right, lower right, down, lower left, left.
-/// The WGSL of a technique spells them as its own arrays.
-pub(crate) const DIRECTIONS: [[i32; 2]; 8] =
-    [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+/// Spelled once, in `directions!`; the WGSL of a technique takes the table from
+/// `directions!(wgsl)`.
+macro_rules! directions {
+    (rust) => { $crate::edges::field::window::directions!(@list [rust]) };
+    (wgsl) => { $crate::edges::field::window::directions!(@list [wgsl]) };
+    (@list [$mode:ident]) => {
+        $crate::edges::field::window::directions!($mode [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0])
+    };
+    (rust $([$x:literal, $y:literal]),*) => { [$([$x, $y]),*] };
+    (wgsl $([$x:literal, $y:literal]),*) => {
+        concat!("array<vec2<i32>, 8>(", $("vec2<i32>(", $x, ", ", $y, "), "),*, ")")
+    };
+}
+pub(crate) use directions;
+
+/// See `directions!`.
+pub(crate) const DIRECTIONS: [[i32; 2]; 8] = directions!(rust);
 
 /// The nine values of the window around `px` in a frame `size` large, row by row from the top
 /// left, each by [`super::clamped_at`]. The scalar side of [`window_wgsl!`].
