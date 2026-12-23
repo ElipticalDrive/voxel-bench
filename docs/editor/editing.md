@@ -33,8 +33,10 @@ it was built, whose place the editor keeps), bound to a name of its own. Any oth
 made the node, edge or input it touches (or the file): its structure is edited in the source.
 
 **The source is the document.** Such a document is its source's text, shown in the Text pane
-(and in the graph pane's `📄 text`) in place of graph text, highlighted as Rust: typed there,
-undone there (the text's own Ctrl+Z while typing); 💾 Save (Ctrl+S) writes the file, and the file
+(and in the graph pane's `📄 text`) in place of graph text, highlighted as Rust: typed there;
+its history is the document's, one over the source's text: an edit on the canvas and typing are
+undone (Ctrl+Z there as on the canvas) in the order made, a step made before the structure was
+built again giving back its text alone; 💾 Save (Ctrl+S) writes the file, and the file
 written is what is built and swapped in, as above. The pane says whether what runs is what is
 shown: `runs as shown`, `not saved` (what runs is the saved file's), `being built`, `does not
 build` (the program before runs) or `to be built`. A build's diagnostics stand at their lines

@@ -443,4 +443,22 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     edit(&mut app, Edit::RemoveNode { id: "more".into() });
     let removed = written.replacen(".named(\"cam\")", ".named(\"eye\")", 1);
     assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
+
+    // Typing and canvas edits on one history, undone and made again in the order made.
+    let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
+    app.editor.push(Command::Code(Which::Shown, Typing::Text(typed.clone())));
+    edit(&mut app, set("raster", "tmax", 9.0));
+    let knobbed = typed.replacen("250.5", "9.0", 1);
+    assert_eq!(text(&app), knobbed, "{:?}", app.editor.refused);
+    for want in [&typed, &removed] {
+        app.editor.push(Command::Undo);
+        app.logic(&ctx);
+        assert_eq!(text(&app), *want);
+    }
+    assert_eq!(shown_knob(&app, &file, "raster", "tmax"), Some(250.5));
+    for want in [&typed, &knobbed] {
+        app.editor.push(Command::Redo);
+        app.logic(&ctx);
+        assert_eq!(text(&app), *want);
+    }
 }

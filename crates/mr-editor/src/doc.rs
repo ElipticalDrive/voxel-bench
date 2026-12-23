@@ -851,9 +851,10 @@ impl Document {
         self.code.as_ref()
     }
 
-    /// Changes its source's text; refused where it is a shipped program's or there is no
-    /// change of the file to choose by.
+    /// Changes its source's text, a step of its history as a canvas edit is; refused where it
+    /// is a shipped program's or there is no change of the file to choose by.
     pub fn type_code(&mut self, typing: &Typing) -> Result<(), String> {
+        let before = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };
         let Some(code) = self.code.as_mut() else { return Err("it is no program: its text is graph text".into()) };
         if code.shipped {
             return Err("a shipped program's source is read only: open it as your own copy".into());
@@ -868,6 +869,11 @@ impl Document {
                 }
                 code.saved = file;
             }
+        }
+        if before.code.as_ref().is_some_and(|c| c.text != code.text) {
+            code.said = None;
+            self.undo.push(before);
+            self.redo.clear();
         }
         self.version += 1;
         Ok(())

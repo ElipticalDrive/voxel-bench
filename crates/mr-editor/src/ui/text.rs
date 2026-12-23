@@ -228,6 +228,14 @@ impl Text {
             job.wrap.max_width = width;
             ui.fonts_mut(|f| f.layout_job(job))
         };
+        // Its text's history is the document's: a canvas edit and typing undone in the order made.
+        if !shipped && ui.memory(|m| m.has_focus(field)) {
+            if keys::REDO.taken(ui.ctx()) {
+                editor.push(Command::Redo);
+            } else if keys::UNDO.taken(ui.ctx()) {
+                editor.push(Command::Undo);
+            }
+        }
         let mut caret = None;
         ScrollArea::both().auto_shrink(false).id_salt(("source", id)).show(ui, |ui| {
             let rows = (ui.available_height() / ui.text_style_height(&egui::TextStyle::Monospace)) as usize;
