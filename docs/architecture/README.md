@@ -33,6 +33,7 @@ Files, in the document's order (`scripts/spec.py` reads this list):
 - [Vision](vision.md): what the bench is for: the two directions of exploration
 - [Values](values.md): what the project weighs, and in which order
 - [Philosophy](philosophy.md): the principles every design is held against
+- [Derived principles](derived-principles.md): the owner's general way of judging the work, as the agent reads it from the owner's words (a reading; the owner corrects it)
 - [Vocabulary](vocabulary.md): what each term means
 - [The program](program.md): the Rust program that builds and runs the structure
 - [The graph](graph.md): the structure: how its nodes are wired

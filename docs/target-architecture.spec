@@ -126,6 +126,10 @@ P8  o  must   "an algorithm can exploit the data structures it is fast with" and
 P9  o:11-29 must all g: Graph | "g keeps its logical purity under these rules until compilation"
 P9a o:11-29 may  "compilation bends the rules" only when "correctness is guaranteed"
 
+## Derived principles
+# No rules: the page is the agent's reading of the owner's words, not the owner's text; a principle the owner
+# confirms is written into Philosophy (and its rules here).
+
 ## Vocabulary
 sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Role, Frame
 sort Input < Port, Output < Port, InputNode < Node, OutputNode < Node
