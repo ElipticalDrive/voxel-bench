@@ -7,8 +7,9 @@
 //! scattered in.
 //!
 //! Its components share their inputs ([`ports`]), their element function ([`function`]), how
-//! far a pixel's ray reaches ([`length`]), the span of it a medium's box holds ([`span`]) and
-//! their scalar run ([`run`]).
+//! far a pixel's ray reaches ([`length`]), the span of it a medium's box holds ([`span`], and in
+//! f64 [`span_exact`]), what a reference may render of a medium ([`renders`]) and their scalar
+//! run ([`run`]).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -88,6 +89,18 @@ pub fn function(name: &'static str, apis: Vec<&'static str>) -> FnDecl {
     }
 }
 
+/// The element function of a component that sees the colour towards the sky: [`function`]
+/// reading the sky (input 2) where it reads the lights (input 3).
+pub fn function_towards_sky(name: &'static str, apis: Vec<&'static str>) -> FnDecl {
+    let mut f = function(name, apis);
+    for r in &mut f.reads {
+        if let Read::Input { input: 3, .. } = r {
+            *r = Read::Input { input: 2, how: Access::AtAny };
+        }
+    }
+    f
+}
+
 /// How far the camera's rays are asked of the query.
 pub(crate) const TMAX: f32 = 1000.0;
 /// How far the media reach along a ray meeting nothing.
@@ -113,8 +126,32 @@ pub(crate) fn span(m: &Medium, ray: &Ray, length: f32) -> Option<(f32, f32)> {
     (from < to).then_some((from, to))
 }
 
+/// The span of `ray` from 0 to `length` the box of `m` holds, as [`span`] in f64.
+pub fn span_exact(m: &Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
+    let (mut from, mut to) = (0.0f64, length);
+    for k in 0..3 {
+        let d = f64::from(ray.dir[k]);
+        let a = (f64::from(m.lo[k]) - f64::from(ray.origin[k])) / d;
+        let b = (f64::from(m.hi[k]) - f64::from(ray.origin[k])) / d;
+        from = from.max(a.min(b));
+        to = to.min(a.max(b));
+    }
+    (from < to).then_some((from, to))
+}
+
+/// Whether `m` holds nothing a reference of this type does not render: no emission, an even
+/// phase and an index of refraction of 1 (the world describes more than a technique renders: a
+/// reference refuses what it would otherwise ignore). Every shape of its extinction it renders
+/// (`Medium::depth_exact`).
+pub fn renders(m: &Medium) -> bool {
+    let none = Medium::everywhere(0.0);
+    (m.emission, m.anisotropy, m.ior) == (none.emission, none.anisotropy, none.ior)
+}
+
 /// What a node of this type reads for a pixel besides its colour and its ray.
 pub struct Inputs<'a> {
+    /// The sky's light (the input `sky`; black where the function does not read it).
+    pub sky: [f32; 3],
     pub lights: &'a [Light],
     pub media: &'a [Medium],
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
@@ -129,11 +166,14 @@ pub fn run<F: Set>(io: &mut Io, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb) {
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| row[(px[1] - rows[0]) as usize * w + px[0] as usize];
     let out = if mr_core::holds::<F, Mediated>() {
-        let ls: &lights::Value = io.input(3);
+        // Each read only by the components whose function reads it (fog the sky, light
+        // shafts the lights): nothing where it is not.
+        let sky = io.input_if::<sky::Lights>(2).map_or([0.0; 3], |l| l.sky);
+        let ls: &[Light] = io.input_if::<lights::Value>(3).map_or(&[], |l| &l[..]);
         let ms: &media::Value = io.input(6);
         let cam: &camera::Value = io.input(4);
         let query = ray_query::input::<Plain>(io, 5);
-        let inputs = Inputs { lights: ls, media: ms, query: &*query };
+        let inputs = Inputs { sky, lights: ls, media: ms, query: &*query };
         Field::from_fn(extent, rows, |px| see(at(px), &cam.ray(px, extent), &inputs))
     } else {
         Field::from_fn(extent, rows, at)

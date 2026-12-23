@@ -7,9 +7,18 @@
 //! meaning nothing ([`Medium::everywhere`] holds them), so a technique reads only what it uses.
 //! The description is data of the world; whether a frame shows it is the feature [`MEDIA`]
 //! requested with the view, and a medium node reads it.
+//!
+//! Its shapes compose: a medium is its box times its extinction at the height `base`, halving
+//! over `halving` of height going up (0: even, the constant shape); the media of a list are
+//! met in turn. What a ray meets of one, its optical depth over a stretch, is written here once
+//! for every reader ([`Medium::depth`], in WGSL [`depth_wgsl!`], in f64 [`Medium::depth_exact`]),
+//! so a new shape is one more field and one more factor here, never a component of its own.
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+
+use crate::double::{self, Double};
+use super::sky::seen_through::share;
 
 pub use crate::featured::MEDIA;
 
@@ -107,6 +116,100 @@ impl Medium {
         Medium { extinction: [e; 3], ..self }
     }
 }
+
+/// ln 2 as a [`Double`]: its f32 and the rest.
+const LN_2: Double = Double {
+    hi: std::f32::consts::LN_2,
+    lo: (std::f64::consts::LN_2 - std::f32::consts::LN_2 as f64) as f32,
+};
+
+/// The thickness, relative to the extinction at `base`, of a medium halving over `halving` of
+/// height going up (a negative one going down; 0: even, 1 bit for bit), averaged over the
+/// stretch of a ray from height `y`, its direction's height `dy` (a unit direction), from t =
+/// `t0` over the length `s`: exp(-k (y + dy t0 - base)) (1 - exp(-x)) / x, k = ln 2 /
+/// `halving`, x = k dy s (x 0: the first factor alone). The exponents in double-f32 (an f32
+/// exponent of size n rounded to half a step of it moves the result by up to n/2 steps: 74
+/// seen, the size up to 70), joined into one exp where x is negative (exp(-x) (1 - exp(x)) /
+/// -x, the share then of -x): its rounding is the f32 exp's and [`share`]'s alone.
+#[inline]
+fn thickness(halving: f32, base: f32, y: f32, dy: f32, t0: f32, s: f32) -> f32 {
+    if halving == 0.0 {
+        return 1.0;
+    }
+    let k = double::quotient(LN_2, Double::of(halving));
+    let above = double::add_f32(double::add_f32(double::product(dy, t0), y), -base);
+    let at = double::neg(double::mul(k, above));
+    let x = double::mul(k, double::product(dy, s));
+    let e = if x.hi < 0.0 { double::add(at, double::neg(x)) } else { at };
+    let g = e.hi.exp() * (1.0 + e.lo);
+    let ax = x.hi.abs();
+    if ax > 0.0 { g * (share(ax) / ax) } else { g }
+}
+
+impl Medium {
+    /// Its optical depth per colour channel over the stretch of `ray` from t = `t0` of length
+    /// `s` (the ray's direction a unit one): the integral of its extinction there, each
+    /// channel's extinction (0 where it or `s` is not above 0) times `s` times [`thickness`]; for an
+    /// even medium bit for bit the extinction times `s`. Of the medium it reads the
+    /// extinction, the halving and the base; whether the stretch lies in its box is the
+    /// caller's. Within 5 steps of [`Medium::depth_exact`] wherever that is below 104 (beyond,
+    /// exp(-depth) is 0 in f32: any depth there keeps nothing): `tests::depth_within_steps`.
+    #[inline]
+    pub fn depth(&self, ray: &mr_core::Ray, t0: f32, s: f32) -> Vec3 {
+        let g = thickness(self.halving, self.base, ray.origin[1], ray.dir[1], t0, s);
+        // Nothing over no length, however thick the medium grows (an infinite thickness times
+        // 0 would be no number).
+        self.extinction.map(|e| if e > 0.0 && s > 0.0 { e * s * g } else { 0.0 })
+    }
+
+    /// [`Medium::depth`] in f64, the integral worked exactly (by `exp_m1`) from the f32 values
+    /// given: the references'.
+    pub fn depth_exact(&self, ray: &mr_core::Ray, t0: f64, s: f64) -> [f64; 3] {
+        let (y, dy) = (f64::from(ray.origin[1]), f64::from(ray.dir[1]));
+        let k = if self.halving == 0.0 { 0.0 } else { std::f64::consts::LN_2 / f64::from(self.halving) };
+        let x = k * dy * s;
+        let g = if x == 0.0 { 1.0 } else { -(-x).exp_m1() / x };
+        let g = (-k * (y + dy * t0 - f64::from(self.base))).exp() * g;
+        self.extinction.map(|e| if e > 0.0 && s > 0.0 { f64::from(e) * s * g } else { 0.0 })
+    }
+}
+
+/// [`Medium::depth`] in WGSL, statement for statement: `$self.media_depth(me: Medium, r: Ray,
+/// t0: f32, s: f32) -> vec3<f32>` where the node is made with media (else no `Medium` is
+/// declared), and `$self.media_thickness` and the double-f32 functions of `crate::double`;
+/// reads `lights_share` (`sky::seen_through::WGSL`, declared by a sky port).
+macro_rules! depth_wgsl {
+    () => {
+        concat!(
+            crate::double::double_wgsl!(1),
+            "
+fn $self.media_thickness(halving: f32, base: f32, y: f32, dy: f32, t0: f32, s: f32) -> f32 {
+    if (halving == 0.0) { return 1.0; }
+    let k = $self.df_quotient(vec2<f32>(bitcast<f32>(0x3f317218u), bitcast<f32>(0xb102e308u)), vec2<f32>(halving, 0.0));
+    let above = $self.df_add_f32($self.df_add_f32($self.df_product(dy, t0), y), -base);
+    let at = $self.df_neg($self.df_mul(k, above));
+    let x = $self.df_mul(k, $self.df_product(dy, s));
+    var e = at;
+    if (x.x < 0.0) { e = $self.df_add(at, $self.df_neg(x)); }
+    let g = exp(e.x) * (1.0 + e.y);
+    let ax = abs(x.x);
+    if (ax > 0.0) { return g * (lights_share(ax) / ax); }
+    return g;
+}
+
+$with media
+fn $self.media_depth(me: Medium, r: Ray, t0: f32, s: f32) -> vec3<f32> {
+    if (!(s > 0.0)) { return vec3<f32>(0.0); }
+    let g = $self.media_thickness(me.halving, me.base, r.origin.y, r.dir.y, t0, s);
+    let e = vec3<f32>(me.extinction_r, me.extinction_g, me.extinction_b);
+    return select(vec3<f32>(0.0), e * s * g, e > vec3<f32>(0.0));
+}
+$end
+"
+        )
+    };
+}
+pub(crate) use depth_wgsl;
 
 impl Default for Medium {
     /// Nothing anywhere.
@@ -215,6 +318,52 @@ mod tests {
         let mut w = vec![];
         m.write(&mut w);
         assert_eq!((w.len(), Medium::read(&w)), (Medium::WORDS, m));
+    }
+
+    /// The steps (f32s in between, by their bits) from `got` to the f64 `want` rounded.
+    fn steps(got: f32, want: f64) -> u64 {
+        (i64::from(got.to_bits() as i32) - i64::from((want as f32).to_bits() as i32)).unsigned_abs()
+    }
+
+    /// [`Medium::depth`] against its integral in f64 ([`Medium::depth_exact`]) over 300000 made
+    /// media and stretches (halving 0, up or down from 1/4 to 16, base and start's height from
+    /// -8 to 8, directions level or not, stretches from up to 8 of length up to 64; exponents up
+    /// to about 70 in size): within 5 steps wherever the integral is below 104, both at least
+    /// 88 elsewhere (exp(-88) < 2^-126: nothing of a colour kept); an even medium bit for bit
+    /// the extinction times the length; nothing for an extinction of 0, nor over no length
+    /// where the medium is too thick for an f32.
+    #[test]
+    fn depth_within_steps() {
+        let mut seed = 5u64;
+        let mut r = move || (mr_seeded::next(&mut seed) >> 8) as f32 / 16_777_216.0;
+        let mut worst = (0, 0.0f32, 0.0f32);
+        for i in 0..300_000 {
+            let h = 0.25 + r() * 16.0;
+            let m = Medium { halving: [0.0, h, -h][i % 3], base: r() * 16.0 - 8.0, ..Medium::everywhere(r() * 0.5) };
+            let m = Medium { extinction: [m.extinction[0], 0.0, m.extinction[0] * 0.25], ..m };
+            let dy = [0.0, r() * 2.0 - 1.0][(i / 3) % 2];
+            let level = (1.0 - dy * dy).sqrt();
+            let ray = mr_core::Ray { origin: [0.0, r() * 16.0 - 8.0, 0.0], dir: [level, dy, 0.0] };
+            let (t0, s) = (r() * 8.0, r() * 64.0);
+            let got = m.depth(&ray, t0, s);
+            let want = m.depth_exact(&ray, f64::from(t0), f64::from(s));
+            if m.halving == 0.0 {
+                assert_eq!(got[0].to_bits(), (m.extinction[0] * s).to_bits());
+            }
+            assert_eq!(got[1].to_bits(), 0);
+            assert_eq!(m.depth(&ray, t0 + 1.0e4, 0.0), [0.0; 3], "nothing over no length");
+            for k in [0, 2] {
+                if want[k] < 104.0 {
+                    let d = steps(got[k], want[k]);
+                    if d > worst.0 {
+                        worst = (d, m.halving, s);
+                    }
+                } else {
+                    assert!(got[k] >= 88.0, "{got:?} {want:?} {m:?} {ray:?} {t0} {s}");
+                }
+            }
+        }
+        assert!(worst.0 <= 5, "{worst:?}");
     }
 
     #[test]

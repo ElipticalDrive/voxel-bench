@@ -2,18 +2,19 @@
 //! type `medium`, subtype `medium` `seen_through`), its own march in f64: per pixel the colour c
 //! given, the camera's ray reaching what the query meets ([`medium::length`], 128 on a miss);
 //! each medium in the list's order taking the colour the one before gave: over the span from a
-//! to b of the ray its box holds (clipped in f64, S = b - a), per channel (density its
-//! extinction there) the pixel is c exp(-density S) plus, per light, its strength (at the span's middle) times the medium's scattering share times the
+//! to b of the ray its box holds (clipped in f64, [`medium::span_exact`], S = b - a), per
+//! channel the pixel is c exp(-tau) (tau the medium's optical depth over the span,
+//! `Medium::depth_exact`, the world's description's: density S where it is even) plus, per light, its strength (at the span's middle) times the medium's scattering share times the
 //! sum, over the parts i of `steps` equal parts of the span whose middle sees the light, of
-//! exp(-density S i / steps) - exp(-density S (i + 1) / steps), every term in f64, rounded to f32
+//! exp(-tau_i) - exp(-tau_(i + 1)), tau_i the depth from a over S i / steps, every term in f64, rounded to f32
 //! once per medium. A part's middle, the ray at a + S (i + 1/2) / steps, is computed in f64 and
 //! rounded to f32 as its shadow ray is cast (one ray towards the light meeting nothing before
 //! it). It takes the technique's own parts, so its score shows rounding (and a shadow ray's
 //! start rounded otherwise flipping where it grazes an edge), nothing of the march's sampling:
 //! that the in-scattered light sums to the closed form 1 - exp(-density S) where the whole span
 //! sees the light is its unit test's. Without the feature `media` the colour as it is.
-//! A medium holding what it does not render (emission, an uneven phase, thinning with height,
-//! refraction) it refuses ([`renders`]), rather than ignore it.
+//! A medium holding what it does not render (emission, an uneven phase, refraction) it refuses
+//! ([`medium::renders`]), rather than ignore it.
 mod known;
 #[cfg(test)]
 mod tests;
@@ -39,66 +40,46 @@ fn at(ray: &Ray, t: f64) -> [f32; 3] {
     [0, 1, 2].map(|k| (f64::from(ray.origin[k]) + f64::from(ray.dir[k]) * t) as f32)
 }
 
-/// The span of `ray` from 0 to `length` the box of `m` holds, in f64, where it holds some.
-fn span(m: &Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
-    let (mut from, mut to) = (0.0f64, length);
-    for k in 0..3 {
-        let d = f64::from(ray.dir[k]);
-        let a = (f64::from(m.lo[k]) - f64::from(ray.origin[k])) / d;
-        let b = (f64::from(m.hi[k]) - f64::from(ray.origin[k])) / d;
-        from = from.max(a.min(b));
-        to = to.min(a.max(b));
-    }
-    (from < to).then_some((from, to))
-}
-
-/// The share of the light scattered into `ray` over the span from `a` of length `s` through a
-/// medium of `density`, by the parts of `steps` whose middle sees `light` by one shadow ray, in
-/// f64.
-fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, a: f64, s: f64, density: f64, steps: u32, light: &Light, query: &Q) -> f64 {
+/// The share of the light scattered into `ray` per channel over the span from `a` of length
+/// `s` through the medium `m`, by the parts of `steps` whose middle sees `light` by one shadow
+/// ray, in f64: of each part what is left of the light at its start less what is left at its
+/// end, the depth up to each the medium's integral (`Medium::depth_exact`).
+fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, a: f64, s: f64, m: &Medium, steps: u32, light: &Light, query: &Q) -> [f64; 3] {
     let n = f64::from(steps);
-    let left = |i: f64| (-density * s * i / n).exp();
-    (0..steps)
-        .filter(|&i| {
-            let origin = at(ray, a + s * (f64::from(i) + 0.5) / n);
-            query.cast(&Ray { origin, dir: lights::toward(light, origin) }, lights::reach(light, origin)).is_none()
-        })
-        .map(|i| left(f64::from(i)) - left(f64::from(i + 1)))
-        .sum()
+    let left = |i: f64| m.depth_exact(ray, a, s * i / n).map(|d| (-d).exp());
+    let mut sum = [0.0; 3];
+    for i in 0..steps {
+        let origin = at(ray, a + s * (f64::from(i) + 0.5) / n);
+        if query.cast(&Ray { origin, dir: lights::toward(light, origin) }, lights::reach(light, origin)).is_none() {
+            let (from, to) = (left(f64::from(i)), left(f64::from(i + 1)));
+            (0..3).for_each(|k| sum[k] += from[k] - to[k]);
+        }
+    }
+    sum
 }
 
 /// The colour `c` seen along `ray`, reaching `length`, through the medium `m` lit by `ls`.
 fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &Medium, steps: u32, ls: &[Light], query: &Q) -> Rgb {
-    let density = m.extinction.map(|e| f64::from(e.max(0.0)));
-    let Some((a, b)) = span(m, ray, length) else { return c };
-    if density == [0.0; 3] {
+    let Some((a, b)) = medium::span_exact(m, ray, length) else { return c };
+    if m.extinction.iter().all(|&e| e <= 0.0) {
         return c;
     }
     let s = b - a;
     let middle = at(ray, a + s * 0.5);
-    let mut out = [0, 1, 2].map(|k| f64::from(c[k]) * (-density[k] * s).exp());
+    let kept = m.depth_exact(ray, a, s);
+    let mut out = [0, 1, 2].map(|k| f64::from(c[k]) * (-kept[k]).exp());
     for li in ls {
         let strength = lights::strength(li, middle);
-        for k in 0..3 {
-            let lit = scattered(ray, a, s, density[k], steps, li, query);
-            out[k] += f64::from(strength[k]) * f64::from(m.scattering[k]) * lit;
-        }
+        let lit = scattered(ray, a, s, m, steps, li, query);
+        (0..3).for_each(|k| out[k] += f64::from(strength[k]) * f64::from(m.scattering[k]) * lit[k]);
     }
     Rgb(out.map(|x| x as f32))
 }
 
-/// Whether `m` holds nothing this reference does not render: no emission, an even phase, the
-/// same at every height and an index of refraction of 1 (the world describes more: it refuses
-/// what it would otherwise ignore).
-fn renders(m: &Medium) -> bool {
-    let none = Medium::everywhere(0.0);
-    (m.emission, m.anisotropy, m.halving, m.ior) == (none.emission, none.anisotropy, none.halving, none.ior)
-}
-
 /// The colour `c` seen along `ray` through every medium of `ms` in turn.
 fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], query: &Q) -> Rgb {
-    if let Some(m) = ms.iter().find(|m| !renders(m)) {
-        panic!("refused: a medium this reference does not render (emission, anisotropy, thinning with height or refraction): {m:?}");
+    if let Some(m) = ms.iter().find(|m| !medium::renders(m)) {
+        panic!("refused: a medium this reference does not render (emission, anisotropy or refraction): {m:?}");
     }
     let length = f64::from(medium::length(query, ray));
     ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, query))
