@@ -118,8 +118,14 @@ pub struct Source<'t> {
     bodies: Vec<Range<usize>>,
 }
 
-/// The methods of a node that give the node back.
-const NODE_SAYS: [&str; 5] = ["named", "knob", "within", "api", "on"];
+/// The methods of an object made (a node, an input, a unit, a group) that give another: every
+/// other one gives it back.
+const GIVE_ANOTHER: [&str; 2] = ["out", "read"];
+
+/// Whether the method `m` of an object made gives it back.
+fn gives_back(m: &str) -> bool {
+    !GIVE_ANOTHER.contains(&m)
+}
 
 /// A refusal: the line in question and why.
 pub type Refused = (u32, String);
@@ -156,11 +162,11 @@ impl<'t> Source<'t> {
         self.calls.iter().find(|c| c.name == at).ok_or((self.line(at), "no call of the structure is there in the text".into()))
     }
 
-    /// The calls on what `call` gives that give the same object back (`says` names them), in
+    /// The calls on what `call` gives that give the same object back (`says` tells them), in
     /// order: `call` first.
-    fn chain(&self, call: &'t Call, says: &[&str]) -> Vec<&Call> {
+    fn chain(&self, call: &'t Call, says: impl Fn(&str) -> bool) -> Vec<&Call> {
         let mut chain = vec![call];
-        while let Some(next) = self.calls.iter().find(|c| c.receiver == chain.last().unwrap().at && says.contains(&c.method.as_str())) {
+        while let Some(next) = self.calls.iter().find(|c| c.receiver == chain.last().unwrap().at && says(&c.method)) {
             chain.push(next);
         }
         chain
@@ -174,7 +180,7 @@ impl<'t> Source<'t> {
     /// The name the object made by the call at `made` is bound to, by a `let` of its own.
     fn binding(&self, made: usize) -> Result<(&str, &Stmt), Refused> {
         let call = self.call(made)?;
-        let top = self.chain(call, &NODE_SAYS).last().unwrap().at.clone();
+        let top = self.chain(call, gives_back).last().unwrap().at.clone();
         let line = self.line(made);
         match self.stmt_of(&top) {
             Some(s) if s.looped || call.looped => Err((line, "made in a loop or a closure: edited in the source".into())),
@@ -188,7 +194,7 @@ impl<'t> Source<'t> {
     /// the last of the calls on the node there setting it, if any).
     pub fn set_knob(&self, made: usize, said: Option<usize>, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
         let sets = |c: &&Call| c.method == "knob" && c.args.first().and_then(|a| a.words.as_deref()) == Some(knob);
-        let on = || self.call(made).ok().and_then(|c| self.chain(c, &NODE_SAYS).into_iter().rev().find(sets).map(|c| c.name));
+        let on = || self.call(made).ok().and_then(|c| self.chain(c, gives_back).into_iter().rev().find(sets).map(|c| c.name));
         if let Some(said) = said.or_else(on) {
             let call = self.call(said)?;
             let line = self.line(said);
@@ -209,7 +215,7 @@ impl<'t> Source<'t> {
         if call.looped {
             return Err((self.line(made), "made in a loop or a closure: knobs set live, not written".into()));
         }
-        let last = self.chain(call, &NODE_SAYS).last().unwrap().at.end;
+        let last = self.chain(call, gives_back).last().unwrap().at.end;
         Ok(vec![Splice { at: last..last, with: format!(".knob({knob:?}, {})", written(value, None)?) }])
     }
 
@@ -277,7 +283,7 @@ impl<'t> Source<'t> {
         let call = self.call(made)?;
         let line = self.line(made);
         let says = ["fuse", "apart", "iterated", "late", "asynchronous", "knob", "observe", "gate"];
-        let top = self.chain(call, &says).last().unwrap().at.clone();
+        let top = self.chain(call, |m| says.contains(&m)).last().unwrap().at.clone();
         match self.stmt_of(&top) {
             Some(s) if s.looped || call.looped => Err((line, "made in a loop or a closure: unbound in the source".into())),
             Some(s) if s.binds.is_none() && call.method == "read" => Ok((s, call)),
@@ -487,7 +493,7 @@ mod tests {
 
     const PROGRAM: &str = r#"impl Build for Renderer {
     fn build(&self, s: &Structure) {
-        let view = s.input("sight").named("view");
+        let view = s.input("sight").named("view").field("w", 320);
         let cam = s.node("eye_maker").named("cam"); // the eye
         let raster = s.node("ray_maker")
             .named("raster")
