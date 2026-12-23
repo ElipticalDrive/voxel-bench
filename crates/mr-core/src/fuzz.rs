@@ -24,9 +24,8 @@
 //!   the level's division (worse, better), each kind one;
 //! - an output recorded and compared no more is a finding;
 //! - a key recorded that a component which ran no longer gives is a finding (gone: record
-//!   anew), unless a score of it at the key's placement was not checked, or it is aside
-//!   (fed by components still there, the check fed otherwise now: [`crate::guard::Checked`]);
-//!   a component not run is not judged;
+//!   anew), unless a score of it at the key's placement was not checked
+//!   ([`crate::guard::Checked`]); a component not run is not judged;
 //! - a score its check could not make is a finding (failed, with the error's text and the seeds
 //!   it failed at), unless what it needed cannot be reached on this machine
 //!   ([`crate::check::Unscored`]): then it is not checked, said and no finding.
@@ -218,7 +217,7 @@ struct Lossy<'a> {
 /// (`checked`) gives; `frames` is what each finding says it was found with.
 pub fn judge(record: &Distributions, fixed: &Records, set: &Set, checked: &Checked, level: f64, frames: usize) -> Judgement {
     let mut j = Judgement::default();
-    for (key, measures) in record.keys.iter().filter(|(k, _)| !set.contains_key(*k) && checked.judges(k) && !checked.aside(k)) {
+    for (key, measures) in record.keys.iter().filter(|(k, _)| !set.contains_key(*k) && checked.judges(k)) {
         let component = component_of(key);
         let seeds = set.values().filter(|f| f.component == component).flat_map(|f| f.scores.iter().map(|s| s.0)).collect();
         let was = measures.iter().filter(|((_, m), _)| m == EQUAL).map(|((o, _), m)| format!("{o}: {}", summary(&m.values()))).collect::<Vec<_>>().join("; ");

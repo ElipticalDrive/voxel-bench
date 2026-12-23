@@ -790,20 +790,11 @@ fn scores(record: bool, gained: Option<&str>, moved: Option<&str>, names: &[Stri
             n => Err(format!("{n} worse scores refused: they gain more than `{kind}`")),
         };
     }
-    let dropped = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Gone | mr_core::guard::Verdict::Aside);
+    let dropped = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Gone);
     if record {
         let refused = mr_core::guard::unrecordable(&judged);
         if !refused.is_empty() {
             return Err(format!("nothing recorded: {} scores worse than recorded or failed:\n{}", refused.len(), refused.join("\n")));
-        }
-        // What recording anew claims: each new key against the aside one it replaces.
-        for (key, v) in mr_core::guard::anew(&judged) {
-            let said = match v {
-                mr_core::guard::Verdict::Equal => "equal".to_string(),
-                mr_core::guard::Verdict::Better(why) => format!("better ({why})"),
-                v => format!("{v:?}"),
-            };
-            println!("anew: {key}: {said} against the key it replaces");
         }
         records.take(&judged);
         for j in judged.iter().filter(|j| dropped(&j.verdict)) {
@@ -816,7 +807,7 @@ fn scores(record: bool, gained: Option<&str>, moved: Option<&str>, names: &[Stri
     let judged: Vec<mr_core::guard::Judged> = judged.iter().filter(failed).cloned().collect();
     match mr_core::guard::failures(&judged) {
         f if f.is_empty() => Ok(()),
-        f => Err(format!("{} scores worse than recorded, failed, gone or aside", f.len())),
+        f => Err(format!("{} scores worse than recorded, failed or gone", f.len())),
     }
 }
 

@@ -24,6 +24,10 @@
 //! whose type lets it be iterated (an output of emitted items of an input's type it runs over
 //! as items) runs with that edge closed, it and its reference each to the end of their rounds,
 //! and what the rounds leave is compared.
+//! A check is its name (the component, its reference, where it runs and its setting); what it is
+//! fed is the sequence of inputs this module derives from that name and the type's declared
+//! inputs, the same for the same library, every way of one variant of its code counted into one
+//! score: the providers are said with the score, never in its key ([`crate::guard::key`]).
 //! A knob of numbers the component and its reference both declare is also checked at each end
 //! of its declared range ([`crate::KnobDecl::range`]) that is not its default, one knob at a
 //! time from the defaults, the reference set to the same value; the score's key names the end
@@ -188,8 +192,10 @@ pub struct Ideal {
     /// Only the open functions ran at the placement (the node could not be placed there
     /// whole); its other functions ran where the compiler put them.
     pub open_only: bool,
-    /// What fed the inputs: the providing nodes' components, with the API where placed.
-    pub fed: Vec<String>,
+    /// What fed the inputs, per way counted into the score: the providing nodes' components,
+    /// with the API where placed. Information shown with the score, never part of its key nor
+    /// recorded ([`crate::guard::key`]).
+    pub fed: Vec<Vec<String>>,
     /// The devices with names of their own it ran on ([`Program::device_names`]).
     pub devices: Vec<String>,
     /// Where withholding a part of an output its code tests changed what remains (any output
@@ -219,6 +225,32 @@ impl Ideal {
         let otherwise = kinds().filter(|k| k.largest.is_none()).map(|k| k.count).sum();
         let steps = kinds().flat_map(|k| k.steps.iter().enumerate()).map(|(bits, n)| bits * n).sum();
         (otherwise, steps)
+    }
+
+    /// Counts `other` into it: a further way of the same check and variant (the same key), its
+    /// elements, differences and what fed it added, its first difference kept where it has none.
+    fn absorb(&mut self, other: Ideal) {
+        self.equal += other.equal;
+        self.total += other.total;
+        self.first_difference = self.first_difference.take().or(other.first_difference);
+        for o in other.outputs {
+            match self.outputs.iter_mut().find(|c| c.output == o.output) {
+                Some(c) => c.absorb(o),
+                None => self.outputs.push(o),
+            }
+        }
+        self.open_only &= other.open_only;
+        self.fed.extend(other.fed);
+        for d in other.devices {
+            if !self.devices.contains(&d) {
+                self.devices.push(d);
+            }
+        }
+        for w in other.withheld {
+            if !self.withheld.contains(&w) {
+                self.withheld.push(w);
+            }
+        }
     }
 
     /// Whether it is worse than `other`: a smaller share of elements equal, or the same share
@@ -388,6 +420,36 @@ impl Compared {
         }
     }
 
+    /// Counts `other`, the same output compared in a further way, into it.
+    fn absorb(&mut self, other: Compared) {
+        self.equal += other.equal;
+        self.total += other.total;
+        for k in other.kinds {
+            match self.kinds.iter_mut().find(|m| m.name == k.name) {
+                Some(m) => {
+                    m.count += k.count;
+                    if m.steps.len() < k.steps.len() {
+                        m.steps.resize(k.steps.len(), 0);
+                    }
+                    for (n, by) in m.steps.iter_mut().zip(&k.steps) {
+                        *n += by;
+                    }
+                    m.largest = m.largest.max(k.largest);
+                }
+                None => self.kinds.push(k),
+            }
+        }
+        for c in other.changed {
+            match self.changed.iter_mut().find(|m| m.input == c.input) {
+                Some(m) => {
+                    m.count += c.count;
+                    m.total += c.total;
+                }
+                None => self.changed.push(c),
+            }
+        }
+    }
+
     fn note(&mut self, d: Difference) {
         let k = match self.kinds.iter().position(|k| k.name == d.kind) {
             Some(k) => k,
@@ -476,10 +538,11 @@ impl std::fmt::Display for Score {
                 if let Some(d) = &i.first_difference {
                     write!(f, "; first difference {d}")?;
                 }
-                if i.fed.is_empty() {
+                let ways: Vec<String> = i.fed.iter().filter(|w| !w.is_empty()).map(|w| w.join(", ")).collect();
+                if ways.is_empty() {
                     write!(f, "; fed by nothing")
                 } else {
-                    write!(f, "; fed by {}", i.fed.join(", "))
+                    write!(f, "; fed by {}", ways.join(" | "))
                 }
             }
             Err(e) => write!(f, "{e}"),
@@ -2135,7 +2198,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
                 variants[f].push((own, w));
             }
             match by {
-                // A way of its own, its variant new or not: a key fed by the generator.
+                // A way of its own, its variant new or not, counted into its variant's score.
                 Some(g) => {
                     every[f].push(g);
                     let choices = p.choices_of("c");
@@ -2202,7 +2265,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
 }
 
 /// The generator `way` starts with, where it states `samples` `every` ([`MetaField::SAMPLES`]):
-/// every input of its outputs' type is scored on it too.
+/// every input of its outputs' type is fed by it too, counted into the same score.
 ///
 /// [`MetaField::SAMPLES`]: crate::MetaField::SAMPLES
 fn sampled_by_every(lib: &Library, (way, id, _): &Way) -> Option<&'static str> {
@@ -2235,7 +2298,7 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
 
 /// The check of `c` at `place` in `modes`: per variant of its code its ways of being fed and
 /// read give ([`ways`]), the variant in words ([`variant`]) and its score over every seed and
-/// frame; or one score saying why none ran.
+/// frame and every way of that variant ([`joined`]); or one score saying why none ran.
 #[allow(clippy::too_many_arguments)]
 fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
     let options = Options { fuse: false, ..Options::default() };
@@ -2263,9 +2326,32 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
                 let w = w.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().expect("each way run once");
                 run_way(c, contract, w, sampling, setup, options, lib, modes, &candidates)
             };
-            words.into_iter().zip(each_at_once(&ways, run)).collect()
+            joined(words.into_iter().zip(each_at_once(&ways, run)).collect())
         }
     }
+}
+
+/// The ways of a check as its scores, one per variant: a check is its name, and the ways it is
+/// fed (each provider of a type, each generator stating `samples` `every`) are its sequence of
+/// inputs, never another check, so the ways of one variant are counted into one score
+/// ([`Ideal::absorb`]); a way failing fails it, and one not reachable here leaves it not checked.
+fn joined(scored: Vec<(Vec<String>, Result<Ideal, Unscored>)>) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
+    let mut out: Vec<(Vec<String>, Result<Ideal, Unscored>)> = vec![];
+    for (words, outcome) in scored {
+        let Some((_, was)) = out.iter_mut().find(|(w, _)| *w == words) else {
+            out.push((words, outcome));
+            continue;
+        };
+        *was = match (std::mem::replace(was, Ok(Ideal::default())), outcome) {
+            (Ok(mut a), Ok(b)) => {
+                a.absorb(b);
+                Ok(a)
+            }
+            (Err(a), Err(b)) => Err(if a.unreachable { b } else { a }),
+            (Err(e), Ok(_)) | (Ok(_), Err(e)) => Err(e),
+        };
+    }
+    out
 }
 
 /// Run `way` of a check of `c` (chosen for the first seed, its program made for it) run for
@@ -2305,15 +2391,16 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         // word it gives, so which they are changes with the parts asked: not held to the rule.
         let alternative = |out: &str| out.rsplit_once("~reference~").is_some_and(|(_, k)| k.parse::<usize>().is_ok());
         // Providers' ids start with their input's prefix, `i`.
-        ideal.fed = g
-            .nodes
-            .iter()
-            .filter(|n| n.id.starts_with('i'))
-            .map(|n| match &n.api {
-                Some(api) => format!("{} ({api})", n.component),
-                None => n.component.clone(),
-            })
-            .collect();
+        ideal.fed = vec![
+            g.nodes
+                .iter()
+                .filter(|n| n.id.starts_with('i'))
+                .map(|n| match &n.api {
+                    Some(api) => format!("{} ({api})", n.component),
+                    None => n.component.clone(),
+                })
+                .collect(),
+        ];
         ideal.open_only = way.k >= whole;
         ideal.devices = p.device_names();
         for frame in 0..sampling.frames {

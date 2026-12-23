@@ -1,7 +1,7 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
 next	jittered_rays	6
-jittered_rays vs pixel_rays (scalar on cpu; fed by random_camera, block_walk, cell_boxes, random_changes, random_pose)
+jittered_rays vs pixel_rays (scalar on cpu)
 	hits	equal	4-5
 		1550/4092	1
 		2539/4092	1

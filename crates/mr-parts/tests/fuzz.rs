@@ -325,10 +325,10 @@ fn the_record_round_trips_and_counts_a_seed_once() {
     let kept = Distributions::parse(&later).unwrap();
     assert!(Distributions::parse(&kept.text()).unwrap() == kept && kept.text().contains("\tfurthest\t9\n\t\t1/2\t1\n"));
     assert!(Distributions::parse("k\n\tout\tequal\t4-7\n\t\t1/2\t1\n").is_err());
-    // What fed a key is part of it.
+    // A key holding brackets inside its own reads back.
     let mut fed = Distributions::default();
-    fed.take(&Set::from([("c vs r (x; fed by g (wgsl), h)".to_string(), Fuzzed { component: "c".into(), scores: vec![(4, score(90, ""))] })]));
-    assert!(fed.text().contains("\nc vs r (x; fed by g (wgsl), h)\n\tout\tequal\t4\n"), "{}", fed.text());
+    fed.take(&Set::from([("c vs r (x; case k m (left free), h)".to_string(), Fuzzed { component: "c".into(), scores: vec![(4, score(90, ""))] })]));
+    assert!(fed.text().contains("\nc vs r (x; case k m (left free), h)\n\tout\tequal\t4\n"), "{}", fed.text());
     assert_eq!(Distributions::parse(&fed.text()).unwrap(), fed);
     // A file per component; written only for the components asked.
     let dir = std::env::temp_dir().join(format!("mr-fuzz-scores-{}", std::process::id()));

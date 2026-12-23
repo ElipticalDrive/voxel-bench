@@ -18,6 +18,15 @@
   says how bounds combine: a component may enlarge what it is fed (a point light's
   inverse-square term enlarges the hit point's rounding without limit at grazing incidence),
   so no stated number bounds a whole graph's distance from the f64 truth.
+- A check is its name: the component, its reference, the API and device it runs on, and its
+  setting; what fed it is not recorded. Its inputs are a sequence derived deterministically
+  from that name and the node type's declared inputs (or stated by the type), so the
+  generators and procedures are the same for a given name, and adding, changing or removing a
+  generator renames no check and adds none: "What if we simply don't record what a node takes
+  input from during a test - what if every node defines its own testing sequence, or has its
+  testing sequence derived in a way that is deterministic. That way a test is just a test and
+  the specific generators and procedures are the same for a given test name." (owner,
+  2026-12-23).
 - A reference may state, beside the contract a component is held to (its own steps, each
   rounded as the component's arithmetic rounds), the truth it approximates (the same worked
   without that rounding); the component's record also says the largest distance from the

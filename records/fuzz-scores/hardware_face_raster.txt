@@ -1,7 +1,7 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
 next	hardware_face_raster	408
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any; fed by random_camera, face_list, random_changes, random_pose)
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any)
 	hits	equal	371-407
 		2419/4356	1
 		2582/4356	1
@@ -41,7 +41,7 @@ hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop G
 		3882/4356	1
 		3998/4356	1
 	hits	kind t	371-407
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any; fed by random_camera, face_list, random_changes, random_pose)
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any)
 	hits	equal	371-407
 		1755/4092	1
 		1763/4092	1

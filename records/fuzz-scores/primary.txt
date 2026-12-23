@@ -1,10 +1,10 @@
 # Scores fuzzed, each key's distribution: `next`, COMPONENT, NEXT SEED; KEY; under it OUTPUT, MEASURE, SEEDS; under that EQUAL/TOTAL, HOW OFTEN; tab-separated.
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
 next	primary	408
-primary vs pixel_rays (scalar on cpu; fed by random_camera, block_walk, cell_boxes, random_changes, random_pose)
+primary vs pixel_rays (scalar on cpu)
 	hits	equal	371-407
 		4092/4092	37
-primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fed by random_camera, box_bvh_query, cell_boxes, random_changes, random_pose)
+primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)
 	hits	equal	371-407
 		1736/4092	1
 		1749/4092	1

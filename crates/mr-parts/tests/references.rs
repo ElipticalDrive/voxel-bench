@@ -2259,7 +2259,7 @@ fn a_fault_in_code_one_provider_chooses_fails_in_either_order() {
         }
         assert!(scores.iter().all(|s| s.outcome.is_ok()), "{:#?}", shown(&scores));
         let (first, second) = if offering_first { (b.offering, b.plain) } else { (b.plain, b.offering) };
-        let fed = |s: &&Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().any(|f| f.starts_with(first)) && !i.fed.iter().any(|f| f.starts_with(second)));
+        let fed = |s: &&Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().flatten().any(|f| f.starts_with(first)) && !i.fed.iter().flatten().any(|f| f.starts_with(second)));
         assert!(scores.iter().find(there).is_some_and(|s| fed(&s)), "fed first by {first}: {:#?}", shown(&scores));
         let scores = check(&b.library(&lib, true, offering_first), b.name, &sampling);
         println!("{:#?}", shown(&scores));
@@ -2271,11 +2271,11 @@ fn a_fault_in_code_one_provider_chooses_fails_in_either_order() {
 
 /// Each score of `broken` at a placement in `api` beside the score of `mended` of the same key
 /// but the words `planted` (the choice planted in `broken`, which `mended` does not make, so a
-/// key of a technique making choices of its own names it in `broken` only), what fed them
-/// apart (the planted libraries differ in providers): both run (else none); `mended` scoring
+/// key of a technique making choices of its own names it in `broken` only; a key names no
+/// provider, and the planted libraries differ in providers): both run (else none); `mended` scoring
 /// at every key `broken` has.
 fn beside<'a>(broken: &'a [Score], mended: &'a [Score], api: &str, planted: &str) -> Vec<(&'a Score, f64, f64)> {
-    let key = |s: &Score| mr_core::guard::split_fed(&mr_core::guard::key(s)).0;
+    let key = mr_core::guard::key;
     let there = |s: &&Score| s.placement.starts_with(&format!("{api} on "));
     let mut pairs = vec![];
     for b in broken.iter().filter(there) {
@@ -2306,7 +2306,7 @@ fn a_wrong_value_in_code_a_provider_that_is_not_first_chooses_scores_lower() {
     assert!(pairs.iter().any(|(s, ..)| chosen(s)) && pairs.iter().any(|(s, ..)| !chosen(s)), "{:#?}", shown(&broken));
     for (s, bf, mf) in &pairs {
         assert!(if chosen(s) { bf < mf } else { bf == mf }, "{s}: broken {bf}, mended {mf}");
-        let fed_first = s.outcome.as_ref().is_ok_and(|i| i.fed.iter().any(|f| f.starts_with(b.plain)));
+        let fed_first = s.outcome.as_ref().is_ok_and(|i| i.fed.iter().flatten().any(|f| f.starts_with(b.plain)));
         assert!(chosen(s) || fed_first, "{s}");
     }
     assert!(mended.iter().filter(|s| s.placement.starts_with(&format!("{} on ", b.api))).all(|s| s.outcome.is_ok()), "{:#?}", shown(&mended));

@@ -44,9 +44,8 @@ the tests build the library, so the record holds the keys they compare (`--no-re
 key below 100 % of a component whose declaration states no loss (`Component::loss`; the binary
 says `unstated loss:`) printed loudly, last.
 `records`: the scan of the score records against what the checks give now, by the binary built
-as (e) builds it, every component checked: each record holding keys its component's check no
-longer gives because it is fed by other providers now (`aside`), each component whose record
-lacks keys its checks give now (`no record yet`), and each other failure of the guard, per
+as (e) builds it, every component checked: each component whose record lacks keys its checks
+give now (`no record yet`), and each failure of the guard (worse, failed, gone), per
 component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
 binary's lines, on made lines, alone.
 `changed`: the gate chosen from the paths changed since BASE (default: the merge base with
@@ -470,9 +469,6 @@ def one(name, rebuild=True, quiet=False):
         shown = [l[:300] for l in lines if not plain.search(l)]
         text = "\n".join(shown + [f"({len(lines) - len(shown)} lines at 100 %, equal or new at 100 %: {logs / 'test-one.log'})"])
     print(text)
-    if aside := len(re.findall(r"^guard: .*: aside: ", t, re.M)):
-        print(f"one {name}: {aside} recorded keys aside (fed by other providers now, the new keys compared to"
-              f" no record): record anew (`component {name}`)")
     failed = tests(f"one {name}", s, t)
     # As after a test run: the plain dylib left in `target/verify`.
     if rebuild:
@@ -509,7 +505,7 @@ def planted():
 
 
 # What the scan of the records counts, by the guard's words for a key (mr-core guard.rs).
-SCANNED = {"aside": ": aside: ", "no record": ": no record yet; ", "worse": ": worse (", "failed": ": failed: ",
+SCANNED = {"no record": ": no record yet; ", "worse": ": worse (", "failed": ": failed: ",
            "gone": ": gone: "}
 
 
@@ -529,8 +525,7 @@ def scanned(text):
 def scan_self_check():
     """The scan's reading on made lines: each word found under its component, nothing else."""
     made = "\n".join([
-        "a vs a_ref (scalar; fed by p): aside: its check is fed by other providers now, whose key no record holds: record anew",
-        "a vs a_ref (scalar; fed by q): no record yet; now colour 3/4",
+        "a vs a_ref (scalar): no record yet; now colour 3/4",
         "b vs b_ref (wgsl): equal to the record",
         "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
         "c vs c_ref (scalar): gone: c ran and no longer gives this key: record anew; recorded colour 1/1",
@@ -538,7 +533,7 @@ def scan_self_check():
         "recorded in records/node-scores",
     ])
     got = {c: dict(w) for c, w in scanned(made).items()}
-    want = {"a": {"aside": ["a vs a_ref (scalar; fed by p)"], "no record": ["a vs a_ref (scalar; fed by q)"]},
+    want = {"a": {"no record": ["a vs a_ref (scalar)"]},
             "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]}}
     print(f"records --self-check: {'ok' if got == want else 'FAILED'}")
     if got != want:

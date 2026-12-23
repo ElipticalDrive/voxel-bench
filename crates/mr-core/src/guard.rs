@@ -4,20 +4,18 @@
 //! rounding), the mode of each knob declaring modes, the regions sampled, the corner cases the
 //! reference was set to (the component's policy, [`crate::Cases`]), the variant of its code
 //! that ran (what it lacks that another variant checked with it has:
-//! [`crate::check::Score::variant`]), and what fed its inputs (the providers' components, the
-//! first way that compiles, last: `; fed by A, B (wgsl)`); a knob trading quality is therefore
-//! another key, and a trade never a failure. A component added to the library that now feeds
-//! a check gives a new key beside the recorded one, which is never judged against it while its
-//! providers are components still ([`Verdict::Aside`]): a score measures its feeders'
-//! disagreements too, so it is never judged against one fed otherwise. Aside is a failure until
-//! recorded anew (which drops the key): the new key is compared to no record, so a change of
-//! the technique would pass unseen.
+//! [`crate::check::Score::variant`]); a knob trading quality is therefore another key, and a
+//! trade never a failure. Nothing of what fed its inputs is in it: a check is its name, its
+//! inputs the sequence the check derives from that name and the type's declared inputs
+//! ([`crate::check`]), so a provider added, changed or removed renames no key and adds none. It
+//! may change a key's score, judged against the record as any change is (worse: remade for the
+//! reason said, `multirenderer scores remake --moved`).
 //!
 //! A score its check could not make is a failure ([`Verdict::Failed`], with the error's text)
 //! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
 //! checked, [`Verdict::Unchecked`]). A recorded key that a component which ran no longer gives
 //! is a failure ([`Verdict::Gone`]: record anew), unless a score of it at the key's placement
-//! was not checked, or it is aside (a failure of its own), or it names a part the library judging states nowhere
+//! was not checked, or it names a part the library judging states nowhere
 //! ([`Checked`]: the record is written by the tests' build, whose library states one part
 //! more, so it holds what the tests compare); a component that did not run is not judged,
 //! unless the run was of every component recorded ([`Records::judge_whole`]): one giving no
@@ -135,10 +133,6 @@ pub enum Verdict {
     /// Judged by the loss its component states alone, within it (a score at an end of a knob's
     /// range, [`within`]): never recorded, a record of its key void.
     Within(String),
-    /// Recorded fed by providers that are all components still, and its component's check is
-    /// fed by others now (the key apart from its providers given): not judged against the new
-    /// key, which no record holds; a failure until recorded anew.
-    Aside,
 }
 
 /// One score judged.
@@ -166,7 +160,6 @@ impl std::fmt::Display for Judged {
             Verdict::Failed(why) => write!(f, "{}: failed: {why}", self.key),
             Verdict::Gone => write!(f, "{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
             Verdict::Within(why) => write!(f, "{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
-            Verdict::Aside => write!(f, "{}: aside: its check is fed by other providers now, whose key no record holds: record anew", self.key),
         }
     }
 }
@@ -179,26 +172,6 @@ pub(crate) fn component_of(key: &str) -> &str {
 /// The placement a key names: its first words in brackets ([`key`]).
 pub fn placement_of(key: &str) -> &str {
     key.split_once(" (").map_or("", |(_, r)| r.split([';', ')']).next().unwrap_or(""))
-}
-
-/// How a key's providers are written, last inside its brackets.
-const FED: &str = "; fed by ";
-
-/// A key split into the key apart from its providers and its providers' components, by name
-/// (none for a key of a check fed by nothing).
-pub fn split_fed(key: &str) -> (String, Vec<&str>) {
-    match (key.find(FED), key.strip_suffix(')')) {
-        (Some(at), Some(open)) if at < open.len() => {
-            let fed = open[at + FED.len()..].split(", ").map(|p| p.split_once(" (").map_or(p, |(c, _)| c)).collect();
-            (format!("{})", &key[..at]), fed)
-        }
-        _ => (key.to_string(), vec![]),
-    }
-}
-
-/// What fed the check of a score: the providers' components, if any ran.
-pub fn fed(s: &Score) -> Option<String> {
-    s.outcome.as_ref().ok().filter(|i| !i.fed.is_empty()).map(|i| i.fed.join(", "))
 }
 
 /// The key of a score: what was checked, where and how (see the module).
@@ -221,9 +194,6 @@ pub fn key(s: &Score) -> String {
     for v in &s.variant {
         k += &format!("; {v}");
     }
-    if let Some(f) = fed(s) {
-        k += &format!("{FED}{f}");
-    }
     k + ")"
 }
 
@@ -231,13 +201,13 @@ pub fn key(s: &Score) -> String {
 /// not checked for what cannot be reached here (`-`: none checked anywhere), which hide what
 /// keys it would have given there (a failed score hides nothing: it is a failure itself);
 /// and, of each placement, the devices its checked scores ran on (as a key writes them): a key
-/// recorded on another device is not one this run could have given; the keys given apart from
-/// their providers ([`split_fed`]); and the library's components and the parts its ports'
-/// types state, by name, if known (none known: no key is aside, none of another library). A
+/// recorded on another device is not one this run could have given; and the library's
+/// components and the parts its ports' types state, by name, if known (none known: no key is
+/// of another library). A
 /// key naming a part this library's types do not state (`hits gives no mark`: the tests'
 /// build states one more) is of another library: not one this run could have given either.
 #[derive(Clone, Debug, Default)]
-pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>, pub BTreeSet<String>, pub BTreeSet<String>, pub BTreeSet<String>);
+pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>, pub BTreeSet<String>, pub BTreeSet<String>);
 
 impl Checked {
     /// What `scores` checked.
@@ -258,7 +228,6 @@ impl Checked {
                 Err(_) => {}
                 Ok(i) => {
                     self.1.entry(s.placement.clone()).or_default().insert(i.devices.iter().map(|d| format!("; {d}")).collect());
-                    self.2.insert(split_fed(&key(s)).0);
                 }
             }
         }
@@ -269,13 +238,13 @@ impl Checked {
         self.0.entry(name.to_string()).or_default();
     }
 
-    /// Knows the components of `lib`, so a key fed by them alone can be aside, and the parts
-    /// its types state, so a key of another library is told.
+    /// Knows the components of `lib` and the parts its types state, so a key of another library
+    /// is told.
     pub(crate) fn knowing(mut self, lib: &crate::Library) -> Checked {
-        self.3 = lib.components().iter().map(|c| c.0.to_string()).collect();
+        self.2 = lib.components().iter().map(|c| c.0.to_string()).collect();
         for c in lib.components().iter().filter_map(|(n, _)| lib.component(n)) {
             let parts = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.parts.as_ref());
-            self.4.extend(parts.flat_map(|p| p.parts.iter().map(|t| t.name.to_string())));
+            self.3.extend(parts.flat_map(|p| p.parts.iter().map(|t| t.name.to_string())));
         }
         self
     }
@@ -283,21 +252,13 @@ impl Checked {
     /// Whether key `key` names a part (`PORT gives no PART`, `PORT holds no PART`) the known
     /// library's types do not state.
     fn of_another_library(&self, key: &str) -> bool {
-        let inside = split_fed(key).0;
-        let inside = inside.split_once(" (").map_or("", |(_, r)| r.strip_suffix(')').unwrap_or(r));
+        let inside = key.split_once(" (").map_or("", |(_, r)| r.strip_suffix(')').unwrap_or(r));
         let part = |s: &str| s.split_once(" gives no ").or_else(|| s.split_once(" holds no ")).map(|(_, p)| p.to_string());
-        !self.3.is_empty() && inside.split("; ").filter_map(part).any(|p| !self.4.contains(&p))
+        !self.2.is_empty() && inside.split("; ").filter_map(part).any(|p| !self.3.contains(&p))
     }
 
-    /// Whether recorded key `key`, given by no score now, is aside: fed by components all of
-    /// them still in the library, and given now apart from its providers (fed by others).
-    pub(crate) fn aside(&self, key: &str) -> bool {
-        let (apart, fed) = split_fed(key);
-        !fed.is_empty() && fed.iter().all(|c| self.3.contains(*c)) && self.2.contains(&apart)
-    }
-
-    /// Whether recorded key `key`, given by no score now, is judged (gone or aside,
-    /// [`Checked::aside`]): of this library, its component ran, no
+    /// Whether recorded key `key`, given by no score now, is judged (gone): of this library,
+    /// its component ran, no
     /// score of it at the key's placement went unchecked, and the key was recorded on devices
     /// the placement ran on now (where no score of the placement was checked, on any).
     pub(crate) fn judges(&self, key: &str) -> bool {
@@ -607,8 +568,7 @@ impl Records {
     }
 
     /// Judges each score against the record of its key, and each recorded key of a component
-    /// that ran and no score gives now: [`Verdict::Gone`], or [`Verdict::Aside`] where its
-    /// providers are components of `lib` still (see [`Checked`]).
+    /// that ran and no score gives now: [`Verdict::Gone`] (see [`Checked`]).
     pub fn judge(&self, lib: &crate::Library, scores: &[Score]) -> Vec<Judged> {
         self.judge_of(lib, scores, &[])
     }
@@ -639,14 +599,13 @@ impl Records {
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            let verdict = if checked.aside(key) { Verdict::Aside } else { Verdict::Gone };
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict });
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone });
         }
         judged
     }
 
     /// Records the new and the better scores judged; a worse one leaves its record as it was;
-    /// a gone or aside key is dropped, as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
+    /// a gone key is dropped, as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
     /// not judged now (a device not reached here, a component not run) stay.
     pub fn take(&mut self, judged: &[Judged]) {
         for j in judged {
@@ -654,7 +613,7 @@ impl Records {
                 (Verdict::New | Verdict::Better(_) | Verdict::Equal, Some(now)) => {
                     self.scores.insert(j.key.clone(), now.clone());
                 }
-                (Verdict::Gone | Verdict::Aside | Verdict::Within(_), _) => {
+                (Verdict::Gone | Verdict::Within(_), _) => {
                     self.scores.remove(&j.key);
                 }
                 _ => {}
@@ -715,57 +674,16 @@ pub fn unstated(lib: &crate::Library, judged: &[Judged]) -> Vec<String> {
         .collect()
 }
 
-/// Each new score whose key, apart from its providers, is that of a key judged aside, judged
-/// against the aside key's record ([`judge`]): what recording anew claims, as the new key
-/// stated against the one it replaces.
-pub fn anew(judged: &[Judged]) -> Vec<(String, Verdict)> {
-    let aside: Vec<(String, Vec<&str>, &Recorded)> = judged
-        .iter()
-        .filter(|j| j.verdict == Verdict::Aside)
-        .filter_map(|j| {
-            let (apart, fed) = split_fed(&j.key);
-            Some((apart, fed, j.was.as_ref()?))
-        })
-        .collect();
-    let new = judged.iter().filter(|j| j.verdict == Verdict::New).filter_map(|j| Some((j, j.now.as_ref()?)));
-    new.flat_map(|(j, now)| {
-        let (apart, fed) = split_fed(&j.key);
-        // Of the aside keys alike apart from the providers, the ones fed by the most of the same
-        // providers: a key fed by a provider's sibling (the day's sun, the light mix) is another
-        // key of its own, not the one this replaces.
-        let alike: Vec<_> = aside.iter().filter(|(a, _, _)| *a == apart).collect();
-        let best = alike.iter().map(|(_, f, _)| shared(&fed, f)).max().unwrap_or(0);
-        alike
-            .into_iter()
-            .filter(move |(_, f, _)| shared(&fed, f) == best)
-            .map(move |(_, _, was)| (j.key.clone(), judge(Some(was), now)))
-            .collect::<Vec<_>>()
-    })
-    .collect()
-}
-
-/// How many of the providers in `a` stand in `b` too (each of `b` once).
-fn shared(a: &[&str], b: &[&str]) -> usize {
-    let mut rest = b.to_vec();
-    a.iter().filter(|p| rest.iter().position(|q| q == *p).map(|i| rest.swap_remove(i)).is_some()).count()
-}
-
-/// What among scores judged forbids recording them: each worse or failed one, and each new one
-/// worse than the aside key it replaces ([`anew`]), shown (a record written then would keep a
-/// failure unseen, or drop the keys a failed check hides; a gone or aside key is what
-/// recording anew is for).
+/// What among scores judged forbids recording them: each worse or failed one, shown (a record
+/// written then would keep a failure unseen, or drop the keys a failed check hides; a gone key
+/// is what recording anew is for).
 pub fn unrecordable(judged: &[Judged]) -> Vec<String> {
-    let failed = judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_))).map(ToString::to_string);
-    let worse = anew(judged).into_iter().filter_map(|(k, v)| match v {
-        Verdict::Worse(why) => Some(format!("{k}: worse than the key it replaces, fed otherwise ({why})")),
-        _ => None,
-    });
-    failed.chain(worse).collect()
+    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_))).map(ToString::to_string).collect()
 }
 
-/// The failures among scores judged: each worse, failed, gone or aside one, shown.
+/// The failures among scores judged: each worse, failed or gone one, shown.
 pub fn failures(judged: &[Judged]) -> Vec<String> {
-    let failing = |v: &Verdict| matches!(v, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone | Verdict::Aside);
+    let failing = |v: &Verdict| matches!(v, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone);
     judged.iter().filter(|j| failing(&j.verdict)).map(ToString::to_string).collect()
 }
 
@@ -788,30 +706,6 @@ mod tests {
         one.add_any(&[1], &[&[1]]);
         let (now, v) = verdict(None, &Ok(Ideal { equal: 1, total: 1, outputs: vec![one], ..Default::default() }), false);
         assert!(now.is_some() && matches!(v, Verdict::New), "{v:?}");
-    }
-
-    /// A new key is judged against the aside key it shares the most providers with, not against
-    /// a key fed by a sibling provider (the day's sun beside the light mix): each of two lights'
-    /// keys replaces its own, and a feed added to both changes neither's pairing.
-    #[test]
-    fn a_new_key_replaces_the_aside_key_with_most_providers_alike() {
-        let rec = |equal| vec![Output { name: "o".into(), equal, total: 10, kinds: vec![], changed: vec![] }];
-        let j = |k: &str, was: Option<usize>, now: Option<usize>, verdict| Judged {
-            key: format!("c vs r (cpu; fed by {k})"),
-            was: was.map(rec),
-            now: now.map(rec),
-            verdict,
-        };
-        let judged = [
-            j("a, sun, b", Some(9), None, Verdict::Aside),
-            j("a, mix, b", Some(5), None, Verdict::Aside),
-            j("a, sun, b, pics", None, Some(9), Verdict::New),
-            j("a, mix, b, pics", None, Some(5), Verdict::New),
-        ];
-        let verdicts = anew(&judged);
-        assert_eq!(verdicts.len(), 2, "{verdicts:?}");
-        assert!(verdicts.iter().all(|(_, v)| !matches!(v, Verdict::Worse(_))), "{verdicts:?}");
-        assert!(unrecordable(&judged).is_empty());
     }
 
     /// The elements changed from an input stand on the output's line and read back; a line

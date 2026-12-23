@@ -6,12 +6,13 @@
 //! worse; a component rounding otherwise than its reference passes within the bound it states
 //! and fails beyond it; a score at an end of a knob's range is judged by the loss its component
 //! states alone and never recorded, and one whose check found what remains changed where a part
-//! was withheld fails, recorded or not; a library gaining a provider gives new keys beside the recorded ones, and a key recorded that a component checked no longer gives (its providers
-//! gone included) fails until recorded anew. Records here are made in the test, never written to the
+//! was withheld fails, recorded or not; a library gaining a provider renames no key and adds none
+//! (a key names no provider), and a key recorded that a component checked no longer gives fails
+//! until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check};
-use mr_core::guard::{Records, Verdict, beyond, failures, key, split_fed, unstated, within};
+use mr_core::guard::{Records, Verdict, beyond, failures, key, unstated, within};
 use mr_core::{Component, Library, Loss};
 use mr_parts::planted::Dropping;
 use mr_testing::plantable;
@@ -186,24 +187,14 @@ fn a_record_reads_back() {
     assert_eq!(r.scores.values().next().unwrap().len(), 2);
     assert_eq!(Records::parse(&r.text()).unwrap(), r);
     assert!(Records::parse("k\thits\tx/4\n").is_err());
-    // What fed a check is part of its key, last.
-    let fed = "a vs b (x; m on; fed by g (wgsl), h)\thits\t3/4\na vs b (x; m on; fed by g (wgsl), h)\tcolour\t4/4\n";
-    let r = Records::parse(fed).unwrap();
-    assert_eq!(r.scores.keys().collect::<Vec<_>>(), ["a vs b (x; m on; fed by g (wgsl), h)"]);
-    assert_eq!(split_fed(r.scores.keys().next().unwrap()), ("a vs b (x; m on)".to_string(), vec!["g", "h"]));
-    assert!(r.text().ends_with(fed), "{}", r.text());
-    assert_eq!(Records::parse("a vs b (x; fed by g)\thits\t1/4\na vs b (x; fed by h)\tcolour\t1/4\n").unwrap().scores.len(), 2);
 }
 
 /// Planted: a library gaining a provider (a copy of the first that fed the technique's check,
-/// first in the library, so the checker takes it where it took the original): each recorded
-/// key is equal, or aside (fed by components still there, its check fed otherwise now), and
-/// the failures are the aside keys alone, for the new keys (fed by the planted provider) are
-/// compared to no record; each new key equals the aside one it replaces (`anew`, the provider
-/// being a copy), and recording drops the aside keys and keeps the rest with their scores. A
-/// key recorded fed by a component that is none is gone.
+/// first in the library, so the checker takes it where it took the original): a key names no
+/// provider, so every key is the one recorded, equal to its record, none added and none gone,
+/// though the planted provider fed the check.
 #[test]
-fn a_provider_planted_first_only_adds_keys() {
+fn a_provider_planted_first_renames_no_key() {
     let lib = mr_parts::library();
     let (name, _) = plantable(&lib);
     let good = check(&lib, name, &sampling());
@@ -212,42 +203,22 @@ fn a_provider_planted_first_only_adds_keys() {
     records.take(&judged);
     let records = Records::parse(&records.text()).unwrap();
 
-    let first = good.iter().find_map(|s| s.outcome.as_ref().ok()?.fed.first().cloned()).expect("a check fed by a provider");
+    let first = good.iter().find_map(|s| s.outcome.as_ref().ok()?.fed.first()?.first().cloned()).expect("a check fed by a provider");
     let provider = first.split(" (").next().unwrap().to_string();
     let mut gained = mr_parts::library();
     let make = gained.components().iter().find(|(n, _)| *n == provider).expect("the provider is a component").1.clone();
     gained.components_mut().insert(0, ("a_planted_provider", make));
-    let judged = records.judge(&gained, &check(&gained, name, &sampling()));
+    let scores = check(&gained, name, &sampling());
+    let fed = |s: &mr_core::check::Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().flatten().any(|p| p.starts_with("a_planted_provider")));
+    assert!(scores.iter().any(fed), "the planted provider fed no check");
+    let judged = records.judge(&gained, &scores);
     for j in &judged {
         println!("gained a provider: {j}");
     }
-    let aside: Vec<String> = judged.iter().filter(|j| j.verdict == Verdict::Aside).map(ToString::to_string).collect();
-    assert_eq!(failures(&judged), aside);
-    let anew = mr_core::guard::anew(&judged);
-    assert!(!anew.is_empty() && anew.iter().all(|(_, v)| *v == Verdict::Equal), "{anew:?}");
-    assert!(mr_core::guard::unrecordable(&judged).is_empty());
-    for k in records.scores.keys() {
-        let v = judged.iter().find(|j| &j.key == k).map(|j| &j.verdict);
-        assert!(matches!(v, Some(Verdict::Equal | Verdict::Aside)), "{k}: {v:?}");
-    }
-    assert!(judged.iter().any(|j| j.verdict == Verdict::Aside), "no recorded key was fed otherwise");
-    let added: Vec<_> = judged.iter().filter(|j| !records.scores.contains_key(&j.key)).collect();
-    assert!(!added.is_empty() && added.iter().all(|j| j.verdict == Verdict::New && j.key.contains("a_planted_provider")), "{added:#?}");
-    let mut taken = records.clone();
-    taken.take(&judged);
-    let kept = |k: &String| !judged.iter().any(|j| &j.key == k && j.verdict == Verdict::Aside);
-    assert!(records.scores.iter().filter(|(k, _)| kept(k)).all(|(k, s)| taken.scores.get(k) == Some(s)), "recording dropped or changed a key not aside");
-    assert_eq!(taken.scores.len(), records.scores.len() - aside.len() + added.len());
-    assert!(failures(&taken.judge(&gained, &check(&gained, name, &sampling()))).is_empty(), "recorded anew, it still fails");
-
-    // A key fed by a component that is none: gone.
-    let (k, score) = records.scores.iter().find(|(k, _)| k.contains(&format!("fed by {provider}"))).expect("a key fed by the provider");
-    let mut stale = records.clone();
-    stale.scores.remove(k);
-    let gone = k.replacen(&format!("fed by {provider}"), "fed by a_planted_component_gone", 1);
-    stale.scores.insert(gone.clone(), score.clone());
-    let judged = stale.judge(&lib, &good);
-    assert!(judged.iter().any(|j| j.key == gone && j.verdict == Verdict::Gone), "{judged:#?}");
+    assert!(failures(&judged).is_empty(), "{:#?}", failures(&judged));
+    assert!(judged.iter().all(|j| !j.key.contains("a_planted_provider") && matches!(j.verdict, Verdict::Equal | Verdict::Unchecked(_))), "{judged:#?}");
+    let keys: std::collections::BTreeSet<&String> = judged.iter().map(|j| &j.key).collect();
+    assert_eq!(keys, records.scores.keys().collect(), "a key added or gone");
 }
 
 /// A recorded key the technique, checked, no longer gives fails as gone (naming component and
@@ -265,11 +236,8 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
     let records = Records::parse(&records.text()).unwrap();
 
     let k = records.scores.keys().next().unwrap().clone();
-    // Key `k` with words added before its feeders.
-    let with = |words: &str| match k.find("; fed by ") {
-        Some(at) => format!("{}; {words}{}", &k[..at], &k[at..]),
-        None => format!("{}; {words})", k.strip_suffix(')').unwrap()),
-    };
+    // Key `k` with words added, last.
+    let with = |words: &str| format!("{}; {words})", k.strip_suffix(')').unwrap());
     let gone = with("knob planted");
     let mut old = records.clone();
     let score = old.scores.remove(&k).unwrap();
