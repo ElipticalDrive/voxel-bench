@@ -145,6 +145,13 @@ impl Topology {
                 Some(_) => {}
             }
         }
+        // One machine runs a work group's node: its pieces run on its units, all there.
+        let mut on = group.members.iter().filter_map(|m| Some((m, &self.unit(m)?.machine)));
+        if let Some((first, machine)) = on.next()
+            && let Some((other, there)) = on.find(|(_, there)| there != &machine)
+        {
+            out.push(format!("a work group's units are on one machine: `{first}` is on {machine}, and `{other}` on {there}"));
+        }
         out
     }
 

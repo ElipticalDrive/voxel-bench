@@ -300,7 +300,7 @@ fn what_is_no_topology_is_refused_saying_why() {
     };
     assert_eq!(refused(&|s| { s.unit(&[HOST]).cores(1).named("u"); }), Vec::<String>::new());
     let machine = mr_core::cores::Pool::machine().size();
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (&|s| { s.unit(&[HOST]).cores(0).named("u"); }, "u: a unit owns one core at least".into()),
         (&|s| { s.unit(&[HOST]).cores(1 << 20).named("u"); }, format!("u: it is given {} cores, and there are {machine}", 1 << 20)),
         (
@@ -314,6 +314,14 @@ fn what_is_no_topology_is_refused_saying_why() {
         (
             &|s| { s.unit(&["nowhere"]).cores(2).named("u"); },
             "u: it is given cores, and lives on no device the system runs on (it lives on nowhere)".into(),
+        ),
+        (
+            &|s| {
+                let here = s.unit(&[HOST]).cores(1).named("here");
+                let there = s.unit(&[HOST]).named("there").on_machine("far");
+                s.work_group(&[here, there]).named("u");
+            },
+            "u: a work group's units are on one machine: `here` is on this machine, and `there` on machine `far`".into(),
         ),
         // What is placed there, in a program of its own, is said nothing of.
         (&|s| producers(s, Some(s.unit(&["nowhere"]).named("u")), "p", 0, 1), "u: no device `nowhere` in this run (there are: ".into()),
