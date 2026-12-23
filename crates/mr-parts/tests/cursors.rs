@@ -8,7 +8,7 @@
 //! cursors. With the library: the two-level storage `brick_map` (offering a cursor) on the
 //! spine under `dda`, on the CPU and the GPU, equal to the reference, the cursor reported per
 //! edge and in the walk's shader; a storage without a cursor leaves the walk's shader without.
-use mr_testing::{graph, recorded, unopened};
+use mr_testing::{graph, recorded, stored_words, unopened};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -387,10 +387,6 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
     p.edges().iter().find(|e| e.edge == edge).unwrap_or_else(|| panic!("no edge {edge}")).functions.clone()
 }
 
-fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
-    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
-}
-
 /// One reader over providers whose cursors differ in type and size (one graph), over a
 /// provider whose cursor restarts every time, and over one without a cursor: every result
 /// equals; on the CPU the lookups given a cursor resume (fewer descents than the restarting
@@ -425,7 +421,7 @@ fn a_cursor_is_kept_by_the_caller_and_resumes_the_provider_s_lookups() {
             seen.descents.store(0, Ordering::Relaxed);
             seen.with_cursor.store(0, Ordering::Relaxed);
             for frame in 0..2 {
-                let out = outputs(&mut p);
+                let out = stored_words(&mut p);
                 for k in 0..tables.len() {
                     assert_eq!(out[&format!("seek{k}")], want, "{what}, frame {frame}");
                 }
@@ -473,7 +469,7 @@ fn the_empty_cursor_leaves_the_built_code_as_before() {
     for reader in ["seeker", "plain_seeker"] {
         seen.recorded();
         let mut p = mr_core::Program::compile(&planted_graph(&["plain_table"], reader, true), &lib).unwrap_or_else(|e| panic!("{e:?}"));
-        outputs(&mut p);
+        stored_words(&mut p);
         built.push(seen.recorded());
     }
     assert!(!built[0].is_empty());

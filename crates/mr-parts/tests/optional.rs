@@ -8,7 +8,7 @@
 //! lacking it refused. With the library: the spine's walk over a storage offering `empty` and
 //! one not, on the CPU and the GPU, fused and not, equal to the reference, the choice reported
 //! per edge and seen in the shader.
-use mr_testing::{graph, recorded, unopened};
+use mr_testing::{graph, recorded, stored_words, unopened};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -347,10 +347,6 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
     p.edges().iter().find(|e| e.edge == edge).unwrap_or_else(|| panic!("no edge {edge}")).functions.clone()
 }
 
-fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
-    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
-}
-
 /// The reader choosing gets the code with `zero` from the provider offering it and the code
 /// without from the other, chosen at compile time: on the CPU its node object (seen by its
 /// calls of `get`), on the GPU its shader holding the chosen code only; the reader requiring
@@ -380,7 +376,7 @@ fn the_reader_s_code_follows_what_its_input_offers() {
             assert_eq!(shown.contains("adapter"), !fast, "{what}: the adapter in use is named: {shown}");
             seen.gets.store(0, Ordering::Relaxed);
             for frame in 0..2 {
-                let out = outputs(&mut p);
+                let out = stored_words(&mut p);
                 assert_eq!(out["seek"], seek, "{what}, frame {frame}");
                 assert_eq!(out["zeros"], zeros, "{what}, frame {frame}");
             }
@@ -484,8 +480,8 @@ fn an_empty_value_offers_what_its_type_says() {
             s.output(z.out("out")).named("zeros");
         };
         let mut p = mr_core::Program::compile(&built(text), &lib).unwrap_or_else(|e| panic!("{parts}: {e:?}"));
-        assert_eq!(outputs(&mut p)["zeros"], vec![empty; N as usize], "{parts}: the first frame, the empty value's");
-        assert_eq!(outputs(&mut p)["zeros"], own, "{parts}: the provider's own of the frame before");
+        assert_eq!(stored_words(&mut p)["zeros"], vec![empty; N as usize], "{parts}: the first frame, the empty value's");
+        assert_eq!(stored_words(&mut p)["zeros"], own, "{parts}: the provider's own of the frame before");
     }
 }
 

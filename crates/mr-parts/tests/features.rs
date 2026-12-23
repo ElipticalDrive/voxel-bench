@@ -51,7 +51,7 @@ fn library(seen: &Arc<Seen>) -> Library {
 
 fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
     Program::compile_with(g, lib, Options { builds: Builds::Wait, ..Options::default() })
-        .map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+        .map_err(|e| mr_core::compile::said(&e))
 }
 
 /// [`compiled`], or why it cannot be reached here (`Err(None)`, said): a device that cannot be
@@ -63,7 +63,7 @@ fn reached(g: &Graph, lib: &Library, said: &str) -> Result<Program, Option<Strin
             eprintln!("SKIPPED {said}: {e:?}");
             Err(None)
         }
-        Err(e) => Err(Some(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
+        Err(e) => Err(Some(mr_core::compile::said(&e))),
     }
 }
 

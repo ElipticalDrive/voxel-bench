@@ -493,7 +493,7 @@ fn textures_asked_of_hits_without_a_place_are_refused() {
     match Program::compile(&g, &lib) {
         Ok(_) => panic!("compiled"),
         Err(e) => {
-            let said = e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
+            let said = mr_core::compile::said(&e);
             assert!(said.contains("place"), "{said}");
         }
     }

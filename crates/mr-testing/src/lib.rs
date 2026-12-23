@@ -311,6 +311,31 @@ pub fn compiled(g: &Graph, lib: &Library, options: Options) -> Option<Result<Pro
     }
 }
 
+/// `g` compiled with `lib` and `options`; `None` where its devices cannot be opened here, a
+/// panic with the reasons and the graph where it is refused.
+pub fn made(g: &Graph, lib: &Library, options: Options) -> Option<Program> {
+    compiled(g, lib, options).map(|m| m.unwrap_or_else(|e| panic!("{}\n{g}", mr_core::compile::said(&e))))
+}
+
+/// Each output's words as `out` gives them, by name, in the collection the caller wants (a
+/// map, or a list in the order given).
+pub fn words<C: FromIterator<(String, Vec<u32>)>>(out: Vec<StoredOutput>) -> C {
+    out.into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
+}
+
+/// Each output's words of one frame of `p` ([`Program::next_stored`]), by name.
+pub fn stored_words(p: &mut Program) -> std::collections::HashMap<String, Vec<u32>> {
+    words(p.next_stored().unwrap_or_else(|f| panic!("{f}")))
+}
+
+/// Each output's words of one frame of `p` ([`Program::next_values`]), sorted by name.
+pub fn sorted_words(p: &mut Program) -> Vec<(String, Vec<u32>)> {
+    let values = p.next_values().unwrap_or_else(|e| panic!("{e}"));
+    let mut out: Vec<_> = values.into_iter().map(|o| (o.name, o.words.to_vec())).collect();
+    out.sort();
+    out
+}
+
 /// The nodes whose outputs feed `node`, in the order of the graph's edges, each once.
 pub fn feeders<'a>(g: &'a Graph, node: &str) -> Vec<&'a mr_core::graph::NodeSpec> {
     let mut found: Vec<&mr_core::graph::NodeSpec> = Vec::new();
@@ -850,7 +875,7 @@ pub fn as_reference_at(
     let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let program = match compiled(g, &mr_parts::library(), options)? {
         Ok(p) => p,
-        Err(e) => return Some(Err(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
+        Err(e) => return Some(Err(mr_core::compile::said(&e))),
     };
     let run = || -> Result<(), String> {
         let mut fed = Fed::with(program, world)?;

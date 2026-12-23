@@ -3,8 +3,7 @@
 //! such a value. A provider gives each member's functions where it is held, named in its WGSL
 //! as `$self.out.a.get` and `$self.out.inner.u.get`; one reader calls `$t.a.get`, another
 //! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
-use mr_testing::unopened;
-use std::collections::HashMap;
+use mr_testing::{stored_words, unopened};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
@@ -195,10 +194,6 @@ fn graph(gpu: bool, readers: &[&str]) -> Graph {
     })
 }
 
-fn outputs(p: &mut mr_core::Program) -> HashMap<String, Vec<u32>> {
-    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
-}
-
 /// A reader by name and the values it reads, before it adds 100.
 type Reads = (&'static str, fn(u32) -> u32);
 
@@ -222,7 +217,7 @@ fn members_and_members_of_members_are_given_and_read_on_the_gpu_by_their_dotted_
                 Err(e) => panic!("{what}: {e:?}"),
             };
             for frame in 0..2 {
-                let out = outputs(&mut p);
+                let out = stored_words(&mut p);
                 for (r, f) in readers {
                     assert_eq!(out[*r], want(*f), "{what}, frame {frame}");
                 }

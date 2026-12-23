@@ -228,7 +228,7 @@ impl Chain {
         if self.run.as_ref().is_none_or(|(was, _)| *was != made_for) {
             let graph = self.graph(&made_for.0, refined)?;
             let program = Program::compile_with(&graph, &self.lib, Options::default())
-                .map_err(|e| e.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("; "))?;
+                .map_err(|e| mr_core::compile::said(&e))?;
             self.run = Some((made_for, program));
         }
         let (_, program) = self.run.as_mut().expect("made above");

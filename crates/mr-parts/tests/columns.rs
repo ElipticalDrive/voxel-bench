@@ -200,11 +200,8 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
         let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
             let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
             let g = knobbed(&graph(name), &[&view, knobs].concat());
-            match Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) {
-                Ok(mut p) => Some(frame(&mut p, SCREEN).map(|_| ()).map_err(|f| f.reason)),
-                Err(e) if unopened(&e) => None,
-                Err(e) => panic!("{e:?}"),
-            }
+            let mut p = mr_testing::fed(mr_testing::made(&g, &mr_parts::library(), Options::default())?);
+            Some(frame(&mut p, SCREEN).map(|_| ()).map_err(|f| f.reason))
         };
         let wide = [("march", "in_plane", 0.1)];
         let Some(refused) = tilted(0.2, &[]) else {

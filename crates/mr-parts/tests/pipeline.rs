@@ -30,7 +30,7 @@ fn reference() -> Graph {
 
 fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
     Program::compile_with(g, lib, Options { fuse: false, ..Options::default() })
-        .map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+        .map_err(|e| mr_core::compile::said(&e))
 }
 
 /// `g` compiled with `lib` and checked against the reference (when `on`), at [`SIZE`].

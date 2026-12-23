@@ -88,6 +88,11 @@ pub fn unreachable(errors: &[Invalid]) -> bool {
     !errors.is_empty() && errors.iter().all(|e| e.unreachable)
 }
 
+/// The reasons `errors` as one text: each as `place: reason`, joined by "; ".
+pub fn said(errors: &[Invalid]) -> String {
+    errors.iter().map(Invalid::to_string).collect::<Vec<_>>().join("; ")
+}
+
 impl std::fmt::Display for Invalid {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{}: {}", self.at, self.reason)

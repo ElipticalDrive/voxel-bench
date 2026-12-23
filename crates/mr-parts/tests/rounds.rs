@@ -751,7 +751,7 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
     assert!(calls > 3, "several rounds: {calls}");
     let mut p = Program::compile(&tallied, &library()).unwrap_or_else(|e| panic!("{e:?}"));
     for k in 1..=3u32 {
-        let got: HashMap<String, Vec<u32>> = p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
+        let got = mr_testing::stored_words(&mut p);
         assert_eq!(got["total"], [calls * k], "the stored total: as the last round left the state");
         assert_eq!(got["asked"], got["total"], "the open count equals the stored total");
     }
@@ -841,12 +841,10 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
 #[test]
 fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
     let mut lib = library();
-    let frames = |lib: &mr_core::Library| match Program::compile(&graph(&shown_tree("tree"), true), lib) {
-        Err(e) if unopened(&e) => None,
-        made => {
-            let mut p = made.unwrap_or_else(|e| panic!("{e:?}"));
-            Some((0..2).map(|_| p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, { let mut w = w.to_vec(); w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>())
-        }
+    let frames = |lib: &mr_core::Library| {
+        mr_testing::made(&graph(&shown_tree("tree"), true), lib, mr_core::Options::default()).map(|mut p| {
+            (0..2).map(|_| p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, { let mut w = w.to_vec(); w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>()
+        })
     };
     let Some(plain) = frames(&lib) else {
         eprintln!("no GPU: skipped");

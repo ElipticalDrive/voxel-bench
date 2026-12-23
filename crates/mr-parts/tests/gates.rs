@@ -383,8 +383,7 @@ fn counted(make: MakeComponent, rounds: Arc<AtomicU64>, input: String) -> MakeCo
 fn stored_frames(p: &mut Fed) -> Vec<Vec<(String, Vec<u32>)>> {
     (0..FRAMES)
         .map(|_| {
-            let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-            out.into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
+            mr_testing::words(frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}")))
         })
         .collect()
 }
@@ -415,7 +414,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
             calls.store(0, Ordering::SeqCst);
             let out = frame_stored(&mut plain, SCREEN).unwrap();
             rounds.push(calls.load(Ordering::SeqCst) as u32);
-            out.into_iter().map(|(n, w, _)| (n, w.to_vec())).collect::<Vec<_>>()
+            mr_testing::words::<Vec<_>>(out)
         })
         .collect();
     assert!(rounds.iter().all(|&r| r >= 3), "rounds: {rounds:?}");

@@ -9,7 +9,8 @@
 //! hold different sets is refused, and so is a view requesting what none of its readers reads.
 use mr_core::structure::{Edge, Input, Node, Structure};
 use mr_testing::{built, on_gpu};
-use mr_testing::{recorded, unopened};
+use mr_testing::{recorded, sorted_words};
+use mr_core::compile::said;
 use std::sync::OnceLock;
 
 use mr_core::{
@@ -243,29 +244,15 @@ fn reads<'s>(n: Node<'s>, z: Node<'s>, r: Node<'s>, ports: &[&str], mark: impl F
     ports.iter().for_each(|port| mark(n.read(port, r.out("out"))));
 }
 
-fn reasons(e: &[mr_core::Invalid]) -> String {
-    e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
-}
-
 /// `g` compiled and its sources built; `None` where a device does not open here.
 fn compiled(g: &Graph) -> Option<(Program, String)> {
     let sources = recorded::Sources::default();
-    match Program::compile_with(g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
-        Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{g}", reasons(&e)),
-        Ok(p) => Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n"))),
-    }
+    let p = mr_testing::made(g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() })?;
+    Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n")))
 }
 
 fn refused(g: &Graph) -> String {
-    reasons(&Program::compile_with(g, &library(&Default::default()), Options::default()).err().expect("refused"))
-}
-
-/// Each output's words of one frame, by name.
-fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut out: Vec<_> = p.next_values().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
-    out.sort();
-    out
+    said(&Program::compile_with(g, &library(&Default::default()), Options::default()).err().expect("refused"))
 }
 
 /// The parts the edge shown `edge` holds.
@@ -358,7 +345,7 @@ fn a_view_requests_the_features_its_reader_is_made_with() {
                 continue;
             };
             let said = format!("{how:?} shine={shine} gleam={gleam}");
-            assert_eq!(frame(&mut b), [("n".into(), expect(shine, gleam))], "{said}");
+            assert_eq!(sorted_words(&mut b), [("n".into(), expect(shine, gleam))], "{said}");
             let mut left_out = vec![];
             left_out.extend((gleam == 0).then_some("gleam"));
             left_out.extend((shine == 0).then_some("shine"));
@@ -399,7 +386,7 @@ fn a_passer_carries_the_features_forward() {
     let Some((mut p, _)) = compiled(&body) else { return };
     assert_eq!(holds(&p, "view.value -> q.view"), ["shine"]);
     assert_eq!(holds(&p, "q.view -> n.view"), ["shine"]);
-    assert_eq!(frame(&mut p), [("n".into(), expect(1, 0))]);
+    assert_eq!(sorted_words(&mut p), [("n".into(), expect(1, 0))]);
 }
 
 /// Two views of different sets give two nodes, each built with its view's set; nothing is
@@ -408,7 +395,7 @@ fn a_passer_carries_the_features_forward() {
 fn two_views_give_two_nodes_built_differently() {
     for how in HOWS {
         let Some((mut p, _)) = compiled(&lit_and_plain(how)) else { continue };
-        assert_eq!(frame(&mut p), [("m".into(), expect(1, 0)), ("n".into(), expect(0, 0))], "{how:?}");
+        assert_eq!(sorted_words(&mut p), [("m".into(), expect(1, 0)), ("n".into(), expect(0, 0))], "{how:?}");
         assert!(p.edges().iter().all(|e| !e.edge.contains(" with ")), "{how:?}: a copy made");
     }
 }

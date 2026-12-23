@@ -135,7 +135,7 @@ use self::{
 pub use builds::{BuildCost, BuildWhen};
 pub use checks::SwapCheck;
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
-pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, unreachable};
+pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unreachable};
 pub use keep::Keep;
 pub use options::{Builds, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};

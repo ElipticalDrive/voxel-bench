@@ -3,7 +3,8 @@
 //! made and built differently at two values, on the CPU apart and fused and on the GPU; a change
 //! of the value leaves stale exactly the nodes that asked it (`Program::incomplete`); two values
 //! reaching one node are refused.
-use mr_testing::{recorded, unopened};
+use mr_testing::{recorded, sorted_words, unopened};
+use mr_core::compile::said;
 use std::sync::OnceLock;
 
 use mr_core::{
@@ -116,25 +117,11 @@ fn graph(precision: u32, how: How) -> Graph {
     })
 }
 
-fn reasons(e: &[mr_core::Invalid]) -> String {
-    e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
-}
-
 /// `g` compiled and its sources built; `None` where a device does not open here.
 fn compiled(g: &Graph, builds: Builds) -> Option<(Program, String)> {
     let sources = recorded::Sources::default();
-    match Program::compile_with(g, &library(&sources), Options { builds, ..Options::default() }) {
-        Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{g}", reasons(&e)),
-        Ok(p) => Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n"))),
-    }
-}
-
-/// Each output's words of one frame, by name.
-fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut out: Vec<_> = p.next_values().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
-    out.sort();
-    out
+    let p = mr_testing::made(g, &library(&sources), Options { builds, ..Options::default() })?;
+    Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n")))
 }
 
 fn expect(precision: u32) -> Vec<(String, Vec<u32>)> {
@@ -155,7 +142,7 @@ fn a_node_asking_a_recompiling_knob_is_built_differently_at_two_values() {
                 continue;
             };
             let said = format!("{how:?} precision={precision}");
-            assert_eq!(frame(&mut p), expect(precision), "{said}");
+            assert_eq!(sorted_words(&mut p), expect(precision), "{said}");
             let code = match how {
                 How::CpuApart => continue,
                 How::CpuFused => format!("Asked::<{precision}>::asked"),
@@ -189,7 +176,7 @@ fn two_values_reaching_one_node_are_refused() {
         t.read("b", b);
         s.output(t.out("out")).named("t");
     });
-    let e = reasons(&Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused"));
+    let e = said(&Program::compile_with(&g, &library(&Default::default()), Options::default()).err().expect("refused"));
     assert!(e.contains("t: two values of the knob `precision` reach it, 8 and 12"), "{e}");
 }
 
@@ -208,10 +195,10 @@ fn a_recompiling_knob_of_the_name_of_a_nodes_own_knob_is_refused() {
         });
         Program::compile_with(&g, &library(&Default::default()), Options::default())
     };
-    let e = reasons(&compile("owning_precision").err().expect("refused"));
-    let said = "o: the knob `precision` needing recompilation reaches it by its input(s) `view`";
-    assert!(e.contains(said) && e.contains("`owning_precision` has a knob `precision` of its own"), "{e}");
+    let e = said(&compile("owning_precision").err().expect("refused"));
+    let wanted = "o: the knob `precision` needing recompilation reaches it by its input(s) `view`";
+    assert!(e.contains(wanted) && e.contains("`owning_precision` has a knob `precision` of its own"), "{e}");
     if let Err(e) = compile("owning_other") {
-        assert!(unopened(&e), "{}", reasons(&e));
+        assert!(unopened(&e), "{}", said(&e));
     }
 }

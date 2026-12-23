@@ -99,7 +99,7 @@ const WORLD: [(&str, f64); 12] = [
 fn compiled(g: Graph) -> Option<Result<Fed, String>> {
     match Program::compile_with(&g, &library(), Options { builds: mr_core::Builds::Wait, ..Options::default() }) {
         Err(e) if mr_testing::unopened(&e) => None,
-        Err(e) => Some(Err(e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))),
+        Err(e) => Some(Err(mr_core::compile::said(&e))),
         Ok(p) => Some(Ok(Fed::with(p, mr_testing::tests_world()).unwrap_or_else(|e| panic!("{e}")))),
     }
 }

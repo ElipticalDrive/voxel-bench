@@ -283,7 +283,7 @@ fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
             let program = match program {
                 Ok(p) => p,
                 Err(e) => {
-                    said.push(format!("{name}: not compiled: {}\n{}", g.nodes.iter().map(|n| format!("{}={}", n.id, n.component)).collect::<Vec<_>>().join(" "), e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")));
+                    said.push(format!("{name}: not compiled: {}\n{}", g.nodes.iter().map(|n| format!("{}={}", n.id, n.component)).collect::<Vec<_>>().join(" "), mr_core::compile::said(&e)));
                     continue;
                 }
             };

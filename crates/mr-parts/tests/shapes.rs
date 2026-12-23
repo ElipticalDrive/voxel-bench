@@ -709,12 +709,7 @@ fn graph(gpu: bool, gathered: bool) -> Graph {
 
 /// Every output of one frame, emitted ones sorted (they land in any order).
 fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut got: Vec<(String, Vec<u32>)> = p
-        .next_stored()
-        .unwrap_or_else(|f| panic!("{f}"))
-        .into_iter()
-        .map(|(n, w, _)| (n, w.to_vec()))
-        .collect();
+    let mut got: Vec<(String, Vec<u32>)> = mr_testing::words(p.next_stored().unwrap_or_else(|f| panic!("{f}")));
     for (n, w) in &mut got {
         if ["big", "odd", "sbig", "todd"].contains(&n.as_str()) {
             w.sort();
@@ -906,10 +901,7 @@ fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
 fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
     let lib = library();
     let cpu = outputs(&mut Program::compile(&grid_graph(false, "apart", "spread"), &lib).unwrap_or_else(|e| panic!("{e:?}")));
-    let gpu = |mark: &str, spread: &str| match Program::compile(&grid_graph(true, mark, spread), &lib) {
-        Err(e) if unopened(&e) => None,
-        made => Some(made.unwrap_or_else(|e| panic!("{mark} {spread}: {e:?}"))),
-    };
+    let gpu = |mark: &str, spread: &str| mr_testing::made(&grid_graph(true, mark, spread), &lib, Options::default());
     let Some(mut fused) = gpu("fuse", "spread") else {
         eprintln!("no GPU: skipped");
         return;

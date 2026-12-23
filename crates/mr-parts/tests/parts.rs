@@ -16,7 +16,8 @@
 //! on: what gives it (a generator, an input, a producer, open functions, a node whose state is
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
-use mr_testing::{recorded, unopened};
+use mr_testing::{recorded, sorted_words};
+use mr_core::compile::said;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -911,23 +912,13 @@ fn shows<'s>(s: &'s Structure, shown: &[(&str, Node<'s>)]) {
 
 /// `g` compiled, the sources built for it; `None` where a device does not open here.
 fn compiled(seen: &Arc<Seen>, g: &Graph) -> Option<(Program, Vec<String>)> {
-    match Program::compile_with(g, &library(seen), Options { builds: Builds::Wait, ..Options::default() }) {
-        Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{g}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
-        Ok(p) => Some((p, seen.recorded())),
-    }
+    let p = mr_testing::made(g, &library(seen), Options { builds: Builds::Wait, ..Options::default() })?;
+    Some((p, seen.recorded()))
 }
 
 fn refused(seen: &Arc<Seen>, g: &Graph) -> String {
     let e = Program::compile_with(g, &library(seen), Options::default()).err().expect("refused");
-    e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")
-}
-
-/// Each output's words of one frame, by name.
-fn frame(p: &mut Program) -> Vec<(String, Vec<u32>)> {
-    let mut out: Vec<_> = p.next_values().unwrap_or_else(|e| panic!("{e}")).into_iter().map(|o| (o.name, o.words.to_vec())).collect();
-    out.sort();
-    out
+    said(&e)
 }
 
 /// The parts each edge of `p` holds, by the edge as shown (`A.x -> B.y`).
@@ -1009,7 +1000,7 @@ fn nobody_reading_the_part_holds_or_computes_none_of_it() {
         };
         seen.counts.twice.store(0, Ordering::Relaxed);
         for _ in 0..2 {
-            assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| v))], "{how:?}");
+            assert_eq!(sorted_words(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| v))], "{how:?}");
         }
         assert_eq!(seen.counts.twice.load(Ordering::Relaxed), 0, "{how:?}: the part computed");
         assert!(held(&prog).iter().all(|(_, parts)| parts.is_empty()), "{how:?}: {:?}", held(&prog));
@@ -1058,7 +1049,7 @@ fn one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there() {
         seen.counts.twice.store(0, Ordering::Relaxed);
         let mut runs = 0u64;
         for _ in 0..2 {
-            assert_eq!(frame(&mut prog), want, "{how:?}");
+            assert_eq!(sorted_words(&mut prog), want, "{how:?}");
             // A frame reading what the one before read runs nothing again.
             runs += prog.ran().iter().any(|c| c.starts_with("g.")) as u64;
         }
@@ -1095,7 +1086,7 @@ fn a_port_read_both_ways_gives_one_value_and_runs_its_provider_once() {
         });
         let Some((mut prog, _)) = compiled(&seen, &both) else { continue };
         seen.counts.twice.store(0, Ordering::Relaxed);
-        assert_eq!(frame(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
+        assert_eq!(sorted_words(&mut prog), [("r".into(), expect(|v| v)), ("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
         assert_eq!((holds(&prog, "g.out -> s.x"), holds(&prog, "g.out -> r.x")), (vec!["twice"], vec!["twice"]), "{how:?}");
         assert!(prog.calls().iter().all(|c| !c.contains(" with")), "{how:?}: a copy made: {:?}", prog.calls());
         if matches!(how, How::CpuApart) {
@@ -1117,7 +1108,7 @@ fn inputs_read_at_their_own_index_are_narrowed_in_a_build() {
         let body = as_how(how, |s| twins(s, how, true));
         let Some((mut prog, sources)) = compiled(&seen, &body) else { unreachable!() };
         assert_eq!(holds(&prog, "h.out -> r.y"), ["a", "b"], "{how:?}");
-        let f = frame(&mut prog);
+        let f = sorted_words(&mut prog);
         assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 8 * v), "{how:?}");
         frames.push(f);
         if matches!(how, How::CpuFused) {
@@ -1141,7 +1132,7 @@ fn an_element_computed_in_place_is_narrowed_in_a_build() {
         let body = as_how(how, |s| twins(s, how, false));
         let Some((mut prog, sources)) = compiled(&seen, &body) else { unreachable!() };
         assert_eq!(holds(&prog, "g.out -> r.x"), ["a", "b"], "{how:?}");
-        let f = frame(&mut prog);
+        let f = sorted_words(&mut prog);
         assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 8 * v), "{how:?}");
         frames.push(f);
         if matches!(how, How::CpuFused) {
@@ -1184,7 +1175,7 @@ fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
             _ => panic!("not called, or without its reason: {edge}"),
         }
         assert!(edge.to_string().contains("not compiled in: "), "{edge}");
-        let f = frame(&mut prog);
+        let f = sorted_words(&mut prog);
         assert_eq!(f.iter().find(|o| o.0 == "r").expect("r").1, expect(|v| 5 * v), "fuse {fuse}");
         frames.push(f);
         if fuse {
@@ -1213,7 +1204,7 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
         let Some((mut prog, sources)) = compiled(&seen, &read) else { continue };
         seen.counts.a.store(0, Ordering::Relaxed);
         seen.counts.b.store(0, Ordering::Relaxed);
-        assert_eq!(frame(&mut prog), [("r".into(), expect(|v| 4 * v))], "{how:?}");
+        assert_eq!(sorted_words(&mut prog), [("r".into(), expect(|v| 4 * v))], "{how:?}");
         assert_eq!(holds(&prog, "g.out -> r.x"), ["a"], "{how:?}");
         let all = sources.join("\n");
         assert!(!all.contains("Two3") && !all.contains("Two2") && !all.contains("two3") && !all.contains("two2"), "{how:?}:\n{all}");
@@ -1234,7 +1225,7 @@ fn of_two_parts_only_the_one_read_is_computed_and_held() {
     });
     let Some((mut prog, _)) = compiled(&seen, &whole) else { unreachable!() };
     seen.counts.b.store(0, Ordering::Relaxed);
-    let f = frame(&mut prog);
+    let f = sorted_words(&mut prog);
     assert_eq!(f[0].1.len() as u64, 3 * PIXELS, "the shown value holds v, a and b");
     assert_eq!(holds(&prog, "g.out -> r.x"), ["a", "b"]);
     assert_eq!(seen.counts.b.load(Ordering::Relaxed), PIXELS);
@@ -1258,7 +1249,7 @@ fn a_part_read_only_with_a_feature_is_held_only_with_it_on() {
             });
             let Some((mut prog, sources)) = compiled(&seen, &viewed) else { continue };
             seen.counts.twice.store(0, Ordering::Relaxed);
-            assert_eq!(frame(&mut prog), [("l".into(), want)], "{how:?} shine={shine}");
+            assert_eq!(sorted_words(&mut prog), [("l".into(), want)], "{how:?} shine={shine}");
             assert_eq!(holds(&prog, "g.out -> l.x"), parts, "{how:?} shine={shine}");
             let all = sources.join("\n");
             if parts.is_empty() {
@@ -1281,8 +1272,8 @@ fn the_demand_crosses_a_late_edge() {
         });
         let Some((mut prog, _)) = compiled(&seen, &late) else { continue };
         assert_eq!(holds(&prog, "g.out -> s.x"), ["twice"], "{how:?}");
-        frame(&mut prog);
-        assert_eq!(frame(&mut prog), [("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
+        sorted_words(&mut prog);
+        assert_eq!(sorted_words(&mut prog), [("s".into(), expect(|v| 3 * v + 1))], "{how:?}");
     }
 }
 
@@ -1333,7 +1324,7 @@ fn the_demand_crosses_an_iterated_edge() {
                     let after: Vec<String> = readers.iter().map(|c| format!("t.{port} -> {c}.x")).collect();
                     for _ in 0..2 {
                         state.counts.twice.store(0, Ordering::Relaxed);
-                        for (name, words) in frame(&mut prog) {
+                        for (name, words) in sorted_words(&mut prog) {
                             let of = |v: &u32| if name == "item_sum" { 3 * v + 1 } else { *v };
                             assert_eq!(sorted(words), sorted(items.iter().map(of).collect()), "{how:?} {cycle}{name}");
                         }
@@ -1385,7 +1376,7 @@ fn the_demand_crosses_an_asynchronous_edge() {
     assert_eq!(holds(&prog, "g.out -> a.x"), ["twice"]);
     let want = expect(|v| 3 * v + 1);
     let start = std::time::Instant::now();
-    while frame(&mut prog)[0].1 != want {
+    while sorted_words(&mut prog)[0].1 != want {
         assert!(start.elapsed().as_secs() < 30, "the producer's values never arrived holding the part");
     }
 }
@@ -1405,7 +1396,7 @@ fn the_demand_crosses_a_gate_which_carries_the_bytes_held() {
         let before = prog.traffic().relayed();
         let mut out = vec![];
         for _ in 0..3 {
-            out = frame(&mut prog);
+            out = sorted_words(&mut prog);
         }
         (prog.traffic().relayed() - before, shown, out)
     };
@@ -1433,7 +1424,7 @@ fn open_functions_carry_the_demand_into_their_callers() {
             shows(s, &[("s", sum), ("r", r), ("n", n)]);
         });
         let Some((mut prog, sources)) = compiled(&seen, &called) else { continue };
-        assert_eq!(frame(&mut prog), want, "{how:?}");
+        assert_eq!(sorted_words(&mut prog), want, "{how:?}");
         assert_eq!(
             (holds(&prog, "l.out -> s.x"), holds(&prog, "l.out -> r.x"), holds(&prog, "m.out -> n.x")),
             (vec!["twice"], vec!["twice"], vec![]),
@@ -1492,9 +1483,9 @@ fn an_input_node_gives_the_parts_its_readers_read() {
                 assert_eq!(prog.input_element("i"), Ok(&element), "{how:?}, {body}");
                 prog.set_input("i", &element, given.clone()).unwrap();
                 for _ in 0..late {
-                    frame(&mut prog);
+                    sorted_words(&mut prog);
                 }
-                assert_eq!(frame(&mut prog), [("s".into(), want.clone())], "{how:?}, {body}");
+                assert_eq!(sorted_words(&mut prog), [("s".into(), want.clone())], "{how:?}, {body}");
                 let held = held(&prog).into_iter().filter(|(e, _)| e.starts_with("i.value") || e.starts_with("p.")).all(|(_, p)| p == if reader == "sum" { vec!["twice"] } else { vec![] });
                 assert!(held, "{how:?}, {body}: {:?}", self::held(&prog));
             }
@@ -1516,7 +1507,7 @@ fn an_input_node_gives_the_parts_its_readers_read() {
     let (mut prog, _) = compiled(&seen, &produced).unwrap();
     assert_eq!(refused(&mut prog, &without), "input node `i` holds `Vec<One<()>>` with twice, given `Vec<One<()>>`");
     prog.set_input("i", &with, wide.clone()).unwrap();
-    assert_eq!(frame(&mut prog), [("s".to_string(), read.clone())]);
+    assert_eq!(sorted_words(&mut prog), [("s".to_string(), read.clone())]);
 }
 
 /// Observes, under `seen`, the edge of `p` (compiled from `g`) that `from` is the source of,
@@ -1564,11 +1555,11 @@ fn a_generator_s_edge_observed_while_running_holds_all_parts() {
             for round in 0..2 {
                 let at = format!("{how:?} {from} round {round}, passed: {passed}");
                 for _ in 0..2 {
-                    assert_eq!(frame(&mut p), [("r".into(), expect(|v| v))], "{at}");
+                    assert_eq!(sorted_words(&mut p), [("r".into(), expect(|v| v))], "{at}");
                 }
                 observe(&mut p, &text, from, true).unwrap_or_else(|e| panic!("{at}: {e}"));
                 for _ in 0..2 {
-                    let got = frame(&mut p);
+                    let got = sorted_words(&mut p);
                     assert_eq!((named(&got, "r"), named(&got, "seen")), (&expect(|v| v), &wide), "{at}");
                 }
                 assert!(held(&p).iter().any(|(e, parts)| e.starts_with(from) && parts == &["twice"]), "{at}: {:?}", held(&p));
@@ -1596,12 +1587,12 @@ fn a_node_made_anew_by_an_observation_keeps_its_state() {
             shows(s, &[("r", r)]);
         })
     };
-    let first = |p: &mut Program| named(&frame(p), "r")[0];
+    let first = |p: &mut Program| named(&sorted_words(p), "r")[0];
     let plain = text("kept", false);
     let (mut p, _) = compiled(&seen, &plain).unwrap();
     assert_eq!([first(&mut p), first(&mut p)], [1, 2]);
     observe(&mut p, &plain, "k.out", true).unwrap();
-    let got = frame(&mut p);
+    let got = sorted_words(&mut p);
     assert_eq!((named(&got, "r")[0], named(&got, "seen")), (3, &vec![3, 7]));
     observe(&mut p, &plain, "k.out", false).unwrap();
     assert_eq!(first(&mut p), 4);
@@ -1648,18 +1639,18 @@ fn an_input_s_edge_observed_while_running_holds_all_parts() {
                 let at = format!("{mark}, round {round}");
                 assert_eq!(p.input_element("i"), Ok(&without), "{at}");
                 p.set_input("i", &without, narrow.clone()).unwrap();
-                assert_eq!(frame(&mut p), [("s".into(), narrow.clone())], "{at}");
+                assert_eq!(sorted_words(&mut p), [("s".into(), narrow.clone())], "{at}");
                 // Waiting on the asynchronous edge.
                 p.set_input("i", &without, narrow.clone()).unwrap();
                 observe(&mut p, &text, "i.value", true).unwrap_or_else(|e| panic!("{at}: {e}"));
                 assert_eq!(p.input_element("i"), Ok(&with), "{at}");
                 for _ in 0..2 {
-                    let got = frame(&mut p);
+                    let got = sorted_words(&mut p);
                     assert_eq!((named(&got, "s"), named(&got, "seen")), (&vec![0; narrow.len()], &vec![]), "{at}");
                 }
                 assert!(p.set_input("i", &without, narrow.clone()).is_err(), "{at}");
                 p.set_input("i", &with, wide.clone()).unwrap();
-                let got = frame(&mut p);
+                let got = sorted_words(&mut p);
                 assert_eq!((named(&got, "s"), named(&got, "seen")), (&narrow, &wide), "{at}");
                 observe(&mut p, &text, "i.value", false).unwrap_or_else(|e| panic!("{at}: {e}"));
             }
@@ -1691,7 +1682,7 @@ fn a_producer_s_edge_observed_while_running_holds_all_parts() {
             let start = std::time::Instant::now();
             while !(value && shown) {
                 assert!(start.elapsed().as_secs() < 30, "{at}: never arrived");
-                let got = frame(p);
+                let got = sorted_words(p);
                 let a = named(&got, "a");
                 assert!(*a == expect(|v| v) || a.iter().all(|v| *v == 0), "{at}: {a:?}");
                 value |= *a == expect(|v| v);
@@ -1762,7 +1753,7 @@ fn open_functions_observed_while_running_hold_all_parts_over_the_state_they_had(
                     n += 1;
                     let count = if empty { 0 } else { n - late };
                     let want = if count == 0 { vec![0; PIXELS as usize] } else { expect(|v| v + count) };
-                    let got = frame(p);
+                    let got = sorted_words(p);
                     assert_eq!(*named(&got, "s"), want, "{at}, frame {n}");
                     want
                 };
@@ -1825,7 +1816,7 @@ fn open_functions_of_a_producer_observed_while_running_hold_all_parts() {
                 let (mut came, mut shown) = (0, 0);
                 while came < 3 || (seen && shown < 2) {
                     assert!(start.elapsed().as_secs() < 30, "{at}: {came} came, {shown} shown");
-                    let got = frame(p);
+                    let got = sorted_words(p);
                     let r = named(&got, "s");
                     let count = r.first().map_or(0, |v| v.saturating_sub(base(0)));
                     if count > 0 {
@@ -1879,7 +1870,7 @@ fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
         let mut n = 0;
         let mut step = |p: &mut Program, empty: bool, observed: bool, at: &str| {
             n += 1;
-            let got = frame(p);
+            let got = sorted_words(p);
             let count = if empty { 0 } else { n - late };
             assert_eq!(named(&got, "r")[0], count, "{at}, frame {n}");
             assert_eq!(*named(&got, "s"), expect(|v| v + n), "{at}, frame {n}");
@@ -1917,7 +1908,7 @@ fn an_observation_changes_every_producer_or_none() {
             let mut came = 0;
             while came < 3 {
                 assert!(start.elapsed().as_secs() < 30, "{at}: after {last}");
-                let v = named(&frame(p), "r")[0];
+                let v = named(&sorted_words(p), "r")[0];
                 if v > 0 {
                     assert!(if each { v == *last + 1 } else { v > *last }, "{at}: {v} after {last}");
                     *last = v;
@@ -1977,7 +1968,7 @@ fn an_observation_is_refused_where_a_run_under_way_fails() {
             let start = std::time::Instant::now();
             while !seen.held.load(Ordering::SeqCst) {
                 assert!(start.elapsed().as_secs() < 30, "{at}: no run");
-                frame(&mut p);
+                sorted_words(&mut p);
             }
             let before = held(&p);
             let asked = p.asked_in_runs();
@@ -2043,7 +2034,7 @@ fn a_provider_split_over_two_devices_joins_the_element_held() {
             return;
         };
         let want = if reader == "sum" { expect(|v| 3 * v + 1) } else { expect(|v| v) };
-        assert_eq!(frame(&mut prog), [("s".into(), want)], "{reader}");
+        assert_eq!(sorted_words(&mut prog), [("s".into(), want)], "{reader}");
         let all = sources.join("\n");
         assert_eq!(all.contains("One1"), reader == "sum", "{reader}:\n{all}");
     }
@@ -2068,7 +2059,7 @@ fn a_part_not_given_on_demand_is_refused_as_unfit() {
         shows(s, &[("s", sum)]);
     });
     let e = Program::compile_with(&g, &lib, Options::default()).err().expect("refused");
-    let said = e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
+    let said = said(&e);
     assert!(said.contains("does not give on demand"), "{said}");
     assert!(e.iter().all(|i| i.unfit), "{said}");
 }

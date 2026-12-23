@@ -134,11 +134,8 @@ fn one_chain(how: How, lit: bool) -> Graph {
 /// where a device does not open here.
 fn compiled(g: &Graph) -> Option<(Fed, Vec<String>)> {
     let sources = recorded::Sources::default();
-    match Program::compile_with(g, &recorded::library(&sources), Options { builds: Builds::Wait, ..Options::default() }) {
-        Err(e) if unopened(&e) => None,
-        Err(e) => panic!("{}\n{g}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")),
-        Ok(p) => Some((mr_testing::fed(p), std::mem::take(&mut *sources.lock().unwrap()))),
-    }
+    let p = mr_testing::made(g, &recorded::library(&sources), Options { builds: Builds::Wait, ..Options::default() })?;
+    Some((mr_testing::fed(p), std::mem::take(&mut *sources.lock().unwrap())))
 }
 
 /// Each output's words of one frame, by name.

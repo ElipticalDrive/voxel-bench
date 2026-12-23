@@ -103,8 +103,7 @@ impl From<&str> for Unmade {
 /// themselves.
 impl From<Vec<Invalid>> for Unmade {
     fn from(invalid: Vec<Invalid>) -> Unmade {
-        let text = invalid.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("; ");
-        Unmade { text, invalid }
+        Unmade { text: crate::compile::said(&invalid), invalid }
     }
 }
 
