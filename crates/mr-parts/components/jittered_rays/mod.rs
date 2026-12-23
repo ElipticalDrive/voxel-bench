@@ -162,7 +162,9 @@ mod tests {
                 seen.insert((grid, j));
                 for (px, screen) in [([0, 0], [7, 5]), ([6, 4], [7, 5]), ([3, 9], [16, 10])] {
                     let got: Hit<Full> = hits::<Full, Full, _, _>(&node, px, screen, &cam, &Echo);
-                    let want = cam.ray([px[0] * grid + j[0], px[1] * grid + j[1]], [screen[0] * grid, screen[1] * grid]);
+                    // The finer grid's ray, the footprint its pixel's.
+                    let fine = cam.ray([px[0] * grid + j[0], px[1] * grid + j[1]], [screen[0] * grid, screen[1] * grid]);
+                    let want = crate::cone::Cast { cone: cam.ray(px, screen).cone, ..fine };
                     assert_eq!(got, Echo.cast(&want, 1000.0).expect("a hit").placed(&want));
                     if grid == 1 {
                         let ray = cam.ray(px, screen);
