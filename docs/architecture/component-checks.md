@@ -44,8 +44,9 @@
     own declaration gives: each of its modes, and for a knob of numbers declared by both
     technique and reference under the same name, each end of its declared range that is not
     its default, the reference fed the same value. Knobs are varied one at a time from the
-    defaults (the modes' combinations as above), never as a product of numbers: a component
-    gains at most two settings per such knob. **◇** Each end is judged against the loss the
+    defaults, a knob's modes alike (each mode alone, every other knob at its default) and a
+    feature left out alone, never as a product: a component gains at most two settings per
+    such knob, one per other mode, one per feature. **◇** Each end is judged against the loss the
     component states alone (exact where it states none; no wrong element and no rounding
     beyond its bound where it states rounding; any score where it is lossy by design), its
     reference at that value, and is never recorded (owner, 2026-12-22). No value inside a range is special (owner, 2026-12-13): a knob has no on/off

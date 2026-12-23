@@ -1771,23 +1771,38 @@ pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -
     c.inputs[i].within.iter().filter(|w| w.holds(&set, default)).map(|w| w.region.at(value)).collect()
 }
 
-/// Every combination of the modes `c`'s knobs declare but its corner cases, one mode per such knob (one empty
-/// combination when none declares any); each with and without each feature a port of `c`
-/// exists only with (without: the feature's name, mode `without`; with: not named).
+/// The sets of modes `c` is checked at, linear in its knobs' modes and its features: first its
+/// defaults ([`defaults`]: every feature a port of `c` exists only with kept), then each other
+/// mode a knob declares, that knob alone so set, then each such feature left out alone (its
+/// name, mode `without`). One knob or feature more adds its own sets, never a product: no two
+/// are varied together.
 fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
-    let mut sets = vec![vec![]];
-    // A corner case it decides is no ordinary mode: set as a technique keeps it, not swept.
-    for k in c.knobs.iter().filter(|k| !k.modes.is_empty() && !c.cases.decides.iter().any(|d| d.knob == k.name)) {
-        sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| k.modes.iter().map(move |m| set.iter().copied().chain([(k.name, *m)]).collect())).collect();
+    let base = defaults(c);
+    let mut sets = vec![base.clone()];
+    for (i, (k, at)) in base.iter().enumerate() {
+        let modes = c.knobs.iter().find(|d| d.name == *k).map_or(&[][..], |d| d.modes);
+        for m in modes.iter().filter(|m| m.name != at.name) {
+            let mut set = base.clone();
+            set[i].1 = *m;
+            sets.push(set);
+        }
     }
     let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(crate::Port::features).map(|f| f.name).collect();
     features.sort();
     features.dedup();
     for f in features {
         const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
-        sets = sets.into_iter().flat_map(|set: Vec<(&'static str, Mode)>| [set.clone(), set.into_iter().chain([(f, WITHOUT)]).collect()]).collect();
+        sets.push(base.iter().copied().chain([(f, WITHOUT)]).collect());
     }
     sets
+}
+
+/// Each knob of `c` declaring modes but a corner case's (set as a technique keeps it, not
+/// swept) at the mode of its default value, else its first, in their declared order.
+fn defaults(c: &Component) -> Vec<(&'static str, Mode)> {
+    let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
+    let at = |k: &crate::KnobDecl| *k.modes.iter().find(|m| m.value == k.default).unwrap_or(&k.modes[0]);
+    c.knobs.iter().filter(|k| !k.modes.is_empty() && !case(k)).map(|k| (k.name, at(k))).collect()
 }
 
 /// Whether a score of `c` at `modes` is judged as one at a knob's end (`end`: it is one): so is
@@ -1820,12 +1835,7 @@ const ENDS: [&str; 2] = ["lowest", "highest"];
 /// of its default value, else its first) and no feature left out.
 fn ends(c: &Component, r: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
-    let base: Vec<(&'static str, Mode)> = c
-        .knobs
-        .iter()
-        .filter(|k| !k.modes.is_empty() && !case(k))
-        .map(|k| (k.name, *k.modes.iter().find(|m| m.value == k.default).unwrap_or(&k.modes[0])))
-        .collect();
+    let base = defaults(c);
     let shared = |k: &&crate::KnobDecl| k.modes.is_empty() && !case(k) && r.knobs.iter().any(|d| d.name == k.name && d.modes.is_empty());
     let mut sets = vec![];
     for k in c.knobs.iter().filter(shared) {
