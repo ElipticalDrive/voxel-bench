@@ -6,6 +6,9 @@
 //! What it cannot write plainly it refuses, at the line in question: a value that is no
 //! literal, a call in a loop or a closure, an object bound to no name of its own, a statement
 //! that makes more than what is taken out.
+//!
+//! Source lines copied from a program are pasted at the end of the function building the
+//! structure ([`Source::paste`]): on its structure, under names of their own.
 use std::ops::Range;
 
 use proc_macro2::{LineColumn, Span};
@@ -99,8 +102,9 @@ struct Stmt {
     at: Range<usize>,
     /// Its expression (of a `let`, what it is bound to).
     expr: Range<usize>,
-    /// The name a `let` binds, where it binds one plain name.
+    /// The name a `let` binds, where it binds one plain name, and where it is.
     binds: Option<String>,
+    bound: Option<Range<usize>>,
     block: usize,
     looped: bool,
 }
@@ -116,6 +120,11 @@ pub struct Source<'t> {
     names: Vec<(String, Range<usize>)>,
     /// The bodies of its functions.
     bodies: Vec<Range<usize>>,
+    /// The names of its functions, constants and statics.
+    items: Vec<String>,
+    /// Of each function taking a structure (`&Structure`), the name of that parameter and
+    /// the function's body.
+    structures: Vec<(String, Range<usize>)>,
 }
 
 /// The methods of an object made (a node, an input, a unit, a group) that give another: every
@@ -135,7 +144,7 @@ impl<'t> Source<'t> {
     pub fn read(text: &'t str) -> Result<Source<'t>, String> {
         let file = syn::parse_file(text).map_err(|e| format!("line {}: it does not read as Rust: {e}", e.span().start().line))?;
         let lines = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-        let mut s = Source { text, lines, calls: vec![], stmts: vec![], names: vec![], bodies: vec![] };
+        let mut s = Source { text, lines, calls: vec![], stmts: vec![], names: vec![], bodies: vec![], items: vec![], structures: vec![] };
         let mut walk = Walk { s: &mut s, looped: 0, blocks: 0 };
         walk.visit_file(&file);
         Ok(s)
@@ -335,6 +344,83 @@ impl<'t> Source<'t> {
         }
     }
 
+    /// The splice pasting `lines` (statements calling on a structure, as copied from a
+    /// program) on lines of their own at the end of the first function here taking a
+    /// structure: they call on its structure; a name they bind that is used there already is
+    /// bound under a free one (`cam2`), and a name they give (`named`) that `taken` says is
+    /// taken, or that they give twice, is made free so too. Refused at the line of `lines` in
+    /// question: where they do not read as Rust statements, or use a plain name (not a type's or
+    /// a constant's) that neither they nor that function bind.
+    pub fn paste(&self, lines: &str, taken: impl Fn(&str) -> bool) -> Result<Splice, Refused> {
+        let Some((structure, body)) = self.structures.first().cloned() else {
+            return Err((1, "no function of the program takes a structure (`s: &Structure`): pasted in the source".into()));
+        };
+        let wrapped = format!("fn pasted() {{\n{lines}\n}}\n");
+        let line = |e: syn::Error| (e.span().start().line.saturating_sub(1).max(1) as u32, format!("it does not read as Rust statements: {e}"));
+        syn::parse_file(&wrapped).map_err(line)?;
+        let pasted = Source::read(&wrapped).map_err(|e| (1, e))?;
+        let at = |b: usize| pasted.line(b) - 1;
+        let within = |r: &Range<usize>| body.contains(&r.start);
+        let bound_here = |n: &str| n == structure || self.stmts.iter().any(|s| s.binds.as_deref() == Some(n) && within(&s.at));
+        let used_here = |n: &str| bound_here(n) || self.names.iter().any(|(m, r)| m == n && within(r)) || self.items.iter().any(|i| i == n);
+        let binds: Vec<(&str, &Range<usize>)> = pasted.stmts.iter().filter_map(|s| Some((s.binds.as_deref()?, s.bound.as_ref()?))).collect();
+        let mut splices = vec![];
+        // Its own names, bound under free ones.
+        let mut given: Vec<String> = vec![];
+        for (name, r) in &binds {
+            let free = |n: &str| !used_here(n) && !binds.iter().any(|b| b.0 == n && b.0 != *name) && !given.iter().any(|g| g == n);
+            let to = (1..).map(|i| if i == 1 { name.to_string() } else { format!("{name}{i}") }).find(|n| free(n)).unwrap();
+            if to != *name {
+                splices.push(Splice { at: (*r).clone(), with: to.clone() });
+                let uses = pasted.names.iter().filter(|(n, _)| n == name);
+                splices.extend(uses.map(|(_, r)| Splice { at: r.clone(), with: to.clone() }));
+            }
+            given.push(to);
+        }
+        // The names it uses and does not bind: its structure, or what that function binds.
+        const MAKES: [&str; 6] = ["node", "own_node", "input", "unit", "output", "group"];
+        for (name, r) in pasted.names.iter().filter(|(n, _)| !binds.iter().any(|b| b.0 == n)) {
+            let calls = pasted.calls.iter().any(|c| c.receiver_name.as_deref() == Some(name) && c.receiver == *r && MAKES.contains(&c.method.as_str()));
+            if calls {
+                splices.push(Splice { at: r.clone(), with: structure.clone() });
+            } else if name.starts_with(|c: char| c.is_lowercase() || c == '_') && name != "self" && !used_here(name) {
+                return Err((at(r.start), format!("`{name}` is bound neither in what is pasted nor where it goes: paste what makes it with it")));
+            }
+        }
+        // The names it gives, free.
+        let mut named: Vec<String> = vec![];
+        for c in pasted.calls.iter().filter(|c| c.method == "named") {
+            let Some((arg, words)) = c.args.first().and_then(|a| Some((a, a.words.as_deref()?))) else { continue };
+            let free = |n: &str| !taken(n) && !named.iter().any(|m| m == n);
+            let to = (1..).map(|i| if i == 1 { words.to_string() } else { format!("{words}{i}") }).find(|n| free(n)).unwrap();
+            if to != words {
+                splices.push(Splice { at: arg.at.clone(), with: format!("{to:?}") });
+            }
+            named.push(to);
+        }
+        let text = made(&wrapped, splices).0;
+        let inner = &text["fn pasted() {\n".len()..text.len() - "\n}\n".len()];
+        // Indented as the statements there are, below the last of them.
+        let close = body.end - 1;
+        let start = self.text[..close].rfind('\n').map_or(0, |i| i + 1);
+        let brace: String = self.text[start..close].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let outer = |s: &&Stmt| !self.stmts.iter().any(|o| o.at != s.at && o.at.start <= s.at.start && s.at.end <= o.at.end && within(&o.at));
+        let last = self.stmts.iter().filter(|s| within(&s.at)).filter(outer).max_by_key(|s| s.at.start);
+        let indent = match last {
+            Some(s) => {
+                let from = self.text[..s.at.start].rfind('\n').map_or(0, |i| i + 1);
+                self.text[from..].chars().take_while(|c| *c == ' ' || *c == '\t').collect()
+            }
+            None => format!("{brace}    "),
+        };
+        let common = inner.lines().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+        let put: String = inner.lines().map(|l| if l.trim().is_empty() { "\n".into() } else { format!("{indent}{}\n", &l[common..]) }).collect();
+        Ok(match self.text[start..close].trim().is_empty() {
+            true => Splice { at: start..start, with: put },
+            false => Splice { at: close..close, with: format!("\n{put}{brace}") },
+        })
+    }
+
     /// `name` as a Rust name not used in the function holding `stmt`.
     fn free_name(&self, name: &str, stmt: &Stmt) -> String {
         let mut base: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
@@ -393,6 +479,21 @@ struct Walk<'a, 't> {
     blocks: usize,
 }
 
+impl Walk<'_, '_> {
+    /// Notes the parameter of `sig` taking a structure (`&Structure`), if any, over `body`.
+    fn structure(&mut self, sig: &syn::Signature, body: &Range<usize>) {
+        for input in &sig.inputs {
+            let syn::FnArg::Typed(t) = input else { continue };
+            let (Pat::Ident(p), syn::Type::Reference(r)) = (&*t.pat, &*t.ty) else { continue };
+            if let syn::Type::Path(path) = &*r.elem
+                && path.path.segments.last().is_some_and(|s| s.ident == "Structure")
+            {
+                self.s.structures.push((p.ident.to_string(), body.clone()));
+            }
+        }
+    }
+}
+
 impl<'ast> Visit<'ast> for Walk<'_, '_> {
     fn visit_block(&mut self, b: &'ast syn::Block) {
         self.blocks += 1;
@@ -401,7 +502,7 @@ impl<'ast> Visit<'ast> for Walk<'_, '_> {
             let (expr, binds) = match stmt {
                 SynStmt::Local(l) => {
                     let binds = match &l.pat {
-                        Pat::Ident(p) if p.subpat.is_none() => Some(p.ident.to_string()),
+                        Pat::Ident(p) if p.subpat.is_none() => Some((p.ident.to_string(), self.s.range(p.ident.span()))),
                         _ => None,
                     };
                     (l.init.as_ref().map(|i| self.s.range(i.expr.span())), binds)
@@ -411,7 +512,8 @@ impl<'ast> Visit<'ast> for Walk<'_, '_> {
             };
             if let Some(expr) = expr {
                 let at = self.s.range(stmt.span());
-                self.s.stmts.push(Stmt { at, expr, binds, block, looped: self.looped > 0 });
+                let (binds, bound) = binds.unzip();
+                self.s.stmts.push(Stmt { at, expr, binds, bound, block, looped: self.looped > 0 });
             }
         }
         syn::visit::visit_block(self, b);
@@ -419,14 +521,27 @@ impl<'ast> Visit<'ast> for Walk<'_, '_> {
 
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
         let body = self.s.range(f.block.span());
+        self.s.items.push(f.sig.ident.to_string());
+        self.structure(&f.sig, &body);
         self.s.bodies.push(body);
         syn::visit::visit_item_fn(self, f);
     }
 
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
         let body = self.s.range(f.block.span());
+        self.structure(&f.sig, &body);
         self.s.bodies.push(body);
         syn::visit::visit_impl_item_fn(self, f);
+    }
+
+    fn visit_item_const(&mut self, c: &'ast syn::ItemConst) {
+        self.s.items.push(c.ident.to_string());
+        syn::visit::visit_item_const(self, c);
+    }
+
+    fn visit_item_static(&mut self, c: &'ast syn::ItemStatic) {
+        self.s.items.push(c.ident.to_string());
+        syn::visit::visit_item_static(self, c);
     }
 
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
@@ -612,6 +727,24 @@ mod tests {
         assert_eq!(text, gone.iter().fold(PROGRAM.to_string(), |t, g| t.replacen(g, "", 1)));
         // In a loop: refused.
         assert!(s.remove(at(PROGRAM, "node(\"tint_maker", 0), &[]).unwrap_err().1.contains("loop"));
+    }
+
+    #[test]
+    fn source_lines_are_pasted_on_the_structure_under_names_of_their_own() {
+        let s = Source::read(PROGRAM).unwrap();
+        let lines = "  let cam = st.node(\"eye_maker\").named(\"cam\");\n  let near = st.node(\"ray_maker\").named(\"near\");\n  near.read(\"lens\", cam.out(\"lens\"));\n  near.read(\"view\", view);";
+        let taken = |n: &str| ["cam", "view", "raster"].contains(&n);
+        let text = after(vec![s.paste(lines, taken).unwrap()]);
+        let put = "        s.output(raster.out(\"hits\")).named(\"hits\");\n        let cam2 = s.node(\"eye_maker\").named(\"cam2\");\n        let near = s.node(\"ray_maker\").named(\"near\");\n        near.read(\"lens\", cam2.out(\"lens\"));\n        near.read(\"view\", view);\n    }\n}\n";
+        assert!(text.ends_with(put), "{text}");
+        Source::read(&text).unwrap();
+        // A name neither bound there nor pasted with it; what is no Rust.
+        assert_eq!(s.paste("let a = s.node(\"x\");\na.read(\"in\", elsewhere.out(\"o\"));", taken).unwrap_err().0, 2);
+        assert_eq!(s.paste("let a = s.node(\"x\");\nlet = ;", taken).unwrap_err().0, 2);
+        // Into an empty function.
+        let empty = "impl Build for R {\n    fn build(&self, s: &Structure) {\n    }\n}\n";
+        let text = made(empty, vec![Source::read(empty).unwrap().paste("let a = t.node(\"x\");", |_| false).unwrap()]).0;
+        assert_eq!(text, "impl Build for R {\n    fn build(&self, s: &Structure) {\n        let a = s.node(\"x\");\n    }\n}\n");
     }
 
     #[test]

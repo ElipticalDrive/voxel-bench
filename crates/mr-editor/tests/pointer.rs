@@ -202,13 +202,10 @@ fn the_menus_of_background_and_node_do_what_they_say() {
         assert_ne!(h.text(), was, "{entry}");
         undo(&mut h);
     }
-    h.run(&format!("pick node {}", walk_id()));
-    h.frame(vec![Event::Copy]);
-    h.frames(3);
+    // Pasting: what was copied, source lines; nothing was.
     h.menu(EMPTY);
     h.press("paste");
-    assert_eq!(h.graph().nodes.len(), 6);
-    undo(&mut h);
+    assert_eq!(h.text(), was);
     // A node's.
     let menu = |h: &mut Hand, n: &str| {
         let p = h.find(n).center();
@@ -440,13 +437,14 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
     let was = h.text();
     let p = h.find(&walk_id()).center();
     h.click(p);
+    // Copied and pasted: source lines, which a structure made here has none of.
+    let refused = |h: &Hand, what: &str| h.app.editor.refused.as_ref().is_some_and(|r| r.contains(what));
     h.frame(vec![Event::Copy]);
     h.frames(2);
-    let text = format!("node {} = {}\n", walk_id(), spine(mr_testing::walk).component);
-    h.frame(vec![Event::Paste(text)]);
+    assert!(refused(&h, "no source"), "{:?}", h.app.editor.refused);
+    h.frame(vec![Event::Paste(format!("let more = s.node({:?});", spine(mr_testing::walk).component))]);
     h.frames(6);
-    assert_eq!(h.graph().nodes.len(), 6, "{}", h.text());
-    h.ctrl(Key::Z);
+    assert!(refused(&h, "this has none"), "{:?}", h.app.editor.refused);
     assert_eq!(h.text(), was);
     let p = h.find(&walk_id()).center();
     h.click(p);

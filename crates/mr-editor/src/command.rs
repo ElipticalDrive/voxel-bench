@@ -182,8 +182,8 @@ pub enum Command {
     Drag(Option<Drag>),
     /// Keeps what is selected, to be pasted.
     Copy,
-    /// Pastes what was copied last, or the graph text given; a single node at a place.
-    Paste { text: Option<String>, at: Option<[f32; 2]> },
+    /// Pastes the source lines copied last, or those given, into the program's source.
+    Paste { text: Option<String> },
     /// Another of what is selected, beside it.
     Duplicate,
     /// Shows an edge in the view: observed, a tile its own.
@@ -412,7 +412,7 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["remove-output", n] => Edit::RemoveOutput { name: s(n) },
         ["rename-output", n, to] => Edit::RenameOutput { name: s(n), to: s(to) },
         ["output-from", n, from] => Edit::SetOutputFrom { name: s(n), from: end(from)? },
-        ["insert", ..] => Edit::Insert(Box::new(mr_core::Graph::parse_in(&lines(rest), &mr_parts::library())?)),
+        ["insert", ..] => Edit::Paste(lines(rest)),
         ["describe", ..] => Edit::Describe(lines(rest)),
         ["replace", ..] => Edit::Replace(lines(rest)),
         _ => return Ok(None),
@@ -641,8 +641,7 @@ impl Command {
             ["drag", "-"] => Command::Drag(None),
             ["drag", w @ ..] => Command::Drag(Some(drag(w)?)),
             ["copy"] => Command::Copy,
-            ["paste"] => Command::Paste { text: None, at: None },
-            ["paste", x, y] => Command::Paste { text: None, at: Some(place(x, y)?) },
+            ["paste"] => Command::Paste { text: None },
             ["duplicate"] => Command::Duplicate,
             ["cap", v] => Command::Cap(number(v)?),
             ["want", v] => Command::Want(number(v)?),

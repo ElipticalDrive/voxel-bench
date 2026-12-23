@@ -1172,16 +1172,39 @@ fn wires_give_way_and_stand_beside() {
 }
 
 #[test]
-fn copied_nodes_are_pasted_under_names_of_their_own() {
+fn copied_nodes_are_their_source_lines_and_duplicated_under_names_of_their_own() {
+    // Of a shipped program, what is copied is the lines of its source that made what is
+    // selected; it takes no paste.
+    let mut e = Editor::launched(Launch::TestThread);
+    make(&mut e, &["open spine-gpu"]);
+    let g = e.shown().unwrap().doc.graph().clone();
+    let inside = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.from.node) && g.nodes.iter().any(|n| n.id == e.to.node)).unwrap();
+    let nodes = [&inside.from.node, &inside.to.node];
+    make(&mut e, &[&format!("pick node {}", nodes[0]), &format!("pick-also node {}", nodes[1]), "copy"]);
+    let source = mr_parts::program("spine-gpu").unwrap().text;
+    let made = |id: &str| g.nodes.iter().find(|n| n.id == id).unwrap().places.made.unwrap().line as usize;
+    let mut lines: Vec<usize> = nodes.iter().map(|id| made(id)).collect();
+    lines.sort_unstable();
+    let want: Vec<&str> = lines.iter().map(|&l| source.lines().nth(l - 1).unwrap()).collect();
+    assert_eq!(e.to_clipboard.take().unwrap(), want.join("\n"));
+    e.push(Command::parse("paste").unwrap());
+    assert!(e.settle().concat().contains(mr_editor::doc::READ_ONLY));
+    // A structure made here has no source: nothing is copied from it, nor pasted into it;
+    // what is selected is duplicated under names of its own.
     let mut app = App::new(&[graph_file("spine-gpu")], None, Launch::TestThread);
     app.editor.frame();
     let g = app.editor.shown().unwrap().doc.graph().clone();
-    let inside = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.from.node) && g.nodes.iter().any(|n| n.id == e.to.node)).unwrap();
-    let nodes = [&inside.from.node, &inside.to.node];
     step(&mut app, &format!("pick node {}", nodes[0]));
     step(&mut app, &format!("pick-also node {}", nodes[1]));
-    for line in ["copy", "paste", "paste"] {
-        step(&mut app, line);
+    app.editor.push(Command::Copy);
+    assert!(app.editor.frame()[0].contains("no source"));
+    app.editor.push(Command::Paste { text: Some("let a = s.node(\"dda\");".into()) });
+    assert!(app.editor.frame()[0].contains("this has none"));
+    for _ in 0..2 {
+        app.editor.push(Command::Duplicate);
+        assert_eq!(app.editor.frame(), Vec::<String>::new());
+        step(&mut app, &format!("pick node {}", nodes[0]));
+        step(&mut app, &format!("pick-also node {}", nodes[1]));
     }
     let now = app.editor.shown().unwrap().doc.graph().clone();
     assert_eq!((now.nodes.len(), now.edges.len(), &now.topology.units), (g.nodes.len() + 4, g.edges.len() + 2, &g.topology.units));
@@ -1192,21 +1215,6 @@ fn copied_nodes_are_pasted_under_names_of_their_own() {
             assert_eq!(mr_core::graph::NodeSpec { id: id.to_string(), ..copy }, of(id), "{k}");
         }
     }
-    app.editor.push(Command::Paste { text: None, at: None });
-    app.editor.frame();
-    let pasted = app.editor.shown().unwrap().selected.clone();
-    assert_eq!(pasted.len(), 2);
-    app.editor.push(Command::Duplicate);
-    assert_eq!(app.editor.frame(), Vec::<String>::new());
-    assert_eq!(app.editor.shown().unwrap().doc.graph().nodes.len(), now.nodes.len() + 4);
-    // Into another graph, with its unit; what is no graph is refused.
-    step(&mut app, "new");
-    step(&mut app, "paste");
-    let other = app.editor.shown().unwrap().doc.graph().clone();
-    assert_eq!((other.nodes.len(), other.edges.len()), (2, 1));
-    assert!(other.nodes.iter().all(|n| n.unit.as_ref().is_none_or(|k| other.topology.unit(k).is_some())));
-    app.editor.push(Command::Paste { text: Some("not a graph".into()), at: None });
-    assert_eq!(app.editor.frame().len(), 1);
 }
 
 #[test]

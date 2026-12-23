@@ -94,12 +94,13 @@ gestures](keys-and-gestures.md)):
   port, each wire there moved to another port it fits, or unbound.
 - *Selecting.* A click selects, Shift+click adds or takes away, Shift+drag on the background
   selects what a rectangle holds; dragging a selected node moves all that is selected.
-- *Copy, paste, duplicate, delete.* Ctrl+C copies the selected nodes with the units they use,
-  the edges among them and the output nodes showing them, as graph text on the clipboard (of a
-  program run by its host, the source lines that made them).
-  Ctrl+V pastes text from the clipboard (from here or another editor), renaming what is named
-  alike with a number; the right-click paste puts it at the pointer. Ctrl+D duplicates;
-  Delete removes the selection with its edges. These keys are the window's while a text is
+- *Copy, paste, duplicate, delete.* Ctrl+C copies the lines of the program's source that made
+  what is selected (of a shipped program too) to the clipboard. Ctrl+V pastes source lines from
+  the clipboard (from here or another editor) at the end of the function building the
+  structure, on its structure: a name bound or given there already is made free with a number;
+  a line using a name bound neither in what is pasted nor there is refused at its line. A
+  shipped program takes no paste. Ctrl+D duplicates; Delete removes the selection with its
+  edges. These keys are the window's while a text is
   not being typed; a tile that has the keyboard keeps its own keys.
 - *The Text pane.* A program's source (above); else the graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
   gives the graph's text back; a text that does not read is refused with its error in red, and

@@ -69,8 +69,8 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
     // The words a command takes, and an optional argument left out.
     make(e, &["palette collapse"]);
     assert_eq!(keys(&listed(e, "")), ["left", "right", "bottom"]);
-    make(e, &["palette paste"]);
-    assert_eq!(keys(&listed(e, "")), [AS_IT_IS]);
+    make(e, &["palette tour"]);
+    assert_eq!(keys(&listed(e, "")), ["do", "back", "leave", AS_IT_IS]);
     assert!(palette::args("ITEM X Y or -").iter().map(|a| &a.word).eq(["ITEM", "X", "Y"]));
 }
 

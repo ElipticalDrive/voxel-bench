@@ -397,6 +397,9 @@ pub enum Edit {
     Describe(String),
     /// A graph's units, nodes, groups, edges and outputs beside those there, none of a name taken.
     Insert(Box<Graph>),
+    /// Source lines (statements calling on a structure, as copied from a program) pasted into
+    /// a program's source ([`splice::Source::paste`]).
+    Paste(String),
     /// The whole graph, read from text.
     Replace(String),
     /// Several in order, as one.
@@ -686,6 +689,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
             }
         }
         Edit::Replace(text) => *c = Content::parse(text)?,
+        Edit::Paste(_) => return Err("source lines are pasted into a program's source; this has none".into()),
         Edit::Several(edits) => {
             for e in edits {
                 make(c, e)?;
@@ -928,10 +932,19 @@ impl Document {
         true
     }
 
+    /// Whether the file of a place, `file`, is its source's: a hosted program's file, or the
+    /// shipped program's own.
+    fn of_source(&self, file: &str) -> bool {
+        match (self.hosted(), self.shipped()) {
+            (Some(own), _) => in_file(file, own),
+            (None, Some(name)) => Path::new(file).ends_with(Path::new("programs").join(format!("{name}.rs"))),
+            (None, None) => false,
+        }
+    }
+
     /// The items its source made at `line` of its file: nodes, inputs and edges.
     pub fn made_on(&self, line: u32) -> Vec<Item> {
-        let Some(file) = self.hosted() else { return vec![] };
-        let at = |p: &mr_core::source::Places| p.made.is_some_and(|m| m.line == line && in_file(m.file, file));
+        let at = |p: &mr_core::source::Places| p.made.is_some_and(|m| m.line == line && self.of_source(m.file));
         let g = self.graph();
         let nodes = g.nodes.iter().filter(|n| at(&n.places)).map(|n| Item::Node(n.id.clone()));
         let inputs = g.inputs.iter().filter(|i| at(&i.places)).map(|i| Item::Input(i.name.clone()));
@@ -941,7 +954,6 @@ impl Document {
 
     /// The lines of its source's file that made `items`, in order, each once.
     pub fn lines_of(&self, items: &[Item]) -> Vec<u32> {
-        let Some(file) = self.hosted() else { return vec![] };
         let g = self.graph();
         let made = |item: &Item| match item {
             Item::Node(id) => g.nodes.iter().find(|n| n.id == *id).and_then(|n| n.places.made),
@@ -949,7 +961,7 @@ impl Document {
             Item::Edge(id) => g.edges.iter().find(|e| EdgeId::of(e) == *id).and_then(|e| e.places.made),
             Item::Output(_) => None,
         };
-        let mut lines: Vec<u32> = items.iter().filter_map(made).filter(|m| in_file(m.file, file)).map(|m| m.line).collect();
+        let mut lines: Vec<u32> = items.iter().filter_map(made).filter(|m| self.of_source(m.file)).map(|m| m.line).collect();
         lines.sort_unstable();
         lines.dedup();
         lines
@@ -961,10 +973,10 @@ impl Document {
         reasons.iter().filter_map(|r| Some((line_in(&r.at, file)?, r.reason.clone()))).collect()
     }
 
-    /// The text of the lines of its source that made `items`, as copied: the source in place of
-    /// graph text.
+    /// The text of the lines of its source that made `items`, as copied (of a shipped program
+    /// too); `None`: it has no source.
     pub fn source_lines(&self, items: &[Item]) -> Option<String> {
-        let code = self.code.as_ref().filter(|_| self.hosted.is_some())?;
+        let code = self.code.as_ref()?;
         let text: Vec<&str> = code.text.lines().collect();
         let lines = self.lines_of(items).into_iter().filter_map(|l| text.get(l as usize - 1).copied());
         Some(lines.collect::<Vec<_>>().join("\n"))
@@ -1219,6 +1231,11 @@ impl Document {
                 let i = g.inputs.iter().find(|i| i.name == *input).ok_or(format!("no input `{input}`"))?;
                 let made = plain(&Item::Input(input.clone()), Some(&i.places))?;
                 Ok((source.rename(made, named(Some(&i.places))?, to).map_err(at)?, None))
+            }
+            Edit::Paste(lines) => {
+                let given = |n: &str| free(g, n).is_err() || g.outputs.iter().any(|o| o.0 == n) || added(&Item::Node(n.into())).is_some();
+                let splice = source.paste(lines, given).map_err(|(line, why)| format!("line {line} of what is pasted: {why}"))?;
+                Ok((vec![splice], None))
             }
             Edit::Bind(id) => {
                 let to = node(&id.to.node)?;

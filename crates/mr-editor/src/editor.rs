@@ -755,18 +755,16 @@ impl Editor {
         Ok(())
     }
 
-    /// Puts the graph `more` beside what the shown one has, a single node of it at `at`.
-    fn paste(&mut self, more: &mr_core::Graph, at: Option<[f32; 2]>) -> Result<(), String> {
+    /// Puts the graph `more` beside what the shown one has (another of what is selected).
+    fn paste(&mut self, more: &mr_core::Graph) -> Result<(), String> {
         let open = self.get(&Which::Shown)?;
         let (edit, items) = gesture::paste(open.doc.graph(), more);
         open.doc.edit(&edit)?;
-        if let ([one], Some(at)) = (items.as_slice(), at) {
-            open.doc.layout.place(one.clone(), at);
-        }
         open.selected = items;
         self.steer();
         Ok(())
     }
+
 
     /// What is selected, its edges among them with it.
     fn selection(&mut self) -> Result<mr_core::Graph, String> {
@@ -1020,24 +1018,24 @@ impl Editor {
             Command::Drag(drag) => self.drag = drag,
             Command::Copy => {
                 let open = self.get(&Which::Shown)?;
-                // Of a program run by its host, the lines of its source that made what is selected.
+                // The lines of its source that made what is selected.
                 self.copied = match open.doc.source_lines(&open.selected) {
+                    Some(lines) if lines.is_empty() => return Err("no line of the source made what is selected".into()),
                     Some(lines) => lines,
-                    None => self.selection()?.text(),
+                    None => return Err("what is copied is its source's lines; this has no source".into()),
                 };
                 self.to_clipboard = Some(self.copied.clone());
             }
-            Command::Paste { text, at } => {
+            Command::Paste { text } => {
                 let text = text.unwrap_or_else(|| self.copied.clone());
-                let more = mr_core::Graph::parse_in(&text, &mr_parts::library()).map_err(|e| format!("what was copied is no graph text: {e}"))?;
-                if more == mr_core::Graph::default() {
+                if text.trim().is_empty() {
                     return Err("nothing was copied".into());
                 }
-                self.paste(&more, at)?;
+                self.get(&Which::Shown)?.doc.edit(&Edit::Paste(text))?;
             }
             Command::Duplicate => {
                 let part = self.selection()?;
-                self.paste(&part, None)?;
+                self.paste(&part)?;
             }
             Command::PickIn(which, item) => {
                 let at = self.find(&which)?;

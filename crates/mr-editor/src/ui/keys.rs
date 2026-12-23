@@ -408,7 +408,7 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
                 editor.push(Command::Copy);
             }
             if let Some(text) = PASTE.given(&events) {
-                editor.push(Command::Paste { text: Some(text), at: None });
+                editor.push(Command::Paste { text: Some(text) });
             }
             if DUPLICATE.taken(ctx) {
                 editor.push(Command::Duplicate);

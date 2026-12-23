@@ -511,6 +511,20 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     let removed = written.replacen(".named(\"cam\")", ".named(\"eye\")", 1);
     assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
 
+    // Source lines pasted at the end of the function building the structure, on its
+    // structure, a name bound and a name given there already made free; taken back; a line
+    // using a name bound nowhere refused at its line.
+    edit(&mut app, Edit::Paste("let cam = t.node(\"pinhole_camera\").named(\"eye\");\ncam.read(\"view\", view);".into()));
+    let put = "        let cam2 = s.node(\"pinhole_camera\").named(\"eye2\");\n        cam2.read(\"view\", view);\n    }\n";
+    let posterized = "        s.output(levels.out(\"posterized\")).named(\"posterized\");\n";
+    assert_eq!(text(&app), removed.replacen(&format!("{posterized}    }}\n"), &format!("{posterized}{put}"), 1), "{:?}", app.editor.refused);
+    app.editor.push(Command::Undo);
+    app.logic(&ctx);
+    assert_eq!(text(&app), removed);
+    edit(&mut app, Edit::Paste("let more = s.node(\"face_shade\");\nmore.read(\"hits\", nowhere.out(\"hits\"));".into()));
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.starts_with("line 2 of what is pasted: `nowhere`")), "{:?}", app.editor.refused);
+    assert_eq!(text(&app), removed);
+
     // Typing and canvas edits on one history, undone and made again in the order made.
     let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
     app.editor.push(Command::Code(Which::Shown, Typing::Text(typed.clone())));

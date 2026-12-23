@@ -105,7 +105,6 @@
 //! drag -
 //! copy
 //! paste
-//! paste 120 -40
 //! duplicate
 //! cap 60
 //! want -
@@ -321,7 +320,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("rewire", "A.out B.in C.out D.in", "take an edge to other ends likewise"),
     ("drag", "WHAT X Y or -", "hold a wire at a place of the canvas (`-`: let it go, nothing done)"),
     ("copy", "", "copy what is selected"),
-    ("paste", "[X Y]", "paste what was copied, at a place if given"),
+    ("paste", "", "paste the source lines copied last into the program's source"),
     ("duplicate", "", "another of what is selected"),
     ("cap", "FPS or -", "the frame cap (`-`: none)"),
     ("want", "FPS or -", "the rate wanted (`-`: none)"),
@@ -380,7 +379,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("check", "on/off/now", "the check after each compile; `now`: of the frame shown"),
     ("reference", "PATH or -", "the reference graph (`-`: the default, derived from the graph)"),
     ("describe", "TEXT", "the graph's description (`\\n` ends a line)"),
-    ("insert", "TEXT", "add a graph's text to what is there (`\\n` ends a line)"),
+    ("insert", "TEXT", "paste source lines into the program's source, as pasting does (`\\n` ends a line)"),
     ("replace", "TEXT", "the graph as that text says (`\\n` ends a line)"),
     ("wait", "N/compiled/SECONDS s", "N frames; until all graphs compiled or failed; that long"),
     ("window", "W H", "ask for that window size"),

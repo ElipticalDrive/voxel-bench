@@ -196,7 +196,7 @@ fn background(ui: &mut Ui, at: [f32; 2], given: &mut Given) {
     given.pick(ui, ADD_INPUT, Choice::Input { at }, Some(at));
     given.pick(ui, ADD_OUTPUT, Choice::Output { at }, Some(at));
     ui.separator();
-    given.entry(ui, "paste", [Command::Paste { text: None, at: Some(at) }]);
+    given.entry(ui, "paste", [Command::Paste { text: None }]);
 }
 
 fn node(ui: &mut Ui, graph: &Graph, item: &Item, at: Option<[f32; 2]>, given: &mut Given) {
