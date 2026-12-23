@@ -19,9 +19,74 @@ use mr_core::{Failure, Graph, InputElement, InputValue, Isolated, Options, Progr
 
 use crate::Fed;
 
-/// The reference renderer (one of [`crate::programs`], by name), where none is named for a
-/// pipeline.
-pub const REFERENCE: &str = "reference";
+/// The reference graph of the pipeline `graph`, derived from it, one rule by declared facts and
+/// never by a name: its ends, edges and groups as they are, each node a reference of its node
+/// type ([`mr_core::check::references_of`]) in place of its component, on the default unit and
+/// API, keeping the knobs that reference declares. A node that is a reference already, or
+/// that nothing is compared with (a source, a generator, a probe), stays as it is. Each port
+/// is the reference's of the same name and type, else its only one of that type; edges are
+/// marked as the pipeline's, but none asynchronous (a reference runs every value in turn), so
+/// with none of the knobs of that timing.
+/// What the pipeline is checked against where no reference graph is named for it.
+/// A node whose type has no reference, or a port the reference lacks, is an error naming it.
+pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, String> {
+    use mr_core::Meaning;
+    let made = lib.made();
+    let mut out = Graph { topology: Default::default(), ..graph.clone() };
+    // Per node swapped: its id and, per port name of the pipeline's, the reference's.
+    let mut ports: Vec<(String, Vec<(&'static str, &'static str)>)> = vec![];
+    for n in &mut out.nodes {
+        let c = mr_core::parts::component(lib, graph, n).ok_or(format!("node `{}`: no component `{}`", n.id, n.component))?;
+        let kept = c.inputs.is_empty() || mr_core::meta::meaning(lib, &c) != Some(Meaning::Compared);
+        (n.unit, n.api, n.on) = (None, None, vec![]);
+        if kept {
+            continue;
+        }
+        let found = mr_core::check::references_of(lib, &c);
+        let Some(&name) = found.first() else { return Err(format!("node `{}` ({}): no reference of its type", n.id, n.component)) };
+        if found.len() > 1 {
+            return Err(format!("node `{}` ({}): its type has references {found:?}", n.id, n.component));
+        }
+        let r = made.parts.iter().find(|p| p.name == name).map(|p| &p.component).expect("a reference is a part");
+        let mut map = vec![];
+        for (ours, theirs) in [(&c.inputs, &r.inputs), (&c.outputs, &r.outputs)] {
+            for p in ours.iter() {
+                let same = theirs.iter().find(|q| q.name == p.name && q.ty == p.ty);
+                let of_type: Vec<_> = theirs.iter().filter(|q| q.ty == p.ty).collect();
+                match same.or((of_type.len() == 1).then(|| of_type[0])) {
+                    Some(q) => map.push((p.name, q.name)),
+                    None => map.push((p.name, "")),
+                }
+            }
+        }
+        n.knobs.retain(|(k, _)| r.knobs.iter().any(|d| d.name == k));
+        ports.push((n.id.clone(), map));
+        n.component = name.to_string();
+    }
+    let mut lacking = None;
+    let mut port = |e: &mut mr_core::graph::End| {
+        let Some((_, map)) = ports.iter().find(|(id, _)| *id == e.node) else { return };
+        match map.iter().find(|(p, _)| *p == e.port) {
+            Some((_, q)) if !q.is_empty() => e.port = q.to_string(),
+            _ => lacking = lacking.take().or(Some(e.to_string())),
+        }
+    };
+    for e in out.edges.iter_mut() {
+        // Made synchronous, an edge loses the knobs of its timing.
+        if e.asynchronous {
+            (e.asynchronous, e.knobs) = (false, vec![]);
+        }
+        port(&mut e.from);
+        port(&mut e.to);
+    }
+    out.groups.iter_mut().flat_map(|g| &mut g.members).for_each(|(_, end)| port(end));
+    out.outputs.iter_mut().for_each(|(_, end)| port(end));
+    out.stated.iter_mut().for_each(|(end, _)| port(end));
+    match lacking {
+        Some(end) => Err(format!("`{end}`: the reference of its node has no port of its name and type")),
+        None => Ok(out),
+    }
+}
 
 /// Where the shipped file or directory `name` is: beside the executable, else in the source tree
 /// it was built from.

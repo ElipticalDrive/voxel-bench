@@ -20,13 +20,6 @@ pub fn shipped() -> Vec<(String, Graph)> {
     mr_parts::programs().iter().map(|p| (p.name.to_string(), graph(p.name))).collect()
 }
 
-/// The shipped reference graphs: those whose every node is a reference component.
-fn reference_graphs() -> Vec<(String, Graph)> {
-    let lib = mr_parts::library();
-    let reference = |c: &str| lib.component(c).and_then(|c| mr_core::meta::meaning(&lib, &c)) == Some(mr_core::Meaning::Reference);
-    shipped().into_iter().filter(|(_, g)| !g.nodes.is_empty() && g.nodes.iter().all(|n| reference(&n.component))).collect()
-}
-
 /// Whether `g`, made with the features its views request ([`mr_core::features::apply`]), has
 /// a node reading the part `part` (its last word, at any depth: `pictures` of
 /// `materials.pictures`) or a port of the stored type of that name.
@@ -42,79 +35,11 @@ pub fn reads_part(lib: &Library, g: &Graph, part: &str) -> bool {
     })
 }
 
-/// The shipped reference graph the graph `name`, `g`, is checked against, by declared facts,
-/// never by name: among the reference graphs with its ends ([`references_at_the_ends_of`]), the
-/// one holding, for each node of `g` whose references ([`mr_core::check::references_of`], or
-/// its own component) some of those graphs hold, one of them; of several, those with the
-/// fewest nodes answering to none of `g`'s (so where its techniques have no reference graph
-/// of their own, the plain one). None or several left: an error naming `name` and the
-/// candidates.
+/// The reference graph the graph `name`, `g`, is checked against: derived from `g` itself
+/// ([`mr_parts::pipeline::reference_of`]), said as `name`'s; why none, naming `name`.
 pub fn reference_of(name: &str, g: &Graph) -> Result<(String, Graph), String> {
-    let lib = mr_parts::library();
-    let at_the_ends = references_at_the_ends_of(g);
-    let answers = |n: &mr_core::graph::NodeSpec| -> Vec<String> {
-        let mut r: Vec<String> = lib.component(&n.component).map(|c| mr_core::check::references_of(&lib, &c)).unwrap_or_default().into_iter().map(String::from).collect();
-        r.push(n.component.clone());
-        r
-    };
-    let holds = |r: &Graph, names: &[String]| r.nodes.iter().any(|m| names.contains(&m.component));
-    let own: Vec<Vec<String>> = g.nodes.iter().map(answers).filter(|a| at_the_ends.iter().any(|(_, r)| holds(r, a))).collect();
-    let ends: Vec<String> = at_the_ends.iter().map(|r| r.0.clone()).collect();
-    let all: Vec<String> = g.nodes.iter().flat_map(answers).collect();
-    let extra = |r: &Graph| r.nodes.iter().filter(|m| !all.contains(&m.component)).count();
-    let mut found: Vec<(String, Graph)> = at_the_ends.into_iter().filter(|(_, r)| own.iter().all(|a| holds(r, a))).collect();
-    let least = found.iter().map(|r| extra(&r.1)).min().unwrap_or(0);
-    found.retain(|r| extra(&r.1) == least);
-    match found.len() {
-        1 => Ok(found.remove(0)),
-        0 if ends.is_empty() => Err(format!("{name}: no shipped reference graph has its ends")),
-        n => {
-            let by_facts: Vec<&String> = found.iter().map(|r| &r.0).collect();
-            Err(format!("{name}: {n} reference graphs hold its techniques' references {by_facts:?}, among those with its ends {ends:?}"))
-        }
-    }
-}
-
-/// The shipped reference graphs whose input and output nodes have the names (and the inputs
-/// the types) of `g`'s, each input feeding ports of the types `g`'s feeds and reading, of a type
-/// of members, at least the members `g`'s read: those [`reference_of`] chooses among.
-fn references_at_the_ends_of(g: &Graph) -> Vec<(String, Graph)> {
-    let lib = mr_parts::library();
-    // What each input of a graph feeds: per port fed, its type and the members it reads.
-    let fed = |g: &Graph, i: &mr_core::graph::InputSpec| -> Vec<(String, Vec<&'static str>)> {
-        let mut fed: Vec<(String, Vec<&'static str>)> = g
-            .edges
-            .iter()
-            .filter(|e| e.from.node == i.name)
-            .filter_map(|e| {
-                let n = g.nodes.iter().find(|n| n.id == e.to.node)?;
-                let c = mr_core::parts::component(&lib, g, n)?;
-                let p = c.inputs.iter().find(|p| p.name == e.to.port)?;
-                Some((p.ty_name.to_string(), p.reads.iter().map(|r| r.0).collect()))
-            })
-            .collect();
-        fed.sort();
-        fed.dedup();
-        fed
-    };
-    let names = |g: &Graph| {
-        let mut inputs: Vec<(String, String)> = g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
-        let mut outputs: Vec<String> = g.outputs.iter().map(|o| o.0.clone()).collect();
-        inputs.sort();
-        outputs.sort();
-        (inputs, outputs)
-    };
-    // A reference has the ends of `g` when it has its input and output nodes, and each input of
-    // it feeds ports of the types, reading at least the members, that `g`'s feeds: what it reads
-    // beyond (a feature `g` lacks) is a case `g` leaves out.
-    let covers = |r: &Graph| {
-        names(r) == names(g)
-            && g.inputs.iter().all(|i| {
-                let theirs = r.inputs.iter().find(|j| j.name == i.name).map(|j| fed(r, j)).unwrap_or_default();
-                fed(g, i).iter().all(|(ty, reads)| theirs.iter().any(|(t, rr)| t == ty && reads.iter().all(|m| rr.contains(m))))
-            })
-    };
-    reference_graphs().into_iter().filter(|(_, r)| covers(r)).collect()
+    let r = mr_parts::pipeline::reference_of(&mr_parts::library(), g).map_err(|e| format!("{name}: {e}"))?;
+    Ok((format!("{name}'s reference"), r))
 }
 
 /// The graph `program` builds, as a renderer's program does ([`Structure`]): how a test states

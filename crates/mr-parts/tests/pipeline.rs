@@ -1,7 +1,8 @@
-//! The check of a compiled pipeline as a black box ([`mr_parts::pipeline`]): every graph in
-//! the shipped ones with the reference renderer's ends is checked and its result read, a graph with
-//! other ends is said to be unchecked, and checked against each shipped reference graph with
-//! its ends (as a user names one); a technique planted broken inside a pipeline is caught at
+//! The check of a compiled pipeline as a black box ([`mr_parts::pipeline`]): every shipped graph
+//! is checked against the reference derived from its own nodes, every output within the bound
+//! recorded for it, at most the one its components state; a graph with other ends than the
+//! plain reference renderer's is said to be unchecked against that one (a user may name a
+//! reference graph for a pipeline); a technique planted broken inside a pipeline is caught at
 //! its ends; turned off, the reference runs not and the pipeline's frames are its own. The same
 //! check made where the program is out of reach ([`mr_parts::pipeline::side_by_side`]):
 //! renderers side by side on threads and in worker processes (this test binary run again,
@@ -45,9 +46,10 @@ fn checked_against(g: &Graph, lib: &Library, reference: Option<&Graph>) -> Resul
 }
 
 /// Runs `c` (`g` checked against `reference`) for [`FRAMES`] frames and asserts it compared
-/// every output, as checked beside: whether every output was the reference's in every frame,
-/// `None` where it was not compiled here.
-fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Option<bool> {
+/// every output, as checked beside: the largest difference of an element from the reference's
+/// over every output and frame, in rounding steps (0: every one equal), `None` where it was not
+/// compiled here.
+fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Option<u64> {
     for _ in 0..FRAMES {
         if let Err(f) = c.frame() {
             println!("{name}: not compiled here: {f}");
@@ -67,49 +69,76 @@ fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Opt
     assert_eq!(check.frames, FRAMES, "{name}: {}", check.said());
     assert!(!check.compared.is_empty() && check.compared.iter().all(|o| o.total > 0), "{name}: {}", check.said());
     println!("{name}: {}", check.said());
-    Some(check.compared.iter().all(|o| o.equal == o.total))
+    let (equal, total, largest) = measured(check);
+    Some(if equal == total { 0 } else { largest.expect("a difference in steps") })
 }
 
+/// Where the largest difference each shipped graph shows from its derived reference is
+/// recorded, in rounding steps: a line `GRAPH STEPS`, `#` starting a comment. The bound its
+/// components state ([`mr_testing::rounding_bound`]) is the most a record may allow; the record
+/// is what holds, so a graph equal to its reference stays held equal.
+const BOUNDS: &str = "records/pipeline-bounds.txt";
+
+/// The bounds recorded ([`BOUNDS`]): (graph, steps).
+fn recorded_bounds() -> Vec<(String, u64)> {
+    let text = std::fs::read_to_string(mr_parts::pipeline::shipped(BOUNDS)).unwrap_or_else(|e| panic!("{BOUNDS}: {e}"));
+    let line = |l: &str| {
+        let (g, steps) = l.split_once(char::is_whitespace).unwrap_or_else(|| panic!("{BOUNDS}: `{l}` is no `GRAPH STEPS`"));
+        (g.to_string(), steps.trim().parse().unwrap_or_else(|e| panic!("{BOUNDS}: `{l}`: {e}")))
+    };
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(line).collect()
+}
+
+/// Every shipped graph is checked against the reference derived from its own nodes
+/// ([`mr_parts::pipeline::reference_of`]: each a reference of its type), every output of it within
+/// the bound recorded for it ([`BOUNDS`]), which is within the bound its components state.
 #[test]
-fn every_graph_with_the_same_ends_is_checked() {
+fn every_graph_is_within_its_bound_of_its_derived_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    for n in &reference().nodes {
-        let meaning = lib.component(&n.component).and_then(|c| mr_core::meta::meaning(&lib, &c));
-        assert_eq!(meaning, Some(mr_core::Meaning::Reference), "the reference renderer's node `{}` is no reference component", n.id);
+    let recorded = recorded_bounds();
+    let shipped = mr_testing::shipped();
+    let (mut failed, mut checked_n) = (vec![], 0);
+    for (name, _) in recorded.iter().filter(|(r, _)| !shipped.iter().any(|(n, _)| n == r)) {
+        failed.push(format!("{name}: a bound recorded, but no such graph is shipped"));
     }
-    let (mut checked_n, mut unchecked_n, mut own_n) = (0, 0, 0);
-    for (name, g) in mr_testing::shipped() {
-        let mut c = match checked(&g, &lib, true) {
+    for (name, g) in &shipped {
+        let r = match mr_parts::pipeline::reference_of(&lib, g) {
+            Ok(r) => r,
+            Err(e) => {
+                failed.push(format!("{name}: no reference derived: {e}"));
+                continue;
+            }
+        };
+        for n in &r.nodes {
+            let meaning = lib.component(&n.component).and_then(|c| mr_core::meta::meaning(&lib, &c));
+            assert_ne!(meaning, Some(mr_core::Meaning::Compared), "{name}: its reference's node `{}` is no reference", n.id);
+        }
+        let c = match checked_against(g, &lib, Some(&r)) {
             Ok(c) => c,
             Err(e) => {
                 println!("{name}: not compiled here: {e}");
                 continue;
             }
         };
-        if let Some(why) = c.not_checked.clone() {
-            assert!(why.contains("node `"), "{name}: unchecked without naming the end: {why}");
-            let beside = c.pipeline.program.next_values().map(|ours| {
-                Check::beside(&g, &c.pipeline.program.stated(), &reference()).and_then(|mut b| b.compare(sized(&g), &ours))
-            });
-            assert!(!matches!(beside, Ok(Ok(()))), "{name}: unchecked, but checked beside");
-            println!("{name}: {why}");
-            unchecked_n += 1;
-            // Checked against its reference graph by declared facts, as a user names one.
-            let (r_name, r) = mr_testing::reference_of(&name, &g).unwrap_or_else(|e| panic!("{e}"));
-            let c = checked_against(&g, &lib, Some(&r)).unwrap();
-            assert!(c.not_checked.is_none(), "{name}: unchecked against {r_name}, whose ends it has: {:?}", c.not_checked);
-            own_n += usize::from(runs_checked(&format!("{name} against {r_name}"), &g, c, &r).is_some());
+        if let Some(why) = &c.not_checked {
+            failed.push(format!("{name}: not checked against its derived reference: {why}"));
             continue;
         }
-        let Some(equal) = runs_checked(&name, &g, c, &reference()) else { continue };
-        if name == "reference" || name == "spine" {
-            assert!(equal, "{name}: not the reference's");
-        }
+        let Some(shown) = runs_checked(name, g, c, &r) else { continue };
+        let stated = mr_testing::rounding_bound(&lib, g);
         checked_n += 1;
+        match recorded.iter().find(|(n, _)| n == name).map(|r| r.1) {
+            None => failed.push(format!("{name}: no bound recorded in {BOUNDS}; it shows `{name} {shown}`, {stated} stated")),
+            Some(b) if b > stated => failed.push(format!("{name}: {b} steps recorded, more than the {stated} its components state")),
+            Some(b) if shown > b => failed.push(format!("{name}: {shown} steps from its reference, {b} recorded")),
+            Some(b) if shown < b => println!("{name}: {shown} steps from its reference, {b} recorded: may be recorded closer"),
+            Some(_) => {}
+        }
     }
-    assert!(checked_n >= 2 && unchecked_n >= 1 && own_n >= 1, "{checked_n} checked, {unchecked_n} said unchecked, {own_n} against their own");
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(checked_n >= 2, "{checked_n} checked");
 }
 
 /// The first technique of `g` reading an input node fed a world with a function writing only
@@ -383,15 +412,15 @@ fn a_scatters_tie_is_adopted_by_the_reference() {
 }
 
 /// The plain reference renderer has no mesh: it decides none of the cases a pipeline with one
-/// states, and reads not its input. Checked against its reference graph by declared facts
-/// ([`mr_testing::reference_of`]), every case the pipeline's nodes state is one that graph decides, set on it or left free, and the
-/// result is clean.
+/// states, and reads not its input. Checked against the reference derived from its own nodes
+/// ([`mr_parts::pipeline::reference_of`]), every case the pipeline's nodes state is one that graph
+/// decides, set on it or left free, and the result is clean.
 #[test]
 fn a_mesh_pipelines_cases_are_decided_by_its_reference_graph() {
     let lib = mr_parts::library();
     for name in ["mesh", "spine-mesh"] {
         let g = graph(name);
-        let (_, named) = mr_testing::reference_of(name, &g).unwrap_or_else(|e| panic!("{e}"));
+        let named = mr_parts::pipeline::reference_of(&lib, &g).unwrap_or_else(|e| panic!("{name}: {e}"));
         let stated = compiled(&g, &lib).unwrap().stated();
         assert!(checked(&g, &lib, true).unwrap().not_checked.is_some_and(|why| why.contains("node `mesh")), "{name}");
         let plain = mr_core::check::adopt(&lib, &stated, &reference()).1;

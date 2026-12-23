@@ -181,9 +181,10 @@ fn a_renderer_is_given_by_its_name_alone() {
     }
 }
 
-/// The default reference is found wherever the command is run from.
+/// The default reference, derived from the pipeline's own nodes, is made wherever the command is
+/// run from.
 #[test]
-fn the_default_reference_is_found_from_another_directory() {
+fn the_default_reference_is_made_from_another_directory() {
     let out = std::env::temp_dir().join(format!("mr-cli-reference-{}.ppm", std::process::id()));
     let ran = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
         .args(["run", "spine", "32x20"])
@@ -194,7 +195,7 @@ fn the_default_reference_is_found_from_another_directory() {
         .unwrap();
     let _ = std::fs::remove_file(&out);
     let (said, why) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
-    assert!(ran.status.success() && said.contains("pipeline check against reference:"), "{said}{why}");
+    assert!(ran.status.success() && said.contains("pipeline check against spine's derived reference:"), "{said}{why}");
 }
 
 /// Without `--world`, a graph whose inputs several worlds could feed is refused, naming the

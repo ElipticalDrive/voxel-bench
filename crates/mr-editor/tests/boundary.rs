@@ -651,6 +651,9 @@ fn a_frame_is_checked_against_the_reference() {
     settled(&mut e, SIZE);
     make(&mut e, &["check now"]);
     assert_eq!(done(&mut e), [("image".into(), all, all)]);
+    // None named: the one derived from the graph.
+    make(&mut e, &["reference -", "check now"]);
+    assert_eq!(done(&mut e), [("image".into(), all, all)]);
     // Another reference; one that is none.
     make(&mut e, &["reference nothing.graph", "check now"]);
     until(&mut e, SIZE, "why not", |e| matches!(open(e).session.checked(), Some(Checked::Not(_))));

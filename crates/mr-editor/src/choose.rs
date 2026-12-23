@@ -719,7 +719,8 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
         Choice::Copy => files(o, false),
         Choice::Reference => {
             let now = o.around.reference();
-            let default = Entry { now: o.around.reference.is_none(), ..plain(NONE, "the default".into(), mr_parts::pipeline::REFERENCE.into()) };
+            let doc = "each node of the graph a reference of its type".to_string();
+            let default = Entry { now: o.around.reference.is_none(), ..plain(NONE, boundary::DERIVED.into(), doc) };
             let mut out = one("", "", vec![default]);
             out.extend(files(o, false));
             out.iter_mut().skip(1).flat_map(|g| &mut g.entries).for_each(|e| e.now = e.key == now && o.around.reference.is_some());

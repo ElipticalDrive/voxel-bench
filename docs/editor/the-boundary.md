@@ -41,8 +41,9 @@ leaves the editor running) and the compile options with their documentation (`fu
 in the background or waiting, `swap checks`, `for this machine`, `gates async`, `skip
 unchanged`, `join rounds on device`, `write changed words`); `checked`:
 `check` (the first frame after each compile is compared with a reference renderer, on a thread
-of its own, given every value the worlds gave), `reference` (a picker: the default, or a graph
-file), `check now` (C in the View) and its result: for each output the share equal to the
+of its own, given every value the worlds gave), `reference` (a picker: the default, derived
+from the graph, each node a reference of its type, or a graph file), `check now` (C in the
+View) and its result: for each output the share equal to the
 reference and each kind of difference with its count and largest, and for each corner case the
 graph's nodes state what was done: the mode the reference's knobs were set to, who disagrees on
 it (the reference's value stays), or that no reference node declares it. The result is also

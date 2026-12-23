@@ -355,11 +355,16 @@ impl Around {
         self.sinks.iter().find(|s| s.0 == output && matches!(s.1, Sink::File(_))).map(|s| &s.1)
     }
 
-    /// The reference graph: a shipped renderer's name, or a file.
+    /// The reference graph as said: the one named (a shipped renderer's name, or a file), else
+    /// the one derived from the graph ([`pipeline::reference_of`]).
     pub fn reference(&self) -> &str {
-        self.reference.as_deref().unwrap_or(pipeline::REFERENCE)
+        self.reference.as_deref().unwrap_or(DERIVED)
     }
 }
+
+/// The reference said where none is named: the one derived from the graph, each node a
+/// reference of its type ([`pipeline::reference_of`]).
+pub const DERIVED: &str = "the one derived from the graph";
 
 /// What a line of the boundary is drawn from, beside the graph and the library.
 #[derive(Clone, Copy)]
@@ -838,7 +843,10 @@ pub struct ToCheck {
 pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
     let checked = || -> Result<Option<Checked>, String> {
         let path = of.around.reference();
-        let reference = crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.0.graph;
+        let reference = match &of.around.reference {
+            Some(path) => crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.0.graph,
+            None => pipeline::reference_of(&mr_parts::library(), &of.graph)?,
+        };
         let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
         let mut before = Boundary::of(&of.graph, &mr_parts::library(), &Around { typed: vec![], ..(*of.around).clone() })?;
         let mut last = vec![];

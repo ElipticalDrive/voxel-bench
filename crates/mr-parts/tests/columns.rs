@@ -2,9 +2,9 @@
 //! reference walk over the voxel volume the same heightfield fills. The column march (one call
 //! per screen column, each pixel written once) is exact only for level cameras, the region it
 //! states for its exact mode (the component checks, `tests/references.rs`, sample it there);
-//! here whole images over views and both ways of treating tilted cameras. The other graphs
-//! are smoke runs, their components checked against their types' references by the
-//! component checks.
+//! here whole images over views and both ways of treating tilted cameras. Each graph at its
+//! own view is held to its reference by the pipeline check (`tests/pipeline.rs`), its components
+//! against their types' references by the component checks.
 use mr_testing::{frame, graph, images, knobbed, unopened};
 
 use mr_parts::image::Image;
@@ -209,30 +209,6 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
         assert!(tilted(16.0, &wide).unwrap().is_err_and(|e| e.starts_with("refused: ")), "{name}");
     }
 }
-
-/// The volume the top surface fills, read on the GPU (by a walk compiled there, next to the
-/// heightfield in the same node's code): the same image as the reference walk's on the CPU.
-#[test]
-fn filled_volume_on_the_gpu_matches_reference() {
-    let Some(s) = share_of("columns-filled-gpu", "columns-reference", &[]) else {
-        return;
-    };
-    assert_eq!(s, 1.0, "{:.3} % equal", 100.0 * s);
-}
-
-/// The per-pixel heightfield march (one ray per pixel, any camera), on the CPU and on the GPU
-/// (skipped where `gpu` cannot be opened): the same image as the reference walk over the
-/// volume the heightfield fills.
-#[test]
-fn heightfield_march_matches_reference() {
-    for name in ["heights", "heights-gpu"] {
-        let Some(s) = share_of(name, "columns-reference", &[]) else {
-            return;
-        };
-        assert_eq!(s, 1.0, "{name}: {:.3} % equal", 100.0 * s);
-    }
-}
-
 
 /// A tilted view (looking down at a slant, no lens shift), which the exact march refuses, made
 /// level by the view input's knob `level`: the march is used on it over a world it was not

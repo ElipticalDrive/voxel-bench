@@ -21,12 +21,19 @@
   pipeline for their sake. A test of a whole system, a graph with post effects run on its
   outputs, may be described by the user, as a kind of its own that is not the checking of a
   graph (owner, 2026-12-09).
+- A pipeline's reference graph is derived from the pipeline itself: each of its nodes replaced
+  by a reference of its node type, on the same ends and edges, by declared facts and never by
+  name; one per pipeline, so no reference graph is written per combination of techniques. It
+  checks the combination, it does not guarantee it: each node stays held to its own reference.
+  Correctness is tested only where it can be without the work growing beyond linear; testing
+  everything may be impossible (owner, 2026-12-22).
 - **◇** Which reference graph a graph is checked against is found by declared facts, never by
   name: among the reference graphs with its ends, those holding a reference of each of its
   techniques for which some such graph holds one, and of these the one adding the fewest nodes
   that are the reference of none of its nodes (where its techniques have no reference graph of
   their own, the plain one). None, or several, is an error naming the graph and the
-  candidates, never a silent choice.
+  candidates, never a silent choice. (Overruled 2026-12-22: the reference is derived from the
+  pipeline, above.)
 - The check sets the reference renderer to the corner-case policy the pipeline's techniques
   state: for each case on whose mode the pipeline's nodes that state one agree, every knob
   of that case the reference graph's nodes declare is set to that mode. Where they disagree

@@ -280,14 +280,20 @@ fn no_check() -> bool {
     std::env::args().any(|a| a == "--no-check")
 }
 
-/// The reference renderer's graph for the pipeline given as `graph`: the one named for it
-/// (`--reference-for=GRAPH=GRAPH`), else `--reference=GRAPH`, else the shipped one ([`mr_parts::pipeline::REFERENCE`]).
-fn reference(graph: &str) -> String {
+/// The reference graph named for the pipeline given as `graph`, an explicit override of the one
+/// derived from the pipeline ([`mr_parts::pipeline::reference_of`]): the one named for it
+/// (`--reference-for=GRAPH=GRAPH`), else `--reference=GRAPH`; `None` where none is named.
+fn named_reference(graph: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
     let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
     named("--reference-for=", &|rest| rest.rsplit_once('=').filter(|(g, _)| *g == graph).map(|(_, p)| p.to_string()))
         .or_else(|| named("--reference=", &|p| Some(p.to_string())))
-        .unwrap_or_else(|| mr_parts::pipeline::REFERENCE.to_string())
+}
+
+/// The reference renderer's graph for the pipeline given as `graph`, as said: the one named
+/// for it ([`named_reference`]), else the one derived from it.
+fn reference(graph: &str) -> String {
+    named_reference(graph).unwrap_or_else(|| format!("{graph}'s derived reference"))
 }
 
 /// Whether `--process` was given.
@@ -583,7 +589,13 @@ fn reference_graph(pipeline: &str) -> Option<Graph> {
     if no_check() {
         return None;
     }
-    match graph(&reference(pipeline)) {
+    let made = match named_reference(pipeline) {
+        Some(named) => graph(&named),
+        None => graph(pipeline).and_then(|g| {
+            mr_parts::pipeline::reference_of(&mr_parts::library(), &g).map_err(|e| format!("{pipeline}: {e}"))
+        }),
+    };
+    match made {
         Ok(r) => Some(r),
         Err(e) => {
             eprintln!("pipeline check: not made: {e}");

@@ -110,14 +110,11 @@ fn the_mesh_graph_equals_its_reference_on_cpu_and_gpu() {
 }
 
 /// The graph's own mesh (one triangle given in its text) shows: its image differs from the
-/// voxels alone and equals the reference's.
+/// voxels alone (that it is its reference's, the pipeline check holds: `tests/pipeline.rs`).
 #[test]
 fn the_graphs_own_triangle_shows() {
     let mut ours = program(&graph("spine-mesh", false)).unwrap();
-    let mut reference = program(&graph("spine-mesh-reference", false)).unwrap();
     let (a, _) = frame(&mut ours, None);
-    let (b, _) = frame(&mut reference, None);
-    assert_eq!(a.matching(&b), 1.0);
     let (voxels, _) = frame(&mut ours, Some(&[]));
     assert!(a.matching(&voxels) < 0.99, "the triangle covers some pixels");
 }
