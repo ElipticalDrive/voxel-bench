@@ -285,7 +285,7 @@ G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, co
 G10c p never  output_of("a timing", g)                        -- timings are measurements
 
 # Post-processing
-G7a o:12-09 never "post-processing is part of the renderer's graph"   -- replaces post-processing inside the graph of 2026-11-30; so the graph is the same whatever post-processing follows it
+G7a o:12-09 never "post-processing is part of the renderer's graph"   -- so the graph is the same whatever post-processing follows it
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
 G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
 G7q o:12-09 is "post-processing refines the constructed image and is no part of generating it (anti-aliasing, tone mapping, motion blur and the like)"

@@ -1,11 +1,11 @@
 ### Post-processing
 
-- Post-processing is no part of the renderer's graph (owner, 2026-12-09, replacing
-  post-processing inside the graph of 2026-11-30), so the graph is the same whatever
-  post-processing follows it. Every post effect (tone curves, depth of field, anti-aliasing,
-  history clamps, sharpening and the like) is a library component, checked against its
-  reference as every component is; the program runs them after the graph, in the order the
-  user chose, on what the graph gives out at its output nodes (colour, hits, distances).
+- Post-processing is no part of the renderer's graph (owner, 2026-12-09), so the graph is the
+  same whatever post-processing follows it. Every post effect (tone curves, depth of field,
+  anti-aliasing, history clamps, sharpening and the like) is a library component, checked
+  against its reference as every component is; the program runs them after the graph, in the
+  order the user chose, on what the graph gives out at its output nodes (colour, hits,
+  distances).
   History is the post effects' own state, not the graph's.
 - Post-processing refines the constructed image and is no part of generating it (anti-aliasing,
   tone mapping, motion blur and the like). Compositing constructs the frame, so it is rendering,
@@ -57,5 +57,4 @@
   as inputs are matched to worlds: where one edge could give it, the editor offers to add the
   output (a general output, named for what it gives, kept from then on); where several could,
   it names them and the user picks; where none can, the post effect is refused, naming what is
-  missing. Nothing edits a graph silently (owner, 2026-12-09, replacing the refusal of every
-  post effect whose input no output node gives).
+  missing. Nothing edits a graph silently (owner, 2026-12-09).
