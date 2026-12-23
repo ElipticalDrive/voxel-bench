@@ -842,6 +842,8 @@ fn a_source_opens_as_its_host_reports_it() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mr-parts/tests/sources/small.rs");
     let text = std::fs::read_to_string(&source).unwrap();
     let line = text.lines().position(|l| l.contains("s.node(\"face_raster\")")).unwrap() as u32 + 1;
+    // The host is built before the harness's clock starts: the editor then finds it cached.
+    mr_parts::host::build(&source).unwrap_or_else(|e| panic!("{e:?}"));
     let mut h = Hand::new("spine", "wait compiled\nshow inspector");
     h.run(&format!("open {}", source.display()));
     h.settle();
