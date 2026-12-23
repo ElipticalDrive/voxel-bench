@@ -18,6 +18,28 @@ their lines. On the canvas such a document takes knob changes alone (live, no bu
 edit is refused, naming the source line that made the node, edge or input it touches (or the
 file): its structure is edited in the source.
 
+**The source is the document.** Such a document is its source's text, shown in the Text pane
+(and in the graph pane's `📄 text`) in place of graph text, highlighted as Rust: typed there,
+undone there (the text's own Ctrl+Z while typing); 💾 Save (Ctrl+S) writes the file, and the file
+written is what is built and swapped in, as above. The pane says whether what runs is what is
+shown: `runs as shown`, `not saved` (what runs is the saved file's), `being built`, `does not
+build` (the program before runs) or `to be built`. A build's diagnostics stand at their lines
+(the place cargo gave), the line tinted red and the words after it, and listed above the text
+(a click puts the caret there). Choosing a node, input or edge on the canvas lights the line
+that made it and scrolls to it; the caret moved into a line that made nodes selects them on the
+canvas: by the places the structure recorded, the Rust never read. The text typed and not saved
+is the document's draft (it is there again after the editor did not end properly), `*` on its
+tab, and closing asks first. Ctrl+C on its canvas copies the source lines that made what is
+selected. Its file changed on disk under unsaved text is said in the pane and the log, and
+neither is written over: Save is refused until `take the file's` (the text typed dropped) or
+`keep mine` (saving then writes it over the file's) is chosen; with nothing typed, the file's is
+taken as it is. Save as writes the source to another `.rs` file, which is opened as its own
+document. A shipped program's source is shown read only, with one action, `open as my own
+copy`: it asks for a file name, writes the source there and opens that file, the user's own
+program to edit (a copy of a shipped program elsewhere is its own, not the shipped one). A
+shipped program's copy edited on the canvas is graph text, shown and saved as such.
+Commands: `source TEXT`, `source-keep file`, `source-keep mine`, `save`, `save-as PATH`.
+
 **On the canvas** (the full list of keys and gestures is under [Keys and
 gestures](keys-and-gestures.md)):
 
@@ -53,12 +75,13 @@ gestures](keys-and-gestures.md)):
 - *Selecting.* A click selects, Shift+click adds or takes away, Shift+drag on the background
   selects what a rectangle holds; dragging a selected node moves all that is selected.
 - *Copy, paste, duplicate, delete.* Ctrl+C copies the selected nodes with the units they use,
-  the edges among them and the output nodes showing them, as graph text on the clipboard.
+  the edges among them and the output nodes showing them, as graph text on the clipboard (of a
+  program run by its host, the source lines that made them).
   Ctrl+V pastes text from the clipboard (from here or another editor), renaming what is named
   alike with a number; the right-click paste puts it at the pointer. Ctrl+D duplicates;
   Delete removes the selection with its edges. These keys are the window's while a text is
   not being typed; a tile that has the keyboard keeps its own keys.
-- *The Text pane.* The graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
+- *The Text pane.* A program's source (above); else the graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
   gives the graph's text back; a text that does not read is refused with its error in red, and
   the graph stays as it was. When the graph changed meanwhile the pane says so.
 - *The Inspector.* What is selected in full: a node's component, node type, placement (unit,

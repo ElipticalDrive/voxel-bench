@@ -773,11 +773,13 @@ pub struct Session {
 }
 
 /// A program built from its Rust source by its host ([`mr_parts::host`]): the host, the
-/// structure its worker reported, and that worker, started with the default options.
+/// structure its worker reported, and that worker, started with the default options; the
+/// source's text it was built from.
 pub struct Source {
     pub host: Host,
     pub reported: Reported,
     pub started: Option<Worker>,
+    pub text: String,
 }
 
 /// What a source built anew is once its program is shown.
@@ -790,6 +792,8 @@ pub struct Rebuilt {
     /// The library it is shown and fed by ([`host::library`]).
     pub lib: Library,
     host: Host,
+    /// The source's text it was built from.
+    text: String,
 }
 
 /// How often a source's files are looked at.
@@ -801,8 +805,11 @@ struct Hosted {
     /// The structure as its worker last reported it (the knobs set since: [`Session::graph`]'s).
     base: Graph,
     watch: Watch,
-    /// The worker of a host built anew, until it reports its structure.
-    pending: Option<Pending>,
+    /// The worker of a host built anew, until it reports its structure, and the source's text
+    /// it was built from.
+    pending: Option<(Pending, String)>,
+    /// The source's text the program shown was built from.
+    runs: String,
 }
 
 /// A host built anew, its worker, and the structure that worker is to report.
@@ -813,12 +820,16 @@ struct Watch {
     stop: Arc<AtomicBool>,
     /// Building now.
     building: Arc<AtomicBool>,
-    built: Receiver<Result<Host, Vec<Diagnostic>>>,
+    /// Each build, with the source's text it read.
+    built: Receiver<(Result<Host, Vec<Diagnostic>>, String)>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Watch {
-    fn of(host: &Host) -> Watch {
+    /// Of `host`, built from the source's text `text`: the files' times are taken here, so a
+    /// change from now on is seen however late the thread starts; the source no longer `text`
+    /// already is built at the first look.
+    fn of(host: &Host, text: &str) -> Watch {
         let (stop, building) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (tell, built) = channel();
         let (source, mut files) = (host.source.clone(), host.sources.clone());
@@ -827,22 +838,35 @@ impl Watch {
         }
         let (stopped, busy) = (stop.clone(), building.clone());
         let stamps = |files: &[PathBuf]| files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect::<Vec<_>>();
+        let mut seen = stamps(&files);
+        if std::fs::read_to_string(&source).is_ok_and(|t| t != text) {
+            let at = files.iter().position(|f| *f == source).expect("pushed");
+            seen[at] = None;
+        }
         let thread = std::thread::Builder::new().name(format!("{} watched", source.display())).spawn(move || {
-            let mut seen = stamps(&files);
             while !stopped.load(Ordering::Relaxed) {
                 std::thread::sleep(WATCHED);
                 if stamps(&files) == seen {
                     continue;
                 }
-                // A file being written is read once it rested.
+                // A file being written is read once it rested; one written while it is built is
+                // seen at the next look (the times are taken before the build).
                 std::thread::sleep(WATCHED);
                 busy.store(true, Ordering::Relaxed);
+                seen = stamps(&files);
+                let text = std::fs::read_to_string(&source).unwrap_or_default();
                 let built = host::build(&source);
                 if let Ok(h) = &built {
-                    files.clone_from(&h.sources);
+                    let mut now = h.sources.clone();
+                    if !now.contains(&source) {
+                        now.push(source.clone());
+                    }
+                    // A file watched before keeps the time it had before the build.
+                    let had = |f: &PathBuf| files.iter().position(|g| g == f).map(|i| seen[i]);
+                    seen = now.iter().map(|f| had(f).unwrap_or_else(|| stamps(std::slice::from_ref(f))[0])).collect();
+                    files = now;
                 }
-                seen = stamps(&files);
-                let gone = tell.send(built).is_err();
+                let gone = tell.send((built, text)).is_err();
                 busy.store(false, Ordering::Relaxed);
                 if gone {
                     return;
@@ -908,8 +932,8 @@ impl Session {
     pub fn hosted(name: &str, mut source: Source, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         let (graph, lib) = (source.reported.graph.clone(), host::library(&source.reported));
         let mut s = Session::new(name, &graph, lib, around, drive, leaving);
-        let watch = Watch::of(&source.host);
-        s.hosted = Some(Hosted { host: source.host, base: graph, watch, pending: None });
+        let watch = Watch::of(&source.host, &source.text);
+        s.hosted = Some(Hosted { host: source.host, base: graph, watch, pending: None, runs: source.text });
         match source.started.take().filter(|_| around.options == Options::default()) {
             Some(worker) => s.run(Box::new(worker), vec![], drive),
             None => s.compile(drive),
@@ -981,14 +1005,14 @@ impl Session {
     fn rebuild(&mut self, drive: &Drive, say: &mut Vec<Said>) {
         let Some(h) = &mut self.hosted else { return };
         match h.watch.built.try_recv() {
-            Ok(Ok(host)) => {
+            Ok((Ok(host), text)) => {
                 let worker = host::start(&host, &self.around.options);
                 let reply = worker.structure();
-                if let Some((_, old, _)) = h.pending.replace((host, worker, reply)) {
+                if let Some(((_, old, _), _)) = h.pending.replace(((host, worker, reply), text)) {
                     self.leaving.leave(old);
                 }
             }
-            Ok(Err(diagnostics)) => {
+            Ok((Err(diagnostics), _)) => {
                 self.reasons = diagnosed(&diagnostics);
                 if self.reasons.is_empty() {
                     self.reasons = vec![Invalid::new(h.host.source.display().to_string(), "its build failed")];
@@ -997,8 +1021,8 @@ impl Session {
             }
             Err(_) => {}
         }
-        let Some(answer) = h.pending.as_ref().and_then(|p| p.2.ready()) else { return };
-        let (host, worker, _) = h.pending.take().expect("just looked at");
+        let Some(answer) = h.pending.as_ref().and_then(|p| p.0.2.ready()) else { return };
+        let ((host, worker, _), text) = h.pending.take().expect("just looked at");
         let reported = match answer {
             Ok(Ok(reported)) => reported,
             Ok(Err(why)) | Err(Failure { reason: why, .. }) => {
@@ -1022,7 +1046,7 @@ impl Session {
                 None => say.push(Said::new(Kind::Refused, node.clone(), format!("knob {knob} of node {node}, set live, not set again: the source builds no node {node} taking it"))),
             }
         }
-        let rebuilt = Rebuilt { graph: graph.clone(), reported, lib: lib.clone(), host };
+        let rebuilt = Rebuilt { graph: graph.clone(), reported, lib: lib.clone(), host, text };
         let (old_graph, old_lib) = (std::mem::replace(&mut self.graph, graph), std::mem::replace(&mut self.lib, lib));
         self.run(Box::new(worker), knobs, drive);
         (self.graph, self.lib) = (old_graph, old_lib);
@@ -1035,6 +1059,11 @@ impl Session {
     /// from now on.
     pub fn rebuilt(&mut self) -> Option<Rebuilt> {
         self.rebuilt.take()
+    }
+
+    /// Of a program built from its source, the source's text the program shown was built from.
+    pub fn runs(&self) -> Option<&str> {
+        self.hosted.as_ref().map(|h| h.runs.as_str())
     }
 
     /// The library its graph is shown and fed by.
@@ -1235,7 +1264,7 @@ impl Session {
                     self.reasons.clear();
                     if let Some(rebuilt) = run.rebuilt.clone() {
                         let (h, r) = (self.hosted.as_mut().expect("rebuilt from its source"), *rebuilt);
-                        (h.host, h.base) = (r.host.clone(), r.reported.graph.clone());
+                        (h.host, h.base, h.runs) = (r.host.clone(), r.reported.graph.clone(), r.text.clone());
                         (self.graph, self.lib) = (r.graph.clone(), r.lib.clone());
                         self.rebuilt = Some(r);
                     }

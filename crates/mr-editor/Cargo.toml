@@ -13,6 +13,7 @@ mr-parts.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui_plot.workspace = true
+egui_extras.workspace = true
 png.workspace = true
 
 [dev-dependencies]

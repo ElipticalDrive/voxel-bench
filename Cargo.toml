@@ -28,6 +28,8 @@ mr-yardsticks = { path = "crates/mr-yardsticks" }
 eframe = { version = "0.36", features = ["persistence"] }
 egui = "0.36"
 egui_plot = "0.37"
+# The source pane's highlighting: its own small highlighter, without syntect.
+egui_extras = { version = "0.36", default-features = false }
 libloading = "0.8"
 png = "0.18"
 pollster = "1"

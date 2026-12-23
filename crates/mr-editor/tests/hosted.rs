@@ -4,6 +4,8 @@
 //! giving frames until then, the knobs set live set again (said where its nodes no longer take
 //! them); a source that does not build keeps the old one running, cargo's diagnostic its
 //! reason. A structural edit of its document is refused, naming the line that made the node.
+//! The document is the source's text: typed, saved (which builds it), drafted, copied, its
+//! file's changes on disk under the text typed held apart; a shipped program's is read only.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,23 +14,28 @@ use std::{
 
 use mr_core::{Graph, structure::Build};
 use mr_editor::{
+    App,
     boundary::Around,
-    doc::{Document, Edit},
+    command::{Command, Which},
+    doc::{Document, Edit, Item, Typing},
+    editor::{Open, Running},
     said::Said,
     session::{Drive, Launch, Leaving, Session, State},
 };
 
 #[path = "../../mr-parts/tests/sources/own.rs"]
 mod own;
+mod common;
 
 const SIZE: [u32; 2] = [48, 30];
 
-/// A copy of the test source with a component of its own, in a directory of its own.
-fn scratch() -> PathBuf {
+/// A copy of the test source with a component of its own, named `name`, in a directory of its
+/// own.
+fn scratch(name: &str) -> PathBuf {
     // One place for every run, so its host is the one built before.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted");
     fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("posterized.rs");
+    let file = dir.join(format!("{name}.rs"));
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mr-parts/tests/sources/own.rs");
     fs::copy(source, &file).unwrap();
     file
@@ -72,7 +79,7 @@ fn knob(g: &Graph, node: &str, knob: &str) -> Option<f64> {
 
 #[test]
 fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
-    let file = scratch();
+    let file = scratch("posterized");
     let (mut doc, _) = Document::open(&file).unwrap();
     assert_eq!(doc.hosted(), Some(file.canonicalize().unwrap().as_path()));
     let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
@@ -149,4 +156,173 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     assert_eq!(knob(&rebuilt.graph, "steps", "levels"), Some(own::LEVELS as f64));
     drop(s);
     leaving.wait();
+}
+
+/// The line (from 1) of `text` holding `what`.
+fn line(text: &str, what: &str) -> u32 {
+    text.lines().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no line holds {what}")) as u32 + 1
+}
+
+/// A frame of `app` drawn in a window: the texts it shows.
+fn frame(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+    let time = ctx.input(|i| i.time) + 1.0 / 60.0;
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), time: Some(time), focused: true, max_texture_side: Some(16384), ..Default::default() };
+    app.logic(ctx);
+    app.editor.settle();
+    let out = ctx.run_ui(input, |ui| app.draw(ui));
+    let mut shapes = vec![];
+    out.shapes.iter().for_each(|s| common::Painted::gather(&s.shape, &mut shapes));
+    out.drop_without_applying_deltas();
+    shapes.into_iter().filter_map(|p| p.text.map(|t| t.0)).collect()
+}
+
+/// Lets `app` go on, drawn, until `done`.
+fn settle(app: &mut App, ctx: &egui::Context, what: &str, done: impl Fn(&App) -> bool) {
+    let t = Instant::now();
+    while !done(app) {
+        let state = app.editor.shown().map(|o| o.session.state().to_string());
+        let log: Vec<&str> = app.editor.log.iter().rev().take(12).map(|l| l.text.as_str()).collect();
+        assert!(t.elapsed() < Duration::from_secs(400), "{what}: {state:?}, refused {:?}, log {log:?}", app.editor.refused);
+        frame(app, ctx);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The graph open of the file `file`.
+fn of<'a>(app: &'a App, file: &Path) -> &'a Open {
+    app.editor.graphs.iter().find(|o| o.doc.path.as_ref().is_some_and(|p| p.canonicalize().ok() == file.canonicalize().ok())).expect("open")
+}
+
+/// `app` killed: never told to leave; waits until its drafts' lock is free.
+fn killed(app: App, dir: &Path) {
+    drop(app);
+    let held = || {
+        let locks = fs::read_dir(dir.join("drafts")).into_iter().flatten().flatten();
+        locks.filter_map(|d| fs::File::open(d.path().join("lock")).ok()).any(|l| l.try_lock().is_err())
+    };
+    let began = Instant::now();
+    while held() {
+        assert!(began.elapsed() < Duration::from_secs(10), "a dropped editor's lock stays held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The lighting of input `view` of `g`.
+fn lighting(g: &Graph) -> f64 {
+    g.inputs.iter().find(|i| i.name == "view").unwrap().fields.iter().find(|f| f.0 == "lighting").unwrap().1
+}
+
+#[test]
+fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
+    let ctx = egui::Context::default();
+    let file = scratch("typed");
+    let first = fs::read_to_string(&file).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-config");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[file.display().to_string()], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
+    let open = of(&app, &file);
+    let code = open.doc.code().expect("a program's source");
+    assert_eq!((code.text.as_str(), code.shipped, open.doc.dirty()), (first.as_str(), false, false));
+    settle(&mut app, &ctx, "running", |a| of(a, &file).running() == Some(Running::AsShown));
+
+    // A node to the line that made it, and the line to its node; a line of an edge to it.
+    let made = line(&first, "s.own_node(");
+    let open = of(&app, &file);
+    assert_eq!(open.doc.lines_of(&[Item::Node("levels".into())]), [made]);
+    assert_eq!(open.doc.made_on(made), [Item::Node("levels".into())]);
+    let read = line(&first, "levels.read(\"colour\"");
+    assert!(matches!(&open.doc.made_on(read)[..], [Item::Edge(e)] if e.to.node == "levels"), "{:?}", open.doc.made_on(read));
+    // Copied, what is selected is the source's lines that made it.
+    app.editor.push(Command::Pick { items: vec![Item::Node("levels".into())], add: false });
+    app.editor.push(Command::Copy);
+    // Made, not yet drawn (drawn, it is the window's).
+    app.logic(&ctx);
+    assert_eq!(app.editor.to_clipboard.as_deref(), first.lines().nth(made as usize - 1));
+
+    // Typed, not saved: a draft, what runs is the file's; the editor killed, it is there again.
+    // Shown as its text: the pane says what runs.
+    app.editor.push(Command::AsText(Which::Shown, true));
+    assert!(frame(&mut app, &ctx).iter().any(|t| t == "runs as shown"));
+    let lit = first.replacen(".field(\"lighting\", 1)", ".field(\"lighting\", 0)", 1);
+    app.editor.push(Command::Code(Which::Shown, Typing::Text(lit.clone())));
+    settle(&mut app, &ctx, "typed", |a| of(a, &file).doc.dirty());
+    assert_eq!(of(&app, &file).running(), Some(Running::Unsaved));
+    app.logic(&ctx);
+    killed(app, &dir);
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened again", |a| a.editor.graphs.len() == 1);
+    app.editor.push(Command::AsText(Which::Shown, true));
+    let open = of(&app, &file);
+    assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (lit.as_str(), true));
+    assert_eq!(fs::read_to_string(&file).unwrap(), first);
+
+    // Saved: built and swapped in, the new structure shown, what runs is what is shown.
+    app.editor.push(Command::Save);
+    settle(&mut app, &ctx, "the swap", |a| lighting(of(a, &file).doc.graph()) == 0.0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), lit);
+    settle(&mut app, &ctx, "as shown", |a| of(a, &file).running() == Some(Running::AsShown));
+
+    // A text that does not build, saved: the old program runs, the diagnostic at its line.
+    let broken = lit.replacen("let levels = s.own_node(", "let levels = s.own_node(42, ", 1);
+    app.editor.push(Command::Code(Which::Shown, Typing::Text(broken)));
+    app.editor.push(Command::Save);
+    settle(&mut app, &ctx, "the diagnostic", |a| matches!(of(a, &file).running(), Some(Running::Broken(_))));
+    let open = of(&app, &file);
+    let said = open.doc.diagnosed(open.session.reasons());
+    assert!(said.iter().any(|d| d.0 == made), "{said:?} not at line {made}");
+    assert_eq!(lighting(open.doc.graph()), 0.0);
+    let frames = open.session.counts().1;
+    settle(&mut app, &ctx, "frames of the old one", |a| of(a, &file).session.counts().1 > frames + 1);
+    let shown = frame(&mut app, &ctx);
+    assert!(shown.iter().any(|t| t.starts_with(&format!("line {made}: "))), "{shown:?}");
+
+    // Its file changed on disk under unsaved text: said, neither side lost, saving refused until
+    // the user chose; the file's taken, or the text typed kept and saved over it.
+    let mine = lit.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
+    app.editor.push(Command::Code(Which::Shown, Typing::Text(mine.clone())));
+    settle(&mut app, &ctx, "typed", |a| of(a, &file).doc.code().unwrap().text == mine);
+    std::thread::sleep(Duration::from_millis(20));
+    let theirs = lit.replacen(".field(\"w\", 320)", ".field(\"w\", 322)", 1);
+    fs::write(&file, &theirs).unwrap();
+    settle(&mut app, &ctx, "the change seen", |a| of(a, &file).doc.code().unwrap().changed.is_some());
+    let code = of(&app, &file).doc.code().unwrap();
+    assert_eq!((code.text.as_str(), code.changed.as_deref()), (mine.as_str(), Some(theirs.as_str())));
+    assert!(app.editor.log.iter().any(|l| l.text.contains("changed on disk")));
+    app.editor.refused = None;
+    app.editor.push(Command::Save);
+    settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
+    assert!(app.editor.refused.as_ref().unwrap().contains("changed on disk"), "{:?}", app.editor.refused);
+    assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+    app.editor.push(Command::Code(Which::Shown, Typing::Mine));
+    app.editor.push(Command::Save);
+    settle(&mut app, &ctx, "mine saved", |a| fs::read_to_string(&file).unwrap() == mine && !of(a, &file).doc.dirty());
+    app.editor.push(Command::Code(Which::Shown, Typing::Text(lit.clone())));
+    settle(&mut app, &ctx, "typed", |a| of(a, &file).doc.dirty());
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&file, &theirs).unwrap();
+    settle(&mut app, &ctx, "the change seen", |a| of(a, &file).doc.code().unwrap().changed.is_some());
+    app.editor.push(Command::Code(Which::Shown, Typing::File));
+    settle(&mut app, &ctx, "the file's taken", |a| !of(a, &file).doc.dirty());
+    assert_eq!(of(&app, &file).doc.code().unwrap().text, theirs);
+
+    // A shipped program's source is read only; written to a file of the user's, that is opened,
+    // its own.
+    app.editor.push(Command::Open { path: "spine".into(), beside: false });
+    settle(&mut app, &ctx, "spine", |a| a.editor.graphs.len() == 2);
+    let shipped = app.editor.shown().unwrap().doc.code().expect("its source").clone();
+    assert!(shipped.shipped);
+    assert_eq!(shipped.text, mr_parts::program("spine").unwrap().text);
+    app.editor.refused = None;
+    app.editor.push(Command::Code(Which::Shown, Typing::Text("// mine".into())));
+    settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
+    assert!(app.editor.refused.as_ref().unwrap().contains("read only"), "{:?}", app.editor.refused);
+    let copy = file.with_file_name("spine-mine.rs");
+    let _ = fs::remove_file(&copy);
+    app.editor.push(Command::SaveAs(copy.display().to_string()));
+    settle(&mut app, &ctx, "the copy opened", |a| a.editor.graphs.len() == 3);
+    assert_eq!(fs::read_to_string(&copy).unwrap(), shipped.text);
+    let own = of(&app, &copy);
+    assert_eq!((own.doc.code().map(|c| c.shipped), own.doc.hosted().is_some()), (Some(false), true));
+    assert_eq!(own.doc.graph().nodes.len(), mr_testing::graph("spine").nodes.len());
 }

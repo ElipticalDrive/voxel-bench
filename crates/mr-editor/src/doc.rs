@@ -8,10 +8,13 @@
 //! say the result. A document of a program's Rust source not built in, run by its host
 //! ([`crate::session::Source`]), takes the node knobs alone, which its program takes live; any
 //! other edit is refused, naming the line of the source that made what it edits (or the file):
-//! its structure is edited in the source, and comes from it ([`Document::rebuilt`]).
+//! its structure is edited in the source, and comes from it ([`Document::rebuilt`]). Such a
+//! document is its source's text ([`Code`]): saved, drafted and copied as that text; a shipped
+//! program's source is shown, never edited.
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use mr_core::{
@@ -45,7 +48,7 @@ impl Content {
     /// or its program's file), a program's head comment as the leading comment; with how many
     /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        read(path).map(|(c, n, _)| (c, n))
+        read(path).map(|(c, n, _, _)| (c, n))
     }
 
     /// The file's text.
@@ -60,16 +63,16 @@ impl Content {
     }
 }
 
-/// [`Content::read`], with the source of a program run by its host.
-fn read(path: &Path) -> Result<(Content, usize, Option<Source>), String> {
+/// [`Content::read`], with the source of a program run by its host, and a program's text.
+fn read(path: &Path) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
     let built = built(path)?;
     let text = text_of(path, &built)?;
-    let (mut content, mut source) = (Content::parse(&text)?, None);
+    let (mut content, mut source, mut code) = (Content::parse(&text)?, None, None);
     // The graph as the program built it: the same, and it knows where each node was made.
     if let Some(b) = built {
-        (content.graph, source) = (b.graph, b.source);
+        (content.graph, source, code) = (b.graph, b.source, Some(b.text));
     }
-    Ok((content, dropped_comments(&text), source))
+    Ok((content, dropped_comments(&text), source, code))
 }
 
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
@@ -100,7 +103,7 @@ fn built(at: &Path) -> Result<Option<Built>, String> {
     let host = mr_parts::host::build(at).map_err(lines)?;
     let worker = mr_parts::host::start(&host, &mr_core::Options::default());
     let reported = worker.structure().wait().map_err(|f| f.to_string())??;
-    let source = Source { host, reported: reported.clone(), started: Some(worker) };
+    let source = Source { host, reported: reported.clone(), started: Some(worker), text: text.clone() };
     Ok(Some(Built { text, graph: reported.graph, source: Some(source) }))
 }
 
@@ -685,6 +688,53 @@ pub struct Document {
     /// takes it.
     hosted: Option<PathBuf>,
     source: Option<Source>,
+    /// Of a program: its source's text.
+    code: Option<Code>,
+}
+
+/// A program's source as its document holds it: the text shown, and its file's. Of a program
+/// run by its host, the text is the document: typed, saved, drafted and copied as it is; a
+/// shipped program's is shown alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Code {
+    /// As shown, typed or not.
+    pub text: String,
+    /// As its file held it when read or written last.
+    pub saved: String,
+    /// The file's text once it changed on disk under unsaved text: neither is written over the
+    /// other until the user chooses ([`Typing`]).
+    pub changed: Option<String>,
+    /// Of a shipped program: shown, not edited; written to a file of the user's, that is opened.
+    pub shipped: bool,
+    /// When its file was looked at last, as the file said.
+    stamp: Option<SystemTime>,
+}
+
+/// A change of a program's source in its document.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Typing {
+    /// The text as typed (not saved).
+    Text(String),
+    /// Its file changed under unsaved text: the file's taken, the text typed dropped.
+    File,
+    /// Its file changed under unsaved text: the text typed kept, to be saved over the file's.
+    Mine,
+}
+
+/// Whether `place`, as the compiler gave its file, is in `file`.
+fn in_file(place: &str, file: &Path) -> bool {
+    same_file(Path::new(place), file)
+}
+
+/// The line of a place written `FILE:LINE:COLUMN` (or `FILE:LINE`) when its file is `file`.
+pub fn line_in(at: &str, file: &Path) -> Option<u32> {
+    let (rest, last) = at.rsplit_once(':')?;
+    let last: u32 = last.parse().ok()?;
+    let (path, line) = match rest.rsplit_once(':').map(|(p, l)| (p, l.parse::<u32>())) {
+        Some((path, Ok(line))) => (path, line),
+        _ => (rest, last),
+    };
+    in_file(path, file).then_some(line)
 }
 
 /// Whether `edit` sets node knobs alone.
@@ -717,19 +767,118 @@ fn made_at(g: &Graph, edit: &Edit) -> Option<mr_core::source::Place> {
 }
 
 impl Document {
-    /// Read from a file, and what saving it would not keep, if anything. A Rust program is read
-    /// as a copy: what is saved is graph text, never the program.
+    /// Read from a file, and what saving it would not keep, if anything. A shipped program is
+    /// read as a copy (saved as graph text, or its source written to a file of the user's); a
+    /// program's source run by its host is its file, its text saved ([`Code`]).
     pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
         let path = path.into();
         let said = |e: String| format!("{}: {e}", path.display());
-        let (content, dropped, source) = read(&path).map_err(said)?;
+        let (content, dropped, source, code) = read(&path).map_err(said)?;
+        let hosted = source.as_ref().map(|s| s.host.source.clone());
         let lost = match dropped {
             0 => None,
+            _ if hosted.is_some() => None,
             n => Some(format!("{}: saving keeps the leading comment only, not the comments on {n} later lines", path.display())),
         };
-        let (path, from) = if is_program(&path) { (None, Some(path)) } else { (Some(path), None) };
-        let hosted = source.as_ref().map(|s| s.host.source.clone());
-        Ok((Document { saved: Some(content.text()), path, from, content, hosted, source, ..Document::default() }, lost))
+        // A source run by its host is its file; a shipped program is read as a copy.
+        let (path, from) = if is_program(&path) && hosted.is_none() { (None, Some(path)) } else { (Some(path), None) };
+        let stamp = hosted.as_deref().and_then(stamp);
+        let code = code.map(|text| Code { saved: text.clone(), text, shipped: hosted.is_none(), stamp, changed: None });
+        Ok((Document { saved: Some(content.text()), path, from, content, hosted, source, code, ..Document::default() }, lost))
+    }
+
+    /// Of a program, its source's text.
+    pub fn code(&self) -> Option<&Code> {
+        self.code.as_ref()
+    }
+
+    /// Changes its source's text; refused where it is a shipped program's or there is no
+    /// change of the file to choose by.
+    pub fn type_code(&mut self, typing: &Typing) -> Result<(), String> {
+        let Some(code) = self.code.as_mut() else { return Err("it is no program: its text is graph text".into()) };
+        if code.shipped {
+            return Err("a shipped program's source is read only: open it as your own copy".into());
+        }
+        match typing {
+            Typing::Text(text) if *text == code.text => return Ok(()),
+            Typing::Text(text) => code.text.clone_from(text),
+            Typing::File | Typing::Mine => {
+                let file = code.changed.take().ok_or("its file did not change under the text typed")?;
+                if *typing == Typing::File {
+                    code.text.clone_from(&file);
+                }
+                code.saved = file;
+            }
+        }
+        self.version += 1;
+        Ok(())
+    }
+
+    /// Looks at its source's file, if it changed: taken where nothing is typed unsaved, else
+    /// held beside the text typed ([`Code::changed`]). Whether it changed under unsaved text
+    /// now.
+    pub fn look(&mut self) -> bool {
+        let (Some(file), Some(code)) = (self.path.as_ref().filter(|_| self.hosted.is_some()), self.code.as_mut()) else { return false };
+        let now = stamp(file);
+        if now == code.stamp {
+            return false;
+        }
+        code.stamp = now;
+        let Ok(text) = fs::read_to_string(file) else { return false };
+        let on_disk = code.changed.as_ref().unwrap_or(&code.saved);
+        if text == *on_disk {
+            return false;
+        }
+        if text == code.text || code.text == code.saved {
+            // Written from here, or nothing typed: the file's.
+            (code.text, code.saved, code.changed) = (text.clone(), text, None);
+            self.version += 1;
+            return false;
+        }
+        code.changed = Some(text);
+        true
+    }
+
+    /// The items its source made at `line` of its file: nodes, inputs and edges.
+    pub fn made_on(&self, line: u32) -> Vec<Item> {
+        let Some(file) = self.hosted() else { return vec![] };
+        let at = |p: &mr_core::source::Places| p.made.is_some_and(|m| m.line == line && in_file(m.file, file));
+        let g = self.graph();
+        let nodes = g.nodes.iter().filter(|n| at(&n.places)).map(|n| Item::Node(n.id.clone()));
+        let inputs = g.inputs.iter().filter(|i| at(&i.places)).map(|i| Item::Input(i.name.clone()));
+        let edges = g.edges.iter().filter(|e| at(&e.places)).map(|e| Item::Edge(EdgeId::of(e)));
+        nodes.chain(inputs).chain(edges).collect()
+    }
+
+    /// The lines of its source's file that made `items`, in order, each once.
+    pub fn lines_of(&self, items: &[Item]) -> Vec<u32> {
+        let Some(file) = self.hosted() else { return vec![] };
+        let g = self.graph();
+        let made = |item: &Item| match item {
+            Item::Node(id) => g.nodes.iter().find(|n| n.id == *id).and_then(|n| n.places.made),
+            Item::Input(name) => g.inputs.iter().find(|i| i.name == *name).and_then(|i| i.places.made),
+            Item::Edge(id) => g.edges.iter().find(|e| EdgeId::of(e) == *id).and_then(|e| e.places.made),
+            Item::Output(_) => None,
+        };
+        let mut lines: Vec<u32> = items.iter().filter_map(made).filter(|m| in_file(m.file, file)).map(|m| m.line).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+
+    /// Of `reasons` (a build's diagnostics) those at a line of its source's file, by line.
+    pub fn diagnosed(&self, reasons: &[mr_core::Invalid]) -> Vec<(u32, String)> {
+        let Some(file) = self.hosted() else { return vec![] };
+        reasons.iter().filter_map(|r| Some((line_in(&r.at, file)?, r.reason.clone()))).collect()
+    }
+
+    /// The text of the lines of its source that made `items`, as copied: the source in place of
+    /// graph text.
+    pub fn source_lines(&self, items: &[Item]) -> Option<String> {
+        let code = self.code.as_ref().filter(|_| self.hosted.is_some())?;
+        let text: Vec<&str> = code.text.lines().collect();
+        let lines = self.lines_of(items).into_iter().filter_map(|l| text.get(l as usize - 1).copied());
+        Some(lines.collect::<Vec<_>>().join("\n"))
     }
 
     /// The file of the source it is the program of, run by its host.
@@ -758,12 +907,25 @@ impl Document {
         Ok((doc, lost))
     }
 
-    /// Of the file `path`, with `text` in place of its own as an edit.
+    /// Of the file `path`, with `text` in place of its own as an edit (of a program run by its
+    /// host, as its source's text typed).
     pub(crate) fn draft(path: Option<PathBuf>, text: &str) -> Result<Document, String> {
         let file = path.as_ref().and_then(|p| Document::open(p).ok());
         let mut doc = file.map_or(Document { path, ..Document::default() }, |f| f.0);
-        doc.edit(&Edit::Replace(text.into()))?;
+        match doc.hosted.is_some() {
+            true => doc.type_code(&Typing::Text(text.into()))?,
+            false => doc.edit(&Edit::Replace(text.into()))?,
+        }
         Ok(doc)
+    }
+
+    /// What its draft keeps: its source's text where it is a program run by its host, else its
+    /// graph text.
+    pub(crate) fn draft_text(&self) -> String {
+        match self.code.as_ref().filter(|_| self.hosted.is_some()) {
+            Some(code) => code.text.clone(),
+            None => self.text(),
+        }
     }
 
     pub fn content(&self) -> &Content {
@@ -783,8 +945,12 @@ impl Document {
         self.version
     }
 
-    /// Whether it differs from its file (an empty graph never saved does not).
+    /// Whether it differs from its file (an empty graph never saved does not); of a program
+    /// run by its host, whether its source's text does.
     pub fn dirty(&self) -> bool {
+        if let Some(code) = self.code.as_ref().filter(|_| self.hosted.is_some()) {
+            return code.text != code.saved;
+        }
         self.text() != self.saved.as_deref().unwrap_or("")
     }
 
@@ -842,15 +1008,15 @@ impl Document {
 
     /// Writes it to its file.
     pub fn save(&mut self) -> Result<(), String> {
-        let path = self.path.as_ref().ok_or("it has no file yet: save it as one")?;
-        let text = self.content.text();
-        fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.saved = Some(text);
+        let (path, text, _) = self.to_write(None)?;
+        fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.written(path, text, false);
         Ok(())
     }
 
-    /// What writing it to `to` (`None`: its file) writes, and where; refused as saving is.
-    pub(crate) fn to_write(&self, to: Option<&Path>) -> Result<(PathBuf, String), String> {
+    /// What writing it to `to` (`None`: its file) writes, and where, and whether that file is
+    /// opened once written (a program's source written to another file); refused as saving is.
+    pub(crate) fn to_write(&self, to: Option<&Path>) -> Result<(PathBuf, String, bool), String> {
         let path = match to {
             Some(to) => {
                 if let Some(from) = self.from.as_ref().filter(|f| same_file(f, to)) {
@@ -860,10 +1026,30 @@ impl Document {
             }
             None => self.path.clone().ok_or("it has no file yet: save it as one")?,
         };
+        let rust = path.extension().is_some_and(|x| x == "rs");
+        if let Some(code) = &self.code {
+            let shipped = is_shipped(&path) || (rust && mr_parts::program_at(&path).ok().flatten().is_some());
+            if shipped {
+                return Err(format!("{}: a shipped program; a copy never writes it", path.display()));
+            }
+            if code.shipped && rust && self.dirty() {
+                return Err(format!("{}: edited on the canvas, this copy is graph text: save it as a graph file, or write the program's source unedited", path.display()));
+            }
+            let own = self.path.as_ref().is_some_and(|p| same_file(p, &path));
+            match (self.hosted.is_some(), rust) {
+                (true, _) if own && code.changed.is_some() => {
+                    return Err(format!("{}: changed on disk under the text typed: take the file's or keep yours first", path.display()));
+                }
+                (true, _) if own => return Ok((path, code.text.clone(), false)),
+                (true, false) => return Err(format!("{}: a program's source is saved as a Rust file (.rs)", path.display())),
+                (_, true) => return Ok((path, code.text.clone(), true)),
+                (false, false) => {}
+            }
+        }
         if is_program(&path) {
             return Err(format!("{}: a Rust program; saving writes graph text, never a program", path.display()));
         }
-        Ok((path, self.content.text()))
+        Ok((path, self.content.text(), false))
     }
 
     /// `text` was written to `path` (`as_new`: saved as that file, its file from then on); it is
@@ -874,6 +1060,14 @@ impl Document {
         } else if self.path.as_ref() != Some(&path) {
             return;
         }
-        self.saved = Some(text);
+        match self.code.as_mut().filter(|_| self.hosted.is_some()) {
+            Some(code) => (code.saved, code.stamp) = (text, None),
+            None => self.saved = Some(text),
+        }
     }
+}
+
+/// When the file at `path` was changed last.
+fn stamp(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
 }

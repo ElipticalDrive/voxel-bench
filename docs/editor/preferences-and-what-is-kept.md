@@ -19,7 +19,7 @@ What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set
 | `recent` | the recent graph files |
 | `sections` | the groups of the Status and Library opened and folded |
 | `session` | the open graphs and how each is arranged, fed, run, checked; the camera, speed, cap, rate; the graph files listed or as a tree |
-| `drafts/` | per running editor: the text of graphs with unsaved edits, and a lock |
+| `drafts/` | per running editor: the text of graphs with unsaved edits (of a program's source, that text), and a lock |
 | `editor.ron` | the window's place and size (with none kept, the window opens at 80 % of its screen) and how far panes are scrolled |
 
 Each file is lines of text; one that does not read is ignored and the log says so. A file is

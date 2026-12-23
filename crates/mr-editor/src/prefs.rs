@@ -132,7 +132,7 @@ impl Was {
         // A copy of a Rust program is opened from it again.
         let from = o.doc.from.as_ref().filter(|f| is_program(f));
         let path = o.doc.path.as_ref().or(from).map(|p| kept_as(p));
-        Was { path, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.text()) }
+        Was { path, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
     }
 
     /// Its lines, without its text.

@@ -12,7 +12,7 @@ use crate::{
     editor::Editor,
 };
 
-/// Set in egui's memory: Save as asks for a path.
+/// Set in egui's memory: Save as asks for a path, starting as the one given.
 pub(crate) const SAVE_AS: &str = "save as";
 
 #[derive(Default)]
@@ -94,12 +94,12 @@ fn swap(ui: &mut egui::Ui) -> egui::Response {
 
 impl Toolbar {
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
-        let asked = ui.data_mut(|d| d.remove_temp::<bool>(SAVE_AS.into()));
+        let asked = ui.data_mut(|d| d.remove_temp::<String>(SAVE_AS.into()));
         let open = editor.shown();
         let path = open.and_then(|o| o.doc.path.clone());
         let (some, undo, redo) = (open.is_some(), open.is_some_and(|o| o.doc.can_undo()), open.is_some_and(|o| o.doc.can_redo()));
-        if some && asked.is_some() {
-            self.save_as = Some("new.graph".into());
+        if let Some(asked) = asked.filter(|_| some) {
+            self.save_as = Some(asked);
         }
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {

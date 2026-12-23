@@ -65,11 +65,51 @@ impl Open {
     }
 
     /// Its name among the open graphs (numbered where two share one).
+    /// Of a program run by its host, whether what runs is the source's text shown.
+    pub fn running(&self) -> Option<Running> {
+        let code = self.doc.code().filter(|_| self.doc.hosted().is_some())?;
+        Some(match self.session.state() {
+            _ if self.session.runs() == Some(code.text.as_str()) => Running::AsShown,
+            _ if code.text != code.saved => Running::Unsaved,
+            State::Compiling { .. } => Running::Building,
+            _ if !self.session.reasons().is_empty() => Running::Broken(self.session.reasons().len()),
+            _ => Running::Waiting,
+        })
+    }
+
     pub fn name(&self, all: &[Open]) -> String {
         let same = all.iter().take_while(|o| o.id != self.id).filter(|o| o.doc.name() == self.doc.name()).count();
         match same {
             0 => self.doc.name(),
             n => format!("{} ({})", self.doc.name(), n + 1),
+        }
+    }
+}
+
+/// Whether what a program run by its host runs is the source's text shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Running {
+    /// It runs the text shown.
+    AsShown,
+    /// The text shown is not saved: what runs was built from the file, or before.
+    Unsaved,
+    /// Saved, being built: the program built before runs until the new one gave a frame.
+    Building,
+    /// Saved, it does not build (so many reasons): the program built before runs.
+    Broken(usize),
+    /// Saved, its build not begun yet.
+    Waiting,
+}
+
+impl std::fmt::Display for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Running::AsShown => write!(f, "runs as shown"),
+            Running::Unsaved => write!(f, "not saved: what runs is the saved file's; saving builds it"),
+            Running::Building => write!(f, "saved, being built: the program before runs until it gave a frame"),
+            Running::Broken(1) => write!(f, "saved, does not build (1 reason): the program before runs"),
+            Running::Broken(n) => write!(f, "saved, does not build ({n} reasons): the program before runs"),
+            Running::Waiting => write!(f, "saved, to be built"),
         }
     }
 }
@@ -437,6 +477,9 @@ impl Editor {
             let open = &mut self.graphs[i];
             open.session.show(read);
             open.selected.retain(|s| s.is_in(open.doc.graph()));
+            if open.doc.look() {
+                said.push((name.clone(), Said::new(Kind::File, "", "its source changed on disk under unsaved text: take the file's or keep yours")));
+            }
             // Paused, what runs stays as it was; running again, it follows what is shown now.
             if !self.paused {
                 if open.followed != open.doc.version() {
@@ -576,12 +619,18 @@ impl Editor {
     /// of this text once written, whatever was edited meanwhile.
     fn write(&mut self, to: Option<PathBuf>) -> Result<(), String> {
         let open = self.get(&Which::Shown)?;
-        let (path, text) = open.doc.to_write(to.as_deref())?;
+        let (path, text, opens) = open.doc.to_write(to.as_deref())?;
         let (id, work) = (open.id, path.clone());
         self.files.put(&path, Way::Write, move || {
             let done = std::fs::write(&work, &text).map_err(|e| format!("{}: {e}", work.display()));
             Box::new(move |e: &mut Editor| {
                 done?;
+                // A program's source written to another file is that file's program, opened.
+                if opens {
+                    e.push(Command::Open { path: work.display().to_string(), beside: false });
+                    e.say("", format!("saved {}, opened", work.display()));
+                    return Ok(());
+                }
                 let as_new = to.is_some();
                 if as_new {
                     e.remember(&work);
@@ -886,6 +935,7 @@ impl Editor {
             Command::OpenAsText(on) => self.open_as_text = on,
             Command::Notes(all) => self.notes_all = all,
             Command::Chain(change) => crate::chain::apply(&mut self.chain, &change, &mr_parts::library())?,
+            Command::Code(which, typing) => self.get(&which)?.doc.type_code(&typing)?,
             Command::AsText(which, on) => {
                 let at = self.find(&which)?;
                 self.graphs[at].as_text = on;
@@ -949,7 +999,12 @@ impl Editor {
             }
             Command::Drag(drag) => self.drag = drag,
             Command::Copy => {
-                self.copied = self.selection()?.text();
+                let open = self.get(&Which::Shown)?;
+                // Of a program run by its host, the lines of its source that made what is selected.
+                self.copied = match open.doc.source_lines(&open.selected) {
+                    Some(lines) => lines,
+                    None => self.selection()?.text(),
+                };
                 self.to_clipboard = Some(self.copied.clone());
             }
             Command::Paste { text, at } => {

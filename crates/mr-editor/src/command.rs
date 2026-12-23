@@ -209,6 +209,9 @@ pub enum Command {
     Hints(bool),
     /// A graph shown in the graph pane as its text (true) or its canvas (false).
     AsText(Which, bool),
+    /// A change of a program's source in its document: typed, or which side kept when its file
+    /// changed under unsaved text.
+    Code(Which, crate::doc::Typing),
     /// Graphs opened shown as their text (true) or their canvas.
     OpenAsText(bool),
     /// The text form's notes saying all the canvas shows (true), or only what is wrong and how
@@ -592,6 +595,9 @@ impl Command {
             }
             ["hints", w @ ("on" | "off")] => Command::Hints(*w == "on"),
             ["form", w @ ("text" | "graph")] => Command::AsText(Which::Shown, *w == "text"),
+            ["source", ..] => Command::Code(Which::Shown, crate::doc::Typing::Text(lines(rest))),
+            ["source-keep", "file"] => Command::Code(Which::Shown, crate::doc::Typing::File),
+            ["source-keep", "mine"] => Command::Code(Which::Shown, crate::doc::Typing::Mine),
             ["open-as-text", w @ ("on" | "off")] => Command::OpenAsText(*w == "on"),
             ["notes", w @ ("all" | "first")] => Command::Notes(*w == "all"),
             ["text-scale", v] => Command::TextScale(given(v)? as f32),

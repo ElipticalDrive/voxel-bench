@@ -98,7 +98,10 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   before. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. A shipped renderer is only ever
-  opened as a copy; saving writes graph text, so a Rust program (`.rs`) is refused as a place. Its picker is the same window,
+  opened as a copy; saving it as graph text, a Rust program (`.rs`) is no place for it, while
+  Save as onto a `.rs` file (the Text pane's `open as my own copy`) writes its source there and
+  opens that file as the user's own program. A program's source not built in is opened as its
+  file: 💾 Save writes its text. Its picker is the same window,
   and so is that of the reference graph. The list takes the window's room; a path too
   long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
   where the editor was started) and says when it replaces a file; Esc or a click beside the

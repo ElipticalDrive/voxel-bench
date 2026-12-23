@@ -67,9 +67,10 @@ pub fn program(name: &str) -> Option<Written> {
     programs().into_iter().find(|p| p.name == name)
 }
 
-/// The renderer at `at`: the name of one of [`programs`], or the path of a file (`.rs`) holding
-/// the text of one; `None` where that is a file of anything else, a renderer's source not
-/// built in among them (built through its host: [`host`]).
+/// The renderer at `at`: the name of one of [`programs`], or the path of its own file
+/// (`programs/<name>.rs`) holding the text built in; `None` where that is a file of anything
+/// else, a renderer's source not built in among them (built through its host: [`host`]), a copy
+/// of a shipped one elsewhere too: that is its own.
 pub fn program_at(at: impl AsRef<std::path::Path>) -> Result<Option<Written>, String> {
     let at = at.as_ref();
     if let Some(p) = at.to_str().and_then(program) {
@@ -79,7 +80,9 @@ pub fn program_at(at: impl AsRef<std::path::Path>) -> Result<Option<Written>, St
         return Ok(None);
     }
     let text = std::fs::read_to_string(at).map_err(|e| e.to_string())?;
-    let built = programs().into_iter().find(|p| p.text == text);
+    let full = |p: &std::path::Path| p.canonicalize().ok();
+    let own = |p: &Written| full(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("programs").join(format!("{}.rs", p.name)));
+    let built = programs().into_iter().find(|p| p.text == text && own(p).is_some_and(|o| full(at) == Some(o)));
     Ok(built)
 }
 

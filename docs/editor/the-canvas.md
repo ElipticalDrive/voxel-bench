@@ -1,7 +1,7 @@
 ## The canvas
 
 Above the graph pane, always, a switch: `✏ graph` shows the shown graph's canvas, `📄 text` its
-text, editable as in the Text pane (`form text`, `form graph`; per open graph; graphs open as
+text (a program's source), editable as in the Text pane (`form text`, `form graph`; per open graph; graphs open as
 text when the preference `open graphs as text` is on, `open-as-text on`). Beside a node's,
 input's, output's or edge's line, greyed, a note of what the canvas shows of it: first what is
 wrong with it and how its edges came out (fused, stored and why, ...); with `all notes` beside

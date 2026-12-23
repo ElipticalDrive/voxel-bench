@@ -33,6 +33,9 @@
 //! picker list
 //! picker-sort nodes down
 //! hints off
+//! source // A renderer.\nuse mr_core::structure::{Build, Structure};
+//! source-keep file
+//! source-keep mine
 //! form text
 //! form graph
 //! open-as-text on
@@ -282,6 +285,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("picker", "tree/list", "graph files shown as a tree of their kinds, or listed"),
     ("picker-sort", "name/changed/nodes up/down", "the listed graph files ordered by name, last change or number of nodes"),
     ("hints", "on/off", "the hint line along the canvas and the view shown, or not"),
+    ("source", "TEXT", "the shown program's source as that text says (`\\n` ends a line), typed, not saved"),
+    ("source-keep", "file/mine", "its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's)"),
     ("form", "text/graph", "the shown graph in the graph pane as its text or its canvas (the switch above the pane)"),
     ("open-as-text", "on/off", "graphs opened shown as their text in the graph pane, or as their canvas"),
     ("notes", "all/first", "the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out"),

@@ -371,7 +371,7 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
             true => editor.push(Command::Save),
             // No file yet: Save as asks for one.
             false => {
-                ctx.data_mut(|d| d.insert_temp(super::toolbar::SAVE_AS.into(), true));
+                ctx.data_mut(|d| d.insert_temp(super::toolbar::SAVE_AS.into(), "new.graph".to_string()));
             }
         }
     }
