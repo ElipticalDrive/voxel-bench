@@ -6,7 +6,6 @@ blocks 0
 cells-hardware 0
 columns-filled-gpu 0
 columns-gpu 0
-columns-reference 0
 columns 0
 discover-gpu 0
 discover-incremental-gpu 0
@@ -17,14 +16,12 @@ faces-hardware 0
 faces 0
 heights-gpu 0
 heights 0
-mesh-reference 0
 mesh 0
 reference 0
 spine-all-gpu 0
 spine-async 0
 spine-gpu 0
 spine-height-fog 2
-spine-mesh-reference 0
 spine-mesh 0
 spine-reference 0
 spine-shadow-rays 0
@@ -33,5 +30,4 @@ spine-sunlit-medium 2
 spine-transparency 0
 spine 0
 textured-gpu 0
-textured-reference 0
 textured 0

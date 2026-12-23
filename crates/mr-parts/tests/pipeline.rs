@@ -317,13 +317,14 @@ fn measured(check: &Check) -> (usize, usize, Option<u64>) {
 }
 
 /// Each pipeline may be given a reference of its own: the plain spine against the plain
-/// reference and the column march against its own (columns-reference), in one call; the
+/// reference and the column march against its own (derived from it), in one call; the
 /// plain one equal, the other closer to its own than the same pipeline against the plain
 /// reference.
 #[test]
 fn each_pipeline_is_checked_against_its_own_reference() {
     let (plain, post) = (graph("spine"), graph("columns"));
-    let (plain_ref, post_ref) = (reference(), graph("columns-reference"));
+    let post_ref = mr_parts::pipeline::reference_of(&mr_parts::library(), &post).unwrap();
+    let plain_ref = reference();
     let renderers: Vec<Box<dyn Isolated>> = vec![
         Box::new(Renderer::start("plain", || make("spine", false))),
         Box::new(Renderer::start("columns", || make("columns", false))),

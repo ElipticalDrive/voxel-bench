@@ -1,5 +1,5 @@
 //! A heightfield march: one ray per pixel, each stepped column by column over the world's top
-//! surface, then the spine's shading. Any camera. Its reference: columns-reference.
+//! surface, then the spine's shading. Any camera.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

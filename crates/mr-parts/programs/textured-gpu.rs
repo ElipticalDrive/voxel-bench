@@ -1,6 +1,5 @@
 //! The spine with textures, its walk, primary rays and shading on the GPU; the camera, world and
-//! storage on the CPU (pictures fed by the world of textured blocks). Checked against the
-//! reference renderer with textures (textured-reference), whose ends it has.
+//! storage on the CPU (pictures fed by the world of textured blocks).
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

@@ -1,5 +1,5 @@
-//! Whole graphs over a heightfield, judged by their images against the reference graph: the
-//! reference walk over the voxel volume the same heightfield fills. The column march (one call
+//! Whole graphs over a heightfield, judged by their images against the reference derived from
+//! each ([`mr_parts::pipeline::reference_of`]: each node a reference of its type). The column march (one call
 //! per screen column, each pixel written once) is exact only for level cameras, the region it
 //! states for its exact mode (the component checks, `tests/references.rs`, sample it there);
 //! here whole images over views and both ways of treating tilted cameras. Each graph at its
@@ -20,10 +20,17 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
     images(g, &[], SCREEN, 2)
 }
 
-/// The share of pixels of graph `name` equal to graph `against`, worst of both frames.
-fn share_of(name: &str, against: &str, knobs: &[(&str, &str, f64)]) -> Option<f64> {
-    let reference = frames(&knobbed(&graph(against), knobs))?;
-    let images = frames(&knobbed(&graph(name), knobs))?;
+/// The reference derived from `g` ([`mr_parts::pipeline::reference_of`]).
+fn derived(g: &Graph) -> Graph {
+    mr_parts::pipeline::reference_of(&mr_parts::library(), g).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The share of pixels of graph `name` equal to graph `against` (`None`: the reference derived
+/// from it), both given `knobs`, worst of both frames.
+fn share_of(name: &str, against: Option<&str>, knobs: &[(&str, &str, f64)]) -> Option<f64> {
+    let ours = knobbed(&graph(name), knobs);
+    let reference = frames(&against.map_or_else(|| derived(&ours), |a| knobbed(&graph(a), knobs)))?;
+    let images = frames(&ours)?;
     Some(
         images
             .iter()
@@ -34,7 +41,7 @@ fn share_of(name: &str, against: &str, knobs: &[(&str, &str, f64)]) -> Option<f6
 }
 
 fn share(knobs: &[(&str, &str, f64)]) -> f64 {
-    share_of("columns", "columns-reference", knobs).unwrap()
+    share_of("columns", None, knobs).unwrap()
 }
 
 /// Level cameras (looking down and up by lens shift, high and low), both ways of treating
@@ -68,7 +75,7 @@ fn level_columns_of(name: &str) {
                 .copied()
                 .chain([("march", "tilt", tilt)])
                 .collect();
-            let Some(s) = share_of(name, "columns-reference", &knobs) else {
+            let Some(s) = share_of(name, None, &knobs) else {
                 return;
             };
             assert_eq!(
@@ -106,7 +113,7 @@ fn an_output_of_no_pixels_is_an_image_of_none() {
 #[test]
 fn tilted_camera_projected_on_the_gpu() {
     let projected = [("view", "ty", 4.0), ("view", "shift", 0.0), ("march", "tilt", 1.0)];
-    let Some(s) = share_of("columns-gpu", "columns", &projected) else {
+    let Some(s) = share_of("columns-gpu", Some("columns"), &projected) else {
         return;
     };
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
@@ -118,7 +125,7 @@ fn tilted_camera_projected_on_the_gpu() {
 #[test]
 fn chunks_of_the_gpu_march_change_nothing_in_the_image() {
     for chunk in [1.0, 7.0, 0.0, 32.0] {
-        let Some(s) = share_of("columns-gpu", "columns", &[("march", "chunk", chunk)]) else {
+        let Some(s) = share_of("columns-gpu", Some("columns"), &[("march", "chunk", chunk)]) else {
             return;
         };
         assert_eq!(s, 1.0, "chunk {chunk}: {:.3} % equal to the CPU", 100.0 * s);
@@ -219,9 +226,8 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
     let worlds = mr_parts::worlds();
     let other = worlds.iter().map(|w| w.0).find(|&w| w != mr_testing::tests_world()).unwrap();
     let knobs = [("view", "ty", 4.0), ("view", "shift", 0.0), ("view", "level", 1.0)];
-    let run = |name: &str| -> Option<Vec<Image>> {
-        let g = knobbed(&graph(name), &knobs);
-        let p = match Program::compile(&g, &mr_parts::library()) {
+    let run = |g: &Graph| -> Option<Vec<Image>> {
+        let p = match Program::compile(g, &mr_parts::library()) {
             Ok(p) => p,
             Err(e) if unopened(&e) => return None,
             Err(e) => panic!("{e:?}"),
@@ -230,7 +236,8 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
         Some((0..2).map(|_| frame(&mut fed, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
     };
     for name in ["columns", "columns-gpu"] {
-        let (Some(images), Some(reference)) = (run(name), run("columns-reference")) else { continue };
+        let g = knobbed(&graph(name), &knobs);
+        let (Some(images), Some(reference)) = (run(&g), run(&derived(&g))) else { continue };
         for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
             assert_eq!(a.matching(b), 1.0, "{name} on {other}, frame {f}: {:.3} % equal", 100.0 * a.matching(b));
         }

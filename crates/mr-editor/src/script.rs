@@ -374,7 +374,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("isolate", "thread/process", "how the graph is run"),
     ("option", "OPTION VALUE or -", "a compile option"),
     ("check", "on/off/now", "the check after each compile; `now`: of the frame shown"),
-    ("reference", "PATH or -", "the reference graph (`-`: the default)"),
+    ("reference", "PATH or -", "the reference graph (`-`: the default, derived from the graph)"),
     ("describe", "TEXT", "the graph's description (`\\n` ends a line)"),
     ("insert", "TEXT", "add a graph's text to what is there (`\\n` ends a line)"),
     ("replace", "TEXT", "the graph as that text says (`\\n` ends a line)"),

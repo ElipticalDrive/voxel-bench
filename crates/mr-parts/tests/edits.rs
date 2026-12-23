@@ -71,19 +71,19 @@ fn faces_follow_edits() {
 }
 
 /// The top surface patched, marched by column and by pixel, CPU and GPU, against the reference
-/// walk over the volume the surface fills, the surface rebuilt every frame there (a knob the
-/// component checks do not vary).
+/// derived from each graph ([`mr_parts::pipeline::reference_of`]), its surface the reference of
+/// the top surface's type.
 #[test]
 fn top_surface_follows_edits() {
-    let mut reference = graph("columns-reference");
-    node_mut(&mut reference, "surface").knobs.push(("update".into(), 0.0));
     for name in [
         "columns",
         "columns-gpu",
         "heights",
         "heights-gpu",
     ] {
-        assert_matches(&graph(name), &reference, name);
+        let g = graph(name);
+        let reference = mr_parts::pipeline::reference_of(&mr_parts::library(), &g).unwrap_or_else(|e| panic!("{e}"));
+        assert_matches(&g, &reference, name);
     }
 }
 

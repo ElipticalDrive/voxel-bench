@@ -1,5 +1,5 @@
 //! The volume the top surface fills, read on the GPU by a walk compiled there (next to the
-//! heightfield in the same node's code). Its reference: columns-reference.
+//! heightfield in the same node's code).
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

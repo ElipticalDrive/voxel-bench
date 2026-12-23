@@ -1,6 +1,5 @@
 //! The spine with textures: a picture on the sides of blocks' materials, the texel at the place
-//! hit in place of the flat colour (pictures fed by the world of textured blocks). Checked
-//! against the reference renderer with textures (textured-reference), whose ends it has.
+//! hit in place of the flat colour (pictures fed by the world of textured blocks).
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

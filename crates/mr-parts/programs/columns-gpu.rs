@@ -1,6 +1,5 @@
 //! The column march on the GPU: the top surface kept on the CPU, its heightfield compiled into
-//! the march, marched once per screen column, then shaded there. Its reference:
-//! columns-reference.
+//! the march, marched once per screen column, then shaded there.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

@@ -1,6 +1,6 @@
 //! Meshes with the voxels through the general model: spine-mesh (the spine, a mesh from an
-//! input node asked by a triangle query, the two queries joined, nearest wins) against its
-//! reference graph of reference components, on the CPU and the GPU; a mesh in front of, behind
+//! input node asked by a triangle query, the two queries joined, nearest wins) against the
+//! reference derived from it, of reference components, on the CPU and the GPU; a mesh in front of, behind
 //! and inside the voxels resolved by the nearest hit, pixel by pixel; a mesh moved through its
 //! input between frames moving in the image. These name no part: the graphs do. Two crowded
 //! meshes' queries joined: where the CPU and the GPU differ, the triangles are met, exactly, at
@@ -78,7 +78,12 @@ fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
 /// Two frames of graph `name` (the world arrives on the first) with `mesh` and the view's
 /// fields `view`; `None` where its devices cannot be opened.
 fn frames(name: &str, gpu: bool, mesh: &[u32], view: &[(&str, f64)]) -> Option<Vec<(Image, Vec<[u32; 8]>)>> {
-    let mut p = program(&graph(name, gpu))?;
+    frames_of(&graph(name, gpu), mesh, view)
+}
+
+/// [`frames`] of the graph `g`.
+fn frames_of(g: &Graph, mesh: &[u32], view: &[(&str, f64)]) -> Option<Vec<(Image, Vec<[u32; 8]>)>> {
+    let mut p = program(g)?;
     for (field, v) in view {
         p.set_input_field("view", field, *v).unwrap();
     }
@@ -87,17 +92,19 @@ fn frames(name: &str, gpu: bool, mesh: &[u32], view: &[(&str, f64)]) -> Option<V
 
 const LOW: &[(&str, f64)] = &[("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
 
-/// The mesh graph's image equals its reference graph's (the walk, the triangle query, the join,
-/// rays and shading all references), on the CPU and the GPU, for the triangle the graph gives,
-/// boxes in front of and behind the ball, two views.
+/// The mesh graph's image equals the reference derived from it
+/// ([`mr_parts::pipeline::reference_of`]: the walk, the triangle query, the join, rays and
+/// shading all references), on the CPU and the GPU, for the triangle the graph gives, boxes in
+/// front of and behind the ball, two views.
 #[test]
 fn the_mesh_graph_equals_its_reference_on_cpu_and_gpu() {
+    let derived = mr_parts::pipeline::reference_of(&mr_parts::library(), &graph("spine-mesh", false)).unwrap_or_else(|e| panic!("{e}"));
     let given: Vec<u32> = vec![];
     let meshes = [given, around([9.3, 10.2, 8.6], 1.7), around([23.4, 9.1, 24.2], 3.1)];
     for (m, mesh) in meshes.iter().enumerate() {
         for view in [&[][..], LOW] {
             // An empty mesh set by the caller leaves the graph's own triangle out: the voxels only.
-            let reference = frames("spine-mesh-reference", false, mesh, view).unwrap();
+            let reference = frames_of(&derived, mesh, view).unwrap();
             for gpu in [false, true] {
                 let Some(ours) = frames("spine-mesh", gpu, mesh, view) else { continue };
                 for (f, ((a, _), (b, _))) in ours.iter().zip(&reference).enumerate() {

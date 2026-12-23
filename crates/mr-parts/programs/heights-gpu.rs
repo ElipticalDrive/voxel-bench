@@ -1,5 +1,5 @@
 //! The heightfield march on the GPU: the march compiled into the per-pixel query there, over
-//! the top surface's heightfield as words. Its reference: columns-reference.
+//! the top surface's heightfield as words.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

@@ -1,6 +1,5 @@
 //! A column march: the world's top surface as a heightfield, marched once per screen column,
-//! then the spine's shading. The camera is level, looking down by lens shift (exact). Its
-//! reference: columns-reference.
+//! then the spine's shading. The camera is level, looking down by lens shift (exact).
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.
