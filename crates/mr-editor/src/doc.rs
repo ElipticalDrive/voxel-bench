@@ -70,16 +70,19 @@ impl Content {
     }
 }
 
-/// [`Content::read`], with the source of a program run by its host, and a program's text.
+/// [`Content::read`], with the source of a program run by its host, and a program's text. A
+/// program's description is its source's head comment, its graph the one it built.
 fn read(path: &Path) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
-    let built = built(path)?;
-    let text = text_of(path, &built)?;
-    let (mut content, mut source, mut code) = (Content::parse(&text)?, None, None);
-    // The graph as the program built it: the same, and it knows where each node was made.
-    if let Some(b) = built {
-        (content.graph, source, code) = (b.graph, b.source, Some(b.text));
+    if let Some(b) = built(path)? {
+        return Ok((Content { header: head(&b.text), graph: b.graph }, 0, b.source, Some(b.text)));
     }
-    Ok((content, dropped_comments(&text), source, code))
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    Ok((Content::parse(&text)?, dropped_comments(&text), None, None))
+}
+
+/// The head comment of a program's source `text` (its `//!` lines), as a leading comment.
+fn head(text: &str) -> String {
+    text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect()
 }
 
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
@@ -137,8 +140,7 @@ fn text_of(at: &Path, built: &Option<Built>) -> Result<String, String> {
     let Some(Built { text, graph, .. }) = built else {
         return fs::read_to_string(at).map_err(|e| e.to_string());
     };
-    let head: String = text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
-    Ok(format!("{head}{}", graph.text()))
+    Ok(format!("{}{}", head(text), graph.text()))
 }
 
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's

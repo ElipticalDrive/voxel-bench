@@ -2133,6 +2133,10 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
         let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
         assert!(!head.description.is_empty() && e.doc.starts_with(&head.description), "{}", e.key);
         assert!(e.doc.ends_with(&choose::facts(&library, &head.graph)), "{}", e.key);
+        // A program's description is its source's head comment.
+        let said = mr_parts::program(e.key.strip_prefix(choose::COPY).unwrap()).unwrap().description();
+        let said: Vec<&str> = said.lines().map(str::trim).collect();
+        assert_eq!(head.description, said.join("\n").trim(), "{}", e.key);
     }
     // A node type narrows the list to the files with a node of it (or saying it).
     let count = |f: &str| choose::filtered(&groups, f).iter().flat_map(|g| &g.entries).count();
