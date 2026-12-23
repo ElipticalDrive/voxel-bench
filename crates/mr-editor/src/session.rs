@@ -1,4 +1,4 @@
-//! One open graph running, in a renderer isolated by a thread or a worker process.
+//! One open graph running, in a renderer isolated by a worker process.
 //!
 //! The session follows its document ([`Session::follow`]). A change of node knobs alone goes to
 //! the running program. Any other starts a renderer of its own from the edited graph, compiling
@@ -46,15 +46,21 @@ const STRETCH: Duration = Duration::from_secs(1);
 /// The stretch frame times are kept for.
 pub(crate) const SEEN: Duration = Duration::from_secs(10);
 
-/// The command that serves as a worker process, compiling with the options given.
+/// How a session's renderer is started.
 #[derive(Clone, Copy)]
-pub struct Launch(pub fn(&Options) -> Result<Command, String>);
+pub enum Launch {
+    /// In a worker process: the command that serves as one, compiling with the options given.
+    Process(fn(&Options) -> Result<Command, String>),
+    /// On a thread of this process: a test harness's, which has no worker program to start;
+    /// never a user's choice (a hard crash there takes the editor down).
+    TestThread,
+}
 
 impl Default for Launch {
     /// This program as its subcommand `worker`, naming no renderer: it is handed the graph's
     /// text, which [`handed`] reads.
     fn default() -> Launch {
-        Launch(|options| {
+        Launch::Process(|options| {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
             let mut command = Command::new(me);
             command.arg("worker").stdout(std::process::Stdio::null());
@@ -518,10 +524,13 @@ struct Told {
 impl Run {
     fn start(name: &str, graph: &Graph, around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
         let (compiled, options) = (graph.clone(), around.options);
-        let renderer: Box<dyn Isolated + Send> = match around.process.then(|| (drive.launch.0)(&options)) {
-            None => Box::new(Renderer::start(name, move || Program::compile_with(&compiled, &mr_parts::library(), options))),
-            Some(Ok(command)) => Box::new(Worker::start(name, command, &graph.text())),
-            Some(Err(e)) => Box::new(Renderer::start(name, move || Err(e.clone()))),
+        let renderer: Box<dyn Isolated + Send> = match drive.launch {
+            Launch::TestThread => Box::new(Renderer::start(name, move || Program::compile_with(&compiled, &mr_parts::library(), options))),
+            Launch::Process(command) => match command(&options) {
+                Ok(command) => Box::new(Worker::start(name, command, &graph.text())),
+                // No worker started: the renderer's failure, said as any other is.
+                Err(e) => Box::new(Renderer::start(name, move || Err(e.clone()))),
+            },
         };
         let shares = Shares {
             pose: drive.pose.copied(),

@@ -9,8 +9,8 @@
 //! ([`mr_parts::Feeder`]) are given each frame: the whole world first, then its edits, and the
 //! whole world again after a restart. The frame's size is given the same way to each input whose type an edge type offers
 //! to give as a width and height ([`mr_parts::Dimensions`]): the size on the command line,
-//! then the window's size whenever it changes. Each graph runs in a renderer isolated by a thread of its own or a
-//! worker process ([`Isolated`]), all flown
+//! then the window's size whenever it changes. Each graph runs in a renderer isolated by a worker process
+//! ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on. A failed one is asked nothing more until a key
 //! restarts it (compiled anew, the knobs and inputs set again); nothing restarts by itself. Unless the

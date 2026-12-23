@@ -284,6 +284,13 @@ fn rate(fps: Option<f64>) -> Result<Option<f64>, String> {
 }
 
 impl Editor {
+    /// One whose renderers are started by `launch` (by default, in worker processes).
+    pub fn launched(launch: Launch) -> Editor {
+        let mut editor = Editor::default();
+        editor.launch = launch;
+        editor
+    }
+
     /// The pane shown fullscreen, if the view is: the active one, else the centre's.
     pub fn alone(&self) -> Option<Pane> {
         self.view.fullscreen.then_some(self.view.active.or(self.docks.centre)).flatten()

@@ -1,5 +1,5 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
-//! go and their features, options, isolation and the check, all by the commands of a script.
+//! go and their features, options, the worker process and the check, all by the commands of a script.
 mod common;
 
 use common::{make, until_shown as until, world_lines};
@@ -52,21 +52,34 @@ fn child() {
     worker::serve(|text| Program::compile_with(&Graph::parse(text)?, &mr_parts::library(), Options::default()).map_err(Unmade::from)).unwrap();
 }
 
-/// An editor on a new graph of `text`, no world chosen.
+/// This test binary started as a worker process ([`child`]).
+const IN_PROCESS: Launch = Launch::Process(|_| {
+    let mut command = Process::new(env::current_exe().unwrap());
+    command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
+    Ok(command)
+});
+
+/// An editor on a new graph of `text`, no world chosen, its renderers on the test harness's
+/// thread.
 fn unchosen(text: &str) -> Editor {
-    let mut e = Editor::default();
-    e.launch = Launch(|_| {
-        let mut command = Process::new(env::current_exe().unwrap());
-        command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
-        Ok(command)
-    });
+    unchosen_by(text, Launch::TestThread)
+}
+
+/// [`unchosen`], its renderers started by `launch`.
+fn unchosen_by(text: &str, launch: Launch) -> Editor {
+    let mut e = Editor::launched(launch);
     make(&mut e, &["new", "check off", &format!("replace {}", text.replace('\n', "\\n"))]);
     e
 }
 
 /// [`unchosen`], the tests' world chosen for its inputs.
 fn editor(text: &str) -> Editor {
-    let mut e = unchosen(text);
+    editor_by(text, Launch::TestThread)
+}
+
+/// [`editor`], its renderers started by `launch`.
+fn editor_by(text: &str, launch: Launch) -> Editor {
+    let mut e = unchosen_by(text, launch);
     let worlds = world_lines(&Graph::parse(text).unwrap());
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
@@ -518,7 +531,7 @@ fn outputs_go_where_they_are_told() {
     assert!(says(&lines(&e, "picture"), &format!("to {typed}")));
 }
 
-/// What both isolations report alike (what a build took, and from where, is as it happened;
+/// What a thread and a worker process report alike (what a build took, and from where, is as it happened;
 /// so is what the last frame ran, of a status told after some frame: the one after a swap runs
 /// everything).
 fn alike(s: &Status) -> Status {
@@ -529,7 +542,8 @@ fn alike(s: &Status) -> Status {
 /// A storage a knob remakes is filled again from the world through the session, as at the first
 /// frame: for each knob the spine's storage declares, each value other than its default, the
 /// image after the knob is set live equals the image of the graph made with the value, and
-/// setting it back gives the image before; so too while the world is held, and in a process.
+/// setting it back gives the image before; so too while the world is held, on the test
+/// harness's thread and in a worker process.
 #[test]
 fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
     let g = graph("spine");
@@ -544,29 +558,30 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
         }
     }
     assert!(!cases.is_empty(), "{} declares no knob", store.component);
-    let mut e = editor(&g.text());
-    let before = settled(&mut e, SIZE);
-    let tried = |e: &mut Editor, how: &str| {
+    let tried = |e: &mut Editor, before: &std::sync::Arc<[u32]>, how: &str| {
         for (knob, default, value, expected) in &cases {
             make(e, &[&format!("knob {} {knob} {value}", store.id)]);
             assert!(settled(e, SIZE) == *expected, "{how}: knob `{knob}` at {value}");
             make(e, &[&format!("knob {} {knob} {default}", store.id)]);
-            assert!(settled(e, SIZE) == before, "{how}: knob `{knob}` back at {default}");
+            assert!(settled(e, SIZE) == *before, "{how}: knob `{knob}` back at {default}");
         }
     };
-    tried(&mut e, "by thread");
-    e.push(row(&lines(&e, mr_testing::world(&g)), "paused").set(Some(1.0)));
-    assert!(e.frame().is_empty() && e.held);
-    tried(&mut e, "the world held");
-    make(&mut e, &["isolate process"]);
-    assert_eq!(settled(&mut e, SIZE), before);
-    tried(&mut e, "in a process, the world held");
+    let mut before = None;
+    for (launch, by) in [(Launch::TestThread, "by thread"), (IN_PROCESS, "in a process")] {
+        let mut e = editor_by(&g.text(), launch);
+        let here = settled(&mut e, SIZE);
+        assert!(before.get_or_insert(here.clone()) == &here, "{by}");
+        tried(&mut e, &here, by);
+        e.push(row(&lines(&e, mr_testing::world(&g)), "paused").set(Some(1.0)));
+        assert!(e.frame().is_empty() && e.held);
+        tried(&mut e, &here, &format!("{by}, the world held"));
+    }
 }
 
 #[test]
-fn options_and_isolation_compile_anew() {
+fn options_compile_anew_and_a_worker_process_runs_alike() {
     let mut e = editor(&graph_text("spine"));
-    let by_thread = settled(&mut e, SIZE);
+    let first = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
         until(e, SIZE, "built", |e| open(e).session.status().is_some_and(|s| s.building.is_empty() && s.made));
@@ -588,29 +603,29 @@ fn options_and_isolation_compile_anew() {
     assert_eq!(open(&e).session.counts().0, before + 1);
     done(&mut e);
     assert_ne!(open(&e).session.status().unwrap().edges, edges);
-    assert_eq!(open(&e).session.outputs()[0].words, by_thread);
+    assert_eq!(open(&e).session.outputs()[0].words, first);
     assert!(refused(&mut e, "option fuse 2").contains("off"));
     assert!(refused(&mut e, "option nothing 1").contains("no option"));
     make(&mut e, &["option fuse -"]);
     done(&mut e);
     let thread = alike(open(&e).session.status().unwrap());
-    // In a process: the same frames, the same report.
-    make(&mut e, &["isolate process"]);
-    done(&mut e);
-    assert_eq!(open(&e).session.outputs()[0].words, by_thread);
-    assert_eq!(alike(open(&e).session.status().unwrap()), thread);
-    // Knobs go to it; the reasons come with their places.
-    let compiled = open(&e).session.counts().0;
+    // In a worker process: the same frames, the same report.
+    let mut t = editor_by(&graph_text("spine"), IN_PROCESS);
+    done(&mut t);
+    assert_eq!(open(&t).session.outputs()[0].words, first);
+    assert_eq!(alike(open(&t).session.status().unwrap()), thread);
+    // Knobs go to the worker; the reasons come with their places, as on the thread.
+    let compiled = open(&t).session.counts().0;
     let (prim, wire, ..) = spine_ids();
-    make(&mut e, &[&format!("knob {prim} tmax 1")]);
-    until(&mut e, SIZE, "the knob", |e| open(e).session.outputs()[0].words != by_thread);
-    assert_eq!(open(&e).session.counts().0, compiled);
-    make(&mut e, &[&format!("unbind {wire}")]);
+    make(&mut t, &[&format!("knob {prim} tmax 1")]);
+    until(&mut t, SIZE, "the knob", |e| open(e).session.outputs()[0].words != first);
+    assert_eq!(open(&t).session.counts().0, compiled);
+    make(&mut t, &[&format!("unbind {wire}")]);
+    until(&mut t, SIZE, "the reasons", |e| !open(e).session.reasons().is_empty());
+    let reasons = open(&t).session.reasons().to_vec();
+    assert!(matches!(open(&t).session.state(), State::NotAsShown(_)) && reasons.iter().any(|r| r.at.contains(&prim)));
+    make(&mut e, &[&format!("knob {prim} tmax 1"), &format!("unbind {wire}")]);
     until(&mut e, SIZE, "the reasons", |e| !open(e).session.reasons().is_empty());
-    let reasons = open(&e).session.reasons().to_vec();
-    assert!(matches!(open(&e).session.state(), State::NotAsShown(_)) && reasons.iter().any(|r| r.at.contains(&prim)));
-    make(&mut e, &["isolate thread"]);
-    until(&mut e, SIZE, "the reasons", |e| e.compiled());
     assert_eq!(open(&e).session.reasons(), reasons);
 }
 

@@ -21,6 +21,7 @@ use mr_editor::{
     boundary, cost, scene,
     session::State,
 };
+use mr_editor::session::Launch;
 use mr_parts::flown::Pose;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -35,7 +36,7 @@ fn open(e: &Editor) -> &Open {
 }
 
 fn editor(name: &str, more: &[&str]) -> Editor {
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     let path = format!("open {name}");
     make(&mut e, &["pause", &path, "check off"]);
     let worlds = world_lines(&mr_testing::graph(name));
@@ -131,7 +132,7 @@ fn a_failure_appears_and_clears_on_restart() {
 
 #[test]
 fn the_library_lists_everything_once() {
-    let e = Editor::default();
+    let e = Editor::launched(Launch::TestThread);
     let lib = mr_parts::library();
     let of = |filter: &str, section: &str| catalogue::sections(&e.library, filter).into_iter().find(|s| s.0 == section).unwrap().1;
     let mut names: Vec<String> = of("", COMPONENTS).iter().flat_map(|g| g.entries.iter().map(|e| e.key.clone())).collect();
@@ -218,7 +219,7 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 #[test]
 fn a_name_clicked_in_the_status_is_selected() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let mut lines = vec!["check off", "dock status centre", "dock graph bottom", "show library", "show log"];
     lines.extend(["section status/frames off", "section status/counts off", "section status/builds off"]);
     app.logic(&ctx);

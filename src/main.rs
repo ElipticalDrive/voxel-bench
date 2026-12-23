@@ -6,7 +6,7 @@ mod window;
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{
-    Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Options, Program, Renderer, Unmade, Worker, compile::Output, kept_limit,
+    Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Library, Options, Program, Unmade, Worker, compile::Output, kept_limit,
     remove_kept,
     worker,
 };
@@ -34,9 +34,11 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                when there is one (a window that stays until closed
                                                or Esc: the run ends then; image=none or image=file:
                                                PATH ends it at once), else to OUT_DIR/NAME.ppm, and
-                                               any other nowhere (several graphs: side by side, each on
-                                               a thread of its own, files in OUT_DIR/GRAPH/; one
-                                               failing leaves the others going on)
+                                               any other nowhere; each graph in a worker process of
+                                               its own, whose crash of any kind leaves the others
+                                               going on (several graphs: side by side, files in
+                                               OUT_DIR/GRAPH/; one failing leaves the others going
+                                               on)
   multirenderer show GRAPH                     the Rust program building it, then how each edge
                                                compiled (fused or not, why) and what each build cost
   multirenderer program GRAPH... [DIR]         the Rust program building each graph, written anew
@@ -47,11 +49,11 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                nodes state where they agree (named)
   multirenderer fly GRAPH... [WxH] [INPUT]     a window showing the outputs live, flying the pose
                                                of input node INPUT (default: the only input of a
-                                               type a viewpoint steers)
-                                               (several graphs: each on a thread of its own, all
-                                               flown together, Tab cycles through every output;
-                                               R restarts the shown one: compiled anew, the
-                                               knobs set again, as a failed one needs)
+                                               type a viewpoint steers), each graph in a worker
+                                               process of its own (several graphs: all flown
+                                               together, Tab cycles through every output; R
+                                               restarts the shown one: compiled anew, the knobs
+                                               set again, as a failed one needs)
   multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best;
                                                what each build cost; with --want=FPS the run judged
                                                against that rate (one frame every period): speed,
@@ -168,19 +170,14 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                their input nodes; the comparison printed under
                                                its name, or why it was not made; fly: the first
                                                frame after each compile and restart only)
-  --reference=GRAPH (anywhere)                 run and fly: the reference renderer's graph (default
-                                               reference)
+  --reference=GRAPH (anywhere)                 run and fly: the reference renderer's graph, a
+                                               shipped renderer's name (default: the one derived
+                                               from each pipeline, each of its nodes a reference
+                                               of its type)
   --reference-for=GRAPH=GRAPH (anywhere)       run and fly: the reference graph one pipeline is
                                                checked against, GRAPH as given on the command
                                                line (each pipeline may name its own; the others
-                                               use --reference's or the default): a pipeline
-                                               with ends of its own (textured with
-                                               textured-reference)
-  --process (anywhere)                         run and fly: each graph in a worker process of its
-                                               own instead of a thread (survives any crash there,
-                                               an abort or a segfault too; costs the world made
-                                               again there and every frame sent over a local
-                                               connection)";
+                                               use --reference's or the derived one)";
 
 /// The options each command has: the option as written (`=VALUE` where it takes one), and the
 /// commands it is given to (`worker` is what `run` and `fly` start with every option given).
@@ -198,7 +195,6 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--no-check", &["run", "fly", "worker"]),
     ("--reference=GRAPH", &["run", "fly", "worker"]),
     ("--reference-for=GRAPH=GRAPH", &["run", "fly", "worker"]),
-    ("--process", &["run", "fly"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
     ("--frames=N", &["readback"]),
@@ -275,27 +271,18 @@ fn reference(graph: &str) -> String {
     named_reference(graph).unwrap_or_else(|| format!("{graph}'s derived reference"))
 }
 
-/// Whether `--process` was given.
-fn process() -> bool {
-    std::env::args().any(|a| a == "--process")
-}
-
-/// A renderer of the graph named `name`, isolated by a worker process
-/// (`--process`: this program run again as `worker GRAPH` with the same options and knobs)
-/// or by a thread. Restarted, it compiles the same graph. A name that is no
-/// renderer's is that renderer's failure, like any other.
+/// A renderer of the graph named `name`, isolated by a worker process: this program run again
+/// as `worker GRAPH` with the same options and knobs, whose crash of any kind (an abort or a
+/// segfault too) leaves this one running. Restarted, it compiles the same graph. A name that is
+/// no renderer's is that renderer's failure, like any other.
 fn isolated(name: &str) -> Result<Box<dyn Isolated>, String> {
-    if !process() {
-        let n = name.to_string();
-        return Ok(Box::new(Renderer::start(name, move || compile(&n).map(|(_, program)| program))));
-    }
     let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let mut command = std::process::Command::new(me);
     command.arg("worker").arg(name).stdout(std::process::Stdio::null());
     // The options and knobs given here, for the worker's compilation; not the outputs'
     // connections (`OUTPUT=SINK`): the caller hands each output to its sink.
     let connection = |a: &String| sink::connections(std::slice::from_ref(a)).is_ok_and(|c| !c.is_empty());
-    command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process" && !connection(a)));
+    command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && !connection(a)));
     Ok(Box::new(Worker::start(name, command, name)))
 }
 
@@ -424,25 +411,32 @@ fn graph(name: &str) -> Result<Graph, String> {
     shipped(name)?.graph().map_err(|e| format!("{name}: {e}"))
 }
 
-/// The graph named `name` compiled with the options and knobs given.
+/// The graph of the renderer named `name` compiled with the options and knobs given, with the
+/// library its program assembles (the components it defines added, as its host compiles it).
 fn compile(name: &str) -> Result<(Graph, Program), Unmade> {
-    let graph = graph(name)?;
-    let program = compile_graph(name, &graph)?;
-    Ok((graph, program))
+    compile_timed(name, options()?.time_functions)
+}
+
+/// [`compile`], with each function and part of a frame timed when `timed`.
+fn compile_timed(name: &str, timed: bool) -> Result<(Graph, Program), Unmade> {
+    let made = shipped(name)?.assembled().map_err(|e| format!("{name}: {e}"))?;
+    let program = compile_in(name, &made.graph, &made.library, timed)?;
+    Ok((made.graph, program))
 }
 
 /// `graph`, named `path`, compiled with the options and knobs given: a field of an input node
 /// is given before, as one may say what is compiled (a feature its view requests).
 fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
-    compile_graph_timed(path, graph, options()?.time_functions)
+    compile_in(path, graph, &mr_parts::library(), options()?.time_functions)
 }
 
-/// [`compile_graph`], with each function and part of a frame timed when `timed`.
-fn compile_graph_timed(path: &str, graph: &Graph, timed: bool) -> Result<Program, Unmade> {
+/// `graph`, named `path`, compiled with `library`, each function and part of a frame timed when
+/// `timed`.
+fn compile_in(path: &str, graph: &Graph, library: &Library, timed: bool) -> Result<Program, Unmade> {
     let graph = with_fields(graph.clone())?;
     let program = Program::compile_with(
         &graph,
-        &mr_parts::library(),
+        library,
         Options { time_functions: timed, ..options()? },
     )
     .map_err(|errs| {
@@ -571,27 +565,6 @@ fn report(name: &str, check: &Result<mr_parts::pipeline::Check, String>) {
         Ok(c) => println!("{name}: pipeline check against {}: {}", reference(name), c.said()),
         Err(why) => eprintln!("{name}: pipeline check against {}: {why}", reference(name)),
     }
-}
-
-/// One frame of the graph named `path` (as [`frame`]), checked against the reference renderer
-/// unless `--no-check` was given: the check's result printed, or why it was not made.
-fn checked_frame(path: &str, size: Option<[u32; 2]>) -> Result<Vec<Output>, String> {
-    let reference_graph = reference_graph(path);
-    let (graph, program) = compile(path).map_err(|u| u.text)?;
-    let feeder = feeder(&program.inputs())?;
-    let graph = with_fields(graph)?;
-    let mut checked = mr_parts::pipeline::Checked::new(Fed::of(program, feeder), &graph, reference_graph.as_ref());
-    if let Some(why) = &checked.not_checked {
-        report(path, &Err(why.clone()));
-    }
-    if let Some(size) = size {
-        checked.set_size(size)?;
-    }
-    let outputs = checked.frame().map_err(|f| format!("{path}: {f}"))?;
-    if let Some(c) = checked.check() {
-        println!("{path}: pipeline check against {}: {}", reference(path), c.said());
-    }
-    Ok(outputs)
 }
 
 fn frame(path: &str, mut fed: Fed, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
@@ -986,22 +959,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
                 Ok(windowed)
             };
-            if let ([path], false) = (paths, process()) {
-                let outputs = checked_frame(path, s)?;
-                let windowed = deliver(out, &outputs, false)?;
-                if !windowed.is_empty() {
-                    let graph = with_fields(graph(path)?)?;
-                    let fed = feeder(&mr_parts::inputs_of(&graph))?;
-                    eprintln!("{}", window::KEYS);
-                    // A renderer of its own, compiled anew: checked again.
-                    let flown = vec![(graph, isolated(path)?, fed)];
-                    window::fly(flown, s, None, Some(vec![windowed]), vec![reference_graph(path)], true)?;
-                }
-                return Ok(());
-            }
-            // Side by side (or one in a worker process): every renderer started (compiling on
-            // its own thread or in its own process) before any is waited for; each checked here
-            // against the reference renderer, given the values it was given.
+            // Every renderer started (compiling in its own worker process) before any is waited
+            // for; each checked here against the reference renderer, given the values it was
+            // given.
             let references: Vec<_> = paths.iter().map(|p| reference_graph(p)).collect();
             let renderers = paths
                 .iter()
@@ -1056,7 +1016,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         // This program run as a worker process: serves the renderer of the graph the editor
-        // hands over, or (`--process`) of the one named.
+        // hands over, or (`run` and `fly`) of the one named.
         Some("worker") if args.len() == 1 && worker::asked_to_serve() => {
             worker::serve(|source| compile_graph("the graph", &mr_editor::session::handed(source)?))?;
         }

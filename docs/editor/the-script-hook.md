@@ -128,7 +128,6 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `point` | `TILE X Y or -` | show the element at a pixel of a tile (from 0) as if pointed at |
 | `write` | `OUTPUT on/off` | whether an output's file is written every frame |
 | `write-one` | `OUTPUT` | write the frame shown to the output's file |
-| `isolate` | `thread/process` | how the graph is run |
 | `option` | `OPTION VALUE or -` | a compile option |
 | `check` | `on/off/now` | the check after each compile; `now`: of the frame shown |
 | `reference` | `PATH or -` | the reference graph (`-`: the default, derived from the graph) |

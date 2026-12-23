@@ -13,6 +13,7 @@ use std::{
 
 use mr_core::{Graph, Need, Program, graph::{EdgeSpec, End}};
 use mr_editor::{command::Ask, editor::Editor};
+use mr_editor::session::Launch;
 use mr_editor::{
     App,
     boundary::{Around, Outside},
@@ -212,7 +213,7 @@ fn edited(g: &Graph, e: &str) -> Graph {
 
 #[test]
 fn a_session_follows_its_graph() {
-    let drive = Drive::default();
+    let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
     let g = graph("spine");
     let (prim, _, camera_edge, hits) = spine_ids();
     let mut s = Session::start("spine", &g, &chosen(&g), &drive, Leaving::default());
@@ -273,7 +274,7 @@ fn a_session_follows_its_graph() {
 
 #[test]
 fn an_output_not_shown_keeps_its_last_value() {
-    let drive = Drive::default();
+    let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
     let (prim, ..) = spine_ids();
     let mut g = graph("spine");
     mr_testing::show(&mut g, "hits", &format!("{prim}.hits"));
@@ -326,7 +327,7 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
         assert!(!held, "the spine reads the frame's number at `{}`: the test shows nothing", i.name);
     }
     let chain = [mr_editor::chain::Effect::new(effect, &[])];
-    let drive = Drive { chain: &chain, ..Drive::default() };
+    let drive = Drive { chain: &chain, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     let bare = format!("{shown} bare");
@@ -357,7 +358,7 @@ fn setting_the_camera_restarts_the_chains_histories() {
     };
     let (effect, _) = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history");
     let chain = [mr_editor::chain::Effect::new(effect, &[])];
-    let drive = Drive { chain: &chain, held: true, ..Drive::default() };
+    let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     let shown = &g.outputs[0].0;
@@ -386,13 +387,13 @@ fn a_failure_is_kept_until_restart() {
     let g = graph("columns");
     let level = mr_editor::boundary::pose(&g, &mr_parts::library()).unwrap();
     let level = Pose { pitch: 0.0, ..level };
-    let drive = Drive { pose: Some(&level), ..Drive::default() };
+    let drive = Drive { pose: Some(&level), launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("columns", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
     // The march refuses a camera that is not level.
     let down = Pose { pitch: -0.5, ..level };
-    let tilted = Drive { pose: Some(&down), ..Drive::default() };
+    let tilted = Drive { pose: Some(&down), launch: Launch::TestThread, ..Drive::default() };
     until(&mut s, &tilted, "the failure", |s| matches!(s.state(), State::Failed(_)));
     let State::Failed(why) = s.state() else { unreachable!() };
     assert!(why.reason.starts_with("refused"), "{why}");
@@ -464,7 +465,7 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 fn the_ui_draws_and_flies_without_a_window() {
     let ctx = egui::Context::default();
     let steps = script::parse("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen reference\nselect spine (copy)").unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
+    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -805,7 +806,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
     let (prim, component, ..) = spine_ids();
     let steps = script::parse(&format!("{}zoom 1.5 node {prim}\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
+    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut frame = frames(&ctx);
     // Where a text is drawn, the value of the knob left of its name.
@@ -869,7 +870,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
 
 #[test]
 fn the_canvas_selects_moves_and_removes() {
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let run = |app: &mut App, lines: &[String]| -> Vec<String> {
         lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
         app.editor.frame()
@@ -932,7 +933,7 @@ fn sorted(g: &Graph) -> Graph {
 
 /// Builds `g` from an empty graph by the commands of the canvas's gestures.
 fn built(g: &Graph) -> Graph {
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     let s = &mut |app: &mut App, line: String| step(app, &line);
     s(&mut app, "new".into());
     let now = |app: &App| app.editor.shown().unwrap().doc.graph().clone();
@@ -1123,7 +1124,7 @@ fn a_component_changed_keeps_what_both_have() {
     println!("{changed} components changed, {dropped} things dropped");
     assert!(changed > 100 && dropped > 100);
     // By the picker, said in the log.
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     app.editor.frame();
     let id = app.editor.shown().unwrap().doc.graph().nodes[0].clone();
     let of = library.component(&id.component).unwrap().node_type;
@@ -1171,7 +1172,7 @@ fn wires_give_way_and_stand_beside() {
 
 #[test]
 fn copied_nodes_are_pasted_under_names_of_their_own() {
-    let mut app = App::new(&["spine-gpu".to_string()], None);
+    let mut app = App::new(&["spine-gpu".to_string()], None, Launch::TestThread);
     app.editor.frame();
     let g = app.editor.shown().unwrap().doc.graph().clone();
     let inside = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.from.node) && g.nodes.iter().any(|n| n.id == e.to.node)).unwrap();
@@ -1211,7 +1212,7 @@ fn copied_nodes_are_pasted_under_names_of_their_own() {
 fn wires_are_dragged_by_the_pointer() {
     let ctx = egui::Context::default();
     let steps = script::parse("collapse right on\nwait 3").unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
+    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
     let start = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -1382,7 +1383,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     let ctx = egui::Context::default();
     let dir = config("kept");
     let spine = "spine".to_string();
-    let mut app = App::kept(std::slice::from_ref(&spine), None, dir.clone());
+    let mut app = App::kept(std::slice::from_ref(&spine), None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &["scale 1.5", "text-scale 1.2", "dock view centre", "dock keys window", "dock-size left 0.4", "collapse left on"]);
     let prim = spine_ids().0;
     run(&mut app, &ctx, &[format!("move node {prim} 10.5 -20").as_str(), format!("fold node {prim} on").as_str(), "cap 60", "want 30", "speed 7", "fly 1 2 3 0.5 0.1"]);
@@ -1394,7 +1395,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     app.logic(&ctx);
     assert!(app.editor.leave);
     drop(app);
-    let back = |paths: &[String]| App::kept(paths, None, dir.clone());
+    let back = |paths: &[String]| App::kept(paths, None, dir.clone(), Launch::TestThread);
     let mut app = back(&[]);
     app.logic(&ctx);
     let e = &app.editor;
@@ -1427,7 +1428,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     let mut around = Around::default();
     let changes = [
         "lock i x", "world some_world", "setting some_world size 0.1", "goes o file /some where/o.ppm", "goes p nowhere", "goes q view",
-        "isolate process", "option fuse 0", "option swap_checks 3", "check off", "reference /some where/r.graph",
+        "option fuse 0", "option swap_checks 3", "check off", "reference /some where/r.graph",
     ];
     for c in changes {
         let Command::Around(_, c) = Command::parse(c).unwrap() else { panic!("{c}") };
@@ -1459,7 +1460,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     fs::write(&file, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
     let was = fs::read_to_string(&file).unwrap();
     let start = |paths: &[String]| {
-        let mut app = App::kept(paths, None, dir.clone());
+        let mut app = App::kept(paths, None, dir.clone(), Launch::TestThread);
         app.logic(&ctx);
         app
     };
@@ -1530,7 +1531,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
 #[test]
 fn tabs_are_dragged_and_every_gesture_is_listed() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 0.1;
@@ -1588,7 +1589,7 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
 fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
     let steps = script::parse("check off\nwait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
+    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();
     let flown = loop {
@@ -1673,7 +1674,7 @@ fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
 /// The chooser lists the shipped graphs wherever the editor runs (here: in its crate).
 #[test]
 fn the_shipped_graphs_are_chosen_from_another_directory() {
-    let e = App::new(&[], None).editor;
+    let e = App::new(&[], None, Launch::TestThread).editor;
     let groups = choose::groups(&e.offer(""), &Choice::File { beside: false });
     let listed: Vec<String> = groups.into_iter().find(|g| g.name == "shipped").unwrap().entries.into_iter().map(|e| e.key).collect();
     let listed: Vec<&str> = listed.iter().map(|k| k.strip_prefix(choose::COPY).unwrap()).collect();
@@ -1690,7 +1691,7 @@ fn the_shipped_graphs_are_chosen_from_another_directory() {
 #[test]
 fn a_rust_program_opens_as_the_structure_it_builds() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     let choice = Choice::File { beside: false };
     let groups = choose::groups(&app.editor.offer(""), &choice);
     let listed = groups.into_iter().find(|g| g.name == "shipped").unwrap().entries;
@@ -1731,12 +1732,12 @@ fn a_shipped_renderer_opened_is_kept_and_saved_as_the_users_own_file() {
     let ctx = egui::Context::default();
     let dir = config("shipped-kept");
     let node = graph("spine").nodes[0].id.clone();
-    let mut app = App::kept(&["spine".into(), "columns".into()], None, dir.clone());
+    let mut app = App::kept(&["spine".into(), "columns".into()], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &["select spine (copy)", &format!("rename-node {node} renamed")]);
     let edited = app.editor.shown().unwrap().doc.graph().clone();
     assert_ne!(edited, graph("spine"));
     killed(app, &dir);
-    let mut app = App::kept(&[], None, dir.clone());
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &[]);
     let found: Vec<_> = app.editor.graphs.iter().map(|o| (o.doc.from.clone(), o.doc.path.clone(), o.doc.graph().clone())).collect();
     assert_eq!(found, [(Some("spine".into()), None, edited.clone()), (Some("columns".into()), None, graph("columns"))]);
@@ -1757,7 +1758,7 @@ fn a_copy_never_writes_the_file_it_was_read_from() {
     let file = dir.join("some.graph");
     fs::write(&file, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
     let before = fs::read_to_string(&file).unwrap();
-    let mut app = App::kept(&[], None, dir.join("config"));
+    let mut app = App::kept(&[], None, dir.join("config"), Launch::TestThread);
     run(&mut app, &ctx, &[&format!("open-copy {}", file.display())]);
     let doc = &app.editor.shown().unwrap().doc;
     assert_eq!((doc.path.as_ref(), doc.name().as_str()), (None, "some (copy)"));
@@ -1874,7 +1875,7 @@ fn the_window_opens_at_a_share_of_its_screen_unless_a_size_is_kept() {
     // Told once the screen's size is known; never when a size is kept.
     let sized = |from_screen: bool| {
         let ctx = egui::Context::default();
-        let mut app = App::new(&[], None);
+        let mut app = App::new(&[], None, Launch::TestThread);
         app.sized_from_screen = from_screen;
         let mut told = vec![];
         for monitor in [None, Some(egui::vec2(2000.0, 1000.0)), Some(egui::vec2(2000.0, 1000.0))] {
@@ -1912,7 +1913,7 @@ fn pipe(dir: &str, name: &str) -> PathBuf {
 #[test]
 fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
     let held = pipe("read-held", "held.graph");
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     for line in [format!("open {}", held.display()), "new".into()] {
         e.push(Command::parse(&line).unwrap());
     }
@@ -1945,7 +1946,7 @@ fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stay
     let spine = mr_editor::doc::graph_text("spine").unwrap();
     fs::remove_file(&file).unwrap();
     fs::write(&file, &spine).unwrap();
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     e.push(Command::parse(&format!("open {}", file.display())).unwrap());
     assert!(e.settle().is_empty());
     let asked = e.graphs[0].doc.text();
@@ -1988,7 +1989,7 @@ fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stay
 #[test]
 fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     let (held, bad) = (pipe("chooser-held", "held.graph"), pipe("chooser-bad", "bad.graph"));
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     e.recent = vec![held.clone(), bad.clone()];
     let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() };
     e.push(Command::Ask(ask));
@@ -2028,7 +2029,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
 fn what_is_kept_is_written_off_the_ui_thread_and_whole_before_the_end() {
     let ctx = egui::Context::default();
     let dir = config("kept-held");
-    let mut app = App::kept(&[], None, dir.clone());
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     fs::create_dir_all(&dir).unwrap();
     // A file is written whole or not at all: beside it first, then put in its place.
     let (beside, scales) = (dir.join("scales.new"), dir.join("scales"));
@@ -2063,7 +2064,7 @@ fn what_is_kept_is_written_off_the_ui_thread_and_whole_before_the_end() {
     // One that cannot be written is refused once it failed (the pipe put in place is taken
     // out first: the next editor reads what is kept).
     fs::remove_file(&scales).unwrap();
-    let mut app = App::kept(&[], None, dir.clone());
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     fs::create_dir_all(dir.join("docks.new")).unwrap();
     app.editor.push(Command::parse("dock keys window").unwrap());
     app.logic(&ctx);
@@ -2075,7 +2076,7 @@ fn what_is_kept_is_written_off_the_ui_thread_and_whole_before_the_end() {
 #[test]
 fn a_picture_is_encoded_and_written_off_the_ui_thread() {
     let file = pipe("picture-held", "shot.png");
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     let image = egui::ColorImage::new([4, 3], vec![egui::Color32::from_rgb(10, 20, 30); 12]);
     mr_editor::save_picture(&mut e, "", file.clone(), image);
     // Frames go on while nobody reads the file.
@@ -2286,7 +2287,7 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     let (kept, changed) = (dir.join("kept.graph"), dir.join("changed.graph"));
     fs::write(&kept, &spine).unwrap();
     fs::write(&changed, &spine).unwrap();
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     e.recent = vec![kept.clone(), changed.clone()];
     let open = |e: &mut Editor| {
         let start = std::time::Instant::now();
@@ -2387,7 +2388,7 @@ fn the_open_pickers_card_follows_the_keys_once_they_move_else_the_pointer() {
 
 #[test]
 fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds_its_inputs() {
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     app.editor.frame();
     step(&mut app, "ask worlds");
     assert!(matches!(&app.editor.asked, Some((_, Ask { asked: Asked::Pick(Choice::Worlds), .. }))));
@@ -2471,7 +2472,7 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
     let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
+    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     // The value left of a row's name, on its line.
@@ -2546,7 +2547,7 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
         fs::File::options().write(true).open(&path).unwrap().set_modified(epoch + std::time::Duration::from_secs(1000 * [2, 3, 1][i])).unwrap();
         paths.push(path);
     }
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     e.recent = paths.clone();
     e.push(Command::Ask(Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() }));
     assert!(e.settle().is_empty());
@@ -2660,7 +2661,7 @@ fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
 
 #[test]
 fn the_chain_is_the_editors_setting_changed_by_commands() {
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let lib = mr_parts::library();
     let all = mr_editor::chain::carriers(&lib);
     let offered = mr_editor::chain::offered(&all, app.editor.shown().unwrap().doc.graph(), &lib);
@@ -2730,7 +2731,7 @@ fn a_group_stands_in_the_text_the_canvas_and_the_report() {
         s.output(g).named("whole");
     });
     fs::write(&file, grouped.text()).unwrap();
-    let mut app = App::new(&[file.display().to_string()], None);
+    let mut app = App::new(&[file.display().to_string()], None, Launch::TestThread);
     let start = Instant::now();
     while app.editor.shown().unwrap().session.status().is_none_or(|s| !s.made) {
         app.editor.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));

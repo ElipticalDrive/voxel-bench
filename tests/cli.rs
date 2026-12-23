@@ -170,10 +170,10 @@ fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
 }
 
 /// Every command takes a renderer by its name alone: a file is refused, saying so, and a name
-/// that is none names those there are; also where a worker process would run it.
+/// that is none names those there are; also with no check made.
 #[test]
 fn a_renderer_is_given_by_its_name_alone() {
-    for args in [&["show"][..], &["program"], &["compare", "spine"], &["time"], &["readback"], &["run"], &["run", "--process", "--no-check"]] {
+    for args in [&["show"][..], &["program"], &["compare", "spine"], &["time"], &["readback"], &["run"], &["run", "--no-check"]] {
         for (given, says) in [("some/where.graph", "no file is read"), ("nobody", "there are: ")] {
             let (ok, _, said) = multirenderer(&[args, &[given]].concat());
             assert!(!ok && said.contains(&format!("no renderer is named `{given}`")) && said.contains(says), "{args:?}: {said}");

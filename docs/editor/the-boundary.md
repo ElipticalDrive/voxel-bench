@@ -36,8 +36,7 @@ supported here`. With two views in a graph, each output shows its own view's. Fo
 one` (the frame shown), and what was last written.
 
 **The graph's own page** (the Inspector with nothing selected): the file's leading comment,
-editable; `run`: `isolation` (a thread of its own, or a worker process, whose crash of any kind
-leaves the editor running) and the compile options with their documentation (`fuse`, `builds`
+editable; `run`: the compile options with their documentation (`fuse`, `builds`
 in the background or waiting, `swap checks`, `for this machine`, `gates async`, `skip
 unchanged`, `join rounds on device`, `write changed words`); `checked`:
 `check` (the first frame after each compile is compared with a reference renderer, on a thread
@@ -47,4 +46,5 @@ View) and its result: for each output the share equal to the
 reference and each kind of difference with its count and largest, and for each corner case the
 graph's nodes state what was done: the mode the reference's knobs were set to, who disagrees on
 it (the reference's value stays), or that no reference node declares it. The result is also
-in the tile and the log. A worker process tells its reasons with their places like a thread does.
+in the tile and the log. The graph runs in a worker process,
+whose crash of any kind leaves the editor running; it tells its reasons with their places.

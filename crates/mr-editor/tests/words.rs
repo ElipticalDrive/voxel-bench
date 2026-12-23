@@ -9,6 +9,7 @@ use mr_editor::{
     editor::Editor,
     explain::{self, Explained, Key, MARKS},
 };
+use mr_editor::session::Launch;
 
 #[test]
 fn no_mark_is_unstated() {
@@ -27,7 +28,7 @@ fn no_mark_is_unstated() {
 #[test]
 fn a_compiled_wire_is_explained_with_its_words_meaning() {
     let name = "spine";
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     let worlds = mr_testing::worlds_chosen(&mr_testing::graph(name));
     let lines = [format!("open {name}"), "check off".into()].into_iter();
     for l in lines.chain(worlds.iter().take(1).map(|(_, w)| format!("world {w}"))) {
@@ -63,7 +64,7 @@ fn a_compiled_wire_is_explained_with_its_words_meaning() {
 /// Every port of every component, explained under the pointer, says its type's sentence.
 #[test]
 fn a_port_is_explained_with_its_types_sentence() {
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     let lib = mr_parts::library();
     let names: Vec<&str> = lib.components().iter().map(|c| c.0).collect();
     assert!(!names.is_empty());

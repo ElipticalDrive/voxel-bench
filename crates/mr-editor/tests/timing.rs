@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::vec2;
 use mr_editor::{App, command::Command, describe::Described, doc::{Document, Layout}, layout};
+use mr_editor::session::Launch;
 use mr_editor::layout::route;
 
 mod common;
@@ -57,7 +58,7 @@ fn closing_does_not_wait_for_a_renderer() {
     while h.app.editor.graphs[0].session.counts().1 == 0 || t.elapsed() < Duration::from_millis(500) {
         h.frames(1);
     }
-    let mut app = std::mem::replace(&mut h.app, App::new(&[], None));
+    let mut app = std::mem::replace(&mut h.app, App::new(&[], None, Launch::TestThread));
     let leaving = app.editor.hand_over();
     let t = Instant::now();
     drop(app);

@@ -807,15 +807,15 @@ fn the_question_where_to_save_is_left() {
 fn a_value_of_modes_opens_its_list() {
     let mut h = Hand::new("spine", "wait compiled\nshow inspector");
     h.settle();
-    let process = |h: &Hand| h.app.editor.shown().unwrap().around.process;
-    h.press("thread");
-    assert!(h.seen("process").is_some(), "no list");
-    h.press("process");
-    assert!(process(&h));
-    let p = h.top("process");
+    let builds = |h: &Hand| h.app.editor.shown().unwrap().around.options.builds;
+    h.press("background");
+    assert!(h.seen("wait").is_some(), "no list");
+    h.press("wait");
+    assert_eq!(builds(&h), mr_core::Builds::Wait);
+    let p = h.top("wait");
     h.menu(p);
     h.press("back to default");
-    assert!(!process(&h));
+    assert_eq!(builds(&h), mr_core::Builds::Background);
 }
 
 /// The inspector says where the program made the selected node; one of a graph file, by none.

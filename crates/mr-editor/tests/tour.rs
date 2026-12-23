@@ -10,6 +10,7 @@ use mr_editor::{
     session::State,
     tour::{self, SHIPPED},
 };
+use mr_editor::session::Launch;
 
 const SIZE: [u32; 2] = [64, 40];
 
@@ -34,7 +35,7 @@ fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
 
 #[test]
 fn every_step_of_the_shipped_tour_parses_and_names_what_the_library_has() {
-    let e = Editor::default();
+    let e = Editor::launched(Launch::TestThread);
     let steps = tour::parse(SHIPPED).unwrap();
     assert!(steps.len() > 3);
     for (n, s) in steps.iter().enumerate() {
@@ -57,7 +58,7 @@ fn every_step_of_the_shipped_tour_parses_and_names_what_the_library_has() {
 
 #[test]
 fn the_shipped_tour_done_for_the_user_ends_with_a_running_program_and_a_picture() {
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     make(&mut e, &["tour"]);
     e.frame();
     assert!(e.shown().is_some_and(|o| tour::empty(o.doc.graph())));
@@ -76,7 +77,7 @@ fn the_shipped_tour_done_for_the_user_ends_with_a_running_program_and_a_picture(
 
 #[test]
 fn a_step_done_by_hand_lets_the_tour_go_on() {
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     make(&mut e, &["tour"]);
     assert_eq!(at(&e), 0);
     make(&mut e, &["add-input v camera data"]);

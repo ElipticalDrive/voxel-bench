@@ -47,9 +47,4 @@ check now
 wait 6 s
 shot target/editor/i-page.png
 undo
-input-field view lighting 1
-isolate process
-wait compiled
-wait 6 s
-shot target/editor/i-process.png
 quit

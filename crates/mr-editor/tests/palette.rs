@@ -12,6 +12,7 @@ use mr_editor::{
     palette::{self, AS_IT_IS},
     script::COMMANDS,
 };
+use mr_editor::session::Launch;
 
 
 /// What the open palette lists, `typed` in its filter, as the picker draws it.
@@ -27,7 +28,7 @@ fn keys(groups: &[Group]) -> Vec<String> {
 
 #[test]
 fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     let e = &mut app.editor;
     make(e, &["palette"]);
     let all = listed(e, "");
@@ -62,7 +63,7 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
     make(e, &["choose right-lower"]);
     assert!(e.asked.is_none());
     let by_palette = e.docks.text();
-    let mut other = App::new(&[], None);
+    let mut other = App::new(&[], None, Launch::TestThread);
     make(&mut other.editor, &["dock text right-lower"]);
     assert_eq!(by_palette, other.editor.docks.text());
     // The words a command takes, and an optional argument left out.
@@ -75,7 +76,7 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
 
 #[test]
 fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     let graph = e.shown().unwrap().doc.graph().clone();
     let node = graph.nodes.iter().find(|n| e.library.component(&n.component).is_some_and(|a| !a.knobs.is_empty())).unwrap();
@@ -88,7 +89,7 @@ fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
     make(e, &[&format!("choose {}", knobs[0])]);
     assert_eq!((keys(&listed(e, "")), keys(&listed(e, "7"))), (vec!["-".to_string()], vec!["7".to_string()]));
     make(e, &["choose 7"]);
-    let mut other = App::new(&["spine".to_string()], None);
+    let mut other = App::new(&["spine".to_string()], None, Launch::TestThread);
     make(&mut other.editor, &[&format!("knob {} {} 7", node.id, knobs[0])]);
     assert_eq!(e.shown().unwrap().doc.text(), other.editor.shown().unwrap().doc.text());
 }
@@ -105,7 +106,7 @@ const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB")];
 
 #[test]
 fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_graph() {
-    let mut app = App::new(&["faces-gpu".to_string()], None);
+    let mut app = App::new(&["faces-gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     for (name, spec, _) in COMMANDS {
         make(e, &[&format!("palette {name}")]);
@@ -133,7 +134,7 @@ fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_grap
 
 #[test]
 fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
-    let mut app = App::new(&["spine".to_string(), "columns-gpu".to_string()], None);
+    let mut app = App::new(&["spine".to_string(), "columns-gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     let graph = e.shown().unwrap().doc.graph().clone();
     let moded = |n: &&mr_core::graph::NodeSpec| e.library.component(&n.component).and_then(|a| a.knobs.iter().find(|k| !k.modes.is_empty()).cloned());
@@ -157,7 +158,7 @@ fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
 #[test]
 fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command() {
     use mr_editor::command::{ASKS, DRAGS, MENUS};
-    let mut app = App::new(&["faces-gpu".to_string()], None);
+    let mut app = App::new(&["faces-gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     for (name, table, after) in [("ask", ASKS, ""), ("menu", MENUS, ""), ("drag", DRAGS, " 10 20")] {
         make(e, &[&format!("palette {name}")]);

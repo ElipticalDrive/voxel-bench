@@ -442,10 +442,9 @@ fn binary() -> Option<std::path::PathBuf> {
 
 /// The same renderer, unchanged, run with its output connected to nothing, to a words file,
 /// to an image file and (where a display exists) to a window: by the program here through
-/// `sink`, and by `multirenderer run` with `OUTPUT=SINK` arguments (the renderer on a thread and
-/// in a worker process). The words handed over are
-/// the program's words each time; a window, which shows them, is given them by a renderer on a
-/// thread, as `run` does, whose words are the same.
+/// `sink`, and by `multirenderer run` with `OUTPUT=SINK` arguments (the renderer in a worker
+/// process, the caller connecting the sink). The words handed over are the program's words
+/// each time; a window, which shows them, is given them by the same worker.
 #[test]
 fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     use mr_parts::sink::{self, Sink};
@@ -512,13 +511,6 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     let file = out(&to_words, true);
     assert!(file.status.success(), "{}", String::from_utf8_lossy(&file.stderr));
     assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/image.words")).unwrap()), *headless.words, "the binary's words file");
-    // In a worker process: the caller connects the sink, the worker never sees it.
-    let to_words = format!("image=file:{}", dir.join("bin/process.words").display());
-    let mut c = Command::new(&bin);
-    c.args(["run", path, "64x40", "--process"]).arg(dir.join("bin")).arg(&to_words).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
-    let process_out = c.output().unwrap();
-    assert!(process_out.status.success(), "{}", String::from_utf8_lossy(&process_out.stderr));
-    assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/process.words")).unwrap()), *headless.words, "the words file from a worker process");
     // Unconnected and no display: the image file, as the program here writes it.
     let headless_default = out("--option=fuse=off", false);
     assert!(headless_default.status.success(), "{}", String::from_utf8_lossy(&headless_default.stderr));

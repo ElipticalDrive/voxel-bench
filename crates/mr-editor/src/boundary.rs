@@ -77,8 +77,6 @@ pub struct Around {
     pub maxima: Vec<(String, String, f64)>,
     /// The outputs whose file is written every frame.
     pub write: Vec<String>,
-    /// Whether it runs in a process of its own.
-    pub process: bool,
     pub options: Options,
     /// Whether the first frame after each compile is checked.
     pub check: bool,
@@ -88,7 +86,7 @@ pub struct Around {
 
 impl Default for Around {
     fn default() -> Around {
-        Around { typed: vec![], world: None, settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], process: false, options: Options::default(), check: true, reference: None }
+        Around { typed: vec![], world: None, settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], options: Options::default(), check: true, reference: None }
     }
 }
 
@@ -109,7 +107,6 @@ pub enum Change {
     /// The largest value of a field's ramp (`None`: found from each frame).
     Max { output: String, field: String, max: Option<f64> },
     Write { output: String, on: bool },
-    Process(bool),
     /// `None`: its default.
     Option { name: String, value: Option<f64> },
     Check(bool),
@@ -160,8 +157,6 @@ impl Change {
             ["show-as", output, w @ ..] => Change::Look { output: o(output), look: Some(Look::parse(w)?) },
             ["max", output, field, v] => Change::Max { output: o(output), field: s(field), max: number(v)? },
             ["write", output, w] => Change::Write { output: s(output), on: on_off(w)? },
-            ["isolate", "thread"] => Change::Process(false),
-            ["isolate", "process"] => Change::Process(true),
             ["option", name, v] => Change::Option { name: s(name), value: number(v)? },
             ["check", w] if *w != "now" => Change::Check(on_off(w)?),
             ["reference", "-"] => Change::Reference(None),
@@ -211,7 +206,7 @@ impl Change {
                 Some(v) => Options::default().with(name, *v).map(drop),
                 None => Options::KNOBS.iter().find(|k| k.knob.name == name).map(drop).ok_or(format!("no option `{name}`")),
             },
-            Change::Process(_) | Change::Check(_) | Change::Reference(_) => Ok(()),
+            Change::Check(_) | Change::Reference(_) => Ok(()),
         }
     }
 }
@@ -250,7 +245,6 @@ impl Around {
                     self.write.push(output);
                 }
             }
-            Change::Process(p) => self.process = p,
             Change::Option { name, value } => {
                 let value = value.or(Options::default().get(&name));
                 if let Some(Ok(o)) = value.map(|v| self.options.with(&name, v)) {
@@ -271,9 +265,6 @@ impl Around {
         out.extend(self.sinks.iter().map(|(o, to)| format!("goes {} {}", command::word(o), sink(to))));
         out.extend(self.looks.iter().map(|(o, l)| format!("show-as {} {l}", command::word(o))));
         out.extend(self.maxima.iter().map(|(o, f, m)| format!("max {} {f} {m}", command::word(o))));
-        if self.process {
-            out.push("isolate process".into());
-        }
         for k in Options::KNOBS.iter().map(|o| &o.knob) {
             let v = self.options.get(k.name).expect("an option");
             if v != k.default {
@@ -316,7 +307,7 @@ impl Around {
     /// Whether running its graph otherwise than `other` says takes another program: its worlds
     /// start from a state of nothing.
     pub fn anew(&self, other: &Around) -> bool {
-        (self.process, &self.options, &self.world, &self.settings) != (other.process, &other.options, &other.world, &other.settings)
+        (&self.options, &self.world, &self.settings) != (&other.options, &other.world, &other.settings)
     }
 
     /// Who sets `field` of input `i`.
@@ -417,7 +408,6 @@ pub enum Sets {
     Setting { world: &'static str, setting: &'static str },
     Hold,
     Write(String),
-    Process,
     Option(&'static str),
     Check,
 }
@@ -450,7 +440,6 @@ pub enum Line {
 }
 
 const OFF_ON: &[Mode] = &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
-const ISOLATION: &[Mode] = &[Mode { value: 0.0, name: "thread" }, Mode { value: 1.0, name: "process" }];
 
 fn change(c: Change) -> Command {
     Command::Around(Which::Shown, c)
@@ -481,7 +470,6 @@ impl Row {
             Sets::Setting { world, setting } => change(Change::Setting { world: world.into(), setting: setting.into(), value }),
             Sets::Hold => Command::Hold(on),
             Sets::Write(output) => change(Change::Write { output, on }),
-            Sets::Process => change(Change::Process(on)),
             Sets::Option(name) => change(Change::Option { name: name.into(), value }),
             Sets::Check => change(Change::Check(on)),
         }
@@ -631,11 +619,7 @@ pub fn summary(lines: &[Line]) -> String {
 /// The rows of how a graph is run; those of how it is checked.
 pub fn page(o: &Outside) -> (Vec<Line>, Vec<Line>) {
     let a = o.around;
-    let isolation = Row {
-        modes: ISOLATION,
-        ..Row::of(Sets::Process, "isolation", a.process as u8 as f64, 0.0, "run on a thread of its own, or in a worker process, whose crash of any kind leaves the editor running")
-    };
-    let mut run = vec![Line::Row(isolation)];
+    let mut run = vec![];
     for o in Options::KNOBS {
         let k = &o.knob;
         let value = a.options.get(k.name).expect("an option");

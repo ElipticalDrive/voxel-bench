@@ -60,9 +60,8 @@ fn is_size(a: &str) -> bool {
 /// Prints the four cases of the graph named `path` at `size`; says why it is skipped where its
 /// devices do not open here.
 fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
-    let graph = super::graph(path)?;
-    let program = match super::compile_graph_timed(path, &graph, true) {
-        Ok(p) => p,
+    let (graph, program) = match super::compile_timed(path, true) {
+        Ok(made) => made,
         Err(u) if unreachable(&u.invalid) => {
             println!("SKIPPED {path}: {}", u.text);
             return Ok(());

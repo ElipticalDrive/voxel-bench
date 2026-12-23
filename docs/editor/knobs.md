@@ -15,5 +15,5 @@ into the graph. The remade node's state starts over, as at the first frame: the 
 input nodes it reads, and the worlds feeding them give their first value again (the whole
 world) in the same frame, also while paused. Nothing is compiled anew when a node's knobs are all that changed. The other
 knobs (an edge's, a gate's, an input field typed in the graph, a feature's among them) are
-edits that compile the graph anew. A change of a world, a world's setting, the isolation or a compile
+edits that compile the graph anew. A change of a world, a world's setting or a compile
 option also compiles anew.

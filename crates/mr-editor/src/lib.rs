@@ -87,9 +87,10 @@ pub fn starting_size(monitor: egui::Vec2) -> egui::Vec2 {
 }
 
 impl App {
-    /// With the graphs at `paths` open, nothing kept.
-    pub fn new(paths: &[String], script: Option<Script>) -> App {
-        let mut editor = Editor::default();
+    /// With the graphs at `paths` open, nothing kept; their renderers started by `launch`
+    /// ([`session::Launch::default`]: in worker processes).
+    pub fn new(paths: &[String], script: Option<Script>, launch: session::Launch) -> App {
+        let mut editor = Editor::launched(launch);
         for path in paths {
             editor.push(Command::Open { path: path.clone(), beside: false });
         }
@@ -99,9 +100,9 @@ impl App {
     }
 
     /// As it was left, with the graphs at `paths` open in place of those that were, if any are
-    /// named; kept in `dir` from then on.
-    pub fn kept(paths: &[String], script: Option<Script>, dir: PathBuf) -> App {
-        let mut app = App::new(&[], script);
+    /// named; kept in `dir` from then on; their renderers started by `launch`.
+    pub fn kept(paths: &[String], script: Option<Script>, dir: PathBuf, launch: session::Launch) -> App {
+        let mut app = App::new(&[], script, launch);
         let mut store = Store::at(dir);
         store.restore(&mut app.editor, paths);
         app.store = Some(store);
@@ -228,8 +229,8 @@ pub fn run(paths: &[String]) -> Result<(), String> {
         ..Default::default()
     };
     let app = match dir {
-        Some(dir) => App::kept(paths, script, dir),
-        None => App::new(paths, script),
+        Some(dir) => App::kept(paths, script, dir, session::Launch::default()),
+        None => App::new(paths, script, session::Launch::default()),
     };
     let mut app = App { close_at, ..app };
     // The window goes at once, whatever its renderers are at.

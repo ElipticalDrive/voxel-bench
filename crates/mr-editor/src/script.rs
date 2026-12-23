@@ -166,8 +166,6 @@
 //! goes o nowhere
 //! write o on
 //! write-one o
-//! isolate process
-//! isolate thread
 //! option fuse 0
 //! option fuse -
 //! check off
@@ -235,7 +233,7 @@
 //! output port hands on; `save-picture` saves a tile as it is shown and beside it the value's
 //! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at. A
 //! space in the name of a value is written `\s`.
-//! `isolate` and `option` say how the graph is run and compiled, `check` whether the
+//! `option` says how the graph is compiled, `check` whether the
 //! first frame after each compile is compared with the reference renderer's (`check now`: the
 //! frame shown), `reference` what that is (`-`: the default).
 //!
@@ -371,7 +369,6 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("point", "TILE X Y or -", "show the element at a pixel of a tile (from 0) as if pointed at"),
     ("write", "OUTPUT on/off", "whether an output's file is written every frame"),
     ("write-one", "OUTPUT", "write the frame shown to the output's file"),
-    ("isolate", "thread/process", "how the graph is run"),
     ("option", "OPTION VALUE or -", "a compile option"),
     ("check", "on/off/now", "the check after each compile; `now`: of the frame shown"),
     ("reference", "PATH or -", "the reference graph (`-`: the default, derived from the graph)"),

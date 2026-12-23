@@ -5,6 +5,7 @@ mod common;
 
 use common::world_lines;
 use mr_editor::doc::graph_text;
+use mr_editor::session::Launch;
 use std::{
     fs,
     sync::Arc,
@@ -201,7 +202,7 @@ fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
 
 #[test]
 fn every_edge_of_the_spine_is_seen() {
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     assert!(make(&mut e, "open spine").is_empty());
     for l in world_lines(&mr_testing::graph("spine")) {
         assert!(make(&mut e, &l).is_empty(), "{l}");
@@ -264,7 +265,7 @@ fn every_edge_of_the_spine_is_seen() {
 /// dark red at its first cell.
 #[test]
 fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     assert!(make(&mut e, "open textured").is_empty());
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
@@ -299,7 +300,7 @@ fn looks_and_maxima_are_kept() {
     }
     assert_eq!(around.lines(), lines);
     assert_eq!((around.look("o"), around.max("o", "t"), around.max("p", "t")), (Some(&Look::Field("t".into())), Some(40.0), None));
-    let mut e = Editor::default();
+    let mut e = Editor::launched(Launch::TestThread);
     make(&mut e, "open spine");
     for no in ["show-as nothing table", "max image t 0", "max image t -1", "max nothing t 2"] {
         assert_eq!(make(&mut e, no).len(), 1, "{no}");
@@ -351,7 +352,7 @@ fn shapes(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event
 #[test]
 fn a_tile_is_shown_as_its_menu_says() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -426,7 +427,7 @@ fn a_tile_is_shown_as_its_menu_says() {
 #[test]
 fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     // One path wider than the least width, one wider than the window, both graphs.
     let tmp = scratch().display().to_string();
     let wide = format!("{tmp}/{}useful-end.graph", "a-start/".repeat(3));
@@ -458,7 +459,7 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
 #[test]
 fn fullscreen_shows_the_pane_pressed_in_last() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;
@@ -492,7 +493,7 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
 #[test]
 fn paused_an_edit_waits_until_it_runs_again() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;
@@ -531,7 +532,7 @@ fn paused_an_edit_waits_until_it_runs_again() {
 #[test]
 fn the_canvas_stays_where_it_is_when_the_program_lands() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None);
+    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
     // A narrow graph pane: a state said at length took more rows than a short one.
     for c in ["dock graph left", "dock-size left 0.12"] {
         app.editor.push(Command::parse(c).unwrap());
@@ -557,7 +558,7 @@ fn the_canvas_stays_where_it_is_when_the_program_lands() {
 #[test]
 fn the_preferences_hold_what_the_kept_files_hold_that_the_user_sets() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     app.editor.push(Command::parse("preferences on").unwrap());
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -611,7 +612,7 @@ fn every_window_carries_the_icon_drawn_in_code() {
         input.viewports.insert(v.ids.this, Default::default());
         ctx.run_ui(input, |ui| (v.viewport_ui_cb)(ui)).drop_without_applying_deltas();
     });
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     app.editor.push(Command::parse("dock keys window").unwrap());
     for k in 0..3 {
         let input = egui::RawInput { time: Some(k as f64 * 0.1), ..Default::default() };
@@ -626,7 +627,7 @@ fn every_window_carries_the_icon_drawn_in_code() {
 #[test]
 fn a_long_log_is_laid_out_only_where_it_changed_or_is_seen() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     app.editor.push(Command::parse("dock log centre").unwrap());
     let said = |app: &mut App, from: usize, n: usize| {
         for i in from..from + n {
@@ -693,7 +694,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
     use mr_editor::{session::State, ui::mark};
     for place in ["centre", "window"] {
         let ctx = egui::Context::default();
-        let mut app = App::new(&["columns".to_string()], None);
+        let mut app = App::new(&["columns".to_string()], None, Launch::TestThread);
         for c in world_lines(&mr_testing::graph("columns")).iter().map(String::as_str).chain(["check off", &format!("dock view {place}")]) {
             app.editor.push(Command::parse(c).unwrap());
         }
@@ -777,7 +778,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
 #[test]
 fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_listed() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;
@@ -834,7 +835,7 @@ fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rec
 fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
     let path = scratch().join(name);
     fs::write(&path, graph_text("spine").unwrap()).unwrap();
-    let mut app = App::new(&[], None);
+    let mut app = App::new(&[], None, Launch::TestThread);
     for c in before.iter().copied().chain([format!("open {}", path.display()).as_str()]) {
         app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
     }
