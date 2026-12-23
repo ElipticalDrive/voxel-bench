@@ -1006,12 +1006,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 return Err(format!("failed: {}", failed.join(", ")));
             }
         }
-        // This program run as a worker process: serves the renderer of the graph the editor
-        // hands over, or (`run` and `fly`) of the one named.
-        Some("worker") if args.len() == 1 && worker::asked_to_serve() => {
-            worker::serve(|source| compile_graph("the graph", &mr_editor::session::handed(source)?))?;
-        }
-        Some("worker") if args.len() == 2 && worker::asked_to_serve() => {
+        // This program run as a worker process: serves the renderer of the shipped program whose
+        // name it is handed (by the editor; by `run` and `fly`, the one named on its line too).
+        Some("worker") if args.len() <= 2 && worker::asked_to_serve() => {
             worker::serve(|name| compile(name).map(|(_, program)| program))?;
         }
         Some("program") if args.len() >= 2 => {

@@ -67,8 +67,8 @@ pub enum Launch {
 }
 
 impl Default for Launch {
-    /// This program as its subcommand `worker`, naming no renderer: it is handed the graph's
-    /// text, which [`handed`] reads.
+    /// This program as its subcommand `worker`, naming no renderer: it is handed the name of
+    /// the shipped program it runs.
     fn default() -> Launch {
         Launch::Process(|options| {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
@@ -79,11 +79,6 @@ impl Default for Launch {
             Ok(command)
         })
     }
-}
-
-/// The graph a worker process started by [`Launch`] is handed, as its source `text`.
-pub fn handed(text: &str) -> Result<Graph, String> {
-    Graph::parse_in(text, &mr_parts::library())
 }
 
 /// How every session is driven this frame.
@@ -768,6 +763,8 @@ pub struct Session {
     leaving: Leaving,
     /// Of a program built from its source by a host: the host, and the watch on its files.
     hosted: Option<Hosted>,
+    /// Of a shipped program: its name, all a worker process started by [`Launch`] is handed.
+    shipped: Option<String>,
     /// The structure a source built anew gave, once its program is shown ([`Session::rebuilt`]).
     rebuilt: Option<Rebuilt>,
 }
@@ -933,6 +930,15 @@ impl Session {
         s
     }
 
+    /// Starts the shipped program `program`, whose structure is `graph`, running: in a worker
+    /// process ([`Launch::Process`]) by its name.
+    pub fn shipped(name: &str, program: &str, graph: &Graph, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+        let mut s = Session::new(name, graph, mr_parts::library(), around, drive, leaving);
+        s.shipped = Some(program.into());
+        s.compile(drive);
+        s
+    }
+
     /// Starts the program `source` builds running in its host's worker (the one it was opened
     /// with, where it compiles with the options `around` gives), its files watched. Of a source
     /// that did not build nothing runs, its reasons are the session's, as after a build that
@@ -974,6 +980,7 @@ impl Session {
             again: false,
             leaving,
             hosted: None,
+            shipped: None,
             rebuilt: None,
         }
     }
@@ -993,10 +1000,14 @@ impl Session {
                 let (graph, lib) = (self.graph.clone(), self.lib.clone());
                 (Box::new(Renderer::start(name, move || Program::compile_with(&graph, &lib, options))), vec![])
             }
-            (None, Launch::Process(command)) => match command(&options) {
-                Ok(command) => (Box::new(Worker::start(name, command, &self.graph.text())), vec![]),
+            (None, Launch::Process(command)) => match (command(&options), &self.shipped) {
+                (Ok(command), Some(program)) => (Box::new(Worker::start(name, command, program)), vec![]),
                 // No worker started: the renderer's failure, said as any other is.
-                Err(e) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
+                (Err(e), _) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
+                (_, None) => {
+                    let e = format!("{name}: neither a shipped program nor a source built by its host, so no worker process runs it");
+                    (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![])
+                }
             },
         };
         self.run(renderer, knobs, drive);

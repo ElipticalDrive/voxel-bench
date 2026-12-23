@@ -792,7 +792,10 @@ impl Editor {
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
         let session = match source {
             Some(source) => Session::hosted(&doc.name(), source, &around, &drive, self.leaving.clone()),
-            None => Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone()),
+            None => match doc.shipped() {
+                Some(program) => Session::shipped(&doc.name(), program, doc.graph(), &around, &drive, self.leaving.clone()),
+                None => Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone()),
+            },
         };
         // A source that does not build is open all the same, its reasons said.
         let reasons: Vec<Said> = session.reasons().iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))).collect();

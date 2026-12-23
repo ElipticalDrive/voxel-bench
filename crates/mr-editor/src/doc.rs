@@ -968,6 +968,12 @@ impl Document {
         Some(lines.collect::<Vec<_>>().join("\n"))
     }
 
+    /// Of a shipped program, its name.
+    pub fn shipped(&self) -> Option<&'static str> {
+        self.code.as_ref().filter(|c| c.shipped)?;
+        mr_parts::program_at(self.from.as_ref()?).ok().flatten().map(|p| p.name)
+    }
+
     /// The file of the source it is the program of, run by its host.
     pub fn hosted(&self) -> Option<&Path> {
         self.hosted.as_deref()
