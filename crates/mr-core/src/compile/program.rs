@@ -76,6 +76,42 @@ fn no_generator(graph: &Graph, lib: &Library) -> Result<(), Vec<Invalid>> {
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
+/// What the compiler makes of a graph before its inputs are expanded ([`stages`]): the library
+/// with the generic parts made for the types bound to them; the graph with its features traced
+/// ([`crate::features`]: what each output supports, per edge the edge given it is kept of); that
+/// graph with its members traced (per edge the edge of `featured` it is of); what the stages
+/// refused, in their order, `lacking` of them refusals of support (given where no other masks them).
+pub(crate) struct Staged<'a> {
+    pub(crate) lib: std::borrow::Cow<'a, Library>,
+    pub(crate) featured: Graph,
+    pub(crate) features: Vec<crate::features::Supported>,
+    pub(crate) origins: Vec<usize>,
+    pub(crate) traced: Graph,
+    pub(crate) split_of: Vec<usize>,
+    pub(crate) refused: Vec<Invalid>,
+    pub(crate) lacking: usize,
+}
+
+/// The stages a graph goes through before its inputs are expanded, in their order: its generic
+/// parts made for the types bound to them ([`crate::split::typed`]), its features traced, the
+/// knobs `knobs` set on the nodes as made, its members traced ([`crate::members`]); what each
+/// refuses gathered, those after it going on.
+pub(crate) fn stages<'a>(graph: &'a Graph, lib: &'a Library, knobs: &[Knob]) -> Staged<'a> {
+    let ((typed, lib), mut refused) = crate::split::typed(graph, lib);
+    let ((mut featured, features, origins, lacking), wrong) = crate::features::gathered(&typed, &lib);
+    let count = lacking.len();
+    refused.extend(wrong.into_iter().chain(lacking));
+    for (node, knob, value) in knobs {
+        if let Some(n) = featured.nodes.iter_mut().find(|n| n.id == *node) {
+            n.knobs.retain(|(k, _)| k != knob);
+            n.knobs.push((knob.clone(), *value));
+        }
+    }
+    let ((traced, split_of), wrong) = crate::members::gathered(&featured, &lib);
+    refused.extend(wrong);
+    Staged { lib, featured, features, origins, traced, split_of, refused, lacking: count }
+}
+
 /// What a program is compiled from besides its graph.
 pub(super) enum Base<'a> {
     /// Nothing: a program of its own.
@@ -199,21 +235,13 @@ impl Program {
             // What it is built from, as a far machine running its nodes is asked: only where it
             // names one.
             let far = graph.topology.far_machines().first().map(|_| crate::far::identity(graph, lib));
-            let ((typed, made_with), unsplit) = crate::split::typed(graph, lib);
-            refused.add(unsplit);
-            let (graph, lib) = (&*typed, &*made_with);
-            let (mut featured, features, origins, lacking) = refused.of(crate::features::gathered(graph, lib));
-            refused.add(lacking);
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
             let knobs = old.as_ref().map(|o| &o.knobs_set[..]).or(beside.as_ref().map(|b| b.1));
-            for (node, knob, value) in knobs.into_iter().flatten() {
-                if let Some(n) = featured.nodes.iter_mut().find(|n| n.id == *node) {
-                    n.knobs.retain(|(k, _)| k != knob);
-                    n.knobs.push((knob.clone(), *value));
-                }
-            }
-            let (traced, split_of) = refused.of(crate::members::gathered(&featured, lib));
+            let Staged { lib: made_with, featured, features, origins, traced, split_of, refused: wrong, .. } =
+                stages(graph, lib, knobs.unwrap_or(&[]));
+            refused.add(wrong);
+            let lib = &*made_with;
             let joined = crate::groups::joins(&featured, &traced, &split_of);
             let featured = traced;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();

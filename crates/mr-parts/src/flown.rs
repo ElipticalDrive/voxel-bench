@@ -149,8 +149,8 @@ impl Given {
     fn made(graph: &Graph, lib: &Library, whole: bool) -> Result<Given, String> {
         let mut values = vec![];
         // An input of a type of members is given as its members ([`mr_core::members`]).
-        let traced = mr_core::features::apply(graph, lib).ok().and_then(|(g, _)| mr_core::members::traced(&g, lib).ok());
-        let graph = traced.as_ref().map_or(graph, |(g, _)| g);
+        let traced = mr_core::members::as_compiled(graph, lib).ok();
+        let graph = traced.as_ref().unwrap_or(graph);
         for i in &graph.inputs {
             let (mut element, mut port) = crate::input_held(graph, lib, &i.name)?;
             if whole {

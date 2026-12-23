@@ -309,8 +309,7 @@ impl Check {
         // (an input read only where a feature is left out is dropped, as any unread one), an
         // input of a type of members standing as its members read ([`mr_core::members`]).
         let lib = crate::library();
-        let read = mr_core::features::apply(graph, &lib).map_or_else(|_| graph.clone(), |(g, _)| g);
-        let read = mr_core::members::traced(&read, &lib).map_or(read, |(g, _)| g);
+        let read = mr_core::members::as_compiled(graph, &lib).unwrap_or_else(|_| graph.clone());
         let inputs: Vec<(String, String)> = read
             .inputs
             .iter()

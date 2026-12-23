@@ -315,6 +315,14 @@ pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<c
     crate::compile::unrefused(gathered(graph, lib))
 }
 
+/// `graph` as a program compiled of it has it before its inputs are expanded (through the
+/// compiler's stages, [`crate::compile::stages`]): an input of a type of members standing as its
+/// members held (`NAME.PART`); or what refuses it there, refusals of support aside.
+pub fn as_compiled(graph: &Graph, lib: &Library) -> Result<Graph, Vec<crate::Invalid>> {
+    let staged = crate::compile::stages(graph, lib, &[]);
+    if staged.refused.len() == staged.lacking { Ok(staged.traced) } else { Err(staged.refused) }
+}
+
 /// [`traced`], and what is refused, the checks after it going on: an edge refused stays whole,
 /// marked ([`Graph::refused`](field@Graph::refused)).
 pub(crate) fn gathered(graph: &Graph, lib: &Library) -> ((Graph, Vec<usize>), Vec<crate::Invalid>) {

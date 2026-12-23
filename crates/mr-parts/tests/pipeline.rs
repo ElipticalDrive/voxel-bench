@@ -268,14 +268,6 @@ fn sized(g: &Graph) -> Vec<InputValue> {
     mr_parts::sized(g, SIZE).unwrap()
 }
 
-/// The values a renderer of `g` is given for its first frame: the size, the worlds.
-fn first_inputs(g: &Graph) -> Vec<InputValue> {
-    let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
-    let mut given = sized(g);
-    given.extend(mr_testing::feeder(&inputs).values());
-    given
-}
-
 /// The program a renderer of `name` makes: of the graph as given, or with its technique
 /// planted broken ([`planted`]).
 fn make(name: &str, broken: bool) -> Result<Program, String> {
@@ -293,7 +285,7 @@ fn clean(check: &Check) -> bool {
 /// checked: the broken one caught, the other clean, each said under its name.
 fn checked_side_by_side(renderers: &[Box<dyn Isolated>]) {
     let g = graph("spine");
-    let asked: Vec<_> = renderers.iter().map(|r| (&**r, &g, first_inputs(&g))).collect();
+    let asked: Vec<_> = renderers.iter().map(|r| (&**r, &g, mr_testing::sized(&g, SIZE))).collect();
     let shown = side_by_side(&asked, Some(&reference()));
     assert_eq!(shown.len(), 2);
     let mut verdicts = vec![];
@@ -353,7 +345,7 @@ fn fly_checks_each_compile_and_restart() {
             if compile == "restart" {
                 r.restart().wait().unwrap();
             }
-            let shown = side_by_side(&[(&r as &dyn Isolated, &g, first_inputs(&g))], Some(&reference()));
+            let shown = side_by_side(&[(&r as &dyn Isolated, &g, mr_testing::sized(&g, SIZE))], Some(&reference()));
             let check = shown[0].check.as_ref().unwrap().as_ref().unwrap();
             println!("broken {broken}, {compile}: {}", check.said());
             assert_eq!(clean(check), !broken, "broken {broken}, {compile}: {}", check.said());
@@ -390,8 +382,8 @@ fn each_pipeline_is_checked_against_its_own_reference() {
         Box::new(Renderer::start("columns", || make("columns", false))),
     ];
     let asked = [
-        (&*renderers[0], &plain, first_inputs(&plain), Some(&plain_ref)),
-        (&*renderers[1], &post, first_inputs(&post), Some(&post_ref)),
+        (&*renderers[0], &plain, mr_testing::sized(&plain, SIZE), Some(&plain_ref)),
+        (&*renderers[1], &post, mr_testing::sized(&post, SIZE), Some(&post_ref)),
     ];
     let shown = side_by_side_each(&asked);
     let checks: Vec<&Check> = shown.iter().map(|s| s.check.as_ref().expect("checked").as_ref().expect("no error")).collect();
@@ -400,7 +392,7 @@ fn each_pipeline_is_checked_against_its_own_reference() {
     }
     assert!(clean(checks[0]));
     let own = measured(checks[1]);
-    let crossed = [(&*renderers[1], &post, first_inputs(&post), Some(&plain_ref))];
+    let crossed = [(&*renderers[1], &post, mr_testing::sized(&post, SIZE), Some(&plain_ref))];
     let shown = side_by_side_each(&crossed);
     let other = measured(shown[0].check.as_ref().unwrap().as_ref().unwrap());
     println!("measured (equal, total, largest step): own reference {own:?}, the plain one {other:?}");
@@ -432,7 +424,7 @@ fn the_reference_is_set_to_the_corner_cases_the_pipeline_states() {
     }
     // Out of reach, the same: the program is asked what its nodes state.
     let g = graph("spine");
-    let given = || mr_parts::sized(&g, ODD).unwrap().into_iter().chain(first_inputs(&g).into_iter().skip(sized(&g).len())).collect::<Vec<_>>();
+    let given = || mr_parts::sized(&g, ODD).unwrap().into_iter().chain(mr_testing::sized(&g, SIZE).into_iter().skip(sized(&g).len())).collect::<Vec<_>>();
     let renderers: [Box<dyn Isolated>; 2] = [Box::new(Renderer::start("thread", || make("spine", false))), Box::new(start("spine"))];
     let asked: Vec<_> = renderers.iter().map(|r| (&**r, &g, given())).collect();
     for s in side_by_side(&asked, Some(&reference())) {

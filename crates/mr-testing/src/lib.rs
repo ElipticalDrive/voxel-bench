@@ -289,12 +289,8 @@ pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<StoredOutput
 /// inputs at their default settings, as a program compiled anew is given first.
 pub fn sized(g: &Graph, s: [u32; 2]) -> Vec<InputValue> {
     // An input of a type of members is fed as the members its readers read, as compiled.
-    let featured = mr_core::features::apply(g, &mr_parts::library()).map(|f| f.0);
-    let traced = featured.ok().and_then(|f| mr_core::members::traced(&f, &mr_parts::library()).ok());
-    let held = traced.as_ref().map_or(g, |t| &t.0);
-    let inputs: Vec<(String, String)> = held.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect();
     let mut all = mr_parts::sized(g, s).unwrap();
-    all.extend(feeder(&inputs).values());
+    all.extend(feeder(&mr_parts::inputs_of(g)).values());
     all
 }
 
