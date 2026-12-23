@@ -26,13 +26,31 @@ use crate::Fed;
 /// that nothing is compared with (a source, a generator, a probe), stays as it is. Each port
 /// is the reference's of the same name and type, else its only one of that type; edges are
 /// marked as the pipeline's, but none asynchronous (a reference runs every value in turn), so
-/// with none of the knobs of that timing.
+/// with none of the knobs of that timing. A part splitting a value or joining its pieces
+/// ([`mr_core::split::passing`]) changes no value: it is left out, what reads it reading what it
+/// reads.
 /// What the pipeline is checked against where no reference graph is named for it.
 /// A node whose type has no reference, or a port the reference lacks, is an error naming it.
 pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, String> {
     use mr_core::Meaning;
     let made = lib.made();
     let mut out = Graph { topology: Default::default(), ..graph.clone() };
+    for (id, [takes, _]) in mr_core::split::passing(graph, lib) {
+        let at = |e: &mr_core::graph::End, port: &str| e.node == id && e.port == port;
+        let into = out.edges.iter().position(|e| at(&e.to, takes)).ok_or(format!("node `{id}`: nothing is bound to its input `{takes}`"))?;
+        let read = out.edges.remove(into).from;
+        let through = |e: &mut mr_core::graph::End| {
+            if e.node == id {
+                *e = read.clone();
+            }
+        };
+        out.edges.iter_mut().for_each(|e| through(&mut e.from));
+        out.groups.iter_mut().flat_map(|g| &mut g.members).for_each(|(_, end)| through(end));
+        out.outputs.iter_mut().for_each(|(_, end)| through(end));
+        out.stated.iter_mut().for_each(|(end, _)| through(end));
+        out.edges.retain(|e| e.to.node != id);
+        out.nodes.retain(|n| n.id != id);
+    }
     // Per node swapped: its id and, per port name of the pipeline's, the reference's.
     let mut ports: Vec<(String, Vec<(&'static str, &'static str)>)> = vec![];
     for n in &mut out.nodes {

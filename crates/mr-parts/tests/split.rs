@@ -93,6 +93,19 @@ fn a_shipped_program_split_over_a_work_group_gives_its_values() {
     }
 }
 
+/// The reference derived from a pipeline split over a work group binds across the split and the
+/// join, which change no value: it gives the values of the one derived from the pipeline whole.
+#[test]
+fn a_split_pipeline_has_the_derived_reference_of_the_pipeline_whole() {
+    let lib = mr_parts::library();
+    let g = graph("spine");
+    let shade = mr_testing::shown(&g).id.clone();
+    let derived = |g: &Graph| mr_parts::pipeline::reference_of(&lib, g).unwrap_or_else(|e| panic!("{e}\n{g}"));
+    let (whole, parted) = (derived(&g), derived(&split(&g, &shade, "hits", "colour", 2)));
+    assert!(parted.nodes.iter().all(|n| n.id != "cut" && n.id != "joined"), "{parted}");
+    assert!(runs(made(&parted, &lib, false)).0 == runs(made(&whole, &lib, false)).0, "other values");
+}
+
 #[test]
 fn a_reader_of_its_neighbours_reads_across_the_borders_of_pieces() {
     for component in ["fxaa", "binomial_blur"] {

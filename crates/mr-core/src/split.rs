@@ -401,22 +401,36 @@ pub(crate) fn untyped(n: &NodeSpec, lib: &Library) -> bool {
     GENERIC.iter().any(|g| g.0 == n.component) && lib.component(&n.component).is_none()
 }
 
-/// `graph` with each generic part made for the type bound to it: a component of its own, in the
-/// library returned; and what is refused, the checks after it going on. Refused: one bound to
-/// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces
-/// where a whole value is taken, or the other way round ([`Pieces::refused`]).
-pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<Invalid>) {
+/// The parts of `graph` that split a value or join its pieces, generic ([`GENERIC`]) or a
+/// program's own joining ([`joining`]), and the joins among them by what their component states.
+fn sides<'a>(graph: &'a Graph, lib: &Library) -> (HashMap<&'a str, Side>, HashMap<&'a str, Rejoin>) {
     let side = |n: &NodeSpec| {
         let own = lib.components().iter().any(|c| c.0 == n.component);
         GENERIC.iter().find(|g| !own && g.0 == n.component).map(|g| g.1)
     };
-    // A program's own joining parts ([`joining`]), by what their component states.
     let rejoins: HashMap<&str, Rejoin> = graph.nodes.iter().filter(|n| side(n).is_none()).filter_map(|n| {
         let input = lib.component(&n.component)?.inputs.into_iter().next()?;
         Some((n.id.as_str(), input.splitting?.rejoin?))
     }).collect();
     let mut sides: HashMap<&str, Side> = graph.nodes.iter().filter_map(|n| Some((n.id.as_str(), side(n)?))).collect();
     sides.extend(rejoins.keys().map(|&n| (n, Side::Join)));
+    (sides, rejoins)
+}
+
+/// The nodes of `graph` that split a value or join its pieces ([`sides`]), in the graph's order,
+/// each with its input and its output port: they change no value, so a value read through one
+/// is the value read into it.
+pub fn passing<'a>(graph: &'a Graph, lib: &Library) -> Vec<(&'a str, [&'static str; 2])> {
+    let (sides, _) = sides(graph, lib);
+    graph.nodes.iter().filter_map(|n| Some((n.id.as_str(), sides.get(n.id.as_str())?.ports()))).collect()
+}
+
+/// `graph` with each generic part made for the type bound to it: a component of its own, in the
+/// library returned; and what is refused, the checks after it going on. Refused: one bound to
+/// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces
+/// where a whole value is taken, or the other way round ([`Pieces::refused`]).
+pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<Invalid>) {
+    let (sides, rejoins) = sides(graph, lib);
     if sides.is_empty() && !graph.topology.units.iter().any(|u| u.is_group()) {
         return ((Cow::Borrowed(graph), Cow::Borrowed(lib)), vec![]);
     }
