@@ -957,7 +957,7 @@ F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes
 F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"
               -- since 2026-12-07 each such output is fed from a view input of its own
 F5c o:12-07 never some n: Node, f: Feature | "the compiler makes n twice for f"
-              -- replaces the copies of 2026-12-01: a feature wanted both ways is two view inputs, the nodes after each written in the graph; so no node is refused for holding state
+              -- a feature wanted both ways is two view inputs, the nodes after each written in the graph; so no node is refused for holding state
 F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a view input of g"
 F6n o:12-08 is "a knob may need recompilation, a different kind of knob and no less a knob: changing it is complete only once every node whose code it changes is recompiled"
 F6o o:12-08 is "a feature supported or requested is a knob needing recompilation [F6n], boolean in most cases rather than generic"

@@ -59,8 +59,7 @@
   in the types of its edges. Two outputs of one graph may hold different sets (owner,
   2026-11-30); since the features are owned by the view, each is then fed from a view input
   of its own.
-- Nothing is made twice for a feature (owner, 2026-12-07, replacing the copies of
-  2026-12-01): a feature wanted both ways in one graph is two view inputs, and what follows
+- Nothing is made twice for a feature (owner, 2026-12-07): a feature wanted both ways in one graph is two view inputs, and what follows
   each is nodes of its own, written in the graph. The compiler copies no node for it, so no
   node is refused for holding state.
 - Features are requested by one mechanism, the one everything else is set by: knobs, never a
