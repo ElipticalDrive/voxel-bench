@@ -339,9 +339,16 @@ fn held(what: &str, seed: u64, g: &Graph, sizes: &[Size]) -> Result<String, Stri
     let (found, sizes) = (what.lines().next().unwrap_or(""), shown(sizes));
     let program = written(g, "")?;
     let (_, body) = program.split_once("s: &Structure) {\n").expect("a function");
-    // The body of `fn build` inside `impl Build`: its closing braces dropped, its lines one
-    // level less deep, then as deep as the entry's closure.
-    let mut lines: Vec<&str> = body.trim_end().lines().collect();
+    // The body of `fn build` inside `impl Build`: its closing braces dropped, a chain of calls
+    // the written form wraps joined into its statement's line, its lines one level less deep,
+    // then as deep as the entry's closure.
+    let mut lines: Vec<String> = vec![];
+    for l in body.trim_end().lines() {
+        match lines.last_mut() {
+            Some(last) if l.trim_start().starts_with('.') => last.push_str(l.trim_start()),
+            _ => lines.push(l.to_string()),
+        }
+    }
     while lines.last().is_some_and(|l| l.trim() == "}") {
         lines.pop();
     }
