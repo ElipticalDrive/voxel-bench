@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui::vec2;
-use mr_editor::{App, command::Command, describe::Described, doc::{Document, Layout}, layout};
+use mr_editor::{App, command::Command, describe::Described, doc::{Document, Layout, Timing}, layout};
 use mr_editor::session::Launch;
 use mr_editor::layout::route;
 
@@ -49,14 +49,24 @@ fn a_large_frame_is_shown_without_the_window_waiting() {
     assert!(least < FRAME, "{worst:?}");
 }
 
-/// The window is gone at once, its renderer in the middle of a frame.
+/// The window is gone at once, its renderer in the middle of a frame: a frame the test holds
+/// there, a gate on an edge inside the frame holding every piece back for longer than the
+/// window is open, and closing right after a frame ended, so the next has just begun.
 #[test]
 fn closing_does_not_wait_for_a_renderer() {
-    let mut h = Hand::new("reference", "");
+    let g = mr_testing::graph("reference");
+    let e = g.edges.iter().find(|e| e.fuse.is_none() && Timing::of(e) == Timing::InFrame).unwrap();
+    let (a, b) = (&e.from, &e.to);
+    let mut h = Hand::new("reference", &format!("add-gate {a} {b}\ngate-knob {a} {b} 0 latency 1000"));
     h.settle();
     let t = Instant::now();
     while h.app.editor.graphs[0].session.counts().1 == 0 || t.elapsed() < Duration::from_millis(500) {
         h.frames(1);
+    }
+    // A frame is given at the end of a second's holding: the next one begins at once.
+    let seen = h.app.editor.graphs[0].session.counts().1;
+    while h.app.editor.graphs[0].session.counts().1 == seen {
+        h.frame(vec![]);
     }
     let mut app = std::mem::replace(&mut h.app, App::new(&[], None, Launch::TestThread));
     let leaving = app.editor.hand_over();
