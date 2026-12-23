@@ -246,27 +246,11 @@ impl Distributions {
     /// Reads the record at `path`: a file, or a directory whose `.txt` files are merged (each
     /// holding one component's); none there is an empty record.
     pub fn load(path: &Path) -> Result<Distributions, String> {
-        let at = |e: std::io::Error| format!("{}: {e}", path.display());
-        if !path.is_dir() {
-            return match std::fs::read_to_string(path) {
-                Ok(text) => Distributions::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Distributions::default()),
-                Err(e) => Err(at(e)),
-            };
-        }
-        let mut d = Distributions::default();
-        for file in crate::guard::files(path)? {
-            let text = std::fs::read_to_string(&file).map_err(at)?;
-            let own = Distributions::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-            let other = own.components().into_iter().find(|c| c != stem);
-            if let Some(c) = other {
-                return Err(format!("{}: a line of another component: {c}", file.display()));
-            }
-            d.next.extend(own.next);
-            d.keys.extend(own.keys);
-        }
-        Ok(d)
+        let merge = |all: &mut Distributions, own: Distributions| {
+            all.next.extend(own.next);
+            all.keys.extend(own.keys);
+        };
+        crate::guard::read_per_component(path, Distributions::parse, |d| d.components(), merge)
     }
 
     /// The components it holds anything of.

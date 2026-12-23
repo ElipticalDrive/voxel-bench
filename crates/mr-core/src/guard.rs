@@ -454,6 +454,36 @@ pub(crate) fn write_per_component(dir: &Path, texts: &BTreeMap<String, String>, 
     Ok(())
 }
 
+/// Reads the record at `path`, a file or a directory of `COMPONENT.txt` files ([`write_per_component`]'s
+/// twin): each file is parsed by `parse` and holds lines of the component its stem names alone
+/// (`components` of what it parsed), and the files merge by `merge`; none there is an empty record.
+pub(crate) fn read_per_component<T: Default>(
+    path: &Path,
+    parse: fn(&str) -> Result<T, String>,
+    components: impl Fn(&T) -> BTreeSet<String>,
+    merge: impl Fn(&mut T, T),
+) -> Result<T, String> {
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    if !path.is_dir() {
+        return match std::fs::read_to_string(path) {
+            Ok(text) => parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+            Err(e) => Err(at(path, e)),
+        };
+    }
+    let mut all = T::default();
+    for file in files(path)? {
+        let text = std::fs::read_to_string(&file).map_err(|e| at(&file, e))?;
+        let own = parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        if let Some(c) = components(&own).into_iter().find(|c| c != stem) {
+            return Err(format!("{}: a line of another component: {c}", file.display()));
+        }
+        merge(&mut all, own);
+    }
+    Ok(all)
+}
+
 /// An output's line without its key.
 pub fn line(o: &Output) -> String {
     let mut s = format!("{}\t{}/{}", o.name, o.equal, o.total);
@@ -514,29 +544,10 @@ impl Records {
     }
 
     /// Reads the record at `path`: a file, or a directory whose `.txt` files are merged (each
-    /// holding one component's keys); none there is an empty record.
+    /// holding one component's keys); none there is an empty record ([`read_per_component`]).
     pub fn load(path: &std::path::Path) -> Result<Records, String> {
-        let at = |e: std::io::Error| format!("{}: {e}", path.display());
-        if !path.is_dir() {
-            return match std::fs::read_to_string(path) {
-                Ok(text) => Records::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Records::default()),
-                Err(e) => Err(at(e)),
-            };
-        }
-        let mut records = Records::default();
-        for file in files(path)? {
-            let text = std::fs::read_to_string(&file).map_err(at)?;
-            let own = Records::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-            for (key, outputs) in own.scores {
-                if component_of(&key) != stem {
-                    return Err(format!("{}: key of another component: {key}", file.display()));
-                }
-                records.scores.insert(key, outputs);
-            }
-        }
-        Ok(records)
+        let components = |r: &Records| r.scores.keys().map(|k| component_of(k).to_string()).collect();
+        read_per_component(path, Records::parse, components, |all, own| all.scores.extend(own.scores))
     }
 
     /// The keys of `component` alone.

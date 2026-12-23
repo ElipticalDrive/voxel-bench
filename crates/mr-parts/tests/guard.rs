@@ -324,7 +324,7 @@ fn a_record_is_a_file_per_component() {
     assert_eq!(names(&out), ["a.txt"], "b has no key left");
     assert_eq!(std::fs::metadata(&a).unwrap().modified().unwrap(), a_was, "a unchanged, not rewritten");
     std::fs::write(&b, "a vs b (z)\thits\t1/4\n").unwrap();
-    assert!(Records::load(&out).unwrap_err().contains("key of another component"));
+    assert!(Records::load(&out).unwrap_err().contains("a line of another component"));
     std::fs::remove_dir_all(&out).unwrap();
 }
 
