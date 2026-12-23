@@ -9,8 +9,11 @@ use std::any::TypeId;
 #[test]
 fn every_port_type_declares_one_category_of_its_own() {
     let mut named: Vec<(TypeId, &'static str, String)> = vec![];
+    let mut whole = vec![];
+    let mut elements = vec![];
     let mut missing = vec![];
-    for (component, make) in mr_parts::library().components() {
+    let library = mr_parts::library();
+    for (component, make) in library.components() {
         let c = make();
         for p in c.inputs.iter().chain(&c.outputs) {
             let Some(category) = p.category.filter(|k| !k.name.is_empty()) else {
@@ -31,6 +34,12 @@ fn every_port_type_declares_one_category_of_its_own() {
                 }
             }
             named.push((p.ty, p.ty_name, category.named()));
+            whole.push((component, p.name, category));
+            let mut inside = category.of;
+            while let Some(e) = inside {
+                elements.push((component, p.name, e));
+                inside = e.of;
+            }
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
@@ -42,6 +51,17 @@ fn every_port_type_declares_one_category_of_its_own() {
             }
             if ty != other_ty && name == other {
                 clashes.push(format!("`{name}` names both {ty_name} and {other_name}"));
+            }
+        }
+    }
+    // No element's name is the word of another port type's category.
+    for (component, port, e) in &elements {
+        for (other, other_port, k) in &whole {
+            if k.of.is_none() && k.name == e.name && *k != **e {
+                clashes.push(format!(
+                    "`{}`: the element of {component}.{port} and the category of {other}.{other_port} differ",
+                    e.name
+                ));
             }
         }
     }
