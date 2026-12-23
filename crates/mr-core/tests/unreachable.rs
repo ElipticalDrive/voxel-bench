@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 /// `MR_REQUIRE_GPU=1`), a capability the device lacks (`wgsl`: hardware ray queries), the
 /// constructors themselves and the worker's decoding of a refusal made in its process.
 const ALLOWED: &[(&str, &str)] = &[
-    ("crates/mr-core/src/compile/failure.rs", "Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false, unfit: false }"),
+    ("crates/mr-core/src/compile/failure.rs", "Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false, unfit: false, parts_not_given: false }"),
     ("crates/mr-core/src/compile/failure.rs", "Invalid { unreachable: true, ..Invalid::new(at, reason) }"),
     ("crates/mr-core/src/compile/failure.rs", "Invalid { unfit: true, ..Invalid::new(at, reason) }"),
+    ("crates/mr-core/src/compile/failure.rs", "Invalid { parts_not_given: true, ..Invalid::unfit(at, reason) }"),
     ("crates/mr-core/src/compile/failure.rs", "false => Invalid::unreachable(device, why),"),
     ("crates/mr-core/src/compile/nodes.rs", "let backend = (api.open)(device).map_err(|err| super::not_opened(device, name, err))?;"),
     ("crates/mr-parts/apis/wgsl/mod.rs", "return Err(Invalid::unreachable(plan.name(n, f), \"this device offers no hardware ray queries\"));"),
-    ("crates/mr-core/src/worker.rs", "Ok(Invalid { at, reason, unreachable: m.u32()? != 0, unfit: m.u32()? != 0 })"),
+    ("crates/mr-core/src/worker.rs", "Ok(Invalid { at, reason, unreachable: m.u32()? != 0, unfit: m.u32()? != 0, parts_not_given: m.u32()? != 0 })"),
 ];
 
 /// What makes an unreachable refusal, or an `Invalid` by hand.

@@ -171,7 +171,7 @@ const REDRAWS: u64 = 32;
 fn parts_not_given(g: &Graph, lib: &Library) -> bool {
     let Ok((featured, _)) = crate::features::apply(g, lib) else { return false };
     let Err(errors) = crate::members::traced(&featured, lib) else { return false };
-    errors.iter().any(|e| e.unfit && e.reason.contains("does not give on demand"))
+    errors.iter().any(|e| e.parts_not_given)
 }
 
 fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {

@@ -18,12 +18,15 @@ pub struct Invalid {
     /// written there, a state its component has no code to rebuild where it is asked, a split
     /// it cannot run as. Neither a fault of the code nor of this device: another way may fit.
     pub unfit: bool,
+    /// Whether it is the part rule refusing a provider that does not give the parts its readers
+    /// read or carry (always also [`Invalid::unfit`]).
+    pub parts_not_given: bool,
 }
 
 impl Invalid {
     /// A refusal saying the graph or a node's code is wrong.
     pub fn new(at: impl ToString, reason: impl ToString) -> Invalid {
-        Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false, unfit: false }
+        Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false, unfit: false, parts_not_given: false }
     }
 
     /// A refusal saying only that what is at `at` cannot be reached here ([`Invalid::unreachable`]).
@@ -34,6 +37,12 @@ impl Invalid {
     /// A refusal saying only that the way at `at` does not fit ([`Invalid::unfit`]).
     pub(crate) fn unfit(at: impl ToString, reason: impl ToString) -> Invalid {
         Invalid { unfit: true, ..Invalid::new(at, reason) }
+    }
+
+    /// A refusal of the part rule: a provider does not give the parts a reader reads or carries
+    /// ([`Invalid::parts_not_given`]); also unfit.
+    pub(crate) fn parts_not_given(at: impl ToString, reason: impl ToString) -> Invalid {
+        Invalid { parts_not_given: true, ..Invalid::unfit(at, reason) }
     }
 }
 

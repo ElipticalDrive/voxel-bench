@@ -546,7 +546,7 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Graph, Vec<Invalid>) {
             && output_at(&e.from).is_none_or(|o| group(o.0).is_none())
         {
             refused_at.push(e.to.clone());
-            errors.push(Invalid::unfit(
+            errors.push(Invalid::parts_not_given(
                 &e.to,
                 format!(
                     "reads the part(s) {} of {}, which `{}` does not give on demand (its port states no parts)",
@@ -567,7 +567,8 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Graph, Vec<Invalid>) {
             let e = graph.edges.iter().find(|e| output_at(&e.from) == Some(o) && input_at(&e.to) == Some(i)).expect("an edge");
             let how = if read { "reads" } else { "carries to a reader" };
             refused_at.push(e.to.clone());
-            errors.push(Invalid::unfit(
+            let make = if group(o.0).is_some() { Invalid::unfit } else { Invalid::parts_not_given };
+            errors.push(make(
                 &e.to,
                 format!(
                     "{how} the part(s) {} of {}, which `{}` {}",
