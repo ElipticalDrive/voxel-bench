@@ -15,9 +15,7 @@ const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;
 
 const TECHNIQUES: &[Technique] = &[
-    ("fog", &[("density", 0.0)]),
     ("sky_shade", &[("fall", 0.0)]),
-    ("absorbing_medium", &[("red", 0.0), ("green", 0.0), ("blue", 0.0)]),
 ];
 
 /// A technique's name and its knobs.

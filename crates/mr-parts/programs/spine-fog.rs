@@ -1,6 +1,5 @@
-//! The spine with height fog over its shaded colours (rendering: it reads the world's lights):
-//! its colours seen through fog thinning with height along the primary hits' rays, by height_fog
-//! ahead of the output node.
+//! The spine shaded by face direction, seen through the world's media towards the sky: fog of
+//! whatever shape the world describes, by fog along the camera's rays through the same walk.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.
@@ -14,14 +13,15 @@ impl Build for Renderer {
             .named("view")
             .field("w", 320)
             .field("h", 200)
-            .field("lighting", 1);
+            .field("lighting", 1)
+            .field("media", 1);
         let world = s.input("world").named("world");
         let cam = s.node("pinhole_camera").named("cam");
         let store = s.node("dense_grid").named("store");
         let walk = s.node("dda").named("walk");
         let prim = s.node("primary").named("prim");
         let shade = s.node("face_shade").named("shade");
-        let post = s.node("height_fog").named("post");
+        let seen = s.node("fog").named("seen");
         cam.read("view", view);
         store.read("changes", world);
         walk.read("volume", store.out("volume"));
@@ -32,10 +32,13 @@ impl Build for Renderer {
         shade.read("lights", world);
         prim.read("view", view);
         shade.read("view", view);
-        post.read("colour", shade.out("colour"));
-        post.read("hits", prim.out("hits"));
-        post.read("lights", world);
-        post.read("view", view);
-        s.output(post.out("fogged")).named("image");
+        seen.read("colour", shade.out("colour"));
+        seen.read("view", view);
+        seen.read("sky", world);
+        seen.read("lights", world);
+        seen.read("media", world);
+        seen.read("camera", cam.out("camera"));
+        seen.read("query", walk.out("query"));
+        s.output(seen.out("colour")).named("image");
     }
 }

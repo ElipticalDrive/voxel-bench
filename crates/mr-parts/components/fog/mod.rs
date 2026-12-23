@@ -1,172 +1,128 @@
-//! Shading by material and face direction, as face_shade, the colour of a hit then blended
-//! towards the lights' sky colour by its distance: the sky's share 1 - exp(-density * t)
-//! (`sky::seen_through` with one density in every channel). Lossy
-//! against the shading type's reference, which shows a hit's colour unblended: every lit hit at
-//! t > 0 differs (none with `density` 0). The sky on a miss. Without lighting there is no sky:
-//! the material's colour as it is, black on a miss (the lights neither bound nor read), as the
-//! reference. With the feature `textures` (pictures fed on the port `pictures`): the surface's
-//! colour is the texel at the place on the side hit where its material has a picture there.
+//! The view's colours seen through the world's media towards the sky (node type `medium`,
+//! subtype `medium` `sky_scattered`, fog): per pixel the colour c given, the camera's ray
+//! reaching as far as the query meets something ([`medium::length`], [`medium::FAR`] on a miss),
+//! each medium in the list's order taking the colour the one before gave: over the span of the
+//! ray its box holds ([`medium::span`], from a to b, S = b - a), per colour channel the optical
+//! depth tau over it (`Medium::depth`, the world's description's: the extinction times S where
+//! the medium is even), and the pixel becomes c seen through tau towards the sky
+//! times the medium's scattering share in that channel (`sky::seen_through::seen`: below tau
+//! 1/2 c + (sky - c) (1 - exp(-tau)), from 1/2 on sky + (c - sky) exp(-tau), the factor the
+//! smaller of the share and the part kept, so a colour or a sky of 0 leaves the other's product
+//! within a few steps). Of the medium it reads only the box, the extinction, the halving, the
+//! base and the scattering share; every shape the description composes alike, none a
+//! component of its own. An extinction of 0 (or a box the ray misses) gives the colour back bit
+//! for bit. Each step an f32 one (the depth's exponents double-f32), alike in scalar code and
+//! WGSL but for exp, which WGSL need not round correctly; against the reference (f64, rounded
+//! once) within a few steps. Without the feature `media` the colour as it is.
 use std::marker::PhantomData;
 
 use crate::edges::{
+    camera::Camera,
     field,
+    ray_query::{Plain, RayQuery, Set},
+    the_world::lighting::media::{self, Medium},
     the_world::lighting::sky::{self, Lights},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Set},
 };
-use mr_core::{Component, DynNode, Io, KnobDecl};
 use crate::image::Rgb;
-use crate::nodes::shading;
+use crate::nodes::medium;
+use mr_core::{Component, DynNode, Io, Ray};
 
-/// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
-/// times the light on the face's side blended towards the sky by the hit's distance; unlit,
-/// black and the colour as it is.
-#[inline]
-fn shade<O: Set, F: Set>(density: f32, h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let surface = || shading::surface(h, list, pics);
-    let n = || h.part::<Orientation>();
-    let through = |c, l: &Lights| sky::seen_through::seen([density * h.t; 3], c, l.sky);
-    sky::lit::colour(h.material, f.get::<sky::Lit>(), |sky| sky, surface, n, through)
+/// The colour `c` seen along `ray`, reaching `length`, through the medium `m` towards `sky`.
+fn through(c: Rgb, ray: &Ray, length: f32, m: &Medium, sky: [f32; 3]) -> Rgb {
+    let Some((a, b)) = medium::span(m, ray, length) else { return c };
+    let tau = m.depth(ray, a, b - a);
+    Rgb(sky::seen_through::seen(tau, *c, [0, 1, 2].map(|k| sky[k] * m.scattering[k])))
+}
+
+/// The colour `c` seen along `ray` through every medium of `ms` in turn, towards `sky`.
+fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], sky: [f32; 3], query: &Q) -> Rgb {
+    let length = medium::length(query, ray);
+    ms.iter().fold(c, |c, m| through(c, ray, length, m, sky))
 }
 
 /// The same per pixel, in WGSL.
-const WGSL: &str = shading::wgsl!(
-    "vec3<f32>(l.r, l.g, l.b)",
-    "lights_seen(c, vec3<f32>(l.r, l.g, l.b), vec3<f32>(f32($knob.density) * h.t))"
+const WGSL: &str = concat!(
+    media::depth_wgsl!(),
+    "
+fn $self.fogged(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
+    var o = vec3<f32>(c.x, c.y, c.z);
+$with media
+    let l = $any.sky(0u);
+    let sky = vec3<f32>(l.r, l.g, l.b);
+    let r = $camera.ray(px, screen);
+    let h = $query.cast(r, 1000.0);
+    var length = 128.0;
+    if (h.material != 0u) { length = h.t; }
+    for (var m = 0u; m < $count.media; m++) {
+        let me = $any.media(m);
+        let lo = (vec3<f32>(me.lx, me.ly, me.lz) - r.origin) / r.dir;
+        let hi = (vec3<f32>(me.hx, me.hy, me.hz) - r.origin) / r.dir;
+        var a = 0.0;
+        var b = length;
+        for (var k = 0u; k < 3u; k++) {
+            a = max(a, min(lo[k], hi[k]));
+            b = min(b, max(lo[k], hi[k]));
+        }
+        if (!(a < b)) { continue; }
+        let tau = $self.media_depth(me, r, a, b - a);
+        o = lights_seen(o, sky * vec3<f32>(me.scattering_r, me.scattering_g, me.scattering_b), tau);
+    }
+$end
+    return Rgb(o.x, o.y, o.z);
+}
+"
 );
 
-/// The node, made with the features `F`; its field: the parts its hits hold, then `density`.
-pub struct Node<F>(u32, f32, PhantomData<F>);
+/// The node, made with the features `F`.
+pub struct Node<F>(PhantomData<F>);
 
-/// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
-/// features `F` (given last).
-#[inline]
+/// `fogged` per pixel, for scalar code built together: the colour given seen along the camera's
+/// ray through the world's media towards the sky where the node is made with them, else as it
+/// is; generic over the camera and the query, either compiled in where the build gives it as
+/// its provider's own value.
 #[allow(clippy::too_many_arguments)]
-pub fn colour<O: Set, F: Set>(
-    node: &Node<F>, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
+#[inline]
+pub fn fogged<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Set>(
+    _: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb, l: &Lights, cam: &C, query: &Q, _: F,
+    ms: Option<&media::Value>,
 ) -> Rgb {
-    shade::<_, _>(node.1, h, list, &f, pics.map(|p| &**p))
+    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, l.sky, query))
 }
-ray_query::holdings!(colour<>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
+crate::featured::featured!(fogged<C: Camera, Q: RayQuery<Plain>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb,
+    l: &Lights, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
 
 impl<F: Set> DynNode for Node<F> {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        medium::run::<F>(io, |c, ray, i| seen(c, ray, i.media, i.sky, i.query));
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let density = self.1;
-        shading::run::<S, F>(io, |_, h, list, f, pics| shade::<_, _>(density, h, list, f, pics))
-    }
-}
-
-/// Makes its node with the features it is given; its field: the parts its hits hold, `density`.
-struct Make(u32, f32);
+/// Makes its node with the features it is given.
+struct Make;
 
 impl mr_core::PickParts for Make {
     type Out = Box<dyn DynNode>;
     fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, self.1, PhantomData))
+        Box::new(Node::<F>(PhantomData))
     }
 }
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: shading::ports(sky::seen_through::port("lights")),
+        inputs: medium::ports(sky::seen_through::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![KnobDecl {
-            name: "density",
-            default: 0.02,
-            doc: "how thick the fog is, per unit of distance (0: no fog)",
-            ..Default::default()
-        }],
-        functions: vec![shading::function(vec!["scalar", "wgsl"])],
-        code: vec![
-            ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),
-        ],
-        meta: &[("is", "technique")],
-        loss: mr_core::Loss::Design,
+        functions: vec![medium::function_towards_sky("fogged", vec!["scalar", "wgsl"])],
+        code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("fogged"; [media]))],
+        meta: &[("is", "technique"), ("medium", "sky_scattered")],
+        // Rounding: the depth within 5 steps of its integral (media::tests::depth_within_steps),
+        // the part kept exp(-tau) moving by tau times that, so by the depth: 2 steps seen where
+        // it stays below 3 (one_medium), 49 where a medium thickening downwards reaches some
+        // tens (varied_media); on a GPU its exp, not correctly rounded, off by more as its argument
+        // grows: 10 and 173 seen on NVIDIA.
+        loss: mr_core::Loss::Rounding(&[("cpu", 49), ("gpu", 173)]),
         ..Component::new(
-            "Colour from the material, times the light on the face's side; blended towards the sky by the hit's distance, 1 - exp(-density * t) (lossy: the reference does not blend); sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| {
-                mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), k.get("density") as f32))
-            }),
+            "The colour given seen through the world's media towards the sky, each over the span of the camera's ray its box holds: per channel c seen through the optical depth extinction times span towards the sky times the medium's scattering share; up to what the query meets, a far distance on a miss.",
+            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make)),
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::edges::ray_query::Full;
-    use mr_core::{Has, Nil};
-
-    /// Random hits shaded as the shading type's reference states (the material's colour times
-    /// the side's light) blended towards the sky by distance; with `density` 0 or at t 0 the
-    /// reference's colour itself; a miss the sky; far away the sky within rounding.
-    #[test]
-    fn as_the_reference_blended_by_distance() {
-        let lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
-        let f = <Has<sky::Lit, Nil> as Set>::NONE.with::<sky::Lit>(|| lights);
-        let list: Vec<materials::Material> =
-            [[0.5, 0.25, 1.0], [0.75, 0.5, 0.125], [0.3, 0.6, 0.9]].map(|colour| materials::Material { colour }).to_vec();
-        let mut s = 12345u64;
-        let mut next = move || mr_seeded::next(&mut s);
-        for i in 0..4000 {
-            let material = (next() % 6) as u16;
-            let mut n = [0.0f32; 3];
-            if i % 5 != 0 {
-                n = [0, 1, 2].map(|_| (next() % 5) as f32 - 2.0);
-            }
-            let t = if i % 7 == 0 { 0.0 } else { (next() % 1000) as f32 * 0.1 };
-            let h = Hit::<Full>::new(t, [0; 3], material).orientation(|| n);
-            if material == 0 {
-                assert_eq!(shade::<_, _>(0.02, &h, &list, &f, None), Rgb(lights.sky));
-                continue;
-            }
-            let plain = materials::colour(&list, material).map(|c| c * lights.side(n));
-            assert_eq!(shade::<_, _>(0.0, &h, &list, &f, None), Rgb(plain), "{material} {n:?}");
-            let share = -(-0.02f64 * f64::from(t)).exp_m1();
-            let got = shade::<_, _>(0.02, &h, &list, &f, None);
-            let want = [0, 1, 2].map(|k| {
-                let (c, sky) = (f64::from(plain[k]), f64::from(lights.sky[k]));
-                c + (sky - c) * share
-            });
-            for k in 0..3 {
-                assert!((f64::from(got[k]) - want[k]).abs() < 1e-6, "{material} {n:?} {t}");
-            }
-            if t == 0.0 {
-                assert_eq!(got, Rgb(plain));
-            }
-            let far = shade::<_, _>(10.0, &Hit::<Full>::new(100.0, [0; 3], material).orientation(|| n), &list, &f, None);
-            assert!((0..3).all(|k| (far[k] - lights.sky[k]).abs() < 1e-6), "{far:?}");
-        }
-    }
-
-    /// A thin fog over a black pixel and under a black sky gives the other's product within 6
-    /// steps of f64, however small the depth (`1 - exp(-tau)` would give 0 at tau below 2^-25).
-    #[test]
-    fn thin_over_black_within_steps() {
-        let steps = |got: f32, want: f64| {
-            (got.to_bits() as i64 - (want as f32).to_bits() as i64).unsigned_abs()
-        };
-        let sky = [0.1f32, 0.2, 0.3];
-        for e in 1..40 {
-            let (density, t) = (2.0f32.powi(-e), 1.0f32);
-            let tau = f64::from(density) * f64::from(t);
-            let share = -(-tau).exp_m1();
-            let over_black = sky::seen_through::seen([density * t; 3], [0.0; 3], sky);
-            let under_black = sky::seen_through::seen([density * t; 3], sky, [0.0; 3]);
-            for k in 0..3 {
-                let s = f64::from(sky[k]);
-                assert!(steps(over_black[k], s * share) <= 6, "{e} {k}");
-                assert!(steps(under_black[k], s * (1.0 - share)) <= 6, "{e} {k}");
-            }
-        }
-    }
 }

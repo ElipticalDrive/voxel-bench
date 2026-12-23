@@ -46,5 +46,17 @@
   describes more than its techniques render: a technique reads only the fields it uses, and a
   reference of a technique (or of the medium type) meeting a medium whose field it does not
   render, away from its value meaning nothing, refuses that world rather than ignore it. Today
-  the emission, the anisotropy, the thinning with height and the index of refraction are
-  described by the world and rendered by no technique.
+  the emission, the anisotropy and the index of refraction are described by the world and
+  rendered by no technique.
+  **◇** A medium's shapes compose within its one description, the same for every world: its
+  box, and its extinction stated at the height `base`, halving over `halving` of height going
+  up (going down where negative; even where 0); the media of a list are met along a ray in the
+  list's order, each taking the colour the one before gave. What a ray meets of a medium, its
+  optical depth over a stretch, is written once with the description (and once exactly, for
+  references), and every reader of media takes it, so a new shape is a field of the
+  description and a factor of that depth: never a technique, a reference, a program or a
+  generator of its own.
+  **◇** The techniques of the medium type differ by the light they scatter in, not by the
+  medium's shape: fog scatters in the sky's light, evenly and unshadowed (the sky times the
+  scattering share, in closed form); light shafts the lights', each part of the ray seeing a
+  light by a shadow ray (a march).

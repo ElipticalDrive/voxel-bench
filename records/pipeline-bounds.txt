@@ -21,7 +21,6 @@ reference 0
 spine-all-gpu 0
 spine-async 0
 spine-gpu 0
-spine-height-fog 2
 spine-mesh 0
 spine-reference 0
 spine-shadow-rays 0
