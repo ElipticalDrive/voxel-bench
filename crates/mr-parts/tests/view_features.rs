@@ -13,7 +13,7 @@ use mr_testing::{recorded, unopened};
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Builds, Category, Component, Domain, DynNode, Extent, Feature, FnDecl, Graph, Io,
+    Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io,
     Kind, Knobs, Library, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
@@ -80,25 +80,9 @@ fn component(
     Component { inputs, outputs, functions: vec![f], code, ..Component::new("A planted part.", mr_core::node_maker(new)) }
 }
 
-const FRAME: Extent = Extent { input: 0, shape: planted::frame };
-
 /// A function over the frame (stated from input 0) reading inputs `reads` at its own index.
 fn over_frame(name: &'static str, reads: &[usize]) -> FnDecl {
-    FnDecl {
-        reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtOwn }).collect(),
-        writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
-        apis: vec![apis().0, apis().1],
-        ..FnDecl::new(name, Domain::Grid(FRAME))
-    }
-}
-
-struct Size;
-
-impl DynNode for Size {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, SIZE.to_vec());
-    }
+    planted::over_frame(name, reads, apis())
 }
 
 fn once(name: &'static str, reads: &[usize]) -> FnDecl {
@@ -112,7 +96,7 @@ fn once(name: &'static str, reads: &[usize]) -> FnDecl {
 }
 
 fn size() -> Component {
-    component(vec![], vec![list("size")], once("size", &[]), |_| Box::new(Size), "", "")
+    component(vec![], vec![list("size")], once("size", &[]), |_| Box::new(planted::Given(SIZE.to_vec())), "", "")
 }
 
 const RAMP: &str = "
@@ -196,8 +180,7 @@ fn unshining() -> Component {
 
 fn library(sources: &recorded::Sources) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), sources, |_| true);
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
+    APIS.get_or_init(|| planted::apis(&lib));
     lib.components_mut().extend([
         ("size", mr_core::component_maker(size)),
         ("ramp", mr_core::component_maker(ramp)),

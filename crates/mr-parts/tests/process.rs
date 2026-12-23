@@ -8,6 +8,7 @@
 //! cannot compile shows why and may be tried again. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the graph.
+use mr_parts::planted::Through;
 use mr_testing::{compiled, graph, outputs_at, sized};
 use std::{
     env, fs,
@@ -237,44 +238,15 @@ fn trigger(name: &str) -> bool {
     env::var_os(TRIGGERS).is_some_and(|dir| PathBuf::from(dir).join(name).exists())
 }
 
-/// A node passing every call through to its component's own, crashing when triggered.
-struct Triggered(Box<dyn DynNode>);
-
-impl DynNode for Triggered {
-    fn call(&mut self, function: usize, io: &mut Io) {
-        assert!(!trigger("panic"), "injected crash");
-        if trigger("kill") {
-            undumpable();
-            if cfg!(unix) {
-                killed();
-            }
-            std::process::exit(3);
+/// Crashes when triggered: called before each call of the node `prim` of a `triggered` worker.
+fn crash_if_triggered(_: usize) {
+    assert!(!trigger("panic"), "injected crash");
+    if trigger("kill") {
+        undumpable();
+        if cfg!(unix) {
+            killed();
         }
-        self.0.call(function, io);
-    }
-    fn words_version(&self) -> u64 {
-        self.0.words_version()
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        self.0.words()
-    }
-    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
-        self.0.grow(read)
-    }
-    fn grow_reads(&self) -> Vec<usize> {
-        self.0.grow_reads()
-    }
-    fn refusal_reads(&self) -> Vec<usize> {
-        self.0.refusal_reads()
-    }
-    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
-        self.0.refused(read)
-    }
-    fn takes_words(&self) -> bool {
-        self.0.takes_words()
-    }
-    fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.0.take_words(words);
+        std::process::exit(3);
     }
 }
 
@@ -283,7 +255,7 @@ fn triggered_component(make: MakeComponent) -> MakeComponent {
     mr_core::component_maker(move || {
         let c = make();
         let new = c.new.clone();
-        Component { new: mr_core::node_maker(move |k| Box::new(Triggered(new(k)))), ..c }
+        Component { new: mr_core::node_maker(move |k| Box::new(Through(new(k), crash_if_triggered))), ..c }
     })
 }
 

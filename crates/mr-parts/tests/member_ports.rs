@@ -77,25 +77,6 @@ fn component(
     }
 }
 
-/// The grid's size: `[N, 1]`.
-struct Size;
-
-impl DynNode for Size {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, vec![N, 1]);
-    }
-}
-
-fn size() -> Component {
-    let f = FnDecl {
-        writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
-        apis: vec![apis().0],
-        ..FnDecl::new("size", Domain::Once)
-    };
-    component(vec![], vec![list("size")], f, |_| Box::new(Size), "")
-}
-
 fn of_a(k: u32) -> u32 {
     k * 2 + 1
 }
@@ -189,10 +170,9 @@ fn read_u() -> Component {
 
 fn library() -> Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
+    APIS.get_or_init(|| planted::apis(&lib));
     lib.components_mut().extend([
-        ("size", mr_core::component_maker(size)),
+        ("size", mr_core::component_maker(|| planted::size(&[N, 1], apis()))),
         ("give_nest", mr_core::component_maker(give)),
         ("read_a", mr_core::component_maker(read_a)),
         ("read_u", mr_core::component_maker(read_u)),

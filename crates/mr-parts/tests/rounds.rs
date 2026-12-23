@@ -671,18 +671,43 @@ fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
     }
 }
 
+/// A step `x` closing its function twice: `in` and `more` each iterated from its own output,
+/// `in` given its first value by a seed's `out`, `more` by the seed's output `more`.
+fn closed_twice<'s>(s: &'s Structure, more: &str) -> Node<'s> {
+    let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
+    x.read("in", seed.out("out"));
+    x.read("more", seed.out(more));
+    x.read("in", x.out("a")).iterated();
+    x.read("more", x.out("b")).iterated();
+    x
+}
+
+/// q's own cycle inside the cycle through p and q, p fed by a seed: p and q.
+fn nested_cycles(s: &Structure) -> (Node<'_>, Node<'_>) {
+        let (seed, p, q) = (named(s, "s", "seed"), named(s, "p", "step"), named(s, "q", "step"));
+        p.read("in", seed.out("out"));
+        q.read("in", p.out("a"));
+        q.read("in", q.out("a")).iterated();
+        p.read("in", q.out("b")).iterated();
+    (p, q)
+}
+
+/// p and q close one cycle, q and r another (q in both), p fed by a seed: p, q and r.
+fn overlapping_cycles(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
+    let (seed, p) = (named(s, "s", "seed"), named(s, "p", "step"));
+    let (q, r) = (named(s, "q", "step"), named(s, "r", "step"));
+    p.read("in", seed.out("out"));
+    q.read("in", p.out("a"));
+    p.read("in", q.out("a")).iterated();
+    r.read("in", q.out("b"));
+    q.read("in", r.out("a")).iterated();
+    (p, q, r)
+}
+
 #[test]
 fn two_iterated_edges_closing_the_same_function_are_one_block() {
     // `more` given its first value by the seed's `more`, or by the slot giving `in` its.
-    let fed_both = |more: &str| {
-        built(|s| {
-            let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
-            x.read("in", seed.out("out"));
-            x.read("more", seed.out(more));
-            x.read("in", x.out("a")).iterated();
-            x.read("more", x.out("b")).iterated();
-        })
-    };
+    let fed_both = |more: &str| built(|s| _ = closed_twice(s, more));
     let x = || Hand { input: (From::Seed, Some(From::Node(0, 0))), more: Some((From::Seed, Some(From::Node(0, 1)))) };
     blocks_as_by_hand(fed_both("more"), &["x"], &[x()]);
     // One slot giving both inputs their first values (the seed items, as `s.more` gives):
@@ -692,14 +717,7 @@ fn two_iterated_edges_closing_the_same_function_are_one_block() {
 
 #[test]
 fn a_cycle_inside_another_is_one_block() {
-    // q's own cycle inside the cycle through p and q.
-    let graph = built(|s| {
-        let (seed, p, q) = (named(s, "s", "seed"), named(s, "p", "step"), named(s, "q", "step"));
-        p.read("in", seed.out("out"));
-        q.read("in", p.out("a"));
-        q.read("in", q.out("a")).iterated();
-        p.read("in", q.out("b")).iterated();
-    });
+    let graph = built(|s| _ = nested_cycles(s));
     let p = Hand { input: (From::Seed, Some(From::Node(1, 1))), more: None };
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(1, 0))), more: None };
     blocks_as_by_hand(graph, &["p", "q"], &[p, q]);
@@ -707,16 +725,7 @@ fn a_cycle_inside_another_is_one_block() {
 
 #[test]
 fn partly_overlapping_cycles_are_one_block() {
-    // p and q close one cycle, q and r another; q is in both.
-    let graph = built(|s| {
-        let (seed, p) = (named(s, "s", "seed"), named(s, "p", "step"));
-        let (q, r) = (named(s, "q", "step"), named(s, "r", "step"));
-        p.read("in", seed.out("out"));
-        q.read("in", p.out("a"));
-        p.read("in", q.out("a")).iterated();
-        r.read("in", q.out("b"));
-        q.read("in", r.out("a")).iterated();
-    });
+    let graph = built(|s| _ = overlapping_cycles(s));
     let p = Hand { input: (From::Seed, Some(From::Node(1, 0))), more: None };
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(2, 0))), more: None };
     let r = Hand { input: (From::Node(1, 1), None), more: None };
@@ -862,29 +871,15 @@ fn every_edge_of_the_rounds_graphs_observed() {
             shows(s, "mark", t, "mark");
         }),
         built(|s| {
-            let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
-            x.read("in", seed.out("out"));
-            x.read("more", seed.out("more"));
-            x.read("in", x.out("a")).iterated();
-            x.read("more", x.out("b")).iterated();
+            let x = closed_twice(s, "more");
             shows(s, "xseen", x, "seen");
         }),
         built(|s| {
-            let (seed, p, q) = (named(s, "s", "seed"), named(s, "p", "step"), named(s, "q", "step"));
-            p.read("in", seed.out("out"));
-            q.read("in", p.out("a"));
-            q.read("in", q.out("a")).iterated();
-            p.read("in", q.out("b")).iterated();
+            let (_, q) = nested_cycles(s);
             shows(s, "qseen", q, "seen");
         }),
         built(|s| {
-            let (seed, p) = (named(s, "s", "seed"), named(s, "p", "step"));
-            let (q, r) = (named(s, "q", "step"), named(s, "r", "step"));
-            p.read("in", seed.out("out"));
-            q.read("in", p.out("a"));
-            p.read("in", q.out("a")).iterated();
-            r.read("in", q.out("b"));
-            q.read("in", r.out("a")).iterated();
+            let (_, _, r) = overlapping_cycles(s);
             shows(s, "rlast", r, "last");
         }),
     ];

@@ -1440,3 +1440,88 @@ impl DynNode for Half {
         io.put_value(0, v);
     }
 }
+
+/// A node passing every call and every question through to its node `0`, calling `1` first with
+/// the index of the function called: a part's own node, watched, timed or made to fail.
+pub struct Through<F>(pub Box<dyn DynNode>, pub F);
+
+impl<F: FnMut(usize) + Send + 'static> DynNode for Through<F> {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        (self.1)(function);
+        self.0.call(function, io);
+    }
+    fn extents(&self) -> Vec<Option<[u32; 2]>> {
+        self.0.extents()
+    }
+    fn hands_on(&self) -> bool {
+        self.0.hands_on()
+    }
+    fn words_version(&self) -> u64 {
+        self.0.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.0.words()
+    }
+    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
+        self.0.grow(read)
+    }
+    fn grow_reads(&self) -> Vec<usize> {
+        self.0.grow_reads()
+    }
+    fn refusal_reads(&self) -> Vec<usize> {
+        self.0.refusal_reads()
+    }
+    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
+        self.0.refused(read)
+    }
+    fn takes_words(&self) -> bool {
+        self.0.takes_words()
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0.take_words(words);
+    }
+}
+
+/// The first native API of `lib` and its first API of text: the APIs of a planted [`list`].
+pub fn apis(lib: &mr_core::Library) -> (&'static str, &'static str) {
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    (api(true), api(false))
+}
+
+/// A node writing its words at its output 0 when called: a planted size.
+pub struct Given(pub Vec<u32>);
+
+impl DynNode for Given {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, self.0.clone());
+    }
+}
+
+/// A component giving `words` once, pure, in the native API of `apis`, at its output `size` (a
+/// planted [`list`]).
+pub fn size(words: &'static [u32], apis: (&'static str, &'static str)) -> mr_core::Component {
+    let f = mr_core::FnDecl {
+        writes: vec![mr_core::Write::Output { port: 0, how: mr_core::Out::One }],
+        pure: true,
+        apis: vec![apis.0],
+        ..mr_core::FnDecl::new("size", mr_core::Domain::Once)
+    };
+    mr_core::Component {
+        outputs: vec![list("size", apis)],
+        functions: vec![f],
+        ..mr_core::Component::new("A planted size.", mr_core::node_maker(move |_| Box::new(Given(words.to_vec()))))
+    }
+}
+
+/// A pure function over the planted [`frame`] (stated by input 0) in both `apis`, reading the
+/// inputs `reads` at its own index and writing output 0.
+pub fn over_frame(name: &'static str, reads: &[usize], apis: (&'static str, &'static str)) -> mr_core::FnDecl {
+    use mr_core::{Access, Domain, Extent, Out, Read, Write};
+    mr_core::FnDecl {
+        reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtOwn }).collect(),
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        pure: true,
+        apis: vec![apis.0, apis.1],
+        ..mr_core::FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: frame }))
+    }
+}

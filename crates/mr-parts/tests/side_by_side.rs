@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 
 use mr_core::{Component, DynNode, MakeComponent, Graph, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
+use mr_parts::planted::Through;
 
 const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
@@ -157,40 +158,6 @@ const PANICS: u8 = 2;
 /// The graph with its node `cam` renamed, so a knob of that node is refused.
 const RENAMED: u8 = 3;
 
-/// A node passing every call through to its component's own, panicking when told to.
-struct Failing(Box<dyn DynNode>, Arc<Steer>);
-
-impl DynNode for Failing {
-    fn call(&mut self, function: usize, io: &mut Io) {
-        assert!(!self.1.call_panics.load(Ordering::SeqCst), "injected crash");
-        self.0.call(function, io);
-    }
-    fn words_version(&self) -> u64 {
-        self.0.words_version()
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        self.0.words()
-    }
-    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
-        self.0.grow(read)
-    }
-    fn grow_reads(&self) -> Vec<usize> {
-        self.0.grow_reads()
-    }
-    fn refusal_reads(&self) -> Vec<usize> {
-        self.0.refusal_reads()
-    }
-    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
-        self.0.refused(read)
-    }
-    fn takes_words(&self) -> bool {
-        self.0.takes_words()
-    }
-    fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.0.take_words(words);
-    }
-}
-
 /// Component `make`, its nodes failing when told to.
 fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
     mr_core::component_maker(move || {
@@ -203,17 +170,12 @@ fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
                     !(steer.knob_panics.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
                     "injected crash in a knob change"
                 );
-                Failing(new(k), steer.clone()).boxed()
+                let steer = steer.clone();
+                Box::new(Through(new(k), move |_| assert!(!steer.call_panics.load(Ordering::SeqCst), "injected crash")))
             }),
             ..c
         }
     })
-}
-
-impl Failing {
-    fn boxed(self) -> Box<dyn DynNode> {
-        Box::new(self)
-    }
 }
 
 /// spine-sunlit-medium (the spine shaded through a medium: primary rays and shading, two

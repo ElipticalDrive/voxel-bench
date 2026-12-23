@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use mr_core::compile::{BuildCost, BuildWhen};
 use mr_core::requested::{Circumstance, Clock, Pacer};
 use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
-use mr_core::{Component, DynNode, Io, Library, Options, Program};
+use mr_core::{Component, Library, Options, Program};
+use mr_parts::planted::Through;
 
 const GRAPH: &str = "spine";
 /// The fewest runs a pool needs here.
@@ -46,44 +47,6 @@ impl Clock for Planted {
     }
 }
 
-/// A node whose every call costs [`Ticks::cost`] on the planted clock.
-struct Ticking(Box<dyn DynNode>, Arc<Ticks>);
-
-impl DynNode for Ticking {
-    fn call(&mut self, function: usize, io: &mut Io) {
-        self.1.now.fetch_add(self.1.cost.load(SeqCst), SeqCst);
-        self.1.calls.fetch_add(1, SeqCst);
-        self.0.call(function, io);
-    }
-    fn extents(&self) -> Vec<Option<[u32; 2]>> {
-        self.0.extents()
-    }
-    fn words_version(&self) -> u64 {
-        self.0.words_version()
-    }
-    fn words(&self) -> Vec<Vec<u32>> {
-        self.0.words()
-    }
-    fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
-        self.0.grow(read)
-    }
-    fn grow_reads(&self) -> Vec<usize> {
-        self.0.grow_reads()
-    }
-    fn refusal_reads(&self) -> Vec<usize> {
-        self.0.refusal_reads()
-    }
-    fn refused(&self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<String> {
-        self.0.refused(read)
-    }
-    fn takes_words(&self) -> bool {
-        self.0.takes_words()
-    }
-    fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.0.take_words(words);
-    }
-}
-
 /// The graph's first node of a technique with code in a native API for every function (its
 /// calls go through the node object), and the library with it replaced under its own name by
 /// one whose calls cost [`Ticks::cost`] each.
@@ -108,7 +71,16 @@ fn planted() -> (&'static str, Planting) {
             *make = mr_core::component_maker(move || {
                 let c = original();
                 let (new, ticks) = (c.new.clone(), ticks.clone());
-                Component { new: mr_core::node_maker(move |k| Box::new(Ticking(new(k), ticks.clone()))), ..c }
+                // Every call costs `Ticks::cost` on the planted clock.
+                let new = mr_core::node_maker(move |k| {
+                    let ticks = ticks.clone();
+                    let tick = move |_| {
+                        ticks.now.fetch_add(ticks.cost.load(SeqCst), SeqCst);
+                        ticks.calls.fetch_add(1, SeqCst);
+                    };
+                    Box::new(Through(new(k), tick))
+                });
+                Component { new, ..c }
             });
         }
     }

@@ -224,24 +224,6 @@ fn over_frame(name: &'static str, how: Option<Access>, out: Out) -> FnDecl {
     }
 }
 
-struct Size;
-
-impl DynNode for Size {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, SIZE.to_vec());
-    }
-}
-
-fn size() -> Component {
-    let f = FnDecl {
-        writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
-        apis: vec![apis().0],
-        ..FnDecl::new("size", Domain::Once)
-    };
-    component(vec![], vec![list("size")], f, |_| Box::new(Size), "", "")
-}
-
 const GIVE: &str = "
 fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> $type.out {
     let v = ((px.y * extent.x + px.x) * 7u + 3u) % 61u;
@@ -835,15 +817,14 @@ fn item_sum() -> Component {
 fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), &seen.sources, |_| true);
     let (r1, r2) = (seen.clone(), seen.clone());
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
+    APIS.get_or_init(|| planted::apis(&lib));
     // A component counting the parts its nodes compute in this library's counts.
     let counting_in = |make: fn(Counts) -> Component| {
         let c = seen.counts.clone();
         mr_core::component_maker(move || make(c.clone()))
     };
     lib.components_mut().extend([
-        ("size", mr_core::component_maker(size)),
+        ("size", mr_core::component_maker(|| planted::size(&SIZE, apis()))),
         ("give", counting_in(give)),
         ("pass", mr_core::component_maker(pass)),
         ("plain", mr_core::component_maker(plain)),

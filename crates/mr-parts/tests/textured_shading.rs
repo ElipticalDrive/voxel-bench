@@ -5,9 +5,7 @@
 //! at their defaults the pictures still change what it shows. Not requested by the view or no
 //! pictures fed, the same image and the same sources built word for word, and nothing built
 //! names the pictures or the place.
-use mr_testing::unopened;
-
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
 use mr_core::structure::{Input, Node, Structure};
@@ -93,19 +91,8 @@ type Shown = (Vec<[f32; 3]>, Vec<String>);
 
 /// What `g` shows, the world fed; `None` where the device does not open.
 fn image(g: &Graph) -> Option<Shown> {
-    let sources = recorded::Sources::default();
-    let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{g}"),
-    };
-    let mut p = Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
-    mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
-    let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    let words = f.into_iter().find(|o| o.name == "image").expect("image").words;
-    let built = std::mem::take(&mut *sources.lock().unwrap());
-    Some((words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect(), built))
+    let fed = |p| Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
+    recorded::image(g, [SIDE, SIDE], fed).map(|(pixels, _, built)| (pixels, built))
 }
 
 /// The technique `shade` on CPU and GPU (where the device opens).
@@ -181,6 +168,20 @@ fn each_technique_seen_aslant_agrees_with_the_reference() {
 /// scalar build's element functions made with them, the hits' place fields.
 const TEXTURED: &[&str] = &["PictureWord", "texel", "textures::on", "Hit_orientation_place", "Place"];
 
+/// Each of `off` (textures left out) shows the image and builds the sources of the same one of
+/// `unfed` (no pictures fed), something built, no source naming [`TEXTURED`].
+fn as_before<'a>(shade: &str, off: impl Iterator<Item = &'a (&'static str, Shown)>, unfed: impl Iterator<Item = &'a (&'static str, Shown)>) {
+    for ((name, (a, ba)), (_, (b, bb))) in off.zip(unfed) {
+        assert!(a == b, "{shade} {name}: left out and unfed differ");
+        assert!(ba == bb, "{shade} {name}: left out builds other sources than unfed");
+        assert!(!ba.is_empty(), "{shade} {name}: nothing built");
+        let all = ba.join("\n");
+        for trace in TEXTURED {
+            assert!(!all.contains(trace), "{shade} {name}: `{trace}` in a built source:\n{all}");
+        }
+    }
+}
+
 /// Left out or unfed, each technique builds the same sources and shows the same image, and no
 /// built source names the pictures or the place.
 #[test]
@@ -190,16 +191,7 @@ fn without_textures_each_technique_is_as_before() {
     for t in TECHNIQUES {
         let shade = t.0;
         let off = ways(eye, at, (shade, &[]), true, " textures=0");
-        let unfed = ways(eye, at, (shade, &[]), false, "");
-        for ((name, (a, ba)), (_, (b, bb))) in off.iter().zip(&unfed) {
-            assert!(a == b, "{shade} {name}: left out and unfed differ");
-            assert!(ba == bb, "{shade} {name}: left out builds other sources than unfed");
-            assert!(!ba.is_empty(), "{shade} {name}: nothing built");
-            let all = ba.join("\n");
-            for trace in TEXTURED {
-                assert!(!all.contains(trace), "{shade} {name}: `{trace}` in a built source:\n{all}");
-            }
-        }
+        as_before(shade, off.iter(), ways(eye, at, (shade, &[]), false, "").iter());
     }
 }
 
@@ -359,14 +351,6 @@ fn without_textures_each_sunlit_technique_is_as_before() {
         let unfed = sunlit_ways(eye, at, shade, knobs, false, "");
         let roff = image(&sunlit(eye, at, reference, reference_knobs, false, true, " textures=0")).map(|s| ("reference", s));
         let runfed = image(&sunlit(eye, at, reference, reference_knobs, false, false, "")).map(|s| ("reference", s));
-        for ((name, (a, ba)), (_, (b, bb))) in off.iter().chain(&roff).zip(unfed.iter().chain(&runfed)) {
-            assert!(a == b, "{shade} {name}: left out and unfed differ");
-            assert!(ba == bb, "{shade} {name}: left out builds other sources than unfed");
-            assert!(!ba.is_empty(), "{shade} {name}: nothing built");
-            let all = ba.join("\n");
-            for trace in TEXTURED {
-                assert!(!all.contains(trace), "{shade} {name}: `{trace}` in a built source:\n{all}");
-            }
-        }
+        as_before(shade, off.iter().chain(&roff), unfed.iter().chain(&runfed));
     }
 }

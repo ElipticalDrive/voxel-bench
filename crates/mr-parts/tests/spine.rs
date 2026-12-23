@@ -112,6 +112,22 @@ fn assert_matches_in(lib: &Library, g: &Graph, what: &str, options: Options) {
     }
 }
 
+/// Whether `g` compiles in `lib`; where it does not for want of a device only, `false`, said
+/// as skipped.
+fn opens(g: &Graph, lib: &Library) -> bool {
+    let Err(e) = Program::compile(g, lib).map(mr_testing::fed) else { return true };
+    assert!(unopened(&e), "{e:?}");
+    eprintln!("SKIPPED: {e:?}");
+    false
+}
+
+/// The spine, every node in a unit `gpu` of the device `gpu`.
+fn all_on_the_gpu() -> Graph {
+    let mut g = graph("spine");
+    mr_testing::on_gpu(&mut g, |_| true);
+    g
+}
+
 /// A smoke run: the graph as given, its default view.
 #[test]
 fn spine_matches_reference() {
@@ -153,12 +169,7 @@ fn scattered_faces_on_the_gpu_match_reference() {
     let _keep = mr_core::Keep::new();
     for name in ["faces-gpu", "faces-hardware"] {
         let g = graph(name);
-        if let Err(e) = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) {
-            assert!(
-                unopened(&e),
-                "{e:?}"
-            );
-            eprintln!("SKIPPED: {e:?}");
+        if !opens(&g, &mr_parts::library()) {
             return;
         }
         assert_matches(&g, name);
@@ -233,12 +244,7 @@ fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
 
 fn find_placements() -> Option<Placements> {
     let lib = mr_parts::library();
-    if let Err(e) = Program::compile(&graph("spine-gpu"), &lib).map(mr_testing::fed) {
-        assert!(
-            unopened(&e),
-            "{e:?}"
-        );
-        eprintln!("SKIPPED: {e:?}");
+    if !opens(&graph("spine-gpu"), &lib) {
         return None;
     }
     let made_before = lib.components_made();
@@ -404,12 +410,7 @@ fn nodes_split_across_devices_match_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if let Err(e) = Program::compile(&graph("spine-gpu"), &lib).map(mr_testing::fed) {
-        assert!(
-            unopened(&e),
-            "{e:?}"
-        );
-        eprintln!("SKIPPED: {e:?}");
+    if !opens(&graph("spine-gpu"), &lib) {
         return;
     }
     let mut spine = graph("spine");
@@ -577,12 +578,7 @@ fn two_engines() -> Option<(Library, &'static str, &'static str, &'static [Graph
 
 /// Every graph [`two_engines`] gives; `None` where `gpu` cannot be opened.
 fn find_two_engines() -> Option<Vec<Graph>> {
-    if let Err(e) = Program::compile(&graph("spine-gpu"), &mr_parts::library()).map(mr_testing::fed) {
-        assert!(
-            unopened(&e),
-            "{e:?}"
-        );
-        eprintln!("SKIPPED: {e:?}");
+    if !opens(&graph("spine-gpu"), &mr_parts::library()) {
         return None;
     }
     let (lib, from, again) = twice();
@@ -737,20 +733,10 @@ fn a_unit_on_one_device_drives_itself() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if let Err(e) = Program::compile(&graph("spine-gpu"), &lib).map(mr_testing::fed) {
-        assert!(
-            unopened(&e),
-            "{e:?}"
-        );
-        eprintln!("SKIPPED: {e:?}");
+    if !opens(&graph("spine-gpu"), &lib) {
         return;
     }
-    let mut spine = graph("spine");
-    spine.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-    spine
-        .nodes
-        .iter_mut()
-        .for_each(|n| n.unit = Some("gpu".into()));
+    let spine = all_on_the_gpu();
     let mut tried = 0;
     let store = most_varied(&lib.made(), &spine);
     for (c, _) in lib.components() {
@@ -781,12 +767,7 @@ fn knobs_change_live() {
     let lib = mr_parts::library();
     let low = [("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
     let reference = &frames(&views(&graph("spine-reference"))[1])[1];
-    let mut all_gpu = graph("spine");
-    all_gpu.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-    all_gpu
-        .nodes
-        .iter_mut()
-        .for_each(|n| n.unit = Some("gpu".into()));
+    let all_gpu = all_on_the_gpu();
     for (what, g) in [
         ("spine", graph("spine")),
         ("all on the GPU", all_gpu),
@@ -828,12 +809,7 @@ fn fusion_off_and_on_agree() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let s = Spine::of(&graph("spine"));
-    let mut all_gpu = graph("spine");
-    all_gpu.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-    all_gpu
-        .nodes
-        .iter_mut()
-        .for_each(|n| n.unit = Some("gpu".into()));
+    let all_gpu = all_on_the_gpu();
     // Per graph: whether prim.hits fuses, and how many functions the fused form does not run
     // (on the CPU the camera's, the store's and the walk's open functions are compiled into the
     // rays too).

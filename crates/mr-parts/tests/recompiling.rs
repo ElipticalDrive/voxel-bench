@@ -7,9 +7,9 @@ use mr_testing::{recorded, unopened};
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, KnobDecl, Knobs,
+    Builds, Component, DynNode, FnDecl, Graph, KnobDecl, Knobs,
     Library,
-    Options, Out, Port, Program, Read, Write,
+    Options, Port, Program,
 };
 use mr_parts::planted;
 use mr_testing::{built, placed};
@@ -30,13 +30,7 @@ fn list(name: &'static str) -> Port {
 
 /// A function over the frame (stated by input 0), reading inputs `reads` at its own index.
 fn over_frame(name: &'static str, reads: &[usize]) -> FnDecl {
-    FnDecl {
-        reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtOwn }).collect(),
-        writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
-        apis: vec![apis().0, apis().1],
-        ..FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: planted::frame }))
-    }
+    planted::over_frame(name, reads, apis())
 }
 
 const ASKED: &str = "
@@ -50,26 +44,6 @@ fn $self.plain(px: vec2<u32>, extent: vec2<u32>, x: $type.x) -> u32 {
     return x + 5u;
 }
 ";
-
-struct Size;
-
-impl DynNode for Size {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, SIZE.to_vec());
-    }
-}
-
-/// The frame's size, once.
-fn size() -> Component {
-    let f = FnDecl {
-        writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
-        apis: vec![apis().0],
-        ..FnDecl::new("size", Domain::Once)
-    };
-    let new = |_: &Knobs| -> Box<dyn DynNode> { Box::new(Size) };
-    Component { outputs: vec![list("size")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(new)) }
-}
 
 fn view(name: &'static str) -> Port {
     planted::sight::sight(name, apis().0, apis().1)
@@ -106,10 +80,9 @@ fn owning(name: &'static str) -> Component {
 
 fn library(sources: &recorded::Sources) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), sources, |_| true);
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
+    APIS.get_or_init(|| planted::apis(&lib));
     lib.components_mut().extend([
-        ("size", mr_core::component_maker(size)),
+        ("size", mr_core::component_maker(|| planted::size(&SIZE, apis()))),
         ("asker", mr_core::component_maker(asker)),
         ("plain_view", mr_core::component_maker(plain_view)),
         ("two_asking", mr_core::component_maker(two_views)),

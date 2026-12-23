@@ -68,3 +68,28 @@ pub fn recording(mut lib: Library, sources: &Sources, which: impl Fn(&ApiDecl) -
     }
     lib
 }
+
+/// The image a frame of `g` shows (its output `image`, pixels as r, g, b), the parts of each edge
+/// holding any, and the sources built: `g` compiled in [`library`] recording them, its builds
+/// waited for, the program fed by `feed`, its size `size`. `None` where the device does not
+/// open here.
+pub fn image(g: &mr_core::Graph, size: [u32; 2], feed: impl FnOnce(mr_core::Program) -> mr_parts::Fed) -> Option<Shown> {
+    let sources = Sources::default();
+    let options = mr_core::Options { builds: mr_core::Builds::Wait, ..mr_core::Options::default() };
+    let p = match mr_core::Program::compile_with(g, &library(&sources), options) {
+        Ok(p) => p,
+        Err(e) if crate::unopened(&e) => return None,
+        Err(e) => panic!("{e:?}\n{g}"),
+    };
+    let edges = p.edges().iter().filter(|e| !e.parts.is_empty()).map(|e| (e.edge.clone(), e.parts.clone())).collect();
+    let mut p = feed(p);
+    mr_parts::set_size(&mut p, size).unwrap();
+    let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
+    let words = f.into_iter().find(|o| o.name == "image").expect("image").words;
+    let built = std::mem::take(&mut *sources.lock().unwrap());
+    Some((words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect(), edges, built))
+}
+
+/// What [`image`] gives: the pixels (r, g, b), each edge holding parts with its parts, the
+/// sources built.
+pub type Shown = (Vec<[f32; 3]>, Vec<(String, Vec<&'static str>)>, Vec<String>);

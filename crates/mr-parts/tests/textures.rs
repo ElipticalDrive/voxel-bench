@@ -260,22 +260,13 @@ fn image(g: &Graph) -> Option<Shown> {
 
 /// [`image`], the world of that name taken from `all`.
 fn image_among(g: &Graph, all: &[(&'static str, mr_parts::World)]) -> Option<Shown> {
-    let sources = recorded::Sources::default();
-    let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{g}"),
+    let fed = |p: Program| {
+        let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world().to_string())).collect();
+        let feeder = mr_parts::feed::Feeder::among(all, &p.inputs(), &chosen).unwrap_or_else(|e| panic!("{e}"));
+        Fed::of(p, feeder)
     };
-    let edges = p.edges().iter().filter(|e| !e.parts.is_empty()).map(|e| format!("{} {:?}", e.edge, e.parts)).collect();
-    let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world().to_string())).collect();
-    let feeder = mr_parts::feed::Feeder::among(all, &p.inputs(), &chosen).unwrap_or_else(|e| panic!("{e}"));
-    let mut p = Fed::of(p, feeder);
-    mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
-    let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    let words = f.into_iter().find(|o| o.name == "image").expect("image").words.to_vec();
-    let built = std::mem::take(&mut *sources.lock().unwrap());
-    Some((words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect(), edges, built))
+    let (pixels, edges, built) = recorded::image(g, [SIDE, SIDE], fed)?;
+    Some((pixels, edges.iter().map(|(edge, parts)| format!("{edge} {parts:?}")).collect(), built))
 }
 
 /// What a way of building gives: its name, image, edges' parts and sources built.

@@ -4,9 +4,9 @@
 //! show the files' texels on CPU and GPU as on the reference. Names no part: the graphs do.
 use std::path::PathBuf;
 
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::Graph;
 use mr_parts::Fed;
-use mr_testing::{recorded, unopened};
+use mr_testing::recorded;
 use mr_testing::{built, placed, spine};
 
 /// A file's colour type, bits per sample, palette (RGB triples, empty for none) and rows of
@@ -139,18 +139,8 @@ fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
 
 /// The image `g` shows, the world fed; `None` where the device does not open.
 fn image(g: &Graph) -> Option<Vec<[f32; 3]>> {
-    let sources = recorded::Sources::default();
-    let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{g}"),
-    };
-    let mut p = Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
-    mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
-    let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    let words = f.into_iter().find(|o| o.name == "image").expect("image").words;
-    Some(words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect())
+    let fed = |p| Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
+    recorded::image(g, [SIDE, SIDE], fed).map(|s| s.0)
 }
 
 fn close(a: [f32; 3], b: [f32; 3]) -> bool {

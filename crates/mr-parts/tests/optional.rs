@@ -115,25 +115,6 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_
     }
 }
 
-/// The grid's size: `[N, 1]`.
-struct Size;
-
-impl DynNode for Size {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, vec![N, 1]);
-    }
-}
-
-fn size() -> Component {
-    let f = FnDecl {
-        writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
-        apis: vec![apis().0],
-        ..FnDecl::new("size", Domain::Once)
-    };
-    component(vec![], vec![list("size")], f, |_| Box::new(Size), "")
-}
-
 /// A provider's values: [`DATA`], `get` counted; `fast`: answers `zero` itself.
 struct Data {
     fast: bool,
@@ -314,15 +295,14 @@ fn topper() -> Component {
 /// The library with the planted parts, its text API recording shaders.
 fn library(seen: &Arc<Seen>) -> Library {
     let lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
+    APIS.get_or_init(|| planted::apis(&lib));
     let mut lib = recorded::recording(lib, &seen.sources, |a| !a.facts.native);
     let table = |make: fn(Arc<Seen>) -> Component| {
         let seen = seen.clone();
         mr_core::component_maker(move || make(seen.clone()))
     };
     lib.components_mut().extend([
-        ("size", mr_core::component_maker(size)),
+        ("size", mr_core::component_maker(|| planted::size(&[N, 1], apis()))),
         ("plain_table", table(plain_table)),
         ("fast_table", table(fast_table)),
         ("seeker", mr_core::component_maker(seeker)),

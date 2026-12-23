@@ -26,8 +26,6 @@ fn found() -> &'static Found {
     FOUND.get_or_init(|| {
         let lib = mr_parts::library();
         let made = lib.made();
-        let native = lib.apis().iter().find(|(_, d)| d.facts.native).expect("a native API").0;
-        let text = lib.apis().iter().find(|(_, d)| !d.facts.native).expect("an API of text").0;
         let types = mr_core::input::stored_types(&lib);
         made.parts
             .iter()
@@ -45,7 +43,7 @@ fn found() -> &'static Found {
                     domain: Domain::Grid(mr_core::Extent { input: 0, ..extent }),
                     input,
                     knob,
-                    apis: (native, text),
+                    apis: planted::apis(&lib),
                 })
             })
             .expect("a writer over the frame of a type stating a form")

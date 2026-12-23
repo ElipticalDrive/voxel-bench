@@ -6,9 +6,9 @@
 //! hits out of the rays hold it (the rays give it themselves: their query does not). The
 //! technique equals its reference on CPU and GPU within rounding; a ray along the ground gathers
 //! more of a medium thinning with height than a rising ray of the same length.
-use mr_testing::{recorded, unopened};
+use mr_testing::recorded;
 
-use mr_core::{Builds, Component, Graph, Library, Options, Program};
+use mr_core::{Component, Graph, Library};
 use mr_core::structure::{Input, Unit, Node, Output, Structure};
 use mr_testing::{built, placed};
 
@@ -120,23 +120,8 @@ fn post(at: [f32; 3], z: f32, gpu: bool, name: &str, c: &Component, knobs: &[(&s
 
 /// The image (r, g, b) of `g`, the parts of each edge holding any and the sources built;
 /// `None` where the device does not open here.
-type Shown = (Vec<[f32; 3]>, Vec<(String, Vec<&'static str>)>, Vec<String>);
-
-fn shown(g: &Graph) -> Option<Shown> {
-    let sources = recorded::Sources::default();
-    let options = Options { builds: Builds::Wait, ..Options::default() };
-    let p = match Program::compile_with(g, &recorded::library(&sources), options) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => return None,
-        Err(e) => panic!("{e:?}\n{g}"),
-    };
-    let edges = p.edges().iter().filter(|e| !e.parts.is_empty()).map(|e| (e.edge.clone(), e.parts.clone())).collect();
-    let mut p = mr_testing::fed(p);
-    mr_parts::set_size(&mut p, [16, 12]).unwrap();
-    let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    let words = f.into_iter().find(|o| o.name == "image").expect("image").words.to_vec();
-    let built = std::mem::take(&mut *sources.lock().unwrap());
-    Some((words.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect(), edges, built))
+fn shown(g: &Graph) -> Option<recorded::Shown> {
+    recorded::image(g, [16, 12], mr_testing::fed)
 }
 
 /// Ahead, aslant: the eye looking along +z and up the slope 1/2.
