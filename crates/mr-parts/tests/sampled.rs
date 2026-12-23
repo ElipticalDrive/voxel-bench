@@ -338,7 +338,7 @@ fn shown(sizes: &[Size]) -> String {
 fn held(what: &str, seed: u64, g: &Graph, sizes: &[Size]) -> Result<String, String> {
     let (found, sizes) = (what.lines().next().unwrap_or(""), shown(sizes));
     let program = written(g, "")?;
-    let (_, body) = program.split_once("(s: &Structure) {\n").expect("a function");
+    let (_, body) = program.split_once("s: &Structure) {\n").expect("a function");
     let body: String = body.trim_end().trim_end_matches('}').lines().map(|l| format!("        {l}\n")).collect();
     Ok(format!(
         "    Held {{\n        found: {found:?},\n        seed: {seed},\n        sizes: {sizes:?},\n        program: |s| {{\n{body}        }},\n    }},\n"
