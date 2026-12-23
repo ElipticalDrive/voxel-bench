@@ -43,8 +43,7 @@ impl Text {
     /// Of the open graph `id`.
     pub fn draw(&mut self, editor: &mut Editor, id: u64, ui: &mut egui::Ui) {
         let Some(open) = editor.graphs.iter().find(|o| o.id == id) else { return };
-        // A shipped program's copy edited on the canvas is graph text, shown as such.
-        if open.doc.code().is_some_and(|c| !c.shipped || !open.doc.dirty()) {
+        if open.doc.code().is_some() {
             return self.source(editor, id, ui);
         }
         let now = open.doc.text();

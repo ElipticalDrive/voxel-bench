@@ -395,6 +395,18 @@ impl Drop for Hand {
     }
 }
 
+/// A graph file holding the graph text of the shipped renderer `name`, in a directory of its
+/// own: a document edited on the canvas, as a shipped renderer's (read only) is not.
+pub fn graph_file(name: &str) -> String {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mr-editor-graph-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{name}.graph"));
+    fs::write(&file, mr_editor::doc::graph_text(name).unwrap()).unwrap();
+    file.to_string_lossy().into_owned()
+}
+
 /// The shipped renderers, by name.
 pub fn shipped() -> Vec<PathBuf> {
     let all: Vec<PathBuf> = mr_parts::programs().iter().map(|p| p.name.into()).collect();

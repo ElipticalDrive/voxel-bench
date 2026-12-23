@@ -203,7 +203,7 @@ fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
 #[test]
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::launched(Launch::TestThread);
-    assert!(make(&mut e, "open spine").is_empty());
+    assert!(make(&mut e, &format!("open {}", common::graph_file("spine"))).is_empty());
     for l in world_lines(&mr_testing::graph("spine")) {
         assert!(make(&mut e, &l).is_empty(), "{l}");
     }
@@ -266,7 +266,7 @@ fn every_edge_of_the_spine_is_seen() {
 #[test]
 fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let mut e = Editor::launched(Launch::TestThread);
-    assert!(make(&mut e, "open textured").is_empty());
+    assert!(make(&mut e, &format!("open {}", common::graph_file("textured"))).is_empty());
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
     assert!(e.library.feeding("pictures").iter().any(|w| w.name == feeding), "{feeding}");
@@ -301,7 +301,7 @@ fn looks_and_maxima_are_kept() {
     assert_eq!(around.lines(), lines);
     assert_eq!((around.look("o"), around.max("o", "t"), around.max("p", "t")), (Some(&Look::Field("t".into())), Some(40.0), None));
     let mut e = Editor::launched(Launch::TestThread);
-    make(&mut e, "open spine");
+    make(&mut e, &format!("open {}", common::graph_file("spine")));
     for no in ["show-as nothing table", "max image t 0", "max image t -1", "max nothing t 2"] {
         assert_eq!(make(&mut e, no).len(), 1, "{no}");
     }
@@ -352,7 +352,7 @@ fn shapes(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event
 #[test]
 fn a_tile_is_shown_as_its_menu_says() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&[common::graph_file("spine")], None, Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -493,7 +493,7 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
 #[test]
 fn paused_an_edit_waits_until_it_runs_again() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&[common::graph_file("spine")], None, Launch::TestThread);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;

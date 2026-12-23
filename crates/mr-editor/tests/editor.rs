@@ -108,7 +108,8 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
 
 #[test]
 fn every_edit_is_exact_and_undone() {
-    for path in shipped() {
+    for name in shipped() {
+        let path = PathBuf::from(graph_file(name.to_str().unwrap()));
         let (mut doc, _) = Document::open(&path).unwrap();
         let text = doc.text();
         assert!(!doc.dirty() && text.starts_with(doc.content().header.as_str()), "{}", path.display());
@@ -464,8 +465,8 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 #[test]
 fn the_ui_draws_and_flies_without_a_window() {
     let ctx = egui::Context::default();
-    let steps = script::parse("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen reference\nselect spine (copy)").unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
+    let steps = script::parse("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen reference\nselect spine").unwrap();
+    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -478,7 +479,7 @@ fn the_ui_draws_and_flies_without_a_window() {
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
         let texts = frame(&mut app, vec![]);
         if app.editor.graphs.len() == 2 && app.editor.compiled() && texts.contains("reference (copy) · ") {
-            assert!(texts.contains("spine (copy) · image"), "{texts}");
+            assert!(texts.contains("spine · image"), "{texts}");
             assert!(texts.contains("does not compile (1 reason); still running the last graph that did"), "{texts}");
             assert!(texts.contains("no component `some_component`") || texts.contains("some_component"), "{texts}");
             assert!(texts.contains("node extra = some_component"), "{texts}");
@@ -806,7 +807,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
     let (prim, component, ..) = spine_ids();
     let steps = script::parse(&format!("{}zoom 1.5 node {prim}\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut frame = frames(&ctx);
     // Where a text is drawn, the value of the knob left of its name.
@@ -870,7 +871,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
 
 #[test]
 fn the_canvas_selects_moves_and_removes() {
-    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine")], None, Launch::TestThread);
     let run = |app: &mut App, lines: &[String]| -> Vec<String> {
         lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
         app.editor.frame()
@@ -1124,7 +1125,7 @@ fn a_component_changed_keeps_what_both_have() {
     println!("{changed} components changed, {dropped} things dropped");
     assert!(changed > 100 && dropped > 100);
     // By the picker, said in the log.
-    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine")], None, Launch::TestThread);
     app.editor.frame();
     let id = app.editor.shown().unwrap().doc.graph().nodes[0].clone();
     let of = library.component(&id.component).unwrap().node_type;
@@ -1172,7 +1173,7 @@ fn wires_give_way_and_stand_beside() {
 
 #[test]
 fn copied_nodes_are_pasted_under_names_of_their_own() {
-    let mut app = App::new(&["spine-gpu".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine-gpu")], None, Launch::TestThread);
     app.editor.frame();
     let g = app.editor.shown().unwrap().doc.graph().clone();
     let inside = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.from.node) && g.nodes.iter().any(|n| n.id == e.to.node)).unwrap();
@@ -1212,7 +1213,7 @@ fn copied_nodes_are_pasted_under_names_of_their_own() {
 fn wires_are_dragged_by_the_pointer() {
     let ctx = egui::Context::default();
     let steps = script::parse("collapse right on\nwait 3").unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
     let start = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -1589,7 +1590,7 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
 fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
     let steps = script::parse("check off\nwait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();
     let flown = loop {
@@ -1725,26 +1726,28 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     assert_eq!(opened.graph(), &graph("spine"), "a source not built in opens through its host");
 }
 
-/// A shipped renderer opened, edited or not, is there again the next time, still a copy of it;
-/// saved as a file of the user's, it is that file, holding the edited structure.
+/// A shipped renderer opened is there again the next time, still a copy of it, read only: an
+/// edit on its canvas is refused, offering its own copy (a program's source, written to a `.rs`
+/// file of the user's: the hosted tests), never graph text.
 #[test]
-fn a_shipped_renderer_opened_is_kept_and_saved_as_the_users_own_file() {
+fn a_shipped_renderer_opened_is_kept_and_edited_as_the_users_own_copy_alone() {
     let ctx = egui::Context::default();
     let dir = config("shipped-kept");
     let node = graph("spine").nodes[0].id.clone();
     let mut app = App::kept(&["spine".into(), "columns".into()], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &["select spine (copy)", &format!("rename-node {node} renamed")]);
-    let edited = app.editor.shown().unwrap().doc.graph().clone();
-    assert_ne!(edited, graph("spine"));
+    assert_eq!(app.editor.refused.as_deref(), Some(mr_editor::doc::READ_ONLY));
+    assert_eq!(app.editor.shown().unwrap().doc.graph(), &graph("spine"));
     killed(app, &dir);
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &[]);
     let found: Vec<_> = app.editor.graphs.iter().map(|o| (o.doc.from.clone(), o.doc.path.clone(), o.doc.graph().clone())).collect();
-    assert_eq!(found, [(Some("spine".into()), None, edited.clone()), (Some("columns".into()), None, graph("columns"))]);
+    assert_eq!(found, [(Some("spine".into()), None, graph("spine")), (Some("columns".into()), None, graph("columns"))]);
     assert!(app.editor.recent.contains(&PathBuf::from("spine")), "{:?}", app.editor.recent);
     let mine = dir.join("mine.graph");
     run(&mut app, &ctx, &["select spine (copy)", &format!("save-as {}", mine.display())]);
-    assert_eq!(Document::open(&mine).unwrap().0.graph(), &edited);
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains(".rs")), "{:?}", app.editor.refused);
+    assert!(!mine.exists());
 }
 
 /// A graph opened as a copy has no file: `save` is refused, `save-as` onto the file read too
@@ -2472,7 +2475,7 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
     let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     // The value left of a row's name, on its line.

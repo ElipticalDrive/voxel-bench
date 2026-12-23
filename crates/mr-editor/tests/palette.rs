@@ -76,7 +76,7 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
 
 #[test]
 fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
-    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&[common::graph_file("spine")], None, Launch::TestThread);
     let e = &mut app.editor;
     let graph = e.shown().unwrap().doc.graph().clone();
     let node = graph.nodes.iter().find(|n| e.library.component(&n.component).is_some_and(|a| !a.knobs.is_empty())).unwrap();
@@ -89,7 +89,7 @@ fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
     make(e, &[&format!("choose {}", knobs[0])]);
     assert_eq!((keys(&listed(e, "")), keys(&listed(e, "7"))), (vec!["-".to_string()], vec!["7".to_string()]));
     make(e, &["choose 7"]);
-    let mut other = App::new(&["spine".to_string()], None, Launch::TestThread);
+    let mut other = App::new(&[common::graph_file("spine")], None, Launch::TestThread);
     make(&mut other.editor, &[&format!("knob {} {} 7", node.id, knobs[0])]);
     assert_eq!(e.shown().unwrap().doc.text(), other.editor.shown().unwrap().doc.text());
 }

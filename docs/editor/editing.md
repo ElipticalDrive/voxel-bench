@@ -55,8 +55,9 @@ neither is written over: Save is refused until `take the file's` (the text typed
 taken as it is. Save as writes the source to another `.rs` file, which is opened as its own
 document. A shipped program's source is shown read only, with one action, `open as my own
 copy`: it asks for a file name, writes the source there and opens that file, the user's own
-program to edit (a copy of a shipped program elsewhere is its own, not the shipped one). A
-shipped program's copy edited on the canvas is graph text, shown and saved as such.
+program to edit (a copy of a shipped program elsewhere is its own, not the shipped one). An
+edit of a shipped program on the canvas is refused, and the refusal offers `open as my own
+copy`; it is never turned into graph text, nor saved as any file but a `.rs` file.
 Commands: `source TEXT`, `source-keep file`, `source-keep mine`, `save`, `save-as PATH`.
 
 **On the canvas** (the full list of keys and gestures is under [Keys and

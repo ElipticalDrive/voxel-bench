@@ -37,7 +37,7 @@ fn open(e: &Editor) -> &Open {
 
 fn editor(name: &str, more: &[&str]) -> Editor {
     let mut e = Editor::launched(Launch::TestThread);
-    let path = format!("open {name}");
+    let path = format!("open {}", common::graph_file(name));
     make(&mut e, &["pause", &path, "check off"]);
     let worlds = world_lines(&mr_testing::graph(name));
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());

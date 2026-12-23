@@ -9,8 +9,9 @@
 //! ([`crate::session::Source`]), takes the node knobs alone, which its program takes live; any
 //! other edit is refused, naming the line of the source that made what it edits (or the file):
 //! its structure is edited in the source, and comes from it ([`Document::rebuilt`]). Such a
-//! document is its source's text ([`Code`]): saved, drafted and copied as that text; a shipped
-//! program's source is shown, never edited.
+//! document is its source's text ([`Code`]): saved, drafted and copied as that text, opened
+//! where it does not build (its structure empty until it does); a shipped program's source is
+//! shown, never edited: an edit of it is refused ([`READ_ONLY`]), the user's own copy is.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -718,6 +719,9 @@ pub struct Document {
     code: Option<Code>,
 }
 
+/// Why a shipped program's document takes no edit, and what the user does instead.
+pub const READ_ONLY: &str = "a shipped program's source is read only: open it as your own copy to edit it";
+
 /// What an edit added to a program's source: the item, the splice adding it, and where its
 /// call is in that splice's text.
 type Added = (Item, Splice, usize);
@@ -844,7 +848,7 @@ fn made_at(g: &Graph, edit: &Edit) -> Option<mr_core::source::Place> {
 
 impl Document {
     /// Read from a file, and what saving it would not keep, if anything. A shipped program is
-    /// read as a copy (saved as graph text, or its source written to a file of the user's); a
+    /// read as a copy, read only (its source written to a file of the user's, that is opened); a
     /// program's source run by its host is its file, its text saved ([`Code`]).
     pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
         let path = path.into();
@@ -874,7 +878,7 @@ impl Document {
         let before = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };
         let Some(code) = self.code.as_mut() else { return Err("it is no program: its text is graph text".into()) };
         if code.shipped {
-            return Err("a shipped program's source is read only: open it as your own copy".into());
+            return Err(READ_ONLY.into());
         }
         match typing {
             Typing::Text(text) if *text == code.text => return Ok(()),
@@ -1054,8 +1058,12 @@ impl Document {
     }
 
     /// Makes `edit`; refused, nothing is changed. Of a program run by its host, it is made in
-    /// its source's text ([`Document::edit_source`]).
+    /// its source's text ([`Document::edit_source`]); of a shipped program, refused: it is
+    /// edited as the user's own copy of its source.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), String> {
+        if self.code.as_ref().is_some_and(|c| c.shipped) {
+            return Err(READ_ONLY.into());
+        }
         let (to, code) = match self.hosted.clone() {
             Some(file) => self.edit_source(&file, edit)?,
             None => (apply(&self.content, edit)?, self.code.clone()),
@@ -1309,18 +1317,14 @@ impl Document {
             if shipped {
                 return Err(format!("{}: a shipped program; a copy never writes it", path.display()));
             }
-            if code.shipped && rust && self.dirty() {
-                return Err(format!("{}: edited on the canvas, this copy is graph text: save it as a graph file, or write the program's source unedited", path.display()));
-            }
             let own = self.path.as_ref().is_some_and(|p| same_file(p, &path));
             match (self.hosted.is_some(), rust) {
                 (true, _) if own && code.changed.is_some() => {
                     return Err(format!("{}: changed on disk under the text typed: take the file's or keep yours first", path.display()));
                 }
                 (true, _) if own => return Ok((path, code.text.clone(), false)),
-                (true, false) => return Err(format!("{}: a program's source is saved as a Rust file (.rs)", path.display())),
+                (_, false) => return Err(format!("{}: a program's source is saved as a Rust file (.rs)", path.display())),
                 (_, true) => return Ok((path, code.text.clone(), true)),
-                (false, false) => {}
             }
         }
         if is_program(&path) {

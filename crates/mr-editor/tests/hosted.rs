@@ -5,7 +5,9 @@
 //! them); a source that does not build keeps the old one running, cargo's diagnostic its
 //! reason. A structural edit of its document is refused, naming the line that made the node.
 //! The document is the source's text: typed, saved (which builds it), drafted, copied, its
-//! file's changes on disk under the text typed held apart; a shipped program's is read only.
+//! file's changes on disk under the text typed held apart; a source that does not build opens
+//! all the same, nothing running until it builds; a shipped program's is read only, an edit of
+//! it refused, offering its own copy.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -321,6 +323,21 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     app.editor.push(Command::Code(Which::Shown, Typing::Text("// mine".into())));
     settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
     assert!(app.editor.refused.as_ref().unwrap().contains("read only"), "{:?}", app.editor.refused);
+    // An edit on its canvas is refused, offering its own copy: never graph text, nor saved as any
+    // file but a program's.
+    let offered = |app: &mut App| frame(app, &ctx).iter().filter(|t| *t == "open as my own copy").count();
+    app.editor.refused = None;
+    let before = (offered(&mut app), app.editor.shown().unwrap().doc.graph().clone());
+    let id = before.1.nodes[0].id.clone();
+    app.editor.push(Command::Edit(Which::Shown, Edit::RenameNode { id, to: "mine".into() }));
+    settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
+    assert_eq!(app.editor.refused.as_deref(), Some(mr_editor::doc::READ_ONLY));
+    let doc = &app.editor.shown().unwrap().doc;
+    assert_eq!((doc.graph(), doc.dirty(), doc.can_undo()), (&before.1, false, false));
+    assert_eq!(offered(&mut app), before.0 + 1);
+    app.editor.push(Command::SaveAs(file.with_file_name("spine-mine.graph").display().to_string()));
+    settle(&mut app, &ctx, "refused", |a| a.editor.refused.as_ref().is_some_and(|r| r.contains(".rs")));
+    assert!(!file.with_file_name("spine-mine.graph").exists());
     let copy = file.with_file_name("spine-mine.rs");
     let _ = fs::remove_file(&copy);
     app.editor.push(Command::SaveAs(copy.display().to_string()));
@@ -331,23 +348,6 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     assert_eq!(own.doc.graph().nodes.len(), mr_testing::graph("spine").nodes.len());
 }
 
-/// The value of knob `knob` of node `node` of what `app` shows.
-fn shown_knob(app: &App, file: &Path, node: &str, name: &str) -> Option<f64> {
-    knob(of(app, file).doc.graph(), node, name)
-}
-
-#[test]
-fn a_canvas_edit_is_an_edit_of_the_source() {
-    let ctx = egui::Context::default();
-    let file = scratch("edited");
-    let first = fs::read_to_string(&file).unwrap();
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-edits");
-    let _ = fs::remove_dir_all(&dir);
-    let mut app = App::kept(&[file.display().to_string()], None, dir.clone(), Launch::TestThread);
-    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
-    settle(&mut app, &ctx, "running", |a| of(a, &file).running() == Some(Running::AsShown));
-    let text = |app: &App| of(app, &file).doc.code().unwrap().text.clone();
-    let edit = |app: &mut App, e: Edit| {
 #[test]
 fn a_source_that_does_not_build_opens_all_the_same() {
     let ctx = egui::Context::default();
@@ -398,6 +398,23 @@ fn a_source_that_does_not_build_opens_all_the_same() {
     settle(&mut app, &ctx, "its frames", |a| of(a, &file).session.counts().1 > 0);
 }
 
+/// The value of knob `knob` of node `node` of what `app` shows.
+fn shown_knob(app: &App, file: &Path, node: &str, name: &str) -> Option<f64> {
+    knob(of(app, file).doc.graph(), node, name)
+}
+
+#[test]
+fn a_canvas_edit_is_an_edit_of_the_source() {
+    let ctx = egui::Context::default();
+    let file = scratch("edited");
+    let first = fs::read_to_string(&file).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-edits");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[file.display().to_string()], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
+    settle(&mut app, &ctx, "running", |a| of(a, &file).running() == Some(Running::AsShown));
+    let text = |app: &App| of(app, &file).doc.code().unwrap().text.clone();
+    let edit = |app: &mut App, e: Edit| {
         app.editor.refused = None;
         app.editor.push(Command::Edit(Which::Shown, e));
         app.logic(&ctx);
@@ -510,5 +527,33 @@ fn a_source_that_does_not_build_opens_all_the_same() {
         app.editor.push(Command::Redo);
         app.logic(&ctx);
         assert_eq!(text(&app), *want);
+    }
+
+    // The same by the window's keys: a letter typed in the source pane, then Ctrl+Z there twice
+    // undoes the typing and the canvas edit before it, the document's steps, not the text
+    // field's own; Ctrl+Shift+Z makes both again.
+    app.editor.push(Command::AsText(Which::Shown, true));
+    let time = ctx.input(|i| i.time) + 1.0;
+    let (texts, clipped, shapes) = (vec![], vec![], vec![]);
+    let mods = egui::Modifiers::NONE;
+    let size = egui::vec2(1200.0, 800.0);
+    let mut hand = common::Hand { app, ctx, time, start: Instant::now(), mods, texts, clipped, shapes, size, cursor: egui::CursorIcon::Default, file: file.clone() };
+    hand.frames(2);
+    let field = hand.find(&knobbed);
+    hand.click(field.min + egui::vec2(30.0, 6.0));
+    hand.frame(vec![egui::Event::Text("x".into())]);
+    hand.frames(2);
+    let lettered = text(&hand.app);
+    assert_eq!(lettered.len(), knobbed.len() + 1, "{lettered}");
+    hand.mods = egui::Modifiers::COMMAND;
+    for want in [&knobbed, &typed] {
+        hand.hold(egui::Key::Z, 1);
+        assert_eq!(text(&hand.app), *want);
+    }
+    assert_eq!(shown_knob(&hand.app, &file, "raster", "tmax"), Some(250.5));
+    hand.mods = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    for want in [&knobbed, &lettered] {
+        hand.hold(egui::Key::Z, 1);
+        assert_eq!(text(&hand.app), *want);
     }
 }

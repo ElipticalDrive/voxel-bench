@@ -98,6 +98,10 @@ impl Toolbar {
         let open = editor.shown();
         let path = open.and_then(|o| o.doc.path.clone());
         let (some, undo, redo) = (open.is_some(), open.is_some_and(|o| o.doc.can_undo()), open.is_some_and(|o| o.doc.can_redo()));
+        // Of a shipped program, the file its own copy is written to, offered where an edit was
+        // refused.
+        let shipped = open.filter(|o| o.doc.code().is_some_and(|c| c.shipped));
+        let copy = shipped.and_then(|o| o.doc.from.as_ref()?.file_stem()).map(|s| format!("{}.rs", s.to_string_lossy()));
         if let Some(asked) = asked.filter(|_| some) {
             self.save_as = Some(asked);
         }
@@ -156,6 +160,11 @@ impl Toolbar {
             }
             if let Some(why) = &editor.refused {
                 ui.label(RichText::new(why).color(RED));
+                if let Some(copy) = copy.as_ref().filter(|_| why.contains(crate::doc::READ_ONLY))
+                    && ui.button("open as my own copy").tip("writes the source to a file you name and opens that, yours to edit").clicked()
+                {
+                    self.save_as = Some(copy.clone());
+                }
             }
             for doing in editor.files.words() {
                 ui.label(RichText::new(format!("{doing}…")).color(super::ORANGE));
