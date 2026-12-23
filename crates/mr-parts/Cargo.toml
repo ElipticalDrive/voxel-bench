@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 mr-core.workspace = true
+cargo_metadata = "0.23"
 libloading.workspace = true
 pollster.workspace = true
 # Decodes the PNG files a world's pictures are made of.

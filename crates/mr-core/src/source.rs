@@ -81,6 +81,30 @@ pub enum Call {
     DefaultUnit,
 }
 
+impl Call {
+    /// Every call, each at its number (as a worker reports them).
+    pub(crate) const ALL: [Call; 18] = [
+        Call::Named,
+        Call::Cores,
+        Call::DrivenBy,
+        Call::Field,
+        Call::Member,
+        Call::Knob,
+        Call::Within,
+        Call::Api,
+        Call::On,
+        Call::Fuse,
+        Call::Apart,
+        Call::Iterated,
+        Call::Late,
+        Call::Asynchronous,
+        Call::Observe,
+        Call::Gate,
+        Call::Output,
+        Call::DefaultUnit,
+    ];
+}
+
 /// A call that said something of an object.
 #[derive(Clone, Debug)]
 struct Said {
@@ -108,6 +132,11 @@ impl Places {
     /// empty).
     pub(crate) fn say(&mut self, call: Call, of: &str, at: Place) {
         self.said.push(Said { call, of: of.into(), at });
+    }
+
+    /// Every call noted ([`Places::say`]), in order: the call, what it names, its place.
+    pub(crate) fn calls(&self) -> impl Iterator<Item = (Call, &str, Place)> {
+        self.said.iter().map(|s| (s.call, s.of.as_str(), s.at))
     }
 
     /// Where the method `call` said what it names `of` (`(Call::Knob, "tilt")`; empty where it

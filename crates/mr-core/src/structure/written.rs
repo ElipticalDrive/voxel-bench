@@ -1,7 +1,7 @@
 //! A graph written as the Rust program building it.
 use std::{collections::BTreeSet, fmt::Write};
 
-use super::named_well;
+use super::{RENDERER, named_well};
 use crate::{
     Graph, UnitSpec,
     graph::{End, INPUT_PORT},
@@ -44,11 +44,11 @@ fn sets<'a>(call: &'a str, set: &'a [(String, f64)]) -> impl Iterator<Item = Str
 
 /// One statement: `lead`, then `calls` on it, each on its own line where one line is too long.
 fn statement(out: &mut String, lead: &str, calls: &[String]) {
-    let line = format!("    {lead}{};", calls.concat());
+    let line = format!("        {lead}{};", calls.concat());
     if line.len() <= 100 {
         writeln!(out, "{line}").unwrap();
     } else {
-        writeln!(out, "    {lead}\n        {};", calls.join("\n        ")).unwrap();
+        writeln!(out, "        {lead}\n            {};", calls.join("\n            ")).unwrap();
     }
 }
 
@@ -57,8 +57,8 @@ fn list(devices: &[String]) -> String {
     format!("&{devices:?}")
 }
 
-/// The Rust program building `graph`, headed by `description` (what it is): a module whose `program` builds it in the
-/// [`Structure`](super::Structure) given. Refused where no program could build it: a graph
+/// The Rust program building `graph`, headed by `description` (what it is): a module whose struct [`RENDERER`] builds it in the
+/// [`Structure`](super::Structure) given ([`Build`](super::Build)). Refused where no program could build it: a graph
 /// holding what only the system sets, a name that is none, an edge marked twice, or edges, nodes
 /// and outputs naming what is not there.
 pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
@@ -107,9 +107,9 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     for line in description.lines() {
         writeln!(out, "{}", format!("//! {line}").trim_end()).unwrap();
     }
-    writeln!(out, "use mr_core::structure::{};\n", if gated { "{Gate, Structure}" } else { "Structure" }).unwrap();
-    writeln!(out, "/// Builds it in `s`.").unwrap();
-    writeln!(out, "pub fn program(s: &Structure) {{").unwrap();
+    writeln!(out, "use mr_core::structure::{{Build, {}Structure}};\n", if gated { "Gate, " } else { "" }).unwrap();
+    writeln!(out, "/// The renderer.\n#[derive(Default)]\npub struct {RENDERER};\n").unwrap();
+    writeln!(out, "impl Build for {RENDERER} {{\n    /// Builds it in `s`.\n    fn build(&self, s: &Structure) {{").unwrap();
     // A unit driven by one stated later is given it once every unit is there.
     for UnitSpec { name, devices, cores, driver, .. } in topology.units.iter().filter(|u| !u.is_group()) {
         let refers = nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
@@ -203,6 +203,6 @@ pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     for (name, end) in outputs {
         statement(&mut out, &format!("s.output({})", read(end)?), &[format!(".named({name:?})")]);
     }
-    writeln!(out, "}}").unwrap();
+    writeln!(out, "    }}\n}}").unwrap();
     Ok(out)
 }

@@ -835,6 +835,22 @@ fn the_inspector_says_where_a_node_was_made() {
     assert!(h.seen(&format!("at {made}")).is_some(), "not said: {made}");
 }
 
+/// A renderer's source not built in opens as the worker of its host reports what it builds,
+/// each node made at its line there.
+#[test]
+fn a_source_opens_as_its_host_reports_it() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mr-parts/tests/sources/small.rs");
+    let text = std::fs::read_to_string(&source).unwrap();
+    let line = text.lines().position(|l| l.contains("s.node(\"face_raster\")")).unwrap() as u32 + 1;
+    let mut h = Hand::new("spine", "wait compiled\nshow inspector");
+    h.run(&format!("open {}", source.display()));
+    h.settle();
+    let g = h.graph();
+    let made = g.nodes.iter().find(|n| n.component == "face_raster").and_then(|n| n.places.made);
+    let made = made.expect("the source's node, made there");
+    assert!(made.file.ends_with("sources/small.rs") && made.line == line, "{made:?}");
+}
+
 /// A node's box changes size when a program lands: the harness's frames wait for it, so a place
 /// read after an edit is where the box stays.
 #[test]

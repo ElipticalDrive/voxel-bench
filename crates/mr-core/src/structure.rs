@@ -188,6 +188,22 @@ struct Made {
     wrong: Vec<String>,
 }
 
+/// The name of the struct a renderer's source defines, at its root: the one instance a host
+/// linking the source makes (its [`Default`]) and builds its structure by ([`Build`]).
+pub const RENDERER: &str = "Renderer";
+
+/// A renderer as its source states it: a struct (named [`RENDERER`]) building its structure
+/// from its fields.
+pub trait Build: Default {
+    /// Builds its structure in `s`.
+    fn build(&self, s: &Structure);
+}
+
+/// Builds in `s` the structure of `R` as a host instantiates it (its [`Default`]).
+pub fn build<R: Build>(s: &Structure) {
+    R::default().build(s);
+}
+
 /// A structure being built: its objects are created here and refer to one another.
 #[derive(Default)]
 pub struct Structure {

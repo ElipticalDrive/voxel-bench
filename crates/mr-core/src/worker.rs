@@ -15,6 +15,11 @@
 //! tells them before any run is made, so a process dying in a run takes none with it. What
 //! the program is compiled from is the caller's too ([`Worker::start`]'s `source`), handed to
 //! each process started, so a restart compiles from the same.
+//!
+//! A worker whose program is a structure built by Rust ([`serve_built`]) reports that
+//! structure, with the places of its calls ([`Worker::structure`]).
+mod report;
+
 use std::{
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -36,14 +41,17 @@ use crate::{
     features::Supported,
     groups::Join,
     input::{InputElement, InputSet},
+    graph::Graph,
     renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out},
 };
 
-/// The kinds of request, the first field of each: a shot, the status, the outputs asked for.
+/// The kinds of request, the first field of each: a shot, the status, the outputs asked for,
+/// the structure built.
 const SHOT: u32 = 0;
 const STATUS: u32 = 1;
 const WANT: u32 = 2;
+const STRUCTURE: u32 = 3;
 
 /// The environment variable telling a worker process where to connect.
 pub(crate) const ADDRESS: &str = "MR_WORKER";
@@ -287,6 +295,25 @@ impl Isolated for Worker {
 }
 
 impl Worker {
+    /// The structure its program built, with the places of its calls, as the worker process
+    /// reports it once its program is made (or failed); why there is none: it was built by no
+    /// structure ([`serve`]), the building failed, or the process did.
+    pub fn structure(&self) -> Reply<Result<Graph, String>> {
+        let (tell, answer) = channel();
+        self.hand(Box::new(move |link, _| {
+            let _ = tell.send(Worker::structure_of(link));
+        }));
+        Reply { answer }
+    }
+
+    fn structure_of(link: &mut Link) -> Result<Result<Graph, String>, Failure> {
+        let mut m = exchange(link, |stream| {
+            Out::new().u32(STRUCTURE).send(stream)?;
+            In::receive(stream)
+        })?;
+        results(&mut m, report::graph_in, |m| m.str()).map_err(|e| failure(format!("answered wrongly: {e}")))
+    }
+
     /// The status asked of the worker process, which answers with its program's (or, with none,
     /// why: see [`Isolated::status`]).
     fn status_of(link: &mut Link) -> Result<Status, Failure> {
@@ -705,6 +732,34 @@ pub fn asked_to_serve() -> bool {
 pub fn serve<E: Into<Unmade>>(
     mut make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
+    serving(Arc::default(), move |source| make(source).map_err(Into::into))
+}
+
+/// [`serve`], the program a structure `build` builds from the source handed (a structure's
+/// graph, [`crate::Structure::graph_in`]), compiled by `compile`; asked, it reports that
+/// structure with its places ([`Worker::structure`]), or why it was not built.
+pub fn serve_built<E: Into<Unmade>>(
+    mut build: impl FnMut(&str) -> Result<Graph, String> + Send + 'static,
+    mut compile: impl FnMut(&Graph) -> Result<Program, E> + Send + 'static,
+) -> Result<(), String> {
+    let built: Built = Arc::default();
+    let kept = built.clone();
+    serving(built, move |source| {
+        // Said where the building ends the program's making, a panic say.
+        *lock(&kept) = Some(Err("its building did not end: see the program's failure".into()));
+        let graph = build(source);
+        *lock(&kept) = Some(graph.clone());
+        compile(&graph?).map_err(Into::into)
+    })
+}
+
+/// The structure a worker's program was last built by; `None`: by none.
+type Built = Arc<Mutex<Option<Result<Graph, String>>>>;
+
+fn serving(
+    built: Built,
+    mut make: impl FnMut(&str) -> Result<Program, Unmade> + Send + 'static,
+) -> Result<(), String> {
     let address = std::env::var(ADDRESS).map_err(|_| format!("{ADDRESS} is not set"))?;
     let cannot = |e: io::Error| format!("cannot connect to {address}: {e}");
     let mut stream = TcpStream::connect(&address).map_err(cannot)?;
@@ -729,6 +784,22 @@ pub fn serve<E: Into<Unmade>>(
                 };
                 let wanted = renderer.want_outputs(names).wait();
                 if result(Out::new(), &wanted, |m, ()| m, failed).send(&mut stream).is_err() {
+                    break;
+                }
+                continue;
+            }
+            Ok(STRUCTURE) => {
+                // Built when its program is made, which every answer waits for.
+                if renderer.status().wait().is_err() {
+                    break;
+                }
+                let answer = match &*lock(&built) {
+                    Some(Ok(graph)) => report::graph_out(Out::new().u32(1), graph),
+                    Some(Err(e)) => Err(e.clone()),
+                    None => Err("its program was built by no structure".into()),
+                };
+                let answer = answer.unwrap_or_else(|e| Out::new().u32(0).str(&e));
+                if answer.send(&mut stream).is_err() {
                     break;
                 }
                 continue;

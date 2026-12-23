@@ -41,7 +41,7 @@ fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_graph() 
 /// builds: nothing it states is lost on the way.
 #[test]
 fn everything_a_program_states_is_written_again() {
-    let p = mr_parts::Written { name: "every-statement", text: include_str!("programs/every-statement.rs"), program: every_statement::program };
+    let p = mr_parts::Written { name: "every-statement", text: include_str!("programs/every-statement.rs"), program: mr_core::structure::build::<every_statement::Renderer> };
     assert_eq!(p.rewritten().unwrap(), p.text);
 }
 

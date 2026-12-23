@@ -42,11 +42,12 @@ impl Content {
     /// or its program's file), a program's head comment as the leading comment; with how many
     /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        let text = graph_text(path)?;
+        let built = built(path)?;
+        let text = text_of(path, &built)?;
         let mut content = Content::parse(&text)?;
         // The graph as the program built it: the same, and it knows where each node was made.
-        if let Some(p) = mr_parts::program_at(path)? {
-            content.graph = p.graph()?;
+        if let Some((_, graph)) = built {
+            content.graph = graph;
         }
         Ok((content, dropped_comments(&text)))
     }
@@ -64,13 +65,33 @@ impl Content {
 }
 
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
-/// holding graph text or (`.rs`) the text of a shipped one.
+/// holding graph text or (`.rs`) a renderer's source.
 pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
-    let Some(program) = mr_parts::program_at(&at)? else {
+    text_of(at.as_ref(), &built(at.as_ref())?)
+}
+
+/// The text of the program at `at` and the graph it builds: a shipped one's as built in, any
+/// other `.rs` file's as the worker of its host reports it ([`mr_parts::host`]); `None`: `at`
+/// is no program.
+fn built(at: &Path) -> Result<Option<(String, Graph)>, String> {
+    if let Some(p) = mr_parts::program_at(at)? {
+        return Ok(Some((p.text.into(), p.graph()?)));
+    }
+    if at.extension().is_none_or(|x| x != "rs") {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(at).map_err(|e| format!("{}: {e}", at.display()))?;
+    Ok(Some((text, mr_parts::host::structure(at)?)))
+}
+
+/// The graph text of what is at `at`, `built` there ([`built`]): a program's head comment
+/// over the graph it builds, else the file's text.
+fn text_of(at: &Path, built: &Option<(String, Graph)>) -> Result<String, String> {
+    let Some((text, graph)) = built else {
         return fs::read_to_string(at).map_err(|e| e.to_string());
     };
-    let head: String = program.text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
-    Ok(format!("{head}{}", program.graph()?.text()))
+    let head: String = text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
+    Ok(format!("{head}{}", graph.text()))
 }
 
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's

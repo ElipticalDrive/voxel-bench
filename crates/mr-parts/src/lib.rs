@@ -56,7 +56,8 @@ pub fn program(name: &str) -> Option<Written> {
 }
 
 /// The renderer at `at`: the name of one of [`programs`], or the path of a file (`.rs`) holding
-/// the text of one; `None` where that is a file of anything else.
+/// the text of one; `None` where that is a file of anything else, a renderer's source not
+/// built in among them (built through its host: [`host`]).
 pub fn program_at(at: impl AsRef<std::path::Path>) -> Result<Option<Written>, String> {
     let at = at.as_ref();
     if let Some(p) = at.to_str().and_then(program) {
@@ -67,7 +68,7 @@ pub fn program_at(at: impl AsRef<std::path::Path>) -> Result<Option<Written>, St
     }
     let text = std::fs::read_to_string(at).map_err(|e| e.to_string())?;
     let built = programs().into_iter().find(|p| p.text == text);
-    built.map(Some).ok_or("a Rust program other than those built in: put it in crates/mr-parts/programs and build again".into())
+    Ok(built)
 }
 
 /// A way to steer values of one stored type as a viewpoint (an eye and a point looked at), as
@@ -244,6 +245,7 @@ pub(crate) mod featured;
 pub mod flown;
 pub mod folding;
 pub mod grid;
+pub mod host;
 pub mod frames;
 pub mod image;
 pub(crate) mod indirect;

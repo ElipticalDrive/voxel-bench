@@ -7,7 +7,7 @@
 //! Vec<crate::Dimensions>`, `pub fn frame_numbers() -> Vec<crate::FrameNumber>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a world's
 //! `pub fn world() -> crate::World` (worlds are the program's, not the library's: not in `PARTS`).
 //! Beside the parts, every `programs/<name>.rs` is a renderer written as a Rust program: a module
-//! with `pub fn program(s: &mr_core::Structure)`.
+//! whose struct `Renderer` builds it (`mr_core::structure::Build`).
 use std::{env, fmt::Write as _, fs, path::Path};
 
 fn main() {
@@ -118,7 +118,7 @@ fn main() {
         let (module, path) = (name.replace('-', "_"), path.display().to_string());
         // A knob's value may lie near a constant of mathematics without being it.
         writeln!(code, "    #[allow(clippy::approx_constant)]\n    #[path = {path:?}]\n    pub mod {module};").unwrap();
-        writeln!(programs, "        Written {{ name: {name:?}, text: include_str!({path:?}), program: programs::{module}::program }},").unwrap();
+        writeln!(programs, "        Written {{ name: {name:?}, text: include_str!({path:?}), program: mr_core::structure::build::<programs::{module}::Renderer> }},").unwrap();
     }
     writeln!(code, "}}").unwrap();
     writeln!(code, "/// Every renderer written as a Rust program (`programs/`), by name.\npub fn programs() -> Vec<Written> {{\n    vec![\n{programs}    ]\n}}").unwrap();
