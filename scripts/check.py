@@ -35,8 +35,8 @@ tests included; a lint elsewhere is said, not failed); (a) its own unit tests
 (`components::NAME::` of the library's tests); (b) the binding
 and metadata rules asked of its directory alone (tests/component.rs: the naming rule, the
 library's refusals, undeclared state reads); (c) its WGSL linted (directive lines, builtin
-names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the place of every
-node of its type in the shipped graphs, at every placement its code offers (swaps.rs for the
+names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the place of its
+type's one context in the shipped graphs, at every placement its code offers (swaps.rs for the
 one name); (g) the sampled graphs drawing it among the first seeds (sampled.rs for the one
 name, at most a few graphs); (e) its score records written by
 `multirenderer scores record NAME` from the binary just built with the feature `planted`, as

@@ -1,12 +1,17 @@
-//! Every node of every shipped graph with every component of its node type in its
-//! place, placed where the graph places the node and at every placement the component's code
-//! offers (`mr_core::check::placements`): each compiles (or lacks only code for its place), runs,
-//! and a technique is compared with the same graph where its type's reference stands, set as its
-//! policy for the API it runs in says (`mr_core::check::policy`); where every node score recorded
-//! of it against that reference at the placement it ran at is exact (`records/node-scores/`), the
-//! graph's outputs must be equal. A reference, generator, probe or a technique of a source (whose
-//! reference checks a contract) only compiles and runs. Names no component and no node: they are
-//! found by their types and meanings.
+//! Every component of a node type that shipped graphs hold, in the place of that type's one
+//! context (`contexts`: the node of that type in the shipped graph of the fewest nodes, the
+//! first such in the programs' and the nodes' order), placed where that graph places the node and
+//! at every placement the component's code offers (`mr_core::check::placements`): each compiles
+//! (or lacks only code for its place), runs, and a technique is compared with the same graph
+//! where its type's reference stands, set as its policy for the API it runs in says
+//! (`mr_core::check::policy`); where every node score recorded of it against that reference at
+//! the placement it ran at is exact (`records/node-scores/`), the graph's outputs must be equal.
+//! A reference, generator, probe or a technique of a source (whose reference checks a contract)
+//! only compiles and runs. One context per type, not every node of every graph: a component's
+//! swaps are its own, a new graph adds none unless it holds a type no other does. (A technique
+//! against its reference on sampled inputs at every placement: references.rs; every shipped
+//! graph run as a whole: pipeline.rs.) Names no component and no node: they are found by their
+//! types and meanings.
 use std::path::{Path, PathBuf};
 
 use mr_core::check::{Compared, Place};
@@ -156,16 +161,33 @@ struct Tally {
     failed: Vec<String>,
 }
 
-/// Every swap of every node of `graphs` with `lib`'s components of its type, where the graph
-/// places the node and at every other placement the component's code offers.
+/// The one context of each node type `graphs` hold: the graph (by name) and node where its
+/// components are swapped in, the node of that type in the graph of the fewest nodes, the first
+/// such in `graphs`' and the nodes' order.
+fn contexts<'a>(made: &Made, graphs: &'a [(String, Graph)]) -> Vec<(&'static str, (&'a str, &'a Graph, usize))> {
+    let mut of: Vec<(&'static str, (&'a str, &'a Graph, usize))> = vec![];
+    for (file, g) in graphs {
+        for at in 0..g.nodes.len() {
+            let Some(ty) = made.part(&g.nodes[at].component).and_then(|p| made.type_name(p)) else { continue };
+            match of.iter_mut().find(|(t, _)| *t == ty) {
+                Some((_, c)) if c.1.nodes.len() > g.nodes.len() => *c = (file, g, at),
+                Some(_) => {}
+                None => of.push((ty, (file, g, at))),
+            }
+        }
+    }
+    of
+}
+
+/// Every swap of `lib`'s components of each node type in that type's one context in `graphs`
+/// ([`contexts`]), where the graph places the node and at every other placement the
+/// component's code offers.
 fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally {
     let _keep = mr_core::Keep::new();
     let made = lib.made();
     let mut t = Tally::default();
-    for (file, g) in graphs {
-        for at in 0..g.nodes.len() {
-            node_swaps(lib, &made, records, (file, g, at), None, &mut t);
-        }
+    for (_, context) in contexts(&made, graphs) {
+        node_swaps(lib, &made, records, context, None, &mut t);
     }
     t
 }
@@ -258,18 +280,22 @@ fn records() -> Records {
     Records::load(&root().join(mr_core::guard::NODE_SCORES)).unwrap()
 }
 
-/// Every swap of the shipped graphs compiles where it has code, runs and is compared as its
-/// meaning says.
+/// Every swap into the shipped graphs' contexts compiles where it has code, runs and is compared
+/// as its meaning says.
 #[test]
 fn every_component_of_a_nodes_type_stands_in_its_place() {
-    let t = swaps(&mr_parts::library(), &mr_testing::shipped(), &records());
-    println!("{} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
+    let lib = mr_parts::library();
+    let graphs = mr_testing::shipped();
+    let n = contexts(&lib.made(), &graphs).len();
+    let t = swaps(&lib, &graphs, &records());
+    println!("{n} node types, one context each: {} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
 }
 
-/// The swaps of the one component `MR_CHECK_COMPONENT` names, in each shipped graph with a node
-/// of its type (`scripts/check.py component NAME`; the whole run's test above swaps every one).
+/// The swaps of the one component `MR_CHECK_COMPONENT` names, in its type's one context in the
+/// shipped graphs ([`contexts`]; `scripts/check.py component NAME`; the whole run's test above
+/// swaps every one).
 #[test]
 #[ignore = "run by `scripts/check.py component NAME`"]
 fn one_component_stands_in_its_place() {
@@ -279,18 +305,17 @@ fn one_component_stands_in_its_place() {
     let records = records();
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
-    let mut nodes = 0;
-    for (file, g) in &mr_testing::shipped() {
-        for at in 0..g.nodes.len() {
-            let before = (t.compared, t.ran, t.lacking, t.failed.len());
-            node_swaps(&lib, &made, &records, (file, g, at), Some(&name), &mut t);
-            nodes += usize::from(before != (t.compared, t.ran, t.lacking, t.failed.len()));
-        }
+    let graphs = mr_testing::shipped();
+    let ty = made.part(&name).and_then(|p| made.type_name(p));
+    let context = contexts(&made, &graphs).into_iter().find(|(t, _)| Some(*t) == ty).map(|c| c.1);
+    if let Some(context) = context {
+        node_swaps(&lib, &made, &records, context, Some(&name), &mut t);
     }
     let (compared, exact, ran, lacking, failed) = (t.compared, t.exact, t.ran, t.lacking, t.failed.len());
+    let at = context.map_or("no shipped graph holds its type".into(), |(f, g, at)| format!("node `{}` of {f}", g.nodes[at].id));
     println!(
-        "one component: {nodes} nodes of its type in the shipped graphs; {compared} compared ({exact} exact by \
-         their records), {ran} only run, {lacking} lacking code for their place, {failed} failed"
+        "one component: its type's context {at}; {compared} compared ({exact} exact by their \
+         records), {ran} only run, {lacking} lacking code for their place, {failed} failed"
     );
     assert!(t.failed.is_empty(), "{name}: {:#?}", t.failed);
 }

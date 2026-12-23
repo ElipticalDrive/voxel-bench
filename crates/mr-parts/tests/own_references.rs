@@ -1,8 +1,11 @@
 //! Shipped graphs checked against their reference graph by declared facts
-//! (`mr_testing::reference_of`), where the plain reference renderer's ends are not theirs: on each world feeding pictures,
-//! each graph reading pictures (on the CPU, fed the reference's camera, and on the GPU, by its
+//! (`mr_testing::reference_of`), where the plain reference renderer's ends are not theirs: on one
+//! world, the one feeding pictures whose pictures hold the most words at its default settings
+//! (the first such in the library's order), each graph reading pictures (on the CPU, fed the reference's camera, and on the GPU, by its
 //! own) gives every frame the image of the reference graph reading pictures, every pixel within
 //! the rounding bound its components state for their devices (`mr_testing::rounding_bound`; none stated: exact), with the check on.
+//! One world, not every one: each world's own tests check what it feeds (its `tests.rs`;
+//! world_pictures.rs: a picture for each material in use), so a new world adds no run here.
 use mr_testing::{as_reference_at, graph, reference_of, rounding_bound, shipped, with_the_camera_of};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -19,11 +22,14 @@ fn graphs_reading_pictures_give_their_references_image() {
     let on_gpu = |g: &mr_core::Graph| !g.topology.units.is_empty();
     assert!(pipelines.iter().any(|p| on_gpu(&p.1)) && pipelines.iter().any(|p| !on_gpu(&p.1)), "{:?}", pipelines.iter().map(|p| &p.0).collect::<Vec<_>>());
     let ty = mr_core::input::stored_type(&lib, PICTURES).expect("pictures").ty;
-    let worlds: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| w.1.member_of(ty).is_some()).map(|w| w.0).collect();
-    assert!(!worlds.is_empty(), "no world feeds pictures");
+    let words = |w: &mr_parts::World| {
+        let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+        w.member_of(ty).map(|f| f(&defaults)().len())
+    };
+    let world = mr_parts::worlds().into_iter().filter_map(|(n, w)| words(&w).map(|k| (n, k))).rev().max_by_key(|w| w.1).map(|w| w.0).expect("no world feeds pictures");
     let mut ran = 0;
     let mut failed = vec![];
-    for ((name, g), world) in pipelines.iter().flat_map(|p| worlds.iter().map(move |w| (p, *w))) {
+    for (name, g) in &pipelines {
         let (r_name, r) = match reference_of(name, g) {
             Ok(r) => r,
             Err(e) => {
@@ -46,6 +52,7 @@ fn graphs_reading_pictures_give_their_references_image() {
             }
         }
     }
+    println!("{ran} of {} graphs reading pictures ran on {world}", pipelines.len());
     assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
     assert!(ran >= 1, "none ran");
 }

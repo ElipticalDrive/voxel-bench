@@ -1,7 +1,7 @@
 //! Every shipped world feeds pictures (by the library's list of worlds): each material in use
 //! has a texture (its image or one it names as data) on at least one face, its rectangle inside
-//! the world's one map. (A face of none shows the material's flat colour: textures.rs and textured_shading.rs; that graphs reading pictures show every such world as
-//! their reference does: own_references.rs.)
+//! the world's one map. (A face of none shows the material's flat colour: textures.rs and textured_shading.rs; that graphs reading pictures show such a world as
+//! their reference does, on one world: own_references.rs.)
 
 /// The type of the world's part `path` (`PART.SUB`, to any depth).
 fn ty(path: &str) -> std::any::TypeId {
