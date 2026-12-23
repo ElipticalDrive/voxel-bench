@@ -10,6 +10,11 @@
 //! the workspace's own programs do. Its files are written only where they change, so a host
 //! built once is not built again until its source is.
 //!
+//! A host is built ([`build`]), then started as a worker ([`start`]) compiling with the options
+//! it is handed on its command line, as the workspace's own program takes them
+//! ([`option_args`]). What it was built from, its source and every file cargo says it read, is
+//! listed ([`Host::sources`]), so a caller watching them knows when to build it again.
+//!
 //! What cargo says of the build is read from its JSON messages: the compiler's diagnostics of
 //! the host and its source each with its file, line and column ([`Diagnostic`]); a build that
 //! fails is reported so, never a panic.
@@ -28,13 +33,13 @@ use std::{
 
 use cargo_metadata::{Message, diagnostic::DiagnosticLevel};
 use mr_core::{
-    Graph, Options, Program, Worker,
+    Graph, Library, Options, Program, Worker,
     check::{self, Sampling},
     guard::{self, Verdict},
     known::StateReads,
     meta,
     structure::{self, Assembled, Build, RENDERER},
-    worker::{self, Reported},
+    worker::{self, Declared, Reported},
 };
 
 
@@ -63,10 +68,38 @@ impl fmt::Display for Diagnostic {
 }
 
 /// A host built: its program and what the build warned of.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Host {
+    /// The renderer's source it links.
+    pub source: PathBuf,
     pub program: PathBuf,
     pub warnings: Vec<Diagnostic>,
+    /// Every file the program was built from, as cargo lists them beside it (its dep-info):
+    /// the source, the files it includes, the library's.
+    pub sources: Vec<PathBuf>,
+}
+
+/// The files the dep-info file `path` (`TARGET: FILE FILE ...`, a space in a name escaped)
+/// lists; none where it cannot be read.
+fn dep_info(path: &Path) -> Vec<PathBuf> {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let Some((_, files)) = text.lines().next().and_then(|l| l.split_once(": ")) else { return vec![] };
+    let (mut all, mut one, mut escaped) = (vec![], String::new(), false);
+    for c in files.chars().chain([' ']) {
+        match c {
+            '\\' if !escaped => escaped = true,
+            ' ' if !escaped => {
+                if !one.is_empty() {
+                    all.push(PathBuf::from(std::mem::take(&mut one)));
+                }
+            }
+            c => {
+                one.push(c);
+                escaped = false;
+            }
+        }
+    }
+    all
 }
 
 /// The workspace's root, the target directory and the profile this library was built in, as
@@ -203,7 +236,10 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let ended = child.wait().map_err(|e| said(format!("cargo: {e}")))?;
     let cargo_said = cargo_said.join().unwrap_or_default();
     match program {
-        Some(program) if ended.success() => Ok(Host { program, warnings: diagnostics }),
+        Some(program) if ended.success() => {
+            let sources = dep_info(&program.with_extension("d"));
+            Ok(Host { source, program, warnings: diagnostics, sources })
+        }
         _ if diagnostics.iter().any(|d| d.error) => Err(diagnostics),
         _ => {
             let errors: Vec<&str> = cargo_said.lines().filter(|l| l.contains("error")).collect();
@@ -213,15 +249,41 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     }
 }
 
-/// The renderer source `source` built ([`build`]) and run in a worker process of its host.
-pub fn start(source: &Path) -> Result<Worker, Vec<Diagnostic>> {
-    let host = build(source)?;
-    let name = source.file_stem().map_or("renderer".into(), |s| s.to_string_lossy().to_string());
-    let mut command = Command::new(host.program);
+/// The argument giving a compile option, as `--option=NAME=VALUE`.
+const OPTION: &str = "--option=";
+
+/// The arguments giving each option of `options` that is not at its default, as a worker's
+/// command line takes them ([`options_given`]; the workspace's program takes the same).
+pub fn option_args(options: &Options) -> Vec<String> {
+    options.changed().map(|(name, value)| format!("{OPTION}{name}={value}")).collect()
+}
+
+/// The options this process's command line gives ([`option_args`]), the rest defaults.
+pub fn options_given() -> Result<Options, String> {
+    std::env::args().filter_map(|a| a.strip_prefix(OPTION).map(str::to_string)).try_fold(Options::default(), |o, a| o.with_word(&a))
+}
+
+/// The command running the program `program` of a host, compiling with `options`.
+pub fn command(program: &Path, options: &Options) -> Command {
+    let mut command = Command::new(program);
     // The host finds its own libraries (its runpath, or beside it); those a caller run by cargo
     // is told of are the workspace's builds, of other symbols.
     command.env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
-    Ok(Worker::start(&name, command, ""))
+    command.args(option_args(options)).stdout(Stdio::null());
+    command
+}
+
+/// The host `host` ([`build`]) run in a worker process, compiling with `options`.
+pub fn start(host: &Host, options: &Options) -> Worker {
+    let name = host.source.file_stem().map_or("renderer".into(), |s| s.to_string_lossy().to_string());
+    Worker::start(&name, command(&host.program, options), "")
+}
+
+/// The library a structure the worker reported ([`Reported`]) is shown and fed by in another
+/// process: this crate's, the components the program defines added as declared
+/// ([`Declared::added`]).
+pub fn library(reported: &Reported) -> Library {
+    Declared::added(crate::library(), &reported.own)
 }
 
 /// Each diagnostic a line.
@@ -237,14 +299,16 @@ pub fn structure(source: &Path) -> Result<Graph, String> {
 
 /// [`structure`] with the components the source defines, as the worker reports them.
 pub fn reported(source: &Path) -> Result<Reported, String> {
-    let worker = start(source).map_err(lines)?;
+    let worker = start(&build(source).map_err(lines)?, &Options::default());
     worker.structure().wait().map_err(|f| f.to_string())?
 }
 
 /// Serves the renderer `R` as a worker ([`worker::serve_built`]): its structure, as an instance
-/// of it builds it, compiled with this library and the components it defines.
+/// of it builds it, compiled with this library and the components it defines, and the options
+/// its command line gives ([`options_given`]).
 pub fn serve<R: Build>() -> Result<(), String> {
-    let compile = |a: &Assembled| Program::compile_with(&a.graph, &a.library, Options::default());
+    let options = options_given()?;
+    let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
     worker::serve_built(|_| crate::assembled(structure::build::<R>), compile)
 }
 

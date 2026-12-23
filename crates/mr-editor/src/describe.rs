@@ -197,6 +197,11 @@ pub enum Place {
 /// The library described.
 pub struct Described {
     components: HashMap<&'static str, About>,
+    /// The components programs run by their hosts define, as they declare them: found by name,
+    /// not listed among the library's.
+    own: HashMap<&'static str, About>,
+    /// The name each type a port carries is shown by.
+    names: HashMap<TypeId, String>,
     /// The stored types, by name.
     types: Vec<(String, Port)>,
     pub apis: Vec<&'static str>,
@@ -319,27 +324,30 @@ fn api(name: &'static str, decl: &ApiDecl) -> ApiAbout {
     ApiAbout { name, facts, slots: (decl.reaches)().iter().map(|r| (r.device, r.host)).collect() }
 }
 
+/// The component `c` of `lib`, named `name`, described; the types its ports carry named by
+/// `names` (those not there added).
+fn about(lib: &Library, names: &mut HashMap<TypeId, String>, name: &str, c: Component) -> About {
+    let apis = lib.apis().iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
+    let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| p.category_name()).clone())).collect();
+    About {
+        doc: c.doc,
+        inputs: all(&c.inputs),
+        outputs: all(&c.outputs),
+        node_type: meta::type_of(lib, &c).map(|(n, t)| (n, t.doc)),
+        meta: c.meta,
+        reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
+        refused: meta::refusal(lib, name, &c),
+        knobs: c.knobs,
+        apis,
+    }
+}
+
 impl Described {
     pub fn new(lib: &Library) -> Described {
         let types = input::stored_types(lib);
         let mut names: HashMap<TypeId, String> = types.iter().map(|(n, p)| (p.ty, n.clone())).collect();
-        let mut about = |name: &str, c: Component| {
-            let apis = lib.apis().iter().map(|a| a.0).filter(|a| lib.has_code(&c, a)).collect();
-            let mut all = |ports: &[Port]| ports.iter().map(|p| port(p, names.entry(p.ty).or_insert_with(|| p.category_name()).clone())).collect();
-            About {
-                doc: c.doc,
-                inputs: all(&c.inputs),
-                outputs: all(&c.outputs),
-                node_type: meta::type_of(lib, &c).map(|(n, t)| (n, t.doc)),
-                meta: c.meta,
-                reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
-                refused: meta::refusal(lib, name, &c),
-                knobs: c.knobs,
-                apis,
-            }
-        };
         let made = lib.made();
-        let components = made.parts.iter().map(|p| (p.name, about(p.name, p.component.clone()))).collect();
+        let components = made.parts.iter().map(|p| (p.name, about(lib, &mut names, p.name, p.component.clone()))).collect();
         let named = |ty: TypeId, else_: &str| names.get(&ty).cloned().unwrap_or_else(|| else_.into());
         let world = |(name, w): (_, mr_parts::World)| {
             let made: Vec<(TypeId, mr_parts::NewFeed)> = w.members().into_iter().map(|m| (m.1.ty, m.2)).collect();
@@ -354,6 +362,7 @@ impl Described {
         let observers = mr_parts::observers();
         Described {
             components,
+            own: HashMap::new(),
             node_types: made.types.iter().map(node_type).collect(),
             edge_types: edge_types(lib, &names),
             api_facts: lib.apis().iter().map(|(n, d)| api(n, d)).collect(),
@@ -365,6 +374,18 @@ impl Described {
             features: mr_core::features::declared(lib),
             viewpoints: mr_parts::viewpoints(),
             dimensions: mr_parts::dimensions(),
+            names,
+        }
+    }
+
+    /// Knows the components `declared` of `lib` (a program's own, [`mr_parts::host::library`])
+    /// by name from now on.
+    pub fn own(&mut self, lib: &Library, declared: &[mr_core::worker::Declared]) {
+        for d in declared {
+            if let Some(c) = lib.component(d.name) {
+                let about = about(lib, &mut self.names, d.name, c);
+                self.own.insert(d.name, about);
+            }
         }
     }
 
@@ -461,7 +482,7 @@ impl Described {
     }
 
     pub fn component(&self, name: &str) -> Option<&About> {
-        self.components.get(name)
+        self.components.get(name).or_else(|| self.own.get(name))
     }
 
     /// The type an edge's end carries, as its node or input node declares it.

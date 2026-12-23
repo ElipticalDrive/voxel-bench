@@ -5,7 +5,10 @@
 //! says, and a graph that cannot run is as editable as any. An edit is refused, saying why,
 //! only where there is nothing to make it on (no such node or edge), where a name it gives is
 //! taken (two things of one name could not be told apart), or where the text form could not
-//! say the result.
+//! say the result. A document of a program's Rust source not built in, run by its host
+//! ([`crate::session::Source`]), takes the node knobs alone, which its program takes live; any
+//! other edit is refused, naming the line of the source that made what it edits (or the file):
+//! its structure is edited in the source, and comes from it ([`Document::rebuilt`]).
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -16,7 +19,7 @@ use mr_core::{
     graph::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
 };
 
-use crate::editor::same_file;
+use crate::{editor::same_file, session::Source};
 
 /// What a graph file holds: its leading comment lines (each with its line end, blank lines
 /// among them) and its graph.
@@ -42,14 +45,7 @@ impl Content {
     /// or its program's file), a program's head comment as the leading comment; with how many
     /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        let built = built(path)?;
-        let text = text_of(path, &built)?;
-        let mut content = Content::parse(&text)?;
-        // The graph as the program built it: the same, and it knows where each node was made.
-        if let Some((_, graph)) = built {
-            content.graph = graph;
-        }
-        Ok((content, dropped_comments(&text)))
+        read(path).map(|(c, n, _)| (c, n))
     }
 
     /// The file's text.
@@ -64,30 +60,54 @@ impl Content {
     }
 }
 
+/// [`Content::read`], with the source of a program run by its host.
+fn read(path: &Path) -> Result<(Content, usize, Option<Source>), String> {
+    let built = built(path)?;
+    let text = text_of(path, &built)?;
+    let (mut content, mut source) = (Content::parse(&text)?, None);
+    // The graph as the program built it: the same, and it knows where each node was made.
+    if let Some(b) = built {
+        (content.graph, source) = (b.graph, b.source);
+    }
+    Ok((content, dropped_comments(&text), source))
+}
+
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
 /// holding graph text or (`.rs`) a renderer's source.
 pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
     text_of(at.as_ref(), &built(at.as_ref())?)
 }
 
-/// The text of the program at `at` and the graph it builds: a shipped one's as built in, any
-/// other `.rs` file's as the worker of its host reports it ([`mr_parts::host`]); `None`: `at`
+/// A program read: its text, the graph it builds, and how it runs where its host builds it.
+struct Built {
+    text: String,
+    graph: Graph,
+    source: Option<Source>,
+}
+
+/// The program at `at`: a shipped one as built in, any other `.rs` file as the worker of its
+/// host reports it ([`mr_parts::host`], built and started here, the worker kept); `None`: `at`
 /// is no program.
-fn built(at: &Path) -> Result<Option<(String, Graph)>, String> {
+fn built(at: &Path) -> Result<Option<Built>, String> {
     if let Some(p) = mr_parts::program_at(at)? {
-        return Ok(Some((p.text.into(), p.graph()?)));
+        return Ok(Some(Built { text: p.text.into(), graph: p.graph()?, source: None }));
     }
     if at.extension().is_none_or(|x| x != "rs") {
         return Ok(None);
     }
     let text = fs::read_to_string(at).map_err(|e| format!("{}: {e}", at.display()))?;
-    Ok(Some((text, mr_parts::host::structure(at)?)))
+    let lines = |d: Vec<mr_parts::host::Diagnostic>| d.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");
+    let host = mr_parts::host::build(at).map_err(lines)?;
+    let worker = mr_parts::host::start(&host, &mr_core::Options::default());
+    let reported = worker.structure().wait().map_err(|f| f.to_string())??;
+    let source = Source { host, reported: reported.clone(), started: Some(worker) };
+    Ok(Some(Built { text, graph: reported.graph, source: Some(source) }))
 }
 
 /// The graph text of what is at `at`, `built` there ([`built`]): a program's head comment
 /// over the graph it builds, else the file's text.
-fn text_of(at: &Path, built: &Option<(String, Graph)>) -> Result<String, String> {
-    let Some((text, graph)) = built else {
+fn text_of(at: &Path, built: &Option<Built>) -> Result<String, String> {
+    let Some(Built { text, graph, .. }) = built else {
         return fs::read_to_string(at).map_err(|e| e.to_string());
     };
     let head: String = text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect();
@@ -661,6 +681,39 @@ pub struct Document {
     redo: Vec<Content>,
     /// Counts the changes: what is made of it is as of one.
     version: u64,
+    /// Of a program run by its host: the source's file, and how it runs until its session
+    /// takes it.
+    hosted: Option<PathBuf>,
+    source: Option<Source>,
+}
+
+/// Whether `edit` sets node knobs alone.
+fn sets_knobs(edit: &Edit) -> bool {
+    match edit {
+        Edit::SetKnob { .. } | Edit::SetKnobMode { .. } => true,
+        Edit::Several(all) => all.iter().all(sets_knobs),
+        _ => false,
+    }
+}
+
+/// Where the source made what `edit` changes in `g`, if it recorded that.
+fn made_at(g: &Graph, edit: &Edit) -> Option<mr_core::source::Place> {
+    let node = |id: &str| g.nodes.iter().find(|n| n.id == id).and_then(|n| n.places.made);
+    let edge = |e: &EdgeId| g.edges.iter().find(|x| EdgeId::of(x) == *e).and_then(|x| x.places.made);
+    let input = |name: &str| g.inputs.iter().find(|i| i.name == name).and_then(|i| i.places.made);
+    let unit = |name: &str| g.topology.units.iter().find(|u| u.name == name).and_then(|u| u.places.made);
+    match edit {
+        Edit::RemoveNode { id } | Edit::RenameNode { id, .. } | Edit::DuplicateNode { id, .. } | Edit::SetComponent { id, .. } => node(id),
+        Edit::SetUnit { id, .. } | Edit::SetApi { id, .. } | Edit::SetDevices { id, .. } => node(id),
+        Edit::SetKnob { id, .. } | Edit::SetKnobMode { id, .. } => node(id),
+        Edit::Unbind(e) | Edit::Rebind { edge: e, .. } | Edit::SetTiming { edge: e, .. } | Edit::SetFusion { edge: e, .. } => edge(e),
+        Edit::SetEdgeKnob { edge: e, .. } | Edit::AddGate { edge: e } | Edit::RemoveGate { edge: e, .. } => edge(e),
+        Edit::SetGateKnob { edge: e, .. } | Edit::Observe { edge: e, .. } => edge(e),
+        Edit::RemoveUnit { name } | Edit::RenameUnit { name, .. } | Edit::SetUnitDevices { name, .. } => unit(name),
+        Edit::RemoveInput { name } | Edit::RenameInput { name, .. } | Edit::SetInputType { name, .. } | Edit::SetField { name, .. } => input(name),
+        Edit::Several(all) => all.iter().find_map(|e| made_at(g, e)),
+        _ => None,
+    }
 }
 
 impl Document {
@@ -669,13 +722,33 @@ impl Document {
     pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
         let path = path.into();
         let said = |e: String| format!("{}: {e}", path.display());
-        let (content, dropped) = Content::read(&path).map_err(said)?;
+        let (content, dropped, source) = read(&path).map_err(said)?;
         let lost = match dropped {
             0 => None,
             n => Some(format!("{}: saving keeps the leading comment only, not the comments on {n} later lines", path.display())),
         };
         let (path, from) = if is_program(&path) { (None, Some(path)) } else { (Some(path), None) };
-        Ok((Document { saved: Some(content.text()), path, from, content, ..Document::default() }, lost))
+        let hosted = source.as_ref().map(|s| s.host.source.clone());
+        Ok((Document { saved: Some(content.text()), path, from, content, hosted, source, ..Document::default() }, lost))
+    }
+
+    /// The file of the source it is the program of, run by its host.
+    pub fn hosted(&self) -> Option<&Path> {
+        self.hosted.as_deref()
+    }
+
+    /// How its program runs, taken once (by its session).
+    pub fn take_source(&mut self) -> Option<Source> {
+        self.source.take()
+    }
+
+    /// The structure its source builds now, its program shown: its graph from now on, saved as
+    /// it is, with no edit to take back (each was of the structure before).
+    pub fn rebuilt(&mut self, graph: Graph) {
+        self.content.graph = graph;
+        self.saved = Some(self.content.text());
+        (self.undo, self.redo) = (vec![], vec![]);
+        self.version += 1;
     }
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
@@ -727,6 +800,10 @@ impl Document {
 
     /// Makes `edit`; refused, nothing is changed.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), String> {
+        if let Some(file) = self.hosted.as_ref().filter(|_| !sets_knobs(edit)) {
+            let at = made_at(self.graph(), edit).map_or(file.display().to_string(), |p| p.to_string());
+            return Err(format!("{at}: made by the program's source; its structure is edited there, the canvas sets its knobs"));
+        }
         let to = apply(&self.content, edit)?;
         if to != self.content {
             self.undo.push(std::mem::replace(&mut self.content, to));

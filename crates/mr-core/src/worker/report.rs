@@ -1,11 +1,12 @@
 //! The structure a worker's program built, as the worker reports it: a graph as a
 //! [`Structure`](crate::Structure) builds it, with the places of its calls. An internal report
-//! between the two ends of a connection, no form for writing graphs.
+//! between the two ends of a connection, no form for writing graphs. The components the program
+//! defines come with it as their declarations ([`Declared`]), their code staying there.
 use std::io;
 
 use super::{count, list, option, optional, strings_in, strings_out};
 use crate::{
-    Graph, UnitSpec,
+    Component, Graph, KnobDecl, Library, Mode, Need, Port, UnitSpec,
     graph::{End, EdgeSpec, GateSpec, GroupSpec, InputSpec, NodeSpec},
     source::{Call, Place, Places},
     wire::{In, Out},
@@ -82,6 +83,158 @@ pub(super) fn graph_in(m: &mut In) -> io::Result<Graph> {
     g.outputs = list(m, |m| Ok((m.str()?, end_in(m)?)))?;
     g.places = places_in(m)?;
     Ok(g)
+}
+
+/// A component a worker's program defines, as the worker reports its declaration: what a caller
+/// needs of it to show, feed and check the structure (its ports, knobs and metadata), not its
+/// code, which runs in the worker only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Declared {
+    /// Its name in the program.
+    pub name: &'static str,
+    /// What it is and does ([`Component::doc`]).
+    pub doc: &'static str,
+    /// Its inputs, in order.
+    pub inputs: Vec<DeclaredPort>,
+    /// Its outputs, in order.
+    pub outputs: Vec<DeclaredPort>,
+    /// Its knobs, in order.
+    pub knobs: Vec<KnobDecl>,
+    /// What it is within its node type ([`Component::meta`]).
+    pub meta: &'static [(&'static str, &'static str)],
+}
+
+/// A port of a [`Declared`] component: what is its own; what is its type's (how its values are
+/// stored, split, and coded) is the caller's library's port of the type of that name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeclaredPort {
+    /// Its name on its component.
+    pub name: &'static str,
+    /// The name of the Rust type it carries ([`Port::ty_name`]).
+    pub ty: &'static str,
+    /// Whether it must be connected ([`Port::need`]).
+    pub need: Need,
+    /// Whether it takes an asynchronous edge ([`Port::asynchronous`]).
+    pub asynchronous: bool,
+    /// The inputs whose features it carries ([`Port::carries`](field@Port::carries)).
+    pub carries: Vec<&'static str>,
+    /// The parts it gives on demand ([`Port::gives`]).
+    pub gives: Vec<&'static str>,
+}
+
+/// A type no port of a caller's library carries: a port of a declared component carrying such a
+/// type matches no port but one of the same name of type.
+struct Unknown;
+
+impl Declared {
+    /// The declaration of the component `c` named `name`.
+    pub fn of(name: &str, c: &Component) -> Declared {
+        let port = |p: &Port| DeclaredPort {
+            name: p.name,
+            ty: p.ty_name,
+            need: p.need,
+            asynchronous: p.asynchronous,
+            carries: p.carries.clone(),
+            gives: p.gives.clone(),
+        };
+        Declared {
+            name: crate::wire::kept(name.into()),
+            doc: c.doc,
+            inputs: c.inputs.iter().map(port).collect(),
+            outputs: c.outputs.iter().map(port).collect(),
+            knobs: c.knobs.clone(),
+            meta: c.meta,
+        }
+    }
+
+    /// The component as `lib` can hold it: its ports those of `lib` of the same types (named
+    /// and needed as declared), its nodes refused, for its code runs in the worker only.
+    pub fn component(&self, lib: &Library) -> Component {
+        let made = lib.made();
+        let ports = made.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs));
+        let ports: Vec<&Port> = ports.collect();
+        let port = |d: &DeclaredPort| {
+            let like = ports.iter().find(|p| p.ty_name == d.ty).map(|p| (*p).clone());
+            let like = like.unwrap_or_else(|| Port { ty_name: d.ty, ..Port::of::<Unknown>(d.name) });
+            let (need, asynchronous) = (d.need, d.asynchronous);
+            Port { name: d.name, need, asynchronous, carries: d.carries.clone(), gives: d.gives.clone(), within: vec![], only_with: vec![], reads: vec![], ..like }
+        };
+        let name = self.name;
+        Component {
+            inputs: self.inputs.iter().map(port).collect(),
+            outputs: self.outputs.iter().map(port).collect(),
+            knobs: self.knobs.clone(),
+            meta: self.meta,
+            ..Component::new(self.doc, crate::node_maker(move |_| panic!("component `{name}` runs in its program's worker only")))
+        }
+    }
+
+    /// `lib` with `declared` added as [`Declared::component`]s.
+    pub fn added(mut lib: Library, declared: &[Declared]) -> Library {
+        let made: Vec<(&'static str, Component)> = declared.iter().map(|d| (d.name, d.component(&lib))).collect();
+        let makers = made.into_iter().map(|(n, c)| (n, crate::component_maker(move || c.clone())));
+        lib.components_mut().extend(makers);
+        lib
+    }
+}
+
+/// `items` kept as long as the process lives.
+fn kept_slice<T>(items: Vec<T>) -> &'static [T] {
+    Box::leak(items.into_boxed_slice())
+}
+
+fn need_out(m: Out, n: &Need) -> Out {
+    match n {
+        Need::Always => m.u32(0),
+        Need::Optional => m.u32(1),
+        Need::OneOf(group) => m.u32(2).str(group),
+    }
+}
+
+fn need_in(m: &mut In) -> io::Result<Need> {
+    Ok(match m.u32()? {
+        0 => Need::Always,
+        1 => Need::Optional,
+        _ => Need::OneOf(m.name()?),
+    })
+}
+
+fn names_out(m: Out, v: &[&'static str]) -> Out {
+    count(m, v, |m, n| m.str(n))
+}
+
+fn names_in(m: &mut In) -> io::Result<Vec<&'static str>> {
+    list(m, In::name)
+}
+
+/// The declaration `d` reported.
+pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
+    let port = |m: Out, p: &DeclaredPort| {
+        let m = need_out(m.str(p.name).str(p.ty), &p.need).u32(p.asynchronous as u32);
+        names_out(names_out(m, &p.carries), &p.gives)
+    };
+    let m = count(count(m.str(d.name).str(d.doc), &d.inputs, port), &d.outputs, port);
+    let m = count(m, &d.knobs, |m, k| {
+        let m = count(m.str(k.name).f64(k.default).str(k.doc), k.modes, |m, mode| m.f64(mode.value).str(mode.name));
+        option(m, &k.range, |m, (lo, hi)| m.f64(*lo).f64(*hi))
+    });
+    count(m, d.meta, |m, (field, value)| m.str(field).str(value))
+}
+
+/// A declaration reported ([`declared_out`]).
+pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
+    let port = |m: &mut In| {
+        let (name, ty, need, asynchronous) = (m.name()?, m.name()?, need_in(m)?, m.u32()? != 0);
+        Ok(DeclaredPort { name, ty, need, asynchronous, carries: names_in(m)?, gives: names_in(m)? })
+    };
+    let (name, doc, inputs, outputs) = (m.name()?, m.name()?, list(m, port)?, list(m, port)?);
+    let knobs = list(m, |m| {
+        let (name, default, doc) = (m.name()?, m.f64()?, m.name()?);
+        let modes = kept_slice(list(m, |m| Ok(Mode { value: m.f64()?, name: m.name()? }))?);
+        Ok(KnobDecl { name, default, doc, modes, range: optional(m, |m| Ok((m.f64()?, m.f64()?)))? })
+    })?;
+    let meta = kept_slice(list(m, |m| Ok((m.name()?, m.name()?)))?);
+    Ok(Declared { name, doc, inputs, outputs, knobs, meta })
 }
 
 fn numbers_out(m: Out, v: &[(String, f64)]) -> Out {
@@ -163,5 +316,30 @@ mod tests {
         };
         assert_eq!(all_places(&back), all_places(&graph));
         assert!(graph.nodes.iter().all(|n| n.places.made.is_some_and(|m| m.file.ends_with("report.rs"))));
+    }
+
+    /// A component's declaration comes back equal, and as a component of another library its
+    /// ports are named, needed and typed as declared.
+    #[test]
+    fn a_declaration_comes_back_and_is_held_by_another_library() {
+        static MODES: [Mode; 2] = [Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
+        let knob = KnobDecl { name: "k", default: 1.0, doc: "a knob", modes: &MODES, range: Some((0.0, 2.0)) };
+        let c = Component {
+            inputs: vec![Port { need: Need::OneOf("either"), asynchronous: true, ..Port::of::<u32>("a") }],
+            outputs: vec![Port { carries: vec!["a"], ..Port::of::<f32>("b") }],
+            knobs: vec![knob],
+            meta: &[("is", "technique")],
+            ..Component::new("Gives b.", crate::node_maker(|_| unimplemented!()))
+        };
+        let declared = Declared::of("mine", &c);
+        let mut bytes = vec![];
+        declared_out(Out::new(), &declared).send(&mut bytes).unwrap();
+        let back = declared_in(&mut In::receive(&mut bytes.as_slice()).unwrap()).unwrap();
+        assert_eq!(back, declared);
+        let lib = Declared::added(Library::new(vec![], vec![], vec![]), &[back]);
+        let held = lib.component("mine").unwrap();
+        let ports = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| (p.name, p.ty_name, p.need, p.asynchronous, p.carries.clone())).collect::<Vec<_>>();
+        assert_eq!(ports(&held), ports(&c));
+        assert_eq!((held.doc, held.knobs, held.meta), (c.doc, c.knobs, c.meta));
     }
 }

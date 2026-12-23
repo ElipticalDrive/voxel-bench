@@ -5,7 +5,7 @@ use super::*;
 /// A knob of a component: a number set in the graph, with its default. Its `Default` is
 /// [`KnobDecl::NONE`]: a declaration states its name and what differs (`..Default::default()`,
 /// in a constant `..KnobDecl::NONE`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct KnobDecl {
     /// The knob's name in the graph.
     pub name: &'static str,

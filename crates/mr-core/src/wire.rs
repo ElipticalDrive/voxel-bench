@@ -136,17 +136,7 @@ impl In {
     /// A string that lives as long as the process, for the names the library holds as
     /// `&'static str`: each distinct text is kept once, so a repeated one costs nothing more.
     pub fn name(&mut self) -> io::Result<&'static str> {
-        static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-        let text = self.str()?;
-        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(match kept.get(text.as_str()) {
-            Some(&k) => k,
-            None => {
-                let k: &'static str = Box::leak(text.into_boxed_str());
-                kept.insert(k);
-                k
-            }
-        })
+        Ok(kept(self.str()?))
     }
 
     /// Takes a length (in words), then that many words; fails if the message is shorter.
@@ -159,6 +149,21 @@ impl In {
             .iter()
             .map(|&w| u32::from_le_bytes(w))
             .collect())
+    }
+}
+
+/// `text` as a string that lives as long as the process ([`In::name`]): each distinct text is
+/// kept once.
+pub(crate) fn kept(text: String) -> &'static str {
+    static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    match kept.get(text.as_str()) {
+        Some(&k) => k,
+        None => {
+            let k: &'static str = Box::leak(text.into_boxed_str());
+            kept.insert(k);
+            k
+        }
     }
 }
 

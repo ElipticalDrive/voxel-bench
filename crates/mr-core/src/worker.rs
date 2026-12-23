@@ -20,6 +20,8 @@
 //! structure, with the places of its calls ([`Worker::structure`]).
 mod report;
 
+pub use report::{Declared, DeclaredPort};
+
 use std::{
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -300,9 +302,10 @@ impl Isolated for Worker {
 pub struct Reported {
     /// The structure as a graph, with the places of its calls.
     pub graph: Graph,
-    /// The components its program defines, by name ([`crate::Structure::own_node`]): added to
-    /// the library it was compiled with.
-    pub own: Vec<String>,
+    /// The components its program defines ([`crate::Structure::own_node`]), added to the
+    /// library it was compiled with, as their declarations ([`Declared::added`] adds them to
+    /// another library).
+    pub own: Vec<Declared>,
 }
 
 impl Worker {
@@ -323,7 +326,7 @@ impl Worker {
             Out::new().u32(STRUCTURE).send(stream)?;
             In::receive(stream)
         })?;
-        let reported = |m: &mut In| Ok(Reported { graph: report::graph_in(m)?, own: strings_in(m)? });
+        let reported = |m: &mut In| Ok(Reported { graph: report::graph_in(m)?, own: list(m, report::declared_in)? });
         results(&mut m, reported, |m| m.str()).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
 
@@ -762,7 +765,8 @@ pub fn serve_built<E: Into<Unmade>>(
         // Said where the building ends the program's making, a panic say.
         *lock(&kept) = Some(Err("its building did not end: see the program's failure".into()));
         let assembled = build(source);
-        let reported = assembled.as_ref().map(|a| Reported { graph: a.graph.clone(), own: a.own.clone() });
+        let declared = |a: &Assembled| a.own.iter().filter_map(|n| Some(Declared::of(n, &a.library.component(n)?))).collect();
+        let reported = assembled.as_ref().map(|a| Reported { graph: a.graph.clone(), own: declared(a) });
         *lock(&kept) = Some(reported.map_err(Clone::clone));
         compile(&assembled?).map_err(Into::into)
     })
@@ -809,7 +813,7 @@ fn serving(
                     break;
                 }
                 let answer = match &*lock(&built) {
-                    Some(Ok(r)) => report::graph_out(Out::new().u32(1), &r.graph).map(|m| strings_out(m, &r.own)),
+                    Some(Ok(r)) => report::graph_out(Out::new().u32(1), &r.graph).map(|m| count(m, &r.own, report::declared_out)),
                     Some(Err(e)) => Err(e.clone()),
                     None => Err("its program was built by no structure".into()),
                 };

@@ -5,6 +5,19 @@ rewritten. All edits of a graph are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or C
 edit other than a knob compiles the graph anew on the renderer's thread (the window does not
 stall); the new program replaces the old one when it gave its first frame.
 
+**A program's Rust source** (a `.rs` file not built in) is opened by building its host (a small
+Rust project cargo builds under `target/hosts/`) and run in that host's worker process, compiled
+with the graph's options; the components it defines are known by their declarations, on the
+canvas, in what feeds the inputs and in the check. Its files (the source and every file cargo
+says the host was built from) are watched: a change builds the host again and starts its
+worker, and the program running goes on and is shown until the new one gave its first frame;
+then the canvas shows the structure the source builds now. The knobs set on the canvas are set
+on the new program again where its nodes still take them; one whose node is gone is said in
+the log. A source that does not build keeps the program running, cargo's errors its reasons at
+their lines. On the canvas such a document takes knob changes alone (live, no build); any other
+edit is refused, naming the source line that made the node, edge or input it touches (or the
+file): its structure is edited in the source.
+
 **On the canvas** (the full list of keys and gestures is under [Keys and
 gestures](keys-and-gestures.md)):
 

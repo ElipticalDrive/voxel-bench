@@ -83,9 +83,17 @@ fn a_component_of_the_program_runs_among_the_library_s_here_and_through_its_host
     let outputs = outputs_at(&mut program, SIZE).unwrap();
     posterized_by_its_code(&outputs);
 
-    let worker = mr_parts::host::start(&source("own.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    let host = mr_parts::host::build(&source("own.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    assert!(host.sources.iter().any(|f| f.ends_with("sources/own.rs")), "{:?}", host.sources);
+    let worker = mr_parts::host::start(&host, &Options::default());
     let reported = worker.structure().wait().unwrap().unwrap();
-    assert_eq!((&reported.graph, &reported.own), (&here.graph, &here.own));
+    let own: Vec<&str> = reported.own.iter().map(|d| d.name).collect();
+    assert_eq!((&reported.graph, own), (&here.graph, vec!["own_levels"]));
+    // Declared as it is here: another process holds its ports, knobs and metadata.
+    let held = mr_parts::host::library(&reported).component("own_levels").unwrap();
+    let mine = own::component();
+    let ports = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| (p.name, p.ty)).collect::<Vec<_>>();
+    assert_eq!((ports(&held), held.knobs, held.meta), (ports(&mine), mine.knobs, mine.meta));
     let shot = worker.shoot_with(vec![], sized(&here.graph, SIZE), true).wait().unwrap();
     let there = shot.outputs.unwrap();
     posterized_by_its_code(&there);

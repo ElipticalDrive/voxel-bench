@@ -8,11 +8,20 @@
 //! where they belong. A program that failed is shown failed, and is made anew only by
 //! [`Session::restart`] or an edit that compiles the graph anew.
 //!
+//! A program written as Rust source not built in runs in the worker of its host
+//! ([`mr_parts::host`], [`Session::hosted`]); everything after the command that starts the
+//! worker is shared. Its files are watched: a change builds the host again on a thread, starts
+//! its worker, and that worker's program replaces the one running as any new program does, its
+//! structure then being the document's ([`Session::rebuilt`]); the knobs set live are set on it
+//! again where its nodes still take them, and said where they do not. A build that fails keeps
+//! the program running, cargo's diagnostics its reasons.
+//!
 //! What its program is fed is [`Boundary`]'s; when it is asked for frames, [`Live`]'s, on a
 //! thread of its own ([`drive`]): the window takes the newest frame whenever it draws. A frame is
 //! checked on a thread of its own too: the reference renderer is slow.
 use std::{
     collections::VecDeque,
+    path::PathBuf,
     process::Command,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -23,10 +32,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement};
+use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported};
 use mr_parts::{
     chain::Chain,
     flown::Pose,
+    host::{self, Diagnostic, Host},
     paced::Live,
     sink::{self, Sink},
 };
@@ -65,7 +75,7 @@ impl Default for Launch {
             let mut command = Command::new(me);
             command.arg("worker").stdout(std::process::Stdio::null());
             // Each option that is not at its default, as the worker's command line takes it.
-            command.args(options.changed().map(|(name, value)| format!("--option={name}={value}")));
+            command.args(host::option_args(options));
             Ok(command)
         })
     }
@@ -312,8 +322,8 @@ fn wanted(shown: Option<Vec<String>>, around: &Around) -> Option<Vec<String>> {
 }
 
 /// Drives `renderer`, running `graph`, until told to stop.
-fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Around) {
-    let mut boundary = Boundary::of(graph, &mr_parts::library(), around);
+fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library, around: &Around) {
+    let mut boundary = Boundary::of(graph, lib, around);
     let (mut first, mut told) = (true, None::<Instant>);
     // The outputs last asked of the renderer: all, as it starts.
     let mut asked_for = None::<Vec<String>>;
@@ -496,6 +506,9 @@ fn kept(new: Arc<Vec<Output>>, old: Arc<Vec<Output>>) -> (Arc<Vec<Output>>, Arc<
 struct Run {
     /// What it was made of, and how it was first fed.
     graph: Graph,
+    lib: Library,
+    /// Of a source built anew: what the session is once it is shown.
+    rebuilt: Option<Box<Rebuilt>>,
     around: Arc<Around>,
     shared: Arc<Shared>,
     driver: Option<JoinHandle<()>>,
@@ -524,16 +537,9 @@ struct Told {
 }
 
 impl Run {
-    fn start(name: &str, graph: &Graph, around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
-        let (compiled, options) = (graph.clone(), around.options);
-        let renderer: Box<dyn Isolated + Send> = match drive.launch {
-            Launch::TestThread => Box::new(Renderer::start(name, move || Program::compile_with(&compiled, &mr_parts::library(), options))),
-            Launch::Process(command) => match command(&options) {
-                Ok(command) => Box::new(Worker::start(name, command, &graph.text())),
-                // No worker started: the renderer's failure, said as any other is.
-                Err(e) => Box::new(Renderer::start(name, move || Err(e.clone()))),
-            },
-        };
+    /// `graph` of `lib` running in `renderer`, which sets `knobs` first.
+    fn start(graph: &Graph, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
+        let name = renderer.name().to_string();
         let shares = Shares {
             pose: drive.pose.copied(),
             paused: drive.paused,
@@ -541,17 +547,17 @@ impl Run {
             size,
             around: around.clone(),
             shown: shown.clone(),
-            knobs: vec![],
+            knobs,
             jumped: false,
             chain: drive.chain.clone(),
-            pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
+            pace: Live::new(&name, size, drive.cap, drive.want).expect("rates accepted before"),
             stop: false,
             asking: true,
             got: Got::default(),
         };
         let shared = Arc::new(Shared { shares: Mutex::new(shares), wake: Condvar::new() });
-        let (own, made, fed) = (shared.clone(), graph.clone(), around.clone());
-        let driver = std::thread::Builder::new().name(format!("{name} driven")).spawn(move || self::drive(&own, &*renderer, &made, &fed));
+        let (own, made, fed, of) = (shared.clone(), graph.clone(), around.clone(), lib.clone());
+        let driver = std::thread::Builder::new().name(format!("{name} driven")).spawn(move || self::drive(&own, &*renderer, &made, &of, &fed));
         let (driver, failure) = match driver {
             Ok(d) => (Some(d), None),
             Err(e) => (None, Some(Failure { at: "the renderer's driver".into(), reason: e.to_string() })),
@@ -559,6 +565,8 @@ impl Run {
         shared.lock().got.failure = failure;
         Run {
             graph: graph.clone(),
+            lib: lib.clone(),
+            rebuilt: None,
             around,
             shared,
             driver,
@@ -758,6 +766,106 @@ pub struct Session {
     checked: Option<Checked>,
     again: bool,
     leaving: Leaving,
+    /// Of a program built from its source by a host: the host, and the watch on its files.
+    hosted: Option<Hosted>,
+    /// The structure a source built anew gave, once its program is shown ([`Session::rebuilt`]).
+    rebuilt: Option<Rebuilt>,
+}
+
+/// A program built from its Rust source by its host ([`mr_parts::host`]): the host, the
+/// structure its worker reported, and that worker, started with the default options.
+pub struct Source {
+    pub host: Host,
+    pub reported: Reported,
+    pub started: Option<Worker>,
+}
+
+/// What a source built anew is once its program is shown.
+#[derive(Clone)]
+pub struct Rebuilt {
+    /// Its structure, the knobs set live set on it again.
+    pub graph: Graph,
+    /// The structure as its worker reported it, the components it defines among it.
+    pub reported: Reported,
+    /// The library it is shown and fed by ([`host::library`]).
+    pub lib: Library,
+    host: Host,
+}
+
+/// How often a source's files are looked at.
+const WATCHED: Duration = Duration::from_millis(200);
+
+/// The host of a session's source, and its files watched.
+struct Hosted {
+    host: Host,
+    /// The structure as its worker last reported it (the knobs set since: [`Session::graph`]'s).
+    base: Graph,
+    watch: Watch,
+    /// The worker of a host built anew, until it reports its structure.
+    pending: Option<Pending>,
+}
+
+/// A host built anew, its worker, and the structure that worker is to report.
+type Pending = (Host, Worker, mr_core::Reply<Result<Reported, String>>);
+
+/// A thread building a host anew whenever one of the files it was built from changes.
+struct Watch {
+    stop: Arc<AtomicBool>,
+    /// Building now.
+    building: Arc<AtomicBool>,
+    built: Receiver<Result<Host, Vec<Diagnostic>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Watch {
+    fn of(host: &Host) -> Watch {
+        let (stop, building) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (tell, built) = channel();
+        let (source, mut files) = (host.source.clone(), host.sources.clone());
+        if !files.contains(&source) {
+            files.push(source.clone());
+        }
+        let (stopped, busy) = (stop.clone(), building.clone());
+        let stamps = |files: &[PathBuf]| files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect::<Vec<_>>();
+        let thread = std::thread::Builder::new().name(format!("{} watched", source.display())).spawn(move || {
+            let mut seen = stamps(&files);
+            while !stopped.load(Ordering::Relaxed) {
+                std::thread::sleep(WATCHED);
+                if stamps(&files) == seen {
+                    continue;
+                }
+                // A file being written is read once it rested.
+                std::thread::sleep(WATCHED);
+                busy.store(true, Ordering::Relaxed);
+                let built = host::build(&source);
+                if let Ok(h) = &built {
+                    files.clone_from(&h.sources);
+                }
+                seen = stamps(&files);
+                let gone = tell.send(built).is_err();
+                busy.store(false, Ordering::Relaxed);
+                if gone {
+                    return;
+                }
+            }
+        });
+        Watch { stop, building, built, thread: thread.ok() }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Each diagnostic of a build as a reason, at its place.
+fn diagnosed(all: &[Diagnostic]) -> Vec<Invalid> {
+    let at = |d: &Diagnostic| d.file.as_ref().map_or("cargo".into(), |f| format!("{}:{}:{}", f.display(), d.line, d.column));
+    all.iter().filter(|d| d.error).map(|d| Invalid::new(at(d), &d.message)).collect()
 }
 
 /// The node knobs to set to go from `a` to `b`, when nothing else differs.
@@ -785,9 +893,34 @@ fn knobs_between(a: &Graph, b: &Graph, lib: &Library) -> Option<Vec<Knob>> {
 impl Session {
     /// Starts `graph` running.
     pub fn start(name: &str, graph: &Graph, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
-        let mut s = Session {
+        Session::with_library(name, graph, mr_parts::library(), around, drive, leaving)
+    }
+
+    /// Starts `graph` of `lib` running (compiled with it where it runs on a thread).
+    pub fn with_library(name: &str, graph: &Graph, lib: Library, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+        let mut s = Session::new(name, graph, lib, around, drive, leaving);
+        s.compile(drive);
+        s
+    }
+
+    /// Starts the program `source` builds running in its host's worker (the one it was opened
+    /// with, where it compiles with the options `around` gives), its files watched.
+    pub fn hosted(name: &str, mut source: Source, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+        let (graph, lib) = (source.reported.graph.clone(), host::library(&source.reported));
+        let mut s = Session::new(name, &graph, lib, around, drive, leaving);
+        let watch = Watch::of(&source.host);
+        s.hosted = Some(Hosted { host: source.host, base: graph, watch, pending: None });
+        match source.started.take().filter(|_| around.options == Options::default()) {
+            Some(worker) => s.run(Box::new(worker), vec![], drive),
+            None => s.compile(drive),
+        }
+        s
+    }
+
+    fn new(name: &str, graph: &Graph, lib: Library, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+        Session {
             name: name.into(),
-            lib: mr_parts::library(),
+            lib,
             graph: graph.clone(),
             current: None,
             next: None,
@@ -805,18 +938,108 @@ impl Session {
             checked: None,
             again: false,
             leaving,
-        };
-        s.compile(drive);
-        s
+            hosted: None,
+            rebuilt: None,
+        }
     }
 
-    /// Makes a program of the graph anew, beside the one running.
+    /// Makes a program of the graph anew, beside the one running: in its host's worker, the
+    /// knobs set live set first, or as `drive` launches one.
     fn compile(&mut self, drive: &Drive) {
+        let (name, options) = (&self.name, self.around.options);
+        let (renderer, knobs): (Box<dyn Isolated + Send>, _) = match (&self.hosted, drive.launch) {
+            (Some(h), _) => {
+                let knobs = knobs_between(&h.base, &self.graph, &self.lib).unwrap_or_default();
+                (Box::new(Worker::start(name, host::command(&h.host.program, &options), "")), knobs)
+            }
+            (None, Launch::TestThread) => {
+                let (graph, lib) = (self.graph.clone(), self.lib.clone());
+                (Box::new(Renderer::start(name, move || Program::compile_with(&graph, &lib, options))), vec![])
+            }
+            (None, Launch::Process(command)) => match command(&options) {
+                Ok(command) => (Box::new(Worker::start(name, command, &self.graph.text())), vec![]),
+                // No worker started: the renderer's failure, said as any other is.
+                Err(e) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
+            },
+        };
+        self.run(renderer, knobs, drive);
+    }
+
+    /// Runs the graph in `renderer` (setting `knobs` first) beside the one running.
+    fn run(&mut self, renderer: Box<dyn Isolated + Send>, knobs: Vec<Knob>, drive: &Drive) {
         self.started += 1;
-        let run = Run::start(&self.name, &self.graph, self.around.clone(), &self.shown, self.size, drive);
+        let run = Run::start(&self.graph, &self.lib, (renderer, knobs), self.around.clone(), &self.shown, self.size, drive);
         if let Some(old) = self.next.replace(run) {
             self.leaving.leave(old);
         }
+    }
+
+    /// Takes what the watch on its source's files built: a host built anew is started; its
+    /// worker, once it reported its structure, runs that structure beside the program running,
+    /// the knobs set live set on it again where its nodes take them, said where they do not. A
+    /// build that fails is said, its diagnostics the reasons, the program running kept.
+    fn rebuild(&mut self, drive: &Drive, say: &mut Vec<Said>) {
+        let Some(h) = &mut self.hosted else { return };
+        match h.watch.built.try_recv() {
+            Ok(Ok(host)) => {
+                let worker = host::start(&host, &self.around.options);
+                let reply = worker.structure();
+                if let Some((_, old, _)) = h.pending.replace((host, worker, reply)) {
+                    self.leaving.leave(old);
+                }
+            }
+            Ok(Err(diagnostics)) => {
+                self.reasons = diagnosed(&diagnostics);
+                if self.reasons.is_empty() {
+                    self.reasons = vec![Invalid::new(h.host.source.display().to_string(), "its build failed")];
+                }
+                say.extend(self.reasons.iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))));
+            }
+            Err(_) => {}
+        }
+        let Some(answer) = h.pending.as_ref().and_then(|p| p.2.ready()) else { return };
+        let (host, worker, _) = h.pending.take().expect("just looked at");
+        let reported = match answer {
+            Ok(Ok(reported)) => reported,
+            Ok(Err(why)) | Err(Failure { reason: why, .. }) => {
+                self.reasons = vec![Invalid::new(host.source.display().to_string(), &why)];
+                say.push(Said::new(Kind::Reason, "", format!("does not build: {}", self.reasons[0])));
+                self.leaving.leave(worker);
+                return;
+            }
+        };
+        let lib = host::library(&reported);
+        let mut graph = reported.graph.clone();
+        let mut knobs = vec![];
+        for (node, knob, value) in knobs_between(&h.base, &self.graph, &self.lib).unwrap_or_default() {
+            let took = graph.nodes.iter_mut().find(|n| n.id == node).filter(|n| describe::knob_default(&lib, &n.component, &knob).is_some());
+            match took {
+                Some(n) => {
+                    n.knobs.retain(|k| k.0 != knob);
+                    n.knobs.push((knob.clone(), value));
+                    knobs.push((node, knob, value));
+                }
+                None => say.push(Said::new(Kind::Refused, node.clone(), format!("knob {knob} of node {node}, set live, not set again: the source builds no node {node} taking it"))),
+            }
+        }
+        let rebuilt = Rebuilt { graph: graph.clone(), reported, lib: lib.clone(), host };
+        let (old_graph, old_lib) = (std::mem::replace(&mut self.graph, graph), std::mem::replace(&mut self.lib, lib));
+        self.run(Box::new(worker), knobs, drive);
+        (self.graph, self.lib) = (old_graph, old_lib);
+        if let Some(run) = &mut self.next {
+            run.rebuilt = Some(Box::new(rebuilt));
+        }
+    }
+
+    /// The structure of a source built anew whose program is shown now, once: the document's
+    /// from now on.
+    pub fn rebuilt(&mut self) -> Option<Rebuilt> {
+        self.rebuilt.take()
+    }
+
+    /// The library its graph is shown and fed by.
+    pub fn library(&self) -> &Library {
+        &self.lib
     }
 
     /// Runs `graph` from now on: what changed goes to the running program (node knobs) or is
@@ -830,7 +1053,8 @@ impl Session {
         match (knobs, self.next.as_mut().or(self.current.as_mut())) {
             // Set on a failed program, a knob would be refused: it is in the graph, for the
             // restart.
-            (Some(knobs), Some(run)) if self.reasons.is_empty() => run.tell(|s| s.knobs.extend(knobs)),
+            // A source's reasons are its build's: its program runs.
+            (Some(knobs), Some(run)) if self.reasons.is_empty() || self.hosted.is_some() => run.tell(|s| s.knobs.extend(knobs)),
             _ => self.compile(drive),
         }
     }
@@ -885,7 +1109,7 @@ impl Session {
         // The worlds it was given are those it was started with, the reference the one named now.
         let around = Arc::new(Around { reference: around.reference.clone(), ..(*run.around).clone() });
         let stated = run.status.as_ref().map_or(vec![], |s| s.stated.clone());
-        let of = ToCheck { graph: run.graph.clone(), stated, around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
+        let of = ToCheck { graph: run.graph.clone(), lib: run.lib.clone(), stated, around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, answer) = channel();
         self.checking = Some(Checking { stop: stop.clone(), answer });
@@ -993,6 +1217,7 @@ impl Session {
             });
         }
         self.look(say);
+        self.rebuild(drive, say);
         if let Some(refused) = self.next.as_mut().and_then(|next| next.take(&mut self.written, say)) {
             let run = self.next.take().expect("just taken from");
             match &run.failure {
@@ -1008,6 +1233,12 @@ impl Session {
                 }
                 failure => {
                     self.reasons.clear();
+                    if let Some(rebuilt) = run.rebuilt.clone() {
+                        let (h, r) = (self.hosted.as_mut().expect("rebuilt from its source"), *rebuilt);
+                        (h.host, h.base) = (r.host.clone(), r.reported.graph.clone());
+                        (self.graph, self.lib) = (r.graph.clone(), r.lib.clone());
+                        self.rebuilt = Some(r);
+                    }
                     match failure {
                         Some(f) => say.push(failed(f)),
                         None => say.push(Said::new(Kind::Compiled, "", "compiled")),
@@ -1051,7 +1282,7 @@ impl Session {
     pub fn state(&self) -> State {
         let runs = self.current.as_ref().is_some_and(|r| r.failure.is_none());
         match &self.current {
-            _ if self.next.is_some() => State::Compiling { runs },
+            _ if self.next.is_some() || self.hosted.as_ref().is_some_and(|h| h.pending.is_some() || h.watch.building.load(Ordering::Relaxed)) => State::Compiling { runs },
             _ if !self.reasons.is_empty() && runs => State::NotAsShown(self.reasons.len()),
             _ if !self.reasons.is_empty() => State::NothingRuns(self.reasons.len()),
             Some(Run { failure: Some(f), .. }) => State::Failed(f.clone()),
@@ -1179,6 +1410,9 @@ impl Drop for Session {
         }
         for run in self.current.take().into_iter().chain(self.next.take()) {
             self.leaving.leave(run);
+        }
+        if let Some(h) = self.hosted.take() {
+            self.leaving.leave(h);
         }
     }
 }

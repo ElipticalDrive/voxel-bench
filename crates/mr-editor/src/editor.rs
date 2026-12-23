@@ -447,6 +447,12 @@ impl Editor {
             }
             let mut lines = vec![];
             open.session.tick(&drive, &mut lines);
+            // Its source built anew is shown: the document is its structure from now on.
+            if let Some(rebuilt) = open.session.rebuilt() {
+                open.doc.rebuilt(rebuilt.graph);
+                open.followed = open.doc.version();
+                self.library.own(&rebuilt.lib, &rebuilt.reported.own);
+            }
             said.extend(lines.into_iter().map(|l| (name.clone(), l)));
         }
         for (name, line) in said {
@@ -712,14 +718,22 @@ impl Editor {
         }
     }
 
-    fn add(&mut self, doc: Document, around: Around) {
+    fn add(&mut self, mut doc: Document, around: Around) {
         self.opened += 1;
         let id = self.opened;
+        let source = doc.take_source();
+        let lib = source.as_ref().map_or_else(mr_parts::library, |s| mr_parts::host::library(&s.reported));
+        if let Some(s) = &source {
+            self.library.own(&lib, &s.reported.own);
+        }
         if self.pose.is_none() {
-            self.pose = boundary::pose(doc.graph(), &mr_parts::library());
+            self.pose = boundary::pose(doc.graph(), &lib);
         }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
-        let session = Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone());
+        let session = match source {
+            Some(source) => Session::hosted(&doc.name(), source, &around, &drive, self.leaving.clone()),
+            None => Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone()),
+        };
         self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
         self.shown = Some(id);
     }

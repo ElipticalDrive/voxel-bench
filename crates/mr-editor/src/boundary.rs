@@ -812,6 +812,8 @@ impl std::fmt::Display for Checked {
 /// A frame to be checked: of which graph, what it gave, and what it was given.
 pub struct ToCheck {
     pub graph: Graph,
+    /// The library it is fed by.
+    pub lib: Library,
     /// The corner-case modes its nodes state, as compiled.
     pub stated: Vec<mr_core::check::Stated>,
     pub around: Arc<Around>,
@@ -829,10 +831,10 @@ pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
         let path = of.around.reference();
         let reference = match &of.around.reference {
             Some(path) => crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.0.graph,
-            None => pipeline::reference_of(&mr_parts::library(), &of.graph)?,
+            None => pipeline::reference_of(&of.lib, &of.graph)?,
         };
         let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
-        let mut before = Boundary::of(&of.graph, &mr_parts::library(), &Around { typed: vec![], ..(*of.around).clone() })?;
+        let mut before = Boundary::of(&of.graph, &of.lib, &Around { typed: vec![], ..(*of.around).clone() })?;
         let mut last = vec![];
         for n in 1..=of.fed {
             if stop.load(Ordering::Relaxed) {
