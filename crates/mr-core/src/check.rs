@@ -1202,6 +1202,85 @@ pub(crate) fn unplaced(lib: &Library, c: &Component) -> String {
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Generated, String, &'static str);
 
+/// Per type of the library's ports stating its split, once each and found by itself (by its
+/// name): how many values its providers gave (as a component's inputs are given theirs:
+/// generators, then references, then any other) that split into pieces and joined by the join
+/// they carry come back word for word, or the first that did not. Each value is split among a
+/// few member counts, 1 among them and more members than it has elements; the shares are
+/// checked to lie in order, together every element. A type nothing gives is checked over values
+/// its stored form makes of drawn words; one of no stored form to compare by fails, saying so.
+pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, Result<usize, String>)> {
+    let Some(&(api, _)) = lib.apis().iter().find(|(_, a)| a.facts.native) else { return vec![] };
+    let place = Place { unit: None, api, shown: String::new() };
+    let mut seen: Vec<TypeId> = vec![];
+    let mut out = vec![];
+    for (_, c) in components(lib) {
+        for port in c.inputs.iter().chain(&c.outputs) {
+            let Some(split) = port.splitting.as_ref().filter(|s| !s.is_rejoin()) else { continue };
+            if seen.contains(&port.typed()) {
+                continue;
+            }
+            seen.push(port.typed());
+            out.push((port.ty_name, round_trips(lib, port, split, &place)));
+        }
+    }
+    out
+}
+
+/// [`split_round_trips`] of the type of `port`, splitting as `split`. A type nothing gives is
+/// checked over values its stored form makes of drawn words, as those values hold them.
+fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, place: &Place) -> Result<usize, String> {
+    let stored = port.stored_form().ok_or("it states a split and no stored form to compare its values by")?;
+    let ways = providers(lib, port.typed(), &[], &[], place, 3, 0, 4, false);
+    if ways.is_empty() {
+        let drawn = |len: usize| -> Vec<u32> { (0..len * stored.words).map(|i| (i as u32).wrapping_mul(2_654_435_761) % 1000).collect() };
+        for len in [0, 1, 5, 37] {
+            // As a value holds them: words of no value of the type are made one first.
+            let words = (stored.upload)(&(stored.download)(&drawn(len), None));
+            back(split, &stored, &words).map_err(|e| format!("{len} elements drawn: {e}"))?;
+        }
+        return Ok(1);
+    }
+    // The variants of the type, by the parts they hold: the value given is of one of them.
+    let variants: Vec<crate::Port> = match &port.parts {
+        Some(p) => (0..1u32 << p.parts.len()).map(|held| port.holding(held)).collect(),
+        None => vec![port.clone()],
+    };
+    let mut checked = 0;
+    for (k, (mut fed, id, given)) in ways.into_iter().enumerate() {
+        fed.output(lib, "value".into(), crate::graph::End { node: id, port: given.into() });
+        let mut p = Program::compile_fed(&fed, lib, Options::default()).map_err(|e| format!("way {k}: {e:?}"))?;
+        let outputs = p.next_stored().map_err(|f| format!("way {k}: a run failed: {f}"))?;
+        let (_, words, form) = &outputs[0];
+        let of = |v: &&crate::Port| v.stored_form().is_some_and(|s| std::ptr::fn_addr_eq(s.upload, form.upload));
+        let variant = variants.iter().find(of).ok_or(format!("way {k}: the value given is of no variant of the type"))?;
+        let split = variant.splitting.as_ref().unwrap_or(split);
+        back(split, form, words).map_err(|e| format!("way {k}, {e}"))?;
+        checked += 1;
+    }
+    Ok(checked)
+}
+
+/// Whether the value of `words` (of form `stored`) split as `split` among a few member counts
+/// joins back to it word for word, its shares in order and together every element; else why not.
+fn back(split: &crate::Splitting, stored: &Stored, words: &[u32]) -> Result<(), String> {
+    let whole = (stored.download)(words, None);
+    let lines = split.count(&whole) as u32;
+    for members in [1, 2, 3, 7, lines as usize + 3] {
+        let shares = split.shares(lines, members);
+        let ends: Vec<u32> = shares.iter().flatten().copied().collect();
+        let ordered = shares.len() == members && ends.first() == Some(&0) && ends.last() == Some(&lines);
+        if !ordered || shares.windows(2).any(|w| w[0][1] != w[1][0]) || shares.iter().any(|s| s[0] > s[1]) {
+            return Err(format!("{members} members of {lines} elements: shares {shares:?} are not in order, together every element"));
+        }
+        let pieces = shares.iter().map(|&s| split.piece(&whole, s)).collect();
+        if (stored.upload)(&split.join(pieces, None)) != words {
+            return Err(format!("{members} members of {lines} elements: joined, the pieces are not the value split"));
+        }
+    }
+    Ok(())
+}
+
 /// Every way of providing `ty` inside each of `inside` to a node at `place`, what its providers
 /// are fed inside the regions of their types among `made`, at most `depth` nodes deep, in the
 /// order to try: only providers whose output states it stays inside them (with the knobs it is

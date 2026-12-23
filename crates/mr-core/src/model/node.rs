@@ -36,6 +36,11 @@ pub trait DynNode: Send + AsAny {
     fn hands_on(&self) -> bool {
         false
     }
+    /// For a joining part (the system's own): the split whose join joins what it reads, the
+    /// one the bundle carries or a program's in its place ([`crate::split`]).
+    fn joins(&self) -> Option<&crate::Splitting> {
+        None
+    }
     /// For the node's code in an API holding words: a number that changes whenever
     /// [`DynNode::words`] would.
     fn words_version(&self) -> u64 {

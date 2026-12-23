@@ -136,7 +136,11 @@ impl Program {
             node.id,
             node.decl.functions[f].name
         );
-        if let Some(why) = node.decl.outputs[p].refuses(&v) {
+        // A split's bundle of a split type of its own holds the whole value split until each
+        // member is given its piece ([`crate::split`]).
+        let out = &node.decl.outputs[p];
+        let bundle = out.splitting.as_ref().is_some_and(|s| s.piece_type() == Some(out.ty));
+        if let Some(why) = out.refuses(&v).filter(|_| !bundle) {
             panic!("{} {why}", self.plan.name(n, f));
         }
         if let Some(form) = node.decl.outputs[p].stored.and_then(|s| s.form) {

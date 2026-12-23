@@ -157,7 +157,8 @@ fn choose_among(
 /// per index of a grid (each call's result depends on its own index only, so shares of the
 /// rows can run anywhere) and writes no state, and the type of each output states its split
 /// ([`crate::Splitting`]). On a work group (`group`), per item of a set too: a piece of one is a
-/// set.
+/// set; and an output may be of a split type, its join the one its bundle carries, refused where
+/// it carries none ([`crate::split`]).
 pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
     let how = if group { "is put on a work group" } else { "is split across devices" };
     let over = if group { "a grid or a set" } else { "a grid" };
@@ -178,6 +179,7 @@ pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
                 port,
                 how: Out::One,
             } = *w
+                && !group
                 && c.outputs[port].splitting.is_none()
             {
                 return Err(format!(

@@ -23,6 +23,7 @@ struct Batch;
 
 impl Split for Batch {
     type Value = Value;
+    type Piece = Value;
     const REACH: Across = Across::Never;
     fn count(v: &Value) -> usize {
         v.len()

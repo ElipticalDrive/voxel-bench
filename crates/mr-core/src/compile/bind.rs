@@ -104,7 +104,8 @@ fn bind_edge(
     let slot = m.nodes[from.0].slots[from.1];
     if out.ty != inp.ty {
         let (carries, takes) = (out.category_name(), inp.category_name());
-        errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}", graph.end_said(&edge.from), edge.to)));
+        let why = crate::split::whole_or_piece(out, inp).unwrap_or_default();
+        errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}{why}", graph.end_said(&edge.from), edge.to)));
         edges.unsure.insert(to.0);
         return None;
     }

@@ -410,7 +410,9 @@ impl Program {
                 }
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 self.open_call(n, f, true);
-            } else if let [e] = self.exec[n][..] {
+            } else if let [e] = self.exec[n][..]
+                && !(0..self.plan.nodes[n].bound.len()).any(|i| self.of_split_type(n, i))
+            {
                 if !self.runs_now(n, f) {
                     continue;
                 }
@@ -553,11 +555,10 @@ impl Program {
         };
         // Over a set, as its own type divides.
         let by = match (items, outs.first()) {
-            (Some(input), _) => &decl.inputs[input].splitting,
-            (None, Some(&slot)) => &self.plan.ports[slot].splitting,
+            (Some(input), _) => self.splitting(n, input).clone(),
+            (None, Some(&slot)) => self.joined_by(slot).expect("checked: what is split says how"),
             (None, None) => return,
         };
-        let by = by.clone().expect("checked: what is split says how");
         let lines = match items {
             Some(input) => {
                 self.bring_read(n, f);
@@ -598,8 +599,15 @@ impl Program {
     /// The value of `slot` whose pieces, in order, are `pieces`.
     pub(super) fn joined(&mut self, slot: usize, pieces: Vec<Value>) -> Value {
         let reuse = self.last[slot].native.take();
-        let by = self.plan.ports[slot].splitting.as_ref();
-        by.expect("checked: what is split says how").join(pieces, reuse)
+        self.joined_by(slot).expect("checked: what is split says how").join(pieces, reuse)
+    }
+
+    /// The split whose join joins the pieces of `slot`: the one its joining part joins by (the
+    /// bundle's, or a program's in its place), else that of the type written.
+    fn joined_by(&self, slot: usize) -> Option<crate::Splitting> {
+        let reader = (0..self.plan.nodes.len()).filter(|&m| self.plan.nodes[m].bound.contains(&Some(slot)));
+        let carried = reader.filter_map(|m| self.dynamic[m].joins()).next();
+        carried.or(self.plan.ports[slot].splitting.as_ref()).cloned()
     }
 
     /// Whether nothing but joining parts of this run reads `slot`: they join its pieces.
@@ -611,9 +619,21 @@ impl Program {
             && !self.plan.late.values().chain(self.plan.copies.values()).any(|&s| s == slot)
     }
 
-    /// How the type of input `input` of node `n` splits.
+    /// How the value on input `input` of node `n` splits: as the split of what is bound says,
+    /// where its pieces are of a split type of their own, else as the type taken does.
     fn splitting(&self, n: usize, input: usize) -> &crate::Splitting {
-        self.plan.nodes[n].decl.inputs[input].splitting.as_ref().expect("checked: what is read in pieces says how")
+        let bound = self.plan.nodes[n].bound[input].and_then(|s| self.plan.ports[s].splitting.as_ref());
+        let taken = self.plan.nodes[n].decl.inputs[input].splitting.as_ref();
+        let bundle = bound.filter(|_| self.of_split_type(n, input));
+        bundle.or(taken).or(bound).expect("checked: what is read in pieces says how")
+    }
+
+    /// Whether input `input` of node `n` is given a bundle of a split type of its own: then each
+    /// member is given its own piece.
+    fn of_split_type(&self, n: usize, input: usize) -> bool {
+        let Some(slot) = self.plan.nodes[n].bound[input] else { return false };
+        let port = &self.plan.ports[slot];
+        port.splitting.as_ref().is_some_and(|s| s.piece_type() == Some(port.ty))
     }
 
     /// The Rust value on input `input` of node `n`.
@@ -630,12 +650,16 @@ impl Program {
         let extent = self.known_extent(n, f);
         let fitted = self.fitted(n, f, extent);
         let decl = &self.plan.nodes[n].decl.functions[f];
-        // Over items, what is read at a call's own index is given as the member's piece of it.
+        // Over items, what is read at a call's own index is given as the member's piece of it;
+        // a bundle of a split type of its own, however it is read.
         let own = decl.reads.iter().filter_map(|r| match *r {
             Read::Input { input, how: Access::AtOwn } if matches!(decl.domain, Domain::Items { .. }) => Some(input),
+            Read::Input { input, .. } if self.of_split_type(n, input) => Some(input),
             _ => None,
         });
-        let own: Vec<usize> = own.collect();
+        let mut own: Vec<usize> = own.collect();
+        own.sort_unstable();
+        own.dedup();
         let cut = |&share: &[u32; 2]| -> Vec<(usize, Value)> {
             own.iter().filter_map(|&i| Some((i, self.splitting(n, i).piece(self.read_by(n, i)?, share)))).collect()
         };

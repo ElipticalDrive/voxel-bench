@@ -1,0 +1,237 @@
+//! The split type: a type whose pieces are of another type than itself (a run of numbers that
+//! knows where it starts), split for a work group, each member given its own piece, and the
+//! bundle the members write joined by the join it carries, the split's; a program's own join in
+//! its place, checked to take that piece and give that whole; a whole given where a piece is
+//! taken, and the other way about, refused by name. And every type of the library stating a
+//! split, found by itself, gives back the values its providers give split and joined, word for
+//! word; a split planted wrong is caught.
+use std::sync::Arc;
+
+use mr_core::structure::{Structure, Unit};
+use mr_core::{Access, Across, Component, Domain, DynNode, FnDecl, Graph, Io, Joins, Library, Options, Out, Port, Program};
+use mr_core::{Read, Split, Stored, Write};
+
+/// The type split: numbers.
+type Numbers = Arc<Vec<u32>>;
+
+/// Its split type: a run of the numbers, knowing where it starts.
+struct Run {
+    first: u32,
+    numbers: Vec<u32>,
+}
+
+/// Numbers divide into runs, joined in order.
+struct Runs;
+
+impl Split for Runs {
+    type Value = Numbers;
+    type Piece = Run;
+    const REACH: Across = Across::Never;
+    fn count(v: &Numbers) -> usize {
+        v.len()
+    }
+    fn piece(v: &Numbers, [first, end]: [u32; 2]) -> Run {
+        Run { first, numbers: v[first as usize..end as usize].to_vec() }
+    }
+    fn join(pieces: Vec<Run>, _: Option<Numbers>) -> Numbers {
+        Arc::new(pieces.into_iter().flat_map(|r| r.numbers).collect())
+    }
+}
+
+/// A program's own join: the runs in the other order.
+struct Reversed;
+
+impl Joins for Reversed {
+    type Piece = Run;
+    type Whole = Numbers;
+    fn join(pieces: Vec<Run>, _: Option<Numbers>) -> Numbers {
+        Arc::new(pieces.into_iter().rev().flat_map(|r| r.numbers).collect())
+    }
+}
+
+/// A join giving another whole than the bundle's.
+struct Elsewhere;
+
+impl Joins for Elsewhere {
+    type Piece = Run;
+    type Whole = Vec<f32>;
+    fn join(_: Vec<Run>, _: Option<Vec<f32>>) -> Vec<f32> {
+        vec![]
+    }
+}
+
+const COUNT: u32 = 10;
+
+fn numbers(name: &'static str) -> Port {
+    let up = |v: &mr_core::Value| v.downcast_ref::<Numbers>().expect("numbers").to_vec();
+    let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
+    Port::of::<Numbers>(name).stored(Stored::new(1, up, down)).splits::<Runs>()
+}
+
+/// Gives the numbers 0..COUNT.
+struct Counted;
+
+impl DynNode for Counted {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put_value(0, Box::new(Arc::new((0..COUNT).collect::<Vec<u32>>()) as Numbers));
+    }
+}
+
+/// Each number of its run plus 1000 times where the run starts.
+struct Placed;
+
+impl DynNode for Placed {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let run = io.value(0).expect("a run").downcast_ref::<Run>().expect("a run, not the numbers");
+        let numbers = run.numbers.iter().map(|n| n + 1000 * run.first).collect();
+        io.put_value(0, Box::new(Run { first: run.first, numbers }));
+    }
+}
+
+/// Each number, plus 1000 times where its run starts.
+fn placed(numbers: &[u32], members: usize) -> Vec<u32> {
+    let at = |k: usize| (numbers.len() * k / members) as u32;
+    (0..members).flat_map(|k| numbers[at(k) as usize..at(k + 1) as usize].iter().map(move |n| n + 1000 * at(k))).collect()
+}
+
+fn library() -> Library {
+    let mut lib = mr_parts::library();
+    let f = |domain, reads| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], pure: true, apis: vec!["scalar"], ..FnDecl::new("f", domain) };
+    let counted = Component {
+        outputs: vec![numbers("numbers")],
+        functions: vec![f(Domain::Once, vec![])],
+        ..Component::new("The numbers to COUNT.", mr_core::node_maker(|_| Box::new(Counted)))
+    };
+    let placed = Component {
+        inputs: vec![Port::of::<Run>("run")],
+        outputs: vec![Port::of::<Run>("placed")],
+        functions: vec![f(Domain::Items { input: 0 }, vec![Read::Input { input: 0, how: Access::AtOwn }])],
+        ..Component::new("A run placed by where it starts.", mr_core::node_maker(|_| Box::new(Placed)))
+    };
+    let summed = Component { inputs: vec![numbers("numbers")], ..counted.clone() };
+    lib.components_mut().extend([
+        ("counted", mr_core::component_maker(move || counted.clone())),
+        ("placed", mr_core::component_maker(move || placed.clone())),
+        ("summed", mr_core::component_maker(move || summed.clone())),
+    ]);
+    lib
+}
+
+/// A work group of `n` units of one core each.
+fn all(s: &Structure, n: usize) -> Unit<'_> {
+    let units: Vec<_> = (0..n).map(|k| s.unit(&["cpu"]).cores(1).named(&format!("u{k}"))).collect();
+    s.work_group(&units).named("all")
+}
+
+/// The numbers split over `members`, placed by each member, joined by `join` (a component's name,
+/// or the program's own `Joins` named so).
+fn program(members: usize, join: &str, own: Option<fn() -> Component>) -> (Graph, Library) {
+    let s = Structure::default();
+    let cut = s.node("split").named("cut");
+    cut.read("whole", s.node("counted").named("source").out("numbers"));
+    let placed = s.node("placed").named("placed").within(all(&s, members));
+    placed.read("run", cut.out("pieces"));
+    let joined = match own {
+        Some(make) => s.own_node(Box::leak(join.to_string().into_boxed_str()), make),
+        None => s.node(join),
+    };
+    joined.named("joined").read("pieces", placed.out("placed"));
+    s.output(joined.out("whole")).named("o");
+    let made = s.assembled(library()).unwrap_or_else(|e| panic!("{e}"));
+    (made.graph, made.library)
+}
+
+fn run((g, lib): &(Graph, Library)) -> Vec<u32> {
+    let mut p = Program::compile_with(g, lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}\n{g}"));
+    p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.to_vec()
+}
+
+fn said((g, lib): &(Graph, Library)) -> String {
+    Program::refused(g, lib, Options::default()).iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn each_member_is_given_its_own_piece_and_the_bundle_joins_by_the_split() {
+    let numbers: Vec<u32> = (0..COUNT).collect();
+    for members in [1, 2, 3, 12] {
+        assert_eq!(run(&program(members, "join", None)), placed(&numbers, members), "{members} members");
+    }
+}
+
+#[test]
+fn a_program_joins_by_its_own_join_checked_to_take_the_piece_and_give_the_whole() {
+    let numbers: Vec<u32> = (0..COUNT).collect();
+    let reversed = program(3, "reversed", Some(mr_core::joining::<Reversed>));
+    let runs = placed(&numbers, 3);
+    let want: Vec<u32> = [&runs[6..], &runs[3..6], &runs[..3]].concat();
+    assert_eq!(run(&reversed), want);
+    let elsewhere = said(&program(3, "elsewhere", Some(mr_core::joining::<Elsewhere>)));
+    assert!(elsewhere.contains("joined: its join gives `alloc::vec::Vec<f32>`, and the bundle bound to it joins into"), "{elsewhere}");
+}
+
+#[test]
+fn a_whole_given_for_a_piece_and_a_piece_for_a_whole_are_refused_by_name() {
+    let whole = {
+        let s = Structure::default();
+        let placed = s.node("placed").named("placed").within(all(&s, 2));
+        placed.read("run", s.node("counted").named("source").out("numbers"));
+        let joined = s.node("join").named("joined");
+        joined.read("pieces", placed.out("placed"));
+        s.output(joined.out("whole")).named("o");
+        let lib = library();
+        (s.graph_in(&lib).unwrap(), lib)
+    };
+    let why = said(&whole);
+    assert!(why.contains("it gives a whole `") && why.contains("put a `split` between"), "{why}");
+    let piece = {
+        let s = Structure::default();
+        let cut = s.node("split").named("cut");
+        cut.read("whole", s.node("counted").named("source").out("numbers"));
+        let group = all(&s, 2);
+        let placed = s.node("placed").named("placed").within(group);
+        placed.read("run", cut.out("pieces"));
+        let summed = s.node("summed").named("summed").within(group);
+        summed.read("numbers", placed.out("placed"));
+        s.output(summed.out("numbers")).named("o");
+        let lib = library();
+        (s.graph_in(&lib).unwrap(), lib)
+    };
+    let why = said(&piece);
+    assert!(why.contains("it gives a piece (`") && why.contains("put a `join` between"), "{why}");
+}
+
+/// The stored form of the type planted wrong ([`dropping`]).
+static FORM: std::sync::OnceLock<Stored> = std::sync::OnceLock::new();
+
+/// The value of `words` but its last element: a split by it loses an element at each piece and
+/// at the join.
+fn dropping(words: &[u32], reuse: Option<mr_core::Value>) -> mr_core::Value {
+    let form = FORM.get().expect("the form planted");
+    let end = if words.len() > form.words { words.len() - form.words } else { words.len() };
+    (form.download)(&words[..end], reuse)
+}
+
+#[test]
+fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
+    let lib = mr_parts::library();
+    let all = mr_core::check::split_round_trips(&lib);
+    let failed: Vec<_> = all.iter().filter(|(_, r)| !matches!(r, Ok(n) if *n > 0)).collect();
+    assert!(all.len() > 1 && failed.is_empty(), "{} types; failed: {failed:#?}", all.len());
+    // Planted: the first type found splits by a stored form losing an element.
+    let ports = lib.made().parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs).cloned()).collect::<Vec<_>>();
+    let first = ports.iter().find(|p| p.ty_name == all[0].0).expect("the type found");
+    FORM.set(first.stored_form().expect("a stored form")).ok();
+    let mut planted = lib.clone();
+    for (_, make) in planted.components_mut().iter_mut() {
+        let mut c = make();
+        for p in c.inputs.iter_mut().chain(c.outputs.iter_mut()).filter(|p| p.ty == first.ty) {
+            let wrong = Port { stored: Some(Stored { download: dropping, ..*FORM.get().unwrap() }), ..p.clone() };
+            p.splitting = wrong.splits_as_stored(Across::Anywhere).splitting;
+        }
+        *make = mr_core::component_maker(move || c.clone());
+    }
+    let caught = mr_core::check::split_round_trips(&planted);
+    let wrong: Vec<_> = caught.iter().filter(|(_, r)| r.is_err()).collect();
+    assert!(wrong.len() == 1 && wrong[0].0 == all[0].0, "{wrong:?}");
+    assert!(wrong[0].1.as_ref().unwrap_err().contains("the pieces are not the value split"), "{wrong:?}");
+}

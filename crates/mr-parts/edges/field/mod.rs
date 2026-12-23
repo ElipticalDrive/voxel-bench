@@ -75,6 +75,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
 /// distance into its neighbours: the tile a cell lies in answers for it.
 impl<T: Element> Split for Field<T> {
     type Value = Value<T>;
+    type Piece = Value<T>;
     const REACH: Across = Across::Anywhere;
     fn count(v: &Value<T>) -> usize {
         v.values.len()
