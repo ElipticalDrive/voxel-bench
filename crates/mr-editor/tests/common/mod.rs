@@ -511,7 +511,8 @@ pub fn until_shown(e: &mut mr_editor::editor::Editor, size: [u32; 2], what: &str
             return;
         }
         let log: Vec<&str> = e.log.iter().map(|l| l.text.as_str()).collect();
-        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {}: {log:?}", e.shown().unwrap().session.state());
+        let state = e.shown().map_or("nothing shown".to_string(), |o| o.session.state().to_string());
+        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {state}: {log:?}");
         std::thread::sleep(Duration::from_millis(1));
     }
 }

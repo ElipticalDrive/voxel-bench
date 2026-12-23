@@ -2,8 +2,7 @@
 //! names only what the library has.
 mod common;
 
-use common::make;
-use std::time::{Duration, Instant};
+use common::{make, until_shown};
 
 use mr_editor::{
     editor::Editor,
@@ -16,21 +15,6 @@ const SIZE: [u32; 2] = [64, 40];
 
 fn at(e: &Editor) -> usize {
     e.tour.as_ref().unwrap().at
-}
-
-fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
-    let t = Instant::now();
-    loop {
-        e.graphs.iter_mut().for_each(|o| o.session.shown_at(SIZE));
-        e.frame();
-        if done(e) {
-            return;
-        }
-        let state = e.shown().map_or(String::new(), |o| o.session.state().to_string());
-        let state = format!("{state}; {}", e.lines().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" | "));
-        assert!(t.elapsed() < Duration::from_secs(60), "{what}: {state}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 #[test]
@@ -66,7 +50,7 @@ fn the_shipped_tour_done_for_the_user_ends_with_a_running_program_and_a_picture(
     while at(&e) < count {
         let n = at(&e);
         make(&mut e, &["tour do"]);
-        until(&mut e, &format!("step {} done", n + 1), |e| at(e) > n);
+        until_shown(&mut e, SIZE, &format!("step {} done", n + 1), |e| at(e) > n);
     }
     let open = e.shown().unwrap();
     assert!(matches!(open.session.state(), State::Runs { .. }), "{}", open.session.state());
