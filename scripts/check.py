@@ -54,7 +54,8 @@ origin/main; `git diff --name-only BASE` and the untracked files), one line sayi
 why: `component NAME` for each component when every path is a component's own and each is
 named nowhere outside its own paths (the rule: scripts/changed.py), else the fallback, the
 arguments after `--else` (default: `clippy windows test units binding` and the test files the
-change touches). `--self-check`: the choice over made path lists, alone.
+change touches); when every path is components' own but some are named elsewhere, the fallback
+also runs `component NAME` for each and the test files naming them. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as processes of at
@@ -697,18 +698,20 @@ if what[0] == "changed":
     a = [x for x in a if x != "--no-record"]
     if len(a) > 1 or a and a[0].startswith("-") or fallback == []:
         sys.exit("changed: [BASE] [--no-record] [--else ARG...], or --self-check")
-    kind, chosen, why = changed.choose(
+    kind, chosen, names, why = changed.choose(
         changed.paths(ROOT, a[0] if a else None),
         lambda n: (ROOT / changed.COMPONENTS / n / "mod.rs").is_file(),
         lambda n: changed.named_by(ROOT, n))
     if kind == "none":
         sys.exit(print(f"changed: nothing to gate ({why})"))
     if kind == "component":
-        print(f"changed: component {' '.join(chosen)} ({why})")
-        sys.exit(max(component(n, record) for n in chosen))
+        print(f"changed: component {' '.join(names)} ({why})")
+        sys.exit(max(component(n, record) for n in names))
     if fallback is not None:
-        chosen = fallback
-    print(f"changed: {' '.join(chosen)} ({why})")
+        chosen = [*fallback, *(chosen[len(changed.FALLBACK):] if "test" in fallback else [])]
+    print(f"changed: {' '.join(chosen)}" + (f" and component {' '.join(names)}" if names else "") + f" ({why})")
+    if names and max(component(n, record) for n in names):
+        sys.exit(1)
     os.execv(sys.executable, [sys.executable, __file__, *chosen])
 
 
