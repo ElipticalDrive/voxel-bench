@@ -189,8 +189,8 @@ fn a_planted_broken_technique_is_caught_at_the_ends() {
     assert!(check.compared.iter().any(|o| o.equal < o.total), "not caught: {}", check.said());
 }
 
-/// A second reference of a type leaves the derived reference of a pipeline using it as it was:
-/// every reference judges the type's components, and the first in the library's order stands in.
+/// A second reference of a type, deciding what the first decides, leaves the derived reference
+/// of a pipeline using it as it was: of two deciding as many of its cases, the first stands in.
 #[test]
 fn a_second_reference_of_a_type_leaves_the_derived_reference() {
     let mut lib = mr_parts::library();
@@ -204,6 +204,49 @@ fn a_second_reference_of_a_type_leaves_the_derived_reference() {
     assert!(mr_core::check::references_of(&lib, &technique).contains(&"second_reference"));
     let components = |r: &Graph| r.nodes.iter().map(|n| n.component.clone()).collect::<Vec<_>>();
     assert_eq!(components(&derived(&lib)), components(&first));
+}
+
+/// Of a type with two references deciding a corner case differently, a technique keeping the
+/// mode only the second decides is given the second ([`mr_core::check::policy`], as its own
+/// check), set to that mode: here the first in the library's order is made to decide the case
+/// in every mode but that one.
+#[test]
+fn a_technique_is_given_the_reference_deciding_the_cases_it_keeps() {
+    let mut lib = mr_parts::library();
+    let g = graph("spine");
+    let before = mr_parts::pipeline::reference_of(&lib, &g).unwrap_or_else(|e| panic!("{e}"));
+    // A node, the reference it is given, and a case it keeps that the reference sets.
+    let (node, reference, case, mode) = g
+        .nodes
+        .iter()
+        .zip(&before.nodes)
+        .find_map(|(n, r)| {
+            let p = mr_core::check::policy(&lib, &lib.component(&n.component)?, n.api.as_deref())?;
+            let &(case, mode) = p.kept.iter().find(|(case, _)| !p.free.contains(case))?;
+            Some((n.id.clone(), r.component.clone(), case, mode))
+        })
+        .expect("a node keeping a case its reference sets");
+    let original = lib.listed(&reference).expect("in the library").1.clone();
+    lib.components_mut().push(("second_reference", original.clone()));
+    for (_, make) in lib.components_mut().iter_mut().filter(|(n, _)| *n == reference) {
+        let original = original.clone();
+        *make = mr_core::component_maker(move || {
+            let mut r = original();
+            for k in r.knobs.iter_mut().filter(|k| k.name == case) {
+                k.modes = Box::leak(k.modes.iter().filter(|m| m.name != mode).copied().collect::<Vec<_>>().into_boxed_slice());
+            }
+            for d in r.cases.decides.iter_mut().filter(|d| d.knob == case) {
+                d.any = d.any.filter(|a| a.name != mode);
+            }
+            r
+        });
+    }
+    let derived = mr_parts::pipeline::reference_of(&lib, &g).unwrap_or_else(|e| panic!("{e}"));
+    let at = |r: &Graph| r.nodes.iter().find(|n| n.id == node).expect("the node").clone();
+    assert_eq!(at(&derived).component, "second_reference", "node `{node}` keeping {case} = {mode}");
+    let (set, _) = mr_core::check::adopt(&lib, &compiled(&g, &lib).unwrap().stated(), &derived);
+    let value = lib.component("second_reference").unwrap().knobs.iter().find(|k| k.name == case).and_then(|k| k.modes.iter().find(|m| m.name == mode)).map(|m| m.value);
+    assert!(value.is_some() && at(&set).knobs.contains(&(case.to_string(), value.unwrap())), "{:?}", at(&set).knobs);
 }
 
 #[test]

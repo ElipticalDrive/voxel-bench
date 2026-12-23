@@ -28,8 +28,11 @@ use crate::Fed;
 /// marked as the pipeline's, but none asynchronous (a reference runs every value in turn), so
 /// with none of the knobs of that timing. A part splitting a value or joining its pieces
 /// ([`mr_core::split::passing`]) changes no value: it is left out, what reads it reading what it
-/// reads. Where a type has several references, each judges its components and their own checks
-/// hold them to each other, so the first in the library's order stands in.
+/// reads. Of a type with several references, a node's is the one its component is checked
+/// against where it is placed ([`mr_core::check::policy`]: the one deciding the most of the
+/// corner cases it keeps); the knobs of those cases are set where every reference graph is,
+/// to the modes the pipeline states ([`mr_core::check::adopt`]), which says what it leaves free
+/// or finds undecided.
 /// What the pipeline is checked against where no reference graph is named for it.
 /// A node whose type has no reference, or a port the reference lacks, is an error naming it.
 pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, String> {
@@ -57,12 +60,13 @@ pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, Stri
     for n in &mut out.nodes {
         let c = mr_core::parts::component(lib, graph, n).ok_or(format!("node `{}`: no component `{}`", n.id, n.component))?;
         let kept = c.inputs.is_empty() || mr_core::meta::meaning(lib, &c) != Some(Meaning::Compared);
-        (n.unit, n.api, n.on) = (None, None, vec![]);
+        let api = n.api.take();
+        (n.unit, n.on) = (None, vec![]);
         if kept {
             continue;
         }
-        let found = mr_core::check::references_of(lib, &c);
-        let Some(&name) = found.first() else { return Err(format!("node `{}` ({}): no reference of its type", n.id, n.component)) };
+        let Some(policy) = mr_core::check::policy(lib, &c, api.as_deref()) else { return Err(format!("node `{}` ({}): no reference of its type", n.id, n.component)) };
+        let name = policy.reference;
         let r = made.parts.iter().find(|p| p.name == name).map(|p| &p.component).expect("a reference is a part");
         let mut map = vec![];
         for (ours, theirs) in [(&c.inputs, &r.inputs), (&c.outputs, &r.outputs)] {
