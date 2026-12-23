@@ -60,7 +60,7 @@ fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<In
 }
 
 /// A generator ([`crate::Meaning::Generator`]) is no node of a graph: it feeds an input node from
-/// outside ([`crate::feed::Fed`]). Each node of one in `graph` refused.
+/// outside ([`crate::feed::Generated`]). Each node of one in `graph` refused.
 fn no_generator(graph: &Graph, lib: &Library) -> Result<(), Vec<Invalid>> {
     let made = lib.made();
     let refused: Vec<Invalid> = graph
@@ -99,9 +99,9 @@ impl Program {
         Program::gathered(graph, lib, options, None, Some(graph), false).err().unwrap_or_default()
     }
 
-    /// A graph fed from outside ([`crate::feed::Fed`]): it and the generators feeding its input
-    /// nodes compiled as one, so they may run together on any device.
-    pub fn compile_fed(fed: &crate::feed::Fed, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
+    /// A graph fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
+    /// input nodes compiled as one, so they may run together on any device.
+    pub fn compile_fed(fed: &crate::feed::Generated, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
         Program::gathered(&fed.joined(), lib, options, None, Some(&fed.graph), true).map(|p| p.expect("made"))
     }
 

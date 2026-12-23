@@ -444,7 +444,7 @@ impl Feeds {
                 .iter()
                 .find_map(|(n, c, m)| (*m == Some(Meaning::Generator) && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
                 .ok_or(format!("no generator gives `{ty}`"))?;
-            let mut made = crate::feed::Fed::new(Graph::default());
+            let mut made = crate::feed::Generated::new(Graph::default());
             made.node(node("g", name, c, None, None, seed as u32), true);
             made.output(lib, "value".into(), End { node: "g".into(), port: out.name.into() });
             // Of a member it gives, that member is asked holding the input's parts.

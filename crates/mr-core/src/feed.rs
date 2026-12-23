@@ -1,15 +1,15 @@
-//! Feeding a graph from outside. A generator ([`crate::Meaning::Generator`]) makes values for the input
-//! nodes of a graph; it is no node of the graph it feeds. A [`Fed`] is a graph whose sources are
-//! input nodes, with the generators feeding them, generators reading only generators: what is
-//! shown and counted is the graph; what is compiled and run is the two joined
-//! ([`Fed::joined`]), so a generator may run where the graph does, on any device.
+//! Feeding a graph from outside. A generator ([`crate::Meaning::Generator`]) makes values for
+//! the input nodes of a graph; it is no node of the graph it feeds. A [`Generated`] is a graph
+//! whose sources are input nodes, with the generators feeding them, generators reading only
+//! generators: what is shown and counted is the graph; what is compiled and run is the two
+//! joined ([`Generated::joined`]), so a generator may run where the graph does, on any device.
 
 use crate::graph::{EdgeSpec, End, Graph, GroupSpec, INPUT_PORT, InputSpec, NodeSpec};
 use crate::Library;
 
 /// A graph and the generators feeding its input nodes.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Fed {
+pub struct Generated {
     /// The graph: what feeds it from outside comes in by input nodes.
     pub graph: Graph,
     /// The generators, each node at its place among the joined graph's nodes.
@@ -20,10 +20,10 @@ pub struct Fed {
     pub feeds: Vec<(String, End)>,
 }
 
-impl Fed {
+impl Generated {
     /// `graph`, nothing feeding it from outside yet.
-    pub fn new(graph: Graph) -> Fed {
-        Fed { graph, generators: vec![], between: vec![], feeds: vec![] }
+    pub fn new(graph: Graph) -> Generated {
+        Generated { graph, generators: vec![], between: vec![], feeds: vec![] }
     }
 
     /// Whether node `id` is a generator feeding the graph.
@@ -43,8 +43,8 @@ impl Fed {
 
     /// Adds edge `e`, last among the joined graph's edges: between generators in the feed; from a
     /// generator to a node of the graph from the input node the generator's output feeds
-    /// ([`Fed::input`]). A generator reads only generators: an edge from the graph to one is a
-    /// fault of the caller.
+    /// ([`Generated::input`]). A generator reads only generators: an edge from the graph to one
+    /// is a fault of the caller.
     pub fn edge(&mut self, lib: &Library, mut e: EdgeSpec) {
         match (self.is_generator(&e.from.node), self.is_generator(&e.to.node)) {
             (true, true) => self.between.push((self.graph.edges.len() + self.between.len(), e)),
@@ -89,7 +89,7 @@ impl Fed {
 
     /// Copies `way`'s nodes and edges (as joined) into this, their ids prefixed with `prefix`,
     /// each generator staying one; gives the id of its node `id`.
-    pub(crate) fn splice(&mut self, lib: &Library, way: &Fed, prefix: &str, id: &str) -> String {
+    pub(crate) fn splice(&mut self, lib: &Library, way: &Generated, prefix: &str, id: &str) -> String {
         let renamed = |s: &str| format!("{prefix}{s}");
         let joined = way.joined();
         for n in &joined.nodes {

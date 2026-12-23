@@ -36,7 +36,7 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 
-use crate::feed::Fed;
+use crate::feed::Generated;
 
 use crate::{
     ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec,
@@ -1200,7 +1200,7 @@ pub(crate) fn unplaced(lib: &Library, c: &Component) -> String {
 }
 
 /// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
-type Way = (Fed, String, &'static str);
+type Way = (Generated, String, &'static str);
 
 /// Every way of providing `ty` inside each of `inside` to a node at `place`, what its providers
 /// are fed inside the regions of their types among `made`, at most `depth` nodes deep, in the
@@ -1217,7 +1217,7 @@ fn providers(lib: &Library, ty: TypeId, inside: &[Region], made: &[Region], plac
 }
 
 /// Whether component `name` is a generator: fed only by generators, feeding a graph from outside
-/// ([`Fed`]).
+/// ([`Generated`]).
 fn generator(lib: &Library, name: &str) -> bool {
     lib.made().part(name).is_some_and(|p| p.meaning == Some(Meaning::Generator))
 }
@@ -1277,7 +1277,7 @@ fn ways_of(lib: &Library, parts: &[crate::meta::Part], ty: TypeId, inside: &[Reg
             // At `place` only where it has code there: else no way, refused whatever the device.
             let at_place = lib.has_code(c, place.api).then_some((unit, Some(place.api)));
             for (k, api) in [(None, None)].into_iter().chain(at_place) {
-                let mut base = Fed::new(check_graph());
+                let mut base = Generated::new(check_graph());
                 let mut n = node("p", name, c, k, api, seed);
                 n.knobs.extend(stay.iter().cloned());
                 base.node(n, meaning == Meaning::Generator);
@@ -1394,7 +1394,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
     let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
-    let mut base = Fed::new(check_graph());
+    let mut base = Generated::new(check_graph());
     if let Some((k, d)) = &place.unit {
         base.graph.topology.units.push(UnitSpec::on(k, &[d]));
     }
@@ -1540,7 +1540,7 @@ struct Feed {
 /// of ways of feeding several inputs is too many to hold): per base graph, each combination of
 /// its feeds' ways, the last feed's way changing fastest.
 struct Candidates {
-    sets: Vec<(Fed, Vec<Feed>)>,
+    sets: Vec<(Generated, Vec<Feed>)>,
     /// Per output of the checked node shown by graph outputs (its index), those outputs
     /// (theirs and the reference's, directly or through a probe), each with the parts its
     /// type states, by name.
@@ -1613,7 +1613,7 @@ impl Candidates {
 
     /// The `k`-th graph, its outputs showing each output of the checked node listed in `leave`
     /// asking every part but those listed with it (none listed: every part).
-    fn graph_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Fed {
+    fn graph_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
         let mut g = self.graph(lib, k);
         for (o, out) in leave {
             for (name, parts) in self.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n) {
@@ -1626,14 +1626,14 @@ impl Candidates {
 
     /// [`Candidates::graph_leaving`] as compiled and run for checked node `c` (with `modes`):
     /// its graph's inputs requested what `c` reads of them ([`left_out`]).
-    fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Fed {
+    fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
         let mut fed = self.graph_leaving(lib, k, leave);
         fed.graph = left_out(lib, c, modes, fed.graph);
         fed
     }
 
     /// The `k`-th graph.
-    fn graph(&self, lib: &Library, k: usize) -> Fed {
+    fn graph(&self, lib: &Library, k: usize) -> Generated {
         let (s, picks) = self.locate(k);
         let (base, feeds) = &self.sets[s];
         let mut g = base.clone();
@@ -1660,13 +1660,13 @@ impl Candidates {
 /// compiler puts it; without, only `r` is placed there (so open functions run there). A source
 /// declaring a knob `seed` (a generator) is set to `seed`, as where it feeds another's check.
 #[allow(clippy::too_many_arguments)]
-fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Fed> {
+fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Generated> {
     let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
     let at = (unit, Some(place.api));
     let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
     ways.into_iter()
         .map(|((ck, ca), (rk, ra))| {
-            let mut g = Fed::new(check_graph());
+            let mut g = Generated::new(check_graph());
             if let Some((k, d)) = &place.unit {
                 g.graph.topology.units.push(UnitSpec::on(k, &[d]));
             }
@@ -2380,7 +2380,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         }
         let fed = candidates.fed_leaving(lib, c, modes, way.k, &[]);
         let g = &fed.joined();
-        let compiled = |fed: &Fed| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]));
+        let compiled = |fed: &Generated| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]));
         let mut p = match way.program.take() {
             Some(p) => p,
             None => compiled(&fed)?,
@@ -2546,7 +2546,7 @@ pub fn fused_check_plan(lib: &Library, name: &str) -> Result<crate::backend::Pla
 
 /// The first way of the check of `name` ([`check_program`]) compiled unfused, and where `fed`
 /// the graph it was made from.
-fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Option<Fed>), String> {
+fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Option<Generated>), String> {
     let c = lib.component(name).ok_or_else(|| format!("no component `{name}`"))?;
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return Err(why);

@@ -224,7 +224,7 @@ pub struct Graph {
     /// the system.
     pub asked: Vec<(String, Vec<String>)>,
     /// Per generator's output feeding an input node of a graph compiled with its generators
-    /// ([`crate::feed::Fed::joined`]), the fields that input node was given (the parts of its
+    /// ([`crate::feed::Generated::joined`]), the fields that input node was given (the parts of its
     /// type it states held, as the input node would); set by the system.
     pub stated: Vec<(End, Vec<(String, f64)>)>,
     /// Per gate's node, the gate it stands for; set by the compiler.

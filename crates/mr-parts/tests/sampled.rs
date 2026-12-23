@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 
 use mr_testing::built;
 use mr_core::check::Compared;
-use mr_core::feed::Fed;
+use mr_core::feed::Generated;
 use mr_core::sample::{Feeds, sample, sizes};
 use mr_core::structure::{Structure, written};
 use mr_core::{
@@ -840,8 +840,9 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
 }
 
 /// A graph a generator feeds holds an input node where the generator was: each generator of the
-/// library added to a feed ([`Fed::node`]) and shown by a graph output ([`Fed::output`]) leaves
-/// the graph no generator node, and joined again it is the graph planted.
+/// library added to a feed ([`Generated::node`]) and shown by a graph output
+/// ([`Generated::output`]) leaves the graph no generator node, and joined again it is the graph
+/// planted.
 #[test]
 fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
     let lib = mr_parts::library();
@@ -854,7 +855,7 @@ fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
             let n0 = s.node(p.name).named("n0");
             s.output(n0.out(out)).named("o");
         });
-        let mut fed = Fed::new(Graph::default());
+        let mut fed = Generated::new(Graph::default());
         fed.node(planted.nodes[0].clone(), true);
         fed.output(&lib, "o".into(), planted.outputs[0].1.clone());
         assert!(generator_nodes(&fed.graph).is_empty(), "{}: {:?}", p.name, fed.graph.nodes);
