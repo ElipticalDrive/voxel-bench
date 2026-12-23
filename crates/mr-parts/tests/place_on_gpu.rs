@@ -9,7 +9,8 @@
 //! shipped reference graph with its ends, both showing the hits the place is read from beside
 //! the picture: a pixel of the picture may differ only where the hits differ in the kinds and
 //! steps the producer's own records state on that API. A producer whose own reference is lossy
-//! by design is shown, not held (its records bound it against that reference only). Names no
+//! by design is held against that reference in its place (its records bound it against that
+//! reference only). Names no
 //! component, graph or world: the library's meta, the shipped graphs and the worlds' feeds find
 //! them.
 use std::any::TypeId;
@@ -289,16 +290,24 @@ fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
             };
             let run = || -> Result<String, String> {
                 let fed = mr_parts::Fed::with(program, world)?;
-                let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(r));
-                c.set_size(SIZE)?;
                 let allowed = stated(name, &base.shown, base.api);
                 // A producer whose own reference is lossy by design against the reference
-                // renderer has no stated bound there: its records are against that reference.
+                // renderer has no stated bound there: its records are against that reference,
+                // so it is held against the graph with that reference in its place.
                 let producer = lib.component(name).expect("made");
                 let lossy: Vec<&str> = mr_core::check::references_of(&lib, &producer)
                     .into_iter()
                     .filter(|r| lib.component(r).is_some_and(|r| r.loss == mr_core::Loss::Design))
                     .collect();
+                let own = lossy.first().map(|own| {
+                    let mut o = g.clone();
+                    let n = o.nodes.iter_mut().find(|n| n.id == "producer").expect("the producer");
+                    (n.component, n.unit) = (own.to_string(), None);
+                    o
+                });
+                let against = own.as_ref().unwrap_or(r);
+                let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(against));
+                c.set_size(SIZE)?;
                 let mut counts = vec![];
                 for frame in 0..FRAMES {
                     match c.frame() {
@@ -308,9 +317,7 @@ fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
                             let at = |i: usize| format!("pixel ({}, {})", i % SIZE[0] as usize, i / SIZE[0] as usize);
                             let found: Vec<String> = found.iter().map(|(i, why)| format!("{name} frame {frame} {}: the picture differs from {r_name}'s; {why}", at(*i))).collect();
                             counts.push(format!("frame {frame}: {pictures} pixels differ, {hits} hits, {} not within its records", found.len()));
-                            if lossy.is_empty() {
-                                failed.extend(found);
-                            }
+                            failed.extend(found);
                         }
                         // The producer refusing the world's inputs openly (outside the region it
                         // states) is not shown here, saying why.
@@ -321,7 +328,7 @@ fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
                     }
                 }
                 let check = c.check().ok_or(format!("not checked: {:?}", c.not_checked))?;
-                let held = if lossy.is_empty() { String::new() } else { format!("; not held: its references {lossy:?} are lossy by design") };
+                let held = if lossy.is_empty() { String::new() } else { format!("; held against its own reference {lossy:?}, lossy by design") };
                 Ok(format!("{} (allowed {allowed:?}{held})\n  {}", counts.join("; "), check.said()))
             };
             let run = run().unwrap_or_else(|e| panic!("{name} against {r_name} on {world}: {e}"));
