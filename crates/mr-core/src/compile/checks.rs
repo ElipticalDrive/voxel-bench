@@ -31,7 +31,7 @@ pub struct SwapCheck {
     /// `node.function`.
     pub function: String,
     /// Runs compared.
-    pub frames: u32,
+    pub runs: u32,
     /// The smallest share of elements equal in one run, 0 to 1: of each output (grid
     /// elements, items) and, for a function writing state, of the state it wrote (words). `Err`: why it
     /// could not be compared.
@@ -72,7 +72,7 @@ impl Program {
                 }
             }
             match why {
-                Some(why) => self.checks.push(SwapCheck { function: self.plan.name(n, f), frames: 0, equal: Err(why) }),
+                Some(why) => self.checks.push(SwapCheck { function: self.plan.name(n, f), runs: 0, equal: Err(why) }),
                 None => compared.push((n, f)),
             }
         }
@@ -147,7 +147,7 @@ impl Program {
             let k = match self.checks.iter().position(|x| x.function == name) {
                 Some(k) => k,
                 None => {
-                    self.checks.push(SwapCheck { function: name, frames: 0, equal: Ok(1.0) });
+                    self.checks.push(SwapCheck { function: name, runs: 0, equal: Ok(1.0) });
                     self.checks.len() - 1
                 }
             };
@@ -155,7 +155,7 @@ impl Program {
             let x = &mut self.checks[k];
             match got {
                 Ok(share) => {
-                    x.frames += 1;
+                    x.runs += 1;
                     if let Ok(min) = &mut x.equal {
                         *min = min.min(share);
                     }
@@ -201,7 +201,7 @@ impl Program {
             (false, _) => None,
             (true, Some(Ok(words))) => Some(words.clone()),
             (true, Some(Err(why))) => return Err(why.clone()),
-            (true, None) => return Err("it did not run this frame".into()),
+            (true, None) => return Err("it was not called in this run".into()),
         };
         let shown: Vec<Vec<u32>> = outs.iter().map(|&s| self.words_of(s)).collect();
         let shown_state = match start {

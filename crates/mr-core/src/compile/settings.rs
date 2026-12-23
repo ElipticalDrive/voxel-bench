@@ -85,7 +85,7 @@ impl Program {
         }
     }
 
-    /// Sets the slots a unit writing one does not read back at its end: those of outputs not
+    /// Sets the slots a batch writing one does not read back at its end: those of outputs not
     /// handed out as words, unless an output handed out as words has the same slot.
     pub(super) fn not_read(&mut self) {
         let words = |name: &str| self.wants(name) && !self.lives.contains(name);

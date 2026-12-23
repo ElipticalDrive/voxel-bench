@@ -341,7 +341,7 @@ impl Program {
         self.unchanged.kept.clear();
         self.outputs_read = 0;
         self.words_copied = 0;
-        self.units_run = 0;
+        self.batches_run = 0;
         self.times.clear();
         self.part("carry values over", |p| {
             p.carry_late();
@@ -381,13 +381,13 @@ impl Program {
         while i < span.end {
             let (n, f) = self.schedule[i];
             i += 1;
-            if let Some(e) = self.unit_engine(n, f) {
+            if let Some(e) = self.batch_engine(n, f) {
                 // An open function no native caller reads does nothing here (it is compiled
-                // into its callers), so it does not end the unit.
+                // into its callers), so it does not end the batch.
                 let mut calls = vec![(n, f)];
                 while i < span.end {
                     let (m, g) = self.schedule[i];
-                    if self.unit_engine(m, g) == Some(e) && self.runs_beside(&calls, m) {
+                    if self.batch_engine(m, g) == Some(e) && self.runs_beside(&calls, m) {
                         calls.push((m, g));
                     } else if !self.compiled_in(m, g) {
                         break;
@@ -403,9 +403,9 @@ impl Program {
                 }
                 self.keep_starts(&calls);
                 self.running = calls.clone();
-                self.placed(self.lead(&calls), calls.len(), |p| p.unit(e, &calls, ALL));
+                self.placed(self.lead(&calls), calls.len(), |p| p.batch(e, &calls, ALL));
                 if self.options.time_functions {
-                    // Run on a device: the host's wait for a unit is no function's time.
+                    // Run on a device: the host's wait for a batch is no function's time.
                     calls.iter().for_each(|&c| self.add_time(c, None));
                 }
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
@@ -465,9 +465,9 @@ impl Program {
             && !self.native_open.contains_key(&(n, f))
     }
 
-    /// The engine function `f` of node `n` runs on as part of a unit: one engine holding words
+    /// The engine function `f` of node `n` runs on as part of a batch: one engine holding words
     /// (not split, not an open function).
-    fn unit_engine(&self, n: usize, f: usize) -> Option<usize> {
+    fn batch_engine(&self, n: usize, f: usize) -> Option<usize> {
         if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
             return None;
         }
@@ -518,7 +518,7 @@ impl Program {
     /// grid if it is a function over a grid.
     pub(super) fn run_on(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
         if !self.engines[e].facts.native {
-            return self.unit(e, &[(n, f)], rows);
+            return self.batch(e, &[(n, f)], rows);
         }
         if self.built.contains_key(&(n, f, e)) {
             self.group_call(n, f, e, rows);

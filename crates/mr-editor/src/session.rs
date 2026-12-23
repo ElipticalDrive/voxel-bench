@@ -453,7 +453,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
 
 /// How a swap check came out.
 pub(crate) fn swapped(c: &SwapCheck) -> String {
-    let frames = if c.frames == 1 { "1 frame".to_string() } else { format!("{} frames", c.frames) };
+    let frames = if c.runs == 1 { "1 frame".to_string() } else { format!("{} frames", c.runs) };
     match &c.equal {
         Ok(share) if *share >= 1.0 => format!("100 % equal over {frames}"),
         Ok(share) => format!("{:.2} % equal in the worst of {frames}", (share * 1e4).floor() / 100.0),

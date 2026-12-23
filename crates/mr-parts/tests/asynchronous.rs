@@ -2096,7 +2096,7 @@ fn late_open_functions_call_late_ones_as_they_stood_the_frame_before() {
         assert_eq!(got, vec![0, 1, 102, 203, 304], "b ticking on the GPU");
     }
     // `b` raised from what `t` gives, so after every function calling open functions late has
-    // run: `b` as the frame before ended needs no copy for those calling it in the frame, but for
+    // run: `b` as the run before ended needs no copy for those calling it in the frame, but for
     // `g` late over it, which takes its words at the next frame's start.
     let looped = [("b", "ticking_fed"), ("g", "give"), ("t", "take")];
     let mut fed = wired(looped, |_, [b, g, t]| {
@@ -2648,7 +2648,7 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
 #[test]
 fn a_knob_of_a_node_made_again_is_refused_naming_the_node_as_written() {
     let slow = Arc::new(Slow::default());
-    let late = "as the frame before ended";
+    let late = "as the run before ended";
     let across = "across gate 1 of b.f -> t.f";
     for (text, ids) in [
         (adds(LATE), vec![format!("b {late}")]),

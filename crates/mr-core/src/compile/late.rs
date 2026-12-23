@@ -22,7 +22,7 @@ pub(super) const LATE: usize = usize::MAX;
 pub(crate) fn carried_late(out: &crate::Port, open: bool) -> Option<String> {
     match (open, out.empty.is_some(), out.stored.is_some()) {
         (true, false, _) => Some(format!(
-            "{}, open functions whose type states no empty value (what a late or asynchronous edge holds in a frame with no value)",
+            "{}, open functions whose type states no empty value (what a late or asynchronous edge holds in a run with no value)",
             out.category_name()
         )),
         (false, _, false) => Some(format!(
@@ -113,7 +113,7 @@ pub(super) fn shadow_copies(
 
 /// The id of the node made again as node `id` ended the run before ([`Late::make_one`]).
 pub(crate) fn late_id(id: &str) -> String {
-    format!("{id} as the frame before ended")
+    format!("{id} as the run before ended")
 }
 
 /// What an input bound late carries as it stood at the end of the run before: an output's
@@ -236,7 +236,7 @@ impl Late {
                     Some(LATE) => {
                         let at = format!("{}.{}", original.id, original.decl.inputs[input].name);
                         errors.push(invalid(&at, format!(
-                            "a self-reference: the late edge into {at} carries open functions that call (through late edges) the open functions of {}, each call around the cycle asking for a frame further back, without end",
+                            "a self-reference: the late edge into {at} carries open functions that call (through late edges) the open functions of {}, each call around the cycle asking for a run further back, without end",
                             original.id
                         )));
                     }

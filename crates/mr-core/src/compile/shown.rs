@@ -17,9 +17,9 @@ impl Program {
         match &self.slots[slot].native {
             Some(v) => Ok(v),
             None if self.empty_now.contains(&slot) => {
-                Err(format!("`{name}`: nothing arrived from its producer this frame, and its type states no empty value"))
+                Err(format!("`{name}`: nothing arrived from its producer this run, and its type states no empty value"))
             }
-            None => Err(format!("`{name}` has no value before a frame")),
+            None => Err(format!("`{name}` has no value before a run")),
         }
     }
 
@@ -150,7 +150,7 @@ impl Program {
     }
 
     /// How many times the last run waited for a device (to read a value back, or to check a
-    /// unit's end).
+    /// batch's end).
     pub fn waits(&self) -> usize {
         self.waits
     }
@@ -203,10 +203,10 @@ impl Program {
         self.rounds_run
     }
 
-    /// How many units the last run made (consecutive calls on one engine holding words,
-    /// driven from its device): a unit run again, its emission having outgrown its room or a
+    /// How many batches the last run made (consecutive calls on one engine holding words,
+    /// driven from its device): a batch run again, its emission having outgrown its room or a
     /// state having grown, counted again.
-    pub fn units(&self) -> usize {
-        self.units_run
+    pub fn batches(&self) -> usize {
+        self.batches_run
     }
 }

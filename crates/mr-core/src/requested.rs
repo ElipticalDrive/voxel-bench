@@ -1,17 +1,17 @@
-//! The frame cap and the judgements of a run against a requested speed.
+//! The run cap and the judgements of a run against a requested speed.
 //!
-//! A frame is requested when the previous one has finished; under a frame cap, when the
+//! A run is requested when the previous one has finished; under a run cap, when the
 //! previous one has finished and the next cap period begins. Cap periods are a fixed grid in
 //! time from the cap's origin (period `k` begins at `origin + k / fps`, so nothing drifts): a
-//! frame finished late waits for the next period's start, and no two frames are requested in
+//! run finished late waits for the next period's start, and no two runs are requested in
 //! one period.
 //!
-//! What is requested ("60 fps") is set at run time and means one frame exactly every period:
-//! the ideal sequence of frame ends is one per period, each frame ending within the period it
+//! What is requested ("60 fps") is set at run time and means one run exactly every period:
+//! the ideal sequence of run ends is one per period, each run ending within the period it
 //! was requested in. A run is judged against it by numbers with no threshold built in:
-//! speed (the share of periods that got a frame end), timing (how late each frame ended after
+//! speed (the share of periods that got a run end), timing (how late each run ended after
 //! its period's end, zero when in time: median and worst) and consistency (the spread of the
-//! intervals between frame ends). A judgement names the circumstance it was measured under;
+//! intervals between run ends). A judgement names the circumstance it was measured under;
 //! several circumstances are judged apart ([`Pacer::under`]), never merged into one number.
 //!
 //! Times are seconds on the caller's clock ([`Clock`]): the wall ([`Wall`]) or a planted one.
@@ -34,7 +34,7 @@ impl Grid {
         if fps.is_finite() && fps > 0.0 {
             Ok(Grid { fps, origin })
         } else {
-            Err(format!("a rate of {fps} frames per second cannot be requested"))
+            Err(format!("a rate of {fps} runs per second cannot be requested"))
         }
     }
 
@@ -62,7 +62,7 @@ impl Grid {
     }
 }
 
-/// The record of a run: when each frame was requested and finished and under which
+/// The record of a run: when each run was requested and finished and under which
 /// circumstance, the cap pacing the requests and the rate requested, if any.
 #[derive(Clone, Debug)]
 pub struct Pacer {
@@ -76,15 +76,15 @@ pub struct Pacer {
     last_period: Option<u64>,
     last_finish: Option<f64>,
     pending: Option<(f64, usize)>,
-    /// Every circumstance met, in order; frames are requested under the last one named.
+    /// Every circumstance met, in order; runs are requested under the last one named.
     circumstances: Vec<Circumstance>,
     current: usize,
-    /// Per frame since the record was last taken: requested, finished, circumstance.
-    frames: Vec<(f64, f64, usize)>,
+    /// Per run since the record was last taken: requested, finished, circumstance.
+    runs: Vec<(f64, f64, usize)>,
 }
 
 impl Pacer {
-    /// A pacer under cap `cap` judging against `want` (frames per second each), its frames
+    /// A pacer under cap `cap` judging against `want` (runs per second each), its runs
     /// under `circumstance` until another is named; refused for a rate that cannot be
     /// requested.
     pub fn new(cap: Option<f64>, want: Option<f64>, circumstance: Circumstance) -> Result<Pacer, String> {
@@ -101,7 +101,7 @@ impl Pacer {
             pending: None,
             circumstances: vec![circumstance],
             current: 0,
-            frames: vec![],
+            runs: vec![],
         })
     }
 
@@ -115,12 +115,12 @@ impl Pacer {
         self.want
     }
 
-    /// The circumstance frames are requested under now.
+    /// The circumstance runs are requested under now.
     pub fn circumstance(&self) -> &Circumstance {
         &self.circumstances[self.current]
     }
 
-    /// Frames from the next request on are under `circumstance` (the cap's grid goes on).
+    /// Runs from the next request on are under `circumstance` (the cap's grid goes on).
     pub fn under(&mut self, circumstance: Circumstance) {
         self.current = match self.circumstances.iter().position(|c| *c == circumstance) {
             Some(i) => i,
@@ -132,14 +132,14 @@ impl Pacer {
     }
 
     /// Starts over under cap `cap` and against `want`, under the circumstance named last:
-    /// grids begin at the next request, the record is emptied, a frame still under way is not
+    /// grids begin at the next request, the record is emptied, a run still under way is not
     /// recorded.
     pub fn set(&mut self, cap: Option<f64>, want: Option<f64>) -> Result<(), String> {
         *self = Pacer::new(cap, want, self.circumstance().clone())?;
         Ok(())
     }
 
-    /// When the next frame may be requested: `None` while one is under way; at once (`0`)
+    /// When the next run may be requested: `None` while one is under way; at once (`0`)
     /// before the first; else when the last finished, under a cap the start of the first cap
     /// period beginning then that follows the last request's period.
     pub fn due(&self) -> Option<f64> {
@@ -155,7 +155,7 @@ impl Pacer {
         })
     }
 
-    /// A frame requested at `t`.
+    /// A run requested at `t`.
     pub fn requested(&mut self, t: f64) {
         if let Some(fps) = self.cap {
             let g = *self.cap_grid.get_or_insert(Grid { fps, origin: t });
@@ -167,23 +167,23 @@ impl Pacer {
         self.pending = Some((t, self.current));
     }
 
-    /// The frame under way finished at `t` (nothing when none is).
+    /// The run under way finished at `t` (nothing when none is).
     pub fn finished(&mut self, t: f64) {
         if let Some((r, c)) = self.pending.take() {
-            self.frames.push((r, t, c));
+            self.runs.push((r, t, c));
             self.last_finish = Some(t);
         }
     }
 
-    /// The frames recorded: requested, finished, and the index of their circumstance.
-    pub fn frames(&self) -> &[(f64, f64, usize)] {
-        &self.frames
+    /// The runs recorded: requested, finished, and the index of their circumstance.
+    pub fn runs(&self) -> &[(f64, f64, usize)] {
+        &self.runs
     }
 
     /// The record judged and emptied (the grids go on), as [`Pacer::judge`].
     pub fn take(&mut self) -> Vec<Judgement> {
         let judged = self.judge();
-        self.frames.clear();
+        self.runs.clear();
         judged
     }
 
@@ -194,16 +194,16 @@ impl Pacer {
             return vec![];
         };
         (0..self.circumstances.len())
-            .filter_map(|c| judge(&g, &self.frames, c, &self.circumstances[c]))
+            .filter_map(|c| judge(&g, &self.runs, c, &self.circumstances[c]))
             .collect()
     }
 }
 
-/// The frames of circumstance `c` judged against `g`, over each stretch of consecutive frames
+/// The runs of circumstance `c` judged against `g`, over each stretch of consecutive runs
 /// under it; `None` without one.
-fn judge(g: &Grid, frames: &[(f64, f64, usize)], c: usize, circumstance: &Circumstance) -> Option<Judgement> {
+fn judge(g: &Grid, runs: &[(f64, f64, usize)], c: usize, circumstance: &Circumstance) -> Option<Judgement> {
     let (mut periods, mut served, mut late, mut intervals) = (0, 0, vec![], vec![]);
-    for stretch in frames.chunk_by(|a, b| a.2 == b.2).filter(|s| s[0].2 == c) {
+    for stretch in runs.chunk_by(|a, b| a.2 == b.2).filter(|s| s[0].2 == c) {
         let (first, last) = (stretch[0], stretch[stretch.len() - 1]);
         periods += g.period_of(last.1) - g.period_of(first.0) + 1;
         let mut ends: Vec<u64> = stretch.iter().map(|f| g.period_of(f.1)).collect();
@@ -220,7 +220,7 @@ fn judge(g: &Grid, frames: &[(f64, f64, usize)], c: usize, circumstance: &Circum
     Some(Judgement {
         circumstance: circumstance.clone(),
         want: g.fps,
-        frames: late.len(),
+        runs: late.len(),
         periods,
         served,
         late_median: median(&late),
@@ -264,21 +264,21 @@ impl fmt::Display for Circumstance {
 pub struct Judgement {
     /// What it was measured under.
     pub circumstance: Circumstance,
-    /// The rate requested, frames per second.
+    /// The rate requested, runs per second.
     pub want: f64,
-    /// The frames the run produced.
-    pub frames: usize,
-    /// The requested periods spent under the circumstance: per stretch of its frames, from the
+    /// The runs the run produced.
+    pub runs: usize,
+    /// The requested periods spent under the circumstance: per stretch of its runs, from the
     /// first request's period to the last end's.
     pub periods: u64,
-    /// Of those, the periods some frame ended in.
+    /// Of those, the periods some run ended in.
     pub served: u64,
-    /// How late frames ended after the end of the period they were requested in (0 when in
+    /// How late runs ended after the end of the period they were requested in (0 when in
     /// time).
     pub late_median: f64,
-    /// The largest lateness of a frame end, seconds.
+    /// The largest lateness of a run end, seconds.
     pub late_worst: f64,
-    /// The intervals between successive frame ends: median, standard deviation, max - min.
+    /// The intervals between successive run ends: median, standard deviation, max - min.
     pub interval_median: f64,
     /// The standard deviation of the intervals, seconds.
     pub interval_spread: f64,
@@ -287,7 +287,7 @@ pub struct Judgement {
 }
 
 impl Judgement {
-    /// The share of periods that got a frame.
+    /// The share of periods that got a run.
     pub fn speed(&self) -> f64 {
         self.served as f64 / self.periods as f64
     }
@@ -310,8 +310,8 @@ impl fmt::Display for Judgement {
         let ms = |s: f64| s * 1e3;
         write!(
             f,
-            "{} against {} fps: speed {:.1} % ({} of {} periods got a frame); timing: late by median {:.3} ms, worst {:.3} ms; \
-             consistency: intervals median {:.3} ms, spread {:.3} ms (sd), range {:.3} ms; {} frames",
+            "{} against {} fps: speed {:.1} % ({} of {} periods got a run); timing: late by median {:.3} ms, worst {:.3} ms; \
+             consistency: intervals median {:.3} ms, spread {:.3} ms (sd), range {:.3} ms; {} runs",
             self.circumstance,
             self.want,
             100.0 * self.speed(),
@@ -322,7 +322,7 @@ impl fmt::Display for Judgement {
             ms(self.interval_median),
             ms(self.interval_spread),
             ms(self.interval_range),
-            self.frames
+            self.runs
         )
     }
 }
@@ -364,19 +364,19 @@ impl Clock for Wall {
     }
 }
 
-/// Runs `frames` frames paced by `pacer` on `clock`: each requested when due, `frame` given the
+/// Runs `runs` runs paced by `pacer` on `clock`: each requested when due, `run` given the
 /// clock (a planted one advances it), its end recorded.
 pub fn paced<C: Clock>(
     pacer: &mut Pacer,
     clock: &mut C,
-    frames: usize,
-    mut frame: impl FnMut(&mut C) -> Result<(), String>,
+    runs: usize,
+    mut run: impl FnMut(&mut C) -> Result<(), String>,
 ) -> Result<(), String> {
-    for _ in 0..frames {
-        let due = pacer.due().expect("no frame under way");
+    for _ in 0..runs {
+        let due = pacer.due().expect("no run under way");
         clock.wait_until(due);
         pacer.requested(clock.now());
-        frame(clock)?;
+        run(clock)?;
         pacer.finished(clock.now());
     }
     Ok(())

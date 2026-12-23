@@ -160,8 +160,8 @@ pub struct Status {
     /// The functions the last run called, in order, as `node.function`, each as often as it ran
     /// ([`Program::ran`]).
     pub ran: Vec<String>,
-    /// The units the last run made ([`Program::units`]).
-    pub units: usize,
+    /// The batches the last run made ([`Program::batches`]).
+    pub batches: usize,
     /// With the option `time_functions`, the wall time of each function the last run called,
     /// as `node.function`; none: run on a device, not measured ([`Program::times`]).
     pub times: Vec<(String, Option<Duration>)>,
@@ -210,7 +210,7 @@ impl Status {
             switching: program.switching(),
             waits: program.waits(),
             ran: program.ran(),
-            units: program.units(),
+            batches: program.batches(),
             times: program.times(),
             parts: program.parts(),
             shot: program.shot_time(),
@@ -276,7 +276,7 @@ impl Status {
             switching: None,
             waits: 0,
             ran: vec![],
-            units: 0,
+            batches: 0,
             times: vec![],
             parts: vec![],
             shot: None,

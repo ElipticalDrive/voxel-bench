@@ -128,7 +128,7 @@ impl std::fmt::Display for EdgeShown {
 
 /// What an asynchronous edge from the caller's part into a producer does with values left untaken.
 pub const REPLACES: &str =
-    "from the frame: when `waiting` values wait untaken, its newest replaces the oldest, the number replaced counted";
+    "from the caller's run: when `waiting` values wait untaken, its newest replaces the oldest, the number replaced counted";
 
 impl EdgeShown {
     /// Whether the two parts an asynchronous edge joins run as one, and how it came out there, or
@@ -150,10 +150,10 @@ impl std::fmt::Display for EdgeHow {
             EdgeHow::Called(None) => write!(f, "called at run time"),
             EdgeHow::Called(Some(why)) => write!(f, "called at run time (not compiled in: {why})"),
             EdgeHow::Iterated => write!(f, "iterated, read in the next round"),
-            EdgeHow::Late => write!(f, "late, read in the next frame"),
+            EdgeHow::Late => write!(f, "late, read in the next run"),
             EdgeHow::Asynchronous { waiting } => write!(
                 f,
-                "asynchronous, each value read in the frame it arrives, waiting={}",
+                "asynchronous, each value read in the run it arrives, waiting={}",
                 waiting.map_or("inf".into(), |n| n.to_string())
             ),
         }

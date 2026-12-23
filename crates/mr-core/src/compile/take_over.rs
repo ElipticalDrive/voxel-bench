@@ -252,7 +252,7 @@ impl Program {
     /// it anew fails (in the caller's part or in any producer).
     pub fn observe(&mut self, edge: usize, name: Option<&str>) -> Result<(), String> {
         let Some((mut graph, options)) = self.source.clone() else {
-            return Err("a producer's program is observed through the program holding the frame".into());
+            return Err("a producer's program is observed through the program holding the run".into());
         };
         let e = graph.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);

@@ -1135,10 +1135,10 @@ fn run(args: &[String]) -> Result<(), String> {
             for c in program.swap_checks() {
                 match &c.equal {
                     Ok(share) => println!(
-                        "  fused {} against unfused before the swap: {:.4} % equal ({} frames)",
+                        "  fused {} against unfused before the swap: {:.4} % equal ({} runs)",
                         c.function,
                         share * 100.0,
-                        c.frames
+                        c.runs
                     ),
                     Err(why) => {
                         println!("  fused {} not compared before the swap: {why}", c.function)

@@ -648,14 +648,14 @@ fn build_in(m: &mut In) -> io::Result<BuildCost> {
 }
 
 fn swap_out(m: Out, c: &SwapCheck) -> Out {
-    let m = m.str(&c.function).u32(c.frames);
+    let m = m.str(&c.function).u32(c.runs);
     result(m, &c.equal, |m, e| m.f64(*e), |m, why| m.str(why))
 }
 
 fn swap_in(m: &mut In) -> io::Result<SwapCheck> {
     Ok(SwapCheck {
         function: m.str()?,
-        frames: m.u32()?,
+        runs: m.u32()?,
         equal: results(m, |m| m.f64(), |m| m.str())?,
     })
 }
@@ -720,7 +720,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m, &s.stated, |m, s| m.str(&s.node).str(&s.api).str(&s.case).str(&s.mode));
     let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
     let m = option(strings_out(counts_out(m, &s.arrived), &s.state_inputs), &s.switching, switching_out).u64(s.waits as u64);
-    let m = strings_out(m, &s.ran).u64(s.units as u64);
+    let m = strings_out(m, &s.ran).u64(s.batches as u64);
     let nanos = |m: Out, t: &Duration| m.u64(t.as_nanos() as u64);
     let m = count(m, &s.times, |m, (f, t): &(String, Option<Duration>)| option(m.str(f), t, nanos));
     let m = option(count(m, &s.parts, |m, (n, t): &(String, Duration)| nanos(m.str(n), t)), &s.shot, nanos);
@@ -752,7 +752,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         switching: optional(m, switching_in)?,
         waits: m.u64()? as usize,
         ran: strings_in(m)?,
-        units: m.u64()? as usize,
+        batches: m.u64()? as usize,
         times: list(m, |m| Ok((m.str()?, optional(m, |m| Ok(Duration::from_nanos(m.u64()?)))?)))?,
         parts: list(m, |m| Ok((m.str()?, Duration::from_nanos(m.u64()?))))?,
         shot: optional(m, |m| Ok(Duration::from_nanos(m.u64()?)))?,

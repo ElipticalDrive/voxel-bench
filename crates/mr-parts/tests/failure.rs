@@ -688,7 +688,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
                             images = frame(p, SCREEN).unwrap_or_else(|f| panic!("{what}, {when}: {f}"));
                         }
                         let one_colour = images.iter().all(|(_, i)| i.rgb.iter().all(|c| *c == i.rgb[0]));
-                        let got: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
+                        let got: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.runs, c.equal.clone())).collect();
                         println!("{what}, {when}: {got:?}");
                         if checks == 0 {
                             assert!(got.is_empty(), "{what}, {when}: {got:?}");

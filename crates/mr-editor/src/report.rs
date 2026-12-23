@@ -105,7 +105,7 @@ fn judged(j: &Judgement) -> Vec<Cell> {
         Cell { tip: format!("{} of {} periods got a frame", j.served, j.periods), ..Cell::new(format!("{:.1}", 100.0 * j.speed())) },
         several(&[j.late_median, j.late_worst]),
         several(&[j.interval_median, j.interval_spread, j.interval_range]),
-        Cell::new(j.frames.to_string()),
+        Cell::new(j.runs.to_string()),
     ]
 }
 
@@ -172,7 +172,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         arrived,
         waits,
         ran,
-        units,
+        batches,
         // Shown on the canvas's boxes (the heat map) and in the Cost pane, not in the report.
         times: _,
         parts: _,
@@ -194,7 +194,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
     let counts: [(&str, u64, &str); 5] = [
         ("device waits", *waits as u64, "in the last frame"),
         ("functions run", ran.len() as u64, "in the last frame"),
-        ("units run", *units as u64, "in the last frame"),
+        ("batches run", *batches as u64, "in the last frame"),
         ("bytes passed on by gates", *relayed, "by all gates of its process"),
         ("pieces dropped by gates", *dropped, "by all gates of its process"),
     ];

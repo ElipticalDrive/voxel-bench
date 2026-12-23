@@ -132,7 +132,7 @@ impl Io<'_> {
     /// The value on input `i`, of the type the input declares.
     pub fn input<T: Any>(&self, i: usize) -> &T {
         self.input_if::<T>(i)
-            .unwrap_or_else(|| panic!("input {i} has no value this frame"))
+            .unwrap_or_else(|| panic!("input {i} has no value this run"))
     }
     /// The value on input `i` if it is connected (an optional or alternative input).
     pub fn input_if<T: Any>(&self, i: usize) -> Option<&T> {
@@ -255,7 +255,7 @@ impl<'a> Group<'a> {
     /// The value bound at `k` ([`crate::Bind::Input`]).
     pub fn input<T: Any>(&self, k: usize) -> &'a T {
         self.input_if(k)
-            .unwrap_or_else(|| panic!("binding {k} has no value this frame"))
+            .unwrap_or_else(|| panic!("binding {k} has no value this run"))
     }
     /// The value bound at `k` if its input is connected.
     pub fn input_if<T: Any>(&self, k: usize) -> Option<&'a T> {

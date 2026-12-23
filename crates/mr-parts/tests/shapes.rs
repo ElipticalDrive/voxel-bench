@@ -825,7 +825,7 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
         let mut p = Program::compile_with(&fused_graph(true, split, "tally"), &lib, options).unwrap();
         outputs(&mut p);
         outputs(&mut p);
-        let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.frames, c.equal.clone())).collect();
+        let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.runs, c.equal.clone())).collect();
         assert_eq!(checks.len(), 3, "{checks:?}");
         for (f, frames, equal) in checks {
             assert_eq!(frames, 1, "{f}");
@@ -1020,7 +1020,7 @@ fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
         println!("{}", e[0]);
         assert_eq!(e[0].at, "d");
         assert!(
-            e[0].reason.contains("mismatch of facts: `total` runs once a frame and has no index, but states it reads input `v` at its own index"),
+            e[0].reason.contains("mismatch of facts: `total` runs once a run and has no index, but states it reads input `v` at its own index"),
             "{e:?}"
         );
         e[0].reason.clone()

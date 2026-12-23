@@ -428,7 +428,7 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
             })
         {
             return Err(format!(
-                "mismatch of facts: `{}` runs once a frame and has no index, but states it reads input `{}` at its own index (it reads the whole of an input: at any index)",
+                "mismatch of facts: `{}` runs once a run and has no index, but states it reads input `{}` at its own index (it reads the whole of an input: at any index)",
                 f.name, c.inputs[input].name
             ));
         }
@@ -436,7 +436,7 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
             && (f.domain != Domain::Once || f.writes != [Write::State] || !(0.0..=1.0).contains(&chooses.spread))
         {
             return Err(format!(
-                "mismatch of facts: `{}` states that its state only chooses among equally good samplings, which a once-a-frame function writing only state states, with a spread from 0 to 1",
+                "mismatch of facts: `{}` states that its state only chooses among equally good samplings, which a once-a-run function writing only state states, with a spread from 0 to 1",
                 f.name
             ));
         }

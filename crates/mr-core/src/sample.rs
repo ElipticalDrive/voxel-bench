@@ -13,7 +13,7 @@
 //! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
 //! closing one sometimes `late`, or `async` where its input takes that; an input carrying
 //! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
-//! its node within the frame (an iterated edge closing none is refused as a type mismatch). A
+//! its node within the run (an iterated edge closing none is refused as a type mismatch). A
 //! generator is never a node: one with nothing to read, giving a stored value, is an input node
 //! instead, fed values of its kind by the caller ([`Feeds`]); any other is not drawn. The graph shows
 //! some of its stored outputs, unread ones first.
@@ -101,7 +101,7 @@ fn leads(g: &Graph, from: &str, to: &str) -> bool {
     reaches(g, from, to, |_| true)
 }
 
-/// Whether node `from` leads to node `to` within one frame: through plain edges only, not late,
+/// Whether node `from` leads to node `to` within one run: through plain edges only, not late,
 /// asynchronous or iterated ones.
 fn leads_in_run(g: &Graph, from: &str, to: &str) -> bool {
     reaches(g, from, to, |e| !e.late && !e.asynchronous && !e.iterated)
@@ -187,7 +187,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
     let mut rng = Rng(seed ^ attempt.wrapping_mul(0xd1b5_4a32_d192_ed03));
     // Module doc.
     let joined = seed.is_multiple_of(2);
-    // One in how many edges that could be in this frame is late.
+    // One in how many edges that could be in this run is late.
     let late = if joined { 32 } else { 8 };
     let size = 2 + rng.below(nodes - 1);
     let mut g = Graph::default();
@@ -396,7 +396,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
 
 /// Sizes (width, height) for a graph sampled from `seed` to run at, `steps` of them one after
 /// the other, each side at most `most`: per step one of each of `inputs` inputs stating a size,
-/// mostly the same (the frame's), sometimes one of its own. A step's is any other, the one
+/// mostly the same (the run's), sometimes one of its own. A step's is any other, the one
 /// before turned (as many elements in another shape), the one before with one side changed, or
 /// a side of none to two.
 pub fn sizes(seed: u64, steps: usize, inputs: usize, most: u32) -> Vec<Vec<[u32; 2]>> {
@@ -421,7 +421,7 @@ pub fn sizes(seed: u64, steps: usize, inputs: usize, most: u32) -> Vec<Vec<[u32;
         .collect()
 }
 
-/// Values for the input nodes of a graph, frame by frame, as the generators of the library make
+/// Values for the input nodes of a graph, run by run, as the generators of the library make
 /// them: each input fed by the first generator with nothing to read giving its type, seeded,
 /// run as a program of its own whose value holds exactly the parts the input holds
 /// ([`Program::input_element`]).
@@ -469,7 +469,7 @@ impl Feeds {
         Ok(all)
     }
 
-    /// Sets each input of `program` to its next value (from the next frame).
+    /// Sets each input of `program` to its next value (from the next run).
     pub fn feed(&mut self, program: &mut Program) -> Result<(), String> {
         for (name, element, words) in self.values().map_err(|f| f.to_string())? {
             program.set_input(&name, &element, words)?;

@@ -1556,7 +1556,7 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
             for s in p.swap_checks() {
                 let function = named(&s.function);
                 match &s.equal {
-                    Ok(_) if s.frames == 0 => {}
+                    Ok(_) if s.runs == 0 => {}
                     Ok(1.0) => _ = built.insert(function),
                     Ok(x) => failed.push(format!("{said}: {} built gives {x} of what it gives unfused\n{graph}", s.function)),
                     Err(why) => _ = beside.insert(format!("{function}: {why}")),

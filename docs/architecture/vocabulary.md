@@ -45,6 +45,7 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 | **API** | The interface by which software speaks to a device's hardware (scalar code, WGSL through wgpu, AVX2, AVX-512). Rasterisation is a technique, not an API: it is a node type or a group of them, whose code uses the hardware rasteriser through an API that reaches it (owner, 2026-11-29); **◇** likewise hardware ray queries. |
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. |
 | **Unit** | A domain of control in the topology: a CPU or a group of CPUs, or a GPU's domain of control (owner, 2026-12-21). |
+| **Batch** | **◇** Consecutive calls on one device engine, driven from its device; its checks are made once at its end. Not a unit of the topology. |
 | **Shader** | Code run on a GPU. (*Kernel* is not used for it, nor for anything else: a node walking rays through a structure is a *walk*.) |
 
 **The system**

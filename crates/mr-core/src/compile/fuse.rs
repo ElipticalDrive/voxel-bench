@@ -185,7 +185,7 @@ fn refused(
         w.reads.iter().all(|r| matches!(r, Read::Input { how: Access::AtOwn | Access::Calls, .. }));
     let engine = &engines[exec[n][0]];
     if plan.late.contains_key(&slot) {
-        Some("late: its value is the previous frame's".to_string())
+        Some("late: its value is the previous run's".to_string())
     } else if plan.copies.contains_key(&slot) {
         Some("fed by an iterated edge: its first value is a copy".to_string())
     } else if !on {

@@ -855,7 +855,7 @@ fn fusion_off_and_on_agree() {
             let shown: Vec<_> = p
                 .swap_checks()
                 .iter()
-                .map(|c| (c.function.as_str(), c.frames, c.equal.clone()))
+                .map(|c| (c.function.as_str(), c.runs, c.equal.clone()))
                 .collect();
             let expected = if checks == 0 {
                 vec![]

@@ -87,7 +87,7 @@ impl<'v, T: Any> Arg<'v> for &'v T {
     type Held = Held<'v, T>;
     fn hold(value: Option<&'v Value>, how: Access, stored: Option<&'v Stored>) -> Held<'v, T> {
         let ty = std::any::type_name::<T>;
-        let v = value.unwrap_or_else(|| panic!("an input read as `{}` has no value this frame", ty()));
+        let v = value.unwrap_or_else(|| panic!("an input read as `{}` has no value this run", ty()));
         match how {
             Access::AtOwn => {
                 let elements = stored.and_then(|s| s.elements);

@@ -324,7 +324,7 @@ impl Program {
     }
 
     /// Whether the items in `slot` are none: by the count of its value held as words (known
-    /// after its unit's end check), else of its Rust value through its stored form.
+    /// after its batch's end check), else of its Rust value through its stored form.
     pub(super) fn is_empty(&self, slot: usize) -> bool {
         let s = &self.slots[slot];
         match (&s.native, s.held.first()) {

@@ -1,7 +1,7 @@
-//! The frame cap and the judgements against a requested speed, on a planted clock: frame
+//! The run cap and the judgements against a requested speed, on a planted clock: run
 //! durations are planted, nothing depends on the machine's speed. A renderer always in time
-//! judges perfect; one taking 1.5 periods every frame gets every second period and says so; a
-//! jittering one keeps speed but loses consistency; the cap never requests a frame before its
+//! judges perfect; one taking 1.5 periods every run gets every second period and says so; a
+//! jittering one keeps speed but loses consistency; the cap never requests a run before its
 //! period begins and never two in one period; two circumstances are reported apart.
 use mr_core::requested::{Circumstance, Clock, Grid, Judgement, Pacer, paced};
 
@@ -49,7 +49,7 @@ fn near(a: f64, b: f64) -> bool {
 fn always_in_time_judges_perfect() {
     let (_, j) = run(Some(FPS), 0.25, &[0.4; 60]);
     eprintln!("{j}");
-    assert_eq!((j.served, j.periods, j.frames), (60, 60, 60));
+    assert_eq!((j.served, j.periods, j.runs), (60, 60, 60));
     assert!(near(j.speed(), 1.0));
     assert!(near(j.late_worst, 0.0) && near(j.late_median, 0.0));
     assert!(near(j.interval_median, P), "{}", j.interval_median);
@@ -63,8 +63,8 @@ fn one_and_a_half_periods_gets_every_second_period() {
     assert_eq!((j.served, j.periods), (30, 60));
     assert!(near(j.speed(), 0.5));
     assert!(near(j.late_median, 0.5 * P) && near(j.late_worst, 0.5 * P));
-    // Late frames wait for the next period: every request two periods after the last.
-    for w in pacer.frames().windows(2) {
+    // Late runs wait for the next period: every request two periods after the last.
+    for w in pacer.runs().windows(2) {
         assert!(near(w[1].0 - w[0].0, 2.0 * P));
     }
     assert!(near(j.interval_median, 2.0 * P) && j.interval_spread < 1e-9);
@@ -86,7 +86,7 @@ fn jitter_keeps_speed_loses_consistency() {
 #[test]
 fn uncapped_requests_at_once_and_is_judged_alike() {
     let (pacer, j) = run(None, 0.0, &[1.5; 20]);
-    for w in pacer.frames().windows(2) {
+    for w in pacer.runs().windows(2) {
         assert_eq!(w[1].0, w[0].1, "requested as the last finished");
     }
     // Ends at 1.5, 3, 4.5, ... periods: two of every three periods get one.
@@ -99,17 +99,17 @@ fn the_cap_never_requests_early_nor_twice_in_a_period() {
     let durations: Vec<f64> = (0..400).map(|i| [0.0, 0.01, 0.999, 1.0, 1.001, 2.5, 0.3, 3.0][i % 8] * (1.0 + (i % 5) as f64 * 0.1)).collect();
     for start in [0.0, 0.123, 7.0] {
         let (pacer, _) = run(Some(FPS), start, &durations);
-        let grid = Grid::new(FPS, pacer.frames()[0].0).unwrap();
+        let grid = Grid::new(FPS, pacer.runs()[0].0).unwrap();
         let mut last = None;
-        for (i, &(r, _, _)) in pacer.frames().iter().enumerate() {
+        for (i, &(r, _, _)) in pacer.runs().iter().enumerate() {
             let k = grid.period_of(r);
-            assert!(near(r, grid.start(k)), "frame {i} requested at {r}, not where its period begins");
-            assert!(last.is_none_or(|l| k > l), "frame {i}: a second request in period {k}");
+            assert!(near(r, grid.start(k)), "run {i} requested at {r}, not where its period begins");
+            assert!(last.is_none_or(|l| k > l), "run {i}: a second request in period {k}");
             if i > 0 {
-                let prev = pacer.frames()[i - 1].1;
-                assert!(r >= prev, "frame {i} requested before the last finished");
+                let prev = pacer.runs()[i - 1].1;
+                assert!(r >= prev, "run {i} requested before the last finished");
                 // The first period beginning once the last finished, after the last request's.
-                assert!(grid.start(k - 1) < prev || last == Some(k - 1), "frame {i} waited a period too long");
+                assert!(grid.start(k - 1) < prev || last == Some(k - 1), "run {i} waited a period too long");
             }
             last = Some(k);
         }
@@ -127,7 +127,7 @@ fn grid_does_not_drift() {
 
 #[test]
 fn two_circumstances_are_reported_apart() {
-    // A path through two views, in stretches of ten frames: in time in the first, 1.5
+    // A path through two views, in stretches of ten runs: in time in the first, 1.5
     // periods in the second; one cap grid throughout.
     let mut pacer = Pacer::new(Some(FPS), Some(FPS), here("first view")).unwrap();
     let mut clock = Planted::default();
@@ -146,7 +146,7 @@ fn two_circumstances_are_reported_apart() {
     }
     assert_eq!(all.len(), 2);
     assert_eq!((all[0].circumstance.name.as_str(), all[1].circumstance.name.as_str()), ("first view", "second view"));
-    assert_eq!((all[0].frames, all[1].frames), (20, 20));
+    assert_eq!((all[0].runs, all[1].runs), (20, 20));
     assert_eq!((all[0].served, all[0].periods), (20, 20), "the second view's periods not counted in the first's");
     assert_eq!((all[1].served, all[1].periods), (20, 40));
     assert!(near(all[0].late_worst, 0.0) && near(all[1].late_worst, 0.5 * P));

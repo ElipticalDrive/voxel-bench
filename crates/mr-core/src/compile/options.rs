@@ -113,13 +113,13 @@ options! {
             doc "apply the fusion rules; off, every function runs with its outputs stored, whatever the graph's edges ask";
         /// When fused code is built ([`Builds`]).
         builds: Builds = 0.0, words "builds", says ["", ""],
-            doc "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first frame";
+            doc "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first run";
         /// On how many runs built code is run beside the dynamic form it replaces and their
         /// outputs compared (`Program::swap_checks`): built in the background (before the swap),
         /// built before the first run (from it), rebuilt for a knob change (from the next run).
         /// 0: none, at no cost. A difference is shown, not refused.
         swap_checks: u32 = 1.0, words "swap checks", says ["", ""],
-            doc "on how many frames built code is run beside the dynamic form it replaces and their outputs compared; 0: none";
+            doc "on how many runs built code is run beside the dynamic form it replaces and their outputs compared; 0: none";
         /// Build for the machine the program runs on, with its own instruction set (on by
         /// default). Off, an API that chooses an instruction set builds for any machine of this
         /// one's architecture. Every valid graph runs either way.
@@ -128,11 +128,11 @@ options! {
         /// Make every gated plain edge asynchronous where its input takes asynchronous edges
         /// (off by default); the edge report says which edges it changed and which it could not.
         gates_async: bool = 0.0, words "gates async", says ["gates as written", "gates async"],
-            doc "make every gated edge in the frame asynchronous where its input takes asynchronous edges";
+            doc "make every gated edge asynchronous where its input takes asynchronous edges";
         /// Skip a pure function reading what it read when it last ran, its outputs keeping last
         /// run's values (on by default). Off, every function scheduled runs in every run.
         skip_unchanged: bool = 1.0, words "skip unchanged", says ["", "unchanged run"],
-            doc "skip a pure function reading what it read when it last ran, its outputs keeping their values; off, every function runs every frame";
+            doc "skip a pure function reading what it read when it last ran, its outputs keeping their values; off, every function runs each time";
         /// Remove from the code a back end makes what the values known when it is made decide
         /// (on by default). Off, the code is left as made; no result changes either way.
         fold: bool = 1.0, words "fold", says ["", "unfolded code"],
@@ -149,7 +149,7 @@ options! {
         /// Measure the wall time of each function run in the process's own code (off by
         /// default): `Program::times`. Off, nothing is measured and nothing is paid for it.
         time_functions: bool = 0.0, words "time functions", says ["", "functions timed"],
-            doc "measure the wall time of each function the last frame ran in the process's own code; one on a device is said not measured";
+            doc "measure the wall time of each function the last run ran in the process's own code; one on a device is said not measured";
         /// Run the producers of asynchronous edges on the caller's thread, after each run of its
         /// part, each once at most, in the order of the graph's parts (off by default): the same
         /// inputs give the same order of runs. Off, the scheduler runs each part when what it needs

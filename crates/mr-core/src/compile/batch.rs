@@ -1,4 +1,4 @@
-//! Units: consecutive calls on one engine holding words, driven from its device.
+//! Batches: consecutive calls on one engine holding words, driven from its device.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,8 +6,8 @@ use std::sync::Arc;
 use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
 use super::{Crossing, Held, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
-/// A count of items a unit's call wrote on the device, for the unit's later calls: the counter
-/// (one word), the room it may not exceed, and which of the unit's emissions it is.
+/// A count of items a batch's call wrote on the device, for the batch's later calls: the counter
+/// (one word), the room it may not exceed, and which of the batch's emissions it is.
 #[derive(Clone)]
 struct Counted {
     counter: Buf,
@@ -15,7 +15,7 @@ struct Counted {
     emission: usize,
 }
 
-/// What the calls of a unit wrote for its end: the counts its items are read by, and each
+/// What the calls of a batch wrote for its end: the counts its items are read by, and each
 /// emission's slot and counter.
 #[derive(Default)]
 struct Written {
@@ -23,7 +23,7 @@ struct Written {
     emissions: Vec<(usize, Buf)>,
 }
 
-/// What a call of a unit writes, by slot.
+/// What a call of a batch writes, by slot.
 #[derive(Default)]
 struct Outs {
     /// Each output's buffer, its number of elements, and whether the call scatters into it.
@@ -32,7 +32,7 @@ struct Outs {
     emitted: Vec<(usize, Buf, usize)>,
 }
 
-/// What a unit's end reads, in the order read: each emission's counter, the bindings its checks
+/// What a batch's end reads, in the order read: each emission's counter, the bindings its checks
 /// decide on, the values the host reads.
 struct EndReads {
     buffers: Vec<(Buf, usize)>,
@@ -46,18 +46,18 @@ struct EndReads {
 
 impl Program {
     /// Runs `calls` (functions of nodes, none open) on engine `e`, which holds words, as one
-    /// unit driven from its device: counts the device wrote stay there, and the checks are made
-    /// at the end in one wait. When an emission outgrew its room or a state grew, the unit runs
+    /// batch driven from its device: counts the device wrote stay there, and the checks are made
+    /// at the end in one wait. When an emission outgrew its room or a state grew, the batch runs
     /// again: from each state it wrote as it started, except the grown ones, whose own code
     /// moved their contents across.
-    pub(super) fn unit(&mut self, e: usize, calls: &[(usize, usize)], rows: [u32; 2]) {
+    pub(super) fn batch(&mut self, e: usize, calls: &[(usize, usize)], rows: [u32; 2]) {
         let mut writers: Vec<usize> = vec![];
         for &(n, f) in calls {
             if self.plan.nodes[n].decl.functions[f].writes_state() && !writers.contains(&n) {
                 writers.push(n);
             }
         }
-        // Every state the unit binds made current here first, so none crosses from another
+        // Every state the batch binds made current here first, so none crosses from another
         // engine (a wait) between its calls.
         for &(n, f) in calls {
             for b in self.built[&(n, f, e)].1.clone() {
@@ -68,7 +68,7 @@ impl Program {
         }
         let fed = self.fed_to(e, calls);
         loop {
-            self.units_run += 1;
+            self.batches_run += 1;
             for (slot, held) in &fed {
                 let extent = self.slots[*slot].extent;
                 self.slots[*slot] = Slot { native: None, held: held.clone(), extent };
@@ -131,8 +131,8 @@ impl Program {
     }
 
     /// The slots `calls` read as they hold a value already and write (a value fed back to the
-    /// next round), put on engine `e`, with what each holds: read as it was before the unit when
-    /// the unit runs again.
+    /// next round), put on engine `e`, with what each holds: read as it was before the batch when
+    /// the batch runs again.
     fn fed_to(&mut self, e: usize, calls: &[(usize, usize)]) -> Vec<(usize, Vec<Held>)> {
         let nodes = &self.plan.nodes;
         let mut both: Vec<usize> = calls
@@ -170,7 +170,7 @@ impl Program {
             .collect()
     }
 
-    /// What is read at the end of the unit `calls` on engine `e`: each emission's count, the
+    /// What is read at the end of the batch `calls` on engine `e`: each emission's count, the
     /// bindings each state's growth decides on, those a node's code marks a refusal in; then
     /// the values written here that the host reads.
     fn end_reads(&self, e: usize, calls: &[(usize, usize)], writers: &[usize], done: &Written) -> EndReads {
@@ -207,7 +207,7 @@ impl Program {
     }
 
     /// Refuses where the code of one of `refusers` on engine `e` marked so, by the bindings
-    /// `read` (node, binding) at the unit's end.
+    /// `read` (node, binding) at the batch's end.
     fn refusals(&mut self, e: usize, refusers: &[usize], read: &HashMap<(usize, usize), Vec<u32>>) {
         for &n in refusers {
             let mut waited = 0;
@@ -233,8 +233,8 @@ impl Program {
         }
     }
 
-    /// After a unit on engine `e` wrote the states of `writers`: lets each grow its own, by the
-    /// bindings `read` (node, binding) at the unit's end; returns those that did.
+    /// After a batch on engine `e` wrote the states of `writers`: lets each grow its own, by the
+    /// bindings `read` (node, binding) at the batch's end; returns those that did.
     fn growth(&mut self, e: usize, writers: &[usize], read: &mut HashMap<(usize, usize), Vec<u32>>) -> Vec<usize> {
         let mut grown = vec![];
         for &n in writers {
@@ -267,7 +267,7 @@ impl Program {
     }
 
     /// Runs function `f` of node `n`, built for engine `e`, which holds words, as part of a
-    /// unit: an items input counted on the device in this unit is read there, and each counter
+    /// batch: an items input counted on the device in this batch is read there, and each counter
     /// of what it emits is added to `done`.
     fn words_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2], done: &mut Written) {
         let binds = self.built[&(n, f, e)].1.clone();

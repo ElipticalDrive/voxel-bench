@@ -131,7 +131,7 @@ P9a o:11-29 may  "compilation bends the rules" only when "correctness is guarant
 # confirms is written into Philosophy (and its rules here).
 
 ## Vocabulary
-sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Role, Frame
+sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Role, Frame, Batch
 sort Input < Port, Output < Port, InputNode < Node, OutputNode < Node
 fn component : Node -> Component
 fn nodes : Graph -> {Node}
@@ -170,6 +170,7 @@ O10a p never  RayQueries in Api
 O11 o  is     BackEnd = (Device, Api) and not "a structure of execution"
 O12 o  is     all k: Kernel | k = "a region of separate executive control" and count(devices(k)) >= 1
               -- the word names only this; a node that walks rays through a structure is a walk
+O12a p is     all b: Batch | b = "consecutive calls on one engine holding words, driven from its device; its checks are made once at its end"  -- not a unit of the topology
 O13 o  is     all g: Gate | g = "a simulated gap between domains, placed on an edge"
 O13a o must   "a kernel places control; a gate simulates a gap for data; either exists without the other"
 O14 o:12-01 is all r: Role | r = "a group of node types for people (menus, documents, the editor)" and not behaviour(r)

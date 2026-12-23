@@ -12,11 +12,11 @@
 //! holds words. A stored value read by another back end than wrote it crosses through its
 //! type's stored form; Rust values need no crossing between native APIs.
 //!
-//! Control on the device: consecutive calls on one back end holding words run as one unit,
+//! Control on the device: consecutive calls on one back end holding words run as one batch,
 //! driven from its device. A count the device wrote (items emitted) is read there by the next
 //! call, with no wait for the host; the checks (did an emission outgrow its room, does a state
-//! need to grow) are made once at the unit's end, in one wait, and the unit runs again from the
-//! state it started with when one fails. The host waits only at a unit's end and where a value
+//! need to grow) are made once at the batch's end, in one wait, and the batch runs again from the
+//! state it started with when one fails. The host waits only at a batch's end and where a value
 //! crosses to it.
 //!
 //! What nothing reads is left out: a pure function writing only values (no state, no open
@@ -109,7 +109,7 @@ mod switch;
 mod system;
 mod take_over;
 mod unchanged;
-mod unit;
+mod batch;
 mod values;
 #[cfg(test)]
 mod tests;
@@ -186,7 +186,7 @@ struct StateCopy {
     version: Option<u64>,
     /// Each binding's buffer and length in words.
     buffers: Vec<(Buf, usize)>,
-    /// Buffers kept for a unit's next start copies (see [`Program::unit`]), with their length.
+    /// Buffers kept for a batch's next start copies (see [`Program::batch`]), with their length.
     spare: Vec<(Buf, usize)>,
     /// Per binding, the words last sent from the host into its buffer, where they still are
     /// what it holds (a copy following its node's words or another back end's copy): only
@@ -300,11 +300,11 @@ pub struct Program {
     wanted: Option<HashSet<String>>,
     /// The outputs a run hands out where they live, by name ([`Program::take_where_it_lives`]).
     lives: HashSet<String>,
-    /// The slots of outputs not given that no given output reads: a unit writing one does not
+    /// The slots of outputs not given that no given output reads: a batch writing one does not
     /// read it back at its end; asked for later, it is read then.
     unwanted: HashSet<usize>,
-    /// Slots whose value the host reads (outputs, inputs of native calls): a unit writing one
-    /// reads it back in the wait that checks the unit's end.
+    /// Slots whose value the host reads (outputs, inputs of native calls): a batch writing one
+    /// reads it back in the wait that checks the batch's end.
     host_reads: HashSet<usize>,
     /// The system's outputs: name and slot.
     outputs: Vec<(String, usize)>,
@@ -332,8 +332,8 @@ pub struct Program {
     downloaded: usize,
     /// How many rounds this run made, over every block run in rounds.
     rounds_run: usize,
-    /// How many units this run made (one made again counted again).
-    units_run: usize,
+    /// How many batches this run made (one made again counted again).
+    batches_run: usize,
     /// Per function called this run, in the order first called, its wall time summed over its runs
     /// (none: not measured); kept only with `Options::time_functions`.
     times: Vec<((usize, usize), Option<std::time::Duration>)>,

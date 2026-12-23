@@ -58,9 +58,9 @@ such as a coprocessor.
   is in: its component needs code for the caller's API, and the state it reads reaches the
   caller's device in a form the component itself gives (its layout stays private).
 - **◇** A kernel's control runs on its device: consecutive calls on one back end that holds
-  words run as one unit with no host step between them. A count the device wrote (items
+  words run as one batch with no host step between them. A count the device wrote (items
   emitted) is read there by the calls after it; the checks (an emission outgrowing its room, a
-  state needing to grow) are made once at the unit's end, in one wait, and the unit runs again
+  state needing to grow) are made once at the batch's end, in one wait, and the batch runs again
   from the states it started with (the grown ones moved across by their own code) when one
   fails. A node names the bindings its growth decides on, so they are read with that check.
 

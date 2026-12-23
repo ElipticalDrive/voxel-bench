@@ -549,7 +549,7 @@ impl Program {
                 uploaded: 0,
                 downloaded: 0,
                 rounds_run: 0,
-                units_run: 0,
+                batches_run: 0,
                 times: vec![],
                 parts: vec![],
                 shot: None,

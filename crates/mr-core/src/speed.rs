@@ -40,7 +40,7 @@ pub struct Measure {
     pub exact: bool,
 }
 
-/// The time a frame takes, seconds.
+/// The time a run takes, seconds.
 pub(crate) const FRAME_TIME: Measure = Measure { name: "frame time", unit: "s", exact: false };
 /// The time a build takes, seconds.
 pub(crate) const BUILD_TIME: Measure = Measure { name: "build time", unit: "s", exact: false };
@@ -51,8 +51,8 @@ pub(crate) const BUILD_SIZE: Measure = Measure { name: "build size", unit: "byte
 /// Every measure this build knows; more is worse for each.
 pub(crate) const MEASURES: &[Measure] = &[FRAME_TIME, BUILD_TIME, BUILD_SIZE];
 
-/// Each frame timed on the caller's clock from its request to its end, after unmeasured
-/// warm-up frames, paced.
+/// Each run timed on the caller's clock from its request to its end, after unmeasured
+/// warm-up runs, paced.
 pub(crate) const PER_FRAME: &str = "clock per frame, paced, after warm-up";
 /// One build timed on the wall from its start to its end.
 pub(crate) const PER_BUILD: &str = "wall clock per build";
@@ -139,7 +139,7 @@ pub struct What {
     pub placement: String,
     /// What the caller measured in (a view or a path through views).
     pub circumstance: String,
-    /// For a build: which (`node.function (API, when)`) and how it was made; empty for a frame.
+    /// For a build: which (`node.function (API, when)`) and how it was made; empty for a run.
     pub build: String,
 }
 
@@ -582,22 +582,22 @@ impl fmt::Display for Judged {
     }
 }
 
-/// Times `frames` frames paced by `pacer` on `clock`, after `warm` unmeasured ones: each
-/// frame's time from its request to its end on the clock, seconds.
+/// Times `runs` runs paced by `pacer` on `clock`, after `warm` unmeasured ones: each
+/// run's time from its request to its end on the clock, seconds.
 pub fn timed<C: Clock>(
     pacer: &mut Pacer,
     clock: &mut C,
     warm: usize,
-    frames: usize,
-    mut frame: impl FnMut() -> Result<(), String>,
+    runs: usize,
+    mut run: impl FnMut() -> Result<(), String>,
 ) -> Result<Vec<f64>, String> {
     for _ in 0..warm {
-        frame()?;
+        run()?;
     }
     let mut times = vec![];
-    paced(pacer, clock, frames, |c: &mut C| {
+    paced(pacer, clock, runs, |c: &mut C| {
         let t = c.now();
-        frame()?;
+        run()?;
         times.push(c.now() - t);
         Ok(())
     })?;
@@ -617,7 +617,7 @@ pub(crate) fn entry(what: &What, under: &Under, measure: Measure, method: &str, 
     }
 }
 
-/// The entries of a run measured as `what` (its `build` field unused) under `under`: its frame
+/// The entries of a run measured as `what` (its `build` field unused) under `under`: its run
 /// times, and each build's time and, where its API says, size. A build's entries name it
 /// (`node.function (API, when): how`, how without the file named) as part of what was
 /// measured; failed builds are left out.

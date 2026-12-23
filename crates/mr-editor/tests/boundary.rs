@@ -535,8 +535,8 @@ fn outputs_go_where_they_are_told() {
 /// so is what the last frame ran, of a status told after some frame: the one after a swap runs
 /// everything).
 fn alike(s: &Status) -> Status {
-    let (ran, units) = (vec![], 0);
-    Status { builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ran, units, ..s.clone() }
+    let (ran, batches) = (vec![], 0);
+    Status { builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ran, batches, ..s.clone() }
 }
 
 /// A storage a knob remakes is filled again from the world through the session, as at the first

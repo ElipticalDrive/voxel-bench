@@ -4,7 +4,7 @@
 //! does not or the parts it hands its reader do not change (an input node's edge, whose value
 //! is the same every frame; the world's materials): on the CPU, the GPU and
 //! across them, fused or not, CPU and GPU forms of a graph alike. An edge carrying open
-//! functions carries them over its node's state as the frame before ended (a volume, a walk:
+//! functions carries them over its node's state as the run before ended (a volume, a walk:
 //! the world's edits seen a frame late). The first frame takes the empty value of the type (no
 //! items, a grid of empty elements; open functions: every ray misses, so one colour), a grid
 //! also the first after its grid changes size (the frame's size set anew; shown on the CPU and

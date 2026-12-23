@@ -414,7 +414,7 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
         let (_, h, _) = halved(s);
         h.read("in", s.node("seeds").named("t").out("out")).iterated();
     });
-    assert_eq!(r, ["t.out -> h.in: mismatched types: an iterated edge closes a cycle of the frame, and `f` reads the input without leading to `t.f`, which writes the value"]);
+    assert_eq!(r, ["t.out -> h.in: mismatched types: an iterated edge closes a cycle of the run, and `f` reads the input without leading to `t.f`, which writes the value"]);
     // The only way back is a late edge: the iterated edge closes no cycle of the run.
     let late = |s: &Structure| {
         let s_2 = s.node("seeds").named("s");
@@ -426,7 +426,7 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
     };
     let r = reasons(late);
     assert_eq!(r.len(), 1, "{r:?}");
-    assert!(r[0].starts_with("h.next -> t.in: mismatched types: an iterated edge closes a cycle of the frame"), "{r:?}");
+    assert!(r[0].starts_with("h.next -> t.in: mismatched types: an iterated edge closes a cycle of the run"), "{r:?}");
     let r = reasons(|s: &Structure| {
         let a = s.node("source").named("a");
         let b = s.node("double").named("b");
