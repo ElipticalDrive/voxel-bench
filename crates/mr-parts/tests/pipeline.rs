@@ -189,6 +189,23 @@ fn a_planted_broken_technique_is_caught_at_the_ends() {
     assert!(check.compared.iter().any(|o| o.equal < o.total), "not caught: {}", check.said());
 }
 
+/// A second reference of a type leaves the derived reference of a pipeline using it as it was:
+/// every reference judges the type's components, and the first in the library's order stands in.
+#[test]
+fn a_second_reference_of_a_type_leaves_the_derived_reference() {
+    let mut lib = mr_parts::library();
+    let g = graph("spine");
+    let derived = |lib: &Library| mr_parts::pipeline::reference_of(lib, &g).unwrap_or_else(|e| panic!("{e}"));
+    let first = derived(&lib);
+    let swapped = first.nodes.iter().zip(&g.nodes).find(|(r, n)| r.component != n.component).expect("a node swapped");
+    let make = lib.listed(&swapped.0.component).expect("in the library").1.clone();
+    lib.components_mut().push(("second_reference", make));
+    let technique = lib.component(&swapped.1.component).unwrap();
+    assert!(mr_core::check::references_of(&lib, &technique).contains(&"second_reference"));
+    let components = |r: &Graph| r.nodes.iter().map(|n| n.component.clone()).collect::<Vec<_>>();
+    assert_eq!(components(&derived(&lib)), components(&first));
+}
+
 #[test]
 fn turned_off_nothing_is_run() {
     let lib = mr_parts::library();

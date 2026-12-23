@@ -28,7 +28,8 @@ use crate::Fed;
 /// marked as the pipeline's, but none asynchronous (a reference runs every value in turn), so
 /// with none of the knobs of that timing. A part splitting a value or joining its pieces
 /// ([`mr_core::split::passing`]) changes no value: it is left out, what reads it reading what it
-/// reads.
+/// reads. Where a type has several references, each judges its components and their own checks
+/// hold them to each other, so the first in the library's order stands in.
 /// What the pipeline is checked against where no reference graph is named for it.
 /// A node whose type has no reference, or a port the reference lacks, is an error naming it.
 pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, String> {
@@ -62,9 +63,6 @@ pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, Stri
         }
         let found = mr_core::check::references_of(lib, &c);
         let Some(&name) = found.first() else { return Err(format!("node `{}` ({}): no reference of its type", n.id, n.component)) };
-        if found.len() > 1 {
-            return Err(format!("node `{}` ({}): its type has references {found:?}", n.id, n.component));
-        }
         let r = made.parts.iter().find(|p| p.name == name).map(|p| &p.component).expect("a reference is a part");
         let mut map = vec![];
         for (ours, theirs) in [(&c.inputs, &r.inputs), (&c.outputs, &r.outputs)] {
