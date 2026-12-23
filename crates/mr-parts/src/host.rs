@@ -329,17 +329,18 @@ pub struct Checked {
 const FAILED: &str = "failed: ";
 
 /// The checks of the components `a`'s program defines, each as a component of the library is
-/// checked: the library takes it ([`meta::refusal`]), it declares the state it reads
+/// checked: the library takes it ([`meta::refusal`]), every feature it declares can be on
+/// ([`check::never_on`]), it declares the state it reads
 /// ([`check::state_reads`]), and, where some reference of its type judges it, its check against
 /// that reference at every placement its code offers ([`check::check`], over `sampling`), each
 /// score judged by the loss the component states alone ([`guard::within`]: one not reachable on
-/// this machine is no failure). One no reference judges meets the first two. The library's own
+/// this machine is no failure). One no reference judges meets the first three. The library's own
 /// components are not checked again, nor scores held against the records (the library's).
 pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
     let (lib, mut out) = (&a.library, Checked::default());
     for name in &a.own {
         let c = lib.component(name).expect("assembled with the library");
-        if let Some(why) = meta::refusal(lib, name, &c) {
+        if let Some(why) = meta::refusal(lib, name, &c).or_else(|| check::never_on(name, &c).err()) {
             out.failures.push(why);
             continue;
         }

@@ -3,7 +3,8 @@
 //! place the same; a source that does not compile is a diagnostic on its line. A component a
 //! source defines (`sources/own.rs`) runs among the library's, built through its host and in
 //! this process alike, giving what its code computes, and meets the library's checks there
-//! (the host's check request) and here; a wrong one fails them. The hosts are built once and
+//! (the host's check request) and here; a wrong one fails them, and one no reference judges
+//! declaring a feature never on. The hosts are built once and
 //! kept (under `target/hosts/`): a run after the first builds nothing.
 use std::path::{Path, PathBuf};
 
@@ -122,6 +123,29 @@ fn a_component_of_the_program_meets_the_library_s_checks_there_and_here() {
     let checked = mr_parts::host::checks(&wrong, &Sampling::default());
     assert!(checked.failures.iter().any(|f| f.contains("own_wrong")), "{checked:?}");
     assert!(checked.failures.iter().all(|f| !f.contains("own_levels")), "{checked:?}");
+}
+
+/// A component of the program no reference judges (a copy of the library's first such),
+/// declaring a feature no input of it reads from a type stating it, fails its checks as never
+/// on: its path would never run.
+#[test]
+fn a_component_of_the_program_no_reference_judges_is_held_to_its_features() {
+    const GLOW: mr_core::Feature = mr_core::Feature { name: "glow", doc: "a feature nothing reads", concerns: &[] };
+    let lib = mr_parts::library();
+    let unjudged = |c: &Component| !c.outputs.is_empty() && !mr_core::check::has_reference(&lib, c);
+    let (_, make) = lib.components().iter().find(|(_, m)| unjudged(&m())).expect("a component no reference judges").clone();
+    let glowing = move || {
+        let c = make();
+        let outputs = c.outputs.iter().map(|p| mr_core::Port { only_with: vec![GLOW], ..p.clone() }).collect();
+        Component { outputs, ..c }
+    };
+    let s = Structure::default();
+    own::Renderer.build(&s);
+    s.own_node("own_glow", glowing);
+    let a = s.assembled(mr_parts::library()).unwrap();
+    let checked = mr_parts::host::checks(&a, &Sampling::default());
+    let said = |f: &String| f.contains("own_glow") && f.contains("`glow`") && f.contains("never on");
+    assert!(checked.failures.iter().any(said), "{checked:?}");
 }
 
 #[test]
