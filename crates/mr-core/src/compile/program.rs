@@ -118,9 +118,19 @@ pub(super) enum Base<'a> {
     New,
     /// A running program, which the new one takes over from ([`Program::compile_from`]).
     Old(&'a mut Program),
-    /// A running program's engines and the knobs set on it: a program compiled beside it, to
-    /// take over from it later ([`super::switch`]).
-    Beside(Vec<Engine>, &'a [Knob]),
+    /// A running program's engines, the knobs set on it and its producers' lines: a program
+    /// compiled beside it, to take over from it later ([`super::switch`]).
+    Beside(Vec<Engine>, &'a [Knob], Lines),
+}
+
+/// What a program made still does once it is to run: its producers started, or taken over from
+/// the program it takes over from and compiled anew as a recompile does, and its edges shown.
+pub(super) struct Pending {
+    split: asynchronous::Split,
+    gated: gate::Expanded,
+    inputs: Vec<crate::input::Input>,
+    lib: Library,
+    joined: Vec<crate::groups::Joined>,
 }
 
 impl Program {
@@ -207,20 +217,23 @@ impl Program {
         outer: Option<&Graph>,
         make: bool,
     ) -> Result<Option<Program>, Vec<Invalid>> {
-        let (old, beside) = match from {
-            Base::New => (None, None),
-            Base::Old(old) => (Some(old), None),
-            Base::Beside(engines, knobs) => (None, Some((engines, knobs))),
+        let (old, beside, beside_lines) = match from {
+            Base::New => (None, None, None),
+            Base::Old(old) => (Some(old), None, None),
+            Base::Beside(engines, knobs, lines) => (None, Some((engines, knobs)), Some(lines)),
         };
+        let is_beside = beside.is_some();
         let tk = crate::tally::key(&graph.to_string());
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut refused = Refusals::default();
             refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
             // Compiled anew, the program goes on with the running one's producers' lines.
-            let lines = match &old {
-                Some(o) => Lines::of(&o.producers, o.gives.as_ref().map(|g| &g.0), o.scheduler.clone()),
+            // Compiled beside it, those of the running one it is to take over from.
+            let lines = match (&old, beside_lines) {
+                (Some(o), _) => o.lines(),
+                (None, Some(lines)) => lines,
                 // First: what a topology cannot be depends on nothing else of the graph.
-                None => {
+                (None, None) => {
                     let topology = &graph.topology;
                     let machine = crate::cores::Pool::machine();
                     let mut driven = topology.driven(lib, machine.size());
@@ -278,52 +291,19 @@ impl Program {
             if let Some(o) = &old {
                 program.open_calls = o.open_calls.clone();
             }
-            let gives = split.gives.take();
-            let split_lockstep = std::mem::take(&mut split.lockstep);
-            let in_callers = std::mem::take(&mut split.edges);
-            let old_gives = match old {
+            let pending = Pending { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined };
+            match old {
                 Some(old) => {
-                    // Nothing changed where any part cannot take over: then each
-                    // producer compiled anew, with the queues an observation adds, what the
-                    // run runs, and the queues no observation needs any more removed.
                     let refused = |e| vec![invalid("the program", e)];
                     let map = program.mapping(old).map_err(refused)?;
                     program.make_ready(old, &map).map_err(refused)?;
-                    let paused = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
-                    program.take_over(old, &map, false);
-                    split.prune();
-                    drop(paused);
-                    program.gives.take()
+                    program.finish(pending, Some((old, &map)))?;
                 }
-                None => {
-                    program.producers = split.start(lib, &gated.gates, inputs)?;
-                    None
-                }
-            };
-            let mut shown = vec![None; gated.graph.edges.len()];
-            for (k, e) in in_callers.into_iter().zip(std::mem::take(&mut program.edges)) {
-                shown[k] = Some(e);
+                // Started where it is to run: in its place, taking over from the one it was
+                // compiled beside.
+                None if is_beside => program.taking_over = Some(Box::new(pending)),
+                None => program.finish(pending, None)?,
             }
-            for (k, e) in program.producers.iter().flat_map(|p| &p.edges) {
-                shown[*k] = Some(e.clone());
-            }
-            if let Some(gives) = gives {
-                // Taken over, the old program's queues to its producers go on.
-                program.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph, &mut shown);
-            }
-            // An edge in lockstep is shown as asked, with how it came out within its part.
-            for ((e, shown), lockstep) in gated.graph.edges.iter().zip(&mut shown).zip(split_lockstep) {
-                let (Some(shown), Some(lockstep)) = (shown, lockstep) else { continue };
-                shown.lockstep = Some(lockstep.map(|()| {
-                    let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
-                    std::mem::replace(&mut shown.how, EdgeHow::Asynchronous { waiting })
-                }));
-            }
-            program.edges = gated.show(shown);
-            for j in &joined {
-                j.reads.iter().flatten().for_each(|&e| program.edges[e].joined = Some(j.join.name.clone()));
-            }
-            program.joins = joined.into_iter().map(|j| j.join).collect();
             program.edge_of = origins;
             program.source = Some((given_graph.clone(), options));
             program.features = features;
@@ -332,6 +312,64 @@ impl Program {
         .unwrap_or_else(|panic| {
             Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
         }))
+    }
+
+    /// Does what `pending` says is still to do ([`Pending`]): over `over` (the running program
+    /// it takes over from, and how their nodes and slots map), each producer there compiled anew
+    /// from its part here where that differs, with the queues an observation adds, taking over
+    /// what it runs, and the queues no longer needed removed (nothing changed where any part
+    /// cannot take over); with none, its producers started. A recompile and a switch both
+    /// take over so.
+    pub(super) fn finish(&mut self, pending: Pending, over: Option<(&mut Program, &super::take_over::Mapping)>) -> Result<(), Vec<Invalid>> {
+        let Pending { mut split, gated, inputs, lib, joined } = pending;
+        let (lib, inputs) = (&lib, &inputs[..]);
+        let gives = split.gives.take();
+        let split_lockstep = std::mem::take(&mut split.lockstep);
+        let in_callers = std::mem::take(&mut split.edges);
+        let old_gives = match over {
+            Some((old, map)) => {
+                let paused = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
+                self.take_over(old, map);
+                split.prune();
+                drop(paused);
+                self.gives.take()
+            }
+            None => {
+                self.producers = split.start(lib, &gated.gates, inputs)?;
+                None
+            }
+        };
+        let mut shown = vec![None; gated.graph.edges.len()];
+        for (k, e) in in_callers.into_iter().zip(std::mem::take(&mut self.edges)) {
+            shown[k] = Some(e);
+        }
+        for (k, e) in self.producers.iter().flat_map(|p| &p.edges) {
+            shown[*k] = Some(e.clone());
+        }
+        if let Some(gives) = gives {
+            // Taken over, the old program's queues to its producers go on.
+            self.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph, &mut shown);
+        }
+        // An edge in lockstep is shown as asked, with how it came out within its part.
+        for ((e, shown), lockstep) in gated.graph.edges.iter().zip(&mut shown).zip(split_lockstep) {
+            let (Some(shown), Some(lockstep)) = (shown, lockstep) else { continue };
+            shown.lockstep = Some(lockstep.map(|()| {
+                let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
+                std::mem::replace(&mut shown.how, EdgeHow::Asynchronous { waiting })
+            }));
+        }
+        self.edges = gated.show(shown);
+        for j in &joined {
+            j.reads.iter().flatten().for_each(|&e| self.edges[e].joined = Some(j.join.name.clone()));
+        }
+        self.joins = joined.into_iter().map(|j| j.join).collect();
+        Ok(())
+    }
+
+    /// The lines its producers and what its part gives them run on, for a program compiled
+    /// beside it ([`Base::Beside`]).
+    pub(super) fn lines(&self) -> Lines {
+        Lines::of(&self.producers, self.gives.as_ref().map(|g| &g.0), self.scheduler.clone())
     }
 
     /// Holds what the caller's part gives its readers, of `graph` (its gates expanded):
@@ -610,6 +648,7 @@ impl Program {
                 lib: lib.clone(),
                 unchanged: Default::default(),
                 switch: None,
+                taking_over: None,
             };
             if let Some((form, keys)) = pending {
                 program.build_later(form, keys);

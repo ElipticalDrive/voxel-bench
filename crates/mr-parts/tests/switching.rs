@@ -7,7 +7,8 @@
 //! never 2^k, each run giving what its combination compiled alone gives; a switch to a
 //! combination not ready waits, the present one running, and is made once it is; what is kept
 //! stays within the cap; a member the graph cannot be switched to, a feature the type does not
-//! state and a value other than 0 or 1 are refused by name; no set prepares nothing.
+//! state and a value other than 0 or 1 are refused by name; no set prepares nothing. A switch
+//! takes over a running asynchronous producer with its state, as a program compiled anew does.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
     Options, Out, Port, Program, Read, Stored, Value, Write,
@@ -158,9 +159,30 @@ fn glowing(f: Feature) -> Component {
     Component { inputs, outputs: vec![words("out").carries("x")], functions: vec![once("paint", &[0, 1])], ..Component::new("A planted part.", new) }
 }
 
+/// Gives `[n]` at its nth run: its state.
+#[derive(Default)]
+struct Counting(u32);
+impl DynNode for Counting {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        io.put(0, Words(vec![self.0]));
+    }
+}
+
 fn planted_library() -> Library {
     let mut lib = mr_parts::library();
+    let counting = || {
+        let f = FnDecl { pure: false, ..once("count", &[]) };
+        Component { outputs: vec![words("out")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Counting::default()))) }
+    };
+    let shines_later = || {
+        let mut c = glowing(FEATURES[0]);
+        c.inputs[0] = words("x").asynchronous();
+        c
+    };
     lib.components_mut().extend([
+        ("counting", mr_core::component_maker(counting)),
+        ("shines_later", mr_core::component_maker(shines_later)),
         ("one", mr_core::component_maker(|| constant(1))),
         ("ten", mr_core::component_maker(|| constant(10))),
         ("hundred", mr_core::component_maker(|| constant(100))),
@@ -249,6 +271,35 @@ fn three_features_compile_one_plus_three_programs_and_switch_at_once() {
     assert_eq!((s.present, s.waiting, s.refused), (target.clone(), None, vec![]));
     assert_eq!(value(&mut p), alone(&lib, &target));
     assert_eq!(value(&mut p), 1101);
+}
+
+#[test]
+fn a_switch_takes_over_a_running_producer_with_its_state() {
+    let lib = planted_library();
+    let g = built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+        let n = s.node("shines_later").named("shines");
+        n.read("x", s.node("counting").named("counting").out("out")).asynchronous();
+        n.read("glow", s.node("ten").named("ten").out("out"));
+        n.read("view", v);
+        s.output(n.out("out")).named("out");
+    });
+    let mut p = compiled(&g, &lib).unwrap();
+    p.finish_preparing().unwrap();
+    // The producer counted to 5 at least.
+    let mut counted = 0;
+    for _ in 0..100_000 {
+        counted = value(&mut p);
+        if counted >= 5 {
+            break;
+        }
+    }
+    assert!(counted >= 5, "{counted}");
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().present, vec![true]);
+    // Switched, the count goes on from where it was: the producer and its state taken over.
+    let now = value(&mut p);
+    assert!(now >= counted + 10, "{now}: the count restarted (was {counted}), the glow 10 added");
 }
 
 #[test]

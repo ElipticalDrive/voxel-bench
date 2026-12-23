@@ -403,6 +403,9 @@ pub struct Program {
     /// The switchable set its graph states, and what is compiled for it ([`switch`]); none
     /// where it states none.
     switch: Option<Box<switch::Switches>>,
+    /// Compiled beside a running program: what it still does once it is to run, taking over from
+    /// that one ([`program::Pending`]).
+    taking_over: Option<Box<program::Pending>>,
 }
 
 /// `calls` in order, each once.

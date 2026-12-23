@@ -21,8 +21,10 @@
 //! ([`Program::observe`]): every node both hold keeps its object and its state; a node only the
 //! new one has starts as compiled; one only the old one has is dropped with it. Input values
 //! set are kept, also for input nodes the new one lacks, and given again where a later switch
-//! brings them back. A producer of asynchronous edges is the new program's own: its nodes start
-//! as compiled.
+//! brings them back. A producer of asynchronous edges is taken over with its state as a program
+//! compiled anew takes it over, by the same function ([`Program::finish`]): compiled beside the
+//! running one, on its producers' lines, a combination starts no producer of its own; switched
+//! to, each running producer is compiled anew from its part there where that differs.
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::{Library, graph::Graph, renderer::Knob};
@@ -229,10 +231,11 @@ impl Switches {
         }
         let graph = with(&self.graph, &self.set, &c);
         let (lib, options, engines, knobs) = (self.lib.clone(), self.options, program.engines.clone(), self.knobs(program));
+        let lines = program.lines();
         let send = self.send.clone();
         self.preparing.push((c.clone(), generation));
         let spawned = std::thread::Builder::new().name("a switch prepared".into()).spawn(move || {
-            let made = Program::compiled_beside(&graph, &lib, options, engines, &knobs);
+            let made = Program::compiled_beside(&graph, &lib, options, (engines, lines), &knobs);
             let _ = send.send((c, generation, made));
         });
         if let Err(e) = spawned {
@@ -313,8 +316,15 @@ impl Switches {
 impl Program {
     /// [`Program::compile_with`] of `graph`, beside a running program on its engines `engines`,
     /// the knobs `knobs` set on its nodes: no switchable set of its own.
-    fn compiled_beside(graph: &Graph, lib: &Library, options: Options, engines: Vec<Engine>, knobs: &[Knob]) -> Result<Program, Vec<Invalid>> {
-        Program::gathered(graph, lib, options, super::program::Base::Beside(engines, knobs), Some(graph), true).map(|p| p.expect("made"))
+    fn compiled_beside(
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+        (engines, lines): (Vec<Engine>, crate::asynchronous::Lines),
+        knobs: &[Knob],
+    ) -> Result<Program, Vec<Invalid>> {
+        let beside = super::program::Base::Beside(engines, knobs, lines);
+        Program::gathered(graph, lib, options, beside, Some(graph), true).map(|p| p.expect("made"))
     }
 
     /// The switchable set (module doc): what runs, what is ready and what is being compiled, as
@@ -398,7 +408,8 @@ impl Program {
         let map = new.mapping(self).map_err(refused)?;
         new.make_ready(self, &map).map_err(refused)?;
         let sets = self.inputs_set.clone();
-        new.take_over(self, &map, true);
+        let pending = new.taking_over.take().expect("compiled beside");
+        new.finish(*pending, Some((self, &map))).map_err(|e| refused(super::said(&e)))?;
         // Inputs set that the new program lacks are kept; those it has but the old one lacked
         // are given again.
         for set in sets {
