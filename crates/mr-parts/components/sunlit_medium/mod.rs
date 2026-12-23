@@ -196,8 +196,9 @@ pub fn component() -> Component {
         // steps under a point light (light_mix): conditioning, not rounding, the inverse-square
         // term magnifying the f32 rounding of the march's point; 30 through a medium thickening
         // downwards to depths of some tens (varied_media), the depth's own rounding (within 5
-        // steps of its integral) moving exp(-tau) by tau times that.
-        loss: mr_core::Loss::Rounding(&[("cpu", 30), ("gpu", 124)]),
+        // steps of its integral) moving exp(-tau) by tau times that; 32 in spine-sunlit-medium
+        // on the test world, whose ground fog reaches a little deeper.
+        loss: mr_core::Loss::Rounding(&[("cpu", 32), ("gpu", 124)]),
         ..Component::new(
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {

@@ -20,12 +20,13 @@ mesh 0
 reference 0
 spine-all-gpu 0
 spine-async 0
+spine-fog 2
 spine-gpu 0
 spine-mesh 0
 spine-reference 0
 spine-shadow-rays 0
 spine-soft-shadows 0
-spine-sunlit-medium 2
+spine-sunlit-medium 32
 spine-transparency 0
 spine 0
 textured-gpu 0
