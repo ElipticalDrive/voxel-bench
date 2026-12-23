@@ -84,7 +84,12 @@ fn read(path: &Path) -> Result<(Content, usize, Option<Source>, Option<String>),
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
 /// holding graph text or (`.rs`) a renderer's source.
 pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
-    text_of(at.as_ref(), &built(at.as_ref())?)
+    let built = built(at.as_ref())?;
+    let reasons = built.as_ref().and_then(|b| b.source.as_ref()).map_or(&[][..], |s| &s.reasons[..]);
+    if !reasons.is_empty() {
+        return Err(reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("\n"));
+    }
+    text_of(at.as_ref(), &built)
 }
 
 /// A program read: its text, the graph it builds, and how it runs where its host builds it.
@@ -96,7 +101,8 @@ struct Built {
 
 /// The program at `at`: a shipped one as built in, any other `.rs` file as the worker of its
 /// host reports it ([`mr_parts::host`], built and started here, the worker kept); `None`: `at`
-/// is no program.
+/// is no program. A source that does not build, or whose program builds no structure, is read
+/// all the same: its structure empty, nothing started, its reasons why ([`Source`]).
 fn built(at: &Path) -> Result<Option<Built>, String> {
     if let Some(p) = mr_parts::program_at(at)? {
         return Ok(Some(Built { text: p.text.into(), graph: p.graph()?, source: None }));
@@ -105,12 +111,23 @@ fn built(at: &Path) -> Result<Option<Built>, String> {
         return Ok(None);
     }
     let text = fs::read_to_string(at).map_err(|e| format!("{}: {e}", at.display()))?;
-    let lines = |d: Vec<mr_parts::host::Diagnostic>| d.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");
-    let host = mr_parts::host::build(at).map_err(lines)?;
-    let worker = mr_parts::host::start(&host, &mr_core::Options::default());
-    let reported = worker.structure().wait().map_err(|f| f.to_string())??;
-    let source = Source { host, reported: reported.clone(), started: Some(worker), text: text.clone() };
-    Ok(Some(Built { text, graph: reported.graph, source: Some(source) }))
+    let file = at.canonicalize().map_err(|e| format!("{}: {e}", at.display()))?;
+    let none = mr_core::worker::Reported { graph: Graph::default(), own: vec![] };
+    let mut source = Source { file: file.clone(), host: None, reported: none, started: None, text: text.clone(), reasons: vec![] };
+    match mr_parts::host::build(at) {
+        Ok(host) => {
+            let worker = mr_parts::host::start(&host, &mr_core::Options::default());
+            match worker.structure().wait().map_err(|f| f.to_string()).and_then(|r| r) {
+                Ok(reported) => (source.host, source.reported, source.started) = (Some(host), reported, Some(worker)),
+                Err(why) => source.reasons = vec![mr_core::Invalid::new(file.display().to_string(), &why)],
+            }
+        }
+        Err(diagnostics) => source.reasons = crate::session::diagnosed(&diagnostics),
+    }
+    if source.host.is_none() && source.reasons.is_empty() {
+        source.reasons = vec![mr_core::Invalid::new(file.display().to_string(), "its build failed")];
+    }
+    Ok(Some(Built { text, graph: source.reported.graph.clone(), source: Some(source) }))
 }
 
 /// The graph text of what is at `at`, `built` there ([`built`]): a program's head comment
@@ -833,7 +850,7 @@ impl Document {
         let path = path.into();
         let said = |e: String| format!("{}: {e}", path.display());
         let (content, dropped, source, code) = read(&path).map_err(said)?;
-        let hosted = source.as_ref().map(|s| s.host.source.clone());
+        let hosted = source.as_ref().map(|s| s.file.clone());
         let lost = match dropped {
             0 => None,
             _ if hosted.is_some() => None,

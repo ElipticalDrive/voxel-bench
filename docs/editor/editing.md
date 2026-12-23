@@ -14,7 +14,10 @@ worker, and the program running goes on and is shown until the new one gave its 
 then the canvas shows the structure the source builds now. The knobs set on the canvas are set
 on the new program again where its nodes still take them; one whose node is gone is said in
 the log. A source that does not build keeps the program running, cargo's errors its reasons at
-their lines. On the canvas a knob set on a node goes to the program running at once (no
+their lines. One that does not build when opened opens all the same, as if its first build
+failed: its text editable, the reasons at their lines, the canvas empty and nothing running
+(the pane says `does not build … nothing runs until it builds`) until it is saved and builds;
+its draft is there again as any other's. On the canvas a knob set on a node goes to the program running at once (no
 build) and is written into the source's text, not saved: the literal of the `.knob` call that
 sets it is replaced, or a `.knob(name, value)` call is added after the calls naming the node
 where none sets it (a mode by its name); the text pane says `runs as shown, the knobs set live;

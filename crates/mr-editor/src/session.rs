@@ -21,7 +21,7 @@
 //! checked on a thread of its own too: the reference renderer is slow.
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -772,14 +772,17 @@ pub struct Session {
     rebuilt: Option<Rebuilt>,
 }
 
-/// A program built from its Rust source by its host ([`mr_parts::host`]): the host, the
-/// structure its worker reported, and that worker, started with the default options; the
-/// source's text it was built from.
+/// A program built from its Rust source by its host ([`mr_parts::host`]): the source's file,
+/// the host, the structure its worker reported, and that worker, started with the default
+/// options; the source's text it was built from. A source that did not build has no host, the
+/// structure it reported is empty and nothing runs: its reasons are why.
 pub struct Source {
-    pub host: Host,
+    pub file: PathBuf,
+    pub host: Option<Host>,
     pub reported: Reported,
     pub started: Option<Worker>,
     pub text: String,
+    pub reasons: Vec<Invalid>,
 }
 
 /// What a source built anew is once its program is shown.
@@ -801,15 +804,17 @@ const WATCHED: Duration = Duration::from_millis(200);
 
 /// The host of a session's source, and its files watched.
 struct Hosted {
-    host: Host,
+    /// The source's file, and its host as built last; `None`: it never built, nothing runs.
+    file: PathBuf,
+    host: Option<Host>,
     /// The structure as its worker last reported it (the knobs set since: [`Session::graph`]'s).
     base: Graph,
     watch: Watch,
     /// The worker of a host built anew, until it reports its structure, and the source's text
     /// it was built from.
     pending: Option<(Pending, String)>,
-    /// The source's text the program shown was built from.
-    runs: String,
+    /// The source's text the program shown was built from; `None`: none runs.
+    runs: Option<String>,
 }
 
 /// A host built anew, its worker, and the structure that worker is to report.
@@ -826,13 +831,14 @@ struct Watch {
 }
 
 impl Watch {
-    /// Of `host`, built from the source's text `text`: the files' times are taken here, so a
-    /// change from now on is seen however late the thread starts; the source no longer `text`
-    /// already is built at the first look.
-    fn of(host: &Host, text: &str) -> Watch {
+    /// Of the source `source`, its host built from the files `files` (none where it never
+    /// built) and its text `text`: the files' times are taken here, so a change from now on is
+    /// seen however late the thread starts; the source no longer `text` already is built at
+    /// the first look.
+    fn of(source: &Path, files: &[PathBuf], text: &str) -> Watch {
         let (stop, building) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (tell, built) = channel();
-        let (source, mut files) = (host.source.clone(), host.sources.clone());
+        let (source, mut files) = (source.to_path_buf(), files.to_vec());
         if !files.contains(&source) {
             files.push(source.clone());
         }
@@ -887,7 +893,7 @@ impl Drop for Watch {
 }
 
 /// Each diagnostic of a build as a reason, at its place.
-fn diagnosed(all: &[Diagnostic]) -> Vec<Invalid> {
+pub(crate) fn diagnosed(all: &[Diagnostic]) -> Vec<Invalid> {
     let at = |d: &Diagnostic| d.file.as_ref().map_or("cargo".into(), |f| format!("{}:{}:{}", f.display(), d.line, d.column));
     all.iter().filter(|d| d.error).map(|d| Invalid::new(at(d), &d.message)).collect()
 }
@@ -928,12 +934,17 @@ impl Session {
     }
 
     /// Starts the program `source` builds running in its host's worker (the one it was opened
-    /// with, where it compiles with the options `around` gives), its files watched.
+    /// with, where it compiles with the options `around` gives), its files watched. Of a source
+    /// that did not build nothing runs, its reasons are the session's, as after a build that
+    /// failed: its program runs once its files changed and it built.
     pub fn hosted(name: &str, mut source: Source, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         let (graph, lib) = (source.reported.graph.clone(), host::library(&source.reported));
         let mut s = Session::new(name, &graph, lib, around, drive, leaving);
-        let watch = Watch::of(&source.host, &source.text);
-        s.hosted = Some(Hosted { host: source.host, base: graph, watch, pending: None, runs: source.text });
+        let files = source.host.as_ref().map_or(vec![], |h| h.sources.clone());
+        let watch = Watch::of(&source.file, &files, &source.text);
+        let runs = source.host.is_some().then(|| source.text.clone());
+        s.reasons = std::mem::take(&mut source.reasons);
+        s.hosted = Some(Hosted { file: source.file, host: source.host, base: graph, watch, pending: None, runs });
         match source.started.take().filter(|_| around.options == Options::default()) {
             Some(worker) => s.run(Box::new(worker), vec![], drive),
             None => s.compile(drive),
@@ -968,13 +979,15 @@ impl Session {
     }
 
     /// Makes a program of the graph anew, beside the one running: in its host's worker, the
-    /// knobs set live set first, or as `drive` launches one.
+    /// knobs set live set first, or as `drive` launches one; of a source that never built,
+    /// none.
     fn compile(&mut self, drive: &Drive) {
         let (name, options) = (&self.name, self.around.options);
         let (renderer, knobs): (Box<dyn Isolated + Send>, _) = match (&self.hosted, drive.launch) {
-            (Some(h), _) => {
-                let knobs = knobs_between(&h.base, &self.graph, &self.lib).unwrap_or_default();
-                (Box::new(Worker::start(name, host::command(&h.host.program, &options), "")), knobs)
+            (Some(Hosted { host: None, .. }), _) => return,
+            (Some(Hosted { host: Some(host), base, .. }), _) => {
+                let knobs = knobs_between(base, &self.graph, &self.lib).unwrap_or_default();
+                (Box::new(Worker::start(name, host::command(&host.program, &options), "")), knobs)
             }
             (None, Launch::TestThread) => {
                 let (graph, lib) = (self.graph.clone(), self.lib.clone());
@@ -1015,7 +1028,7 @@ impl Session {
             Ok((Err(diagnostics), _)) => {
                 self.reasons = diagnosed(&diagnostics);
                 if self.reasons.is_empty() {
-                    self.reasons = vec![Invalid::new(h.host.source.display().to_string(), "its build failed")];
+                    self.reasons = vec![Invalid::new(h.file.display().to_string(), "its build failed")];
                 }
                 say.extend(self.reasons.iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))));
             }
@@ -1063,7 +1076,7 @@ impl Session {
 
     /// Of a program built from its source, the source's text the program shown was built from.
     pub fn runs(&self) -> Option<&str> {
-        self.hosted.as_ref().map(|h| h.runs.as_str())
+        self.hosted.as_ref().and_then(|h| h.runs.as_deref())
     }
 
     /// The library its graph is shown and fed by.
@@ -1264,7 +1277,7 @@ impl Session {
                     self.reasons.clear();
                     if let Some(rebuilt) = run.rebuilt.clone() {
                         let (h, r) = (self.hosted.as_mut().expect("rebuilt from its source"), *rebuilt);
-                        (h.host, h.base, h.runs) = (r.host.clone(), r.reported.graph.clone(), r.text.clone());
+                        (h.host, h.base, h.runs) = (Some(r.host.clone()), r.reported.graph.clone(), Some(r.text.clone()));
                         (self.graph, self.lib) = (r.graph.clone(), r.lib.clone());
                         self.rebuilt = Some(r);
                     }

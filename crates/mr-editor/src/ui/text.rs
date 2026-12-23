@@ -186,7 +186,7 @@ impl Text {
             if let Some(r) = running {
                 let colour = match r {
                     Running::AsShown | Running::Live => super::GREEN,
-                    Running::Broken(_) => RED,
+                    Running::Broken(_) | Running::Unbuilt(_) => RED,
                     _ => super::ORANGE,
                 };
                 ui.label(RichText::new(r.to_string()).color(colour));

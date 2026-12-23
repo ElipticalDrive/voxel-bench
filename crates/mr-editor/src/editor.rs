@@ -73,6 +73,7 @@ impl Open {
             _ if code.live.as_ref() == Some(&code.text) && code.text != code.saved && self.session.runs() == Some(code.built.as_str()) => Running::Live,
             _ if code.text != code.saved => Running::Unsaved,
             State::Compiling { .. } => Running::Building,
+            _ if !self.session.reasons().is_empty() && self.session.runs().is_none() => Running::Unbuilt(self.session.reasons().len()),
             _ if !self.session.reasons().is_empty() => Running::Broken(self.session.reasons().len()),
             _ => Running::Waiting,
         })
@@ -101,6 +102,9 @@ pub enum Running {
     Building,
     /// Saved, it does not build (so many reasons): the program built before runs.
     Broken(usize),
+    /// Saved, it does not build (so many reasons), and never did since it was opened: nothing
+    /// runs, the canvas is empty.
+    Unbuilt(usize),
     /// Saved, its build not begun yet.
     Waiting,
 }
@@ -114,6 +118,8 @@ impl std::fmt::Display for Running {
             Running::Building => write!(f, "saved, being built: the program before runs until it gave a frame"),
             Running::Broken(1) => write!(f, "saved, does not build (1 reason): the program before runs"),
             Running::Broken(n) => write!(f, "saved, does not build ({n} reasons): the program before runs"),
+            Running::Unbuilt(1) => write!(f, "saved, does not build (1 reason): nothing runs until it builds"),
+            Running::Unbuilt(n) => write!(f, "saved, does not build ({n} reasons): nothing runs until it builds"),
             Running::Waiting => write!(f, "saved, to be built"),
         }
     }
@@ -788,8 +794,14 @@ impl Editor {
             Some(source) => Session::hosted(&doc.name(), source, &around, &drive, self.leaving.clone()),
             None => Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone()),
         };
+        // A source that does not build is open all the same, its reasons said.
+        let reasons: Vec<Said> = session.reasons().iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))).collect();
         self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
         self.shown = Some(id);
+        let name = self.graphs[self.graphs.len() - 1].name(&self.graphs);
+        for said in reasons {
+            self.note(&name, said);
+        }
     }
 
     /// Opens a graph as it was; its number.

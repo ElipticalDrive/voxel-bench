@@ -348,6 +348,56 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     settle(&mut app, &ctx, "running", |a| of(a, &file).running() == Some(Running::AsShown));
     let text = |app: &App| of(app, &file).doc.code().unwrap().text.clone();
     let edit = |app: &mut App, e: Edit| {
+#[test]
+fn a_source_that_does_not_build_opens_all_the_same() {
+    let ctx = egui::Context::default();
+    let file = scratch("broken");
+    let good = fs::read_to_string(&file).unwrap();
+    let made = line(&good, "s.own_node(");
+    let broken = good.replacen("let levels = s.own_node(", "let levels = s.own_node(42, ", 1);
+    fs::write(&file, &broken).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-broken");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[file.display().to_string()], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
+
+    // Its text, its reasons at their lines and in the log; the canvas empty, nothing runs.
+    let open = of(&app, &file);
+    assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (broken.as_str(), false));
+    assert_eq!(open.doc.graph(), &Graph::default());
+    assert!(matches!(open.running(), Some(Running::Unbuilt(_))), "{:?}", open.running());
+    assert!(matches!(open.session.state(), State::NothingRuns(n) if n > 0), "{}", open.session.state());
+    let said = open.doc.diagnosed(open.session.reasons());
+    assert!(said.iter().any(|d| d.0 == made), "{said:?} not at line {made}");
+    assert!(app.editor.log.iter().any(|l| l.text.starts_with("does not build: ")));
+    app.editor.push(Command::AsText(Which::Shown, true));
+    let shown = frame(&mut app, &ctx);
+    assert!(shown.iter().any(|t| t.starts_with(&format!("line {made}: "))), "{shown:?}");
+    assert!(shown.iter().any(|t| t.ends_with("nothing runs until it builds")), "{shown:?}");
+    assert_eq!(of(&app, &file).session.counts().0, 0);
+
+    // Typed, not saved: its draft; the editor killed, it is there again over the file that does
+    // not build.
+    app.editor.push(Command::Code(Which::Shown, Typing::Text(good.clone())));
+    settle(&mut app, &ctx, "typed", |a| of(a, &file).doc.dirty());
+    assert_eq!(of(&app, &file).running(), Some(Running::Unsaved));
+    app.logic(&ctx);
+    killed(app, &dir);
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened again", |a| a.editor.graphs.len() == 1);
+    let open = of(&app, &file);
+    assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (good.as_str(), true));
+    assert!(open.doc.graph().nodes.is_empty());
+
+    // Saved, it builds: its program runs, the canvas its structure.
+    app.editor.push(Command::Save);
+    settle(&mut app, &ctx, "built", |a| of(a, &file).running() == Some(Running::AsShown));
+    let open = of(&app, &file);
+    assert!(open.doc.graph().nodes.iter().any(|n| n.id == "levels"));
+    assert!(open.session.reasons().is_empty());
+    settle(&mut app, &ctx, "its frames", |a| of(a, &file).session.counts().1 > 0);
+}
+
         app.editor.refused = None;
         app.editor.push(Command::Edit(Which::Shown, e));
         app.logic(&ctx);
