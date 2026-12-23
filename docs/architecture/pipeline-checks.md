@@ -13,8 +13,7 @@
   trusted through tests on small worlds with known answers.
 - A pipeline is checked at its graph's output nodes; the post effects the program runs after
   it are no part of that check, each being checked against its own reference (owner,
-  2026-12-09, replacing the reference graph stating a pipeline's post-processing of
-  2026-12-01). The reference renderer stays the plain one; a pipeline that differs from it
+  2026-12-09). The reference renderer stays the plain one; a pipeline that differs from it
   everywhere scores low, as measured (owner, 2026-12-01). Checking a graph never includes post
   effects and states no bound for a chain of them: a post effect may enlarge what the graph's
   stated loss allows, a cost accepted and left to be judged; no reference graph is named for a
@@ -27,13 +26,6 @@
   checks the combination, it does not guarantee it: each node stays held to its own reference.
   Correctness is tested only where it can be without the work growing beyond linear; testing
   everything may be impossible (owner, 2026-12-22).
-- **◇** Which reference graph a graph is checked against is found by declared facts, never by
-  name: among the reference graphs with its ends, those holding a reference of each of its
-  techniques for which some such graph holds one, and of these the one adding the fewest nodes
-  that are the reference of none of its nodes (where its techniques have no reference graph of
-  their own, the plain one). None, or several, is an error naming the graph and the
-  candidates, never a silent choice. (Overruled 2026-12-22: the reference is derived from the
-  pipeline, above.)
 - The check sets the reference renderer to the corner-case policy the pipeline's techniques
   state: for each case on whose mode the pipeline's nodes that state one agree, every knob
   of that case the reference graph's nodes declare is set to that mode. Where they disagree
