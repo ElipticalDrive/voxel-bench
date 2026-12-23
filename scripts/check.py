@@ -9,6 +9,7 @@ exists yet.
   (a FILE named `units`: every library's and binary's own unit tests, which no tests/ file runs)
   scripts/check.py one NAME
   scripts/check.py component NAME [--no-record]
+  scripts/check.py changed [BASE] [--no-record] [--else ARG...] | changed --self-check
   scripts/check.py records [--self-check]
   scripts/check.py counts [DIR...]
 
@@ -48,6 +49,12 @@ longer gives because it is fed by other providers now (`aside`), each component 
 lacks keys its checks give now (`no record yet`), and each other failure of the guard, per
 component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
 binary's lines, on made lines, alone.
+`changed`: the gate chosen from the paths changed since BASE (default: the merge base with
+origin/main; `git diff --name-only BASE` and the untracked files), one line saying which and
+why: `component NAME` for each component when every path is a component's own and each is
+named nowhere outside its own paths (the rule: scripts/changed.py), else the fallback, the
+arguments after `--else` (default: `clippy windows test units binding` and the test files the
+change touches). `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as processes of at
@@ -78,6 +85,9 @@ if {"-h", "--help"} & set(sys.argv[1:]):
 logs = ROOT / "target" / "logs"
 logs.mkdir(parents=True, exist_ok=True)
 what = sys.argv[1:] or ["spec", "build", "clippy", "test"]
+changed_args = []
+if what[0] == "changed":
+    what, changed_args = ["changed"], what[1:]
 if what[0] == "one" and len(what) != 2:
     sys.exit("one: name one component")
 if what[0] == "records" and what[1:] not in ([], ["--self-check"]):
@@ -676,6 +686,30 @@ if what[0] == "component":
     sys.exit(component(what[1], "--no-record" not in what))
 if what[0] == "records":
     sys.exit(scan_self_check() if what[1:] else waited("records", records_scan))
+if what[0] == "changed":
+    import changed
+    a = changed_args
+    if a == ["--self-check"]:
+        sys.exit(changed.self_check())
+    fallback = a[a.index("--else") + 1:] if "--else" in a else None
+    a = a[:a.index("--else")] if "--else" in a else a
+    record = "--no-record" not in a
+    a = [x for x in a if x != "--no-record"]
+    if len(a) > 1 or a and a[0].startswith("-") or fallback == []:
+        sys.exit("changed: [BASE] [--no-record] [--else ARG...], or --self-check")
+    kind, chosen, why = changed.choose(
+        changed.paths(ROOT, a[0] if a else None),
+        lambda n: (ROOT / changed.COMPONENTS / n / "mod.rs").is_file(),
+        lambda n: changed.named_by(ROOT, n))
+    if kind == "none":
+        sys.exit(print(f"changed: nothing to gate ({why})"))
+    if kind == "component":
+        print(f"changed: component {' '.join(chosen)} ({why})")
+        sys.exit(max(component(n, record) for n in chosen))
+    if fallback is not None:
+        chosen = fallback
+    print(f"changed: {' '.join(chosen)} ({why})")
+    os.execv(sys.executable, [sys.executable, __file__, *chosen])
 
 
 def step(w):
