@@ -326,7 +326,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         .env(TRIGGERS, &dir)
         .stdout(Stdio::null());
     let mut w = Worker::start("restarted", command, name);
-    w.shoot(vec![first], false).wait().unwrap();
+    w.shoot(vec![first.clone()], false).wait().unwrap();
     assert_eq!(frames(&w), one);
 
     // A crash the worker contains.
@@ -339,7 +339,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
 
     // The process killed in the frame of a shot setting a knob.
     set("kill", true);
-    let failure = w.shoot_with(vec![second], sized(&graph(MEDIUM), SCREEN), true).wait().expect_err("a killed worker answered");
+    let failure = w.shoot_with(vec![second.clone()], sized(&graph(MEDIUM), SCREEN), true).wait().expect_err("a killed worker answered");
     set("kill", false);
     println!("killed: {failure}");
     assert_eq!(failure.at, "the worker process");
@@ -348,8 +348,13 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), both, "after the process was killed");
     // Restarted without having failed: its state starts over.
-    assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
+    let restarted = w.restart().wait().unwrap();
+    assert_eq!(restarted.refused, Vec::<String>::new());
     assert_eq!(frames(&w), both, "restarted healthy");
+    // What it restarts is what a thread renderer restarts for the same change.
+    let mut thread = Renderer::start("thread", move || triggered(name));
+    thread.shoot(vec![first, second], false).wait().unwrap();
+    assert_eq!(thread.restart().wait().unwrap().restarted, restarted.restarted);
 
     // A restart that cannot compile.
     set("invalid", true);
