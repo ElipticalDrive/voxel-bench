@@ -22,7 +22,13 @@ use mr_core::{
     graph::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
 };
 
-use crate::{editor::same_file, session::Source};
+use mr_core::source::{Call, Place};
+
+use crate::{
+    editor::same_file,
+    session::Source,
+    splice::{self, Source as Text, Splice, Value},
+};
 
 /// What a graph file holds: its leading comment lines (each with its line end, blank lines
 /// among them) and its graph.
@@ -680,8 +686,11 @@ pub struct Document {
     content: Content,
     /// Its text as the file has it (`None`: no file).
     saved: Option<String>,
-    undo: Vec<Content>,
-    redo: Vec<Content>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    /// Counts the structures a program run by its host was built to: a step of the history
+    /// gives back its graph only where it is of the same.
+    builds: u64,
     /// Counts the changes: what is made of it is as of one.
     version: u64,
     /// Of a program run by its host: the source's file, and how it runs until its session
@@ -690,6 +699,15 @@ pub struct Document {
     source: Option<Source>,
     /// Of a program: its source's text.
     code: Option<Code>,
+}
+
+/// A state of a document, to go back to: its graph, of the structure built `build`th, and its
+/// program's source.
+#[derive(Clone)]
+struct Step {
+    content: Content,
+    code: Option<Code>,
+    build: u64,
 }
 
 /// A program's source as its document holds it: the text shown, and its file's. Of a program
@@ -708,6 +726,32 @@ pub struct Code {
     pub shipped: bool,
     /// When its file was looked at last, as the file said.
     stamp: Option<SystemTime>,
+    /// The text the structure shown was built from, and the splices made since, in order:
+    /// where a place it recorded is in the text now.
+    pub(crate) built: String,
+    moved: Vec<Splice>,
+    /// The text what runs is the same as, its knobs set live and written into it.
+    pub(crate) live: Option<String>,
+    /// What the last edit on the canvas could not write into the text, at which line.
+    pub said: Option<String>,
+}
+
+impl Code {
+    /// Its text from now on `text`, how it moved kept.
+    fn retext(&mut self, text: String) {
+        self.moved.extend(Splice::between(&self.text, &text));
+        self.text = text;
+    }
+
+    /// Where `place`, recorded by the structure built from it, is in its text now, if its
+    /// file is `file`; `None`: its text changed there since.
+    fn here(&self, place: Place, file: &Path) -> Option<usize> {
+        if !in_file(place.file, file) {
+            return None;
+        }
+        let at = splice::offset_in(&self.built, place.line, place.column)?;
+        self.moved.iter().try_fold(at, |at, s| s.moved(at))
+    }
 }
 
 /// A change of a program's source in its document.
@@ -737,12 +781,11 @@ pub fn line_in(at: &str, file: &Path) -> Option<u32> {
     in_file(path, file).then_some(line)
 }
 
-/// Whether `edit` sets node knobs alone.
-fn sets_knobs(edit: &Edit) -> bool {
+/// `edit` as the edits it makes in order, none several.
+fn flat(edit: &Edit) -> Vec<&Edit> {
     match edit {
-        Edit::SetKnob { .. } | Edit::SetKnobMode { .. } => true,
-        Edit::Several(all) => all.iter().all(sets_knobs),
-        _ => false,
+        Edit::Several(all) => all.iter().flat_map(flat).collect(),
+        e => vec![e],
     }
 }
 
@@ -783,7 +826,7 @@ impl Document {
         // A source run by its host is its file; a shipped program is read as a copy.
         let (path, from) = if is_program(&path) && hosted.is_none() { (None, Some(path)) } else { (Some(path), None) };
         let stamp = hosted.as_deref().and_then(stamp);
-        let code = code.map(|text| Code { saved: text.clone(), text, shipped: hosted.is_none(), stamp, changed: None });
+        let code = code.map(|text| Code { saved: text.clone(), built: text.clone(), text, shipped: hosted.is_none(), stamp, ..Code::default() });
         Ok((Document { saved: Some(content.text()), path, from, content, hosted, source, code, ..Document::default() }, lost))
     }
 
@@ -801,11 +844,11 @@ impl Document {
         }
         match typing {
             Typing::Text(text) if *text == code.text => return Ok(()),
-            Typing::Text(text) => code.text.clone_from(text),
+            Typing::Text(text) => code.retext(text.clone()),
             Typing::File | Typing::Mine => {
                 let file = code.changed.take().ok_or("its file did not change under the text typed")?;
                 if *typing == Typing::File {
-                    code.text.clone_from(&file);
+                    code.retext(file.clone());
                 }
                 code.saved = file;
             }
@@ -831,7 +874,8 @@ impl Document {
         }
         if text == code.text || code.text == code.saved {
             // Written from here, or nothing typed: the file's.
-            (code.text, code.saved, code.changed) = (text.clone(), text, None);
+            code.retext(text.clone());
+            (code.saved, code.changed) = (text, None);
             self.version += 1;
             return false;
         }
@@ -891,12 +935,18 @@ impl Document {
         self.source.take()
     }
 
-    /// The structure its source builds now, its program shown: its graph from now on, saved as
-    /// it is, with no edit to take back (each was of the structure before).
-    pub fn rebuilt(&mut self, graph: Graph) {
+    /// The structure its source builds now, built from the source's text `text`, its program
+    /// shown: its graph from now on, saved as it is; a step of the history before gives back
+    /// its source's text alone.
+    pub fn rebuilt(&mut self, graph: Graph, text: &str) {
         self.content.graph = graph;
         self.saved = Some(self.content.text());
-        (self.undo, self.redo) = (vec![], vec![]);
+        self.builds += 1;
+        if let Some(code) = self.code.as_mut() {
+            code.built = text.into();
+            code.moved = Splice::between(text, &code.text).into_iter().collect();
+            code.live = None;
+        }
         self.version += 1;
     }
 
@@ -964,15 +1014,16 @@ impl Document {
         }
     }
 
-    /// Makes `edit`; refused, nothing is changed.
+    /// Makes `edit`; refused, nothing is changed. Of a program run by its host, it is made in
+    /// its source's text ([`Document::edit_source`]).
     pub fn edit(&mut self, edit: &Edit) -> Result<(), String> {
-        if let Some(file) = self.hosted.as_ref().filter(|_| !sets_knobs(edit)) {
-            let at = made_at(self.graph(), edit).map_or(file.display().to_string(), |p| p.to_string());
-            return Err(format!("{at}: made by the program's source; its structure is edited there, the canvas sets its knobs"));
-        }
-        let to = apply(&self.content, edit)?;
-        if to != self.content {
-            self.undo.push(std::mem::replace(&mut self.content, to));
+        let (to, code) = match self.hosted.clone() {
+            Some(file) => self.edit_source(&file, edit)?,
+            None => (apply(&self.content, edit)?, self.code.clone()),
+        };
+        if to != self.content || code != self.code {
+            let code = std::mem::replace(&mut self.code, code);
+            self.undo.push(Step { content: std::mem::replace(&mut self.content, to), code, build: self.builds });
             self.redo.clear();
             self.version += 1;
         }
@@ -980,6 +1031,57 @@ impl Document {
             self.layout.renamed(&from, &to);
         }
         Ok(())
+    }
+
+    /// `edit` made in its source's text, and in its graph where the program takes it live: a
+    /// node's knob is set live and written into the literal of the call setting it (a call
+    /// added where none does); where it can be set alone (a value computed, a call in a loop) it
+    /// is set live alone and [`Code::said`] says at which line. Anything else is refused at its
+    /// line.
+    fn edit_source(&self, file: &Path, edit: &Edit) -> Result<(Content, Option<Code>), String> {
+        let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
+        let mut content = self.content.clone();
+        code.said = None;
+        for e in flat(edit) {
+            let knob = match e {
+                Edit::SetKnob { id, knob, value } => Some((id, knob, value.map(Value::Number))),
+                Edit::SetKnobMode { id, knob, mode } => Some((id, knob, Some(Value::Word(mode.clone())))),
+                _ => None,
+            };
+            let Some((id, knob, value)) = knob else {
+                let at = made_at(self.graph(), e).map_or(file.display().to_string(), |p| p.to_string());
+                return Err(format!("{at}: made by the program's source; its structure is edited there, the canvas sets its knobs"));
+            };
+            content = apply(&content, e)?;
+            let live = code.text == code.built || code.live.as_ref() == Some(&code.text);
+            match self.knob_splices(&code, file, id, knob, value.as_ref()) {
+                Ok(splices) => {
+                    let (text, made) = splice::made(&code.text, splices);
+                    code.moved.extend(made);
+                    code.text = text;
+                    code.live = live.then(|| code.text.clone());
+                }
+                Err(why) => code.said = Some(format!("knob {knob} of node {id} is set live, not written into the source: {why}")),
+            }
+        }
+        Ok((content, Some(code)))
+    }
+
+    /// The splices writing knob `knob` of node `id` into `code` (`None`: its default), by the
+    /// places its structure recorded: refused, at which line.
+    fn knob_splices(&self, code: &Code, file: &Path, id: &str, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, String> {
+        let g = self.graph();
+        let node = g.nodes.iter().find(|n| n.id == id).ok_or(format!("no node `{id}`"))?;
+        let made = node.places.made.ok_or("it was made by no recorded call")?;
+        let said = node.places.said(Call::Knob, knob);
+        let shared = |p: Option<Place>| g.nodes.iter().filter(|n| p.is_some() && [n.places.made, n.places.said(Call::Knob, knob)].contains(&p)).count() > 1;
+        if shared(Some(made)) || shared(said) {
+            return Err(format!("line {}: one call there makes several nodes (a loop)", said.unwrap_or(made).line));
+        }
+        let moved = |p: Place| code.here(p, file).ok_or(format!("line {}: the text changed there since it was built", p.line));
+        let source = Text::read(&code.text)?;
+        let at = |(line, why): splice::Refused| format!("line {}: {why}", if line == 0 { made.line } else { line });
+        source.set_knob(moved(made)?, said.map(moved).transpose()?, knob, value).map_err(at)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -993,17 +1095,33 @@ impl Document {
     /// Takes the last edit back; false: there is none.
     pub fn undo(&mut self) -> bool {
         let Some(to) = self.undo.pop() else { return false };
-        self.redo.push(std::mem::replace(&mut self.content, to));
-        self.version += 1;
+        let back = self.went(to);
+        self.redo.push(back);
         true
     }
 
     /// Makes the edit taken back last again; false: there is none.
     pub fn redo(&mut self) -> bool {
         let Some(to) = self.redo.pop() else { return false };
-        self.undo.push(std::mem::replace(&mut self.content, to));
-        self.version += 1;
+        let back = self.went(to);
+        self.undo.push(back);
         true
+    }
+
+    /// Goes to `step`: its graph where it is of the structure shown, its source's text (the
+    /// file's as it is); the step back to where it was.
+    fn went(&mut self, step: Step) -> Step {
+        let back = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };
+        if step.build == self.builds {
+            self.content = step.content;
+        }
+        if let (Some(code), Some(to)) = (self.code.as_mut(), step.code) {
+            code.retext(to.text);
+            code.live = to.live.filter(|_| step.build == self.builds);
+            code.said = None;
+        }
+        self.version += 1;
+        back
     }
 
     /// Writes it to its file.

@@ -793,7 +793,7 @@ pub struct Rebuilt {
     pub lib: Library,
     host: Host,
     /// The source's text it was built from.
-    text: String,
+    pub text: String,
 }
 
 /// How often a source's files are looked at.

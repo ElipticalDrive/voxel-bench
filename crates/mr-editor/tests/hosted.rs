@@ -136,7 +136,7 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let lighting = rebuilt.graph.inputs.iter().find(|i| i.name == "view").unwrap().fields.iter().find(|f| f.0 == "lighting").unwrap().1;
     assert_eq!((lighting, knob(&rebuilt.graph, "levels", "levels")), (0.0, Some(3.0)));
     until(&mut s, &drive, "a frame of the new one", |s| posterized(s, 3));
-    doc.rebuilt(rebuilt.graph);
+    doc.rebuilt(rebuilt.graph, &rebuilt.text);
     assert_eq!(knob(doc.graph(), "levels", "levels"), Some(3.0));
 
     // A source that does not build: the program running stays, the diagnostic its reason.
@@ -325,4 +325,73 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     let own = of(&app, &copy);
     assert_eq!((own.doc.code().map(|c| c.shipped), own.doc.hosted().is_some()), (Some(false), true));
     assert_eq!(own.doc.graph().nodes.len(), mr_testing::graph("spine").nodes.len());
+}
+
+/// The value of knob `knob` of node `node` of what `app` shows.
+fn shown_knob(app: &App, file: &Path, node: &str, name: &str) -> Option<f64> {
+    knob(of(app, file).doc.graph(), node, name)
+}
+
+#[test]
+fn a_canvas_edit_is_an_edit_of_the_source() {
+    let ctx = egui::Context::default();
+    let file = scratch("edited");
+    let first = fs::read_to_string(&file).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-edits");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[file.display().to_string()], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
+    settle(&mut app, &ctx, "running", |a| of(a, &file).running() == Some(Running::AsShown));
+    let text = |app: &App| of(app, &file).doc.code().unwrap().text.clone();
+    let edit = |app: &mut App, e: Edit| {
+        app.editor.refused = None;
+        app.editor.push(Command::Edit(Which::Shown, e));
+        app.logic(&ctx);
+    };
+    let set = |node: &str, knob: &str, value: f64| Edit::SetKnob { id: node.into(), knob: knob.into(), value: Some(value) };
+
+    // A knob no call states: set live, and a call added after those naming its node.
+    edit(&mut app, set("raster", "tmax", 500.0));
+    let raster = "s.node(\"face_raster\").named(\"raster\")";
+    let added = first.replacen(raster, &format!("{raster}.knob(\"tmax\", 500)"), 1);
+    assert_eq!((text(&app), shown_knob(&app, &file, "raster", "tmax")), (added, Some(500.0)), "{:?}", app.editor.refused);
+    assert_eq!(of(&app, &file).running(), Some(Running::Live));
+    app.editor.push(Command::AsText(Which::Shown, true));
+    assert!(frame(&mut app, &ctx).iter().any(|t| t == "runs as shown, the knobs set live; not saved"));
+    // Its literal replaced; a mode by its name.
+    edit(&mut app, set("raster", "tmax", 250.5));
+    let exposed = "s.node(\"exposed_faces\").named(\"exposed\")";
+    edit(&mut app, Edit::SetKnobMode { id: "exposed".into(), knob: "update".into(), mode: "rebuild".into() });
+    let written = first.replacen(raster, &format!("{raster}.knob(\"tmax\", 250.5)"), 1).replacen(exposed, &format!("{exposed}.knob(\"update\", \"rebuild\")"), 1);
+    assert_eq!(text(&app), written);
+    assert_eq!(shown_knob(&app, &file, "exposed", "update"), Some(0.0));
+    // Taken back: the text and the value.
+    app.editor.push(Command::Undo);
+    app.logic(&ctx);
+    assert_eq!(text(&app), first.replacen(raster, &format!("{raster}.knob(\"tmax\", 250.5)"), 1));
+    assert_eq!(shown_knob(&app, &file, "exposed", "update"), None);
+    app.editor.push(Command::Redo);
+    app.logic(&ctx);
+    assert_eq!(text(&app), written);
+
+    // A knob whose value is computed: set live, not written, the line computing it said.
+    edit(&mut app, set("levels", "levels", 3.0));
+    let made = line(&first, "s.own_node(");
+    let code = of(&app, &file).doc.code().unwrap();
+    assert_eq!(code.text, written);
+    let said = code.said.clone().expect("said where it is computed");
+    assert!(said.contains(&format!("line {made}: ")), "{said}");
+    assert!(frame(&mut app, &ctx).contains(&said));
+    assert_eq!(shown_knob(&app, &file, "levels", "levels"), Some(3.0));
+
+    // Saved and built, opened again: the values written.
+    app.editor.push(Command::Save);
+    settle(&mut app, &ctx, "built anew", |a| of(a, &file).running() == Some(Running::AsShown) && of(a, &file).session.counts().0 == 2);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    app.logic(&ctx);
+    killed(app, &dir);
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
+    settle(&mut app, &ctx, "opened again", |a| a.editor.graphs.len() == 1);
+    let values = [("raster", "tmax"), ("exposed", "update"), ("levels", "levels")].map(|(n, k)| shown_knob(&app, &file, n, k));
+    assert_eq!(values, [Some(250.5), Some(0.0), Some(own::LEVELS as f64)]);
 }

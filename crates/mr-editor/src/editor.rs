@@ -70,6 +70,7 @@ impl Open {
         let code = self.doc.code().filter(|_| self.doc.hosted().is_some())?;
         Some(match self.session.state() {
             _ if self.session.runs() == Some(code.text.as_str()) => Running::AsShown,
+            _ if code.live.as_ref() == Some(&code.text) && code.text != code.saved && self.session.runs() == Some(code.built.as_str()) => Running::Live,
             _ if code.text != code.saved => Running::Unsaved,
             State::Compiling { .. } => Running::Building,
             _ if !self.session.reasons().is_empty() => Running::Broken(self.session.reasons().len()),
@@ -91,6 +92,9 @@ impl Open {
 pub enum Running {
     /// It runs the text shown.
     AsShown,
+    /// It runs the text shown, the knobs set on the canvas written into it live: what runs has
+    /// them, the file not yet.
+    Live,
     /// The text shown is not saved: what runs was built from the file, or before.
     Unsaved,
     /// Saved, being built: the program built before runs until the new one gave a frame.
@@ -105,6 +109,7 @@ impl std::fmt::Display for Running {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Running::AsShown => write!(f, "runs as shown"),
+            Running::Live => write!(f, "runs as shown, the knobs set live; not saved"),
             Running::Unsaved => write!(f, "not saved: what runs is the saved file's; saving builds it"),
             Running::Building => write!(f, "saved, being built: the program before runs until it gave a frame"),
             Running::Broken(1) => write!(f, "saved, does not build (1 reason): the program before runs"),
@@ -492,7 +497,7 @@ impl Editor {
             open.session.tick(&drive, &mut lines);
             // Its source built anew is shown: the document is its structure from now on.
             if let Some(rebuilt) = open.session.rebuilt() {
-                open.doc.rebuilt(rebuilt.graph);
+                open.doc.rebuilt(rebuilt.graph, &rebuilt.text);
                 open.followed = open.doc.version();
                 self.library.own(&rebuilt.lib, &rebuilt.reported.own);
             }

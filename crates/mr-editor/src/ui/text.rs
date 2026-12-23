@@ -164,7 +164,7 @@ impl Text {
             self.code.clone_from(&code.text);
             self.code_from.clone_from(&code.text);
         }
-        let (shipped, changed) = (code.shipped, code.changed.is_some());
+        let (shipped, changed, said) = (code.shipped, code.changed.is_some(), code.said.clone());
         let running = open.running();
         let diagnosed = open.doc.diagnosed(open.session.reasons());
         let selected = open.doc.lines_of(&open.selected);
@@ -185,7 +185,7 @@ impl Text {
             }
             if let Some(r) = running {
                 let colour = match r {
-                    Running::AsShown => super::GREEN,
+                    Running::AsShown | Running::Live => super::GREEN,
                     Running::Broken(_) => RED,
                     _ => super::ORANGE,
                 };
@@ -202,6 +202,9 @@ impl Text {
                     editor.push(Command::Code(Which::Id(id), Typing::Mine));
                 }
             });
+        }
+        if let Some(said) = &said {
+            ui.label(RichText::new(said).color(super::ORANGE));
         }
         for (line, said) in &diagnosed {
             let r = ui.add(egui::Label::new(RichText::new(format!("line {line}: {said}")).color(RED)).wrap().sense(egui::Sense::click()));

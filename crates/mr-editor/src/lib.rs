@@ -45,6 +45,7 @@ pub mod scene;
 pub mod script;
 pub mod session;
 pub mod sketch;
+pub mod splice;
 pub mod ui;
 pub mod values;
 pub mod cost;

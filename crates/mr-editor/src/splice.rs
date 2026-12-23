@@ -1,0 +1,621 @@
+//! A program's source edited at the calls its structure recorded: the text read as Rust (`syn`,
+//! its spans by line and column), the call found at its place, and text spliced there, every
+//! other byte kept (formatting and comments). It speaks of [`mr_core::structure::Structure`]'s
+//! calls as the API has them: `node`, `named`, `knob`, `read`, `out`.
+//!
+//! What it cannot write plainly it refuses, at the line in question: a value that is no
+//! literal, a call in a loop or a closure, an object bound to no name of its own, a statement
+//! that makes more than what is taken out.
+use std::ops::Range;
+
+use proc_macro2::{LineColumn, Span};
+use syn::{Expr, Lit, Pat, Stmt as SynStmt, UnOp, spanned::Spanned, visit::Visit};
+
+/// Text put in place of a range of a text (bytes), all else kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Splice {
+    pub at: Range<usize>,
+    pub with: String,
+}
+
+impl Splice {
+    /// `text` with it made.
+    pub fn on(&self, text: &str) -> String {
+        format!("{}{}{}", &text[..self.at.start], self.with, &text[self.at.end..])
+    }
+
+    /// Where the byte `at` of the text before is in the text after; `None`: in what it replaced.
+    pub fn moved(&self, at: usize) -> Option<usize> {
+        match at {
+            _ if at < self.at.start => Some(at),
+            _ if at >= self.at.end => Some(at - self.at.len() + self.with.len()),
+            _ => None,
+        }
+    }
+
+    /// The one splice making `from` into `to`: what lies between their common start and end.
+    pub fn between(from: &str, to: &str) -> Option<Splice> {
+        if from == to {
+            return None;
+        }
+        let start = from.bytes().zip(to.bytes()).take_while(|(a, b)| a == b).count();
+        let start = (0..=start).rev().find(|&i| from.is_char_boundary(i) && to.is_char_boundary(i)).unwrap_or(0);
+        let most = from.len().min(to.len()) - start;
+        let end = from.bytes().rev().zip(to.bytes().rev()).take(most).take_while(|(a, b)| a == b).count();
+        let end = (0..=end).rev().find(|&i| from.is_char_boundary(from.len() - i) && to.is_char_boundary(to.len() - i)).unwrap_or(0);
+        Some(Splice { at: start..from.len() - end, with: to[start..to.len() - end].into() })
+    }
+}
+
+/// `splices` (of one text, none overlapping) made on `text`, the last first; they are given
+/// back in the order made, each of the text the one before made.
+pub fn made(text: &str, mut splices: Vec<Splice>) -> (String, Vec<Splice>) {
+    splices.sort_by_key(|s| std::cmp::Reverse((s.at.start, s.at.end)));
+    let text = splices.iter().fold(text.to_string(), |t, s| s.on(&t));
+    (text, splices)
+}
+
+/// A value written to a knob: a number, or one of its modes by name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Number(f64),
+    Word(String),
+}
+
+/// A literal the source states.
+#[derive(Clone, Debug, PartialEq)]
+enum Literal {
+    Int,
+    Float,
+    Str,
+}
+
+/// An argument of a call.
+#[derive(Clone, Debug)]
+struct Arg {
+    at: Range<usize>,
+    literal: Option<Literal>,
+    /// A string literal's value.
+    words: Option<String>,
+}
+
+/// A call `receiver.method(args)`.
+#[derive(Clone, Debug)]
+struct Call {
+    method: String,
+    /// Where its method's name begins (the place Rust records of it).
+    name: usize,
+    at: Range<usize>,
+    receiver: Range<usize>,
+    /// The receiver, where it is a plain name.
+    receiver_name: Option<String>,
+    args: Vec<Arg>,
+    looped: bool,
+}
+
+/// A statement of a block.
+#[derive(Clone, Debug)]
+struct Stmt {
+    at: Range<usize>,
+    /// Its expression (of a `let`, what it is bound to).
+    expr: Range<usize>,
+    /// The name a `let` binds, where it binds one plain name.
+    binds: Option<String>,
+    block: usize,
+    looped: bool,
+}
+
+/// A program's source read as Rust.
+pub struct Source<'t> {
+    text: &'t str,
+    /// Where each line begins.
+    lines: Vec<usize>,
+    calls: Vec<Call>,
+    stmts: Vec<Stmt>,
+    /// Each plain name used as an expression.
+    names: Vec<(String, Range<usize>)>,
+    /// The bodies of its functions.
+    bodies: Vec<Range<usize>>,
+}
+
+/// The methods of a node that give the node back.
+const NODE_SAYS: [&str; 5] = ["named", "knob", "within", "api", "on"];
+
+/// A refusal: the line in question and why.
+pub type Refused = (u32, String);
+
+impl<'t> Source<'t> {
+    /// `text` read; refused where it does not read as Rust.
+    pub fn read(text: &'t str) -> Result<Source<'t>, String> {
+        let file = syn::parse_file(text).map_err(|e| format!("line {}: it does not read as Rust: {e}", e.span().start().line))?;
+        let lines = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        let mut s = Source { text, lines, calls: vec![], stmts: vec![], names: vec![], bodies: vec![] };
+        let mut walk = Walk { s: &mut s, looped: 0, blocks: 0 };
+        walk.visit_file(&file);
+        Ok(s)
+    }
+
+    /// The byte of line `line`, column `column` (both from 1, the column in characters).
+    pub fn offset(&self, line: u32, column: u32) -> Option<usize> {
+        offset(self.text, &self.lines, line, column.checked_sub(1)?)
+    }
+
+    /// The line (from 1) of byte `at`.
+    pub fn line(&self, at: usize) -> u32 {
+        self.lines.partition_point(|&l| l <= at) as u32
+    }
+
+    fn range(&self, span: Span) -> Range<usize> {
+        let (a, b) = (span.start(), span.end());
+        let at = |lc: LineColumn| offset(self.text, &self.lines, lc.line as u32, lc.column as u32).unwrap_or(self.text.len());
+        at(a)..at(b)
+    }
+
+    /// The call whose method's name begins at `at`.
+    fn call(&self, at: usize) -> Result<&Call, Refused> {
+        self.calls.iter().find(|c| c.name == at).ok_or((self.line(at), "no call of the structure is there in the text".into()))
+    }
+
+    /// The calls on what `call` gives that give the same object back (`says` names them), in
+    /// order: `call` first.
+    fn chain(&self, call: &'t Call, says: &[&str]) -> Vec<&Call> {
+        let mut chain = vec![call];
+        while let Some(next) = self.calls.iter().find(|c| c.receiver == chain.last().unwrap().at && says.contains(&c.method.as_str())) {
+            chain.push(next);
+        }
+        chain
+    }
+
+    /// The statement whose expression is `expr`.
+    fn stmt_of(&self, expr: &Range<usize>) -> Option<&Stmt> {
+        self.stmts.iter().find(|s| s.expr == *expr)
+    }
+
+    /// The name the object made by the call at `made` is bound to, by a `let` of its own.
+    fn binding(&self, made: usize) -> Result<(&str, &Stmt), Refused> {
+        let call = self.call(made)?;
+        let top = self.chain(call, &NODE_SAYS).last().unwrap().at.clone();
+        let line = self.line(made);
+        match self.stmt_of(&top) {
+            Some(s) if s.looped || call.looped => Err((line, "made in a loop or a closure: edited in the source".into())),
+            Some(Stmt { binds: Some(name), .. }) => Ok((name, self.stmt_of(&top).unwrap())),
+            _ => Err((line, "bound to no name of its own (`let name = ...;`): edited in the source".into())),
+        }
+    }
+
+    /// The splices setting knob `knob` of the node made at `made` to `value` (`None`: its
+    /// default, the call setting it taken out), where `said` is the call that sets it now (else
+    /// the last of the calls on the node there setting it, if any).
+    pub fn set_knob(&self, made: usize, said: Option<usize>, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
+        let sets = |c: &&Call| c.method == "knob" && c.args.first().and_then(|a| a.words.as_deref()) == Some(knob);
+        let on = || self.call(made).ok().and_then(|c| self.chain(c, &NODE_SAYS).into_iter().rev().find(sets).map(|c| c.name));
+        if let Some(said) = said.or_else(on) {
+            let call = self.call(said)?;
+            let line = self.line(said);
+            if call.looped {
+                return Err((line, format!("knob {knob} is set in a loop or a closure: set live, not written")));
+            }
+            let arg = call.args.get(1).filter(|a| call.method == "knob" && a.literal.is_some());
+            let Some(arg) = arg else {
+                return Err((line, format!("knob {knob} is computed there, no literal: set live, not written")));
+            };
+            return Ok(vec![match value {
+                Some(v) => Splice { at: arg.at.clone(), with: written(v, arg.literal.as_ref())? },
+                None => Splice { at: call.receiver.end..call.at.end, with: String::new() },
+            }]);
+        }
+        let Some(value) = value else { return Ok(vec![]) };
+        let call = self.call(made)?;
+        if call.looped {
+            return Err((self.line(made), "made in a loop or a closure: knobs set live, not written".into()));
+        }
+        let last = self.chain(call, &NODE_SAYS).last().unwrap().at.end;
+        Ok(vec![Splice { at: last..last, with: format!(".knob({knob:?}, {})", written(value, None)?) }])
+    }
+
+    /// The splices naming the object made at `made` `to`, where `said` is the call that names
+    /// it now.
+    pub fn rename(&self, made: usize, said: Option<usize>, to: &str) -> Result<Vec<Splice>, Refused> {
+        let call = self.call(made)?;
+        if call.looped {
+            return Err((self.line(made), "made in a loop or a closure: renamed in the source".into()));
+        }
+        if let Some(said) = said {
+            let named = self.call(said)?;
+            let arg = named.args.first().filter(|a| named.method == "named" && a.literal == Some(Literal::Str));
+            let Some(arg) = arg.filter(|_| !named.looped) else {
+                return Err((self.line(said), "its name is computed there, no literal: renamed in the source".into()));
+            };
+            return Ok(vec![Splice { at: arg.at.clone(), with: format!("{to:?}") }]);
+        }
+        Ok(vec![Splice { at: call.at.end..call.at.end, with: format!(".named({to:?})") }])
+    }
+
+    /// The splices adding a node of `component` named `name`, bound to a name of its own, on
+    /// the line after the statement that made the last of `after` (the calls that made the
+    /// nodes there are: it goes beside them).
+    pub fn add_node(&self, after: &[usize], component: &str, name: &str) -> Result<Vec<Splice>, Refused> {
+        let last = after.iter().filter_map(|&a| self.binding(a).ok().map(|b| (a, b.1))).max_by_key(|(_, s)| s.at.end);
+        let Some((made, stmt)) = last else { return Err((1, "the source binds no node to a name: nodes are added in the source".into())) };
+        let call = self.call(made)?;
+        let Some(structure) = call.receiver_name.as_deref() else {
+            return Err((self.line(made), "the structure is no plain name there: nodes are added in the source".into()));
+        };
+        let var = self.free_name(name, stmt);
+        Ok(vec![self.after(stmt, &format!("let {var} = {structure}.node({component:?}).named({name:?});"))])
+    }
+
+    /// The splices binding port `port` of the node made at `to` to what the call at `from`
+    /// made (a node's output `out`, or an input's value where `out` is `None`), on the line
+    /// after the last statement of those that made either end and the edges `beside` (the
+    /// node's other edges).
+    pub fn bind(&self, to: usize, port: &str, from: usize, out: Option<&str>, beside: &[usize]) -> Result<Vec<Splice>, Refused> {
+        let (target, to_stmt) = self.binding(to)?;
+        let (source, from_stmt) = self.binding(from)?;
+        let mut last = [to_stmt, from_stmt].into_iter().max_by_key(|s| s.at.end).unwrap();
+        for &e in beside {
+            if let Ok((stmt, _)) = self.edge_stmt(e)
+                && stmt.block == last.block
+                && stmt.at.end > last.at.end
+            {
+                last = stmt;
+            }
+        }
+        if to_stmt.block != from_stmt.block {
+            return Err((self.line(from), "its ends are made in different blocks: bound in the source".into()));
+        }
+        let value = match out {
+            Some(out) => format!("{source}.out({out:?})"),
+            None => source.to_string(),
+        };
+        Ok(vec![self.after(last, &format!("{target}.read({port:?}, {value});"))])
+    }
+
+    /// The statement of the edge made by the call at `made`: one of its own, whose expression
+    /// is that call and the calls marking the edge it gives.
+    fn edge_stmt(&self, made: usize) -> Result<(&Stmt, &Call), Refused> {
+        let call = self.call(made)?;
+        let line = self.line(made);
+        let says = ["fuse", "apart", "iterated", "late", "asynchronous", "knob", "observe", "gate"];
+        let top = self.chain(call, &says).last().unwrap().at.clone();
+        match self.stmt_of(&top) {
+            Some(s) if s.looped || call.looped => Err((line, "made in a loop or a closure: unbound in the source".into())),
+            Some(s) if s.binds.is_none() && call.method == "read" => Ok((s, call)),
+            _ => Err((line, "it is no statement of its own: unbound in the source".into())),
+        }
+    }
+
+    /// The splices taking out the edge made at `made`.
+    pub fn unbind(&self, made: usize) -> Result<Vec<Splice>, Refused> {
+        let (stmt, _) = self.edge_stmt(made)?;
+        Ok(vec![self.cut(stmt.at.clone())])
+    }
+
+    /// The splices taking out the node made at `made` and the edges `edges` at it; refused where
+    /// its name is used anywhere else.
+    pub fn remove(&self, made: usize, edges: &[usize]) -> Result<Vec<Splice>, Refused> {
+        let (name, stmt) = self.binding(made)?;
+        let mut cut = vec![stmt.at.clone()];
+        for &e in edges {
+            cut.push(self.edge_stmt(e)?.0.at.clone());
+        }
+        let body = self.bodies.iter().filter(|b| b.contains(&stmt.at.start)).min_by_key(|b| b.len()).cloned().unwrap_or(0..self.text.len());
+        let used = self.names.iter().find(|(n, at)| n == name && body.contains(&at.start) && !cut.iter().any(|c| c.contains(&at.start)));
+        if let Some((_, at)) = used {
+            return Err((self.line(at.start), format!("`{name}` is used there: removed in the source")));
+        }
+        cut.sort_by_key(|c| c.start);
+        cut.dedup();
+        Ok(cut.into_iter().map(|c| self.cut(c)).collect())
+    }
+
+    /// The splice taking out `at`: with its lines (and a comment after it there) where nothing
+    /// else stands on them.
+    fn cut(&self, at: Range<usize>) -> Splice {
+        let start = self.text[..at.start].rfind('\n').map_or(0, |i| i + 1);
+        let end = self.text[at.end..].find('\n').map_or(self.text.len(), |i| at.end + i + 1);
+        let rest = self.text[at.end..end].trim();
+        let alone = self.text[start..at.start].trim().is_empty() && (rest.is_empty() || rest.starts_with("//"));
+        Splice { at: if alone { start..end } else { at }, with: String::new() }
+    }
+
+    /// The splice putting `code` on a line of its own after `stmt`, indented as it is.
+    fn after(&self, stmt: &Stmt, code: &str) -> Splice {
+        let start = self.text[..stmt.at.start].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = self.text[start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        match self.text[stmt.at.end..].find('\n') {
+            Some(i) => Splice { at: stmt.at.end + i + 1..stmt.at.end + i + 1, with: format!("{indent}{code}\n") },
+            None => Splice { at: self.text.len()..self.text.len(), with: format!("\n{indent}{code}") },
+        }
+    }
+
+    /// `name` as a Rust name not used in the function holding `stmt`.
+    fn free_name(&self, name: &str, stmt: &Stmt) -> String {
+        let mut base: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) || syn::parse_str::<syn::Ident>(&base).is_err() {
+            base = format!("n_{base}");
+        }
+        let body = self.bodies.iter().filter(|b| b.contains(&stmt.at.start)).min_by_key(|b| b.len()).cloned().unwrap_or(0..self.text.len());
+        let taken = |n: &str| self.stmts.iter().any(|s| s.binds.as_deref() == Some(n) && body.contains(&s.at.start)) || self.names.iter().any(|(m, at)| m == n && body.contains(&at.start));
+        (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}{i}") }).find(|n| !taken(n)).unwrap()
+    }
+}
+
+/// `value` as Rust, of the kind of the literal it replaces where it fits.
+fn written(value: &Value, was: Option<&Literal>) -> Result<String, Refused> {
+    match value {
+        Value::Word(w) => Ok(format!("{w:?}")),
+        Value::Number(v) if !v.is_finite() => Err((0, format!("{v} is written as no literal: set live, not written"))),
+        Value::Number(v) if v.fract() == 0.0 && v.abs() < 2f64.powi(31) && was != Some(&Literal::Float) => Ok(format!("{}", *v as i64)),
+        Value::Number(v) => Ok(format!("{v:?}")),
+    }
+}
+
+/// The byte of `text` at line `line`, column `column` (both from 1, the column in characters).
+pub fn offset_in(text: &str, line: u32, column: u32) -> Option<usize> {
+    let lines: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    offset(text, &lines, line, column.checked_sub(1)?)
+}
+
+/// The byte of `text` at `line` (from 1), `column` characters into it.
+fn offset(text: &str, lines: &[usize], line: u32, column: u32) -> Option<usize> {
+    let start = *lines.get(line.checked_sub(1)? as usize)?;
+    let rest = &text[start..];
+    let mut chars = rest.char_indices().map(|(i, _)| i).chain(std::iter::once(rest.len()));
+    chars.nth(column as usize).map(|i| start + i)
+}
+
+/// What a literal argument states.
+fn literal(e: &Expr) -> Option<Literal> {
+    match e {
+        Expr::Lit(l) => match &l.lit {
+            Lit::Int(_) => Some(Literal::Int),
+            Lit::Float(_) => Some(Literal::Float),
+            Lit::Str(_) => Some(Literal::Str),
+            _ => None,
+        },
+        Expr::Unary(u) if matches!(u.op, UnOp::Neg(_)) => literal(&u.expr).filter(|l| *l != Literal::Str),
+        Expr::Paren(p) => literal(&p.expr),
+        _ => None,
+    }
+}
+
+/// Gathers a source's calls, statements, names and bodies.
+struct Walk<'a, 't> {
+    s: &'a mut Source<'t>,
+    looped: usize,
+    blocks: usize,
+}
+
+impl<'ast> Visit<'ast> for Walk<'_, '_> {
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        self.blocks += 1;
+        let block = self.blocks;
+        for stmt in &b.stmts {
+            let (expr, binds) = match stmt {
+                SynStmt::Local(l) => {
+                    let binds = match &l.pat {
+                        Pat::Ident(p) if p.subpat.is_none() => Some(p.ident.to_string()),
+                        _ => None,
+                    };
+                    (l.init.as_ref().map(|i| self.s.range(i.expr.span())), binds)
+                }
+                SynStmt::Expr(e, _) => (Some(self.s.range(e.span())), None),
+                _ => (None, None),
+            };
+            if let Some(expr) = expr {
+                let at = self.s.range(stmt.span());
+                self.s.stmts.push(Stmt { at, expr, binds, block, looped: self.looped > 0 });
+            }
+        }
+        syn::visit::visit_block(self, b);
+    }
+
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        let body = self.s.range(f.block.span());
+        self.s.bodies.push(body);
+        syn::visit::visit_item_fn(self, f);
+    }
+
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        let body = self.s.range(f.block.span());
+        self.s.bodies.push(body);
+        syn::visit::visit_impl_item_fn(self, f);
+    }
+
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        let args = m.args.iter().map(|a| {
+            let words = match a {
+                Expr::Lit(syn::ExprLit { lit: Lit::Str(s), .. }) => Some(s.value()),
+                _ => None,
+            };
+            Arg { at: self.s.range(a.span()), literal: literal(a), words }
+        });
+        let receiver_name = match &*m.receiver {
+            Expr::Path(p) => p.path.get_ident().map(|i| i.to_string()),
+            _ => None,
+        };
+        let call = Call {
+            method: m.method.to_string(),
+            name: self.s.range(m.method.span()).start,
+            at: self.s.range(m.span()),
+            receiver: self.s.range(m.receiver.span()),
+            receiver_name,
+            args: args.collect(),
+            looped: self.looped > 0,
+        };
+        self.s.calls.push(call);
+        syn::visit::visit_expr_method_call(self, m);
+    }
+
+    fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+        if let Some(i) = p.path.get_ident() {
+            let at = self.s.range(i.span());
+            self.s.names.push((i.to_string(), at));
+        }
+        syn::visit::visit_expr_path(self, p);
+    }
+
+    fn visit_expr_for_loop(&mut self, e: &'ast syn::ExprForLoop) {
+        self.looped += 1;
+        syn::visit::visit_expr_for_loop(self, e);
+        self.looped -= 1;
+    }
+
+    fn visit_expr_while(&mut self, e: &'ast syn::ExprWhile) {
+        self.looped += 1;
+        syn::visit::visit_expr_while(self, e);
+        self.looped -= 1;
+    }
+
+    fn visit_expr_loop(&mut self, e: &'ast syn::ExprLoop) {
+        self.looped += 1;
+        syn::visit::visit_expr_loop(self, e);
+        self.looped -= 1;
+    }
+
+    fn visit_expr_closure(&mut self, e: &'ast syn::ExprClosure) {
+        self.looped += 1;
+        syn::visit::visit_expr_closure(self, e);
+        self.looped -= 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAM: &str = r#"impl Build for Renderer {
+    fn build(&self, s: &Structure) {
+        let view = s.input("sight").named("view");
+        let cam = s.node("eye_maker").named("cam"); // the eye
+        let raster = s.node("ray_maker")
+            .named("raster")
+            .knob("tmax", 500.0);
+        let levels = s.node("step_maker").knob("levels", LEVELS as f64);
+        let soft = s.node("soft_maker").knob("radius", radius(2));
+        cam.read("view", view);
+        raster.read("lens", cam.out("lens"));
+        for i in 0..3 {
+            let more = s.node("tint_maker").knob("gain", 1);
+            more.read("view", view);
+        }
+        s.output(raster.out("hits")).named("hits");
+    }
+}
+"#;
+
+    /// The byte where `what` begins in `text` first, plus `skip`.
+    fn at(text: &str, what: &str, skip: usize) -> usize {
+        text.find(what).unwrap_or_else(|| panic!("no {what}")) + skip
+    }
+
+    fn after(splices: Vec<Splice>) -> String {
+        made(PROGRAM, splices).0
+    }
+
+    #[test]
+    fn a_place_is_its_line_and_column() {
+        let s = Source::read(PROGRAM).unwrap();
+        let line = 4;
+        let column = PROGRAM.lines().nth(3).unwrap().find("node").unwrap() as u32 + 1;
+        assert_eq!(s.offset(line, column), Some(at(PROGRAM, "node(\"eye_maker", 0)));
+        assert_eq!(s.line(at(PROGRAM, "node(\"eye_maker", 0)), 4);
+        assert!(Source::read("fn f( {").err().unwrap().starts_with("line 1: "));
+    }
+
+    #[test]
+    fn a_literal_knob_is_replaced_in_place() {
+        let s = Source::read(PROGRAM).unwrap();
+        let (made, said) = (at(PROGRAM, "node(\"ray_maker", 0), at(PROGRAM, "knob(\"tmax", 0));
+        let text = after(s.set_knob(made, Some(said), "tmax", Some(&Value::Number(250.0))).unwrap());
+        assert_eq!(text, PROGRAM.replacen("500.0", "250.0", 1));
+        let text = after(s.set_knob(made, Some(said), "tmax", Some(&Value::Number(-0.5))).unwrap());
+        assert_eq!(text, PROGRAM.replacen("500.0", "-0.5", 1));
+        // Taken out: its default.
+        let text = after(s.set_knob(made, Some(said), "tmax", None).unwrap());
+        assert_eq!(text, PROGRAM.replacen("\n            .knob(\"tmax\", 500.0)", "", 1));
+    }
+
+    #[test]
+    fn a_knob_not_stated_is_added_after_the_calls_on_its_node_the_comment_beside_kept() {
+        let s = Source::read(PROGRAM).unwrap();
+        let made = at(PROGRAM, "node(\"eye_maker", 0);
+        let text = after(s.set_knob(made, None, "fov", Some(&Value::Number(70.0))).unwrap());
+        assert_eq!(text, PROGRAM.replacen(".named(\"cam\");", ".named(\"cam\").knob(\"fov\", 70);", 1));
+        assert!(text.contains("// the eye\n"));
+        let text = after(s.set_knob(made, None, "mode", Some(&Value::Word("wide".into()))).unwrap());
+        assert!(text.contains(".named(\"cam\").knob(\"mode\", \"wide\"); // the eye\n"), "{text}");
+        assert_eq!(s.set_knob(made, None, "fov", None).unwrap(), vec![]);
+        // Added, it is the one set from then on.
+        let text = after(s.set_knob(made, None, "fov", Some(&Value::Number(70.0))).unwrap());
+        let s = Source::read(&text).unwrap();
+        let text = super::made(&text, s.set_knob(made, None, "fov", Some(&Value::Number(60.5))).unwrap()).0;
+        assert_eq!(text, PROGRAM.replacen(".named(\"cam\");", ".named(\"cam\").knob(\"fov\", 60.5);", 1));
+    }
+
+    #[test]
+    fn a_knob_computed_or_in_a_loop_is_not_written_its_line_said() {
+        let s = Source::read(PROGRAM).unwrap();
+        let value = Some(Value::Number(3.0));
+        let (made, said) = (at(PROGRAM, "node(\"step_maker", 0), at(PROGRAM, "knob(\"levels", 0));
+        let (line, why) = s.set_knob(made, Some(said), "levels", value.as_ref()).unwrap_err();
+        assert_eq!((line, why.contains("computed there")), (8, true), "{why}");
+        // By a helper.
+        let (made, said) = (at(PROGRAM, "node(\"soft_maker", 0), at(PROGRAM, "knob(\"radius", 0));
+        assert_eq!(s.set_knob(made, Some(said), "radius", value.as_ref()).unwrap_err().0, 9);
+        // In a loop, stated or not.
+        let (made, said) = (at(PROGRAM, "node(\"tint_maker", 0), at(PROGRAM, "knob(\"gain", 0));
+        assert!(s.set_knob(made, Some(said), "gain", value.as_ref()).unwrap_err().1.contains("loop"));
+        assert_eq!(s.set_knob(made, None, "other", value.as_ref()).unwrap_err().0, 13);
+    }
+
+    #[test]
+    fn a_node_is_added_renamed_bound_unbound_and_removed() {
+        let s = Source::read(PROGRAM).unwrap();
+        let nodes = ["node(\"eye_maker", "node(\"ray_maker", "node(\"step_maker", "node(\"soft_maker"].map(|n| at(PROGRAM, n, 0));
+        let text = after(s.add_node(&nodes, "tint_maker", "shade").unwrap());
+        let added = "        let soft = s.node(\"soft_maker\").knob(\"radius\", radius(2));\n        let shade = s.node(\"tint_maker\").named(\"shade\");\n";
+        assert!(text.contains(added), "{text}");
+        // A name taken is not taken again.
+        let text = after(s.add_node(&nodes, "tint_maker", "cam").unwrap());
+        assert!(text.contains("let cam2 = s.node(\"tint_maker\").named(\"cam\");"), "{text}");
+
+        let text = after(s.rename(nodes[0], Some(at(PROGRAM, "named(\"cam", 0)), "eye").unwrap());
+        assert_eq!(text, PROGRAM.replacen("named(\"cam\")", "named(\"eye\")", 1));
+        let text = after(s.rename(nodes[2], None, "steps").unwrap());
+        assert_eq!(text, PROGRAM.replacen("s.node(\"step_maker\")", "s.node(\"step_maker\").named(\"steps\")", 1));
+
+        // Bound after the edges of its node there are, else after its ends.
+        let (view, edges) = (at(PROGRAM, "input(", 0), [at(PROGRAM, "read(\"lens", 0)]);
+        let text = after(s.bind(nodes[1], "view", view, None, &edges).unwrap());
+        assert!(text.contains("cam.out(\"lens\"));\n        raster.read(\"view\", view);\n        for"), "{text}");
+        let text = after(s.bind(nodes[2], "colour", nodes[0], Some("lens"), &[]).unwrap());
+        assert!(text.contains("as f64);\n        levels.read(\"colour\", cam.out(\"lens\"));\n        let soft"), "{text}");
+        let text = after(s.unbind(edges[0]).unwrap());
+        assert_eq!(text, PROGRAM.replacen("        raster.read(\"lens\", cam.out(\"lens\"));\n", "", 1));
+
+        // Removed with its edges; refused while its name is used elsewhere.
+        let (line, why) = s.remove(nodes[1], &edges).unwrap_err();
+        assert_eq!(line, 16, "{why}");
+        let cam_edges = [at(PROGRAM, "read(\"view\", view)", 0), edges[0]];
+        let (line, _) = s.remove(nodes[0], &cam_edges[..1]).unwrap_err();
+        assert_eq!(line, 11);
+        let text = after(s.remove(nodes[0], &cam_edges).unwrap());
+        let gone = ["        let cam = s.node(\"eye_maker\").named(\"cam\"); // the eye\n", "        cam.read(\"view\", view);\n", "        raster.read(\"lens\", cam.out(\"lens\"));\n"];
+        assert_eq!(text, gone.iter().fold(PROGRAM.to_string(), |t, g| t.replacen(g, "", 1)));
+        // In a loop: refused.
+        assert!(s.remove(at(PROGRAM, "node(\"tint_maker", 0), &[]).unwrap_err().1.contains("loop"));
+    }
+
+    #[test]
+    fn a_splice_moves_what_follows_it() {
+        let a = "let a = 1;\nlet b = 2;\n";
+        let b = "let a = 10;\nlet b = 2;\n";
+        let s = Splice::between(a, b).unwrap();
+        assert_eq!(s.on(a), b);
+        assert_eq!((s.moved(4), s.moved(13), s.moved(9)), (Some(4), Some(14), Some(10)));
+        assert_eq!(Splice::between("aé", "aè").unwrap().with, "è");
+        assert_eq!(Splice::between(a, a), None);
+    }
+}

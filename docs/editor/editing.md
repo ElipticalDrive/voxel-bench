@@ -14,9 +14,16 @@ worker, and the program running goes on and is shown until the new one gave its 
 then the canvas shows the structure the source builds now. The knobs set on the canvas are set
 on the new program again where its nodes still take them; one whose node is gone is said in
 the log. A source that does not build keeps the program running, cargo's errors its reasons at
-their lines. On the canvas such a document takes knob changes alone (live, no build); any other
-edit is refused, naming the source line that made the node, edge or input it touches (or the
-file): its structure is edited in the source.
+their lines. On the canvas a knob set on a node goes to the program running at once (no
+build) and is written into the source's text, not saved: the literal of the `.knob` call that
+sets it is replaced, or a `.knob(name, value)` call is added after the calls naming the node
+where none sets it (a mode by its name); the text pane says `runs as shown, the knobs set live;
+not saved`. Where the value is no literal (a constant, an expression, a helper's argument) or
+the call is in a loop, the knob is set live alone and the pane says at which line it is
+computed. The text is edited where the structure recorded its calls (the places the program's
+calls gave), every other byte kept, comments and formatting with them. Any other edit is
+refused, naming the source line that made the node, edge or input it touches (or the file):
+its structure is edited in the source.
 
 **The source is the document.** Such a document is its source's text, shown in the Text pane
 (and in the graph pane's `📄 text`) in place of graph text, highlighted as Rust: typed there,
