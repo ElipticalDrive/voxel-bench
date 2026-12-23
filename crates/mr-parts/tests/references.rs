@@ -1414,19 +1414,9 @@ fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last
 }
 
 /// Every function running apart, nothing compared.
-const UNFUSED: mr_core::Options =
-    mr_core::Options {
-        fuse: false,
-        builds: mr_core::Builds::Wait,
-        swap_checks: 0,
-        for_machine: true,
-        gates_async: false,
-        skip_unchanged: true,
-        join_on_device: true,
-        write_changed: true,
-        time_functions: false,
-        deterministic: false,
-    };
+fn unfused() -> mr_core::Options {
+    mr_core::Options { fuse: false, builds: mr_core::Builds::Wait, swap_checks: 0, ..mr_core::Options::default() }
+}
 
 /// A function that does not declare that it writes its node's state changes none: every
 /// component of the library with native code, in every graph of [`settings`] (its functions
@@ -1452,7 +1442,7 @@ fn a_function_changes_no_state_it_does_not_declare() {
         failed.extend(not);
         let mut skipped = false;
         for (said, graph) in made {
-            let Some((_, once)) = run(&said, &graph, &lib, UNFUSED, &last) else {
+            let Some((_, once)) = run(&said, &graph, &lib, unfused(), &last) else {
                 skipped = true;
                 continue;
             };
@@ -1464,7 +1454,7 @@ fn a_function_changes_no_state_it_does_not_declare() {
             ];
             for (watch, how) in how {
                 with.components_mut().iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone(), last.clone());
-                let (_, frames) = run(&said, &graph, &with, UNFUSED, &last).expect("it ran before");
+                let (_, frames) = run(&said, &graph, &with, unfused(), &last).expect("it ran before");
                 if frames != once {
                     failed.push(format!("{said}: {how} changed its outputs"));
                 }
@@ -1498,7 +1488,7 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
         let (made, not) = settings(&lib, &parts, (name, c), &at, true);
         not.iter().for_each(|n| println!("{n} (natively)"));
         for (said, graph) in made {
-            let options = |swap_checks| mr_core::Options { fuse: true, swap_checks, ..UNFUSED };
+            let options = |swap_checks| mr_core::Options { fuse: true, swap_checks, ..unfused() };
             let (p, again) = run(&said, &graph, &lib, options(FRAMES as u32), &Last::default()).expect("native");
             if p.swap_checks().is_empty() {
                 continue;
@@ -1670,7 +1660,7 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
                 let (made, not) = settings(&lib, &parts, (name, c), &at, fuse);
                 failed.extend(not);
                 for (said, graph) in made {
-                    match run(&said, &graph, &with, mr_core::Options { fuse, ..UNFUSED }, &Last::default()) {
+                    match run(&said, &graph, &with, mr_core::Options { fuse, ..unfused() }, &Last::default()) {
                         Some(_) => graphs += 1,
                         None => skipped = true,
                     }

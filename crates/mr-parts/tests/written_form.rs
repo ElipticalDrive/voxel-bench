@@ -159,30 +159,20 @@ fn expected(headroom: u32, both: bool) -> Vec<(String, [f32; 3])> {
 }
 
 /// Dynamic (the first frame of a build in the background), built unfused and built fused.
-const WAYS: [(&str, Options); 3] = [
-    ("dynamic", Options { builds: Builds::Background, swap_checks: 0, ..DEFAULT }),
-    ("built", Options { builds: Builds::Wait, fuse: false, ..DEFAULT }),
-    ("fused", Options { builds: Builds::Wait, ..DEFAULT }),
-];
-
-const DEFAULT: Options = Options {
-    fuse: true,
-    builds: Builds::Background,
-    swap_checks: 1,
-    for_machine: true,
-    gates_async: false,
-    skip_unchanged: true,
-    join_on_device: true,
-    write_changed: true,
-    time_functions: false,
-    deterministic: false,
-};
+fn ways() -> [(&'static str, Options); 3] {
+    let default = Options::default();
+    [
+        ("dynamic", Options { builds: Builds::Background, swap_checks: 0, ..default }),
+        ("built", Options { builds: Builds::Wait, fuse: false, ..default }),
+        ("fused", Options { builds: Builds::Wait, ..default }),
+    ]
+}
 
 #[test]
 fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_cpu() {
     for headroom in [0, 2] {
         for both in [true, false] {
-            for (way, options) in WAYS {
+            for (way, options) in ways() {
                 let got = first(&graph(headroom, both, false), options).expect("the CPU");
                 assert_eq!(got, expected(headroom, both), "{way}, headroom {headroom}, bright observed: {both}");
             }
@@ -194,7 +184,7 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_cpu() {
 fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_gpu() {
     for headroom in [0, 2] {
         for both in [true, false] {
-            let Some(got) = first(&graph(headroom, both, true), DEFAULT) else {
+            let Some(got) = first(&graph(headroom, both, true), Options::default()) else {
                 eprintln!("SKIPPED: no GPU");
                 return;
             };
@@ -205,7 +195,7 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_gpu() {
 
 /// The refusals of `lib` compiling the graph's dynamic way, as text.
 fn refused(lib: &mr_core::Library) -> String {
-    match Program::compile_with(&graph(0, true, false), lib, WAYS[0].1) {
+    match Program::compile_with(&graph(0, true, false), lib, ways()[0].1) {
         Ok(_) => panic!("compiled"),
         Err(e) => format!("{e:?}"),
     }
