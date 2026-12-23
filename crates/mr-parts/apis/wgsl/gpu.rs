@@ -300,11 +300,10 @@ impl Gpu {
     /// A compute pipeline from `src`, entry `main`, with bindings `0..writable.len()` (storage
     /// buffers, read-write where `writable`). Validation errors are returned, not raised.
     pub fn pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
-        self.build(src, bindings, false, crate::folding::on())
+        self.build(src, bindings, false, true)
     }
 
-    /// [`Gpu::pipeline`] folded or not, whatever [`crate::folding::on`] says.
-    #[cfg(test)]
+    /// [`Gpu::pipeline`] folded or not (a plan's `fold`).
     pub(crate) fn pipeline_folded(&self, src: &str, bindings: &[Binding], fold: bool) -> Result<Pipeline, String> {
         self.build(src, bindings, false, fold)
     }
@@ -313,8 +312,8 @@ impl Gpu {
     /// render entries `vs` and `fs` (run by [`Gpu::draw`]: triangle lists into a target it
     /// writes nothing to, its fragments writing storage), with bindings as [`Gpu::pipeline`]'s;
     /// read-write ones are not seen by the vertex stage.
-    pub(crate) fn render_pipeline(&self, src: &str, bindings: &[Binding]) -> Result<Pipeline, String> {
-        self.build(src, bindings, true, crate::folding::on())
+    pub(crate) fn render_pipeline(&self, src: &str, bindings: &[Binding], fold: bool) -> Result<Pipeline, String> {
+        self.build(src, bindings, true, fold)
     }
 
     /// A pipeline built before from the same text, bindings and kind is given again (a

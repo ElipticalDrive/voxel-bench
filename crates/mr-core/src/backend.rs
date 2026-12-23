@@ -520,6 +520,8 @@ pub struct Plan {
     /// Whether builds are made for the machine they run on, with its own instruction set,
     /// where an API chooses one ([`crate::Options::for_machine`]).
     pub for_machine: bool,
+    /// Whether a back end folds the code it makes ([`crate::Options::fold`]).
+    pub fold: bool,
     /// What every API of the library keeps of its builds, for one that adds a build to keep
     /// them all under the one limit ([`trim_kept`]).
     pub caches: Vec<Cache>,

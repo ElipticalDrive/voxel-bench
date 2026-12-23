@@ -4,23 +4,11 @@
 //! never changes a result bit: forms exact only for some values of a type (a float's `x + 0.0`,
 //! `x * 0.0`, `x * 1.0`: negative zero, NaN, infinity, flushed subnormals) are left as made.
 //!
-//! On by default; [`set`] turns it off for the whole process (to compare results with and
+//! On by default; the compile option `fold` turns it off (to compare results with and
 //! without it). What it removed is summed in [`tally`].
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-static OFF: AtomicBool = AtomicBool::new(false);
 static TALLY: Mutex<Removed> = Mutex::new(Removed::NONE);
-
-/// Turns folding on or off for code made from now on.
-pub fn set(on: bool) {
-    OFF.store(!on, Ordering::Relaxed);
-}
-
-/// Whether code made now is folded.
-pub fn on() -> bool {
-    !OFF.load(Ordering::Relaxed)
-}
 
 /// What folding removed from the code of one build, or summed over builds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

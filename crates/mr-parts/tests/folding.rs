@@ -15,12 +15,10 @@ const SIZE: [u32; 2] = [64, 40];
 /// `g`'s stored outputs of one frame with folding on or off, with what folding removed
 /// meanwhile; `None` where the GPU cannot be opened here.
 fn frame(g: &Graph, on: bool) -> Option<(Vec<StoredOutput>, Removed)> {
-    folding::set(on);
     let before = folding::tally();
-    let mut p = compiled(g, &mr_parts::library(), Options::default())?.unwrap_or_else(|e| panic!("{e:?}\n{g}"));
+    let mut p = compiled(g, &mr_parts::library(), Options { fold: on, ..Options::default() })?.unwrap_or_else(|e| panic!("{e:?}\n{g}"));
     let out = frame_stored(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}\n{g}"));
     let after = folding::tally();
-    folding::set(true);
     let less = |a: usize, b: usize| a - b;
     let removed = Removed {
         branches: less(after.branches, before.branches),

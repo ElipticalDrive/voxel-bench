@@ -257,9 +257,9 @@ impl Backend for Wgsl {
             return Err(Invalid::unreachable(plan.name(n, f), "this device offers no hardware ray queries"));
         }
         let pipeline = if raster.is_some() {
-            self.0.render_pipeline(&src, &bindings)
+            self.0.render_pipeline(&src, &bindings, plan.fold)
         } else {
-            self.0.pipeline(&src, &bindings)
+            self.0.pipeline_folded(&src, &bindings, plan.fold)
         };
         let pipeline = pipeline.map_err(|e| {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))

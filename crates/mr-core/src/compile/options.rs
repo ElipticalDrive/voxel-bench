@@ -133,6 +133,10 @@ options! {
         /// run's values (on by default). Off, every function scheduled runs in every run.
         skip_unchanged: bool = 1.0, words "skip unchanged", says ["", "unchanged run"],
             doc "skip a pure function reading what it read when it last ran, its outputs keeping their values; off, every function runs every frame";
+        /// Remove from the code a back end makes what the values known when it is made decide
+        /// (on by default). Off, the code is left as made; no result changes either way.
+        fold: bool = 1.0, words "fold", says ["", "unfolded code"],
+            doc "remove from the code a back end makes what the values known then decide; off, the code is left as made";
         /// Join a round's value into the rounds' before it on the device holding both, where its
         /// back end can and the host does not read it between rounds (on by default). Off, each
         /// round's value is read back and joined on the host.
