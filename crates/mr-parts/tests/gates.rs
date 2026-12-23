@@ -1103,10 +1103,12 @@ fn gated_source(counts: &Counts, source: Source, waiting: f64, latency: u32) -> 
         ("opens", { let counts = counts.clone(); mr_core::component_maker(move || opens_node(counts.clone())) }),
         ("asks", mr_core::component_maker(asks_node)),
     ]);
-    let g = built(|s| {
+    let mut g = built(|s| {
         let gate = Gate::default().knob("latency", f64::from(latency));
         source(s).asynchronous().knob("waiting", waiting).gate(gate);
     });
+    // The frame's outputs arrive together: one part, the frame (outputs `o.NAME`).
+    mr_testing::together(&mut g, &mut lib);
     counts.store(0, Ordering::SeqCst);
     Program::compile_with(&g, &lib, options()).unwrap_or_else(|e| panic!("{e:?}"))
 }
@@ -1114,7 +1116,7 @@ fn gated_source(counts: &Counts, source: Source, waiting: f64, latency: u32) -> 
 /// The numbers the reader `f` gave in a frame of `p`.
 fn at_f(p: &mut Program) -> Vec<u32> {
     let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
-    out.into_iter().find(|o| o.0 == "f").expect("an output f").1.to_vec()
+    out.into_iter().find(|o| o.0 == "o.f").expect("an output f").1.to_vec()
 }
 
 /// Whatever the edge leaves from, its source's part never waits for the gate, decided by the

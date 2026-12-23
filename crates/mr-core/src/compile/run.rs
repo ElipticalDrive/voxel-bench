@@ -71,7 +71,8 @@ impl Program {
     /// The next value of every output asked for ([`Output`]; all unless
     /// [`Program::want_outputs`] names fewer), made by one run of the caller's part on the thread
     /// asking, or why it failed. It waits for no other part: an asynchronous edge gives it the
-    /// value that is there.
+    /// value that is there, and so does an output another part makes (outputs made apart,
+    /// [`crate::asynchronous`]): the last value it finished (the empty value before the first).
     pub fn next_values(&mut self) -> Result<Vec<Output>, Failure> {
         self.next_as(|p, name, slot| {
             let lives = if p.lives(&name) { p.where_it_lives(slot) } else { None };

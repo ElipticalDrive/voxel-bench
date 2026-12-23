@@ -97,12 +97,14 @@ impl Program {
     /// What input node `name` holds: its type and the parts of it its readers read. A value
     /// set at it is of exactly that.
     pub fn input_element(&self, name: &str) -> Result<&InputElement, String> {
-        let of_producer = self.producers.iter().flat_map(|p| &p.inputs).find(|(n, _)| n == name).map(|(_, e)| e);
-        let own = || {
-            let n = self.plan.nodes.iter().position(|p| p.id == name)?;
-            self.dynamic[n].as_any().downcast_ref::<crate::input::Giver>().map(|g| &g.element)
-        };
-        of_producer.or_else(own).ok_or(format!("no input node `{name}`"))
+        let of_producer = || self.producers.iter().flat_map(|p| &p.inputs).find(|(n, _)| n == name).map(|(_, e)| e);
+        self.own_input(name).or_else(of_producer).ok_or(format!("no input node `{name}`"))
+    }
+
+    /// What input node `name` holds in this program's own part, if it is there.
+    fn own_input(&self, name: &str) -> Option<&InputElement> {
+        let n = self.plan.nodes.iter().position(|p| p.id == name)?;
+        self.dynamic[n].as_any().downcast_ref::<crate::input::Giver>().map(|g| &g.element)
     }
 
     /// Sets input node `name`'s value (in its type's stored form), made of `element`, from the
@@ -115,8 +117,7 @@ impl Program {
     pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
         let words: Arc<[u32]> = words.into();
         self.give_input(name, element, words.clone())?;
-        self.inputs_set.retain(|i| i.name != name);
-        self.inputs_set.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![] });
+        crate::input::set_whole(&mut self.inputs_set, name, element, words);
         Ok(())
     }
 
@@ -125,21 +126,22 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
-        // A value holding parts besides those its readers read: those dropped where it enters.
-        let narrow = self.input_element(name)?.clone();
-        let mine = !self.producers.iter().any(|p| p.has(name));
-        let (element, words) = match narrow.within(element) && mine {
-            true => (&narrow, crate::input::narrowed(&self.giver(name)?.port, element, &words)?.into()),
-            false => (element, words),
+        // An input node read by several parts is in each: every one is given the value; one it
+        // is no value for, none is.
+        let held: Vec<usize> = (0..self.producers.len()).filter(|&p| self.producers[p].has(name)).collect();
+        let theirs = held.iter().map(|&p| self.producers[p].takes(name, element, &words)).collect::<Result<Vec<_>, _>>()?;
+        let mine = match (self.giver(name), held.is_empty()) {
+            (Ok(g), _) => Some(crate::input::taken(&g.port, &g.element, name, element, &words)?),
+            (Err(none), true) => return Err(none),
+            (Err(_), false) => None,
         };
-        if let Some(why) = self.input_element(name)?.refuses(name, element) {
-            return Err(why);
+        for (p, words) in held.into_iter().zip(theirs) {
+            self.producers[p].set_input(name, words)?;
         }
-        if let Some(p) = self.producers.iter_mut().find(|p| p.has(name)) {
-            return p.set_input(name, element, words);
+        if let Some(words) = mine {
+            let changed = self.giver(name)?.set(words)?;
+            self.input_changed(name, changed);
         }
-        let changed = self.giver(name)?.set(words)?;
-        self.input_changed(name, changed);
         Ok(())
     }
 
@@ -148,11 +150,7 @@ impl Program {
     /// type has no such field.
     pub fn set_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
         self.give_input_field(name, field, value)?;
-        let at = self.inputs_set.iter().position(|i| i.name == name);
-        let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![] }, |i| self.inputs_set.remove(i));
-        set.fields.retain(|(f, _)| f != field);
-        set.fields.push((field.into(), value));
-        self.inputs_set.push(set);
+        crate::input::set_field(&mut self.inputs_set, name, field, value);
         Ok(())
     }
 
@@ -175,8 +173,14 @@ impl Program {
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }
-        if let Some(p) = self.producers.iter_mut().find(|p| p.has(name)) {
-            return p.set_input_field(name, field, value);
+        // In every part holding it ([`Program::give_input`]).
+        let mut held = false;
+        for p in self.producers.iter_mut().filter(|p| p.has(name)) {
+            p.set_input_field(name, field, value)?;
+            held = true;
+        }
+        if held && self.own_input(name).is_none() {
+            return Ok(());
         }
         let giver = self.giver(name)?;
         let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.to_vec()), &[(field.to_string(), value)])?;
@@ -200,6 +204,13 @@ impl Program {
         std::mem::take(&mut self.restarted)
     }
 
+    /// Input node `input` is one of [`Program::restarted`], named once.
+    fn restart(&mut self, input: String) {
+        if !self.restarted.contains(&input) {
+            self.restarted.push(input);
+        }
+    }
+
     /// The knobs [`Program::set_knob`] set since compilation, each once with its latest value,
     /// in the order of their latest change: what a program compiled anew needs to be set as
     /// this one is.
@@ -220,7 +231,9 @@ impl Program {
         }
         if let Some(p) = self.producers.iter().position(|p| p.has(node)) {
             self.try_knob(node, knob, value)?;
-            return self.producers[p].set_knob(node, knob, value);
+            let restarted = self.producers[p].set_knob(node, knob, value)?;
+            restarted.into_iter().for_each(|i| self.restart(i));
+            return Ok(());
         }
         self.knob_contained(node, knob, |p| p.set_knob_unguarded(node, knob, value))
     }
@@ -316,11 +329,7 @@ impl Program {
         }
         let read = self.inputs_read(&now);
         self.make_anew(self.with_knob(now, knob, value)).map_err(refused)?;
-        for i in read {
-            if !self.restarted.contains(&i) {
-                self.restarted.push(i);
-            }
-        }
+        read.into_iter().for_each(|i| self.restart(i));
         self.states[n].copies.clear();
         self.states[n].stale = false;
         Ok(())
@@ -330,7 +339,13 @@ impl Program {
     /// is given their first value of (of a world's changes: the whole world), as at the first
     /// run; what [`Program::restarted`] names when every node is remade.
     pub(crate) fn state_inputs(&self) -> Vec<String> {
-        self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>())
+        let mut all = self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>());
+        for i in self.producers.iter().flat_map(|p| &p.state_inputs) {
+            if !all.contains(i) {
+                all.push(i.clone());
+            }
+        }
+        all
     }
 
     /// The input nodes filling the state of those of `nodes` that hold state, as at the first

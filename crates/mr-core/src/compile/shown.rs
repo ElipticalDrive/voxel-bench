@@ -129,14 +129,14 @@ impl Program {
         let mut all = vec![];
         for (n, d) in self.dynamic.iter().enumerate() {
             let id = &self.plan.nodes[n].id;
-            // An input node a producer reads is the producer's: here it stands for its values.
-            if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>()
-                && !self.producers.iter().any(|p| p.has(id))
-            {
+            if let Some(g) = d.as_any().downcast_ref::<crate::input::Giver>() {
                 all.push((id.clone(), g.element.clone()));
             }
         }
+        // An input node read by several parts is in each: named once, as the first holds it.
         all.extend(self.producers.iter().flat_map(|p| p.inputs.iter().cloned()));
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|(n, _)| seen.insert(n.clone()));
         all
     }
 

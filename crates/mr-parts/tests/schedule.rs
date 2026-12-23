@@ -111,7 +111,10 @@ fn planted(seen: &Arc<Seen>, program: impl FnOnce(&Structure), deterministic: bo
     let mut lib: Library = mr_parts::library();
     lib.components_mut().extend([("source", step(seen, &[])), ("one", step(seen, &["in"])), ("two", step(seen, &["a", "b"]))]);
     let options = Options { deterministic, ..Options::default() };
-    Program::compile_with(&built(program), &lib, options).unwrap_or_else(|e| panic!("{e:?}"))
+    // Its outputs arrive together: their readers are the caller's part.
+    let mut g = built(program);
+    mr_testing::together(&mut g, &mut lib);
+    Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 /// The value of each output, by its first number (0: none came).

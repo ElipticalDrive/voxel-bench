@@ -12,6 +12,18 @@ Edges may run in both directions and form cycles.
   2026-12-21). **◇** A group is a type whose members travel together. Where its members are
   made by different parts, one joining part assembles it, and that is the only place that
   waits.
+  - Outputs in no group together are asynchronous to each other: "Ungrouped = async" (owner,
+    2026-12-22). Each part making outputs is made at its own pace; the owner groups the
+    outputs that must arrive together. An output with nothing new holds the last value that
+    arrived, the empty value of its type before the first (owner, 2026-12-23).
+  - Reading a joined value asks no alignment of the reader: "The joining is about providing an
+    output with guaranteed alignment. It is safe for everything to read from it at whatever
+    time asynchronously if they don't need that guarantee to be honored. This is the way I see
+    the view. It's a node that just provides a joined output that many read but few actually
+    require the joinedness" (owner, 2026-12-23). So an input node joins no parts by being read:
+    every part reading it reads the value the caller set; only a reader requiring the
+    alignment (a group, the joined read) is held together with it
+    ([Derived principles](derived-principles.md) 10).
 - Readers wait as little as possible: only where a reader actually needs a value it does not
   have. Several parts may share a process, where only one has execution at a time (owner,
   2026-12-21). **◇** The runtime is the scheduler: a part runs when the inputs it needs are

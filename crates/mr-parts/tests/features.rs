@@ -769,7 +769,9 @@ fn a_producers_fault_is_refused_beside_another() {
         // What only a node's object says: whether it takes the words of a state that arrives.
         (|f| {
             let u = f.s.node("asks").named("u");
-            u.read("f", f.s.node("wordless").named("w").out("f")).asynchronous();
+            // Two values let wait: `w` and `u` are no one part in lockstep, so the state arrives
+            // (`u` makes an output in no group with `c`: a producer of its own).
+            u.read("f", f.s.node("wordless").named("w").out("f")).asynchronous().knob("waiting", 2);
             f.s.output(u.out("out")).named("d");
         }, "no code to rebuild that state here", 2),
     ];

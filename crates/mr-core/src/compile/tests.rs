@@ -73,7 +73,7 @@ impl DynNode for Num {
 /// A number, with its stored form (one word), so that it can be an output.
 fn num(name: &'static str) -> Port {
     let upload = |v: &Value| vec![*v.downcast_ref::<u32>().expect("a number")];
-    Port::of::<u32>(name).stored(crate::Stored::new(1, upload, |w, _| Box::new(w[0])))
+    Port::of::<u32>(name).stored(crate::Stored::new(1, upload, |w, _| Box::new(w.first().copied().unwrap_or(0))))
 }
 
 fn component(input: bool, out: Port) -> Component {
@@ -727,37 +727,55 @@ fn an_unchanged_output_is_handed_out_as_the_same_words() {
 /// refused.
 #[test]
 fn an_output_not_asked_for_is_not_read_back() {
+    // The two outputs arrive together, one group's: one part, the caller's.
     let text = |s: &Structure| {
         let a = s.node("dial").named("a");
         let b = s.node("dial").named("b");
-        s.output(a.out("out")).named("oa");
-        s.output(b.out("out")).named("ob");
+        s.output(s.group("two numbers").member("a", a.out("out")).member("b", b.out("out"))).named("o");
     };
-    let mut p = Program::compile(&built(text), &lib()).unwrap();
+    let mut lib = lib();
+    lib.components_mut().push(("two", crate::component_maker(|| Component { inputs: vec![two_numbers()], ..component(false, num("out")) })));
+    let mut p = Program::compile(&built(text), &lib).unwrap();
     let words =
         |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect::<Vec<_>>();
     let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
-    assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 1), pair("ob", 1)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 1), pair("o.b", 1)]);
     assert_eq!(p.outputs_read(), 2);
-    assert!(p.want_outputs(Some(&["oa", "oc"])).unwrap_err().contains("oc"));
-    p.want_outputs(Some(&["oa"])).unwrap();
+    assert!(p.want_outputs(Some(&["o.a", "oc"])).unwrap_err().contains("oc"));
+    p.want_outputs(Some(&["o.a"])).unwrap();
     for v in 2..5 {
         p.set_knob("a", "k", f64::from(v)).unwrap();
         p.set_knob("b", "k", f64::from(10 * v)).unwrap();
-        assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 1 + v)]);
+        assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 1 + v)]);
         assert_eq!((p.ran().len(), p.outputs_read()), (2, 1));
-        assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 1 + v)]);
+        assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 1 + v)]);
         assert_eq!((p.ran().len(), p.outputs_read()), (0, 0));
     }
     p.want_outputs(None).unwrap();
-    assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 5), pair("o.b", 41)]);
     assert_eq!((p.ran().len(), p.outputs_read()), (0, 1));
-    assert_eq!(words(&p.next_values().unwrap()), vec![pair("oa", 5), pair("ob", 41)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 5), pair("o.b", 41)]);
     assert_eq!(p.outputs_read(), 0);
-    p.want_outputs(Some(&["ob"])).unwrap();
+    p.want_outputs(Some(&["o.b"])).unwrap();
     p.set_knob("b", "k", 7.0).unwrap();
-    assert_eq!(words(&p.next_values().unwrap()), vec![pair("ob", 8)]);
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.b", 8)]);
     assert_eq!(p.outputs_read(), 1);
+}
+
+/// A type of members, two sets of numbers `a` and `b`: what must arrive together of two outputs.
+struct TwoNumbers;
+
+fn two_numbers() -> Port {
+    const PARTS: &[crate::TypePart] = &[
+        crate::TypePart { name: "a", doc: "a number", needs: &[] },
+        crate::TypePart { name: "b", doc: "a number", needs: &[] },
+    ];
+    let variant = |held: u32| match held {
+        1 | 2 => set_port(""),
+        _ => Port::of::<TwoNumbers>("").category(crate::Category::new("two numbers", "two sets of numbers")),
+    };
+    let parts = crate::Parts { parts: PARTS, variant: crate::variant(variant), stated: &[], members: true, input_knobs: &[] };
+    Port { name: "in", ..variant(0) }.parts(parts)
 }
 
 /// A component building its state in `built` and read through an open function listing

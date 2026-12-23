@@ -9,7 +9,9 @@
 //! Before it is set its value is what the graph gives: the type's empty value (its stored form
 //! read from no words), each field given set in its first
 //! element ([`crate::Field`]). An input node nothing reads is dropped. An output node
-//! ([`Graph::outputs`]) hands any stored value to the caller.
+//! ([`Graph::outputs`]) hands any stored value to the caller. Outputs made by parts joined by no
+//! ordinary edge arrive each at its own pace ([`crate::asynchronous`]); those that must arrive
+//! together are put in one group.
 //!
 //! A group ([`GroupSpec`]) marks values as arriving together: a value of
 //! a type of members ([`crate::Parts::members`]), each member the output it names (of a node, an

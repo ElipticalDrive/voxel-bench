@@ -118,7 +118,8 @@ fn until(p: &mut Program, is: impl Fn() -> bool) {
 }
 
 /// `n` producers named `LETTER0`.., their nodes on `unit` (its number `at`, their ids from
-/// `100 at`), each read by the caller's part, which shows what the last gave.
+/// `100 at`), each read by a node `rLETTER0`.. placed nowhere, which shows what the last gave:
+/// an output in no group, so made apart, by a producer of the default unit.
 fn producers<'s>(s: &'s Structure, unit: Option<Unit<'s>>, letter: &str, at: usize, n: usize) {
     for k in 0..n {
         let named = |component: &str, name: String| s.node(component).named(&name);
@@ -162,7 +163,9 @@ fn each_unit_runs_what_is_placed_on_it_on_its_cores() {
         assert_eq!((one.cores, names(one)), (1, vec!["a0", "a1", "a2", "a3"]));
         assert_eq!((two.cores, names(two)), (2, vec!["b0", "b1", "b2", "b3"]));
         let rest = on(&ran, if stated { "rest" } else { "the default unit" });
-        assert_eq!(names(rest), ["c0", "c1"], "placed nowhere, on the default unit");
+        let readers = ["ra0", "ra1", "ra2", "ra3", "rb0", "rb1", "rb2", "rb3", "rc0", "rc1"];
+        let nowhere: Vec<&str> = ["c0", "c1"].into_iter().chain(readers).collect();
+        assert_eq!(names(rest), nowhere, "placed nowhere, on the default unit");
         assert_eq!(ran.len(), 3, "{ran:?}");
         for (k, r) in [(0, one), (1, two), (2, rest)] {
             assert!(r.at_once >= 1 && r.at_once <= r.cores, "{r:?}");

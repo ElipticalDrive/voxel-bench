@@ -493,7 +493,11 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         }
         let mut plain = late.clone();
         plain.edges.iter_mut().for_each(|e| e.late = false);
+        // The image and the planted outputs arrive together: one part, the frame.
         let run = |g: &Graph| -> Option<Vec<Frame>> {
+            let (mut g, mut lib) = (g.clone(), lib.clone());
+            mr_testing::together(&mut g, &mut lib);
+            let g = &g;
             let mut p = match Program::compile_with(g, &lib, options(true)).map(mr_testing::fed).map(|p| edited(p, mr_testing::world(g))) {
                 Err(e) if unopened(&e) => return None,
                 made => made.unwrap_or_else(|e| panic!("{name}: {e:?}")),
@@ -505,7 +509,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
             eprintln!("SKIPPED: {name}");
             continue;
         };
-        let of = |f: &Frame, n: &str| f.iter().find(|o| o.0 == n).unwrap().1.clone();
+        let of = |f: &Frame, n: &str| f.iter().find(|o| o.0 == format!("o.{n}")).unwrap().1.clone();
         // The image's grids change extent in frames 2 and 4.
         let pixels: Vec<usize> = plain.iter().map(|f| of(f, "image").len()).collect();
         assert!(pixels[1] != pixels[2] && pixels[3] != pixels[4], "{name}: {pixels:?}");

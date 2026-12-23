@@ -267,6 +267,43 @@ pub(crate) struct InputSet {
     pub fields: Vec<(String, f64)>,
 }
 
+/// `name` set whole joins `sets`, what was set there before gone.
+pub(crate) fn set_whole(sets: &mut Vec<InputSet>, name: &str, element: &InputElement, words: Arc<[u32]>) {
+    sets.retain(|i| i.name != name);
+    sets.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![] });
+}
+
+/// Field `field` of `name` set joins `sets`, over what was set there before.
+pub(crate) fn set_field(sets: &mut Vec<InputSet>, name: &str, field: &str, value: f64) {
+    let at = sets.iter().position(|i| i.name == name);
+    let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![] }, |i| sets.remove(i));
+    set.fields.retain(|(f, _)| f != field);
+    set.fields.push((field.into(), value));
+    sets.push(set);
+}
+
+/// `words`, a value of `given` set at input node `name`, as the node's `port` holding `held`
+/// takes it: without the parts besides those its readers read ([`narrowed`]); or why it is none.
+pub(crate) fn taken(port: &Port, held: &InputElement, name: &str, given: &InputElement, words: &Arc<[u32]>) -> Result<Arc<[u32]>, String> {
+    if held.within(given) {
+        return Ok(narrowed(port, given, words)?.into());
+    }
+    if let Some(why) = held.refuses(name, given) {
+        return Err(why);
+    }
+    whole(port, words)?;
+    Ok(words.clone())
+}
+
+/// Refuses `words` that are not whole elements of `port`'s type.
+fn whole(port: &Port, words: &[u32]) -> Result<(), String> {
+    let stored = port.stored.expect("an input's type is stored");
+    match words.len().is_multiple_of(stored.words) {
+        true => Ok(()),
+        false => Err(format!("{} words are not whole elements of {} words", words.len(), stored.words)),
+    }
+}
+
 /// An input node as the compiler sees it.
 #[derive(Clone)]
 pub(crate) struct Input {
@@ -402,10 +439,7 @@ impl Giver {
     /// Takes `words`, as its knobs make them, as its value from the next run, or says
     /// why they are not one; whether they differ from the value it held.
     pub(crate) fn set(&mut self, words: Arc<[u32]>) -> Result<bool, String> {
-        let stored = self.port.stored.expect("an input's type is stored");
-        if !words.len().is_multiple_of(stored.words) {
-            return Err(format!("{} words are not whole elements of {} words", words.len(), stored.words));
-        }
+        whole(&self.port, &words)?;
         let words = match self.knobs.iter().all(|(k, v)| *v == k.default) {
             true => words,
             false => prepared(&self.port, &self.knobs, words.to_vec()).into(),

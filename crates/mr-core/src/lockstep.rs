@@ -11,7 +11,8 @@
 //! no value is owed to it, and in lockstep it does not happen.
 //!
 //! Parts the program placed on units of different cores stay apart: each unit is a domain of
-//! control of its own.
+//! control of its own. A writing part that makes outputs stays apart too: the caller takes them
+//! at its own pace.
 //!
 //! [`apart`] is the whole rule, read from the graph and from what its nodes state of themselves
 //! before anything is compiled. The graph is split again with the edges it lets go made ordinary
@@ -107,7 +108,18 @@ pub(crate) fn apart(parts: &Parts, c: &Crossed) -> Option<String> {
         let by = &graph.edges[d.edge].to.node;
         return Some(format!("its writer's part is also read by `{by}`, at another pace"));
     }
-    if let Some(n) = parts.nodes(c.to).find(|&n| (parts.is_input)(n)) {
+    // What the writer's part makes for the caller, the caller takes at its own pace.
+    let makes = |(_, e): &&(String, crate::graph::End)| parts.nodes(c.from).any(|n| graph.nodes[n].id == e.node);
+    if let Some((name, _)) = graph.outputs.iter().find(makes) {
+        return Some(format!("its writer's part also makes the output `{name}`, which the caller takes at its own pace"));
+    }
+    // An input node is in every part reading it.
+    let at = |node: &str| graph.nodes.iter().position(|m| m.id == node);
+    let input_read = graph.edges.iter().filter(|e| !e.asynchronous).find_map(|e| {
+        let (from, to) = (at(&e.from.node)?, at(&e.to.node)?);
+        ((parts.is_input)(from) && parts.of[to] == c.to).then_some(from)
+    });
+    if let Some(n) = input_read {
         return Some(format!("its reader's part reads `{}`, which the caller sets at its own pace", id(n)));
     }
     // A reader keeping something from run to run is another after a run on no value.

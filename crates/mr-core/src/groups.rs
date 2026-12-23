@@ -10,6 +10,9 @@
 //! read it: the only place that waits for one member because of another. Members made by one node
 //! need none. A reader of one member alone reads that member, not the join.
 //!
+//! Outputs that must arrive together are one group's: its makers are one part, the outputs of
+//! parts apart arriving each at its own pace ([`crate::asynchronous`]).
+//!
 //! What a joining part does where it stands: nothing but wait. Within a run every member is
 //! there when its reader runs, so there it has no function to run and copies nothing: its readers
 //! read each member where its maker left it, fused where the rules allow. Over an asynchronous

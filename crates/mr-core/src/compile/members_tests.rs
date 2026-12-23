@@ -139,6 +139,20 @@ fn shown(p: &mut Program, id: &str) -> u32 {
     *p.slots[p.plan.nodes[n].slots[0]].native.as_ref().unwrap().downcast_ref().unwrap()
 }
 
+/// The first value of output `name` that is not its empty value (0), asking until it came: an
+/// output made apart arrives at its own pace (60 s bound a hang).
+fn came(p: &mut Program, name: &str) -> u32 {
+    let start = std::time::Instant::now();
+    loop {
+        let out = p.next_values().unwrap();
+        let w = out.iter().find(|o| o.name == name).expect("an output").words.first().copied().unwrap_or(0);
+        if w != 0 {
+            return w;
+        }
+        assert!(start.elapsed().as_secs() < 60, "`{name}` never came");
+    }
+}
+
 #[test]
 fn a_node_reading_one_member_is_given_it_alone_and_a_member_nothing_reads_is_not_fed() {
     let text = |s: &Structure| {
@@ -164,7 +178,8 @@ fn a_node_reading_one_member_is_given_it_alone_and_a_member_nothing_reads_is_not
     let names: Vec<String> = p.inputs().into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["p.a", "p.b"]);
     p.set_input("p.b", &InputElement::of("pair b", &[]), vec![9]).unwrap();
-    assert_eq!(shown(&mut p, "s"), 109);
+    // `r` and `s` share only the input `p`, which joins no parts: each output is made apart.
+    assert_eq!(came(&mut p, "also"), 109);
 }
 
 #[test]

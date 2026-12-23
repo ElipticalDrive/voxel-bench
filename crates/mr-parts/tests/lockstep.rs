@@ -298,7 +298,8 @@ fn parts_not_provably_in_lockstep_stay_apart_saying_why() {
             b.read("in", a.out("out")).asynchronous();
             e.read("in", a.out("out")).asynchronous();
             r.read("in", b.out("out")).asynchronous();
-        }, 2, "a.out -> b.in", "also read by `e`, at another pace"),
+        // `e` makes an output in no group with `r`'s: a producer of its own.
+        }, 3, "a.out -> b.in", "also read by `e`, at another pace"),
         ("an input of the reader", |s, r| {
             let (x, a, b) = (x(s), a(s), s.node("add_two").named("b"));
             b.read("in", a.out("out")).asynchronous();

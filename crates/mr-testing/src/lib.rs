@@ -1015,3 +1015,43 @@ pub fn images(g: &Graph, settings: &[(&str, &str, f64)], s: [u32; 2], count: usi
     }
     Some((0..count).map(|_| frame(&mut p, s).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
 }
+
+/// Values that must arrive together, for a test whose outputs are of no type of members:
+/// outputs in no group are made apart, each at its own pace ([`mr_core::Program::next_values`]).
+struct Together;
+
+/// The name of the type [`together`] adds.
+pub const TOGETHER: &str = "outputs together";
+
+/// `g` with its outputs made one group, read by one output `o`, so they arrive together, as
+/// output `o.NAME` each (the members named as the outputs were); and `lib` holding its type
+/// `outputs together` (one per library: its members those outputs, each of the type its output
+/// shows), stated by a component `together` reading it, never made.
+pub fn together(g: &mut Graph, lib: &mut Library) {
+    use mr_core::{Category, Parts, Port, TypePart};
+    let port = |e: &End| -> Port {
+        if let Some(i) = g.inputs.iter().find(|i| i.name == e.node) {
+            return mr_core::input::stored_type(lib, &i.ty).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let node = g.nodes.iter().find(|n| n.id == e.node).unwrap_or_else(|| panic!("no node `{}`", e.node));
+        let c = lib.component(&node.component).unwrap_or_else(|| panic!("no component `{}`", node.component));
+        c.outputs.into_iter().find(|p| p.name == e.port).unwrap_or_else(|| panic!("no output `{e}`"))
+    };
+    let ports: Vec<Port> = g.outputs.iter().map(|(_, e)| Port { name: "", ..port(e) }).collect();
+    let parts: Vec<TypePart> = g.outputs.iter().map(|(n, _)| TypePart { name: n.clone().leak(), doc: "a member", needs: &[] }).collect();
+    let parts: &'static [TypePart] = parts.leak();
+    let bare = || Port::of::<Together>("").category(Category::new(TOGETHER, "values arriving together"));
+    let variant = move |held: u32| match held.is_power_of_two() {
+        true => ports.get(held.trailing_zeros() as usize).cloned().unwrap_or_else(bare),
+        false => bare(),
+    };
+    let whole = Port { name: "in", ..bare() }.parts(Parts { parts, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] });
+    let component = move || {
+        let never = |_: &mr_core::Knobs| -> Box<dyn mr_core::DynNode> { unreachable!("the type's holder is never made") };
+        mr_core::Component { inputs: vec![whole.clone()], ..mr_core::Component::new("Holds the type of values arriving together.", mr_core::node_maker(never)) }
+    };
+    lib.components_mut().push(("together", mr_core::component_maker(component)));
+    let members = std::mem::take(&mut g.outputs);
+    g.groups.push(GroupSpec { name: "together".into(), ty: TOGETHER.into(), members, places: Default::default() });
+    g.outputs = vec![("o".into(), End { node: "together".into(), port: INPUT_PORT.into() })];
+}

@@ -518,15 +518,18 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
 fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
     let slow = Arc::new(Slow::default());
     // The world, shown too, and read asynchronously: the frames of the edge marked late.
-    let lib = library();
+    // The image and the world arrive together: one part, the frame.
     let mut g = graph("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
     g.outputs.push(("world".into(), g.edges[k].from.clone()));
     let (mut with, mut late) = (g.clone(), g);
     with.edges[k].asynchronous = true;
     late.edges[k].late = true;
+    let (mut lib, mut late_lib) = (library(), library());
+    mr_testing::together(&mut with, &mut lib);
+    mr_testing::together(&mut late, &mut late_lib);
     let mut p = compile(&with, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
-    let mut late = compile(&late, &lib).unwrap().unwrap();
+    let mut late = compile(&late, &late_lib).unwrap().unwrap();
     for f in 0..VALUES {
         assert!(image(&mut p).rgb == image(&mut late).rgb, "frame {f}");
     }
@@ -541,14 +544,17 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
             mark(f.read("in", src.out("out")));
         })
     };
-    let mut lib = library();
-    lib.components_mut().extend([("number", maker(&slow, number)), ("note", maker(&slow, note))]);
     let other = [40, 30];
     let sizes = [SCREEN, SCREEN, SCREEN, other, other, SCREEN];
     let mut logs = vec![];
     for (timing, mark) in [("async", ASYNC), ("late", LATE)] {
         *slow.logs.lock().unwrap() = vec![vec![]];
-        let mut p = compile(&sourced(mark), &lib).unwrap().unwrap();
+        let mut lib = library();
+        lib.components_mut().extend([("number", maker(&slow, number)), ("note", maker(&slow, note))]);
+        // The source and its reader shown together: one part, the frame.
+        let mut g = sourced(mark);
+        mr_testing::together(&mut g, &mut lib);
+        let mut p = compile(&g, &lib).unwrap().unwrap();
         if timing == "async" {
             assert_eq!(p.edges()[0].how, ONE_WAITS);
         }
@@ -1055,7 +1061,7 @@ fn note(slow: Arc<Slow>) -> Component {
 /// frame reads through `g`; each edge saying how many may wait, in that order; `q`'s runs held
 /// where `held` ([`hold`]).
 fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
-    let graph = built(|s| {
+    let mut graph = built(|s| {
         let src = s.node("number").named("src");
         let (f, h) = (logging(s, "note", "f", 0), logging(s, "note", "h", 1));
         let q = logging(s, "note", "q", 2).knob("held", i32::from(held));
@@ -1072,6 +1078,8 @@ fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
     });
     let mut lib = library();
     lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note))]);
+    // The frame's three outputs arrive together: one part, the caller's.
+    mr_testing::together(&mut graph, &mut lib);
     *slow.logs.lock().unwrap() = vec![vec![]; 4];
     slow.source_runs.store(0, Ordering::SeqCst);
     compile(&graph, &lib).unwrap().unwrap()
@@ -1080,7 +1088,7 @@ fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
 /// One frame's values of `f`, `h` and `g`.
 fn taken(p: &mut Program) -> [Vec<u32>; 3] {
     let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
-    ["f", "h", "g"].map(|n| out.iter().find(|o| o.0 == n).expect("an output").1.to_vec())
+    ["o.f", "o.h", "o.g"].map(|n| out.iter().find(|o| o.0 == n).expect("an output").1.to_vec())
 }
 
 fn in_order(values: &[u32], what: &str) {
@@ -1650,11 +1658,17 @@ fn from_the_frame(slow: &Arc<Slow>, waiting: f64, delay: u64) -> Program {
         s.output(src.out("out")).named("s");
         s.output(g.out("out")).named("g");
     };
-    let mut p = planted(slow, read_back, 2);
+    // The frame's source and what it reads back arrive together: one part, the frame.
+    let mut lib = library();
+    lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note))]);
+    let mut g = built(read_back);
+    mr_testing::together(&mut g, &mut lib);
+    *slow.logs.lock().unwrap() = vec![vec![]; 2];
+    let mut p = compile(&g, &lib).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
     let shown = p.edges().iter().find(|e| e.edge == "src.out -> q.in").unwrap().clone();
     assert!(shown.replaces && shown.to_string().contains(mr_core::REPLACES), "{shown}");
     assert!(!p.edges().iter().find(|e| e.edge == "q.out -> g.in").unwrap().replaces);
-    assert_eq!(p.outputs().iter().map(|o| o.0.as_str()).collect::<Vec<_>>(), ["s", "g"]);
+    assert_eq!(p.outputs().iter().map(|o| o.0.as_str()).collect::<Vec<_>>(), ["o.s", "o.g"]);
     frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
     p
 }
@@ -2714,7 +2728,8 @@ fn open_functions_arrive_at_the_output_they_left() {
                     assert!(start.elapsed() < Duration::from_secs(30), "{text}: seen {seen:?}");
                     for (name, words, _) in frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{text}: {f}")) {
                         // The empty value until one arrived.
-                        if words[0] != 0 {
+                        // (An output made apart holds no words before its first value.)
+                        if words.first().is_some_and(|&w| w != 0) {
                             assert_eq!(words[0], if name == "f" { 1 } else { 2 }, "{text}: {name}");
                             seen.insert(name);
                         }

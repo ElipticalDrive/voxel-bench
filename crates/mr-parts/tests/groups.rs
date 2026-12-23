@@ -1,9 +1,14 @@
 //! Groups (`mr_core::groups`): values of a type of members marked as arriving together, stated
 //! by a program. A group whose members read together are made by
 //! several nodes has one joining part in the compiled program; one node making them needs none;
-//! a member read alone is the output it was given. Over planted types: `nest`, its member
+//! a member read alone is the output it was given. Outputs in no group together are made apart,
+//! each at its own pace: while the maker of one is held the other's values keep arriving; the
+//! same two in one group arrive together, in one run. Two outputs reading one input node are
+//! made apart too, and setting it never waits for the held one. Over planted types: `nest`, its member
 //! `inner` a type of members again (`u`, `v`), its member `plain`; each leaf one word.
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::{Duration, Instant};
 
 use mr_core::graph::{GroupSpec, InputSpec};
 use mr_core::structure::Gate;
@@ -123,6 +128,36 @@ impl<T: Word> DynNode for Count<T> {
     }
 }
 
+/// Holds the runs of `held_v` while set.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Waits while [`HELD`] is set (60 s at most).
+fn held() {
+    let start = Instant::now();
+    while HELD.load(SeqCst) && start.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Gives the number it reads, its run [`held`].
+struct HeldPasses;
+impl DynNode for HeldPasses {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        held();
+        Passes.call(f, io);
+    }
+}
+
+/// Gives which of its runs this is, each run [`held`].
+struct Held(u32);
+impl DynNode for Held {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        held();
+        self.0 += 1;
+        io.put(0, V(self.0));
+    }
+}
+
 /// Its value's words, each 1000 times the one after.
 struct Sum(Vec<usize>);
 impl DynNode for Sum {
@@ -165,6 +200,8 @@ fn library() -> Library {
         ("give_both", count(|| once(vec![], vec![named(word::<U>(), "u"), named(word::<V>(), "v")], true, |_| Box::new(Give(&[3, 5]))))),
         ("count_u", count(|| once(vec![], vec![named(word::<U>(), "out")], false, |_| Box::new(Count::<U>(0, false, Default::default()))))),
         ("count_v", count(|| once(vec![], vec![named(word::<V>(), "out")], false, |_| Box::new(Count::<V>(0, true, Default::default()))))),
+        ("held_v", count(|| once(vec![], vec![named(word::<V>(), "out")], false, |_| Box::new(Held(0))))),
+        ("held_number", count(|| once(vec![number("n")], vec![number("out")], true, |_| Box::new(HeldPasses)))),
         ("read_u", count(|| once(vec![named(word::<U>(), "u")], vec![number("out")], true, |_| Box::new(Sum(vec![0]))))),
         ("read_inner", count(|| read_inner(inner("p")))),
         ("read_arriving", count(|| read_inner(Port { need: Need::Always, ..inner("p").asynchronous() }))),
@@ -363,7 +400,91 @@ fn an_input_node_with_members_of_its_own_is_a_groups_member_whole() {
     assert_eq!(p.joins(), [join("join of g", "nest", &[("inner", "in.value"), ("plain", "c.out")], &["r.p"])]);
     p.set_input("in.u", &mr_core::input::InputElement::of("nest inner u", &[]), vec![4]).unwrap();
     p.set_input("in.v", &mr_core::input::InputElement::of("nest inner v", &[]), vec![6]).unwrap();
-    assert_eq!((output(&mut p, "shown"), output(&mut p, "partial")), (4006007, 6));
+    // `part` reads `in` beside the group, not needing it joined: its output is made apart.
+    assert_eq!((came(&mut p, "shown"), came(&mut p, "partial")), (4006007, 6));
+}
+
+/// The first value of output `name` that is not its empty value (0), asking until it came: an
+/// output made apart arrives at its own pace (60 s bound a hang).
+fn came(p: &mut Program, name: &str) -> u32 {
+    let start = Instant::now();
+    loop {
+        let w = output(p, name);
+        if w != 0 {
+            return w;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "`{name}` never came");
+    }
+}
+
+/// Outputs in no group together are made by parts apart, each a producer at its own pace, the
+/// caller taking what each finished (an output with nothing new holding the last, the empty
+/// value 0 before the first): while `held_v`'s run is held, `count_u`'s values keep arriving, in
+/// order; let go, `held_v`'s arrive. The same kind of two outputs in one group are one part, the
+/// caller's: each run gives both, of that run.
+#[test]
+fn outputs_in_no_group_together_arrive_each_at_its_own_pace() {
+    HELD.store(true, SeqCst);
+    let graph = built(|s| {
+        s.output(s.node("count_u").named("a").out("out")).named("u");
+        s.output(s.node("held_v").named("b").out("out")).named("v");
+    });
+    let mut p = compile(&graph);
+    assert_eq!(p.tasks(), 2, "a producer per output");
+    let start = Instant::now();
+    // A word's empty value is 0: no run gave it.
+    let next = |p: &mut Program| {
+        assert!(start.elapsed() < Duration::from_secs(60), "values stopped coming");
+        let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
+        let of = |name: &str| out.iter().find(|o| o.0 == name).expect("an output").1.first().copied().filter(|&w| w != 0);
+        (of("u"), of("v"))
+    };
+    let mut us = vec![];
+    while us.len() < 5 {
+        let (u, v) = next(&mut p);
+        assert_eq!(v, None, "the held run gave a value");
+        // An output with nothing new holds the last value that arrived.
+        us.extend(u.filter(|u| us.last() != Some(u)));
+    }
+    assert_eq!(us, [1, 2, 3, 4, 5], "u's values in order, while v's run is held");
+    HELD.store(false, SeqCst);
+    while next(&mut p).1.is_none() {}
+    // Both reading one input node, which joins no parts: set at every ask, it never waits for
+    // the held run, and the other output shows each value; let go, the held one shows the last.
+    HELD.store(true, SeqCst);
+    let mut p = compile(&built(|s| {
+        let n = s.input("u32").named("n");
+        for (name, component) in [("u", "read_number"), ("v", "held_number")] {
+            let r = s.node(component).named(&format!("r{name}"));
+            r.read("n", n);
+            s.output(r.out("out")).named(name);
+        }
+    }));
+    assert_eq!((p.tasks(), p.inputs().len()), (2, 1));
+    let set = |p: &mut Program, n: u32| p.set_input("n", &mr_core::input::InputElement::of("u32", &[]), vec![n]).unwrap();
+    for n in 1..=5 {
+        set(&mut p, n);
+        loop {
+            let (u, v) = next(&mut p);
+            assert_eq!(v, None, "the held run gave a value");
+            if u == Some(n) {
+                break;
+            }
+        }
+    }
+    HELD.store(false, SeqCst);
+    while next(&mut p).1 != Some(5) {}
+    let grouped = built(|s| {
+        let (a, b) = (s.node("count_u").named("a"), s.node("count_v").named("b"));
+        s.output(s.group("nest inner").named("g").member("u", a.out("out")).member("v", b.out("out"))).named("both");
+    });
+    let mut p = compile(&grouped);
+    assert_eq!(p.tasks(), 0, "one part, the caller's");
+    for run in 1..=5 {
+        let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
+        let words: Vec<(&str, &[u32])> = out.iter().map(|o| (o.0.as_str(), &o.1[..])).collect();
+        assert_eq!(words, [("both.u", &[run][..]), ("both.v", &[run][..])]);
+    }
 }
 
 /// Frames of `text` until 20 values arrived, each with members of one run (`count_u`'s and
