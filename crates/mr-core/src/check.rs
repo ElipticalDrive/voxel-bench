@@ -324,6 +324,13 @@ pub struct Kind {
 }
 
 impl Compared {
+    /// Its kinds of difference beyond `steps` rounding steps: one counted in steps whose largest
+    /// passes them, and one not counted in steps (a wrong element is within no rounding bound).
+    /// The distance from the truth ([`TRUTH`]) is never beyond: it fails no check by itself.
+    pub fn beyond(&self, steps: u64) -> impl Iterator<Item = &Kind> {
+        self.kinds.iter().filter(move |k| k.name != TRUTH && k.largest.is_none_or(|l| l > steps))
+    }
+
     /// An output of the stored type `stored`, nothing compared yet.
     pub fn new(output: &str, stored: &Stored) -> Compared {
         Compared { output: output.into(), measure: stored.measure, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![] }
@@ -2701,5 +2708,17 @@ mod tests {
         // A smaller share equal is worse however near the others are.
         assert!(score(10, Some(1)).worse_than(&score(11, None)));
         assert!(!score(11, None).worse_than(&score(10, Some(1))));
+    }
+
+    /// Beyond a bound of rounding steps: a kind whose largest passes it, and a kind not counted
+    /// in steps (a wrong element) at any bound; never the distance from the truth.
+    #[test]
+    fn a_kind_without_steps_is_beyond_every_rounding_bound() {
+        let beyond = |i: Ideal, steps| i.outputs[0].beyond(steps).count();
+        assert_eq!((beyond(score(0, Some(3)), 3), beyond(score(0, Some(4)), 3)), (0, 1));
+        assert_eq!(beyond(score(0, None), u64::MAX), 1);
+        let mut truth = score(0, None);
+        truth.outputs[0].kinds[0].name = TRUTH;
+        assert_eq!(beyond(truth, 0), 0);
     }
 }

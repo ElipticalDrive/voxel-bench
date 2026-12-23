@@ -643,16 +643,17 @@ pub fn recordable<'a>(lib: &crate::Library, names: &[&'a str]) -> (Vec<&'a str>,
 /// the bound it states for the device `s` ran on (none stated there: 0), why, said: a failure
 /// ([`Records::judge`]), recorded or not; `None` within it, or for any other loss.
 pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
-    let crate::Loss::Rounding(bounds) = lib.component(&s.component)?.loss else { return None };
+    let loss = lib.component(&s.component)?.loss;
+    let crate::Loss::Rounding(_) = loss else { return None };
     let Ok(ideal) = &s.outcome else { return None };
     // The device as the placement names it ([`crate::check::Place::shown`]: `API on DEVICE`).
     let device = s.placement.rsplit_once(" on ").map_or(s.placement.as_str(), |(_, d)| d);
-    let bound = bounds.iter().find(|(d, _)| *d == device).map(|(_, n)| *n);
+    let bound = loss.bound_on(device);
+    // A kind without steps is beyond any bound; [`within`] says it apart, a score counts it.
     let far: Vec<String> = ideal
         .outputs
         .iter()
-        .flat_map(|o| o.kinds.iter().filter(|k| k.name != TRUTH).filter_map(move |k| Some((&o.output, k.name, k.largest?))))
-        .filter(|(_, _, largest)| *largest > bound.unwrap_or(0))
+        .flat_map(|o| o.beyond(bound.unwrap_or(0)).filter_map(move |k| Some((&o.output, k.name, k.largest?))))
         .map(|(output, kind, largest)| format!("{output} `{kind}` largest {largest} steps"))
         .collect();
     let stated = bound.map_or(format!("no bound stated on {device}"), |b| format!("stated {b} on {device}"));

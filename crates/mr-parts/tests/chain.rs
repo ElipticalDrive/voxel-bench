@@ -189,7 +189,7 @@ fn each_post_effect_by_the_chain_is_its_reference() {
                 assert_eq!(a.len(), b.len(), "{name} against {r}");
                 compared.add(a, b);
             }
-            if !compared.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= *bound)) {
+            if compared.beyond(*bound).next().is_some() {
                 differ.push(format!("{name} against {r}: {:?}, bound {bound}", compared.kinds));
             }
         }

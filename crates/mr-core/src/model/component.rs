@@ -57,6 +57,16 @@ pub enum Loss {
     Design,
 }
 
+impl Loss {
+    /// The difference in rounding steps it allows on `device` (as a placement's key names it):
+    /// the bound stated there; `None` where it states rounding but no bound there, or states
+    /// no rounding (exact, both).
+    pub fn bound_on(&self, device: &str) -> Option<u64> {
+        let Loss::Rounding(bounds) = self else { return None };
+        bounds.iter().find(|(d, _)| *d == device).map(|(_, n)| *n)
+    }
+}
+
 /// Corner cases (= edge cases): inputs on which several answers are each right by some policy
 /// (a ray starting on a face two cells share, two hits of equal distance). A technique decides
 /// its own policy and states it; a reference of its type decides every policy stated, and the

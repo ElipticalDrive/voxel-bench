@@ -840,8 +840,8 @@ pub fn rounding_bound(lib: &Library, g: &Graph) -> u64 {
         }
     };
     let bound = |n: &mr_core::graph::NodeSpec| {
-        let mr_core::Loss::Rounding(b) = lib.component(&n.component)?.loss else { return None };
-        devices(n).into_iter().filter_map(|d| b.iter().find(|x| x.0 == d).map(|x| x.1)).max()
+        let loss = lib.component(&n.component)?.loss;
+        devices(n).into_iter().filter_map(|d| loss.bound_on(d)).max()
     };
     g.nodes.iter().filter_map(bound).max().unwrap_or(0)
 }
@@ -890,9 +890,7 @@ pub fn as_reference_at(
             c.frame().map_err(|f| f.to_string())?;
         }
         let check = c.check().ok_or(format!("not checked: {:?}", c.not_checked))?;
-        let near = |o: &mr_core::check::Compared| {
-            o.equal == o.total || o.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= steps))
-        };
+        let near = |o: &mr_core::check::Compared| o.beyond(steps).next().is_none();
         let equal = check.frames == frames && check.compared.iter().all(|o| o.total > 0 && near(o));
         let largest = check.compared.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
         let differ: usize = check.compared.iter().map(|o| o.total - o.equal).sum();
