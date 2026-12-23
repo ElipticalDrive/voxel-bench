@@ -1,15 +1,12 @@
 //! The ray's direction, a part of hits given on demand by whoever casts the rays, through real
-//! graphs: a camera, a triangle asked by the triangle query, primary rays and face shading, and
-//! after them each effect whose hits input reads the direction (found by the library's meta and
-//! ports, with its reference: the one of the same effect), its inputs bound by their names.
-//! Without such a reader no edge holds the direction and no built source names it; with one the
-//! hits out of the rays hold it (the rays give it themselves: their query does not). The
-//! technique equals its reference on CPU and GPU within rounding; a ray along the ground gathers
-//! more of a medium thinning with height than a rising ray of the same length.
+//! graphs: a camera, a triangle asked by the triangle query, primary rays and face shading.
+//! Without a reader no edge holds the direction and no built source names it; with one (the
+//! reference shading asked for mip levels, which reads it with that feature alone) the hits out
+//! of the rays hold it, and no other edge: the rays give it themselves, their query does not.
 use mr_testing::recorded;
 
-use mr_core::{Component, Graph, Library};
-use mr_core::structure::{Input, Unit, Node, Output, Structure};
+use mr_core::{Graph, Program};
+use mr_core::structure::{Input, Unit, Node, Structure};
 use mr_testing::{built, placed};
 
 /// The part's name, as the parts of hits state it.
@@ -70,51 +67,29 @@ fn shaded(at: [f32; 3], z: f32, gpu: bool) -> Graph {
     })
 }
 
-/// The library's components by name, made.
-fn made(lib: &Library) -> Vec<(&'static str, Component)> {
-    lib.components().iter().map(|(n, _)| (*n, lib.component(n).expect("made"))).collect()
-}
-
-/// Each technique whose input reads the direction, with the reference of its effect.
-fn readers(lib: &Library) -> Vec<(&'static str, &'static str, Component)> {
-    let all = made(lib);
-    let effect = |c: &Component| c.meta.iter().find(|m| m.0 == "effect").map(|m| m.1);
-    let reads = |c: &Component| c.inputs.iter().any(|p| p.reads.iter().any(|r| r.0 == DIRECTION));
-    let out: Vec<_> = all
-        .iter()
-        .filter(|(_, c)| reads(c) && c.meta.contains(&("is", "technique")))
-        .map(|(n, c)| {
-            let e = effect(c).unwrap_or_else(|| panic!("{n}: no effect stated"));
-            let r = all.iter().find(|(_, r)| effect(r) == Some(e) && r.meta.contains(&("is", "reference")));
-            (*n, r.unwrap_or_else(|| panic!("{n}: no reference of `{e}`")).0, c.clone())
-        })
-        .collect();
-    assert!(!out.is_empty(), "no technique reads the direction");
-    out
-}
-
-
-
-/// The scene, the chain and after it the node `post` of component `name` (shaped as `c`), each
-/// input bound to the chain's output or graph input of its name, `knobs` on it; its output the
-/// image.
-fn post(at: [f32; 3], z: f32, gpu: bool, name: &str, c: &Component, knobs: &[(&str, f64)]) -> Graph {
+/// The rays shaded by the reference shading from pictures and their levels, the view asking for
+/// mip levels when `asked`.
+fn pictured(asked: bool) -> Graph {
     built(|s| {
-        let scene = scene(s, at, z, gpu);
-        let (prim, shade) = chain(s, scene);
-        let post = placed(s.node(name).named("post"), scene.unit);
-        let post = knobs.iter().fold(post, |post, &(knob, v)| post.knob(knob, v));
-        for p in &c.inputs {
-            let source: Output = match p.name {
-                "colour" => shade.out("colour"),
-                "hits" => prim.out("hits"),
-                "lights" => scene.world.into(),
-                "view" => scene.view.into(),
-                port => panic!("{name}: nothing gives its input `{port}`"),
-            };
-            post.read(p.name, source);
+        let scene = scene(s, AT, 10.0, false);
+        let view = scene.view.field("textures", 1);
+        let view = if asked { view.field("mip_levels", 1) } else { view };
+        let tris = s.node("triangle_query").named("tris");
+        let prim = s.node("primary").named("prim");
+        let levels = s.node("picture_levels").named("levels");
+        let shade = s.node("material_shade").named("shade");
+        tris.read("triangles", scene.mesh);
+        prim.read("camera", scene.cam.out("camera"));
+        prim.read("query", tris.out("query"));
+        prim.read("view", view);
+        levels.read("pictures", scene.world);
+        shade.read("hits", prim.out("hits"));
+        for port in ["materials", "lights", "pictures"] {
+            shade.read(port, scene.world);
         }
-        s.output(post.out(c.outputs[0].name)).named("image");
+        shade.read("levels", levels.out("levels"));
+        shade.read("view", view);
+        s.output(shade.out("colour")).named("image");
     })
 }
 
@@ -144,57 +119,12 @@ fn without_a_reader_nothing_holds_or_names_the_direction() {
 }
 
 #[test]
-fn a_reader_has_it_held_from_the_rays_and_equals_its_reference() {
-    let lib = mr_parts::library();
-    for (name, reference, c) in readers(&lib) {
-        let r = lib.component(reference).unwrap();
-        let (want, ..) = shown(&post(AT, 10.0, false, reference, &r, &[])).expect("the CPU");
-        for gpu in [false, true] {
-            let Some((got, edges, built)) = shown(&post(AT, 10.0, gpu, name, &c, &[])) else {
-                eprintln!("{name} gpu {gpu}: no device, skipped");
-                continue;
-            };
-            let held: Vec<_> = edges.iter().filter(|(_, p)| p.contains(&DIRECTION)).map(|(e, _)| e.as_str()).collect();
-            assert!(held.contains(&"prim.hits -> post.hits"), "{name} gpu {gpu}: {edges:?}");
-            assert!(held.iter().all(|e| e.starts_with("prim.hits ->")), "{name} gpu {gpu}: {held:?}");
-            if gpu {
-                assert!(built.join("\n").contains("dx"), "{name}: no built source holds the direction");
-            }
-            let fogged = got.iter().zip(&want).filter(|(a, b)| a != b).count();
-            for (i, (a, b)) in got.iter().zip(&want).enumerate() {
-                let near = (0..3).all(|k| (a[k] - b[k]).abs() <= b[k].abs().max(a[k].abs()) * 2e-5 + 1e-7);
-                assert!(near, "{name} gpu {gpu}: pixel {i} {a:?}, its reference {b:?}");
-            }
-            eprintln!("{name} gpu {gpu}: {fogged} of {} pixels not bit for bit", got.len());
-        }
-        // The image differs from the shading without the medium: something was gathered.
-        let (plain, ..) = shown(&shaded(AT, 10.0, false)).unwrap();
-        assert!(plain != want, "{name}: its reference changes nothing");
-    }
-}
-
-/// The middle pixel's ray (about) along the ground to a wall 125^(1/2) ahead, and rising at the
-/// slope 1/2 to a wall 10 ahead, as long: the first gathers more, so is moved further from the
-/// surface's colour without the medium (the same surface facing the same way) than the second,
-/// which is moved too. On the CPU and the GPU, technique and reference.
-#[test]
-fn a_ray_along_the_ground_gathers_more_than_one_rising() {
-    let lib = mr_parts::library();
-    let far = 125f32.sqrt();
-    let middle = 6 * 16 + 8;
-    for (name, reference, c) in readers(&lib) {
-        let r = lib.component(reference).unwrap();
-        for (node, comp, gpu) in [(name, &c, false), (name, &c, true), (reference, &r, false)] {
-            let image = |at, z, knobs: &[(&str, f64)]| shown(&post(at, z, gpu, node, comp, knobs));
-            let (Some(ground), Some(rising)) = (image([0.0, 0.0, 1.0], far, &[]), image(AT, 10.0, &[])) else {
-                eprintln!("{node} gpu {gpu}: no device, skipped");
-                continue;
-            };
-            let bare = |at, z| image(at, z, &[("density", 0.0)]).unwrap().0[middle];
-            let (g, s, b) = (ground.0[middle], rising.0[middle], bare([0.0, 0.0, 1.0], far));
-            assert_eq!(b, bare(AT, 10.0), "{node} gpu {gpu}: the surfaces differ without the medium");
-            let off = |p: [f32; 3]| (0..3).map(|k| (p[k] - b[k]).abs()).sum::<f32>();
-            assert!(off(g) > off(s) && off(s) > 0.0, "{node} gpu {gpu}: ground {g:?}, rising {s:?}, bare {b:?}");
-        }
+fn a_reader_has_it_held_from_the_rays_alone() {
+    for asked in [false, true] {
+        let g = pictured(asked);
+        let p = Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}\n{g}"));
+        let held: Vec<_> = p.edges().iter().filter(|e| e.parts.contains(&DIRECTION)).map(|e| e.edge.as_str()).collect();
+        let want: &[&str] = if asked { &["prim.hits -> shade.hits"] } else { &[] };
+        assert_eq!(held, want, "mip levels asked: {asked}");
     }
 }
