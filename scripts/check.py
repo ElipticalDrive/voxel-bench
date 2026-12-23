@@ -195,6 +195,22 @@ def progress(text):
         print(f"[{(time.monotonic() - BEGAN) / 60:5.1f} min, {memory()} free] {text}", flush=True)
 
 
+@contextlib.contextmanager
+def queued():
+    """While it waits for a place this checkout holds no part of the machine: a file named by this
+    process stands in `MR_QUEUED` (a directory; unset: nothing), so that whoever limits this
+    run's time need not count the wait."""
+    at = os.environ.get("MR_QUEUED")
+    mark = pathlib.Path(at) / str(os.getpid()) if at and pathlib.Path(at).is_dir() else None
+    if mark:
+        mark.touch()
+    try:
+        yield
+    finally:
+        if mark:
+            mark.unlink(missing_ok=True)
+
+
 def builder(args):
     """Holds the machine's one place for an optimised build, among all checkouts, while `args` is
     one (until the file returned is closed): rustc on mr_parts alone was seen at 20 GB
@@ -204,7 +220,8 @@ def builder(args):
     import fcntl
     f = open(pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-build.lock", "w")
     began = time.monotonic()
-    fcntl.flock(f, fcntl.LOCK_EX)
+    with queued():
+        fcntl.flock(f, fcntl.LOCK_EX)
     if (waited := time.monotonic() - began) >= 5:
         print(f"waited {waited:.0f} s for another checkout's build", flush=True)
     return f
@@ -331,20 +348,21 @@ def slot():
     at = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-slots"
     at.mkdir(exist_ok=True)
     began = time.monotonic()
-    while True:
-        for k in range(SLOTS):
-            f = open(at / f"{k}.lock", "w")
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                f.close()
-                continue
-            _slot = f
-            waited = time.monotonic() - began
-            if waited >= 5:
-                print(f"waited {waited:.0f} s for one of {SLOTS} places among the checks running", flush=True)
-            return
-        time.sleep(2)
+    with queued():
+        while True:
+            for k in range(SLOTS):
+                f = open(at / f"{k}.lock", "w")
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    f.close()
+                    continue
+                _slot = f
+                waited = time.monotonic() - began
+                if waited >= 5:
+                    print(f"waited {waited:.0f} s for one of {SLOTS} places among the checks running", flush=True)
+                return
+            time.sleep(2)
 
 
 def run_tests(files):
@@ -414,8 +432,10 @@ def run_tests(files):
     text = "\n".join(d[1] for d in done)
     (logs / "test.log").write_text(text)
     # The plain dylib must be the one left in `target/verify`: the tests' build, with the
-    # `planted` feature, replaced it, and the binary would not start.
-    cargo(["build", "-q", "--workspace", "--profile", "verify"], logs / "test-rebuild.log")
+    # `planted` feature, replaced it, and the binary would not start. Not in a worktree: nobody
+    # starts its binary, and the build waits its turn among the checkouts for nothing it judges.
+    if (ROOT / ".git").is_dir():
+        cargo(["build", "-q", "--workspace", "--profile", "verify"], logs / "test-rebuild.log")
     return max((d[0] for d in done), default=0), text
 
 
