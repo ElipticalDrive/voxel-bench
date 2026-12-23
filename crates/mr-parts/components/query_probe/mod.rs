@@ -114,9 +114,9 @@ impl DynNode for Node {
 
 impl Node {
     fn run<O: Set>(&self, io: &mut Io) {
-        let q = ray_query::input::<O>(io, 0);
+        let q = ray_query::input(io, 0);
         let extent = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits::<O, O, _>(self, px, extent, &*q));
+        let out = Field::from_fn(io.extent, io.rows, |px| hits::<O, O, _>(self, px, extent, &q));
         io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
     }
 }

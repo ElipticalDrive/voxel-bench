@@ -74,7 +74,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     for &i in bin {
         best.offer(set, i, ray.origin, ray.dir, node.tmax);
     }
-    let hit = ray_query::trees::hit(set, &ray, ray_query::BEHIND, best.0);
+    let hit = ray_query::trees::hit(set, &ray, ray_query::BEHIND, best.0, O::NONE);
     hit.map_or(Hit::MISS, |h| h.placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],

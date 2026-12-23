@@ -5,7 +5,7 @@
 //! those met at once the lower axis first, and each column and span holds `[lo, hi)` per axis.
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Hit, Rules, Finds, Members},
     voxel_volume::stepping,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -17,8 +17,8 @@ const AXES: [usize; 2] = [0, 2];
 /// not per ray.
 pub struct March<H>(H, ([i32; 2], [i32; 2]));
 
-impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<H: Heightfield> Finds for March<H> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (lo, hi) = self.1;
         if (0..2).any(|i| hi[i] <= lo[i]) {
             return None;
@@ -93,12 +93,12 @@ impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
                 let entered = by.is_none() && inside || by.is_some_and(|x| before((t, x), (y1, 1)) && (inside || !before((t, x), (face(1, near), 1))));
                 if ahead && entered {
                     let y = reached(1, t, by).clamp(c.bottom, c.top);
-                    return Some(Hit::new(t, [cell[0], y, cell[1]], c.material).orientation(|| normal.map(f32::from)));
+                    return Some(Hit::of(none, t, [cell[0], y, cell[1]], c.material).orientation(|| normal.map(f32::from)));
                 }
                 let y0 = (face(1, near), 1);
                 if ahead && !inside && y0.0 <= t_out && before(y0, left) && by.is_none_or(|x| before((t, x), y0)) {
                     let y = if d[1] > 0.0 { c.bottom } else { c.top };
-                    return Some(Hit::new(y0.0, [cell[0], y, cell[1]], c.material).orientation(|| [0.0, -d[1].signum(), 0.0]));
+                    return Some(Hit::of(none, y0.0, [cell[0], y, cell[1]], c.material).orientation(|| [0.0, -d[1].signum(), 0.0]));
                 }
             }
             t = next(cell, i);
@@ -245,8 +245,8 @@ $end
 }
 ";
 
-/// The node; its field: the parts its query's hits hold ([`ray_query::held_out`]).
-pub struct Node(u32);
+/// The node.
+pub struct Node;
 
 /// Its query, for scalar code built together (the heightfield compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
@@ -259,7 +259,7 @@ pub fn cast<H: Heightfield>(_: &Node, heightfield: H) -> March<H> {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let field: &heightfield::Value = io.input(0);
-        ray_query::put(io, 0, self.0, cast(self, field.clone()));
+        ray_query::put(io, 0, cast(self, field.clone()));
     }
 }
 
@@ -281,7 +281,7 @@ pub fn component() -> Component {
         cases: Rules::stepping(&["scalar"], &["wgsl"]),
         ..Component::new(
             "Steps column by column through the heightfield to the first solid span the ray meets.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|_| Box::new(Node)),
         )
     }
 }

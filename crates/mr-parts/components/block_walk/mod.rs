@@ -9,15 +9,15 @@ mod known;
 
 use crate::edges::{
     blocks,
-    ray_query::{self, Allowed, Hit, RayQuery, Rules, Set},
+    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 pub struct Cells(ray_query::Binned, Allowed);
 
-impl<O: Set> RayQuery<O> for Cells {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
+impl Finds for Cells {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1, none)
     }
 }
 
@@ -34,12 +34,12 @@ pub fn query(node: &Node, set: &blocks::Value) -> Cells {
     Cells(cells(set).into(), node.0.clone())
 }
 
-pub struct Node(Allowed, u32);
+pub struct Node(Allowed);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let set: &blocks::Value = io.input(0);
-        ray_query::put(io, 0, self.1, query(self, set));
+        ray_query::put(io, 0, query(self, set));
     }
 }
 
@@ -61,7 +61,7 @@ pub fn component() -> Component {
         cases: Rules::cases(),
         ..Component::new(
             "Reference: the nearest cell of the blocks along the ray, each cell met by the slab method.",
-            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k)))),
         )
     }
 }

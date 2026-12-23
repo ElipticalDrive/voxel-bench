@@ -178,10 +178,10 @@ pub fn run<S: Set>(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<S
     let sky: Lights = *io.input::<Lights>(3);
     let lights: &lights::Value = io.input(4);
     let cam: &camera::Value = io.input(5);
-    let query = ray_query::input::<Plain>(io, 6);
+    let query = ray_query::input(io, 6);
     let pics = f.holds::<Textured>().then(|| &**io.input::<pictures::Value>(7));
-    let behind = f.holds::<Transparent>().then(|| ray_query::input::<ray_query::Exiting>(io, 6));
-    let inputs = Inputs { list, sky, lights, query: &*query, pics, behind: behind.as_deref() };
+    let behind = f.holds::<Transparent>().then(|| ray_query::input(io, 6));
+    let inputs = Inputs { list, sky, lights, query: &query, pics, behind: behind.as_ref().map(|q| q as _) };
     let (extent, rows) = (io.extent, io.rows);
     let row = hits.rows(extent[0], rows);
     let w = extent[0] as usize;

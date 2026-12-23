@@ -11,7 +11,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data::View,
     field::{self, Field},
-    ray_query::{self, Full, Hit, RayQuery},
+    ray_query::{self, Full, Hit, RayQuery, Set},
     tiles::{self, Tile},
     voxel_volume::{self, Given},
 };
@@ -25,7 +25,7 @@ struct Wall;
 
 impl RayQuery<Full> for Wall {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
-        ray_query::nearest_cell(&WALL, ray, tmax)
+        ray_query::nearest_cell(&WALL, ray, tmax, Full::NONE)
     }
 }
 
@@ -58,7 +58,7 @@ fn frame(step: f32, dir: [f32; 3], tiles: Vec<Tile>, children: Vec<Tile>, hits: 
     let rays: Vec<Ray> = (0..9).map(|i| Parallel { step, dir }.ray([i % 3, i / 3], [3, 3]).ray).collect();
     let cam: camera::Value = Arc::new(Parallel { step, dir });
     let volume: voxel_volume::Value = Arc::new(Given { bounds: ([0, 0, 4], [2, 2, 5]), cells: WALL.to_vec() });
-    let query: ray_query::Value<Full> = Arc::new(Wall);
+    let query: ray_query::Value = Arc::new(ray_query::Kept(Wall));
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: ray_query::placed_along(hits.to_vec(), &rays) });

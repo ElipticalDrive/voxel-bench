@@ -4,12 +4,11 @@
 //! component names it: primary rays carry it from the query to their hits and face shading reads
 //! the orientation beside it, unchanged. Not parts: in no list of the library; the tests below
 //! add them.
-use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mr_core::{Access, Component, Domain, DynNode, ElementPart, FnDecl, Io, KnobDecl, Number, Out, PickParts, Ray, Read, TypePart, Write};
+use mr_core::{Access, Component, Domain, DynNode, ElementPart, FnDecl, Io, KnobDecl, Number, Out, Ray, Read, TypePart, Write};
 
-use super::{Hit, RayQuery, Set, Value};
+use super::{Asked, Finds, Full, Held, Hit, Members, RayQuery, Set};
 
 /// The planted part's name.
 pub const MARK: &str = "mark";
@@ -42,8 +41,8 @@ impl ElementPart for Mark {
 /// orientation up and its mark [`GIVEN`] (counted in [`MARKS`]).
 pub struct Plane;
 
-impl<S: Set> RayQuery<S> for Plane {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
+impl Finds for Plane {
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
         if !(ray.dir[1] < 0.0 && ray.origin[1] > 0.0) {
             return None;
         }
@@ -51,7 +50,7 @@ impl<S: Set> RayQuery<S> for Plane {
         if !(0.0..=tmax).contains(&t) {
             return None;
         }
-        let hit = Hit::new(t, super::cell_behind(ray, t, super::BEHIND), 1).orientation(|| [0.0, 1.0, 0.0]);
+        let hit = Hit::of(none, t, super::cell_behind(ray, t, super::BEHIND), 1).orientation(|| [0.0, 1.0, 0.0]);
         Some(hit.with::<Mark>(|| {
             MARKS.fetch_add(1, Ordering::Relaxed);
             GIVEN
@@ -59,8 +58,8 @@ impl<S: Set> RayQuery<S> for Plane {
     }
 }
 
-/// The plane's node; its field: the parts its query's hits hold.
-pub struct PlaneNode(u32);
+/// The plane's node.
+pub struct PlaneNode;
 
 /// Its query, for scalar code built together and its node alike.
 #[inline]
@@ -70,7 +69,7 @@ pub fn cast(_: &PlaneNode) -> Plane {
 
 impl DynNode for PlaneNode {
     fn call(&mut self, _: usize, io: &mut Io) {
-        super::put(io, 0, self.0, cast(self));
+        super::put(io, 0, cast(self));
     }
 }
 
@@ -103,47 +102,29 @@ pub fn plane() -> Component {
             ..FnDecl::new("cast", Domain::Open)
         }],
         code: vec![("wgsl", PLANE_WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
-        ..Component::new("Planted: the plane y = 0, its hits marked.", mr_core::node_maker(|k| Box::new(PlaneNode(super::held_out(k, 0)))))
+        ..Component::new("Planted: the plane y = 0, its hits marked.", mr_core::node_maker(|_| Box::new(PlaneNode)))
     }
 }
 
-/// The hits of a query holding `I` that hold the mark [`GIVEN`], as hits holding the reader's
-/// `O`; the others missed.
-struct Marked<I>(Value<I>);
+/// The hits of a query that hold the mark [`GIVEN`] (asked of it beside what its reader asks), as
+/// hits holding what the reader asks; the others missed.
+struct Marked(Asked);
 
-impl<I: Set, O: Set> RayQuery<O> for Marked<I> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        self.0.cast(ray, tmax).filter(|h| h.part::<Mark>() == GIVEN).map(Hit::to)
+impl Finds for Marked {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        let mark = Full::position::<Mark>().expect("the mark declared");
+        let asked = Held::new(none.bits() | 1 << mark);
+        self.0.find(ray, tmax, asked).filter(|h| h.part::<Mark>() == GIVEN).map(|h| h.kept_in(none))
     }
 }
 
-/// The reader's node: the parts its query's hits hold, and those of the query it reads.
-struct ReaderNode {
-    out: u32,
-    read: u32,
-}
-
-/// [`Marked`] given, its output's hits holding `O` and its input's the set it is made with.
-struct Reading<'a, 'b, O>(&'a mut Io<'b>, PhantomData<O>);
-
-impl<O: Set> PickParts for Reading<'_, '_, O> {
-    type Out = ();
-    fn make<I: Set>(self) {
-        let q = super::input::<I>(self.0, 0);
-        super::give::<O, _>(self.0, 0, Marked(q));
-    }
-}
-
-impl super::Holding for ReaderNode {
-    fn run<O: Set>(&mut self, io: &mut Io) {
-        super::pick(self.read, Reading::<O>(io, PhantomData));
-    }
-}
+/// The reader's node.
+struct ReaderNode;
 
 impl DynNode for ReaderNode {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.out;
-        super::run(self, held, io)
+        let q = super::input(io, 0);
+        super::put(io, 0, Marked(q));
     }
 }
 
@@ -172,7 +153,7 @@ pub fn reader() -> Component {
         code: vec![("wgsl", READER_WGSL)],
         ..Component::new(
             "Planted: the hits of its query marked as the plane marks them.",
-            mr_core::node_maker(|k| Box::new(ReaderNode { out: super::held_out(k, 0), read: super::held_in(k, 0) })),
+            mr_core::node_maker(|_| Box::new(ReaderNode)),
         )
     }
 }
@@ -208,9 +189,9 @@ struct CastNode;
 
 impl DynNode for CastNode {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let query = super::input::<super::Plain>(io, 1);
+        let query = super::input(io, 1);
         let met = |r: &Ray| {
-            let h = query.cast(r, 1000.0).unwrap_or(Hit::MISS);
+            let h: Hit = query.cast(r, 1000.0).unwrap_or(Hit::MISS);
             Ray { origin: [h.t, h.material.into(), r.dir[0]], dir: h.cell.map(|c| c as f32) }
         };
         let met = io.input::<super::batch::Value>(0).iter().map(met).collect();

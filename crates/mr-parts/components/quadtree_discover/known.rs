@@ -61,7 +61,7 @@ fn volume(lo: i32, hi: i32) -> voxel_volume::Value {
 
 /// One call on `tiles`: `children` and `hits` expected.
 fn frame(cam: camera::Value, volume: voxel_volume::Value, tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
-    let query: ray_query::Value<Full> = Arc::new(Ahead);
+    let query: ray_query::Value = Arc::new(ray_query::Kept(Ahead));
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
     // A hit holds the place where its ray met the face: NEAR at (0.5, 0.5, 4) on its -z side,

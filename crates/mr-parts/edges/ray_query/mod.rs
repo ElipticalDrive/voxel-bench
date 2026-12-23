@@ -28,7 +28,7 @@ use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Category, Container, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, PickParts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
 
-pub use mr_core::Set;
+pub use mr_core::{Members, Set};
 
 /// The part of a hit given on demand: the surface's orientation where the ray met it.
 pub const ORIENTATION: &str = "orientation";
@@ -323,9 +323,6 @@ macro_rules! every {
 }
 pub(crate) use every;
 
-/// The set listed, each part `(TYPE, Has)` or `(TYPE, Not)`.
-pub(crate) use crate::featured::set_of;
-
 /// The parts of hits and ray queries (one list: an output of hits carrying a query passes the
 /// demand on by name).
 pub(crate) const PARTS: &[TypePart] = declared!(part_list);
@@ -371,7 +368,26 @@ impl<S: Set> Hit<S> {
     /// A hit, giving no part yet.
     #[inline]
     pub fn new(t: f32, cell: [i32; 3], material: u16) -> Hit<S> {
-        Hit { t, cell, material, parts: S::NONE }
+        Hit::of(S::NONE, t, cell, material)
+    }
+    /// As another set: the parts both hold kept.
+    #[inline]
+    pub fn to<P: Set>(self) -> Hit<P> {
+        self.kept_in(P::NONE)
+    }
+}
+
+impl<S: Members> Hit<S> {
+    /// A hit holding the parts `none` holds (at their values of none), giving none yet: what a
+    /// query asked with a set ([`Finds::find`]) makes.
+    #[inline]
+    pub fn of(none: S, t: f32, cell: [i32; 3], material: u16) -> Hit<S> {
+        Hit { t, cell, material, parts: none }
+    }
+    /// A miss holding the parts `none` holds.
+    #[inline]
+    pub fn miss(none: S) -> Hit<S> {
+        Hit::of(none, 0.0, [0; 3], 0)
     }
     /// It giving part `X` as `f` computes it, only where held.
     #[inline]
@@ -397,10 +413,10 @@ impl<S: Set> Hit<S> {
     pub fn part<X: ElementPart>(&self) -> X::Value {
         self.parts.get::<X>().unwrap_or(X::NONE)
     }
-    /// As another set: the parts both hold kept.
+    /// As the set of `none`: the parts both hold kept.
     #[inline]
-    pub fn to<P: Set>(self) -> Hit<P> {
-        Hit { t: self.t, cell: self.cell, material: self.material, parts: self.parts.keep_in(P::NONE) }
+    pub fn kept_in<P: Members>(self, none: P) -> Hit<P> {
+        Hit { t: self.t, cell: self.cell, material: self.material, parts: self.parts.keep_in(none) }
     }
 }
 
@@ -858,50 +874,89 @@ impl<C: Container> PickParts for HitsPort<C> {
     }
 }
 
-/// What a ray query answers: the first hit with `0 <= t <= tmax`, if any, holding the parts
-/// `S`.
+/// What a ray query answers, as its callers ask it: the first hit with `0 <= t <= tmax`, if any,
+/// holding the parts `S`. Every query ([`Finds`]) answers it for every set as a type.
 pub trait RayQuery<S: Set = Plain> {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>>;
 }
 
-/// What a ray-query edge carries, its hits holding `S`.
-pub type Value<S = Plain> = Arc<dyn RayQuery<S> + Send + Sync>;
+/// A ray query as its provider writes it: the first hit with `0 <= t <= tmax`, if any, holding
+/// the parts `none` holds (made from it, [`Hit::of`]), each given only where held. One body for
+/// every set, a set as a type (built code, each choice a constant) or known at run time
+/// ([`Held`], the native form).
+pub trait Finds {
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>>;
+}
 
-/// A reference to one calls it (code built together holds its providers' values so).
-impl<S: Set, T: RayQuery<S> + ?Sized> RayQuery<S> for &T {
+impl<S: Set, Q: Finds + ?Sized> RayQuery<S> for Q {
     #[inline]
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
-        (**self).cast(ray, tmax)
+        self.find(ray, tmax, S::NONE)
     }
 }
 
-/// A shared one calls it.
-impl<S: Set, T: RayQuery<S> + ?Sized> RayQuery<S> for Arc<T> {
+/// The parts of hits as a set known at run time: what native code asks and holds.
+pub type Held = mr_core::Chosen<Full>;
+
+/// A query as the system holds it (natively, called at run time): asked with a set known at run
+/// time; every query ([`Finds`]) is one, one instance of its code for every set.
+pub trait Native: Send + Sync {
+    fn find_held(&self, ray: &Ray, tmax: f32, none: Held) -> Option<Hit<Held>>;
+}
+
+impl<Q: Finds + Send + Sync> Native for Q {
+    fn find_held(&self, ray: &Ray, tmax: f32, none: Held) -> Option<Hit<Held>> {
+        self.find(ray, tmax, none)
+    }
+}
+
+/// The native form asked with any set: the call is dynamic already, the hit converted to the set
+/// asked.
+impl Finds for dyn Native {
     #[inline]
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
-        (**self).cast(ray, tmax)
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
+        self.find_held(ray, tmax, Held::new(none.bits())).map(|h| h.kept_in(none))
+    }
+}
+
+/// What a ray-query edge carries: its provider's query, natively.
+pub type Value = Arc<dyn Native>;
+
+/// A reference to one asks it (code built together holds its providers' values so).
+impl<T: Finds + ?Sized> Finds for &T {
+    #[inline]
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
+        (**self).find(ray, tmax, none)
+    }
+}
+
+/// A shared one asks it.
+impl<T: Finds + ?Sized> Finds for Arc<T> {
+    #[inline]
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
+        (**self).find(ray, tmax, none)
     }
 }
 
 /// Its dynamic form: each call counted.
-impl<S: Set, T: RayQuery<S>> RayQuery<S> for Indirect<T> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<S>> {
+impl<T: Finds> Finds for Indirect<T> {
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
         self.tick();
-        self.0.cast(ray, tmax)
+        self.0.find(ray, tmax, none)
     }
 }
 
 /// The query carried, as its dynamic form (scalar code calling it at run time).
 #[inline]
-pub fn open<S: Set>(v: &Value<S>) -> &(dyn RayQuery<S> + Send + Sync) {
+pub fn open(v: &Value) -> &dyn Native {
     &**v
 }
 
-/// Hands `q`, a provider's own query of hits holding `S` (what its element function makes),
-/// over on output `port` as its dynamic form.
+/// Hands `q`, a provider's own query (what its element function makes), over on output `port` as
+/// its dynamic form: one instance for every set its readers ask.
 #[inline]
-pub fn give<S: Set, Q: RayQuery<S> + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
-    io.put::<Value<S>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
+pub fn put<Q: Finds + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
+    io.put::<Value>(port, Arc::new(Indirect(q, io.open_calls().clone())));
 }
 
 /// Element functions of a caller per set held by the query it calls (`I`, its hits' parts) and
@@ -1093,45 +1148,17 @@ macro_rules! holdings_lines {
 }
 pub(crate) use holdings_lines;
 
-/// A query answering for every set of parts its hits may hold, as a provider gives it, and
-/// [`put`].
-macro_rules! provided {
-    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
-        $crate::edges::ray_query::provided!(@sets [[]] $($x),*);
-    };
-    (@sets [$([$($s:tt)*])*] $x:ty $(, $r:ty)*) => {
-        $crate::edges::ray_query::provided!(@sets [$([$($s)* ($x, Has)] [$($s)* ($x, Not)])*] $($r),*);
-    };
-    (@sets [$([$($s:tt)*])*]) => {
-        /// A query answering for every set of parts its hits may hold, as a provider gives it.
-        pub trait Provided: Send + Sync + 'static $(+ RayQuery<set_of!([$($s)*])>)* {}
-        impl<Q: Send + Sync + 'static $(+ RayQuery<set_of!([$($s)*])>)*> Provided for Q {}
-
-        /// Puts `q` on output `port` as the query whose hits hold the parts set in `held` (what
-        /// its node's knobs say the port holds, [`held_out`]).
-        pub fn put<Q: Provided>(io: &mut Io, port: usize, held: u32, q: Q) {
-            $(if held == <set_of!([$($s)*]) as Set>::BITS {
-                return io.put::<Value<set_of!([$($s)*])>>(port, Arc::new(Indirect(q, io.open_calls().clone())));
-            })*
-            panic!("no set of the parts of hits holds {held:#b}")
-        }
-    };
-}
-pub(crate) use provided;
-
-declared!(provided);
-
 /// The empty ray query: nothing to hit.
 struct Misses;
 
-impl<S: Set> RayQuery<S> for Misses {
-    fn cast(&self, _: &Ray, _: f32) -> Option<Hit<S>> {
+impl Finds for Misses {
+    fn find<S: Members>(&self, _: &Ray, _: f32, _: S) -> Option<Hit<S>> {
         None
     }
 }
 
-fn misses<S: Set>() -> mr_core::Value {
-    Box::new(Arc::new(Misses) as Value<S>)
+fn misses() -> mr_core::Value {
+    Box::new(Arc::new(Misses) as Value)
 }
 
 /// A list of hits holding `S` as words (the stored form of what a query answers with).
@@ -1153,13 +1180,13 @@ impl PickParts for QueryPort {
     fn make<S: Set>(self) -> Port {
         let w = words(S::BITS);
         let hits = Stored { types: w.types, fields: w.fields, measure: mr_core::measure_of::<Hit<S>>(), ..Stored::new(Hit::<S>::WORDS, upload::<S>, download::<S>) };
-        Port::of::<Value<S>>("")
+        Port::of::<Value>("")
             .code("scalar", concat!(module_path!(), "::{open, narrow, to}"))
             .code("wgsl", WGSL)
             .code("wgsl", SIDE_WGSL)
             .code("wgsl", PLACE_WGSL)
             .element(hits)
-            .empty(mr_core::Empty { native: misses::<S>, code: words(S::BITS).empty, offers: &[] })
+            .empty(mr_core::Empty { native: misses, code: words(S::BITS).empty, offers: &[] })
     }
 }
 
@@ -1179,65 +1206,47 @@ pub fn port(name: &'static str) -> Port {
     Port { name, ..query_variant(0) }
 }
 
-/// A query of hits holding `W` asked as one holding `O`.
-struct Narrowed<W>(Value<W>);
+/// A query whose hits hold every part (a known answer's own query), asked with any set: each hit
+/// kept in the set asked.
+pub struct Kept<Q>(pub Q);
 
-impl<W: Set, O: Set> RayQuery<O> for Narrowed<W> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        self.0.cast(ray, tmax).map(Hit::to)
+impl<Q: RayQuery<Full>> Finds for Kept<Q> {
+    #[inline]
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
+        self.0.cast(ray, tmax).map(|h| h.kept_in(none))
     }
 }
 
-/// A query value, narrowed to `O` where its hits hold the set it is made with.
-struct Narrow<'a, O>(&'a (dyn std::any::Any + Send + Sync), PhantomData<O>);
+/// A query asked without what a caster's hits give themselves ([`CAST`]): never asked of it.
+pub struct Asked(Value, u32);
 
-impl<O: Set> PickParts for Narrow<'_, O> {
-    type Out = Option<Value<O>>;
-    fn make<W: Set>(self) -> Option<Value<O>> {
-        self.0.downcast_ref::<Value<W>>().map(|w| Arc::new(Narrowed(w.clone())) as Value<O>)
+impl Finds for Asked {
+    #[inline]
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
+        self.0.find_held(ray, tmax, Held::new(none.bits() & !self.1)).map(|h| h.kept_in(none))
     }
 }
 
-/// The query on input `i` as one whose hits hold `O`: as given where it holds that, narrowed
-/// where it holds more (a reader whose own output holds less than another reader of the same
-/// value asks; or less by what a caster's hits give themselves, [`CAST`]).
-pub fn input<O: Set>(io: &Io, i: usize) -> Value<O> {
-    narrowed(&**io.value(i).expect("a query bound"))
-}
-
-/// The query `v` (of any set held) as one whose hits hold `O`.
-fn narrowed<O: Set>(v: &(dyn std::any::Any + Send + Sync)) -> Value<O> {
-    if let Some(q) = v.downcast_ref::<Value<O>>() {
-        return q.clone();
-    }
-    // What the caster gives itself is never asked of its query.
+/// The query on input `i`, asked with the parts its reader asks but those a caster's hits give
+/// themselves ([`CAST`]).
+pub fn input(io: &Io, i: usize) -> Asked {
+    let v: &Value = io.input(i);
     let cast = PARTS.iter().enumerate().filter(|(_, p)| CAST.contains(&p.name)).fold(0, |a, (b, _)| a | 1 << b);
-    let need = O::BITS & !cast;
-    let wider = (0..1u32 << PARTS.len()).filter(|w| w & need == need);
-    wider.into_iter().find_map(|w| pick(w, Narrow::<O>(v, PhantomData))).expect("a query holds what any reader asks")
+    Asked(v.clone(), cast)
 }
 
-/// The query `v` (of any set held) whose hits hold the parts set in `taken`, for built code
-/// whose reader takes fewer parts than the query holds ([`input`] for its node's own code).
-pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
-    pick(taken, Taking(&**v))
-}
-
-struct Taking<'a>(&'a (dyn std::any::Any + Send + Sync));
-
-impl PickParts for Taking<'_> {
-    type Out = mr_core::Value;
-    fn make<O: Set>(self) -> mr_core::Value {
-        Box::new(narrowed::<O>(self.0))
-    }
+/// The query `v` for built code whose reader takes fewer parts than the query holds: the query
+/// itself, asked with what its reader asks.
+pub fn narrow(v: &mr_core::Value, _: u32) -> mr_core::Value {
+    Box::new(v.downcast_ref::<Value>().expect("a ray query").clone())
 }
 
 /// A cell and its material.
 pub type Cell = ([i32; 3], u16);
 
 /// The references' walk as it stands by default ([`Rules::default`]).
-pub(crate) fn nearest_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-    touched_cell(cells, ray, tmax, Rules::default())
+pub(crate) fn nearest_cell<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+    touched_cell(cells, ray, tmax, Rules::default(), none)
 }
 
 /// How a ray meets cells where it touches their faces, edges or corners (it starts on a face
@@ -1406,24 +1415,24 @@ impl Rules {
 /// The references' walk, by `rules`: `ray` against the box of every cell of `cells`, the
 /// nearest kept (references list cells in (z, y, x) order). Slow by design and simple enough to
 /// trust.
-pub(crate) fn nearest_cell_in<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+pub(crate) fn nearest_cell_in<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules, none: O) -> Option<Hit<O>> {
     match rules.contact {
-        Contact::Touch => touched_cell(cells, ray, tmax, rules),
-        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing, rules.exit),
+        Contact::Touch => touched_cell(cells, ray, tmax, rules, none),
+        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing, rules.exit, none),
     }
 }
 
 /// The answer by `allowed`: of one way to decide as [`nearest_cell_in`], else the one of its rank.
-pub(crate) fn nearest_cell_by<O: Set>(world: &Binned, ray: &Ray, tmax: f32, allowed: &Allowed) -> Option<Hit<O>> {
+pub(crate) fn nearest_cell_by<O: Members>(world: &Binned, ray: &Ray, tmax: f32, allowed: &Allowed, none: O) -> Option<Hit<O>> {
     let cells = &world.touchable(ray, tmax)[..];
     let mut answers = vec![];
     for &rules in &allowed.rules {
         if allowed.tied && rules.contact == Contact::Touch {
             let mut near = vec![];
-            touched(cells, ray, tmax, rules).for_each(|h| tied(&mut near, h));
+            touched(cells, ray, tmax, rules, none).for_each(|h| tied(&mut near, h));
             allow_all(&mut answers, &near);
         } else {
-            allow(&mut answers, nearest_cell_in(cells, ray, tmax, rules));
+            allow(&mut answers, nearest_cell_in(cells, ray, tmax, rules, none));
         }
     }
     ranked(&answers, allowed.rank).flatten()
@@ -1433,7 +1442,7 @@ pub(crate) fn nearest_cell_by<O: Set>(world: &Binned, ray: &Ray, tmax: f32, allo
 /// through its bins.
 #[cfg(test)]
 fn touchable(cells: &[Cell], ray: &Ray, tmax: f32) -> Vec<Cell> {
-    cells.iter().copied().filter(|&c| touch::<Plain>(c, ray, tmax, CLOSED).is_some()).collect()
+    cells.iter().copied().filter(|&c| touch(c, ray, tmax, CLOSED, Plain::NONE).is_some()).collect()
 }
 
 /// Every cell closed ([`Contact::Touch`], [`Tie::First`]).
@@ -1514,7 +1523,7 @@ impl Binned {
         }
         seen.sort_unstable();
         let cells = seen.into_iter().map(|i| self.cells[i as usize]);
-        cells.filter(|&c| touch::<Plain>(c, ray, tmax, CLOSED).is_some()).collect()
+        cells.filter(|&c| touch(c, ray, tmax, CLOSED, Plain::NONE).is_some()).collect()
     }
 }
 
@@ -1541,7 +1550,7 @@ fn meets(lo: [f32; 3], hi: [f32; 3], ray: &Ray, tmax: f32) -> bool {
 }
 
 /// Adds `h` to the hits `near` (all of one t) if it is as near, in their place if nearer.
-pub(crate) fn tied<O: Set>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
+pub(crate) fn tied<O: Members>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
     if near.first().is_some_and(|n| h.t < n.t) {
         near.clear();
     }
@@ -1551,7 +1560,7 @@ pub(crate) fn tied<O: Set>(near: &mut Vec<Hit<O>>, h: Hit<O>) {
 }
 
 /// Adds `answer` to the distinct answers `answers`.
-pub fn allow<O: Set>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>>) {
+pub fn allow<O: Members>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>>) {
     let alike = |a: &Option<Hit<O>>| match (a, &answer) {
         (Some(a), Some(b)) => same(a, b),
         (a, b) => a.is_none() && b.is_none(),
@@ -1563,7 +1572,7 @@ pub fn allow<O: Set>(answers: &mut Vec<Option<Hit<O>>>, answer: Option<Hit<O>>) 
 
 /// Adds each of the equally near hits `near` to the distinct answers `answers`; a miss where
 /// there is none.
-pub(crate) fn allow_all<O: Set>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) {
+pub(crate) fn allow_all<O: Members>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O>]) {
     if near.is_empty() {
         allow(answers, None);
     }
@@ -1571,7 +1580,7 @@ pub(crate) fn allow_all<O: Set>(answers: &mut Vec<Option<Hit<O>>>, near: &[Hit<O
 }
 
 /// The same answer, 0 and -0 told apart.
-fn same<O: Set>(a: &Hit<O>, b: &Hit<O>) -> bool {
+fn same<O: Members>(a: &Hit<O>, b: &Hit<O>) -> bool {
     a == b && a.t.to_bits() == b.t.to_bits()
 }
 
@@ -1581,9 +1590,9 @@ pub(crate) fn ranked<A: Copy>(answers: &[A], rank: usize) -> Option<A> {
 }
 
 /// The nearest of `cells` as closed boxes ([`Contact::Touch`]).
-fn touched_cell<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+fn touched_cell<O: Members>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules, none: O) -> Option<Hit<O>> {
     let mut best: Option<Hit<O>> = None;
-    for h in touched(cells, ray, tmax, rules) {
+    for h in touched(cells, ray, tmax, rules, none) {
         let later = |b: Hit<O>| b.t < h.t || (b.t == h.t && (rules.tie == Tie::Held || b.cell < h.cell));
         if !best.is_some_and(later) {
             best = Some(h);
@@ -1593,12 +1602,12 @@ fn touched_cell<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> O
 }
 
 /// Each of `cells` met as a closed box ([`Contact::Touch`]), in the order listed.
-fn touched<O: Set>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules) -> impl Iterator<Item = Hit<O>> {
-    cells.iter().filter_map(move |&c| touch(c, ray, tmax, rules))
+fn touched<O: Members>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules, none: O) -> impl Iterator<Item = Hit<O>> {
+    cells.iter().filter_map(move |&c| touch(c, ray, tmax, rules, none))
 }
 
 /// The cell `(cell, material)` met as a closed box ([`Contact::Touch`]), if it is.
-fn touch<O: Set>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules) -> Option<Hit<O>> {
+fn touch<O: Members>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules, none: O) -> Option<Hit<O>> {
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
     // Where the ray leaves the cell, however far ([`Exit`]).
     let mut out = f32::INFINITY;
@@ -1619,7 +1628,7 @@ fn touch<O: Set>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules) -> 
         out = out.min(far);
     }
     (t0 <= t1).then(|| {
-        let hit = Hit::new(t0, cell, material).orientation(|| face(axis, ray.dir));
+        let hit = Hit::of(none, t0, cell, material).orientation(|| face(axis, ray.dir));
         if rules.exit { hit.with::<Exit>(|| out) } else { hit }
     })
 }
@@ -1627,7 +1636,7 @@ fn touch<O: Set>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules) -> 
 /// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), faces met
 /// at once crossed in the order `crossing`, each cell tested on its own: the distances at which
 /// the ray enters and leaves each axis's slab of it.
-fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3], exits: bool) -> Option<Hit<O>> {
+fn stepped_cell<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3], exits: bool, none: O) -> Option<Hit<O>> {
     // The best so far, ordered by (t in, t out, axes entered at t in).
     let mut best: Option<(Hit<O>, f32, usize)> = None;
     'cells: for &(cell, material) in cells {
@@ -1669,7 +1678,7 @@ fn stepped_cell<O: Set>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossin
         if best.as_ref().is_some_and(|(b, out, n)| (b.t, *out, *n) <= key) {
             continue;
         }
-        let hit = Hit::new(t, cell, material).orientation(|| face(axis, ray.dir));
+        let hit = Hit::of(none, t, cell, material).orientation(|| face(axis, ray.dir));
         best = Some((if exits { hit.with::<Exit>(|| t_out) } else { hit }, t_out, entering.len()));
     }
     best.map(|(h, ..)| h)
@@ -1698,11 +1707,11 @@ fn declared_answers(port: &Port, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> m
 }
 
 pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
-    mr_core::known::Expect::asked(move |q: &Value<Full>| {
+    mr_core::known::Expect::asked(move |q: &Value| {
         asked
             .iter()
             .filter_map(|(ray, tmax, want)| {
-                let got = q.cast(ray, *tmax);
+                let got: Option<Hit<Full>> = q.cast(ray, *tmax);
                 (got != *want).then(|| format!("{ray:?} up to {tmax}: {got:?}, expected {want:?}"))
             })
             .collect()
@@ -1751,7 +1760,7 @@ pub(crate) fn hits_what_the_references_stepping_hits(walks: [Caster; 2]) {
         let dir = [0; 3].map(|_| snap(random() * 2.0 - 1.0));
         let ray = Ray { origin, dir };
         let rules = Rules { contact: Contact::Step, ..Rules::default() };
-        let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, rules);
+        let want = nearest_cell_in(&cells, &ray, 1000.0, rules, Full::NONE);
         let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)));
         for walk in walks {
             let got = walk(&cells, &ray);
@@ -1908,7 +1917,7 @@ mod tests {
 
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();
-        nearest_cell_in::<Full>(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }).map(|h| (h.cell, h.t, h.part::<Orientation>().map(|c| c as i8)))
+        nearest_cell_in(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }, Full::NONE).map(|h| (h.cell, h.t, h.part::<Orientation>().map(|c| c as i8)))
     }
 
     /// A hit's exit is where the ray leaves the cell met, by both contacts; the query repeated
@@ -1920,9 +1929,9 @@ mod tests {
         let dir = [1.0, 0.0, 0.0];
         for contact in [Contact::Touch, Contact::Step] {
             let rules = Rules { contact, exit: true, ..Rules::default() };
-            let first = nearest_cell_in::<Full>(&cells, &Ray { origin: [0.0, 0.5, 0.5], dir }, 1000.0, rules).expect("met");
+            let first = nearest_cell_in(&cells, &Ray { origin: [0.0, 0.5, 0.5], dir }, 1000.0, rules, Full::NONE).expect("met");
             assert_eq!((first.cell, first.t, first.part::<Exit>()), ([2, 0, 0], 2.0, 3.0), "{contact:?}");
-            let behind = nearest_cell_in::<Full>(&cells, &Ray { origin: [3.25, 0.5, 0.5], dir }, 1000.0, rules).expect("met behind");
+            let behind = nearest_cell_in(&cells, &Ray { origin: [3.25, 0.5, 0.5], dir }, 1000.0, rules, Full::NONE).expect("met behind");
             assert_eq!((behind.cell, behind.t, behind.part::<Exit>()), ([5, 0, 0], 1.75, 2.75), "{contact:?}");
         }
     }
@@ -1966,10 +1975,10 @@ mod tests {
                 assert_eq!(binned.touchable(&ray, tmax), near, "{ray:?} up to {tmax} in {cells:?}");
                 for &rules in &ways {
                     let said = || format!("{ray:?} up to {tmax} by {rules:?} in {cells:?}");
-                    let all = nearest_cell_in(&cells, &ray, tmax, rules);
-                    assert_eq!(bits(all), bits(nearest_cell_in(&near, &ray, tmax, rules)), "{}", said());
+                    let all = nearest_cell_in(&cells, &ray, tmax, rules, Full::NONE);
+                    assert_eq!(bits(all), bits(nearest_cell_in(&near, &ray, tmax, rules, Full::NONE)), "{}", said());
                     let touched = |c: &[Cell]| {
-                        touched::<Full>(c, &ray, tmax, rules).map(|h| bits(Some(h))).collect::<Vec<_>>()
+                        touched(c, &ray, tmax, rules, Full::NONE).map(|h| bits(Some(h))).collect::<Vec<_>>()
                     };
                     assert_eq!(touched(&cells), touched(&near), "{}", said());
                     if all.is_some() { met += 1 } else { missed += 1 }
@@ -2030,7 +2039,7 @@ mod tests {
         let ray = Ray { origin: [0.5, 0.5, 0.5], dir: [1.0, 1.0, 0.0] };
         let cast = |cell, contact| {
             let rules = Rules { contact, crossing: [1, 0, 2], ..Rules::default() };
-            nearest_cell_in::<Full>(&[(cell, 1)], &ray, 1000.0, rules)
+            nearest_cell_in(&[(cell, 1)], &ray, 1000.0, rules, Full::NONE)
         };
         assert_eq!(cast([1, 0, 0], Contact::Step), None);
         assert_eq!(cast([0, 1, 0], Contact::Step), Some(axis_hit(0.5, [0, 1, 0], [0, -1, 0], 1)));
@@ -2045,7 +2054,7 @@ mod tests {
     #[test]
     fn a_ray_in_the_plane_of_a_shared_face() {
         let ray = Ray { origin: [1.0, 3.0, 1.0], dir: [0.0, -1.0, 0.0] };
-        let cast = |cells: &[([i32; 3], u16)], tie| nearest_cell_in::<Full>(cells, &ray, 1000.0, Rules { tie, ..Rules::default() });
+        let cast = |cells: &[([i32; 3], u16)], tie| nearest_cell_in(cells, &ray, 1000.0, Rules { tie, ..Rules::default() }, Full::NONE);
         let cells = [([1, 0, 0], 2), ([0, 0, 1], 1)];
         assert_eq!(cast(&cells, Tie::Held), None);
         assert_eq!(cast(&cells, Tie::First), Some(axis_hit(2.0, [0, 0, 1], [0, 1, 0], 1)));
@@ -2064,7 +2073,7 @@ mod tests {
         let cells = [([1, 0, 0], 3), ([0, 0, 1], 1), ([1, 0, 1], 2)];
         let up = |cell, material| Some(axis_hit(2.0, cell, [0, 1, 0], material));
         let rules = [Tie::Held, Tie::First].map(|tie| Rules { tie, ..Rules::default() }).to_vec();
-        let by = |cells: &[Cell], rank| nearest_cell_by::<Full>(&cells.to_vec().into(), &ray, 1000.0, &Allowed { rules: rules.clone(), tied: true, rank });
+        let by = |cells: &[Cell], rank| nearest_cell_by(&cells.to_vec().into(), &ray, 1000.0, &Allowed { rules: rules.clone(), tied: true, rank }, Full::NONE);
         let three = [up([1, 0, 1], 2), up([1, 0, 0], 3), up([0, 0, 1], 1), up([0, 0, 1], 1)];
         assert_eq!([0, 1, 2, 3].map(|rank| by(&cells, rank)), three);
         assert_eq!([0, 1, 2].map(|rank| by(&cells[..2], rank)), [None, up([1, 0, 0], 3), up([0, 0, 1], 1)]);

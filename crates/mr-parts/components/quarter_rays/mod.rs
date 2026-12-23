@@ -67,11 +67,11 @@ impl DynNode for Node {
 
 fn run<O: Set>(node: &Node, io: &mut Io) {
     let cam: &camera::Value = io.input(0);
-    let query = ray_query::input::<O>(io, 2);
+    let query = ray_query::input(io, 2);
     let tiles: &tiles::Value = io.input(3);
     let screen = io.extent;
     let (children, values) = ray_query::settled::<O, _, _>(screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
-        quarter::<O, O, _, _>(node, i, count, screen, &**cam, &*query, t, out, landed)
+        quarter::<O, O, _, _>(node, i, count, screen, &**cam, &query, t, out, landed)
     });
     io.put::<tiles::Value>(0, Arc::new(children));
     io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));

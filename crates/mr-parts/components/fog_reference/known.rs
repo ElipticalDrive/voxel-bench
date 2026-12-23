@@ -62,7 +62,7 @@ fn case(name: &'static str, picked: &'static [usize], ms: &[Medium], want: Vec<[
     let colours: Vec<Rgb> = picked.iter().map(|&i| Rgb([SURFACE, SURFACE, LIGHTS.sky][i])).collect();
     let w = colours.len() as u32;
     let cam: camera::Value = Arc::new(Rays(picked.iter().map(|&i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
-    let query: ray_query::Value<Full> = Arc::new(Face);
+    let query: ray_query::Value = Arc::new(ray_query::Kept(Face));
     let expect = Expect::asked(move |got: &field::Value<Rgb>| {
         let far = |i: usize| (0..3).any(|k| (f64::from(got.values[i][k]) - want[i][k]).abs() >= 1.0e-6);
         if got.values.len() != want.len() {

@@ -13,7 +13,7 @@
 //! step's, so it scores below 100 % where such a tie decides. Where its volume offers a cursor,
 //! the walk keeps it from one lookup to the next.
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Hit, Rules, Finds, Members},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
@@ -78,8 +78,8 @@ const DEPTH: usize = 32;
 /// At most this many nodes of a ray.
 const MOST: u32 = 1 << 20;
 
-impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let (lo, hi) = self.1;
         let w = Dda::enter(ray, lo, hi, tmax)?;
@@ -142,7 +142,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
         // or began; the descent skips it.
         let material = if cursor { self.0.material_at(start, &mut at) } else { self.0.material(start) };
         if material != 0 {
-            return Some(Hit::new(t_in, start, material).orientation(|| w.normal().map(f32::from)));
+            return Some(Hit::of(none, t_in, start, material).orientation(|| w.normal().map(f32::from)));
         }
         for _ in 0..MOST {
             let child = next[depth];
@@ -182,7 +182,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
                 // Entered at the greatest distance of its three axes (the highest on a tie).
                 let latest = c0.into_iter().fold(f32::NEG_INFINITY, f32::max);
                 let across = [2, 1, 0].into_iter().find(|&a| c0[a] >= latest);
-                return Some(Hit::new(latest, blo, material).orientation(|| {
+                return Some(Hit::of(none, latest, blo, material).orientation(|| {
                     let mut n = [0.0; 3];
                     if let Some(a) = across {
                         n[a] = -sg[a] as f32;
@@ -368,8 +368,8 @@ $end
 "
 );
 
-/// The node; its fields: the parts its query's hits hold ([`ray_query::held_out`]).
-pub struct Node<C>(u32, PhantomData<C>);
+/// The node, of the choices `C`.
+pub struct Node<C>(PhantomData<C>);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
 /// as its provider's own value, the choices its volume's offers make given first) and its
@@ -386,17 +386,17 @@ const SCALAR: &str = concat!(module_path!(), "::{cast}");
 impl<C: Choices> DynNode for Node<C> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, cast(C::VALUE, self, volume.clone()));
+        ray_query::put(io, 0, cast(C::VALUE, self, volume.clone()));
     }
 }
 
-/// Makes its node with the choices it is given; its fields: the parts its query's hits hold.
-struct Make(u32);
+/// Makes its node with the choices it is given.
+struct Make;
 
 impl Pick for Make {
     type Out = Box<dyn DynNode>;
     fn make<C: Choices>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<C>(self.0, PhantomData))
+        Box::new(Node::<C>(PhantomData))
     }
 }
 
@@ -419,7 +419,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Traverses an implicit octree over the volume's bounds by the parametric method of Revelles et al. to the first non-empty cell, skipping the nodes the volume's empty-cube function reports empty.",
             mr_core::node_maker(|k| {
-                let made = Make(ray_query::held_out(k, 0));
+                let made = Make;
                 mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
             }),
         )
@@ -428,6 +428,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::edges::ray_query::RayQuery;
     use super::*;
     use std::sync::Arc;
 

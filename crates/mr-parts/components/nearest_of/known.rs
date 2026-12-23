@@ -20,7 +20,7 @@ fn at(t: f32, material: u16) -> Option<Hit<Full>> {
 }
 
 fn case(first: Option<Hit<Full>>, second: Option<Hit<Full>>, tmax: f32, want: Option<Hit<Full>>) -> Frame {
-    let q = |h| -> ray_query::Value<Full> { Arc::new(Fixed(h)) };
+    let q = |h| -> ray_query::Value { Arc::new(ray_query::Kept(Fixed(h))) };
     let ray = Ray {
         origin: [0.0; 3],
         dir: [0.0, 0.0, 1.0],

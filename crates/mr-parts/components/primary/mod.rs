@@ -52,8 +52,8 @@ ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], 
 impl Node {
     fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
-        let query = ray_query::input::<O>(io, 1);
-        let out = Field::from_fn(io.extent, io.rows, |px| hit::<_, O, O, _>(&**cam, &*query, px, io.extent, self.tmax));
+        let query = ray_query::input(io, 1);
+        let out = Field::from_fn(io.extent, io.rows, |px| hit::<_, O, O, _>(&**cam, &query, px, io.extent, self.tmax));
         io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
     }
 }

@@ -367,11 +367,11 @@ impl Node {
     fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let volume: &voxel_volume::Value = io.input(1);
-        let query = ray_query::input::<ray_query::Plain>(io, 2);
+        let query = ray_query::input(io, 2);
         let tiles: &tiles::Value = io.input(3);
         let screen = io.extent;
         let (children, values) = ray_query::settled::<O, _, _>(screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
-            discover::<ray_query::Plain, O, _, _, _>(self, i, count, screen, &**cam, &**volume, &*query, t, out, landed)
+            discover::<ray_query::Plain, O, _, _, _>(self, i, count, screen, &**cam, &**volume, &query, t, out, landed)
         });
         io.put::<tiles::Value>(0, Arc::new(children));
         io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
@@ -439,7 +439,7 @@ mod tests {
     impl RayQuery<Full> for Counted<'_> {
         fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
             self.1.set(self.1.get() + 1);
-            ray_query::nearest_cell(self.0, ray, tmax)
+            ray_query::nearest_cell(self.0, ray, tmax, ray_query::Full::NONE)
         }
     }
 

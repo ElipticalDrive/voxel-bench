@@ -9,7 +9,7 @@
 //! as the edge type of triangles states it. The triangles are kept as the node's state, given to
 //! the device as words.
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery},
+    ray_query::{self, Hit, Finds, Members},
     triangles::{self, Triangle},
 };
 use crate::edges::triangles::meet::sub;
@@ -89,8 +89,8 @@ fn clear(x: [f32; 3], bound: [f32; 3]) -> Clear {
 /// The triangles, and how far past a hit the point naming its cell is taken.
 pub struct Mesh(triangles::Value, f32);
 
-impl<O: Set> RayQuery<O> for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl Finds for Mesh {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (o, d) = (ray.origin, ray.dir);
         // The nearest so far: t, the triangle, the side met, its index.
         let mut best: Option<(f32, &Triangle, bool, u32)> = None;
@@ -102,7 +102,7 @@ impl<O: Set> RayQuery<O> for Mesh {
             }
         }
         best.map(|(t, tri, facing, i)| {
-            Hit::new(t, ray_query::cell_behind(ray, t, self.1), tri.material)
+            Hit::of(none, t, ray_query::cell_behind(ray, t, self.1), tri.material)
                 .orientation(|| tri.orientation(facing))
                 .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i + 1))
         })
@@ -216,8 +216,6 @@ pub struct Node {
     touched: u64,
     /// How many times the triangles changed.
     version: u64,
-    /// The parts its query's hits hold ([`ray_query::held_out`]).
-    held: u32,
     /// How far past a hit the point naming its cell is taken.
     behind: f32,
 }
@@ -256,7 +254,7 @@ impl DynNode for Node {
                 self.version += 1;
             }
         } else {
-            ray_query::put(io, 0, self.held, query(self));
+            ray_query::put(io, 0, query(self));
         }
     }
     fn words_version(&self) -> u64 {
@@ -315,13 +313,14 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "The nearest of a mesh's triangles along the ray, every triangle tried.",
-            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), behind: k.get("behind") as f32, ..Node::default() })),
+            mr_core::node_maker(|k| Box::new(Node { behind: k.get("behind") as f32, ..Node::default() })),
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::edges::ray_query::RayQuery;
     use mr_seeded::next;
     use super::*;
     use std::sync::Arc;

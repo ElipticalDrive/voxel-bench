@@ -4,21 +4,21 @@ mod known;
 
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Allowed, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
 pub struct Cells(ray_query::Binned, Allowed);
 
-impl<O: Set> RayQuery<O> for Cells {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
+impl Finds for Cells {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1, none)
     }
 }
 
-/// How corner cases are decided, and the parts its query's hits hold.
-pub struct Node(Allowed, u32);
+/// How corner cases are decided.
+pub struct Node(Allowed);
 
 /// Its query, for scalar code built together (the heightfield compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
@@ -30,7 +30,7 @@ pub fn cast<H: Heightfield>(node: &Node, heightfield: H) -> Cells {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let h: &heightfield::Value = io.input(0);
-        ray_query::put(io, 0, self.1, cast(self, h.clone()));
+        ray_query::put(io, 0, cast(self, h.clone()));
     }
 }
 
@@ -52,7 +52,7 @@ pub fn component() -> Component {
         cases: Rules::cases(),
         ..Component::new(
             "Reference: the nearest box of every column's cells along the ray.",
-            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k)))),
         )
     }
 }

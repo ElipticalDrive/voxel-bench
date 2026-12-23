@@ -5,7 +5,7 @@ mod known;
 use std::collections::BTreeMap;
 
 use crate::edges::{
-    ray_query::{self, Allowed, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
     the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -13,14 +13,14 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Wr
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
 pub struct Cells(ray_query::Binned, Allowed);
 
-impl<O: Set> RayQuery<O> for Cells {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
+impl Finds for Cells {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1, none)
     }
 }
 
-/// The cells, keyed (z, y, x); how corner cases are decided; the parts its query's hits hold.
-pub struct Node(BTreeMap<[i32; 3], u16>, Allowed, u32);
+/// The cells, keyed (z, y, x); how corner cases are decided.
+pub struct Node(BTreeMap<[i32; 3], u16>, Allowed);
 
 /// Its query, for scalar code built together and its node's own `call` alike: the cells, in
 /// order.
@@ -42,7 +42,7 @@ impl DynNode for Node {
                 }
             }
         } else {
-            ray_query::put(io, 0, self.2, query(self));
+            ray_query::put(io, 0, query(self));
         }
     }
     fn words(&self) -> Vec<Vec<u32>> {
@@ -84,7 +84,7 @@ pub fn component() -> Component {
         cases: Rules::cases(),
         ..Component::new(
             "Reference: the nearest box of the changed world's cells along the ray.",
-            mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k).exits(), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(BTreeMap::new(), Allowed::of(k).exits()))),
         )
     }
 }

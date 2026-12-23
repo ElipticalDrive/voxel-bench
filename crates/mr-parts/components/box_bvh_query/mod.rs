@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     blocks,
-    ray_query::{self, Hit, RayQuery, Set},
+    ray_query::{self, Hit, Finds, Members},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
@@ -32,8 +32,8 @@ impl Default for Kept {
 /// The query: the tree walked, every block of a leaf passed through met.
 pub struct Bvh(Arc<Kept>);
 
-impl<O: Set> RayQuery<O> for Bvh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl Finds for Bvh {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (o, d) = (ray.origin, ray.dir);
         let mut best: Option<(f32, Option<usize>, [i32; 3], u16)> = None;
         let key = |c: [i32; 3]| [c[2], c[1], c[0]];
@@ -46,7 +46,7 @@ impl<O: Set> RayQuery<O> for Bvh {
             }
             best.map_or(tmax, |b| b.0)
         });
-        best.map(|(t, axis, cell, m)| Hit::new(t, cell, m).orientation(|| ray_query::face(axis, d)))
+        best.map(|(t, axis, cell, m)| Hit::of(none, t, cell, m).orientation(|| ray_query::face(axis, d)))
     }
 }
 
@@ -136,8 +136,6 @@ pub struct Node {
     kept: Arc<Kept>,
     /// How many times the blocks changed.
     version: u64,
-    /// The parts its query's hits hold ([`ray_query::held_out`]).
-    held: u32,
 }
 
 impl Node {
@@ -164,7 +162,7 @@ impl DynNode for Node {
             let set: blocks::Value = io.input::<blocks::Value>(0).clone();
             self.keep(&set);
         } else {
-            ray_query::put(io, 0, self.held, query(self));
+            ray_query::put(io, 0, query(self));
         }
     }
     fn words_version(&self) -> u64 {
@@ -217,13 +215,14 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Ray queries over blocks through a bounding volume hierarchy built over them.",
-            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), ..Node::default() })),
+            mr_core::node_maker(|_| Box::new(Node::default())),
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::edges::ray_query::{RayQuery, Set};
     use mr_seeded::next;
     use super::*;
     use crate::edges::blocks::Block;
@@ -271,7 +270,7 @@ mod tests {
                 }
                 let ray = Ray { origin: o, dir: d };
                 let got: Option<Hit<ray_query::Full>> = q.cast(&ray, 1000.0);
-                let want: Option<Hit<ray_query::Full>> = ray_query::nearest_cell(&cells, &ray, 1000.0);
+                let want: Option<Hit<ray_query::Full>> = ray_query::nearest_cell(&cells, &ray, 1000.0, ray_query::Full::NONE);
                 met += usize::from(want.is_some());
                 assert_eq!(got, want, "round {round}: {ray:?}");
             }

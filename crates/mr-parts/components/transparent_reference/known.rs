@@ -38,7 +38,7 @@ const LIGHTS: Lights = Lights { sky: [0.125, 0.25, 0.5], sides: [0.5, 0.25, 1.0,
 fn case(name: &'static str, hits: Vec<Hit<Full>>, planes: Vec<Hit<Full>>, colours_out: Vec<Rgb>) -> Known {
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
-    let query: ray_query::Value<Full> = Arc::new(Planes(planes));
+    let query: ray_query::Value = Arc::new(ray_query::Kept(Planes(planes)));
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let colours = [[1.0; 3], [1.0; 3], [0.5, 1.0, 0.5], [1.0, 0.5, 0.25]];
     let list: materials::Value = Arc::new(colours.map(|colour| Material { colour }).to_vec());

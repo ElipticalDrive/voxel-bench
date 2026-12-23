@@ -12,19 +12,19 @@ mod known;
 mod mixed;
 
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery},
+    ray_query::{self, Hit, Finds, Members},
     triangles::{self, reference::{self, Rules}},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 pub struct Mesh(triangles::Value, Rules);
 
-impl<O: Set> RayQuery<O> for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl Finds for Mesh {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
         let hit = |t, n, facing, i| {
             let tri = &self.0[i as usize];
-            let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), tri.material);
+            let hit = Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
             hit.orientation(|| triangles::orientation(n, facing))
                 .with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t))
         };
@@ -32,19 +32,19 @@ impl<O: Set> RayQuery<O> for Mesh {
     }
 }
 
-/// How corner cases are decided; the parts its query's hits hold.
+/// How corner cases are decided.
 /// Its query, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn query(node: &Node, triangles: &triangles::Value) -> Mesh {
     Mesh(triangles.clone(), node.0)
 }
 
-pub struct Node(Rules, u32);
+pub struct Node(Rules);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let tris = &triangles::input(io, 0);
-        ray_query::put(io, 0, self.1, query(self, tris));
+        ray_query::put(io, 0, query(self, tris));
     }
 }
 
@@ -89,7 +89,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest triangle along the ray, each tried exactly in f64.",
-            mr_core::node_maker(|k| Box::new(Node(Rules::of(k, "overlap", ray_query::RANK.knob), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(Rules::of(k, "overlap", ray_query::RANK.knob)))),
         )
     }
 }

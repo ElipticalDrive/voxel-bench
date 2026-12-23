@@ -145,7 +145,7 @@ impl ray_query::Holding for Node {
         let l: Lights = *io.input::<Lights>(3);
         let ls: &lights::Value = io.input(4);
         let cam: &camera::Value = io.input(5);
-        let query = ray_query::input::<Plain>(io, 6);
+        let query = ray_query::input(io, 6);
         let pics = self.features.holds::<Textured>().then(|| io.input::<pictures::Value>(7));
         let (extent, rows) = (io.extent, io.rows);
         let row = hits.rows(extent[0], rows);
@@ -153,7 +153,7 @@ impl ray_query::Holding for Node {
         for y in rows[0]..rows[1] {
             for x in 0..extent[0] {
                 let h = &row[(y - rows[0]) as usize * extent[0] as usize + x as usize];
-                values.push(colour(self, [x, y], extent, h, list, &l, ls, &**cam, &*query, self.features, pics));
+                values.push(colour::<S, Plain, _, _, _>(self, [x, y], extent, h, list, &l, ls, &**cam, &query, self.features, pics));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));

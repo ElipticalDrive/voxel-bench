@@ -7,7 +7,7 @@
 //! below 100 % against the references.
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, RayQuery, Set},
+    ray_query::{self, Hit, Finds, Members},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
@@ -40,8 +40,8 @@ impl<H: Heightfield> March<H> {
     }
 }
 
-impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<H: Heightfield> Finds for March<H> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (lo, hi) = self.1;
         if (0..2).any(|i| hi[i] <= lo[i]) {
             return None;
@@ -99,7 +99,7 @@ impl<H: Heightfield, O: Set> RayQuery<O> for March<H> {
         }
         let (material, cell) = self.solid(at(upper));
         let cb = self.solid(at(below)).1;
-        Some(Hit::new(upper, cell, material).orientation(|| {
+        Some(Hit::of(none, upper, cell, material).orientation(|| {
             if first == 0 {
                 return ray_query::face(entered, d);
             }
@@ -204,21 +204,21 @@ $end
 }
 ";
 
-/// The node; its field: the parts its query's hits hold ([`ray_query::held_out`]).
-pub struct Node(u32, f32, u32);
+/// The node; its fields: the step and the halvings refining a crossing.
+pub struct Node(f32, u32);
 
 /// Its query, for scalar code built together (the heightfield compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn cast<H: Heightfield>(node: &Node, heightfield: H) -> March<H> {
     let bounds = heightfield.bounds();
-    March(heightfield, bounds, node.1, node.2)
+    March(heightfield, bounds, node.0, node.1)
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let field: &heightfield::Value = io.input(0);
-        ray_query::put(io, 0, self.0, cast(self, field.clone()));
+        ray_query::put(io, 0, cast(self, field.clone()));
     }
 }
 
@@ -242,13 +242,14 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Searches along the ray in fixed steps for the first point inside a column, then halves: lossy, thin features missed.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0), k.get("step") as f32, k.get("refine") as u32))),
+            mr_core::node_maker(|k| Box::new(Node(k.get("step") as f32, k.get("refine") as u32))),
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::edges::ray_query::{RayQuery, Set};
     use super::*;
     use crate::edges::ray_query::{Full, Rules, nearest_cell_in};
     use crate::same_bits::Made;
@@ -310,7 +311,7 @@ mod tests {
             for _ in 0..40 {
                 let ray = made.ray_at([0; 3], [6, 8, 6]);
                 let got: Option<Hit<Full>> = ours.cast(&ray, 1000.0);
-                let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, Rules::default());
+                let want = nearest_cell_in(&cells, &ray, 1000.0, Rules::default(), Full::NONE);
                 if let Some(g) = &got {
                     hits += 1;
                     assert!(cells.iter().any(|(c, m)| *c == g.cell && *m == g.material), "{k}: {ray:?} {g:?}");

@@ -38,7 +38,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb
     let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
-    let query: ray_query::Value<Full> = Arc::new(Wall);
+    let query: ray_query::Value = Arc::new(ray_query::Kept(Wall));
     let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
     let list: materials::Value = Arc::new(vec![Material { colour: *ONE }]);
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });

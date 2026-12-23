@@ -5,7 +5,7 @@ mod known;
 mod mixed;
 
 use crate::edges::{
-    ray_query::{self, Allowed, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
     voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -13,14 +13,14 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Wr
 /// The cells, and how a ray meets them where it touches faces, edges or corners.
 pub struct Cells(ray_query::Binned, Allowed);
 
-impl<O: Set> RayQuery<O> for Cells {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1)
+impl Finds for Cells {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        ray_query::nearest_cell_by(&self.0, ray, tmax, &self.1, none)
     }
 }
 
-/// How corner cases are decided, and the parts its query's hits hold.
-pub struct Node(Allowed, u32);
+/// How corner cases are decided.
+pub struct Node(Allowed);
 
 /// Every non-empty cell of `volume` in its bounds.
 fn filled<V: VoxelVolume + ?Sized>(volume: &V) -> Vec<([i32; 3], u16)> {
@@ -49,7 +49,7 @@ pub fn cast<V: VoxelVolume>(node: &Node, volume: V) -> Cells {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.1, cast(self, volume.clone()));
+        ray_query::put(io, 0, cast(self, volume.clone()));
     }
 }
 
@@ -71,7 +71,7 @@ pub fn component() -> Component {
         cases: Rules::cases(),
         ..Component::new(
             "Reference: the nearest of every non-empty cell's box along the ray.",
-            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k), ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(Allowed::of(k)))),
         )
     }
 }

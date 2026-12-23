@@ -219,14 +219,14 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edges::ray_query::{Full, Plain, Rules, nearest_cell_in};
+    use crate::edges::ray_query::{Full, Plain, Rules, Set, nearest_cell_in};
 
     /// A query over a list of solid cells (material 1), by the reference's walk.
     struct Cells(Vec<([i32; 3], u16)>);
 
     impl RayQuery<Plain> for Cells {
         fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Plain>> {
-            nearest_cell_in::<Plain>(&self.0, ray, tmax, Rules::default())
+            nearest_cell_in(&self.0, ray, tmax, Rules::default(), Plain::NONE)
         }
     }
 
@@ -271,7 +271,7 @@ mod tests {
     fn a_free_face_keeps_the_plain_colour() {
         let q = cells(&[[0, 0, 0]]);
         let ray = Ray { origin: [0.5, 3.0, 0.5], dir: [0.0, -1.0, 0.0] };
-        let hit = nearest_cell_in::<Full>(&q.0, &ray, 1000.0, Rules::default()).unwrap();
+        let hit = nearest_cell_in(&q.0, &ray, 1000.0, Rules::default(), Full::NONE).unwrap();
         let list = [materials::Material { colour: [0.5, 0.25, 1.0] }];
         let l = Lights { sky: [0.1; 3], sides: [0.5; 6] };
         let ls = [Light::direction([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], 0.0)];

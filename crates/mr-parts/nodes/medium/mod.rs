@@ -172,8 +172,8 @@ pub fn run(io: &mut Io, f: impl Members, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb
         let ls: &[Light] = io.input_if::<lights::Value>(3).map_or(&[], |l| &l[..]);
         let ms: &media::Value = io.input(6);
         let cam: &camera::Value = io.input(4);
-        let query = ray_query::input::<Plain>(io, 5);
-        let inputs = Inputs { sky, lights: ls, media: ms, query: &*query };
+        let query = ray_query::input(io, 5);
+        let inputs = Inputs { sky, lights: ls, media: ms, query: &query };
         Field::from_fn(extent, rows, |px| see(at(px), &cam.ray(px, extent), &inputs))
     } else {
         Field::from_fn(extent, rows, at)

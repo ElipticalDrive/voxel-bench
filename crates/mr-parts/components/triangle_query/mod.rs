@@ -6,7 +6,7 @@
 //! `behind`), and where asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
 //! device as words.
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery},
+    ray_query::{self, Hit, Finds, Members},
     triangles::{self, Triangle},
 };
 use crate::tree_mesh::Nearest;
@@ -15,13 +15,13 @@ use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl,
 /// The triangles, and how far past a hit the point naming its cell is taken.
 pub struct Mesh(triangles::Value, f32);
 
-impl<O: Set> RayQuery<O> for Mesh {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl Finds for Mesh {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let mut best = Nearest::default();
         for i in 0..self.0.len() as u32 {
             best.offer(&self.0, i, ray.origin, ray.dir, tmax);
         }
-        ray_query::trees::hit(&self.0, ray, self.1, best.0)
+        ray_query::trees::hit(&self.0, ray, self.1, best.0, none)
     }
 }
 
@@ -74,8 +74,6 @@ pub struct Node {
     touched: u64,
     /// How many times the triangles changed.
     version: u64,
-    /// The parts its query's hits hold ([`ray_query::held_out`]).
-    held: u32,
     /// How far past a hit the point naming its cell is taken.
     behind: f32,
 }
@@ -121,7 +119,7 @@ impl DynNode for Node {
             let tris = &triangles::input(io, 0);
             self.take(tris);
         } else {
-            ray_query::put(io, 0, self.held, query(self));
+            ray_query::put(io, 0, query(self));
         }
     }
     fn words_version(&self) -> u64 {
@@ -178,7 +176,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "The nearest of a mesh's triangles along the ray, every triangle tried.",
-            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), behind: k.get("behind") as f32, ..Node::default() })),
+            mr_core::node_maker(|k| Box::new(Node { behind: k.get("behind") as f32, ..Node::default() })),
         )
     }
 }

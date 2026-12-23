@@ -2,15 +2,15 @@
 //! first query's (so a world of voxels and a mesh, or any two, are asked as one world by every
 //! place that casts rays).
 
-use crate::edges::ray_query::{self, Hit, Set, RayQuery};
+use crate::edges::ray_query::{self, Finds, Hit, Members};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 pub struct Join<A, B>(A, B);
 
-impl<O: Set, A: RayQuery<O>, B: RayQuery<O>> RayQuery<O> for Join<A, B> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        let a = self.0.cast(ray, tmax);
-        match self.1.cast(ray, tmax) {
+impl<A: Finds, B: Finds> Finds for Join<A, B> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        let a = self.0.find(ray, tmax, none);
+        match self.1.find(ray, tmax, none) {
             Some(b) if a.is_none_or(|a| b.t < a.t) => Some(b),
             _ => a,
         }
@@ -26,8 +26,8 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 }
 ";
 
-/// The parts its query's hits hold (its inputs then hold it too: it carries them).
-pub struct Node(u32);
+/// The join's node.
+pub struct Node;
 
 /// Its query, for scalar code built together (each query compiled in where the build gives it
 /// as its provider's own value) and its node's own `call` alike.
@@ -36,21 +36,10 @@ pub fn cast<A, B>(_: &Node, first: A, second: B) -> Join<A, B> {
     Join(first, second)
 }
 
-fn run<O: Set>(node: &Node, io: &mut Io) {
-    let (first, second) = (ray_query::input::<O>(io, 0), ray_query::input::<O>(io, 1));
-    ray_query::give::<O, _>(io, 0, cast(node, first, second));
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        run::<S>(self, io)
-    }
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        let (first, second) = (ray_query::input(io, 0), ray_query::input(io, 1));
+        ray_query::put(io, 0, cast(self, first, second));
     }
 }
 
@@ -70,7 +59,7 @@ pub fn component() -> Component {
         cases: mr_core::Cases { keeps: vec![mr_core::Keeps { case: "join", mode: "first", ..Default::default() }], ..Default::default() },
         ..Component::new(
             "Two ray queries asked as one: the nearer hit, the first's of equally near ones.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|_| Box::new(Node)),
         )
     }
 }

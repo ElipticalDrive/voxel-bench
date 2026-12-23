@@ -2,15 +2,17 @@
 //! whose tree a rule builds: its hits, its node's calls and the component, given the items'
 //! port, the family's code and the rule. A hit names the cell just behind its point along the
 //! ray (how far, the knob `behind`), and where asked the item's orientation.
-use super::{BEHIND, Hit, ORIENTATION, RayQuery, Set, WEIGHTS, Weights, cell_behind, held_out, port, put};
+use super::{
+    BEHIND, Finds, Hit, Members, ORIENTATION, WEIGHTS, Weights, cell_behind, held_out, port, put,
+};
 use crate::tree_mesh::{Items, Mesh, Node, Rule, Walk};
 use mr_core::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Port, Ray, Read, Write,
 };
 
-impl<I: Items, T: Walk, O: Set> RayQuery<O> for Mesh<I, T> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
-        hit(&self.items, ray, self.behind, self.nearest(ray.origin, ray.dir, tmax))
+impl<I: Items, T: Walk> Finds for Mesh<I, T> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
+        hit(&self.items, ray, self.behind, self.nearest(ray.origin, ray.dir, tmax), none)
     }
 }
 
@@ -19,14 +21,15 @@ impl<I: Items, T: Walk, O: Set> RayQuery<O> for Mesh<I, T> {
 ///
 /// [`Nearest`]: crate::tree_mesh::Nearest
 #[inline]
-pub fn hit<I: Items, O: Set>(
+pub fn hit<I: Items, O: Members>(
     items: &I,
     ray: &Ray,
     behind: f32,
     met: Option<(f32, u32, bool)>,
+    none: O,
 ) -> Option<Hit<O>> {
     let (t, i, facing) = met?;
-    let hit = Hit::new(t, cell_behind(ray, t, behind), items.material(i));
+    let hit = Hit::of(none, t, cell_behind(ray, t, behind), items.material(i));
     let hit = hit.orientation(|| items.orientation(i, facing));
     Some(hit.with::<Weights>(|| items.weights(i, ray.origin, ray.dir)))
 }
@@ -36,7 +39,7 @@ impl<I: Items, T: Walk> DynNode for Node<I, T> {
         if f == 0 {
             self.update(&I::input(io, 0));
         } else {
-            put(io, 0, self.held, self.query());
+            put(io, 0, self.query());
         }
     }
     fn words_version(&self) -> u64 {
@@ -110,8 +113,13 @@ pub fn component<I: Items, T: Walk>(
 /// The hit of a ray trying every item in turn, the nearest kept by the computed t (of equal ones
 /// the first listed): what a query through any tree answers.
 #[cfg(test)]
-pub(crate) fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32, behind: f32)
--> Option<Hit<O>> {
+pub(crate) fn every_item_tried<I: Items, O: Members>(
+    items: &I,
+    ray: &Ray,
+    tmax: f32,
+    behind: f32,
+    none: O,
+) -> Option<Hit<O>> {
     let mut want: Option<(f32, u32, bool)> = None;
     for i in 0..items.corners().len() as u32 {
         if let Some((t, facing)) = items.meet(i, ray.origin, ray.dir, tmax)
@@ -120,7 +128,7 @@ pub(crate) fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32
             want = Some((t, i, facing));
         }
     }
-    hit(items, ray, behind, want)
+    hit(items, ray, behind, want, none)
 }
 
 /// Through the tree `rule` builds (its knobs at their defaults) the query answers as trying
@@ -128,7 +136,7 @@ pub(crate) fn every_item_tried<I: Items, O: Set>(items: &I, ray: &Ray, tmax: f32
 /// corners and in planes).
 #[cfg(test)]
 pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
-    use super::Full;
+    use super::{Full, RayQuery, Set};
     use mr_seeded::next;
     let build = rule.build;
     let c = component::<I, T>("", Port::of::<I>("items"), ("", ""), rule);
@@ -154,7 +162,7 @@ pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
             }
             let ray = Ray { origin, dir };
             let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-            let want: Option<Hit<Full>> = every_item_tried(&items, &ray, 1000.0, BEHIND);
+            let want: Option<Hit<Full>> = every_item_tried(&items, &ray, 1000.0, BEHIND, Full::NONE);
             met += want.is_some() as u32;
             assert_eq!(got, want, "round {round}, ray {ray:?}");
         }
@@ -167,6 +175,7 @@ pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
 pub(crate) fn hits_at<I: Items, T: Walk>(rule: Rule<T>, items: I, ray: Ray, t: f32, material: u16) {
     let mut node = Node::<I, T>::new(rule.build, &mr_core::Knobs::default(), 0, BEHIND);
     node.take(items);
+    use super::RayQuery;
     let hit: Hit<super::Full> = node.query().cast(&ray, 100.0).unwrap();
     assert_eq!((hit.t, hit.material), (t, material));
 }

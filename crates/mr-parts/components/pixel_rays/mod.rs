@@ -47,9 +47,9 @@ impl DynNode for Node {
 
 fn run<O: Set>(node: &Node, io: &mut Io) {
     let cam: &camera::Value = io.input(0);
-    let query = ray_query::input::<O>(io, 1);
+    let query = ray_query::input(io, 1);
     let screen = io.extent;
-    let hit = |px| hits::<O, O, _, _>(node, px, screen, &**cam, &*query);
+    let hit = |px| hits::<O, O, _, _>(node, px, screen, &**cam, &query);
     let out = Field::from_fn(io.extent, io.rows, hit);
     io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
 }

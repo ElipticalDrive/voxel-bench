@@ -8,7 +8,7 @@
 //! alone. It hits exactly what the plain walk hits. Where its volume offers a cursor, the walk
 //! keeps it from one lookup to the next.
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Hit, Rules, Finds, Members},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
@@ -40,8 +40,8 @@ impl<V: VoxelVolume, C> Walk<V, C> {
     }
 }
 
-impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let (lo, hi) = self.1;
         let mut w = Dda::enter(ray, lo, hi, tmax)?;
@@ -71,7 +71,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
             let cell = w.cell;
             let material = if cursor { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
-                return Some(Hit::new(w.t, cell, material).orientation(|| w.normal().map(f32::from)));
+                return Some(Hit::of(none, w.t, cell, material).orientation(|| w.normal().map(f32::from)));
             }
             if !w.step() {
                 return None;
@@ -139,15 +139,15 @@ $end
 "
 );
 
-/// The node; its fields: the parts its query's hits hold ([`ray_query::held_out`]), the size of a brick.
-pub struct Node<C>(u32, i32, PhantomData<C>);
+/// The node, of the choices `C`; its field: the size of a brick.
+pub struct Node<C>(i32, PhantomData<C>);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
 /// as its provider's own value, the choices its volume's offers make given first) and its
 /// node's own `call` alike: the walk over the volume.
 #[inline]
 pub fn cast<C: Choices, V: VoxelVolume>(_: C, node: &Node<C>, volume: V) -> Walk<V, C> {
-    Walk::over(volume, node.1)
+    Walk::over(volume, node.0)
 }
 
 /// Its scalar code: its element function.
@@ -156,17 +156,17 @@ const SCALAR: &str = concat!(module_path!(), "::{cast}");
 impl<C: Choices> DynNode for Node<C> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, cast(C::VALUE, self, volume.clone()));
+        ray_query::put(io, 0, cast(C::VALUE, self, volume.clone()));
     }
 }
 
-/// Makes its node with the choices it is given; its fields: the parts its query's hits hold, the size.
-struct Make(u32, i32);
+/// Makes its node with the choices it is given; its field: the size.
+struct Make(i32);
 
 impl Pick for Make {
     type Out = Box<dyn DynNode>;
     fn make<C: Choices>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<C>(self.0, self.1, PhantomData))
+        Box::new(Node::<C>(self.0, PhantomData))
     }
 }
 
@@ -195,7 +195,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Steps through the volume's bounds to the first non-empty cell in two levels: bricks of a knob's size, the empty ones stepped over by the volume's empty-cube function, the others by cells.",
             mr_core::node_maker(|k| {
-                let made = Make(ray_query::held_out(k, 0), k.get("size") as i32);
+                let made = Make(k.get("size") as i32);
                 mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
             }),
         )
@@ -204,6 +204,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::edges::ray_query::RayQuery;
     use super::*;
     use std::sync::Arc;
 

@@ -36,7 +36,7 @@ pub fn list<H: Heightfield + ?Sized>(node: &mut Node, h: &H) {
 #[inline]
 pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O> {
     let ray = cam.ray(px, extent);
-    ray_query::nearest_cell(&node.cells, &ray, 1000.0).map_or(Hit::MISS, |h| h.placed(&ray))
+    ray_query::nearest_cell(&node.cells, &ray, 1000.0, O::NONE).map_or(Hit::MISS, |h| h.placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>);
 

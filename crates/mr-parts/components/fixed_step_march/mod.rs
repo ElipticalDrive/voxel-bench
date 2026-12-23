@@ -6,7 +6,7 @@
 //! last (from the point of entry for a first sample). It scores below 100 % against the
 //! references, by the cells it misses; a step far below the cells' size scores nearer to it.
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery},
+    ray_query::{self, Hit, Finds, Members},
     voxel_volume::{self, VoxelVolume, stepping},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
@@ -20,8 +20,8 @@ const MOST: u32 = 1 << 14;
 /// The march over volume `V`, its step, with the volume's bounds asked once when it is made.
 pub struct March<V>(V, ([i32; 3], [i32; 3]), f32);
 
-impl<V: VoxelVolume, O: Set> RayQuery<O> for March<V> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<V: VoxelVolume> Finds for March<V> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (lo, hi) = self.1;
         if (0..3).any(|a| hi[a] <= lo[a]) {
             return None;
@@ -42,7 +42,7 @@ impl<V: VoxelVolume, O: Set> RayQuery<O> for March<V> {
                     let crossed = before.map_or(axis, |b| {
                         (0..3).filter(|&a| cell[a] != b[a] && d[a] != 0.0).max_by(|&x, &y| (last(x) / d[x]).total_cmp(&(last(y) / d[y])))
                     });
-                    return Some(Hit::new(t, cell, material).orientation(|| {
+                    return Some(Hit::of(none, t, cell, material).orientation(|| {
                         let mut n = [0.0; 3];
                         if let Some(a) = crossed {
                             n[a] = if d[a] > 0.0 { -1.0 } else { 1.0 };
@@ -108,15 +108,15 @@ $end
 }
 ";
 
-/// The node; its fields: the parts its query's hits hold ([`ray_query::held_out`]), the step.
-pub struct Node(u32, f32);
+/// The node; its field: the step.
+pub struct Node(f32);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
 /// as its provider's own value) and its node's own `call` alike: the march over the volume.
 #[inline]
 pub fn cast<V: VoxelVolume>(node: &Node, volume: V) -> March<V> {
     let bounds = volume.bounds();
-    March(volume, bounds, node.1)
+    March(volume, bounds, node.0)
 }
 
 /// Its scalar code: its element function.
@@ -125,7 +125,7 @@ const SCALAR: &str = concat!(module_path!(), "::{cast}");
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, cast(self, volume.clone()));
+        ray_query::put(io, 0, cast(self, volume.clone()));
     }
 }
 
@@ -151,7 +151,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Samples the ray at a fixed step and reports the first non-empty cell: lossy, thin cells missed.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0), k.get("step") as f32))),
+            mr_core::node_maker(|k| Box::new(Node(k.get("step") as f32))),
         )
     }
 }

@@ -39,7 +39,7 @@ pub trait ElementPart: Send + Sync + 'static {
 
 /// The members a value holds and their values, as code generic over them reads them: a set as a
 /// type ([`Set`], each choice a constant of it) or known at run time ([`Chosen`]).
-pub trait Members: Copy + Debug + Send + Sync + 'static {
+pub trait Members: Copy + Debug + PartialEq + Send + Sync + 'static {
     /// `f`'s value as member `X` where held; nothing computed where not.
     fn with<X: ElementPart>(self, f: impl FnOnce() -> X::Value) -> Self;
     /// Member `X`'s value, where held.
@@ -49,12 +49,16 @@ pub trait Members: Copy + Debug + Send + Sync + 'static {
     fn holds<X: ElementPart>(&self) -> bool {
         self.get::<X>().is_some()
     }
+    /// The bits of the members it holds (bit `i` member `i` of its shape).
+    fn bits(&self) -> u32;
+    /// `to` with each member both hold set to this one's value.
+    fn keep_in<T: Members>(&self, to: T) -> T;
 }
 
 /// Which parts of a shape (a list of parts, the first outermost, at bit 0) are held, and their
 /// values: [`Has`] a part held, [`Not`] one not held, [`Nil`] the end. Every type of one shape
 /// lists the same parts in the same order.
-pub trait Set: Members + Default + PartialEq {
+pub trait Set: Members + Default {
     /// How many parts its shape lists.
     const COUNT: u32;
     /// Bit `i` set where part `i` is held.
@@ -65,8 +69,9 @@ pub trait Set: Members + Default + PartialEq {
     const NONE: Self;
     /// The bit of part `X` in its shape, if it lists it.
     fn position<X: ElementPart>() -> Option<u32>;
-    /// `to` with each part both hold set to this one's value.
-    fn keep_in<S: Set>(&self, to: S) -> S;
+    /// `to` with each part held here whose bit is set in `bits` (bit 0 this one's first) set to
+    /// this one's value.
+    fn keep_held<T: Members>(&self, bits: u32, to: T) -> T;
     /// Writes the words of the parts held, in order.
     fn write(&self, out: &mut Vec<u32>);
     /// The parts held from their words.
@@ -129,10 +134,6 @@ impl<Shape: Set> Chosen<Shape> {
         assert!(bits >> Shape::COUNT == 0, "members held beyond the {} its shape lists", Shape::COUNT);
         Chosen { bits, values: Shape::NONE }
     }
-    /// The bits of the members held.
-    pub fn bits(&self) -> u32 {
-        self.bits
-    }
     #[inline]
     fn held<X: ElementPart>(&self) -> bool {
         Shape::position::<X>().is_some_and(|b| self.bits >> b & 1 == 1)
@@ -147,6 +148,14 @@ impl<Shape: Set> Members for Chosen<Shape> {
     #[inline]
     fn get<X: ElementPart>(&self) -> Option<X::Value> {
         if self.held::<X>() { self.values.get::<X>() } else { None }
+    }
+    #[inline]
+    fn bits(&self) -> u32 {
+        self.bits
+    }
+    #[inline]
+    fn keep_in<T: Members>(&self, to: T) -> T {
+        self.values.keep_held(self.bits, to)
     }
 }
 
@@ -192,6 +201,14 @@ impl Members for Nil {
     fn get<X: ElementPart>(&self) -> Option<X::Value> {
         None
     }
+    #[inline]
+    fn bits(&self) -> u32 {
+        0
+    }
+    #[inline]
+    fn keep_in<T: Members>(&self, to: T) -> T {
+        to
+    }
 }
 
 impl Set for Nil {
@@ -204,7 +221,7 @@ impl Set for Nil {
         None
     }
     #[inline]
-    fn keep_in<S: Set>(&self, to: S) -> S {
+    fn keep_held<T: Members>(&self, _: u32, to: T) -> T {
         to
     }
     #[inline]
@@ -259,6 +276,14 @@ impl<X: ElementPart, R: Set> Members for Has<X, R> {
     fn get<Y: ElementPart>(&self) -> Option<Y::Value> {
         if const { same::<X, Y>() } { Some(cast(self.0)) } else { self.1.get::<Y>() }
     }
+    #[inline]
+    fn bits(&self) -> u32 {
+        <Self as Set>::BITS
+    }
+    #[inline]
+    fn keep_in<T: Members>(&self, to: T) -> T {
+        self.keep_held(u32::MAX, to)
+    }
 }
 
 impl<X: ElementPart, R: Set> Set for Has<X, R> {
@@ -271,9 +296,10 @@ impl<X: ElementPart, R: Set> Set for Has<X, R> {
         if same::<X, Y>() { Some(0) } else { R::position::<Y>().map(|b| b + 1) }
     }
     #[inline]
-    fn keep_in<S: Set>(&self, to: S) -> S {
+    fn keep_held<T: Members>(&self, bits: u32, to: T) -> T {
         let v = self.0;
-        self.1.keep_in(to.with::<X>(|| v))
+        let to = if bits & 1 == 1 { to.with::<X>(|| v) } else { to };
+        self.1.keep_held(bits >> 1, to)
     }
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
@@ -311,6 +337,14 @@ impl<X: ElementPart, R: Set> Members for Not<X, R> {
     fn get<Y: ElementPart>(&self) -> Option<Y::Value> {
         self.1.get::<Y>()
     }
+    #[inline]
+    fn bits(&self) -> u32 {
+        <Self as Set>::BITS
+    }
+    #[inline]
+    fn keep_in<T: Members>(&self, to: T) -> T {
+        self.keep_held(u32::MAX, to)
+    }
 }
 
 impl<X: ElementPart, R: Set> Set for Not<X, R> {
@@ -323,8 +357,8 @@ impl<X: ElementPart, R: Set> Set for Not<X, R> {
         if same::<X, Y>() { Some(0) } else { R::position::<Y>().map(|b| b + 1) }
     }
     #[inline]
-    fn keep_in<S: Set>(&self, to: S) -> S {
-        self.1.keep_in(to)
+    fn keep_held<T: Members>(&self, bits: u32, to: T) -> T {
+        self.1.keep_held(bits >> 1, to)
     }
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {

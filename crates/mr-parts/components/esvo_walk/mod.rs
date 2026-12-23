@@ -11,7 +11,7 @@
 //! the levels below it are cleared and the descent resumes from the lowest level still
 //! flagged. Where its volume offers a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{
-    ray_query::{self, Hit, Set, RayQuery, Rules},
+    ray_query::{self, Hit, Rules, Finds, Members},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
@@ -56,8 +56,8 @@ impl<V: VoxelVolume, C> Walk<V, C> {
     }
 }
 
-impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
-    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<O>> {
+impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
+    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let (lo, hi) = self.1;
         let mut w = Dda::enter(ray, lo, hi, tmax)?;
@@ -102,7 +102,7 @@ impl<V: VoxelVolume, C: Choices, O: Set> RayQuery<O> for Walk<V, C> {
             let cell = w.cell;
             let material = if cursor { self.0.material_at(cell, &mut at) } else { self.0.material(cell) };
             if material != 0 {
-                return Some(Hit::new(w.t, cell, material).orientation(|| w.normal().map(f32::from)));
+                return Some(Hit::of(none, w.t, cell, material).orientation(|| w.normal().map(f32::from)));
             }
             if !w.step() {
                 return None;
@@ -185,8 +185,8 @@ $end
 "
 );
 
-/// The node; its field: the parts its query's hits hold ([`ray_query::held_out`]).
-pub struct Node<C>(u32, PhantomData<C>);
+/// The node, of the choices `C`.
+pub struct Node<C>(PhantomData<C>);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
 /// as its provider's own value, the choices its volume's offers make given first) and its
@@ -202,17 +202,17 @@ const SCALAR: &str = concat!(module_path!(), "::{cast}");
 impl<C: Choices> DynNode for Node<C> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, self.0, cast(C::VALUE, self, volume.clone()));
+        ray_query::put(io, 0, cast(C::VALUE, self, volume.clone()));
     }
 }
 
-/// Makes its node with the choices it is given; its field: the parts its query's hits hold.
-struct Make(u32);
+/// Makes its node with the choices it is given.
+struct Make;
 
 impl Pick for Make {
     type Out = Box<dyn DynNode>;
     fn make<C: Choices>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<C>(self.0, PhantomData))
+        Box::new(Node::<C>(PhantomData))
     }
 }
 
@@ -235,7 +235,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Steps through the volume's bounds to the first non-empty cell, descending an implicit octree by the volume's empty-cube function with flags per level cleared by the POP bit operation.",
             mr_core::node_maker(|k| {
-                let made = Make(ray_query::held_out(k, 0));
+                let made = Make;
                 mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
             }),
         )
@@ -244,6 +244,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use crate::edges::ray_query::{RayQuery, Set};
     use super::*;
     use crate::edges::ray_query::{Contact, Full, Orientation, axis_hit, nearest_cell_in};
     use mr_core::On;
@@ -282,7 +283,7 @@ mod tests {
     fn cast(origin: [f32; 3], dir: [f32; 3]) -> Option<Hit<Full>> {
         let cells = CELLS.map(|c| (c, 1)).to_vec();
         let ray = Ray { origin, dir };
-        let want = nearest_cell_in::<Full>(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() });
+        let want = nearest_cell_in(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() }, Full::NONE);
         let [plain, skipping] = walks(([0; 3], [2; 3]), &cells, &ray);
         assert_eq!(bits(plain), bits(want), "{ray:?}");
         assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
@@ -312,7 +313,7 @@ mod tests {
                 bits(plain)
             },
             |(cells, ray)| {
-                bits(nearest_cell_in::<Full>(cells, ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() }))
+                bits(nearest_cell_in(cells, ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() }, Full::NONE))
             },
         );
         let hits = answers.iter().filter(|a| a.is_some()).count();

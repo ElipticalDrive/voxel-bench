@@ -45,7 +45,7 @@ fn t(x0: u32, y0: u32, x1: u32, y1: u32) -> Tile {
 
 /// One call on `tiles`: `children` and `hits` expected.
 fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
-    let query: ray_query::Value<Full> = Arc::new(Three);
+    let query: ray_query::Value = Arc::new(ray_query::Kept(Three));
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
     // A hit holds the place where its ray met the face, the point within its cell (clamped):

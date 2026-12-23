@@ -53,13 +53,13 @@ ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], 
 impl Node {
     fn run<O: Set>(&self, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
-        let query = ray_query::input::<O>(io, 1);
+        let query = ray_query::input(io, 1);
         let view: &View = io.input(2);
         let mut values = vec![Hit::<O>::MISS; view.w as usize * view.h as usize];
         let (grid, mut landed) = (blocks(&view.words()), vec![]);
         for by in 0..grid[1] {
             for bx in 0..grid[0] {
-                hits::<O, O, _, _>(self, [bx, by], grid, &**cam, &*query, view, &mut landed);
+                hits::<O, O, _, _>(self, [bx, by], grid, &**cam, &query, view, &mut landed);
                 for (i, _, hit) in landed.drain(..) {
                     values[i as usize] = hit;
                 }
