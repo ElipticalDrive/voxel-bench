@@ -66,6 +66,7 @@ files `counts-I-of-N.txt` found under the directories; it fails naming a count t
 or without a count another share has (a killed or red share), and a directory with no counts at all."""
 import collections
 import concurrent.futures
+import contextlib
 import os
 import pathlib
 import re
@@ -194,7 +195,27 @@ def progress(text):
         print(f"[{(time.monotonic() - BEGAN) / 60:5.1f} min, {memory()} free] {text}", flush=True)
 
 
+def builder(args):
+    """Holds the machine's one place for an optimised build, among all checkouts, while `args` is
+    one (until the file returned is closed): rustc on mr_parts alone was seen at 20 GB
+    (2026-12-23), and three checkouts building at once had the kernel kill one."""
+    if args[0] != "build" and "--no-run" not in args:
+        return contextlib.nullcontext()
+    import fcntl
+    f = open(pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-build.lock", "w")
+    began = time.monotonic()
+    fcntl.flock(f, fcntl.LOCK_EX)
+    if (waited := time.monotonic() - began) >= 5:
+        print(f"waited {waited:.0f} s for another checkout's build", flush=True)
+    return f
+
+
 def cargo(args, log, env=None):
+    with builder(args):
+        return cargo_now(args, log, env)
+
+
+def cargo_now(args, log, env):
     SHADERS.mkdir(parents=True, exist_ok=True)
     cache = {"__GL_SHADER_DISK_CACHE_PATH": str(SHADERS),
              "__GL_SHADER_DISK_CACHE_SIZE": str(4 << 30),
@@ -211,7 +232,11 @@ def cargo(args, log, env=None):
         p.returncode = s = os.waitstatus_to_exitcode(w)
     progress(f"end {log.name}: status {s}, {time.monotonic() - began:.0f} s, "
              f"peak {use.ru_maxrss / (1 << 20):.1f} GB")
-    return s, log.read_text(errors="replace")
+    text = log.read_text(errors="replace")
+    if s != 0 and "(signal: 9, SIGKILL" in text:
+        print(f"{log.name}: the compiler was killed (SIGKILL), most likely for lack of memory "
+              f"({memory()} free now): nothing is shown about the code, run it again", flush=True)
+    return s, text
 
 
 # Test binaries run at once (up to JOBS cargo processes, the longest first): each is its own
