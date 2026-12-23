@@ -16,14 +16,19 @@
 //! mode of the same name set to it, each input sampled inside the regions it accepts in
 //! that mode ([`crate::Port::within`]) by providers stating they stay inside them; alike with
 //! and without each feature its ports exist only with ([`crate::features`]: without it, mode
-//! `without`, every output of the graph supporting it leaves it out). A node
+//! `without`, every output of the graph supporting it leaves it out). A part of an output its
+//! code tests is also withheld, one at a time (with the parts asking it), from each way run:
+//! what remains, of the node and of all the graph shows, is then to equal bit for bit what the
+//! same way gives with every part asked, a rule judging it ([`Ideal::withheld`]); no score of its
+//! own, so the work grows with the parts, not with the subsets of them. A node
 //! whose type lets it be iterated (an output of emitted items of an input's type it runs over
 //! as items) runs with that edge closed, it and its reference each to the end of their rounds,
 //! and what the rounds leave is compared.
 //! A knob of numbers the component and its reference both declare is also checked at each end
 //! of its declared range ([`crate::KnobDecl::range`]) that is not its default, one knob at a
 //! time from the defaults, the reference set to the same value; the score's key names the end
-//! (`lowest`, `highest`).
+//! (`lowest`, `highest`), and it is judged by the loss the component states against its
+//! reference alone ([`Score::extreme`]), never recorded.
 use std::any::TypeId;
 use std::collections::HashMap;
 
@@ -126,6 +131,10 @@ pub struct Score {
     /// named among its modes) or leaving out a feature (mode `without`): an output giving its
     /// input back is then no failure, its reference at the same setting judging it.
     pub end: bool,
+    /// Whether it was made at an end of a knob's declared range: judged by the loss the
+    /// component states ([`crate::Loss`]) against its reference at that value alone, never
+    /// against a record nor recorded ([`crate::guard::within`]), a key per end not one to keep.
+    pub extreme: bool,
     /// Its ideal-ness, or why none was made there ([`Unscored`]).
     pub outcome: Result<Ideal, Unscored>,
 }
@@ -183,6 +192,11 @@ pub struct Ideal {
     pub fed: Vec<String>,
     /// The devices with names of their own it ran on ([`Program::device_names`]).
     pub devices: Vec<String>,
+    /// Where withholding a part of an output its code tests changed what remains (any output
+    /// the graph shows, of the node, its reference's first answer or a provider), against the
+    /// same way with every part asked: each such output and part once, with its first element differing.
+    /// None is the rule; any is a failure ([`crate::guard::verdict`]).
+    pub withheld: Vec<String>,
 }
 
 impl Ideal {
@@ -1628,7 +1642,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], variant: vec![], end: false, outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -1727,6 +1741,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         uncovered: policy.uncovered.clone(),
                         variant,
                         end: at_end,
+                        extreme: *i >= ended,
                         outcome,
                     });
                 }
@@ -1986,15 +2001,16 @@ type Shown = Vec<(String, Vec<&'static str>)>;
 /// The candidates of a check for a seed, set up so, and how many place the node whole.
 type Making<'a> = dyn Fn(u32, &Setup) -> Result<(Candidates, usize), Unscored> + 'a;
 
-/// One way of running a check: its graph among the candidates of a seed, the parts left out
-/// of the graph outputs showing outputs of the checked node ([`Candidates::graph_leaving`]),
+/// One way of running a check: its graph among the candidates of a seed, every part asked,
 /// and the variant of the checked node's code it makes ([`Program::choices_of`]); for the
 /// first seed, its program.
 struct Run {
     k: usize,
-    leave: Leave,
     choices: Choices,
     program: Option<Program>,
+    /// The same graph with a part withheld, each run beside it and held to what remains
+    /// ([`Ideal::withheld`]); for the first seed, its program.
+    withheld: Vec<(Leave, Option<Program>)>,
 }
 
 /// The failure, or what cannot be reached here, that `refusals` (each one way's) say where no
@@ -2055,10 +2071,10 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     };
     let mut kept: Vec<Run> = vec![];
     // A way is kept where its variant is new.
-    let keep = |kept: &mut Vec<Run>, k: usize, leave: Leave, p: Program| {
+    let keep = |kept: &mut Vec<Run>, k: usize, p: Program| {
         let choices = p.choices_of("c");
         if !kept.iter().any(|w| w.choices == choices) {
-            kept.push(Run { k, leave, choices, program: Some(p) });
+            kept.push(Run { k, choices, program: Some(p), withheld: vec![] });
         }
     };
     // The first candidate compiling, sought until one is found or a refusal is a fault: a fault
@@ -2098,7 +2114,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // Per feed, one way per variant of its input: its own first.
     let mut variants: Vec<Vec<(Choices, usize)>> =
         feeds.iter().zip(&picks).map(|(f, &w)| vec![(of_input(&p0.choices_of("c"), f.input), w)]).collect();
-    keep(&mut kept, k0, vec![], p0);
+    keep(&mut kept, k0, p0);
     // Per feed, the generators stating `samples` `every` its ways kept so far start with.
     let mut every: Vec<Vec<&'static str>> = feeds.iter().zip(&picks).map(|(f, &w)| sampled_by_every(lib, &f.ways[w]).into_iter().collect()).collect();
     for (f, w, j) in candidates.each_way(k0) {
@@ -2113,9 +2129,9 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
                 Some(g) => {
                     every[f].push(g);
                     let choices = p.choices_of("c");
-                    kept.push(Run { k: j, leave: vec![], choices, program: Some(p) });
+                    kept.push(Run { k: j, choices, program: Some(p), withheld: vec![] });
                 }
-                None => keep(&mut kept, j, vec![], p),
+                None => keep(&mut kept, j, p),
             }
         }
     }
@@ -2127,10 +2143,13 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     for combo in combos.into_iter().filter(|p| p.iter().zip(&picks).filter(|(a, b)| a != b).count() > 1) {
         let j = candidates.index(s, &combo);
         if let Some(p) = compile(j, &[]) {
-            keep(&mut kept, j, vec![], p);
+            keep(&mut kept, j, p);
         }
     }
-    // The parts its code tests on each output shown, and each subset of them held.
+    // The parts its code tests on each output shown, each withheld alone from every way kept:
+    // with the parts of that output asking it (asking one asks what it needs, so withheld alone
+    // it would be asked again), the rest asked. What remains is held to the way's own
+    // ([`run_way`]), so the ways run grow with the parts, not with the subsets of them.
     let mut tested: Vec<(usize, Vec<String>)> = vec![];
     for (choice, _) in kept.iter().flat_map(|w| &w.choices) {
         if let crate::Choice::OutputHolds(o, part) = choice
@@ -2143,7 +2162,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             }
         }
     }
-    let mut leaves: Vec<Leave> = vec![vec![]];
+    let mut leaves: Vec<Leave> = vec![];
     for (o, parts) in &tested {
         // Its parts by the names the graph outputs showing it state.
         let named: Vec<&'static str> = candidates.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n.iter().flat_map(|(_, q)| q)).copied().filter(|q| parts.iter().any(|p| p == q)).collect();
@@ -2153,22 +2172,16 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
                 names.push(q);
             }
         }
-        leaves = leaves
-            .into_iter()
-            .flat_map(|l| {
-                let names = &names;
-                (0..1u32 << names.len()).map(move |out| {
-                    let gone: Vec<&'static str> = names.iter().enumerate().filter(|(b, _)| out >> b & 1 == 1).map(|(_, q)| *q).collect();
-                    l.iter().cloned().chain((!gone.is_empty()).then_some((*o, gone))).collect()
-                })
-            })
-            .collect();
+        let of = c.outputs.get(*o).and_then(|p| p.parts.as_ref());
+        for q in &names {
+            let asks = |p: &&'static str| of.map_or(p == q, |t| t.closed(t.bits([*p])) & t.bits([*q]) != 0);
+            leaves.push(vec![(*o, names.iter().copied().filter(asks).collect())]);
+        }
     }
-    let bases: Vec<usize> = kept.iter().map(|w| w.k).collect();
-    for k in bases {
-        for leave in leaves.iter().filter(|l| !l.is_empty()) {
-            if let Some(p) = compile(k, leave) {
-                keep(&mut kept, k, leave.clone(), p);
+    for w in &mut kept {
+        for leave in &leaves {
+            if let Some(p) = compile(w.k, leave) {
+                w.withheld.push((leave.clone(), Some(p)));
             }
         }
     }
@@ -2262,12 +2275,25 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         if way.k >= candidates.len() {
             return Err(refused(&[]));
         }
-        let fed = candidates.fed_leaving(lib, c, modes, way.k, &way.leave);
+        let fed = candidates.fed_leaving(lib, c, modes, way.k, &[]);
         let g = &fed.joined();
+        let compiled = |fed: &Fed| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]));
         let mut p = match way.program.take() {
             Some(p) => p,
-            None => Program::compile_fed(&fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]))?,
+            None => compiled(&fed)?,
         };
+        // The same graph with a part withheld, each beside it.
+        let mut held = vec![];
+        for (leave, program) in &mut way.withheld {
+            let q = match program.take() {
+                Some(q) => q,
+                None => compiled(&candidates.fed_leaving(lib, c, modes, way.k, leave))?,
+            };
+            held.push((withholding(c, leave), q));
+        }
+        // The reference's answers past its first are each new against those before it in every
+        // word it gives, so which they are changes with the parts asked: not held to the rule.
+        let alternative = |out: &str| out.rsplit_once("~reference~").is_some_and(|(_, k)| k.parse::<usize>().is_ok());
         // Providers' ids start with their input's prefix, `i`.
         ideal.fed = g
             .nodes
@@ -2337,6 +2363,18 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                     c.add_truth(words, truth);
                 }
             }
+            for (said, q) in &mut held {
+                let theirs = q.next_stored().map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}, where {said}: a run failed: {f}")))?;
+                for (out, words, stored) in theirs.iter().filter(|(n, ..)| !alternative(n)) {
+                    let Some((_, full, whole)) = outputs.iter().find(|(n, ..)| n == out) else { continue };
+                    let head = format!("{out} differs where {said}");
+                    if let Some(why) = remains(words, stored, full, whole)
+                        && !ideal.withheld.iter().any(|w| w.starts_with(&format!("{head}:")))
+                    {
+                        ideal.withheld.push(format!("{head}: seed {seed}, frame {frame}, {why}"));
+                    }
+                }
+            }
             let words = |name: &str| outputs.iter().find(|(n, ..)| n == name).map(|(_, w, _)| &w[..]);
             for &(out, input) in &candidates.alike {
                 let (Some(ours), Some(fed)) = (words(out), words(&fed_output(input))) else { continue };
@@ -2349,6 +2387,35 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         next = seeds.next();
     }
     Ok(kept)
+}
+
+/// What `leave` withholds of `c`'s outputs, in words (`OUTPUT gives no PART, PART`).
+fn withholding(c: &Component, leave: &Leave) -> String {
+    let output = |o: usize| c.outputs.get(o).map_or("?", |p| p.name);
+    leave.iter().map(|(o, parts)| format!("{} gives no {}", output(*o), parts.join(", "))).collect::<Vec<_>>().join("; ")
+}
+
+/// Why `ours` (an output's words, stored as `held`, of a graph withholding a part) is not what
+/// remains of `full` (the same output stored as `whole`, of the graph asking every part): its
+/// first element differing in a word they both hold, by the fields its form names (each at the
+/// word the full form holds it), or whole where the forms are one; none where it is.
+fn remains(ours: &[u32], held: &Stored, full: &[u32], whole: &Stored) -> Option<String> {
+    let (n, m) = (held.words.max(1), whole.words.max(1));
+    let at: Vec<(usize, usize)> = if !held.fields.is_empty() && !whole.fields.is_empty() {
+        let found: Option<Vec<_>> = held.fields.iter().map(|f| whole.fields.iter().find(|g| g.name == f.name).map(|g| (f.word, g.word))).collect();
+        let Some(found) = found else { return Some("its form without the part names a field the full one lacks".into()) };
+        found
+    } else if n == m {
+        (0..n).map(|w| (w, w)).collect()
+    } else {
+        return Some(format!("its form without the part ({n} words) names no fields to find in the full one ({m} words)"));
+    };
+    if ours.len() / n != full.len() / m {
+        return Some(format!("{} elements against {}", ours.len() / n, full.len() / m));
+    }
+    let i = ours.chunks(n).zip(full.chunks(m)).position(|(a, b)| at.iter().any(|&(i, j)| a.get(i) != b.get(j)))?;
+    let (a, b) = (&ours[i * n..(i + 1) * n], &full[i * m..(i + 1) * m]);
+    Some(format!("element {i}: {a:?} vs {b:?} of the full case"))
 }
 
 /// The graph of the checks of component `name` as its first check makes it (its first modes,
@@ -2390,13 +2457,36 @@ fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Op
     let options = Options { fuse: false, ..Options::default() };
     let ways = ways(lib, &c, &modes, &candidates, options).map_err(|u| u.why)?;
     let way = ways.into_iter().find(|w| w.program.is_some()).ok_or_else(|| "no way compiles".to_string())?;
-    let made = fed.then(|| candidates.fed_leaving(lib, &c, &modes, way.k, &way.leave));
+    let made = fed.then(|| candidates.fed_leaving(lib, &c, &modes, way.k, &[]));
     Ok((way.program.expect("found"), made))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What remains of an output where a part is withheld is compared with the full case by the
+    /// fields its narrower form names, each at the word the full form holds it; the same form is
+    /// compared whole; a form naming no fields to find, or a field the full one lacks, is no
+    /// match.
+    #[test]
+    fn what_remains_is_compared_by_its_fields() {
+        const FULL: &[crate::Field] = &[crate::Field { name: "a", word: 0, number: crate::Number::U32 }, crate::Field { name: "p", word: 1, number: crate::Number::U32 }, crate::Field { name: "b", word: 2, number: crate::Number::U32 }];
+        const HELD: &[crate::Field] = &[crate::Field { name: "a", word: 0, number: crate::Number::U32 }, crate::Field { name: "b", word: 1, number: crate::Number::U32 }];
+        const ODD: &[crate::Field] = &[crate::Field { name: "q", word: 0, number: crate::Number::U32 }];
+        let stored = |words, fields| Stored { fields, ..Stored::new(words, |_| vec![], |_, _| Box::new(())) };
+        let (full, held) = (stored(3, FULL), stored(2, HELD));
+        let whole = [1, 9, 2, 3, 8, 4];
+        assert_eq!(remains(&[1, 2, 3, 4], &held, &whole, &full), None);
+        let said = remains(&[1, 2, 3, 5], &held, &whole, &full).expect("a word changed");
+        assert!(said.starts_with("element 1:"), "{said}");
+        assert!(remains(&[1, 2], &held, &whole, &full).is_some_and(|w| w.contains("elements")));
+        assert!(remains(&[1, 2, 3], &stored(1, ODD), &whole, &full).is_some());
+        let plain = stored(3, &[]);
+        assert_eq!(remains(&whole, &plain, &whole, &plain), None);
+        assert!(remains(&[1, 9, 2, 3, 0, 4], &plain, &whole, &plain).is_some());
+        assert!(remains(&[1, 2, 3, 4], &stored(2, &[]), &whole, &full).is_some());
+    }
 
     /// A part given only where two inputs' ways meet is found in few builds, the candidates
     /// holding a way already refused skipped unbuilt; a part no way gives fails once each way was

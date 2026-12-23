@@ -10,7 +10,10 @@
 //! hit: `Hit::MISS`. Work that creates work: its children reach its own tiles by an iterated
 //! edge. What the camera sees of the volume's bounds is its state, made once a frame (`sight`).
 //! Its hits hold the face's normal as their orientation where asked, and the place on the face
-//! from it (`ray_query::place`) where asked.
+//! from it (`ray_query::place`) where asked; the ray they are made from is computed whole
+//! whatever of it is read (in WGSL through an identity no compiler sees through, else a
+//! driver computes it otherwise once the direction is not written), so a part withheld changes
+//! nothing that remains.
 mod known;
 
 use std::sync::Arc;
@@ -144,19 +147,23 @@ fn $self.meet(ray: Ray, cell: vec3<i32>, n: vec3<i32>) -> f32 {
     }
     return t;
 }
+// `x` itself, through an identity no compiler sees through: what is computed before it is
+// computed whole, whatever reads it after (so a part withheld changes nothing remaining).
+fn $self.opaque(x: vec3<f32>) -> vec3<f32> {
+    return bitcast<vec3<f32>>(vec3<u32>(
+        pack2x16unorm(unpack2x16unorm(bitcast<u32>(x.x))),
+        pack2x16unorm(unpack2x16unorm(bitcast<u32>(x.y))),
+        pack2x16unorm(unpack2x16unorm(bitcast<u32>(x.z)))));
+}
 fn $self.put(px: vec2<u32>, screen: vec2<u32>, t: f32, cell: vec3<i32>, material: u32, normal: vec3<i32>) {
     var out: $type.hits;
     out.t = t; out.cx = cell.x; out.cy = cell.y; out.cz = cell.z; out.material = material;
 $holds hits.orientation
     out.nx = f32(normal.x); out.ny = f32(normal.y); out.nz = f32(normal.z);
 $end
-$holds hits.place
-    let ray = $camera.ray(px, screen);
-$else
-$holds hits.direction
-    let ray = $camera.ray(px, screen);
-$end
-$end
+    // Computed whole whatever part of it is read.
+    let made = $camera.ray(px, screen);
+    let ray = Ray($self.opaque(made.origin), $self.opaque(made.dir));
 ", ray_query::placed_wgsl!(), "
     $scatter.hits(px.y * screen.x + px.x, 0.0, out);
 }

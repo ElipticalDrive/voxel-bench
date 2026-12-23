@@ -45,14 +45,23 @@
     technique and reference under the same name, each end of its declared range that is not
     its default, the reference fed the same value. Knobs are varied one at a time from the
     defaults (the modes' combinations as above), never as a product of numbers: a component
-    gains at most two settings per such knob, each scored under a key of its own naming the
-    end. No value inside a range is special (owner, 2026-12-13): a knob has no on/off
+    gains at most two settings per such knob. **◇** Each end is judged against the loss the
+    component states alone (exact where it states none; no wrong element and no rounding
+    beyond its bound where it states rounding; any score where it is lossy by design), its
+    reference at that value, and is never recorded (owner, 2026-12-22). No value inside a range is special (owner, 2026-12-13): a knob has no on/off
     value of its own, and a setting at which a technique does nothing (`grow` 0) is a value
     like any other, the compiler taking the settings as they are and removing whatever they
     leave without effect. On/off exists only as a truly boolean knob, where it is the knob's
     whole content. **◇** A setting leaving out a feature is judged as a
     knob's end is: an output giving its input back is no failure there, the reference at the
     same setting judging it (derived, 2026-12-12; owner, 2026-12-13).
+  - **◇** A part of an output that the component's code tests is withheld alone, together with
+    the parts of that output that need it (asking one asks them again), from every way the
+    check runs; everything that remains (of the node, its reference and what feeds them) must
+    equal bit for bit what the same way gives with every part asked. No score or record is
+    kept per part withheld, so the work grows with the parts, never with their subsets. The
+    reference's ranked alternative answers past rank 0 are excepted: each is new against
+    those before it in every word, so they depend on what is asked (owner, 2026-12-22).
   - A region may take a number from a knob of the node stating it (a tolerance): it names the
     knob, and the test of membership and the generator staying inside receive the knob's
     value, so the region follows the variant; the number written in the node is only the

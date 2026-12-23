@@ -808,6 +808,8 @@ Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
 Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
 Q13d o:12-08 may  all k: Knob | "the reference follows the technique's mode of k: it declares a knob of the same name with modes(k) and computes each"
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
+Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none), and never recorded"
+Q13f p  must  "each part of an output its code tests is withheld alone, with the parts needing it [T14f]; all that remains equals bit for bit the same way with every part asked; no score or record per part withheld; the reference's ranked answers past rank 0 [Q15f] are excepted"
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 
 # Corner cases

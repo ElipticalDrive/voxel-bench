@@ -4,12 +4,14 @@
 //! passes; a component lossy by design scores lower without failing while no record exists,
 //! its new keys below 100 % shown only while it states no loss, then fails only once it gets
 //! worse; a component rounding otherwise than its reference passes within the bound it states
-//! and fails beyond it; a library gaining a provider gives new keys beside the recorded ones, and a key recorded that a component checked no longer gives (its providers
+//! and fails beyond it; a score at an end of a knob's range is judged by the loss its component
+//! states alone and never recorded, and one whose check found what remains changed where a part
+//! was withheld fails, recorded or not; a library gaining a provider gives new keys beside the recorded ones, and a key recorded that a component checked no longer gives (its providers
 //! gone included) fails until recorded anew. Records here are made in the test, never written to the
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check};
-use mr_core::guard::{Records, Verdict, beyond, failures, key, split_fed, unstated};
+use mr_core::guard::{Records, Verdict, beyond, failures, key, split_fed, unstated, within};
 use mr_core::{Component, Library, Loss};
 use mr_parts::planted::Dropping;
 use mr_testing::plantable;
@@ -514,4 +516,85 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
     assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
     assert!(judged.iter().filter(|j| j.key.contains("unopenable")).all(|j| matches!(j.verdict, Verdict::Unchecked(_))));
     assert!(!judged.iter().any(|j| j.key == gone), "a key on the device not opened judged");
+}
+
+/// A score of `name` (scalar on cpu) of 10 elements, `equal` of them equal, the others of kind
+/// `kind`, `steps` steps off where it has steps; at an end of a knob's range where `extreme`.
+fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extreme: bool) -> mr_core::check::Score {
+    let mut out = mr_core::check::Compared::new("out", &mr_core::Stored::new(1, |_| vec![], |_, _| Box::new(())));
+    out.equal = equal;
+    out.total = 10;
+    if equal < 10 {
+        out.kinds.push(mr_core::check::Kind { name: kind, count: 10 - equal, steps: vec![], largest: steps });
+    }
+    let ideal = mr_core::check::Ideal { equal, total: 10, outputs: vec![out], ..Default::default() };
+    mr_core::check::Score {
+        component: name.into(),
+        reference: "r".into(),
+        placement: "scalar on cpu".into(),
+        modes: vec![("level", if extreme { "highest" } else { "two" })],
+        regions: vec![],
+        cases: vec![],
+        free: vec![],
+        uncovered: vec![],
+        variant: vec![],
+        end: extreme,
+        extreme,
+        outcome: Ok(ideal),
+    }
+}
+
+/// At an end of a knob's range a score is judged by the loss its component states alone: exact
+/// where it states none, no wrong element and nothing beyond its bound where it states rounding,
+/// anything where it is lossy by design; never against a record, and recording drops a record
+/// of its key rather than keeping one.
+#[test]
+fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
+    let (name, _) = plantable(&mr_parts::library());
+    let judged = |loss: Loss, s: &mr_core::check::Score| within(&stating(mr_parts::library(), name, loss), s).1;
+    let within_ = |v: &Verdict| matches!(v, Verdict::Within(_));
+    let failed = |v: &Verdict| matches!(v, Verdict::Failed(_));
+    let exact = made(name, 10, "", None, true);
+    let wrong = made(name, 9, "wrong", None, true);
+    let rounded = made(name, 9, "rounding", Some(2), true);
+    for (loss, s, ok) in [
+        (Loss::None, &exact, true),
+        (Loss::None, &rounded, false),
+        (Loss::Rounding(&[("cpu", 2)]), &rounded, true),
+        (Loss::Rounding(&[("cpu", 1)]), &rounded, false),
+        (Loss::Rounding(&[("cpu", 2)]), &wrong, false),
+        (Loss::Design, &wrong, true),
+    ] {
+        let v = judged(loss, s);
+        assert!(if ok { within_(&v) } else { failed(&v) }, "{loss:?} {s}: {v:?}");
+    }
+    // Against a record of its key, worse than it, still by its loss alone; recording drops it.
+    let lib = stating(mr_parts::library(), name, Loss::Design);
+    let mut records = Records::default();
+    records.scores.insert(key(&wrong), mr_core::guard::recorded(exact.outcome.as_ref().unwrap()));
+    let j = records.judge(&lib, std::slice::from_ref(&wrong));
+    assert!(j.len() == 1 && within_(&j[0].verdict) && failures(&j).is_empty(), "{j:?}");
+    records.take(&j);
+    assert!(records.scores.is_empty());
+    let j = records.judge(&lib, std::slice::from_ref(&wrong));
+    records.take(&j);
+    assert!(records.scores.is_empty(), "a score at a knob's end was recorded");
+}
+
+/// What remains changed where a part was withheld fails, against a record equal to it or none.
+#[test]
+fn what_remains_changed_where_a_part_was_withheld_fails() {
+    let (name, _) = plantable(&mr_parts::library());
+    let lib = mr_parts::library();
+    let mut s = made(name, 10, "", None, false);
+    let mut records = Records::default();
+    records.scores.insert(key(&s), mr_core::guard::recorded(s.outcome.as_ref().unwrap()));
+    assert!(failures(&records.judge(&lib, std::slice::from_ref(&s))).is_empty());
+    if let Ok(i) = &mut s.outcome {
+        i.withheld.push("out differs where out gives no planted: seed 1, frame 1, element 0".into());
+    }
+    for r in [records, Records::default()] {
+        let j = r.judge(&lib, std::slice::from_ref(&s));
+        assert!(matches!(&j[0].verdict, Verdict::Failed(why) if why.contains("gives no planted")), "{j:?}");
+    }
 }

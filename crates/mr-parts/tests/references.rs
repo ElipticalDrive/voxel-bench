@@ -2323,10 +2323,11 @@ fn a_wrong_value_in_code_a_provider_that_is_not_first_chooses_scores_lower() {
 }
 
 /// Planted: a technique whose node gives stale values only where one of its outputs does not
-/// hold a part of its type (chosen as native code chooses): the variant whose graph outputs do
-/// not ask that part scores below the technique's own there, every other as the technique.
+/// hold a part of its type (chosen as native code chooses): withholding that part changes what
+/// remains, so its scores there fail by the rule, recorded or not, naming the output and part;
+/// mended, nothing remaining changes. No score has a key of its own for a part withheld.
 #[test]
-fn a_wrong_value_in_code_for_a_part_not_held_scores_lower() {
+fn a_wrong_value_in_code_for_a_part_not_held_breaks_the_rule() {
     let lib = mr_parts::library();
     let u = mr_testing::stale_unheld(&lib);
     let sampling = Sampling { seeds: vec![1], frames: 3, ways: Sampling::WAYS };
@@ -2334,12 +2335,18 @@ fn a_wrong_value_in_code_for_a_part_not_held_scores_lower() {
     let broken = check(&u.library(&lib, true), u.name, &sampling);
     let shown = |scores: &[Score]| scores.iter().map(ToString::to_string).collect::<Vec<_>>();
     let unheld = format!("{} gives no {}", u.output, u.part);
-    let pairs = beside(&broken, &mended, u.api, &unheld);
-    let chosen = |s: &Score| s.variant.contains(&unheld);
-    assert!(pairs.iter().any(|(s, ..)| chosen(s)) && pairs.iter().any(|(s, ..)| !chosen(s)), "{:#?}", shown(&broken));
-    for (s, bf, mf) in &pairs {
-        assert!(if chosen(s) { bf < mf } else { bf == mf }, "{s}: broken {bf}, mended {mf}");
+    let on = |s: &&Score| s.placement.starts_with(&format!("{} on ", u.api));
+    for scores in [&mended, &broken] {
+        assert!(scores.iter().all(|s| !s.variant.iter().any(|v| v.contains(" gives no "))), "{:#?}", shown(scores));
     }
+    let breaks = |s: &Score| s.outcome.as_ref().is_ok_and(|i| i.withheld.iter().any(|w| w.contains(&unheld)));
+    assert!(broken.iter().filter(on).any(breaks), "{:#?}", shown(&broken));
+    for s in broken.iter().filter(on).filter(|s| breaks(s)) {
+        let (_, v) = mr_core::guard::verdict(None, &s.outcome, s.end);
+        assert!(matches!(&v, mr_core::guard::Verdict::Failed(why) if why.contains(&unheld)), "{s}: {v:?}");
+    }
+    assert!(mended.iter().all(|s| s.outcome.as_ref().is_ok_and(|i| i.withheld.is_empty()) || s.outcome.is_err()), "{:#?}", shown(&mended));
+    assert!(mended.iter().filter(on).all(|s| s.outcome.is_ok()), "{:#?}", shown(&mended));
 }
 
 /// Reference `name` planted as a technique: its case `case` decided in mode `mode` (a knob set

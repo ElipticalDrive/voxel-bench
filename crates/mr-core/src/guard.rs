@@ -33,7 +33,12 @@
 //! says so in a third head line). None changed is a failure ([`unchanged`]): the technique and
 //! its reference both did nothing where checked, and the record would read as exact while
 //! comparing the identity with the identity (but at an end of a knob's range, where the
-//! identity may be what the setting means: [`verdict`]). It is written only when asked
+//! identity may be what the setting means: [`verdict`]). Two scores are judged by a rule,
+//! never against a record: one at an end of a knob's range ([`crate::check::Score::extreme`])
+//! by the loss its component states alone ([`within`]: exact where it states none, no wrong
+//! element where it states rounding), its key never recorded; and any whose check found what
+//! remains changed where a part of an output was withheld ([`crate::check::Ideal::withheld`])
+//! fails, recorded or not. It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
@@ -127,6 +132,9 @@ pub enum Verdict {
     Failed(String),
     /// Recorded, and its component ran but no longer gives it: a failure until recorded anew.
     Gone,
+    /// Judged by the loss its component states alone, within it (a score at an end of a knob's
+    /// range, [`within`]): never recorded, a record of its key void.
+    Within(String),
     /// Recorded fed by providers that are all components still, and its component's check is
     /// fed by others now (the key apart from its providers given): not judged against the new
     /// key, which no record holds; a failure until recorded anew.
@@ -157,6 +165,7 @@ impl std::fmt::Display for Judged {
             Verdict::Unchecked(why) => write!(f, "{}: not checked: {why}", self.key),
             Verdict::Failed(why) => write!(f, "{}: failed: {why}", self.key),
             Verdict::Gone => write!(f, "{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
+            Verdict::Within(why) => write!(f, "{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
             Verdict::Aside => write!(f, "{}: aside: its check is fed by other providers now, whose key no record holds: record anew", self.key),
         }
     }
@@ -302,14 +311,16 @@ impl Checked {
 }
 
 /// A score's outcome as recorded, if it is recorded, and judged against the record `was`: one
-/// that compared no element is no score, not checked (as the fuzz counts it), never recorded.
+/// that compared no element is no score, not checked (as the fuzz counts it), never recorded;
+/// one whose outputs changed where a part was withheld fails ([`Ideal::withheld`]).
 /// With `identity` an output that changed none of an input's elements may stand
 /// (a score at an end of a knob's range, [`crate::check::Score::end`], where giving the input
 /// back may be what the setting means; the reference judges it).
-pub(crate) fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>, identity: bool) -> (Option<Recorded>, Verdict) {
+pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>, identity: bool) -> (Option<Recorded>, Verdict) {
     match outcome {
         Err(e) if e.unreachable => (None, Verdict::Unchecked(e.why.clone())),
         Err(e) => (None, Verdict::Failed(e.why.clone())),
+        Ok(i) if !i.withheld.is_empty() => (None, Verdict::Failed(format!("what remains changed where a part was withheld: {}", i.withheld.join("; ")))),
         Ok(i) if i.compared_none() => (None, Verdict::Unchecked(crate::check::NO_SCORE.into())),
         Ok(i) => {
             let now = recorded(i);
@@ -320,6 +331,36 @@ pub(crate) fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::che
             (Some(now), verdict)
         }
     }
+}
+
+/// Score `s`, at an end of a knob's range ([`crate::check::Score::extreme`]), judged by the loss
+/// its component states against its reference at that value alone, as recorded (never kept):
+/// stating none ([`crate::Loss::None`]), every element equal; stating rounding, no difference of
+/// a kind without steps and none beyond its bound ([`beyond`]); lossy by design, any score.
+/// An output giving its input back stands, as at an end ([`verdict`]).
+pub fn within(lib: &crate::Library, s: &Score) -> (Option<Recorded>, Verdict) {
+    let (now, verdict) = verdict(None, &s.outcome, true);
+    let (Some(scored), Verdict::New) = (&now, &verdict) else { return (now, verdict) };
+    let loss = lib.component(&s.component).map_or(crate::Loss::None, |c| c.loss);
+    let off: Vec<String> = match loss {
+        crate::Loss::None => scored.iter().filter(|o| o.equal < o.total).map(|o| format!("{} {}/{} equal", o.name, o.equal, o.total)).collect(),
+        crate::Loss::Rounding(_) => scored
+            .iter()
+            .flat_map(|o| o.kinds.iter().filter(|k| k.name != TRUTH && k.steps.is_none()).map(move |k| format!("{} `{}` {}", o.name, k.name, k.count)))
+            .collect(),
+        crate::Loss::Design => vec![],
+    };
+    if let Some(why) = beyond(lib, s) {
+        return (now, Verdict::Failed(why));
+    }
+    let verdict = match (off.is_empty(), loss) {
+        (false, crate::Loss::None) => Verdict::Failed(format!("beyond its stated loss, none: {}", off.join(", "))),
+        (false, _) => Verdict::Failed(format!("beyond its stated loss, rounding: {}", off.join(", "))),
+        (true, crate::Loss::None) => Verdict::Within("none: exact".into()),
+        (true, crate::Loss::Rounding(_)) => Verdict::Within("rounding".into()),
+        (true, crate::Loss::Design) => Verdict::Within("lossy by design".into()),
+    };
+    (now, verdict)
 }
 
 /// Why score `now` may not stand, if an output of it changed none of an input's elements of
@@ -587,7 +628,7 @@ impl Records {
             .map(|s| {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
-                let (now, verdict) = verdict(was.as_ref(), &s.outcome, s.end);
+                let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end) };
                 let verdict = beyond(lib, s).map_or(verdict, Verdict::Failed);
                 Judged { key, now, was, verdict }
             })
@@ -605,7 +646,7 @@ impl Records {
     }
 
     /// Records the new and the better scores judged; a worse one leaves its record as it was;
-    /// a gone or aside key is dropped (recorded anew: its component's keys now are new); keys
+    /// a gone or aside key is dropped, as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
     /// not judged now (a device not reached here, a component not run) stay.
     pub fn take(&mut self, judged: &[Judged]) {
         for j in judged {
@@ -613,7 +654,7 @@ impl Records {
                 (Verdict::New | Verdict::Better(_) | Verdict::Equal, Some(now)) => {
                     self.scores.insert(j.key.clone(), now.clone());
                 }
-                (Verdict::Gone | Verdict::Aside, _) => {
+                (Verdict::Gone | Verdict::Aside | Verdict::Within(_), _) => {
                     self.scores.remove(&j.key);
                 }
                 _ => {}
