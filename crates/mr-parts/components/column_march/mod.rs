@@ -129,7 +129,7 @@ impl Node {
 
     /// Walks the cells along the line from `p` along `g`, front to back, meeting the rays of
     /// `pixels` (all going that way) with the columns there.
-    fn walk<O: Set, H: Heightfield + ?Sized>(&self, rays: &[Ray], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &H, out: &mut [Hit<O>]) {
+    fn walk<O: Set, H: Heightfield + ?Sized>(&self, rays: &[camera::Cast], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &H, out: &mut [Hit<O>]) {
         if pending.is_empty() {
             return;
         }
@@ -253,8 +253,9 @@ $holds hits.orientation
 $end
     return h;
 }
-// The hit `found` along `ray` written to pixel `i`, the place on the face given where asked.
-fn $self.put(i: u32, ray: Ray, found: $type.hits) {
+// The hit `found` along `ray` (of a frame `screen` large) written to pixel `i`, the place on the
+// face and the footprint given where asked.
+fn $self.put(i: u32, ray: Ray, found: $type.hits, screen: vec2<u32>) {
     var h = found;
 ", ray_query::placed_wgsl!("h"), "
     $scatter.hits(i, 0.0, h);
@@ -367,7 +368,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
                     // A hit more than two cells behind the line's entry here cannot be beaten.
                     for (var k = 0u; k < m; k++) {
                         if (live[k] && best[k].material != 0u && at[k] < s - 2.0) {
-                            $self.put(ys[k] * screen.x + c, rays[k], best[k]);
+                            $self.put(ys[k] * screen.x + c, rays[k], best[k], screen);
                             live[k] = false;
                             left--;
                         }
@@ -397,7 +398,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
                 }
             }
             for (var k = 0u; k < m; k++) {
-                if (live[k]) { $self.put(ys[k] * screen.x + c, rays[k], best[k]); }
+                if (live[k]) { $self.put(ys[k] * screen.x + c, rays[k], best[k], screen); }
             }
         }
     }
@@ -481,7 +482,7 @@ impl Ports {
         let camera = d.input(camera::port("camera").within(camera::level("in_plane"), &[("tilt", 0.0)]));
         let heightfield = d.input(heightfield::port("heightfield"));
         let view = d.input(camera_data::port("view"));
-        let hits = d.output(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION));
+        let hits = d.output(ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)));
         d.function(FnDecl {
             reads: vec![camera.read(Access::Calls), heightfield.read(Access::Calls), view.read(Access::AtAny)],
             writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(camera_data::pixels)))],

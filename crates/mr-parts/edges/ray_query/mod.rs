@@ -9,9 +9,10 @@
 //! holds is its type ([`Hit`]`<S>`, `S` a [`Set`] of the declared parts, [`Full`] all, [`Plain`]
 //! none); a provider gives each part it states it gives by its own builder call
 //! ([`Hit::with`], [`Hit::orientation`]), which computes nothing where the part is not held.
-//! The place on the face ([`Place`]) and the ray's direction ([`Direction`]) are given by whoever
-//! casts the rays ([`CAST`]), the place from the hit's orientation ([`cast_placed`],
-//! [`placed_wgsl`]), and never asked of a query.
+//! The place on the face ([`Place`]), the ray's direction ([`Direction`]) and its footprint
+//! ([`Footprint`]) are given by whoever casts the rays ([`CAST`]), the place from the hit's
+//! orientation, the footprint from the camera's cast ([`cast_placed`], [`placed_wgsl`]), and
+//! never asked of a query.
 //!
 //! Code per set held: scalar element functions by [`holdings`] (one generic type over the sets of
 //! the declared parts, [`holdings_code`] naming the one the ports' holdings choose), node objects
@@ -22,6 +23,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::cone::{Cast, Cone};
 use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Category, Container, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, PickParts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
@@ -34,6 +36,8 @@ pub const ORIENTATION: &str = "orientation";
 pub const PLACE: &str = "place";
 /// The part of a hit given on demand: the direction of the ray it was met along ([`Direction`]).
 pub(crate) const DIRECTION: &str = "direction";
+/// The part of a hit given on demand: the footprint of the ray it was met along ([`Footprint`]).
+pub(crate) const FOOTPRINT: &str = "footprint";
 /// The part of a hit given on demand: where the ray leaves what it hit ([`Exit`]).
 pub(crate) const EXIT: &str = "exit";
 /// The part of a hit given on demand: the weights of the corners of the triangle met and its
@@ -41,7 +45,7 @@ pub(crate) const EXIT: &str = "exit";
 pub(crate) const WEIGHTS: &str = "weights";
 /// The parts whoever casts the rays gives itself ([`Hit::placed`], [`placed_wgsl`]), never asked
 /// of the query it casts them into.
-const CAST: [&str; 2] = [PLACE, DIRECTION];
+const CAST: [&str; 3] = [PLACE, DIRECTION, FOOTPRINT];
 /// The kind of difference of a hit of another cell or material, or a hit for a miss.
 pub(crate) const WRONG_CELL: &str = "wrong cell";
 /// The kind of difference of a hit at the same distance in the same cell naming another triangle
@@ -211,6 +215,37 @@ impl ElementPart for Direction {
     }
 }
 
+/// The ray's footprint, as a part of hits: the [`Cone`] of the ray the hit was met along, as its
+/// camera stated it (its width where it starts and its spread per unit of distance), so a
+/// reader of a texture by its levels needs no camera to know how wide the ray is at the hit.
+/// Read only with the feature footprint ([`crate::featured::FOOTPRINT`]); its value of none,
+/// zero width, a sample at a point.
+pub struct Footprint;
+
+impl ElementPart for Footprint {
+    const PART: TypePart = TypePart {
+        name: FOOTPRINT,
+        doc: "the footprint of the ray the hit was met along, as its camera stated it: its width where it starts (fw) and how much wider it grows per unit of distance (fs), in units of the world; zero (a sample at a point) on a miss or for a ray no camera made",
+        needs: &[],
+    };
+    type Value = Cone;
+    const NONE: Cone = Cone::POINT;
+    const FIELDS: &'static [(&'static str, Number)] = &[("fw", Number::F32), ("fs", Number::F32)];
+    #[inline]
+    fn write(v: &Cone, out: &mut Vec<u32>) {
+        out.extend([v.width.to_bits(), v.spread.to_bits()]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Cone {
+        Cone { width: f32::from_bits(w[0]), spread: f32::from_bits(w[1]) }
+    }
+    /// In rounding steps of the larger of the two, the more of width and spread.
+    fn differ(a: &Cone, b: &Cone) -> Option<Difference> {
+        let steps = rounding_steps(a.width, b.width).max(rounding_steps(a.spread, b.spread));
+        (a != b).then(|| Difference { kind: FOOTPRINT, steps: Some(steps.max(1)) })
+    }
+}
+
 pub use crate::side::side;
 
 /// The place on the face of a hit at `t` along `ray` in `cell`, on the side of orientation `n`
@@ -243,7 +278,8 @@ macro_rules! declared {
                 ($crate::edges::ray_query::Direction, "direction", Direction),
                 ($crate::edges::ray_query::Place, "place", Place),
                 ($crate::edges::ray_query::Exit, "exit", Exit),
-                ($crate::edges::ray_query::Weights, "weights", Weights)
+                ($crate::edges::ray_query::Weights, "weights", Weights),
+                ($crate::edges::ray_query::Footprint, "footprint", Footprint)
             ] $(, $a)*
         }
     };
@@ -259,7 +295,8 @@ macro_rules! declared {
                 ($crate::edges::ray_query::Direction, "direction", Direction),
                 ($crate::edges::ray_query::Place, "place", Place),
                 ($crate::edges::ray_query::Exit, "exit", Exit),
-                ($crate::edges::ray_query::Weights, "weights", Weights)
+                ($crate::edges::ray_query::Weights, "weights", Weights),
+                ($crate::edges::ray_query::Footprint, "footprint", Footprint)
             ] $(, $a)*
         }
     };
@@ -347,11 +384,13 @@ impl<S: Set> Hit<S> {
         self.with::<Orientation>(f)
     }
     /// It giving what the caster of `ray` gives ([`CAST`]), each only where held: the place on
-    /// the face of `ray`'s hit ([`place`], from its orientation) and `ray`'s direction.
+    /// the face of `ray`'s hit ([`place`], from its orientation), `ray`'s direction and its
+    /// footprint.
     #[inline]
-    pub fn placed(self, ray: &Ray) -> Hit<S> {
+    pub fn placed(self, ray: &Cast) -> Hit<S> {
         let n = self.part::<Orientation>();
-        self.with::<Place>(|| place(ray, self.t, self.cell, n)).with::<Direction>(|| ray.dir)
+        let placed = self.with::<Place>(|| place(ray, self.t, self.cell, n)).with::<Direction>(|| ray.dir);
+        placed.with::<Footprint>(|| ray.cone)
     }
     /// Part `X`; its value of none where not held.
     #[inline]
@@ -369,20 +408,27 @@ impl<S: Set> Hit<S> {
 /// held ([`Hit::placed`]), misses as they are: the known answers of whoever makes hits along
 /// rays, the place derived from the hit as every producer derives it (by hand: `pixel_rays`).
 pub(crate) fn placed_along<S: Set>(hits: Vec<Hit<S>>, rays: &[Ray]) -> Vec<Hit<S>> {
-    hits.into_iter().zip(rays).map(|(h, r)| if h.material == 0 { h } else { h.placed(r) }).collect()
+    hits.into_iter().zip(rays).map(|(h, r)| if h.material == 0 { h } else { h.placed(&Cast::point(*r)) }).collect()
 }
 
 /// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving what the
 /// caster gives where held ([`Hit::placed`]): every caster of rays the same way.
 #[inline]
-pub(crate) fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray, tmax: f32) -> Hit<O> {
+pub(crate) fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Cast, tmax: f32) -> Hit<O> {
     query.cast(ray, tmax).map_or(Hit::MISS, |h| h.to::<O>().placed(ray))
+}
+
+/// The output of hits `hits` of a caster: stating it gives what every caster gives itself
+/// ([`CAST`]), so a caster states none of them by name.
+pub(crate) fn casting(hits: Port) -> Port {
+    CAST.iter().fold(hits, |p, part| p.gives(part))
 }
 
 /// The same as [`cast_placed`] in WGSL, after the cast, for `concat!` into a caster's WGSL: the
 /// variable `out` (the element of the port `hits`, as `$as.hits.query` made it from the
-/// query's hit along the variable `ray`) given the place on the face and the ray's direction
-/// where `hits` holds them ([`CAST`]).
+/// query's hit along the variable `ray`) given the place on the face, the ray's direction and
+/// its footprint (`$camera.cone(screen)`, of the input `camera` and the variable `screen` the
+/// ray was made with) where `hits` holds them ([`CAST`]).
 /// `placed_wgsl!("h")`: the same of the variable `h`, a hit made along `ray` by its producer.
 macro_rules! placed_wgsl {
     () => {
@@ -408,6 +454,13 @@ $holds hits.direction
         ", $hit, ".dx = ray.dir.x;
         ", $hit, ".dy = ray.dir.y;
         ", $hit, ".dz = ray.dir.z;
+    }
+$end
+$holds hits.footprint
+    if (", $hit, ".material != 0u) {
+        let cone = $camera.cone(screen);
+        ", $hit, ".fw = cone.x;
+        ", $hit, ".fs = cone.y;
     }
 $end
 "

@@ -42,7 +42,7 @@ fn rays() -> Rays {
 struct Seeing([u32; 4]);
 
 impl Camera for Seeing {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> camera::Cast {
         rays().ray(px, screen)
     }
     fn bounds(&self, _: &[Vec3], _: [u32; 2]) -> [u32; 4] {

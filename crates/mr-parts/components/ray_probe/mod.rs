@@ -14,7 +14,7 @@ pub struct Node;
 /// build gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn rays<C: Camera + ?Sized>(_: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Sample {
-    Sample(cam.ray(px, extent))
+    Sample(cam.ray(px, extent).ray)
 }
 
 impl DynNode for Node {

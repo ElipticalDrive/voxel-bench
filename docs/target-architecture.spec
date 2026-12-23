@@ -941,6 +941,7 @@ F2g o:12-07 must "textures are two layers: one texture map per world, a single p
 F2l o:12-08 must "a block face stating no texture coordinates is the unit square over its picture, its corners at 0,0 1,0 1,1 and 0,1"
 F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
+F2o o:12-22 is  "texture read footprints are a feature; a footprint of zero width, its value without the feature, is a sample at a point"
 F2k o:12-08 is  "textures are data as well as images: a texture of the map may describe a property of a material (the share of light it lets through) as well as an image mapped on a block's face; no separate list per material holds such a property"
 F2j o:12-07 is  "textures on meshes are a feature of their own: the corners' coordinates into the texture map [F2m] are a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F2m o:12-08 must "every mesh states coordinates into the texture map for each corner of its triangles, never optional; so a hit, on a block or a mesh, always has a place in the texture map"

@@ -1,6 +1,6 @@
 //! Mip levels: the reference shading, with the feature requested and the levels fed, shows a
-//! far texture by its means, without the feature the same image as before; the feature
-//! requested with no levels fed is not supported (refused).
+//! far texture by its means (the rays' footprint requested too), without the feature the same
+//! image as before; the feature requested with no levels fed is not supported (refused).
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
@@ -9,14 +9,15 @@ use mr_testing::{built, spine};
 const SIDE: u32 = 33;
 
 /// The reference renderer with textures on the world with pictures per side, the view
-/// requesting mip levels when `asked`, the levels fed when `levels`, seen far away and aslant.
+/// requesting mip levels and the footprint when `asked`, the levels fed when `levels`, seen far
+/// away and aslant.
 fn scene(asked: bool, levels: bool) -> Graph {
     built(|s| {
         let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
         let view = view.field("x", -30).field("y", 12).field("z", -40).field("tx", 2.5).field("ty", 0.5);
         let mut view = view.field("tz", 0.5).field("lighting", 1).field("textures", 1);
         if asked {
-            view = view.field("mip_levels", 1);
+            view = view.field("mip_levels", 1).field("footprint", 1);
         }
         let cells = s.input("world").named("cells");
         let cam = s.node("pinhole_camera").named("cam");

@@ -66,7 +66,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION).gives(ray_query::WEIGHTS)],
+        outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)).gives(ray_query::WEIGHTS)],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",

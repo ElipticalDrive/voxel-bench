@@ -78,6 +78,15 @@ pub const MIP_LEVELS: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Footprint: a texture read covers the ray's footprint at the hit, its width there as its
+/// camera stated it (the part `footprint` of hits, given by whoever casts the ray); without it
+/// every read is a sample at a point, zero width. A port reading the footprint declares it.
+pub const FOOTPRINT: Feature = Feature {
+    name: "footprint",
+    doc: "a texture read covering the ray's footprint at the hit (as wide as the ray is there, as its camera states it), which mip levels choose their level by; without it: each read a sample at a point, zero width",
+    concerns: &[COLOUR],
+};
+
 /// Extent: a light's size, a direction light's disc and an area light's parallelogram alike,
 /// shadow rays cast towards places across it. Without it every light is seen at its centre (one
 /// ray along `lights::toward`, the hard shadow); a port reading lights across their extent

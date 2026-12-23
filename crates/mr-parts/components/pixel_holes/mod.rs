@@ -182,8 +182,8 @@ mod known {
     struct Fixed;
 
     impl Camera for Fixed {
-        fn ray(&self, _: [u32; 2], _: [u32; 2]) -> Ray {
-            Ray { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }
+        fn ray(&self, _: [u32; 2], _: [u32; 2]) -> camera::Cast {
+            camera::Cast::point(Ray { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] })
         }
         fn bounds(&self, _: &[Vec3], _: [u32; 2]) -> [u32; 4] {
             [12, 0, 13, 1]

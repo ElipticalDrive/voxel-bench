@@ -83,7 +83,7 @@ fn ask<I: Set, Q: RayQuery<I> + ?Sized, V: VoxelVolume + ?Sized>(query: &Q, volu
 
 /// `hit` along `ray` as a hit holding `O`, its orientation the face's normal, the place on the
 /// face from it where held ([`Hit::placed`]).
-fn holding<I: Set, O: Set>(hit: Hit<I>, face: Option<Face>, ray: &Ray) -> Hit<O> {
+fn holding<I: Set, O: Set>(hit: Hit<I>, face: Option<Face>, ray: &camera::Cast) -> Hit<O> {
     let n = face.map_or([0.0; 3], |f| f.normal.map(f32::from));
     let h = hit.to::<O>().orientation(|| n);
     if h.material == 0 { h } else { h.placed(ray) }
@@ -381,7 +381,7 @@ impl Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
-        outputs: vec![tiles::port("children"), field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION).gives(ray_query::PLACE).gives(ray_query::DIRECTION)],
+        outputs: vec![tiles::port("children"), ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
             KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "sky", default: 4.0, doc: "the largest side (pixels) of a tile whose corners all miss accepted as empty", ..Default::default() },

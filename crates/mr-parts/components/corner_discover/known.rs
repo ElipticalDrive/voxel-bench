@@ -36,8 +36,8 @@ struct Parallel {
 }
 
 impl Camera for Parallel {
-    fn ray(&self, px: [u32; 2], _: [u32; 2]) -> Ray {
-        Ray { origin: [(px[0] as f32 + 0.5) * self.step, (px[1] as f32 + 0.5) * self.step, 0.0], dir: self.dir }
+    fn ray(&self, px: [u32; 2], _: [u32; 2]) -> camera::Cast {
+        camera::Cast::point(Ray { origin: [(px[0] as f32 + 0.5) * self.step, (px[1] as f32 + 0.5) * self.step, 0.0], dir: self.dir })
     }
 }
 
@@ -55,7 +55,7 @@ fn t(x0: u32, y0: u32, x1: u32, y1: u32) -> Tile {
 
 /// One call on `tiles` through the camera of `step` along `dir`: `children` and `hits` expected.
 fn frame(step: f32, dir: [f32; 3], tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 9]) -> Frame {
-    let rays: Vec<Ray> = (0..9).map(|i| Parallel { step, dir }.ray([i % 3, i / 3], [3, 3])).collect();
+    let rays: Vec<Ray> = (0..9).map(|i| Parallel { step, dir }.ray([i % 3, i / 3], [3, 3]).ray).collect();
     let cam: camera::Value = Arc::new(Parallel { step, dir });
     let volume: voxel_volume::Value = Arc::new(Given { bounds: ([0, 0, 4], [2, 2, 5]), cells: WALL.to_vec() });
     let query: ray_query::Value<Full> = Arc::new(Wall);

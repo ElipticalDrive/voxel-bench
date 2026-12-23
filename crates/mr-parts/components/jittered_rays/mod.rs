@@ -54,7 +54,12 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     query: &Q,
 ) -> Hit<O> {
     let (k, j) = (node.grid, node.jitter());
-    let ray = cam.ray([px[0] * k + j[0], px[1] * k + j[1]], [extent[0] * k, extent[1] * k]);
+    let mut ray = cam.ray([px[0] * k + j[0], px[1] * k + j[1]], [extent[0] * k, extent[1] * k]);
+    // The ray stands for its pixel of the frame, not of the finer grid it is cast through: its
+    // footprint is the pixel's (asked of the camera only where the hits hold it).
+    if mr_core::holds::<O, ray_query::Footprint>() {
+        ray.cone = cam.ray(px, extent).cone;
+    }
     ray_query::cast_placed(query, &ray, node.tmax)
 }
 ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
@@ -91,7 +96,7 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("query").gives(ray_query::PLACE).gives(ray_query::DIRECTION)],
+        outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
         knobs: vec![
             knob("seed", 1.0, "which jitters"),
             knob("grid", 4.0, "sub-pixels along each axis a jitter chooses among (below 1 taken as 1: the centres, no jitter)"),

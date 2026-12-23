@@ -24,6 +24,10 @@
   only through that mapping. A face stating no coordinates is the unit square over its
   picture, its corners at 0,0 1,0 1,1 and 0,1. Mip levels are levels of the map. Whether the map
   is virtual (only the parts in use held) is decided by a measurement.
+  Texture read footprints are a feature (owner, 2026-12-22: "Yes, texture read footprints
+  should be a feature; The equivalent of 0 being a sample at a point."): a read covers what its
+  footprint covers, and a footprint of zero width, its value without the feature, is a sample
+  at a point.
   Textures are data as well as images (owner, 2026-12-08): a texture of the map may describe a
   property of a material (the share of light it lets through) as well as an image mapped on a
   block's face, and no separate list per material holds such a property.

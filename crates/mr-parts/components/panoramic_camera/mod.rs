@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
+    camera::{self, Camera, Cast, Cone},
     camera_data::{self, View},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Vec3, Write, math};
@@ -20,7 +20,17 @@ pub struct Panoramic {
 }
 
 impl Camera for Panoramic {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    /// Its footprint: no width at the eye, spreading by a pixel's height of latitude (pi over
+    /// the frame's height in pixels).
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
+        let cone = Cone { width: 0.0, spread: std::f32::consts::PI / screen[1].max(1) as f32 };
+        Cast { ray: self.through(px, screen), cone }
+    }
+}
+
+impl Panoramic {
+    /// The ray through the centre of pixel `px` of a frame `screen` wide and high.
+    fn through(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
         let pi = std::f32::consts::PI;
         let lon = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * pi;
         let lat = (0.5 - (px[1] as f32 + 0.5) / screen[1] as f32) * pi;
@@ -101,7 +111,11 @@ fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let dir = forward * (c * cos(lon)) + right * (c * sin(lon)) + up * sin(lat);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }
+fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
+    return vec2<f32>(0.0, $self.divide(3.14159265358979, f32(max(screen.y, 1u))));
+}
 ",
+    crate::divide::divide_wgsl!(),
     camera::whole_frame_wgsl!(),
     camera::aim_wgsl!(""),
 );
@@ -139,6 +153,12 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panoramic camera's footprint grows in proportion to the distance, as its rays part.
+    #[test]
+    fn its_footprint_is_its_rays_width() {
+        camera::footprint_holds(&aimed(&View { eye: [-30.0, 12.0, -40.0], target: [2.5, 0.5, 0.5], ..View::EMPTY }), 100.0);
+    }
 
     fn near(a: Vec3, b: Vec3) -> bool {
         a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-5)

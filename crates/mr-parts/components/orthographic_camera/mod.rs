@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
+    camera::{self, Camera, Cast, Cone},
     camera_data::{self, View},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Vec3, Write, math};
@@ -22,11 +22,14 @@ pub struct Orthographic {
 }
 
 impl Camera for Orthographic {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    /// Its footprint: a pixel's height wide (the view's height over the frame's in pixels),
+    /// spreading not at all.
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         let aspect = screen[0] as f32 / screen[1] as f32;
         let u = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * self.half * aspect;
         let v = (1.0 - (px[1] as f32 + 0.5) / screen[1] as f32 * 2.0 + self.shift) * self.half;
-        Ray { origin: math::add(self.eye, math::add(math::scale(self.right, u), math::scale(self.up, v))), dir: self.forward }
+        let ray = Ray { origin: math::add(self.eye, math::add(math::scale(self.right, u), math::scale(self.up, v))), dir: self.forward };
+        Cast { ray, cone: Cone { width: 2.0 * self.half / screen[1].max(1) as f32, spread: 0.0 } }
     }
 }
 
@@ -102,7 +105,11 @@ fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let v = ((f32(screen.y) - 1.0 - f32(px.y) * 2.0) / f32(screen.y) + $self.p[13]) * half;
     return Ray(eye + (right * u + up * v), forward);
 }
+fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
+    return vec2<f32>($self.divide(2.0 * $self.p[12], f32(max(screen.y, 1u))), 0.0);
+}
 ",
+    crate::divide::divide_wgsl!(),
     camera::whole_frame_wgsl!(),
     camera::aim_wgsl!("    $self.p[12] = f32($knob.extent) / 2.0; $self.p[13] = pose.shift;\n"),
 );
@@ -145,6 +152,12 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An orthographic camera's footprint stays as wide at every distance, as its rays stay apart.
+    #[test]
+    fn its_footprint_is_its_rays_width() {
+        camera::footprint_holds(&Orthographic::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 20.0, 0.0), 1.0);
+    }
 
     #[test]
     fn rays_are_parallel_and_their_origins_span_the_extent() {

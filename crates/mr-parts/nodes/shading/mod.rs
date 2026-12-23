@@ -7,7 +7,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     the_world::{self, lighting::sky::{self, Lights}, materials::{self, levels::{self, Levels}, pictures::{self, Textures, Textured}}},
-    ray_query::{self, Direction, Hit, Orientation, Place, Set},
+    ray_query::{self, Direction, Footprint, Hit, Orientation, Place, Set},
 };
 use crate::image::Rgb;
 use mr_core::{
@@ -65,19 +65,20 @@ pub(crate) fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Op
     pictures::surface(list, pics, h.material, at)
 }
 
-/// The colour of the surface hit seen with `mips`, the levels of `pics` and the view: the texel
-/// of the level the pixel's footprint at the hit chooses, the footprint in `f64` by its
-/// definition ([`levels::footprint64`]), level 0 the nearest texel; without textures or levels
-/// [`surface`].
+/// The colour of the surface hit seen with `mips`, the levels of `pics`: the texel of the level
+/// the ray's footprint at the hit chooses (the hit's part [`Footprint`], zero width where not
+/// held: level 0), the footprint in `f64` by its definition ([`levels::footprint64`]), level 0
+/// the nearest texel; without textures or levels [`surface`].
 #[inline]
 pub(crate) fn surface_seen<S: Set>(
-    h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>, mips: Option<(&Levels, &camera_data::View)>,
+    h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>, mips: Option<&Levels>,
 ) -> Vec3 {
     match (pics, mips) {
-        (Some(p), Some((l, v))) => {
+        (Some(p), Some(l)) => {
             let n = h.part::<Orientation>();
             let d = h.part::<Direction>().map(f64::from);
-            let foot = |size| levels::footprint64(size, f64::from(h.t), d, n.map(f64::from), f64::from(v.fov), v.h);
+            let cone = h.part::<Footprint>();
+            let foot = |size| levels::footprint64(size, f64::from(h.t), d, n.map(f64::from), cone);
             l.texel(p, h.material, ray_query::side(n), h.part::<Place>(), foot).unwrap_or_else(|| materials::colour(list, h.material))
         }
         _ => surface(h, list, pics),

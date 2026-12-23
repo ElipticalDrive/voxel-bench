@@ -1,4 +1,7 @@
-//! A camera: once per frame, gives the ray through any pixel of the frame.
+//! A camera: once per frame, gives the ray through any pixel of the frame, and its footprint
+//! ([`Cone`]): how wide the ray is where it starts and how much wider it grows per unit of
+//! distance, each camera stating its own two numbers. A reader of the footprint takes it from the
+//! hit (the part `footprint` of hits, given by whoever casts the ray), never from the camera data.
 pub mod exact;
 pub mod knobs;
 
@@ -8,10 +11,12 @@ use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
 
+pub use crate::cone::{Cast, Cone};
+
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left) of a frame
-    /// `screen` wide and high.
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray;
+    /// `screen` wide and high, with its footprint ([`Cone`]: the camera's own two numbers).
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast;
     /// Optional, only for speed: pixels `[x0, y0, x1, y1)` holding every pixel whose ray can
     /// meet the convex hull of `points`. The default, the whole screen, is always right.
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
@@ -26,7 +31,7 @@ pub type Value = Arc<dyn Camera + Send + Sync>;
 /// A reference to one calls it (code built together holds its providers' values so).
 impl<T: Camera + ?Sized> Camera for &T {
     #[inline]
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         (**self).ray(px, screen)
     }
     #[inline]
@@ -38,7 +43,7 @@ impl<T: Camera + ?Sized> Camera for &T {
 /// A shared one calls it.
 impl<T: Camera + ?Sized> Camera for Arc<T> {
     #[inline]
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         (**self).ray(px, screen)
     }
     #[inline]
@@ -49,7 +54,7 @@ impl<T: Camera + ?Sized> Camera for Arc<T> {
 
 /// Its dynamic form: each call counted.
 impl<T: Camera> Camera for Indirect<T> {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         self.tick();
         self.0.ray(px, screen)
     }
@@ -73,7 +78,9 @@ pub fn open(v: &Value) -> &(dyn Camera + Send + Sync) {
 }
 
 /// A port carrying a camera. In WGSL a camera provides
-/// `fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray` and
+/// `fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray`,
+/// `fn $self.PORT.cone(screen: vec2<u32>) -> vec2<f32>` (its rays' footprint, [`Cone`]: width,
+/// spread) and
 /// `fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>`: pixels
 /// `[x0, y0, x1, y1)` holding every pixel whose ray can meet the box `lo..hi` (the whole
 /// screen is always right).
@@ -87,6 +94,7 @@ pub fn port(name: &'static str) -> Port {
     )).code("scalar", concat!(module_path!(), "::{open}")).code(
         "wgsl",
         "// A camera provides: fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n\
+         // fn $self.PORT.cone(screen: vec2<u32>) -> vec2<f32> (width, spread)\n\
          // and fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>\n",
     )
 }
@@ -98,7 +106,7 @@ pub const IN_PLANE: f32 = 1e-4;
 /// The vertical plane a screen column's rays (top to bottom) are taken to lie in: the ground
 /// direction of its most horizontal ray (unit; `[1, 0]` when every ray is vertical) and the
 /// first ray's origin. `None` for a column of no pixels.
-pub fn column_plane(rays: &[Ray]) -> Option<([f64; 2], Vec3)> {
+pub fn column_plane(rays: &[Cast]) -> Option<([f64; 2], Vec3)> {
     let flat = |r: &Ray| (r.dir[0] as f64).hypot(r.dir[2] as f64);
     let widest = rays.iter().max_by(|a, b| flat(a).total_cmp(&flat(b)))?;
     let len = flat(widest);
@@ -108,7 +116,7 @@ pub fn column_plane(rays: &[Ray]) -> Option<([f64; 2], Vec3)> {
 
 /// The first ray of a screen column's `rays` not in the column's vertical plane
 /// ([`column_plane`], within `in_plane`), if any.
-pub fn off_plane(rays: &[Ray], in_plane: f32) -> Option<usize> {
+pub fn off_plane(rays: &[Cast], in_plane: f32) -> Option<usize> {
     let (g, o0) = column_plane(rays)?;
     let n = [-g[1], g[0]];
     let room = (in_plane * (1.0 + o0.iter().map(|v| v.abs()).sum::<f32>())) as f64;
@@ -120,7 +128,7 @@ pub fn off_plane(rays: &[Ray], in_plane: f32) -> Option<usize> {
 }
 
 /// The rays of screen column `c`, top to bottom.
-pub fn column<C: Camera + ?Sized>(cam: &C, c: u32, screen: [u32; 2]) -> Vec<Ray> {
+pub fn column<C: Camera + ?Sized>(cam: &C, c: u32, screen: [u32; 2]) -> Vec<Cast> {
     (0..screen[1]).map(|y| cam.ray([c, y], screen)).collect()
 }
 
@@ -216,12 +224,10 @@ pub struct Pinhole {
 }
 
 impl Camera for Pinhole {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
-        let aspect = screen[0] as f32 / screen[1] as f32;
-        let u = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * self.half * aspect;
-        let v = (1.0 - (px[1] as f32 + 0.5) / screen[1] as f32 * 2.0 + self.shift) * self.half;
-        let dir = math::add(self.forward, math::add(math::scale(self.right, u), math::scale(self.up, v)));
-        Ray { origin: self.eye, dir: math::normalize(dir) }
+    /// Its footprint: no width at the eye, spreading by a pixel's height at unit distance in
+    /// front of it (`2 tan(fov / 2)` over the frame's height in pixels).
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
+        Cast { ray: self.through(px, screen), cone: Cone { width: 0.0, spread: 2.0 * self.half / screen[1].max(1) as f32 } }
     }
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
         let (w, h) = (screen[0] as f32, screen[1] as f32);
@@ -247,7 +253,8 @@ impl Camera for Pinhole {
 
 /// A pinhole camera in WGSL (the code of a component giving a [`Pinhole`] as its words, see
 /// [`Pinhole::words`]); its one binding holds eye, forward, right, up, tan(fov / 2) and the shift.
-pub const PINHOLE_WGSL: &str = "
+/// Its footprint's spread divided correctly rounded ([`crate::divide`]), as the CPU divides.
+pub const PINHOLE_WGSL: &str = concat!("
 @group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 14>;
 fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
@@ -261,6 +268,9 @@ fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let v = ((f32(screen.y) - 1.0 - f32(px.y) * 2.0) / f32(screen.y) + $self.p[13]) * half;
     let dir = forward + (right * u + up * v);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
+}
+fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
+    return vec2<f32>(0.0, $self.divide(2.0 * $self.p[12], f32(max(screen.y, 1u))));
 }
 fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
@@ -290,9 +300,17 @@ fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<
     let hi_px = clamp(ceil(b) + 2.0, vec2<f32>(0.0), size);
     return vec4<u32>(vec2<u32>(lo_px), vec2<u32>(hi_px));
 }
-";
+", crate::divide::divide_wgsl!());
 
 impl Pinhole {
+    /// The ray through the centre of pixel `px` of a frame `screen` wide and high.
+    fn through(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+        let aspect = screen[0] as f32 / screen[1] as f32;
+        let u = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * self.half * aspect;
+        let v = (1.0 - (px[1] as f32 + 0.5) / screen[1] as f32 * 2.0 + self.shift) * self.half;
+        let dir = math::add(self.forward, math::add(math::scale(self.right, u), math::scale(self.up, v)));
+        Ray { origin: self.eye, dir: math::normalize(dir) }
+    }
     /// Looking from `eye` at `target` (y up), the vertical field of view `fov` in degrees,
     /// the image moved up by `shift` half-heights.
     pub fn looking(eye: Vec3, target: Vec3, fov: f32, shift: f32) -> Pinhole {
@@ -365,18 +383,51 @@ macro_rules! whole_frame_wgsl {
 }
 pub(crate) use whole_frame_wgsl;
 
-/// For known answers: a camera of given rays, one per pixel, row by row.
+/// For known answers: a camera of given rays, one per pixel, row by row, each sampling at a
+/// point.
 pub struct Rays(pub Vec<Ray>);
 
 impl Camera for Rays {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
-        self.0[(px[1] * screen[0] + px[0]) as usize]
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
+        Cast::point(self.0[(px[1] * screen[0] + px[0]) as usize])
     }
+}
+
+/// For tests of a camera: the distance between its rays through pixel `px` and the one below
+/// it, `d` along the first, and the width the first's footprint states there ([`Cone::at`]), of
+/// a frame `screen` large.
+#[cfg(test)]
+pub(crate) fn widths<C: Camera + ?Sized>(camera: &C, px: [u32; 2], screen: [u32; 2], d: f64) -> (f64, f64) {
+    let (a, b) = (camera.ray(px, screen), camera.ray([px[0], px[1] + 1], screen));
+    let len = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let wide = |r: &Ray| r.dir.map(f64::from);
+    let at = |r: &Ray| [0, 1, 2].map(|k| f64::from(r.origin[k]) + wide(r)[k] * d / len(wide(r)));
+    let (p, q) = (at(&a), at(&b));
+    (len([0, 1, 2].map(|k| p[k] - q[k])), a.cone.at(d))
+}
+
+/// For tests of a camera: its footprint, at the middle of a frame 33 pixels square looking aslant,
+/// is as wide as its rays are apart, 10 and 1000 away; the width 1000 away over the one 10 away is
+/// `grows` (100: in proportion to the distance; 1: as wide).
+#[cfg(test)]
+pub(crate) fn footprint_holds<C: Camera + ?Sized>(camera: &C, grows: f64) {
+    let (px, screen) = ([16, 16], [33, 33]);
+    let (near, far) = (widths(camera, px, screen, 10.0), widths(camera, px, screen, 1000.0));
+    for (gap, stated) in [near, far] {
+        assert!((gap - stated).abs() <= 2e-3 * gap, "rays {gap} apart, the footprint {stated} wide");
+    }
+    assert!((far.1 / near.1 - grows).abs() < 1e-6 * grows, "{} wide 10 away, {} 1000 away", near.1, far.1);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pinhole's footprint grows in proportion to the distance, as its rays part.
+    #[test]
+    fn a_pinhole_s_footprint_is_its_rays_width_growing_with_distance() {
+        footprint_holds(&Pinhole::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 60.0, 0.0), 100.0);
+    }
 
     #[test]
     fn a_sample_s_direction_is_measured_in_absolute_steps_of_two_to_the_minus_24() {

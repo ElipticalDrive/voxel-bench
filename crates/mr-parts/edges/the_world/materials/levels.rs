@@ -7,9 +7,10 @@
 //! rectangle reaches outside the map has no levels. Made by [`made`], whoever makes them.
 //!
 //! A surface seen with levels shows, in place of the nearest texel, the nearest texel of the
-//! level the pixel's footprint chooses ([`level`]): the number of the texture's texels one
-//! pixel covers across, at the hit, `f` ([`footprint`]); level `floor(log2 f)` (0 where `f` is
-//! 1 or less), kept to the texture's last level. Level 0 is read as without levels.
+//! level the ray's footprint chooses ([`level`]): the number of the texture's texels the ray
+//! covers across, at the hit, `f` ([`footprint`], from the hit's part `footprint`, as its camera
+//! stated it); level `floor(log2 f)` (0 where `f` is 1 or less, as for a ray of zero width),
+//! kept to the texture's last level. Level 0 is read as without levels.
 //!
 //! Levels exist only with the feature [`MIP_LEVELS`] (read only where textures are): a port
 //! reading them exists only with it, and is optional (unconnected: the nearest texel, as
@@ -24,6 +25,7 @@ use std::sync::Arc;
 use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
 
 use super::pictures::{Face, Picture, Textures};
+use crate::cone::Cone;
 
 #[cfg(test)]
 #[path = "levels_tests.rs"]
@@ -123,26 +125,24 @@ pub fn nearest(p: &Picture, place: [f32; 2]) -> Option<Vec3> {
     p.texels.get((y * w + x) as usize).copied()
 }
 
-/// The number of a picture's texels across one pixel covers at a hit: the picture spans one
-/// side of a block, `size` its larger side in texels; the hit is `t` along a ray of direction
-/// `dir` on a face of normal `n`; the view's vertical field of view is `fov` degrees over `h`
-/// pixels. A pixel spans `2 tan(fov / 2) / h` across per unit of distance, the distance is `t
-/// |dir|`, and a face aslant stretches it by `|dir| / |dir . n|` along the slope. The same in
-/// WGSL: `levels_footprint` ([`FOOTPRINT_WGSL`]); in `f64` [`footprint64`].
+/// The number of a picture's texels across a ray covers at a hit: the picture spans one side
+/// of a block, `size` its larger side in texels; the hit is `t` along a ray of direction `dir`
+/// and footprint `cone` on a face of normal `n`. The distance is `t |dir|`, the ray as wide
+/// there as its cone says ([`Cone::at`]), and a face aslant stretches it by `|dir| / |dir . n|`
+/// along the slope; a cone of zero width covers none. The same in WGSL: `levels_footprint`
+/// ([`FOOTPRINT_WGSL`]); in `f64` [`footprint64`].
 #[cfg(test)]
-pub(crate) fn footprint(size: u32, t: f32, dir: [f32; 3], n: [f32; 3], fov: f32, h: u32) -> f32 {
+pub(crate) fn footprint(size: u32, t: f32, dir: [f32; 3], n: [f32; 3], cone: Cone) -> f32 {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let cos = (dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]).abs() / len;
-    let spread = 2.0 * (fov.to_radians() / 2.0).tan() / h.max(1) as f32;
-    size as f32 * t * len * spread / cos.max(1e-6)
+    size as f32 * (cone.width + cone.spread * t * len) / cos.max(1e-6)
 }
 
 /// [`footprint`] in `f64` (the references').
-pub(crate) fn footprint64(size: u32, t: f64, dir: [f64; 3], n: [f64; 3], fov: f64, h: u32) -> f64 {
+pub(crate) fn footprint64(size: u32, t: f64, dir: [f64; 3], n: [f64; 3], cone: Cone) -> f64 {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let cos = (dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]).abs() / len;
-    let spread = 2.0 * (fov.to_radians() / 2.0).tan() / f64::from(h.max(1));
-    f64::from(size) * t * len * spread / cos.max(1e-6)
+    f64::from(size) * cone.at(t * len) / cos.max(1e-6)
 }
 
 /// The level a footprint `f` chooses among `count` levels past the picture: `floor(log2 f)`, 0
@@ -208,13 +208,12 @@ impl Levels {
     }
 }
 
-/// [`footprint`] in WGSL, `levels_footprint(size, t, dir, n, fov, h)`.
+/// [`footprint`] in WGSL, `levels_footprint(size, t, dir, n, cone)` (`cone`: width, spread).
 const FOOTPRINT_WGSL: &str = "
-fn levels_footprint(size: u32, t: f32, dir: vec3<f32>, n: vec3<f32>, fov: f32, h: u32) -> f32 {
+fn levels_footprint(size: u32, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>) -> f32 {
     let len = length(dir);
     let cos = abs(dot(dir, n)) / len;
-    let spread = 2.0 * tan(radians(fov) / 2.0) / f32(max(h, 1u));
-    return f32(size) * t * len * spread / max(cos, 1e-6);
+    return f32(size) * (cone.x + cone.y * t * len) / max(cos, 1e-6);
 }
 ";
 

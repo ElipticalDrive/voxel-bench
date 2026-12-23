@@ -8,7 +8,7 @@ mod known;
 use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
+    camera::{self, Camera, Cast, Cone},
     camera_data::{self, View},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -26,12 +26,14 @@ pub struct Orthographic {
 }
 
 impl Camera for Orthographic {
-    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
+    /// Its footprint: a pixel's height wide (`2 half / h`), spreading not at all.
+    fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         let (w, h) = (screen[0] as f64, screen[1] as f64);
         let u = ((px[0] as f64 + 0.5) / w * 2.0 - 1.0) * self.half * w / h;
         let v = (1.0 - (px[1] as f64 + 0.5) / h * 2.0 + self.shift) * self.half;
         let origin = [0, 1, 2].map(|i| self.eye[i] + u * self.right[i] + v * self.up[i]);
-        Ray { origin: origin.map(|x| x as f32), dir: self.forward.map(|x| x as f32) }
+        let ray = Ray { origin: origin.map(|x| x as f32), dir: self.forward.map(|x| x as f32) };
+        Cast { ray, cone: Cone { width: (2.0 * self.half / h.max(1.0)) as f32, spread: 0.0 } }
     }
 }
 

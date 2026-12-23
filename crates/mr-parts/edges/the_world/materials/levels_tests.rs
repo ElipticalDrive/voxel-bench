@@ -28,17 +28,24 @@ fn levels_of_packed_textures_are_each_its_own() {
     assert_eq!(l.texel(&t, 1, 2, [0.9, 0.0], |_| 2.0), None);
 }
 
-/// A field of view of 90 degrees over 20 pixels: a pixel spans 0.1 across per unit of distance.
-/// Straight on, 1 away, 0.8 texels of a texture 8 wide (level 0); 10 away, 8 (level 3); 50 away
+/// A ray spreading 0.1 per unit of distance (a field of view of 90 degrees over 20 pixels):
+/// straight on, 1 away, 0.8 texels of a texture 8 wide (level 0); 10 away, 8 (level 3); 50 away
 /// at 60 degrees off the normal (t 25 along a direction of length 2), twice 40: 80. In f64 alike.
+/// A ray 0.1 wide spreading not at all covers 0.8 at every distance; one of zero width none.
 #[test]
 fn the_footprint_chooses_the_stated_level() {
     let n = [0.0, 0.0, -1.0];
-    let f = |t: f32, dir: [f32; 3]| footprint(8, t, dir, n, 90.0, 20);
+    let cone = Cone { width: 0.0, spread: 0.1 };
+    let f = |t: f32, dir: [f32; 3]| footprint(8, t, dir, n, cone);
+    let flat = Cone { width: 0.1, spread: 0.0 };
+    for t in [1.0, 10.0, 1000.0] {
+        assert!((footprint(8, t, [0.0, 0.0, 1.0], n, flat) - 0.8).abs() < 1e-6);
+        assert_eq!(footprint(8, t, [0.0, 0.0, 1.0], n, Cone::POINT), 0.0);
+    }
     let near = |a: f32, b: f32| (a - b).abs() < 1e-4 * b;
     assert!(near(f(1.0, [0.0, 0.0, 1.0]), 0.8));
     assert!(near(f(10.0, [0.0, 0.0, 1.0]), 8.0));
     assert!(near(f(25.0, [0.0, 3f32.sqrt(), 1.0]), 80.0), "{}", f(25.0, [0.0, 3f32.sqrt(), 1.0]));
-    assert!((footprint64(8, 25.0, [0.0, 3f64.sqrt(), 1.0], [0.0, 0.0, -1.0], 90.0, 20) - 80.0).abs() < 1e-9);
+    assert!((footprint64(8, 25.0, [0.0, 3f64.sqrt(), 1.0], [0.0, 0.0, -1.0], cone) - 80.0).abs() < 1e-5);
     assert_eq!((level(0.8, 5), level(8.0, 5), level(7.9, 5), level(1e9, 5), level(f64::NAN, 5)), (0, 3, 2, 5, 0));
 }

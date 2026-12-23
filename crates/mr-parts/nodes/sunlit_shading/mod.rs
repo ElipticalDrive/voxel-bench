@@ -272,7 +272,7 @@ pub(crate) fn past(h: &Hit<Full>, ray: &Ray, offset: f32) -> Ray {
 /// place its caster gives ([`Hit::placed`]); a miss where it meets nothing.
 #[inline]
 pub(crate) fn behind_hit<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> Hit<Full> {
-    query.cast(ray, BEHIND).map_or(Hit::MISS, |b| b.to::<Full>().placed(ray))
+    query.cast(ray, BEHIND).map_or(Hit::MISS, |b| b.to::<Full>().placed(&camera::Cast::point(*ray)))
 }
 
 /// Front to back along the camera's ray: the colour `shade(hit, ray)` gives each surface met

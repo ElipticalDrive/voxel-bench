@@ -148,10 +148,10 @@ fn show_lists_each_outputs_features() {
         said
     };
     let said = show(None);
-    assert!(said.contains("// output node image features: supported lighting; left out none; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("// output node image features: supported lighting; left out none; does not apply none; not supported extent, footprint, media, mip_levels, textures, transparency\n"), "{said}");
     // The view not requesting lighting: left out.
     let said = show(Some("view.lighting=0"));
-    assert!(said.contains("// output node image features: supported lighting; left out lighting; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("// output node image features: supported lighting; left out lighting; does not apply none; not supported extent, footprint, media, mip_levels, textures, transparency\n"), "{said}");
 }
 
 /// An output beside the picture supporting no feature the picture leaves out: support holds per
@@ -163,9 +163,9 @@ fn each_output_says_its_own_features() {
     mr_testing::show(&mut g, "hits", "prim.hits");
     let p = compiled(&g, &mr_parts::library()).unwrap();
     let said: Vec<_> = p.features().iter().map(|f| (f.output.as_str(), f.supported.clone(), f.left_out.clone(), f.unsupported.clone())).collect();
-    let image = ("image", vec!["lighting"], vec!["lighting"], vec!["extent", "media", "mip_levels", "textures", "transparency"]);
+    let image = ("image", vec!["lighting"], vec!["lighting"], vec!["extent", "footprint", "media", "mip_levels", "textures", "transparency"]);
     assert_eq!(said, [image, ("hits", vec![], vec![], vec![])]);
-    assert_eq!(p.features()[1].does_not_apply, ["extent", "lighting", "media", "mip_levels", "textures", "transparency"]);
+    assert_eq!(p.features()[1].does_not_apply, ["extent", "footprint", "lighting", "media", "mip_levels", "textures", "transparency"]);
 }
 
 /// Every shipped graph supports, at each of its outputs, every feature its views

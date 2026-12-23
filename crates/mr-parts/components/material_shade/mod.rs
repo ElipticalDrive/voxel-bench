@@ -3,8 +3,9 @@
 //! with no normal, from inside a cell, as facing up); the sky on a miss. Without lighting: the
 //! material's colour as it is, black on a miss. With textures (pictures fed): in place of the
 //! flat colour the texel at the place on the side hit, where the material has a picture there.
-//! With mip levels too (levels fed): the texel of the level the pixel's footprint at the hit
-//! chooses, the footprint in `f64` by its definition (`levels::footprint64`); level 0 the
+//! With mip levels too (levels fed): the texel of the level the ray's footprint at the hit
+//! chooses (the hit's part `footprint`, read with the feature footprint; without it zero width,
+//! level 0), the footprint in `f64` by its definition (`levels::footprint64`); level 0 the
 //! nearest texel as without.
 mod known;
 
@@ -13,7 +14,6 @@ use std::marker::PhantomData;
 use crate::edges::{
     field,
     the_world::lighting::sky,
-    camera_data::View,
     the_world::materials::{self, levels::{self, Levels, Mipped}, pictures::{Textures, Textured}},
     ray_query::{self, Hit, Orientation, Set},
 };
@@ -25,10 +25,10 @@ use crate::nodes::shading;
 type Features = Has<sky::Lit, Has<Textured, Has<Mipped, Nil>>>;
 
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
-/// the light on the face's side; unlit, black and the colour as it is. With levels (and the
-/// view), the texel of the level the pixel's footprint chooses.
+/// the light on the face's side; unlit, black and the colour as it is. With levels, the texel of
+/// the level the ray's footprint chooses.
 fn colour<S: Set, F: Set>(
-    h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>, mips: Option<(&Levels, &View)>,
+    h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>, mips: Option<&Levels>,
 ) -> Rgb {
     let surface = || shading::surface_seen(h, list, pics, mips);
     let n = || h.part::<Orientation>();
@@ -48,9 +48,8 @@ impl<F: Set> DynNode for Node<F> {
 
 impl<F: Set> ray_query::Holding for Node<F> {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let view: View = *io.input::<View>(1);
         let mips = io.input_if::<levels::Value>(LEVELS).filter(|_| mr_core::holds::<F, Mipped>()).cloned();
-        let mips = mips.as_deref().map(|l| (l, &view));
+        let mips = mips.as_deref();
         shading::run::<S, F>(io, |_, h, list, f, pics| colour::<_, _>(h, list, f, pics, mips))
     }
 }
@@ -71,6 +70,7 @@ const LEVELS: usize = 5;
 pub fn component() -> Component {
     let mut inputs = shading::ports(crate::edges::the_world::port("lights").reads("lighting.sky"));
     let hits = inputs.remove(0).reads_with(ray_query::DIRECTION, levels::MIP_LEVELS);
+    let hits = hits.reads_with(ray_query::FOOTPRINT, crate::featured::FOOTPRINT);
     inputs.insert(0, hits);
     inputs.push(levels::port("levels"));
     let mut function = shading::function(vec!["scalar"]);
