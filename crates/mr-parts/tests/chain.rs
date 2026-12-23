@@ -10,7 +10,6 @@ use mr_testing::{compiled, graph, outputs_at};
 
 const SIZE: [u32; 2] = [64, 40];
 
-/// The view `g` is given at [`SIZE`].
 /// The view `g` is given at [`SIZE`], as the program holds it: holding every part its type gives
 /// on demand (the frame's number, 1, among them), which the chain drops where no effect reads
 /// it.
@@ -145,22 +144,9 @@ fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> 
     Ok((frames, bound))
 }
 
-/// Every post effect refining what the spine gives and reading nothing but that and the view
-/// runs by a chain on the spine's outputs, two frames, each as large as what it refines.
-#[test]
-fn each_post_effect_runs_after_the_spine() {
-    let g = giving_more(&graph("spine"));
-    let Some(given) = outputs(&g) else { return };
-    let effects = fed_effects(&g);
-    assert!(!effects.is_empty(), "no post effect fed by the spine");
-    for (name, _) in &effects {
-        let (frames, _) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(frames.iter().all(|f| f.len() == given[0].words.len()), "{name}: not as large as the spine's");
-    }
-}
-
 /// Every post effect refining what the spine gives (it giving besides an output of each type
-/// its nodes give, its hits among them), run by a chain on the spine's outputs, gives
+/// its nodes give, its hits among them) and reading nothing but that and the view runs by a
+/// chain on the spine's outputs, two frames, each as large as what it refines; and gives
 /// what each reference judging it gives run so at its policy's setting (shared knobs at their
 /// defaults on both, as the component checks have them), within the rounding bound its chain
 /// states; one lossy by design ([`mr_core::Loss::Design`]) is held to no bound by its checks,
@@ -171,6 +157,13 @@ fn each_post_effect_by_the_chain_is_its_reference() {
     let g = giving_more(&graph("spine"));
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
+    assert!(!effects.is_empty(), "no post effect fed by the spine");
+    let mut ran = std::collections::HashMap::new();
+    for (name, _) in &effects {
+        let (frames, bound) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(frames.iter().all(|f| f.len() == given[0].words.len()), "{name}: not as large as the spine's");
+        ran.insert(*name, (frames, bound));
+    }
     let bounded: Vec<_> = effects.iter().filter(|(_, c)| !matches!(c.loss, mr_core::Loss::Design)).collect();
     assert!(!bounded.is_empty(), "no post effect held to a bound");
     // The spine giving more than its colour, effects reading what besides are compared too.
@@ -178,7 +171,7 @@ fn each_post_effect_by_the_chain_is_its_reference() {
     assert!(bounded.iter().any(|(_, c)| besides(c) > 0), "no effect reading more than its colour and the view");
     let mut differ = vec![];
     for (name, c) in bounded {
-        let (mine, bound) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (mine, bound) = &ran[name];
         let policies = mr_core::check::policies(&lib, c, None);
         assert!(!policies.is_empty(), "{name}: no reference judges it");
         for policy in policies {
@@ -189,7 +182,7 @@ fn each_post_effect_by_the_chain_is_its_reference() {
                 assert_eq!(a.len(), b.len(), "{name} against {r}");
                 compared.add(a, b);
             }
-            if !compared.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= bound)) {
+            if !compared.kinds.iter().all(|k| k.largest.is_some_and(|l| l <= *bound)) {
                 differ.push(format!("{name} against {r}: {:?}, bound {bound}", compared.kinds));
             }
         }
@@ -216,32 +209,19 @@ fn a_missing_type_is_refused_by_name() {
     assert!(refused.contains(&format!("`{}`", others(&c)[0])), "{refused}");
 }
 
-/// An effect's history is kept between frames, and a restart drops it.
+/// An effect's history is kept between frames (without a restart a frame is not a fresh chain's
+/// first on the same input), and a restart drops it: the chain's frame after one is a fresh
+/// chain's first.
 #[test]
-fn a_restart_drops_the_history() {
-    let g = graph("spine");
-    let Some(given) = outputs(&g) else { return };
-    let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])]);
-    let first = chain.frame(&given, &[view(&g)]).unwrap().words;
-    let second = chain.frame(&given, &[view(&g)]).unwrap().words;
-    assert_ne!(first, second, "the history kept");
-    chain.restart();
-    assert_eq!(chain.frame(&given, &[view(&g)]).unwrap().words, first, "the history dropped");
-}
-
-/// After a restart the chain's frame is a fresh chain's first on the same input; without one it
-/// is not (the history is used).
-#[test]
-fn a_restarted_chain_gives_a_fresh_chains_first_frame() {
+fn a_restart_drops_the_history_giving_a_fresh_chains_first_frame() {
     let g = graph("spine");
     let Some(given) = outputs(&g) else { return };
     let effects = || vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])];
     let fresh = Chain::new(mr_parts::library(), effects()).frame(&given, &[view(&g)]).unwrap().words;
     let mut chain = Chain::new(mr_parts::library(), effects());
-    for _ in 0..3 {
-        chain.frame(&given, &[view(&g)]).unwrap();
-    }
-    assert_ne!(chain.frame(&given, &[view(&g)]).unwrap().words, fresh, "no jump: the history is used");
+    let frames: Vec<_> = (0..4).map(|_| chain.frame(&given, &[view(&g)]).unwrap().words).collect();
+    assert_ne!(frames[1], frames[0], "the history kept");
+    assert_ne!(frames[3], fresh, "no jump: the history is used");
     chain.restart();
     assert_eq!(chain.frame(&given, &[view(&g)]).unwrap().words, fresh, "after a jump: as fresh");
 }

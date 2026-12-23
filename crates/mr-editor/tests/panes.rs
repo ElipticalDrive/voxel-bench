@@ -46,17 +46,7 @@ fn editor(name: &str, more: &[&str]) -> Editor {
 }
 
 fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
-    let t = Instant::now();
-    loop {
-        e.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));
-        e.frame();
-        if done(e) {
-            return;
-        }
-        let log: Vec<&str> = e.log.iter().map(|l| l.text.as_str()).collect();
-        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {}: {log:?}", open(e).session.state());
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    common::until_shown(e, [64, 40], what, done)
 }
 
 fn group(e: &Editor, key: &str) -> Option<Group> {

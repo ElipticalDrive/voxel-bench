@@ -5,24 +5,44 @@
 //! fewer (`Program::outputs_read`, `Program::downloaded`), its shaded value the same bit for
 //! bit; asked for the hits again after frames that wrote them, it gives their newest value,
 //! not the one it read before leaving them out; asked for all again (`None`), both.
+//!
+//! An output asked for where it lives is not read back: heights-gpu with its primary hits
+//! (written by the GPU unit) and its view (an input, on the host) given beside the shaded
+//! output. Two programs run the same frames, one handing every output out as words, one asked
+//! for the shaded output and the view where they live (`Program::take_where_it_lives`):
+//! the second downloads the shaded output's bytes fewer (`Program::downloaded`), names its
+//! buffer instead (`Output::lives`), which holds the words the first got in the same frame
+//! (`Program::read_lives`, after the counts); the view, living on the host, comes as
+//! its words all the same (the view, a graph output, holds the frame's number, so its words change each frame).
+//! The hits left out as well (`Program::want_outputs`), their bytes are not downloaded either.
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Options, Program};
 use mr_testing::{Framed, graph, show, unopened};
 
-/// The graph's shaded output and the second one given beside it.
+/// The graph's shaded output and the two given beside it.
 const SHOWN: &str = "image";
 const SECOND: &str = "hits";
+const VIEW: &str = "seen";
 
-/// The shipped graph with `prim.hits` given as a second output.
-fn two_outputs() -> Graph {
+/// The shipped graph with `prim.hits` given as a second output, and the view as a third where
+/// `view`.
+fn outputs(view: bool) -> Graph {
     let mut g = graph("heights-gpu");
     show(&mut g, SECOND, "prim.hits");
+    if view {
+        show(&mut g, VIEW, "view");
+    }
     g
 }
 
-/// The graph compiled and fed with the tests' world; `None` where no device opens.
-fn program(g: &Graph) -> Option<mr_parts::Fed> {
-    let wait = Options { builds: Builds::Wait, ..Options::default() };
+/// The graph compiled and fed with the tests' world, its built code compared with the dynamic
+/// form only where `compared` (a comparison reads every value it compares); `None` where no
+/// device opens.
+fn program(g: &Graph, compared: bool) -> Option<mr_parts::Fed> {
+    let mut wait = Options { builds: Builds::Wait, ..Options::default() };
+    if !compared {
+        wait.swap_checks = 0;
+    }
     match Program::compile_with(g, &mr_parts::library(), wait) {
         Ok(p) => Some(mr_testing::fed(p)),
         Err(e) if unopened(&e) => {
@@ -33,9 +53,20 @@ fn program(g: &Graph) -> Option<mr_parts::Fed> {
     }
 }
 
-/// The words of the outputs given, by name, in their order.
-fn words(o: &[Output]) -> Vec<(String, Vec<u32>)> {
-    o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect()
+/// One frame with the view moved to `shift` (nothing moved when `None`): the outputs given,
+/// the values read back and the bytes downloaded.
+fn outputs_of(p: &mut mr_parts::Fed, shift: Option<f64>) -> (Vec<Output>, usize, usize) {
+    if let Some(s) = shift {
+        p.program().set_input_field("view", "shift", s).unwrap();
+    }
+    let o = p.outputs().unwrap();
+    (o, p.program().outputs_read(), p.program().downloaded())
+}
+
+/// [`outputs_of`], the outputs as their words by name, in their order.
+fn frame(p: &mut mr_parts::Fed, shift: Option<f64>) -> (Vec<(String, Vec<u32>)>, usize, usize) {
+    let (o, read, bytes) = outputs_of(p, shift);
+    (o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect(), read, bytes)
 }
 
 /// The words of output `name` among `o`.
@@ -43,20 +74,15 @@ fn of<'a>(o: &'a [(String, Vec<u32>)], name: &str) -> &'a [u32] {
     &o.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("no output {name}")).1
 }
 
-/// One frame with the view moved to `shift` (nothing moved when `None`): the outputs given,
-/// the values read back and the bytes downloaded.
-fn frame(p: &mut mr_parts::Fed, shift: Option<f64>) -> (Vec<(String, Vec<u32>)>, usize, usize) {
-    if let Some(s) = shift {
-        p.program().set_input_field("view", "shift", s).unwrap();
-    }
-    let o = words(&p.outputs().unwrap());
-    (o, p.program().outputs_read(), p.program().downloaded())
+/// Output `name` among `o`.
+fn output<'a>(o: &'a [Output], name: &str) -> &'a Output {
+    o.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no output {name}"))
 }
 
 #[test]
 fn an_output_not_asked_for_is_not_read_back_from_the_device() {
-    let g = two_outputs();
-    let (Some(mut all), Some(mut one)) = (program(&g), program(&g)) else { return };
+    let g = outputs(false);
+    let (Some(mut all), Some(mut one)) = (program(&g, true), program(&g, true)) else { return };
     let names = |o: &[(String, Vec<u32>)]| o.iter().map(|o| o.0.clone()).collect::<Vec<_>>();
     // (1) Both asked for (as a program starts): both read back.
     let first = frame(&mut all, None);
@@ -91,4 +117,37 @@ fn an_output_not_asked_for_is_not_read_back_from_the_device() {
     let (b, b_read, _) = frame(&mut one, Some(0.0));
     assert_eq!(b, a, "all asked for again: both, as the run asking for both");
     assert_eq!(b_read, 2);
+}
+
+#[test]
+fn an_output_asked_for_where_it_lives_is_not_read_back() {
+    let g = outputs(true);
+    let (Some(mut words), Some(mut lives)) = (program(&g, false), program(&g, false)) else { return };
+    assert!(lives.program().take_where_it_lives(&[SHOWN, "none"]).unwrap_err().contains("none"));
+    lives.program().take_where_it_lives(&[SHOWN, VIEW]).unwrap();
+    for s in [None, Some(-0.6), None, Some(-0.4)] {
+        let (a, _, a_bytes) = outputs_of(&mut words, s);
+        let (b, _, b_bytes) = outputs_of(&mut lives, s);
+        let (shown, place) = (output(&a, SHOWN), output(&b, SHOWN));
+        assert!(shown.lives.is_none(), "{s:?}: handed out as words unless asked");
+        let place = place.lives.clone().unwrap_or_else(|| panic!("{s:?}: the shaded output lives"));
+        assert!(output(&b, SHOWN).words.is_empty(), "{s:?}: no words where it lives");
+        assert_eq!(place.words, shown.words.len(), "{s:?}: its buffer as long as the words");
+        assert_eq!(b_bytes + 4 * shown.words.len(), a_bytes, "{s:?}: the shaded one not read");
+        assert_eq!(output(&b, SECOND), output(&a, SECOND), "{s:?}: the hits as words, alike");
+        let view = output(&b, VIEW);
+        assert!(view.lives.is_none() && !view.words.is_empty(), "{s:?}: on the host: words");
+        assert_eq!(view.words, output(&a, VIEW).words, "{s:?}: the view's words");
+        let held = lives.program().read_lives(&place);
+        assert_eq!(held, &shown.words[..], "{s:?}: its buffer holds the words of the other run");
+    }
+    // The hits not asked for either: neither they nor the shaded output downloaded.
+    lives.program().want_outputs(Some(&[SHOWN, VIEW])).unwrap();
+    let (a, _, a_bytes) = outputs_of(&mut words, Some(-0.2));
+    let (b, _, b_bytes) = outputs_of(&mut lives, Some(-0.2));
+    let bytes = |name: &str| 4 * output(&a, name).words.len();
+    assert_eq!(b.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), [SHOWN, VIEW]);
+    assert_eq!(b_bytes + bytes(SHOWN) + bytes(SECOND), a_bytes, "neither the hits nor the shaded");
+    let held = lives.program().read_lives(output(&b, SHOWN).lives.as_ref().unwrap());
+    assert_eq!(held, &output(&a, SHOWN).words[..]);
 }

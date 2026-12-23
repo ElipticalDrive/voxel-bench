@@ -3,25 +3,12 @@
 //! the pixels left differing are the faces no corner ray met: lossy by design), the rays a frame
 //! casts at most (four per tile asked, every round's tiles counted) against its pixels, and
 //! after edits of the world and a move of the camera the picture following the reference's.
-use mr_testing::{Framed, graph, outputs_at, unopened};
+use mr_testing::{Framed, graph, knobbed, outputs_at, unopened};
 
 use mr_parts::{Fed, image::Image};
 use mr_core::Graph;
 
 const SCREEN: [u32; 2] = [160, 100];
-
-/// `g` with the knobs set on the inputs or nodes of these ids.
-fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
-    let mut g = g.clone();
-    for &(node, knob, value) in knobs {
-        if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
-            n.knobs.push((knob.into(), value));
-        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node && i.name != "world") {
-            i.fields.push((knob.into(), value));
-        }
-    }
-    g
-}
 
 /// A frame's image, the rays it cast at most (its tiles' corners: seeds and every round's
 /// children) and its faces kept.
@@ -75,8 +62,8 @@ fn observed(mut g: Graph) -> Graph {
 }
 
 fn compare(name: &str, view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
-    let Some(mut a) = program(&observed(set(&graph(name), view)), world) else { return vec![] };
-    let mut r = program(&set(&graph("spine-reference"), view), world).unwrap();
+    let Some(mut a) = program(&observed(knobbed(&graph(name), view)), world) else { return vec![] };
+    let mut r = program(&knobbed(&graph("spine-reference"), view), world).unwrap();
     println!("{name}:");
     (0..count)
         .map(|k| {
@@ -148,7 +135,7 @@ fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
     let mut all: Vec<(&str, &str, f64)> = pole.iter().chain(&strip).map(|&(k, v)| ("cells", k, v)).collect();
     all.extend(view.iter().map(|&(k, v)| ("view", k, v)));
     all.extend_from_slice(knobs);
-    g = set(&g, &all);
+    g = knobbed(&g, &all);
     g
 }
 

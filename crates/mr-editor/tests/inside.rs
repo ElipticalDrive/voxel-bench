@@ -175,16 +175,7 @@ fn make(e: &mut Editor, line: &str) -> Vec<String> {
 }
 
 fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
-    let t = Instant::now();
-    loop {
-        e.graphs.iter_mut().for_each(|o| o.session.shown_at(SIZE));
-        e.frame();
-        if done(e) {
-            return;
-        }
-        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {}", e.shown().unwrap().session.state());
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    common::until_shown(e, SIZE, what, done)
 }
 
 /// A directory of this process's own under the tests' scratch directory: test runs side by side
@@ -848,28 +839,6 @@ fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
         app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
     }
     (app, path)
-}
-
-#[test]
-fn the_switch_shows_the_graph_as_text_and_back_its_document_unchanged() {
-    let ctx = egui::Context::default();
-    let mut frame = framer(&ctx);
-    let (mut app, _) = spine_opened("switched.graph", &[]);
-    while app.editor.shown().is_none() {
-        frame(&mut app);
-    }
-    let (text, version) = (app.editor.shown().unwrap().doc.text(), app.editor.shown().unwrap().doc.version());
-    assert!(!app.editor.shown().unwrap().as_text);
-    let shows_text = |texts: &[(String, egui::Rect)]| texts.iter().any(|t| t.0 == text);
-    assert!(!shows_text(&frame(&mut app)));
-    for (form, as_text) in [("form text", true), ("form graph", false), ("form text", true)] {
-        app.editor.push(Command::parse(form).unwrap());
-        frame(&mut app);
-        let texts = frame(&mut app);
-        let o = app.editor.shown().unwrap();
-        assert_eq!((o.as_text, shows_text(&texts)), (as_text, as_text), "{form}");
-        assert_eq!((o.doc.text(), o.doc.version(), o.doc.dirty()), (text.clone(), version, false), "{form}");
-    }
 }
 
 #[test]

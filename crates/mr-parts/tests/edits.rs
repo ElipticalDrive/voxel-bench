@@ -4,48 +4,19 @@
 //! reference graph gives for the same edits. Smoke runs: the structures themselves are checked
 //! against their types' references over sampled changes by the component checks
 //! (`tests/references.rs`); a graph is configured only by its nodes' knobs, as a user would.
-use mr_testing::{frame, graph, unopened};
+use mr_testing::{graph, images, node_mut};
 
 use mr_parts::image::Image;
-use mr_core::{Graph, Program};
+use mr_core::Graph;
 
 const SCREEN: [u32; 2] = [160, 100];
 const FRAMES: usize = 4;
 const EDITS: f64 = 24.0;
 
-/// `g` with these knobs set by node id.
-fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
-    let mut g = g.clone();
-    for &(node, knob, value) in knobs {
-        let n = g.nodes.iter_mut().find(|n| n.id == node).unwrap();
-        n.knobs.push((knob.into(), value));
-    }
-    g
-}
-
 /// `FRAMES` frames of the image with `EDITS` edits a frame of the world fed to it, or `None`
 /// where the graph's devices cannot be opened.
 fn frames(g: &Graph) -> Option<Vec<Image>> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => {
-            eprintln!("SKIPPED: {e:?}");
-            return None;
-        }
-        Err(e) => panic!("{e:?}"),
-    };
-    p.feeder.set("world", "edits", EDITS).unwrap();
-    Some(
-        (0..FRAMES)
-            .map(|_| {
-                frame(&mut p, SCREEN).unwrap()
-                    .into_iter()
-                    .find(|(n, _)| n == "image")
-                    .unwrap()
-                    .1
-            })
-            .collect(),
-    )
+    images(g, &[("world", "edits", EDITS)], SCREEN, FRAMES)
 }
 
 /// Asserts every frame of `g` equals `reference`'s, both with the same edits.
@@ -68,7 +39,7 @@ fn assert_matches(g: &Graph, reference: &Graph, what: &str) {
 /// The edits are seen: the last frame differs from the second.
 #[test]
 fn edits_change_the_image() {
-    let images = frames(&set(&graph("spine-reference"), &[])).unwrap();
+    let images = frames(&graph("spine-reference")).unwrap();
     assert!(
         images[1].matching(&images[FRAMES - 1]) < 0.99,
         "the edits left the image as it was"
@@ -80,9 +51,9 @@ fn edits_change_the_image() {
 /// the GPU.
 #[test]
 fn spines_follow_edits() {
-    let reference = set(&graph("spine-reference"), &[]);
+    let reference = graph("spine-reference");
     for name in ["spine", "spine-gpu", "spine-all-gpu"] {
-        assert_matches(&set(&graph(name), &[]), &reference, name);
+        assert_matches(&graph(name), &reference, name);
     }
 }
 
@@ -90,11 +61,12 @@ fn spines_follow_edits() {
 /// (a knob the component checks do not vary).
 #[test]
 fn faces_follow_edits() {
-    let reference = set(&graph("spine-reference"), &[]);
+    let reference = graph("spine-reference");
     for name in ["faces.rs", "faces-gpu", "faces-hardware"] {
-        assert_matches(&set(&graph(name), &[]), &reference, name);
+        assert_matches(&graph(name), &reference, name);
     }
-    let rebuilt = set(&graph("faces.rs"), &[("exposed", "update", 0.0)]);
+    let mut rebuilt = graph("faces.rs");
+    node_mut(&mut rebuilt, "exposed").knobs.push(("update".into(), 0.0));
     assert_matches(&rebuilt, &reference, "faces, rebuilt");
 }
 
@@ -103,14 +75,15 @@ fn faces_follow_edits() {
 /// component checks do not vary).
 #[test]
 fn top_surface_follows_edits() {
-    let reference = set(&graph("columns-reference"), &[("surface", "update", 0.0)]);
+    let mut reference = graph("columns-reference");
+    node_mut(&mut reference, "surface").knobs.push(("update".into(), 0.0));
     for name in [
         "columns",
         "columns-gpu",
         "heights",
         "heights-gpu",
     ] {
-        assert_matches(&set(&graph(name), &[]), &reference, name);
+        assert_matches(&graph(name), &reference, name);
     }
 }
 

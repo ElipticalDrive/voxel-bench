@@ -2,53 +2,18 @@
 //! an iterated edge, against the spine's reference, for several seed tile sizes (one pixel: no
 //! round after the first), views and a world edited every frame; on the CPU and with the
 //! rounds on the GPU (skipped where `gpu` cannot be opened).
-use mr_testing::{frame, graph, unopened};
-
-use mr_parts::image::Image;
-use mr_core::{Graph, Program};
+use mr_testing::{graph, images, knobbed};
 
 const SCREEN: [u32; 2] = [160, 100];
 
-/// `g` with the knobs set on the nodes of these ids (nodes not in `g` ignored).
-fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
-    let mut g = g.clone();
-    for &(node, knob, value) in knobs {
-        if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
-            n.knobs.push((knob.into(), value));
-        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node && i.name != "world") {
-            i.fields.push((knob.into(), value));
-        }
-    }
-    g
-}
-
-/// `count` frames of `g`, with the settings among `knobs` of the world fed to its input, or none
-/// where a device it needs cannot be opened.
-fn frames(g: &Graph, knobs: &[(&str, &str, f64)], count: usize) -> Vec<Image> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => {
-            eprintln!("SKIPPED: {e:?}");
-            return vec![];
-        }
-        Err(e) => panic!("{e:?}"),
-    };
-    for &(node, setting, value) in knobs {
-        if p.feeder.feeds(node) {
-            p.feeder.set(node, setting, value).unwrap();
-        }
-    }
-    (0..count)
-        .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
-        .collect()
-}
-
-fn assert_equal(knobs: &[(&str, &str, f64)], count: usize) {
-    let reference = frames(&set(&graph("spine-reference"), knobs), knobs, count);
+/// The frames of discovery on the CPU and the GPU each equal the spine reference's, `count` of
+/// them, the graphs given `knobs` (nodes not in a graph left out) and the world fed `world`.
+fn assert_equal(knobs: &[(&str, &str, f64)], world: &[(&str, &str, f64)], count: usize) {
+    let frames = |name: &str| images(&knobbed(&graph(name), knobs), world, SCREEN, count).unwrap_or_default();
+    let reference = frames("spine-reference");
     for name in ["discover", "discover-gpu"] {
-        let images = frames(&set(&graph(name), knobs), knobs, count);
-        for (k, (a, b)) in images.iter().zip(&reference).enumerate() {
-            assert_eq!(a.matching(b), 1.0, "{name}, frame {k}, knobs {knobs:?}");
+        for (k, (a, b)) in frames(name).iter().zip(&reference).enumerate() {
+            assert_eq!(a.matching(b), 1.0, "{name}, frame {k}, knobs {knobs:?}, world {world:?}");
         }
     }
 }
@@ -67,13 +32,13 @@ fn discovery_matches_the_reference() {
         for size in [1.0, 7.0, 64.0, 1000.0] {
             let mut knobs = view.to_vec();
             knobs.push(("seed", "size", size));
-            assert_equal(&knobs, 2);
+            assert_equal(&knobs, &[], 2);
         }
     }
 }
 
 #[test]
 fn discovery_follows_world_edits() {
-    assert_equal(&[("world", "edits", 24.0)], 6);
+    assert_equal(&[], &[("world", "edits", 24.0)], 6);
 }
 

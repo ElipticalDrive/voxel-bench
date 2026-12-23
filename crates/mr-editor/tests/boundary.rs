@@ -2,7 +2,7 @@
 //! go and their features, options, isolation and the check, all by the commands of a script.
 mod common;
 
-use common::{make, world_lines};
+use common::{make, until_shown as until, world_lines};
 use mr_testing::{unfed, edge_between, graph, rays, shown};
 use mr_testing::{built, edge_mut, end, show};
 use std::{
@@ -82,21 +82,6 @@ fn refused(e: &mut Editor, line: &str) -> String {
 
 fn open(e: &Editor) -> &Open {
     e.shown().unwrap()
-}
-
-/// Goes on, frames shown in a tile of `size`, until `done`.
-fn until(e: &mut Editor, size: [u32; 2], what: &str, done: impl Fn(&Editor) -> bool) {
-    let t = Instant::now();
-    loop {
-        e.graphs.iter_mut().for_each(|o| o.session.shown_at(size));
-        e.frame();
-        if done(e) {
-            return;
-        }
-        let log: Vec<&str> = e.log.iter().map(|l| l.text.as_str()).collect();
-        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {}: {log:?}", open(e).session.state());
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 const SIZE: [u32; 2] = [64, 40];
@@ -216,12 +201,21 @@ fn fed(e: &Editor) -> Vec<(String, String)> {
 }
 
 /// With several worlds and none chosen, each input a world could feed says so on its world line,
-/// which opens the one world chooser; a world picked there feeds every input it can, the second
-/// saying it is fed by the same world; another picked after replaces it for all; the graph runs.
+/// which opens the one world chooser, listing for each input exactly the worlds feeding it; a
+/// world picked there feeds every input it can, the second saying it is fed by the same world;
+/// another picked after replaces it for all; the graph runs.
 #[test]
 fn each_inputs_world_line_picks_the_one_world_for_every_input() {
     let mut e = unchosen(&two_worlds());
     let tests = mr_testing::tests_world();
+    let graph = open(&e).doc.graph().clone();
+    let listed = boundary::feeders(&graph, &e.library);
+    for input in ["sky", "world"] {
+        let ty = &graph.inputs.iter().find(|i| i.name == input).unwrap().ty;
+        let feeding: Vec<_> = e.library.feeding(ty).iter().map(|w| w.name).collect();
+        let offered: Vec<_> = listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == input)).map(|(w, _)| w.name).collect();
+        assert_eq!(offered, feeding, "{input}");
+    }
     let other = e.library.worlds.iter().map(|w| w.name).find(|w| *w != tests).expect("several worlds");
     for i in ["world", "sky"] {
         assert!(says(&lines(&e, i), "world: none chosen"), "{i}: {:?}", lines(&e, i));
@@ -239,27 +233,6 @@ fn each_inputs_world_line_picks_the_one_world_for_every_input() {
     // Another: it feeds both.
     make(&mut e, &[&format!("world {tests}")]);
     assert_eq!(fed(&e), these([tests, tests]));
-    settled(&mut e, SIZE);
-}
-
-/// The toolbar's one world chooser on a graph of two world inputs: each input some world feeds
-/// is listed with exactly the worlds feeding it; one picked feeds both inputs; the graph runs.
-#[test]
-fn the_world_chooser_feeds_every_world_input_of_a_graph() {
-    let mut e = editor(&two_worlds());
-    let tests = mr_testing::tests_world();
-    let graph = open(&e).doc.graph().clone();
-    let listed = boundary::feeders(&graph, &e.library);
-    for input in ["sky", "world"] {
-        let ty = &graph.inputs.iter().find(|i| i.name == input).unwrap().ty;
-        let feeding: Vec<_> = e.library.feeding(ty).iter().map(|w| w.name).collect();
-        let offered: Vec<_> = listed.iter().filter(|(_, fed)| fed.iter().any(|f| f == input)).map(|(w, _)| w.name).collect();
-        assert_eq!(offered, feeding, "{input}");
-    }
-    let other = listed.iter().map(|(w, _)| w.name).find(|w| *w != tests).expect("another world");
-    make(&mut e, &[&format!("world {other}")]);
-    let want = [("sky", other), ("world", other)].map(|(i, w)| (i.to_string(), w.to_string()));
-    assert_eq!(fed(&e), want.to_vec());
     settled(&mut e, SIZE);
 }
 

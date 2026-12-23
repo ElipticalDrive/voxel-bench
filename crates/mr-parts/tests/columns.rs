@@ -5,7 +5,7 @@
 //! here whole images over views and both ways of treating tilted cameras. The other graphs
 //! are smoke runs, their components checked against their types' references by the
 //! component checks.
-use mr_testing::{frame, graph, unopened};
+use mr_testing::{frame, graph, images, knobbed, unopened};
 
 use mr_parts::image::Image;
 use mr_core::{Builds, Graph, Options, Program};
@@ -14,46 +14,16 @@ use mr_testing::built;
 
 const SCREEN: [u32; 2] = [160, 100];
 
-fn set(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
-    let mut g = g.clone();
-    for &(node, knob, value) in knobs {
-        if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
-            n.knobs.push((knob.into(), value));
-        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node) {
-            i.fields.push((knob.into(), value));
-        }
-    }
-    g
-}
-
 /// Two frames of the image (the world arrives on the first), or `None` where the graph's
 /// devices cannot be opened.
 fn frames(g: &Graph) -> Option<Vec<Image>> {
-    let mut p = match Program::compile(g, &mr_parts::library()).map(mr_testing::fed) {
-        Ok(p) => p,
-        Err(e) if unopened(&e) => {
-            eprintln!("SKIPPED: {e:?}");
-            return None;
-        }
-        Err(e) => panic!("{e:?}"),
-    };
-    Some(
-        (0..2)
-            .map(|_| {
-                frame(&mut p, SCREEN).unwrap()
-                    .into_iter()
-                    .find(|(n, _)| n == "image")
-                    .unwrap()
-                    .1
-            })
-            .collect(),
-    )
+    images(g, &[], SCREEN, 2)
 }
 
 /// The share of pixels of graph `name` equal to graph `against`, worst of both frames.
 fn share_of(name: &str, against: &str, knobs: &[(&str, &str, f64)]) -> Option<f64> {
-    let reference = frames(&set(&graph(against), knobs))?;
-    let images = frames(&set(&graph(name), knobs))?;
+    let reference = frames(&knobbed(&graph(against), knobs))?;
+    let images = frames(&knobbed(&graph(name), knobs))?;
     Some(
         images
             .iter()
@@ -118,7 +88,7 @@ fn level_columns_of(name: &str) {
 fn an_output_of_no_pixels_is_an_image_of_none() {
     for name in ["columns", "columns-gpu"] {
         for tilt in [0.0, 1.0] {
-            let g = set(&graph(name), &[("march", "tilt", tilt)]);
+            let g = knobbed(&graph(name), &[("march", "tilt", tilt)]);
             let Some(whole) = frames(&g) else { break };
             let mut p = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed).unwrap();
             for size in [[5, 0], [0, 5], [0, 0]] {
@@ -181,7 +151,7 @@ fn tilted_camera_refused_when_exact() {
     for name in ["columns", "columns-gpu"] {
         let mut first = None;
         for options in [unfused, fused] {
-            let tilted = set(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
+            let tilted = knobbed(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
             let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options).map(mr_testing::fed) {
                 Ok(p) => p,
                 Err(e) if unopened(&e) => {
@@ -222,7 +192,7 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
     for name in ["columns", "columns-gpu"] {
         let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
             let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
-            let g = set(&graph(name), &[&view, knobs].concat());
+            let g = knobbed(&graph(name), &[&view, knobs].concat());
             match Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) {
                 Ok(mut p) => Some(frame(&mut p, SCREEN).map(|_| ()).map_err(|f| f.reason)),
                 Err(e) if unopened(&e) => None,
@@ -274,7 +244,7 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
     let other = worlds.iter().map(|w| w.0).find(|&w| w != mr_testing::tests_world()).unwrap();
     let knobs = [("view", "ty", 4.0), ("view", "shift", 0.0), ("view", "level", 1.0)];
     let run = |name: &str| -> Option<Vec<Image>> {
-        let g = set(&graph(name), &knobs);
+        let g = knobbed(&graph(name), &knobs);
         let p = match Program::compile(&g, &mr_parts::library()) {
             Ok(p) => p,
             Err(e) if unopened(&e) => return None,

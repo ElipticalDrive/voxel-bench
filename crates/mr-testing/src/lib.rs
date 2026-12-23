@@ -1033,3 +1033,37 @@ pub fn plantable(lib: &Library) -> (&'static str, usize) {
         })
         .expect("a technique with a state update to plant something in")
 }
+
+/// `g` with each `(node, knob, value)` set: a knob of the node of that id, else a field of the
+/// input node of that name; one naming neither is left out.
+pub fn knobbed(g: &Graph, knobs: &[(&str, &str, f64)]) -> Graph {
+    let mut g = g.clone();
+    for &(node, knob, value) in knobs {
+        if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
+            n.knobs.push((knob.into(), value));
+        } else if let Some(i) = g.inputs.iter_mut().find(|i| i.name == node) {
+            i.fields.push((knob.into(), value));
+        }
+    }
+    g
+}
+
+/// `count` frames of the output `image` of `g` at the frame size `s`, fed the tests' world, each
+/// `(input, setting, value)` of `settings` set first on the input the feeder feeds; `None` where
+/// a device `g` needs cannot be opened.
+pub fn images(g: &Graph, settings: &[(&str, &str, f64)], s: [u32; 2], count: usize) -> Option<Vec<Image>> {
+    let mut p = match Program::compile(g, &mr_parts::library()).map(fed) {
+        Ok(p) => p,
+        Err(e) if unopened(&e) => {
+            eprintln!("SKIPPED: {e:?}");
+            return None;
+        }
+        Err(e) => panic!("{e:?}"),
+    };
+    for &(input, setting, value) in settings {
+        if p.feeder.feeds(input) {
+            p.feeder.set(input, setting, value).unwrap();
+        }
+    }
+    Some((0..count).map(|_| frame(&mut p, s).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
+}

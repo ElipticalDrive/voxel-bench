@@ -12,14 +12,9 @@ use mr_core::check::Compared;
 use mr_core::{Graph, Program};
 
 
-/// The graph `name` with `knobs` set and the primary node's hits as an output too.
-fn graph(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
+/// The graph `name` with the primary node's hits as an output too.
+fn graph(name: &str) -> Graph {
     let mut g = mr_testing::graph(name);
-    for &(node, knob, value) in knobs {
-        if let Some(n) = g.nodes.iter_mut().find(|n| n.id == node) {
-            n.knobs.push((knob.into(), value));
-        }
-    }
     // The rays' hits: the output of the rays' edge into the node the graph shows.
     let rays = mr_testing::rays(&g).id.clone();
     let hits = g.edges.iter().find(|e| e.from.node == rays).expect("an edge out of the rays").from.clone();
@@ -44,15 +39,14 @@ fn program(g: &Graph) -> Option<Fed> {
     }
 }
 
-/// Compares `count` frames of every stored output of the hardware graph with the reference's;
-/// prints the scores and asserts no hit is in a wrong cell.
-fn assert_matches(name: &str, knobs: &[(&str, &str, f64)], screen: [u32; 2], count: usize, what: &str) {
-    let Some(mut ours) = program(&graph(name, knobs)) else {
+/// Compares `count` frames of every stored output of the hardware graph with the reference's,
+/// both fed the world at `settings`; prints the scores and asserts no hit is in a wrong cell.
+fn assert_matches(name: &str, settings: &[(&str, &str, f64)], screen: [u32; 2], count: usize, what: &str) {
+    let Some(mut ours) = program(&graph(name)) else {
         return;
     };
-    let mut theirs = program(&graph("spine-reference", knobs)).unwrap();
-    // Settings of the world fed to an input.
-    for &(node, setting, value) in knobs {
+    let mut theirs = program(&graph("spine-reference")).unwrap();
+    for &(node, setting, value) in settings {
         for p in [&mut ours, &mut theirs] {
             if p.feeder.feeds(node) {
                 p.feeder.set(node, setting, value).unwrap();

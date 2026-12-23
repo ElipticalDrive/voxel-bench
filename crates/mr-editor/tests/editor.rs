@@ -438,6 +438,18 @@ fn the_script_parses_every_command_it_documents() {
     }
 }
 
+/// Frames of `app` painted by `ctx`, given events, a sixtieth of a second apart: the texts each
+/// paints, each with where it is painted.
+fn frames(ctx: &egui::Context) -> impl FnMut(&mut App, Vec<egui::Event>) -> Vec<(String, egui::Rect)> + '_ {
+    let (t, mut time) = (Instant::now(), 0.0);
+    move |app, events| {
+        assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
+        time += 1.0 / 60.0;
+        std::thread::sleep(Duration::from_millis(1));
+        painted(app, ctx, time, events)
+    }
+}
+
 /// A frame of `app` drawn by `ctx`, given `events`; the texts it paints.
 fn drawn(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) -> String {
     painted(app, ctx, time, events).into_iter().map(|t| t.0 + "\n").collect()
@@ -795,13 +807,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let steps = script::parse(&format!("{}zoom 1.5 node {prim}\nwait compiled", world_lines("spine"))).unwrap();
     let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
     let t = Instant::now();
-    let mut time = 0.0;
-    let mut frame = |app: &mut App, events| {
-        assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        painted(app, &ctx, time, events)
-    };
+    let mut frame = frames(&ctx);
     // Where a text is drawn, the value of the knob left of its name.
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     let value = loop {
@@ -1583,14 +1589,7 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
     let steps = script::parse("check off\nwait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
     let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
-    let t = Instant::now();
-    let mut time = 0.0;
-    let mut frame = |app: &mut App, events| {
-        assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        painted(app, &ctx, time, events)
-    };
+    let mut frame = frames(&ctx);
     let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();
     let flown = loop {
         let texts = frame(&mut app, vec![]);
@@ -2472,14 +2471,7 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
     let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine"))).unwrap();
     let mut app = App::new(&["spine".to_string()], Some(Script::new(steps)));
-    let t = Instant::now();
-    let mut time = 0.0;
-    let mut frame = |app: &mut App, events| {
-        assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        painted(app, &ctx, time, events)
-    };
+    let mut frame = frames(&ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     // The value left of a row's name, on its line.
     let field = |texts: &[(String, egui::Rect)], name: &str| {
