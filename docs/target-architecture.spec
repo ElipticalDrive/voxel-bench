@@ -881,14 +881,13 @@ L5a o:11-30 may  all n: Node, x | "x is an input outside region(n), met while ru
 L6  o:11-30 must all p: Program | fails(p) => (fails(p) unless compiled_anew(p)) and restart_offered(p)   -- its state may be half-written
 
 ## Gates and isolation
-enum Isolation = Thread | WorkerProcess
+enum Isolation = WorkerProcess
 rel serialized(Any), through_network_stack(Gate), platform_specific(Any), needs_admin(Any)
 rel loss_safeguard(EdgeType), shared_server(Renderer, Renderer), forced_async(Edge)
 rel hangs(Any), timed_out_by(Any, Any), survives(Isolation, Any)
 fn gates : Edge -> {Gate}
 fn latency : Any -> Time
 fn frame_time : Frame -> Time
-fn isolation : Renderer -> Isolation
 
 I1  o  may    all e: Edge | "the value of e is bytes" => count(gates(e)) >= 0   -- in one place or several
 I1d o:12-01 must all e: Edge | gated(e) and "type(src(e)) has no stored form, and is not an open function crossing by the state it runs over" => refuses(Compiler, e)   -- TypeMismatch [L4]
@@ -911,9 +910,7 @@ I4a o:11-30 must all e: Edge, f: Frame | gated(e) and timing(e) = InFrame => wai
 I4b o:11-30 never some e: Edge, f: Frame | gated(e) and timing(e) = Async and waits_for(f, e)
 I4c o:11-30 may  all e: Edge | timing(e) = InFrame and "possible" => forced_async(e)   -- an option
 I4d o:12-02 must "a gate and the node it gives values to are together an asynchronous node with an asynchronous input: values a caller sets on an input led through a gate to an asynchronous edge each arrive once, in order, as many waiting as the edge's knob lets"
-I5  o  must   all r: Renderer | isolation(r) in Isolation and decides(User, isolation(r))   -- both remain choices; overruled 2026-12-22 by [R10]
 I5a o  accept survives(WorkerProcess, "any crash") and cost(WorkerProcess, "a copy of the world and frame transfers")
-I5b o  accept "a thread shares memory" and not survives(Thread, "a hard crash")
 I6  o:11-30 never some x | hangs(x) and timed_out_by(x, System)   -- a frame may take any time
 I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limit for a hanging worker")
 

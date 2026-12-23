@@ -34,9 +34,7 @@
   asynchronous input (owner, 2026-12-02). So values a caller sets on an input led through a
   gate to an asynchronous edge wait their turn as they would ungated: each arrives once, in
   order, as many waiting as the edge's knob lets.
-- A renderer is isolated by a worker process or by a thread. Both remain choices: a process
-  survives any crash and costs a copy of the world and frame transfers; a thread shares memory,
-  and a hard crash takes everything. (Overruled 2026-12-22: renderers run in worker processes,
-  see [The program](program.md).)
+- A renderer is isolated by its worker process (see [The program](program.md)): a process
+  survives any crash and costs a copy of the world and frame transfers.
 - A worker that hangs is not timed out by the system (a frame may take any time); a limit, if
   wanted, is the user's setting, never a number built in (owner, 2026-11-30).
