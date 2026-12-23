@@ -36,7 +36,7 @@ fn naming_testing(dir: &Path) -> Vec<String> {
 fn no_unit_test_reaches_mr_testing() {
     let crate_dir = root().join(PARTS);
     let mut found = vec![];
-    for dir in ["src", "components", "nodes", "edges", "apis", "worlds"] {
+    for &dir in ["src"].iter().chain(mr_parts::KINDS) {
         if crate_dir.join(dir).is_dir() {
             found.extend(naming_testing(&crate_dir.join(dir)));
         }

@@ -50,7 +50,7 @@ pub fn root() -> PathBuf {
 /// The parts under `root`: (kind directory, name, part directory).
 pub fn parts(root: &Path) -> Vec<(&'static str, String, PathBuf)> {
     let mut out = vec![];
-    for kind in ["components", "nodes", "edges", "apis", "worlds"] {
+    for &kind in mr_parts::KINDS {
         let Ok(entries) = fs::read_dir(root.join(PARTS).join(kind)) else {
             continue;
         };

@@ -202,3 +202,16 @@ fn the_core_names_no_image_colour_screen_or_pixel() {
     fs::write(planted.join("planted.rs"), "// the Screen of a frame\n").unwrap();
     assert_eq!(said_in(&planted).len(), 1);
 }
+
+/// The script making a new part knows every kind of part the library finds
+/// (`mr_parts::KINDS`, which the build script writes from its own list).
+#[test]
+fn the_new_part_script_knows_every_kind_of_part() {
+    let script = fs::read_to_string(root().join("scripts/new_component.py")).unwrap();
+    let line = script.lines().find(|l| l.starts_with("KINDS = ")).expect("KINDS in scripts/new_component.py");
+    let mut said: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+    let mut kinds = mr_parts::KINDS.to_vec();
+    said.sort();
+    kinds.sort();
+    assert_eq!(said, kinds, "scripts/new_component.py: {line}");
+}

@@ -22,8 +22,9 @@ use std::collections::BTreeSet;
 fn asked() -> (&'static str, String) {
     let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a part");
     let root = naming::root();
-    let kind = ["components", "nodes", "edges", "apis", "worlds"]
-        .into_iter()
+    let kind = mr_parts::KINDS
+        .iter()
+        .copied()
         .find(|k| root.join(naming::PARTS).join(k).join(&name).join("mod.rs").is_file())
         .unwrap_or_else(|| panic!("`{name}`: no directory crates/mr-parts/*/{name}/mod.rs"));
     (kind, name)

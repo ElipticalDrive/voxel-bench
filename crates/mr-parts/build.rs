@@ -24,13 +24,14 @@ fn main() {
     let mut frame_numbers = String::new();
     let mut worlds = String::new();
     let mut linked = String::new();
-    for (dir, kind) in [
+    let kinds = [
         ("edges", "EdgeType"),
         ("components", "Component"),
         ("nodes", "NodeType"),
         ("apis", "Api"),
         ("worlds", ""),
-    ] {
+    ];
+    for (dir, kind) in kinds {
         writeln!(code, "pub mod {dir} {{").unwrap();
         writeln!(linked, "mod {dir} {{").unwrap();
         for root in &roots {
@@ -122,6 +123,8 @@ fn main() {
     }
     writeln!(code, "}}").unwrap();
     writeln!(code, "/// Every renderer written as a Rust program (`programs/`), by name.\npub fn programs() -> Vec<Written> {{\n    vec![\n{programs}    ]\n}}").unwrap();
+    let dirs = kinds.map(|k| k.0);
+    writeln!(code, "/// The directories whose subdirectories with a `mod.rs` are parts, one per kind of part.\npub const KINDS: &[&str] = &{dirs:?};").unwrap();
     writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,
