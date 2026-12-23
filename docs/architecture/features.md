@@ -43,7 +43,15 @@
 - A feature is supported either by nodes of its own or within nodes (owner, 2026-11-30).
 - What a pipeline supports is declared for that graph, including its devices and node
   configuration. It is never asked for what it lacks, and reports name what was left out.
-- An unused feature is not built, bound or branched on.
+- An unused feature is not built, bound or branched on. (Overruled in part 2026-12-22: a feature
+  of a set switchable at run time, below, is built and branched on while switched off.)
+- A pipeline supporting a set of features should have a way to switch some or all of them on and
+  off without recompiling, so that they can be tried out (owner, 2026-12-22, stated as
+  probable). Redundant or near-redundant paths in the compiled output are accepted as long as
+  they are bounded. **◇** Folding removes what lies outside the set switchable at run time, not
+  everything the present request leaves unused; the set is stated with the pipeline. **◇** A
+  switch chooses between compiled paths, so no hot path carries a flag for it (see
+  [Speed](speed.md)).
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.
@@ -63,7 +71,8 @@
   - A knob may need recompilation, a different kind of knob and no less a knob (owner,
     2026-12-08): changing it is complete only once every node whose code it changes is
     recompiled. A feature supported or requested is such a knob, boolean in most cases
-    rather than generic (owner, 2026-12-08).
+    rather than generic (owner, 2026-12-08). (Overruled in part 2026-12-22: a feature of a set
+    switchable at run time, above, is requested by a knob needing no recompilation.)
   - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
     see [Colour](colour.md).
 - Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted; worded

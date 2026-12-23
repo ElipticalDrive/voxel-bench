@@ -180,6 +180,7 @@ O21a p is     "the kernel of older lines is a unit"
 O22 o:12-21 is "a split: a type's own way of dividing a value into pieces, joining them, and running work on pieces"
 O16 o  is     idealness(x, y) = "the degree, as a percentage, to which x matches what a guaranteed-correct reference y gives"
 O17 p  is     System = "everything outside the nodes that drives them: the compiler and what runs its output"
+O23 p  is     "folding, since 2026-12-22: removing what lies outside the features switchable at run time [F4a]"
 sort BackEnd
 
 ## The program
@@ -193,6 +194,18 @@ R5  o:12-21 must "a hard-compiled program of the system on each machine's CPU se
 R6  o:12-21 must "what calls the renderer is in charge; the system places work inside what it is given, never beyond it"
 R7  p  may    "an opaque part: Rust the system schedules but does not look into, neither fused, checked part by part, nor moved"
 R8  p  may    "a program rebuilds parts of its structure between values; a decision inside one value's making belongs to a part"
+R9  o:12-22 never "a renderer's code holds an entry point"
+R9a o:12-22 must "a renderer's code holds a struct of one fixed name, instantiated by a separate Rust project linking the renderer; so renderers are loaded and unloaded without recompiling"
+R9b p  must   "the struct implements a trait of the library building the structure from its fields; the project linking it is a small host made for each renderer; unloading a renderer ends its process"
+R10 o:12-22 must "the viewer (the GUI) does the work facing the user; one or more persistent background worker processes are responsible for the renderers linked into them and manage their state; a worker is the go-between for its renderer's inputs and outputs"
+R10a o:12-22 may "renderers run in containers, and running statistics are collected per process"
+R10b p is     "a worker is the hard-compiled program of the system [R5] for the renderers it links"
+R10c p must   "the statistics of a process tell the renderer's own time apart from the transfers"
+R11 o:12-22 must "a hot swap starts a new renderer process and gives it the old one's connections; a renderer's pieces are not swapped"
+R11a o:12-22 never "internal state or GPU memory passes from the old renderer process to the new"   -- their layouts may differ
+R11b o:12-22 must "of the connections by which inputs and outputs travel (the stream to the viewer's display widget, the incoming view data, file handles), those the contracts of both workers with the viewer state pass over; the old worker's others are deleted; those only the new one needs are created"
+R12 o:12-22 must "a swap is warm, mostly hot: the new worker renders a few values of its outputs before it is swapped in, so no large hitch shows"
+R12a p is     "the contract between the viewer and a worker is the program's declared boundary (its input and output nodes and their edge types); no second schema of it"
 
 ## The graph
 enum Timing = InFrame | Iterated | Late | Async
@@ -258,6 +271,8 @@ G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, 
 G9f o:11-30 must all n: OutputNode | "n carries any stored type; the program outside decides how to show or save it, a colour on a display by its own mapping (owner, 2026-12-08)"
 G9j o:12-07 must all n: OutputNode | "n is handed to its reader as words by default; a reader sharing the device n lives on may ask for it where it lives (the device's buffer, laid out in its type's stored form), and then it is not read back"
 G9k o:12-07 must all n: OutputNode | "n, asked for by nobody, is not read"
+G19 o:12-22 must "the view requests the format each output is given in; GPU memory shared between processes is one format it can request"
+G19a o:12-22 must "the transfers of inputs and outputs are asynchronous: nobody expects a value to arrive at a given time"
 G10 p  is     output_of(x, g) <=> x in "the image; state that affects later images; what the user asks to observe"
 G10a p must   all e: Edge | observed(e) or gated(e) => exists_in(e, compiled(g))
 G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, compiled(g))
@@ -886,7 +901,7 @@ I4a o:11-30 must all e: Edge, f: Frame | gated(e) and timing(e) = InFrame => wai
 I4b o:11-30 never some e: Edge, f: Frame | gated(e) and timing(e) = Async and waits_for(f, e)
 I4c o:11-30 may  all e: Edge | timing(e) = InFrame and "possible" => forced_async(e)   -- an option
 I4d o:12-02 must "a gate and the node it gives values to are together an asynchronous node with an asynchronous input: values a caller sets on an input led through a gate to an asynchronous edge each arrive once, in order, as many waiting as the edge's knob lets"
-I5  o  must   all r: Renderer | isolation(r) in Isolation and decides(User, isolation(r))   -- both remain choices
+I5  o  must   all r: Renderer | isolation(r) in Isolation and decides(User, isolation(r))   -- both remain choices; overruled 2026-12-22 by [R10]
 I5a o  accept survives(WorkerProcess, "any crash") and cost(WorkerProcess, "a copy of the world and frame transfers")
 I5b o  accept "a thread shares memory" and not survives(Thread, "a hard crash")
 I6  o:11-30 never some x | hangs(x) and timed_out_by(x, System)   -- a frame may take any time
@@ -925,6 +940,11 @@ F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its d
 F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
 F3b o  must   all x | "x is a report" => names(x, left_out(x))
 F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bound_in(f, g) or branched_on(f, g))
+              -- overruled in part 2026-12-22 by [F4a]: a feature of the switchable set is built and branched on while off
+F4a o:12-22 must "a pipeline supporting a set of features has a way to switch some or all of them on and off without recompiling, so they can be tried out"   -- stated as probable
+F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as long as they are bounded"
+F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline"
+F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths"   -- [S3]
 F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
 F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
 F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"
@@ -934,6 +954,7 @@ F5c o:12-07 never some n: Node, f: Feature | "the compiler makes n twice for f"
 F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a view input of g"
 F6n o:12-08 is "a knob may need recompilation, a different kind of knob and no less a knob: changing it is complete only once every node whose code it changes is recompiled"
 F6o o:12-08 is "a feature supported or requested is a knob needing recompilation [F6n], boolean in most cases rather than generic"
+              -- overruled in part 2026-12-22 by [F4a]: a feature of the switchable set is requested by a knob needing none
 F6p o:12-08 is "the headroom and the precision are knobs of the view needing recompilation [F6n]: a change of either is complete only once every node whose code it changes is recompiled"
 F6a o:12-07 must "support is a rule of every edge: every output states the features its value uses, every input those it supports; an edge joining an output using a feature to an input not supporting it makes the graph invalid, the reason at that edge; the same at every interface"
 F6b o:12-07 must "the statement is exhaustive: an edge type defines in one place the full set of features it can hold, and every port of that type states its support for each; a node leaving one unstated is not valid"
@@ -973,6 +994,14 @@ E4b p  must   all i: Input | "a state i fills started over" => "the core states 
 E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situation"
 E6  o  may    text_form(Graph)                                -- concise, convertible to and from the canvas
 E7  o:12-22 must "the editor edits a program's Rust source, with full Rust editing" and "existing libraries are used for it rather than reinvented"
+E8  o:12-22 must "the editor opens any Rust program at all that uses the library, with modules of its own, other libraries and any other code"
+E8a p  is     "a program is a cargo package (a lone .rs file a package of one), built by cargo against this checkout's library and run in a worker process [R10]; opening it runs its code and needs the Rust toolchain at run time"
+E8b p  must   "on the canvas the editor edits what the structure recorded places for: a node made by a plain call in its source line; one made in a loop, by a helper or from data is shown with its place and edited in the source pane; knobs stay live without a rebuild"
+E9  o:12-22 must "every view the editor deals with is treated alike; routing views to viewing areas is a feature of the editor; a renderer knows only that the view requests its outputs, not how they are used"
+E9a o:12-22 must "the editor changes the view by itself to switch off the features no visible view uses"
+E10 o:12-22 may "several output views of one renderer, the user choosing the pane each is in"   -- one plausible design: each pane a docking bar of views, dragged between them
+E11 o:12-22 is "renderers side by side serve visual quality, not speed: telling whether two renderers give images of similar quality and how they differ"
+E11a p must   "timings are taken one worker at a time: workers sharing a GPU disturb each other's timings"
 
 ## Keeping to this document
 rel changes(Any, Any), grants_exception(Any), differs(Any), violation(Any), by_design(Any)

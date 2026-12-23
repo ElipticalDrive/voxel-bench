@@ -56,7 +56,7 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 | **Compiler** | What turns a graph into a compiled program. |
 | **Compiled program** | The compiler's output. Always named in full, never *program* alone. |
 | **Fused region** | Nodes compiled together into one piece of code. |
-| **Folding** | The compiler removing everything the current request does not need. |
+| **Folding** | The compiler removing everything the current request does not need. **◇** Since 2026-12-22, what lies outside the features switchable at run time (see [Features](features.md)). |
 | **Scheduler** | The part of the system deciding what runs when and on which unit. |
 | **Check** | A test of a graph's validity before compilation; a failed check is a refusal. |
 

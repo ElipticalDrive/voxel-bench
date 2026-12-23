@@ -23,3 +23,28 @@
   device.
 - **◇** A program may rebuild parts of its structure between values, as a knob needing
   recompilation does; a decision inside the making of one value belongs to a part.
+
+**The renderer, its worker and the viewer.**
+
+- A renderer's code holds no entry point. It holds a struct of one fixed name, which a separate
+  Rust project linking the renderer instantiates; so renderers are loaded and unloaded without
+  recompiling anything (owner, 2026-12-22). **◇** The struct implements a trait of the
+  library that builds the structure from its fields; the project linking it is a small host
+  made for each renderer, and unloading the renderer ends its process.
+- The viewer (the GUI) does the work facing the user. One or more background worker processes,
+  running persistently, are responsible for the renderers linked into them and manage their
+  state; a worker is the go-between for its renderer's inputs and outputs. So renderers can be
+  run in containers, and running statistics are collected per process (owner, 2026-12-22).
+  **◇** A worker is the hard-compiled program of the system for the renderers it links.
+  **◇** The statistics of a process tell the renderer's own time apart from the transfers.
+- A hot swap swaps processes, not a renderer's pieces: a new renderer process is started and
+  given the old one's connections (owner, 2026-12-22). No internal state and no GPU memory passes
+  from one to the other, their layouts may differ; what passes are the connections by which
+  inputs and outputs travel, such as the stream to the viewer's display widget, the incoming view
+  data and file handles. Only those that the contracts of both workers with the viewer state pass
+  over; those of the old worker that the new one cannot receive are deleted, and those the new
+  one needs that the old one lacks are created (owner, 2026-12-22).
+- A swap is warm, mostly hot: the new worker renders a few values of its outputs before it is
+  swapped in, so the output shows no large hitch (owner, 2026-12-22).
+- **◇** The contract between the viewer and a worker is the program's declared boundary (its
+  input and output nodes and their edge types); there is no second schema of it.

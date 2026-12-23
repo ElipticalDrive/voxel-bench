@@ -53,6 +53,11 @@
   lives on may ask for it where it lives (the device's buffer, laid out in its type's stored
   form), and then it is not read back; an output nobody asked for is not read (owner,
   2026-12-07).
+- The view is in charge of the format of the outputs: it requests the format each output is
+  given in, and GPU memory shared between processes is one format it can request (owner,
+  2026-12-22).
+- The transfers of inputs and outputs are asynchronous: nobody expects a value to arrive at a
+  given time (owner, 2026-12-22).
 - **◇** What counts as an output: the image, state that affects later images, and whatever the
   user asks to observe. Observing or gating an edge makes it exist; otherwise it may vanish in
   compilation. Timings are measurements, not outputs.
