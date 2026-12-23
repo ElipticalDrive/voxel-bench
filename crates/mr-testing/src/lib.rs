@@ -1052,3 +1052,19 @@ pub fn together(g: &mut Graph, lib: &mut Library) {
     g.groups.push(GroupSpec { name: "together".into(), ty: TOGETHER.into(), members, places: Default::default() });
     g.outputs = vec![("o".into(), End { node: "together".into(), port: INPUT_PORT.into() })];
 }
+
+/// The binary `multirenderer`, built in a target directory of its own (built in the test's,
+/// its libraries would replace those the test runs with, built with other features); `None`:
+/// it could not be.
+pub fn binary() -> Option<std::path::PathBuf> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let target = std::path::Path::new(root).join("target/boundary/build");
+    let built = std::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
+        .args(["build", "-q", "--bin", "multirenderer", "--profile", "verify", "--target-dir"])
+        .arg(&target)
+        .current_dir(root)
+        .status()
+        .ok()?;
+    let bin = target.join(format!("verify/multirenderer{}", std::env::consts::EXE_SUFFIX));
+    (built.success() && bin.exists()).then_some(bin)
+}

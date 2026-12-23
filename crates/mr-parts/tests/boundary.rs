@@ -425,21 +425,6 @@ fn a_graph_without_the_look_cannot_shade() {
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
 }
 
-/// The binary `multirenderer`, built in a target directory of its own (built here, its
-/// libraries would replace those this test runs with, built with other features); `None`: it
-/// could not be.
-fn binary() -> Option<std::path::PathBuf> {
-    let target = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/boundary/build"));
-    let built = Command::new(env::var("CARGO").unwrap_or("cargo".into()))
-        .args(["build", "-q", "--bin", "multirenderer", "--profile", "verify", "--target-dir"])
-        .arg(&target)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .status()
-        .ok()?;
-    let bin = target.join(format!("verify/multirenderer{}", env::consts::EXE_SUFFIX));
-    (built.success() && bin.exists()).then_some(bin)
-}
-
 /// The same renderer, unchanged, run with its output connected to nothing, to a words file,
 /// to an image file and (where a display exists) to a window: by the program here through
 /// `sink`, and by `multirenderer run` with `OUTPUT=SINK` arguments (the renderer in a worker
@@ -491,7 +476,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     assert_eq!(shot[0].words, headless.words, "the window's renderer");
 
     // By the binary, the renderer as it is.
-    let Some(bin) = binary() else {
+    let Some(bin) = mr_testing::binary() else {
         panic!("the binary multirenderer could not be built");
     };
     let out = |connection: &str, display: bool| {

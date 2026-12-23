@@ -128,21 +128,12 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
 }
 
-/// `multirenderer show` lists each output's supported and left-out features; built in the
-/// target directory the boundary tests build it in.
+/// `multirenderer show` lists each output's supported and left-out features.
 #[test]
 fn show_lists_each_outputs_features() {
-    let target = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/boundary/build"));
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let built = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
-        .args(["build", "-q", "--bin", "multirenderer", "--profile", "verify", "--target-dir"])
-        .arg(&target)
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(built.success());
+    let bin = mr_testing::binary().expect("the binary `multirenderer` built");
     let show = |field: Option<&str>| {
-        let out = Command::new(target.join("verify/multirenderer")).args(["show", "spine"]).args(field).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
+        let out = Command::new(&bin).args(["show", "spine"]).args(field).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
         said
