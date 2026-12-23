@@ -16,6 +16,14 @@ Edges may run in both directions and form cycles.
     2026-12-22). Each part making outputs is made at its own pace; the owner groups the
     outputs that must arrive together. An output with nothing new holds the last value that
     arrived, the empty value of its type before the first (owner, 2026-12-23).
+  - A type may state that its values are changes: a part running less often than they arrive
+    then receives every one, in order, and not only the last (owner, 2026-12-23).
+  - Long work can be interrupted to handle a call, so that each part defines how it deals with
+    work longer than the period of its updates (owner, 2026-12-23). **◇** The interruption is
+    cooperative: Rust cannot stop running code safely from outside, nor a GPU a dispatch, so
+    the part asks, at points of its own choosing, whether a newer value waits, and goes on,
+    starts anew or takes it in. A part that says nothing finishes its work first and pays
+    nothing.
   - Reading a joined value asks no alignment of the reader: "The joining is about providing an
     output with guaranteed alignment. It is safe for everything to read from it at whatever
     time asynchronously if they don't need that guarantee to be honored. This is the way I see

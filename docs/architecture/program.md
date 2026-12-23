@@ -25,6 +25,13 @@
   among the parts as an opaque part, joined to them by edges like any other: it is scheduled
   but not looked into, so it is neither fused, nor checked part by part, nor moved to another
   device.
+- One program stands for one structure; which component a node runs and where it runs are named
+  settings given to the program (on a command line, `shade=soft_shadows walk.place=gpu`), not
+  another program (owner, 2026-12-23). **◇** Two programs build the same structure when they
+  hold the same nodes, by name and node type, joined by the same edges. The component of a node,
+  its unit and its knobs' values are not part of the structure, nor is which of its node type's
+  inputs the chosen component reads: an input nothing reads costs nothing. A node more or less,
+  another node type or another edge is another structure, and another program.
 - **◇** A program may rebuild parts of its structure between values, as a knob needing
   recompilation does; a decision inside the making of one value belongs to a part.
 

@@ -58,7 +58,8 @@
   its own combination of the set: the present one and those a single switch away, never every
   combination. **◇** A switch chooses between compiled paths, so no hot path carries a flag for
   it (see [Speed](speed.md)): the program compiled for the combination switched to takes over
-  what runs.
+  what runs. A switchable feature may be built in as long as it costs nothing while the program
+  runs; a reasonable growth of the build is not counted as a cost (owner, 2026-12-23).
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.

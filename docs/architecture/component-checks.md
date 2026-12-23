@@ -8,9 +8,12 @@
   open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
   its type's reference instead of failing someone else's.
-- A generator's type states, as metadata, whether components are scored on its samples only as
-  the first of its port type or always (`samples: first|every`); one generic rule reads it
-  (owner, 2026-12-10).
+- An edge type supplies its own generators (owner, 2026-12-23). One of them is its simple
+  reference generator, which feeds a set of test cases picked by hand to try the various
+  behaviours, rather than generating cases. In a check every input is fed by its type's
+  reference generator, while one input at a time is tried against the type's other generators
+  (owner, 2026-12-23): inputs add up, they never multiply. **◇** A fault seen only in a mix of
+  two inputs' generators is found by adding the case to a type's picked cases.
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).
@@ -25,11 +28,7 @@
   setting; what fed it is not recorded. Its inputs are a sequence derived deterministically
   from that name and the node type's declared inputs (or stated by the type), so the
   generators and procedures are the same for a given name, and adding, changing or removing a
-  generator renames no check and adds none: "What if we simply don't record what a node takes
-  input from during a test - what if every node defines its own testing sequence, or has its
-  testing sequence derived in a way that is deterministic. That way a test is just a test and
-  the specific generators and procedures are the same for a given test name." (owner,
-  2026-12-23).
+  generator renames no check and adds none (owner, 2026-12-23).
 - A reference may state, beside the contract a component is held to (its own steps, each
   rounded as the component's arithmetic rounds), the truth it approximates (the same worked
   without that rounding); the component's record also says the largest distance from the

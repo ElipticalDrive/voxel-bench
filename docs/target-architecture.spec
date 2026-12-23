@@ -200,6 +200,8 @@ R6  o:12-21 must "what calls the renderer is in charge; the system places work i
 R7  p  may    "an opaque part: Rust the system schedules but does not look into, neither fused, checked part by part, nor moved"
 R7a o:12-22 may "a program defines components of its own: the structure takes such a component value, which the host adds to the library it compiles with; it meets the same checks as a library component"
 R7b o:12-22 is "an opaque part comes later, if ever"
+R7c o:12-23 must "one program stands for one structure; the component a node runs and where it runs are named settings given to the program, not another program"
+R7d p  is     "the same structure: the same nodes, by name and node type, joined by the same edges; a node's component, unit, knob values and which declared inputs its component reads are no part of it"
 R8  p  may    "a program rebuilds parts of its structure between values; a decision inside one value's making belongs to a part"
 R9  o:12-22 never "a renderer's code holds an entry point"
 R9a o:12-22 must "a renderer's code holds a struct of one fixed name, instantiated by a separate Rust project linking the renderer; so renderers are loaded and unloaded without recompiling"
@@ -342,6 +344,9 @@ G11b o:12-21 must "everything asynchronous as far as possible: nothing aware of 
 G11c o:12-21 never "a part given the role of providing a clock"
 G11d o:12-21 must "data that should arrive associated, and can be guaranteed to, is marked as one group and compiled so"
 G11e p  is    "a group is a type whose members travel together; members made by different parts are assembled by one joining part, the only place that waits"
+G11x o:12-23 may "a type states that its values are changes: a part running less often than they arrive receives every one, in order, not only the last"
+G11y o:12-23 must "long work can be interrupted to handle a call, so that each part defines how it deals with work longer than the period of its updates"
+G11z p  is     "the interruption is cooperative: the part asks at points of its own choosing whether a newer value waits, and goes on, starts anew or takes it in; a part saying nothing finishes first and pays nothing"
 G11f o:12-21 must "readers wait as little as possible; several parts may share a process, where one has execution at a time"
 G11g p  must  "the runtime schedules: a part runs when the inputs it needs are there, on its unit's cores; async serves the waiting kinds of work"
 G11h p  must  "a chain whose parts provably run in lockstep is collapsed into one synchronous block, fused by the rules of fusion"   -- agreed by the owner 2026-12-21
@@ -807,7 +812,8 @@ Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against i
               -- a top surface filling overhangs, a coarser level of detail
 Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, fails"
 Q11k o:12-23 must "a check is its name: the component, its reference, the API and device it runs on, its setting; what fed it is not recorded; its inputs are a sequence derived deterministically from that name and the node type's declared inputs (or stated by the type), so the generators and procedures are the same for a given name, and adding, changing or removing a generator renames no check and adds none"
-Q11s o:12-10 must "a generator's type states, as metadata, whether components are scored on its samples only as the first of its port type or always (samples: first|every); one generic rule reads it"
+Q11s o:12-23 must "an edge type supplies its own generators, one of them its simple reference generator: a set of cases picked by hand; in a check every input is fed by its type's reference generator while one input at a time is tried against the type's other generators"   -- a sum, never a product
+Q11t p  must   "a fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases"
 Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check by itself and may not grow"
 Q11b p may    "a function run once a frame states that the state it writes only chooses among samplings the checks hold equally good; no check demands that losing an update of it lower a score; the check runs the technique with that state at several values and requires their scores to agree within a spread the function states"
               -- a frame counter choosing a jitter, or the phase of a checkerboard
@@ -960,6 +966,7 @@ F4a o:12-22 must "a pipeline supporting a set of features has a way to switch so
 F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as long as they are bounded"
 F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline, by knobs of the view; its paths are kept compiled as programs each folded for its combination: the present one and those a single switch away, never every combination"
 F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]
+F4e o:12-23 may "a switchable feature is built in as long as it costs nothing while the program runs; a reasonable growth of the build is no cost"
 F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
 F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
 F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"
