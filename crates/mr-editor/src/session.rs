@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Builds, Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement};
+use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement};
 use mr_parts::{
     chain::{Chain, Effect},
     flown::Pose,
@@ -58,21 +58,8 @@ impl Default for Launch {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
             let mut command = Command::new(me);
             command.arg("worker").stdout(std::process::Stdio::null());
-            let Options { fuse, builds, swap_checks, for_machine, gates_async, skip_unchanged, join_on_device, write_changed,
-                time_functions, deterministic } = *options;
-            let flags = [
-                (!fuse, "--unfused"),
-                (builds == Builds::Wait, "--wait-builds"),
-                (!for_machine, "--baseline-builds"),
-                (gates_async, "--gates-async"),
-                (!skip_unchanged, "--run-unchanged"),
-                (!join_on_device, "--join-on-host"),
-                (!write_changed, "--write-whole"),
-                (time_functions, "--time-functions"),
-                (deterministic, "--deterministic"),
-            ];
-            command.args(flags.iter().filter(|f| f.0).map(|f| f.1));
-            command.arg(format!("--swap-checks={swap_checks}"));
+            // Each option that is not at its default, as the worker's command line takes it.
+            command.args(options.changed().map(|(name, value)| format!("--option={name}={value}")));
             Ok(command)
         })
     }

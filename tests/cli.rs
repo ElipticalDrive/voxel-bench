@@ -78,13 +78,13 @@ fn multirenderer(args: &[&str]) -> (bool, String, String) {
 #[test]
 fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     for (args, has) in [
-        (&["show", "spine", "--bogus"][..], "--unfused"),
+        (&["show", "spine", "--bogus"][..], "--option=NAME=VALUE"),
         (&["run", "spine", "--bogus=3"], "--reference=GRAPH"),
         (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
         (&["time", "spine", "--seconds=3"], "--judge"),
         (&["time", "spine", "--stretch=3"], "--judge"),
         (&["time", "spine", "--speed=3"], "--judge"),
-        (&["parts", "--unfused"], "none"),
+        (&["parts", "--option=fuse=off"], "none"),
         (&["--bogus"], "none"),
     ] {
         let (ok, _, said) = multirenderer(args);
@@ -92,7 +92,7 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
         assert!(!ok && said.contains(&format!("no option `{name}`")) && said.contains(has), "{args:?}: {said}");
     }
     // Options it has are not refused.
-    let (_, _, said) = multirenderer(&["show", "spine", "--unfused"]);
+    let (_, _, said) = multirenderer(&["show", "spine", "--option=fuse=off"]);
     assert!(!said.contains("no option"), "{said}");
     // A flight's are fly's, a number that is none refused before any window opens.
     for option in ["--pitch-limit=-1", "--mouse=x", "--look=x", "--speed=x", "--fast=x"] {

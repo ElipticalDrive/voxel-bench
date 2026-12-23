@@ -6,7 +6,7 @@ mod window;
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{
-    Builds, Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Options, Program, Renderer, Unmade, Worker, compile::Output, kept_limit,
+    Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Options, Program, Renderer, Unmade, Worker, compile::Output, kept_limit,
     remove_kept,
     worker,
 };
@@ -146,31 +146,7 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                others named as not shown
   --OPTION (anywhere)                          an option the command does not have is refused,
                                                naming it and the options the command has
-  --unfused (anywhere)                         compile with fusion off
-  --wait-builds (anywhere)                     build fused code before the first frame (default:
-                                               run at once unfused, fused code swapped in when built;
-                                               `time` always waits for it before timing)
-  --swap-checks=N (anywhere)                   frames on which fused code is compared with the
-                                               unfused before it replaces it (default 1; 0: none)
-  --baseline-builds (anywhere)                 build for any machine of this architecture
-                                               (default: for this one, with its own instruction
-                                               set)
-  --gates-async (anywhere)                     make every gated in-frame edge asynchronous where
-                                               its input takes asynchronous edges (`show` says
-                                               which it changed and which it could not, and why)
-  --run-unchanged (anywhere)                   run every function in every frame (default: a pure
-                                               function reading what it read when it last ran is
-                                               skipped, its outputs keeping their values)
-  --join-on-host (anywhere)                    read each round's value back and join it on the host
-                                               (default: joined on the device holding it, where its
-                                               back end can)
-  --write-whole (anywhere)                     upload a value sent to a device whole (default: only
-                                               the words changed since it was last written)
-  --time-functions (anywhere)                  measure the wall time of each function a frame runs
-                                               in the process's own code (Status times)
-  --deterministic (anywhere)                   run the producers of asynchronous edges in a fixed
-                                               order after each run of the caller's part (default:
-                                               each whenever what it needs is there)
+@OPTIONS@
   --cap=FPS (anywhere)                         time and fly: the next frame asked for when the last
                                                has finished and the next period of a fixed grid
                                                begins (fly: C cycles caps); time --want caps at
@@ -209,16 +185,7 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
 /// The options each command has: the option as written (`=VALUE` where it takes one), and the
 /// commands it is given to (`worker` is what `run` and `fly` start with every option given).
 const OPTIONS: &[(&str, &[&str])] = &[
-    ("--unfused", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--wait-builds", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--swap-checks=N", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--baseline-builds", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--gates-async", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--run-unchanged", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--join-on-host", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--write-whole", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--time-functions", &["run", "show", "compare", "fly", "time", "worker"]),
-    ("--deterministic", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--option=NAME=VALUE", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--world=NAME", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
@@ -260,19 +227,31 @@ fn check_options(command: &str, given: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `--unfused` was given.
-fn unfused() -> bool {
-    std::env::args().any(|a| a == "--unfused")
+/// The compile options given as `--option=NAME=VALUE` (each a name of [`Options::KNOBS`],
+/// VALUE a number or the name of a mode, e.g. `--option=fuse=off`), the rest defaults.
+fn options() -> Result<Options, String> {
+    std::env::args().filter_map(|a| a.strip_prefix("--option=").map(str::to_string)).try_fold(Options::default(), |o, a| o.with_word(&a))
 }
 
-/// Whether `--gates-async` was given.
-fn gates_async() -> bool {
-    std::env::args().any(|a| a == "--gates-async")
+/// What the usage says of the compile options, made from [`Options::KNOBS`].
+fn option_help() -> String {
+    let mut text = String::from(
+        "  --option=NAME=VALUE (anywhere)               a compile option, as often as there are options to\n\
+         \x20                                              set (VALUE: a number, or the name of a mode); the rest\n\
+         \x20                                              have their defaults:",
+    );
+    for d in Options::KNOBS {
+        let default = d.knob.modes.iter().find(|m| m.value == d.knob.default).map_or(d.knob.default.to_string(), |m| m.name.to_string());
+        let values = d.knob.modes.iter().map(|m| m.name).collect::<Vec<_>>().join("|");
+        let values = if values.is_empty() { "N".to_string() } else { values };
+        text.push_str(&format!("\n    {}={values} (default {default}): {}", d.knob.name, d.knob.doc));
+    }
+    text
 }
 
-/// Whether `flag` was given.
-fn given(flag: &str) -> bool {
-    std::env::args().any(|a| a == flag)
+/// The usage, with the compile options listed.
+fn usage() -> String {
+    USAGE.replace("@OPTIONS@", &option_help())
 }
 
 /// Whether `--no-check` was given.
@@ -318,11 +297,6 @@ fn isolated(name: &str) -> Result<Box<dyn Isolated>, String> {
     let connection = |a: &String| sink::connections(std::slice::from_ref(a)).is_ok_and(|c| !c.is_empty());
     command.args(std::env::args().skip(1).filter(|a| (a.starts_with("--") || a.contains('=')) && a != "--process" && !connection(a)));
     Ok(Box::new(Worker::start(name, command, name)))
-}
-
-/// Whether `--baseline-builds` was given.
-fn baseline_builds() -> bool {
-    std::env::args().any(|a| a == "--baseline-builds")
 }
 
 /// Lists what each API of the library keeps of its builds, removing it all first if `clear`.
@@ -386,19 +360,6 @@ fn remove_builds(keys: &[String]) -> Result<(), String> {
         0 => Ok(()),
         n => Err(format!("{n} builds not removed")),
     }
-}
-
-/// Whether `--wait-builds` was given.
-fn wait_builds() -> bool {
-    std::env::args().any(|a| a == "--wait-builds")
-}
-
-/// `--swap-checks=N`, if given.
-fn swap_checks() -> Result<Option<u32>, String> {
-    std::env::args()
-        .find_map(|a| a.strip_prefix("--swap-checks=").map(str::to_string))
-        .map(|n| n.parse().map_err(|_| format!("bad `--swap-checks={n}`")))
-        .transpose()
 }
 
 /// The number `word` of `NODE.KNOB=word`.
@@ -473,7 +434,7 @@ fn compile(name: &str) -> Result<(Graph, Program), Unmade> {
 /// `graph`, named `path`, compiled with the options and knobs given: a field of an input node
 /// is given before, as one may say what is compiled (a feature its view requests).
 fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
-    compile_graph_timed(path, graph, given("--time-functions"))
+    compile_graph_timed(path, graph, options()?.time_functions)
 }
 
 /// [`compile_graph`], with each function and part of a frame timed when `timed`.
@@ -482,22 +443,7 @@ fn compile_graph_timed(path: &str, graph: &Graph, timed: bool) -> Result<Program
     let program = Program::compile_with(
         &graph,
         &mr_parts::library(),
-        Options {
-            fuse: !unfused(),
-            builds: if wait_builds() {
-                Builds::Wait
-            } else {
-                Builds::Background
-            },
-            swap_checks: swap_checks()?.unwrap_or(Options::default().swap_checks),
-            for_machine: !baseline_builds(),
-            gates_async: gates_async(),
-            skip_unchanged: !given("--run-unchanged"),
-            join_on_device: !given("--join-on-host"),
-            write_changed: !given("--write-whole"),
-            time_functions: timed,
-            deterministic: given("--deterministic"),
-        },
+        Options { time_functions: timed, ..options()? },
     )
     .map_err(|errs| {
         let lines: Vec<String> = errs.iter().map(|e| format!("  {e}")).collect();
@@ -1249,22 +1195,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             if let Some(record) = paced::judging() {
-                let mut options = vec![
-                    if unfused() { "unfused" } else { "fused" },
-                    if baseline_builds() { "baseline builds" } else { "builds for this machine" },
-                    if gates_async() { "gates async" } else { "gates as written" },
-                    if cfg!(debug_assertions) { "debug assertions on" } else { "debug assertions off" },
-                ];
-                // Named only when off, so runs with them on are compared with those recorded
-                // before they were options.
-                let off = [
-                    ("--run-unchanged", "unchanged run"),
-                    ("--join-on-host", "rounds joined on the host"),
-                    ("--write-whole", "values written whole"),
-                    ("--time-functions", "functions timed"),
-                    ("--deterministic", "deterministic schedule"),
-                ];
-                options.extend(off.iter().filter(|(flag, _)| given(flag)).map(|o| o.1));
+                // Each option says what it has, those named only when changed last, so runs with
+                // them at their defaults are compared with those recorded before they were options.
+                let given = options()?;
+                let said = |d: &mr_core::compile::OptionDecl| d.says[((d.get)(&given) != d.knob.default) as usize];
+                let mut options: Vec<&str> =
+                    Options::KNOBS.iter().filter(|d| !d.says[0].is_empty()).map(said).collect();
+                options.push(if cfg!(debug_assertions) { "debug assertions on" } else { "debug assertions off" });
+                options.extend(Options::KNOBS.iter().filter(|d| d.says[0].is_empty()).map(said).filter(|w| !w.is_empty()));
                 let measured = paced::Measured {
                     path: &args[1],
                     graph: &graph(&args[1])?,
@@ -1323,14 +1261,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 other => return Err(format!("no yardstick `{other}`")),
             }
         }
-        _ => return Err(USAGE.into()),
+        _ => return Err(usage()),
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
     if std::env::args().skip(1).any(|a| a == "--help" || a == "-h" || a == "help") {
-        println!("{USAGE}");
+        println!("{}", usage());
         return ExitCode::SUCCESS;
     }
     let args: Vec<String> = std::env::args()

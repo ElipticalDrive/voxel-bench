@@ -520,7 +520,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
     assert!(process_out.status.success(), "{}", String::from_utf8_lossy(&process_out.stderr));
     assert_eq!(sink::words_of(&std::fs::read(dir.join("bin/process.words")).unwrap()), *headless.words, "the words file from a worker process");
     // Unconnected and no display: the image file, as the program here writes it.
-    let headless_default = out("--unfused", false);
+    let headless_default = out("--option=fuse=off", false);
     assert!(headless_default.status.success(), "{}", String::from_utf8_lossy(&headless_default.stderr));
     assert!(std::fs::read(dir.join("bin/image.ppm")).unwrap() == ppm, "the binary's default image file");
     if sink::display() {

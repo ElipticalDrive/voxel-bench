@@ -21,10 +21,8 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
 - `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
   `time` and `fly` take a shipped renderer's name (`spine`; `fly` opens a window to fly in, its speeds and limits
-  options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options, each
-  turning a default off or on, are `--unfused`, `--wait-builds`, `--swap-checks=N`,
-  `--baseline-builds`, `--gates-async`, `--run-unchanged`, `--join-on-host`, `--write-whole`,
-  listed with `multirenderer` alone); `builds` lists the
+  options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options are
+  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer` alone); `builds` lists the
   builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
   4 GB by default).
 
