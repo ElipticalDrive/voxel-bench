@@ -11,7 +11,7 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use mr_core::{
-    Access, EdgeOf, Extent, Domain, FnDecl, Io, MetaField, NodeType, Out, Port, Read, Vec3, Write,
+    Access, Members, EdgeOf, Extent, Domain, FnDecl, Io, MetaField, NodeType, Out, Port, Read, Vec3, Write,
 };
 
 pub fn node_type() -> NodeType {
@@ -85,15 +85,15 @@ pub(crate) fn surface_seen<S: Set>(
     }
 }
 
-/// Runs a node's rows with hits holding `S`, made with the features `F`: `shade(px, hit, list,
-/// features, pictures)` per pixel, read from [`ports`], written to the output `colour`.
-pub fn run<S: Set, F: Set>(
-    io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &[materials::Material], &F, Option<&Textures>) -> Rgb,
+/// Runs a node's rows with hits holding `S`, made with the features `features`: `shade(px, hit,
+/// list, features, pictures)` per pixel, read from [`ports`], written to the output `colour`.
+pub fn run<S: Set, F: Members>(
+    io: &mut Io, features: F, shade: impl Fn([u32; 2], &Hit<S>, &[materials::Material], &F, Option<&Textures>) -> Rgb,
 ) {
     let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
     let list: &materials::Value = io.input(2);
-    let f = F::NONE.with::<sky::Lit>(|| *io.input::<Lights>(3));
-    let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(4));
+    let f = features.with::<sky::Lit>(|| *io.input::<Lights>(3));
+    let pics = f.holds::<Textured>().then(|| &**io.input::<pictures::Value>(4));
     let (extent, rows) = (io.extent, io.rows);
     let row = hits.rows(extent[0], rows);
     let w = extent[0] as usize;

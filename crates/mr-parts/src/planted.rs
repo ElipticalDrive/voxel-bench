@@ -1175,9 +1175,7 @@ pub mod relay {
 /// and, made with `gleam`, 100 times its input `gleam` (each input existing only with its
 /// feature, read at the pixel's own index).
 pub mod glint {
-    use std::marker::PhantomData;
-
-    use mr_core::{DynNode, ElementPart, Io, Knobs, PickParts, Set, TypePart, holds};
+    use mr_core::{Chosen, DynNode, ElementPart, Io, Knobs, Members, TypePart};
 
     /// The feature `shine`: its value the pixel's `glow`.
     pub struct Shine;
@@ -1197,43 +1195,34 @@ pub mod glint {
         const NONE: u32 = 0;
     }
 
-    /// The node, made with the features `F`.
-    pub struct Glint<F>(PhantomData<F>);
+    /// The node, made with the features it holds.
+    pub struct Glint(Chosen<holds::Features>);
 
     /// Its value at a pixel of input `x`, made with the features `F` at their values there.
     #[inline]
-    pub fn glint<F: Set>(_: &Glint<F>, _: [u32; 2], _: [u32; 2], x: &u32, f: F) -> u32 {
+    pub fn glint<F: Members>(_: &Glint, _: [u32; 2], _: [u32; 2], x: &u32, f: F) -> u32 {
         x + f.get::<Shine>().map_or(0, |g| 2 * g) + f.get::<Gleam>().map_or(0, |g| 100 * g)
     }
-    crate::featured::featured!(glint<>(node: &Glint<F>, px: [u32; 2], extent: [u32; 2], x: &u32)
+    crate::featured::featured!(glint<>(node: &Glint, px: [u32; 2], extent: [u32; 2], x: &u32)
         -> u32; [shine: Shine => glow: &u32, gleam: Gleam => gleam: &u32]);
 
     /// Its scalar code: the element function its node's features choose.
     pub const CODE: &str = crate::featured::featured_code!("glint"; [shine, gleam]);
 
-    impl<F: Set> DynNode for Glint<F> {
+    impl DynNode for Glint {
         fn call(&mut self, _: usize, io: &mut Io) {
             let x: &Vec<u32> = io.input(1);
-            let glow = holds::<F, Shine>().then(|| io.input::<Vec<u32>>(2));
-            let gleam = holds::<F, Gleam>().then(|| io.input::<Vec<u32>>(3));
-            let at = |i: usize| F::NONE.with::<Shine>(|| glow.expect("held")[i]).with::<Gleam>(|| gleam.expect("held")[i]);
+            let glow = self.0.holds::<Shine>().then(|| io.input::<Vec<u32>>(2));
+            let gleam = self.0.holds::<Gleam>().then(|| io.input::<Vec<u32>>(3));
+            let at = |i: usize| self.0.with::<Shine>(|| glow.expect("held")[i]).with::<Gleam>(|| gleam.expect("held")[i]);
             let out: Vec<u32> = (0..x.len()).map(|i| glint(self, [0; 2], [0; 2], &x[i], at(i))).collect();
             io.put(0, out);
         }
     }
 
-    struct Make;
-
-    impl PickParts for Make {
-        type Out = Box<dyn DynNode>;
-        fn make<F: Set>(self) -> Box<dyn DynNode> {
-            Box::new(Glint::<F>(PhantomData))
-        }
-    }
-
     /// Its node, made with the features its knobs say.
     pub fn new(k: &Knobs) -> Box<dyn DynNode> {
-        mr_core::pick_with::<holds::Features, _>(k, Make)
+        Box::new(Glint(mr_core::made_with::<holds::Features>(k)))
     }
 }
 

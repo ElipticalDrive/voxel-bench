@@ -11,7 +11,6 @@
 //! unit tests).
 mod known;
 
-use std::marker::PhantomData;
 
 use crate::edges::{
     camera::Camera,
@@ -21,7 +20,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Extended, Light},
 };
-use mr_core::{Component, DynNode, Io, Ray};
+use mr_core::{Members, Component, DynNode, Io, Ray};
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs};
 
@@ -83,22 +82,22 @@ fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: 
 /// The colour of hit `h`, met along `ray` at pixel `px`, by a query of hits holding `I` (none
 /// of its parts read).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, F: Set>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], node: &Node<F>, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], node: &Node, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
-    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, mr_core::holds::<F, Extended>(), |i| lights::shape(li).place(px, i)) as f32)
+    sun::shade(c, n, h.t, ray, l, ls, |origin, li, _| sampled(query, origin, li, node.rays, across, |i| lights::shape(li).place(px, i)) as f32)
 }
 
 /// The node: the parts its hits hold and its rays per hit and light.
-pub struct Node<F> {
+pub struct Node {
     held: u32,
     rays: u32,
-    features: PhantomData<F>,
+    features: mr_core::Chosen<holds::Features>,
 }
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
@@ -106,8 +105,8 @@ pub struct Node<F> {
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    node: &Node<F>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -116,39 +115,29 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     ls: &lights::Value,
     cam: &C,
     query: &Q,
-    _: F,
+    f: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), px, node, list, l, ls, query, pics.map(|p| &**p)).0)
+    Rgb(shade(h, &cam.ray(px, extent), px, node, f.holds::<Extended>(), list, l, ls, query, pics.map(|p| &**p)).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>, extent: Extended]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.held;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let node = &*self;
-        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, node, i.list, &i.sky, i.lights, i.query, i.pics));
+        let (node, across) = (&*self, self.features.holds::<Extended>());
+        sunlit_shading::run::<S>(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, node, across, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
-/// Makes its node with the features it is given, from its fields.
-struct Make(Node<()>);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        let Node { held, rays, .. } = self.0;
-        Box::new(Node::<F> { held, rays, features: PhantomData })
-    }
-}
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -162,7 +151,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: rounding only (the technique's own places); the material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: PhantomData }))
+                Box::new(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

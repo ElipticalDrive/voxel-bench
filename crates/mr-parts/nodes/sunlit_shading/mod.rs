@@ -21,7 +21,7 @@ use crate::edges::{
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, pictures::{self, Textures, Textured}}},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Domain, ElementPart, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
+use mr_core::{Access, Domain, ElementPart, Members, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
 
 /// The subtype: how the terms are put together.
 const LIGHT: MetaField = MetaField {
@@ -169,18 +169,18 @@ pub struct Inputs<'a> {
     pub behind: Option<&'a (dyn RayQuery<ray_query::Exiting> + Send + Sync)>,
 }
 
-/// Runs a node's rows with hits holding `S`, made with the features `F`: `shade(px, hit, ray,
+/// Runs a node's rows with hits holding `S`, made with the features `f`: `shade(px, hit, ray,
 /// inputs)` per pixel (the ray the camera's for the pixel), read from [`ports`], written to the
 /// output `colour`.
-pub fn run<S: Set, F: Set>(io: &mut Io, shade: impl Fn([u32; 2], &Hit<S>, &Ray, &Inputs) -> Rgb) {
+pub fn run<S: Set>(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<S>, &Ray, &Inputs) -> Rgb) {
     let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
     let list: &materials::Value = io.input(2);
     let sky: Lights = *io.input::<Lights>(3);
     let lights: &lights::Value = io.input(4);
     let cam: &camera::Value = io.input(5);
     let query = ray_query::input::<Plain>(io, 6);
-    let pics = mr_core::holds::<F, Textured>().then(|| &**io.input::<pictures::Value>(7));
-    let behind = mr_core::holds::<F, Transparent>().then(|| ray_query::input::<ray_query::Exiting>(io, 6));
+    let pics = f.holds::<Textured>().then(|| &**io.input::<pictures::Value>(7));
+    let behind = f.holds::<Transparent>().then(|| ray_query::input::<ray_query::Exiting>(io, 6));
     let inputs = Inputs { list, sky, lights, query: &*query, pics, behind: behind.as_deref() };
     let (extent, rows) = (io.extent, io.rows);
     let row = hits.rows(extent[0], rows);

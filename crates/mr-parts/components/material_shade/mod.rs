@@ -9,7 +9,6 @@
 //! nearest texel as without.
 mod known;
 
-use std::marker::PhantomData;
 
 use crate::edges::{
     field,
@@ -17,7 +16,7 @@ use crate::edges::{
     the_world::materials::{self, levels::{self, Levels, Mipped}, pictures::{Textures, Textured}},
     ray_query::{self, Hit, Orientation, Set},
 };
-use mr_core::{Access, Component, DynNode, Has, Io, Nil, Read};
+use mr_core::{Members, Access, Component, DynNode, Has, Io, Nil, Read};
 use crate::image::Rgb;
 use crate::nodes::shading;
 
@@ -27,7 +26,7 @@ type Features = Has<sky::Lit, Has<Textured, Has<Mipped, Nil>>>;
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is. With levels, the texel of
 /// the level the ray's footprint chooses.
-fn colour<S: Set, F: Set>(
+fn colour<S: Set, F: Members>(
     h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>, mips: Option<&Levels>,
 ) -> Rgb {
     let surface = || shading::surface_seen(h, list, pics, mips);
@@ -37,32 +36,23 @@ fn colour<S: Set, F: Set>(
 }
 
 /// The node, made with the features `F`; its field: the parts its hits hold.
-struct Node<F>(u32, PhantomData<F>);
+struct Node(u32, mr_core::Chosen<Features>);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.0;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let mips = io.input_if::<levels::Value>(LEVELS).filter(|_| mr_core::holds::<F, Mipped>()).cloned();
+        let mips = io.input_if::<levels::Value>(LEVELS).filter(|_| self.1.holds::<Mipped>()).cloned();
         let mips = mips.as_deref();
-        shading::run::<S, F>(io, |_, h, list, f, pics| colour::<_, _>(h, list, f, pics, mips))
+        shading::run::<S, _>(io, self.1, |_, h, list, f, pics| colour::<_, _>(h, list, f, pics, mips))
     }
 }
 
-/// Makes its node with the features it is given; its field: the parts its hits hold.
-struct Make(u32);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, PhantomData))
-    }
-}
 
 /// The input of the levels, after [`shading::ports`].
 const LEVELS: usize = 5;
@@ -83,7 +73,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| mr_core::pick_with::<Features, _>(k, Make(ray_query::held_in(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), mr_core::made_with::<Features>(k)))),
         )
     })
 }

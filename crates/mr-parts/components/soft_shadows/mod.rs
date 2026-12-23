@@ -9,7 +9,6 @@
 //! one ray along d, the shading of one shadow ray bit for bit. Scalar by its
 //! node object (its query read as one of plain hits) and built together by its element function
 //! (per holding of its hits and of its query); WGSL calling the query as primary rays do.
-use std::marker::PhantomData;
 
 use crate::edges::{
     camera::Camera,
@@ -19,7 +18,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
 };
 use crate::nodes::sunlit_shading::{self, Inputs};
-use mr_core::{Component, DynNode, Io, Ray};
+use mr_core::{Members, Component, DynNode, Io, Ray};
 use crate::image::Rgb;
 
 /// The most rays per hit.
@@ -105,10 +104,10 @@ $end
 );
 
 /// The node: the parts its hits hold and its rays per hit and light.
-pub struct Node<F> {
+pub struct Node {
     held: u32,
     rays: u32,
-    features: PhantomData<F>,
+    features: mr_core::Chosen<holds::Features>,
 }
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
@@ -116,8 +115,8 @@ pub struct Node<F> {
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    node: &Node<F>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -126,40 +125,30 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     ls: &lights::Value,
     cam: &C,
     query: &Q,
-    _: F,
+    f: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    let across = mr_core::holds::<F, Extended>();
+    let across = f.holds::<Extended>();
     Rgb(shade(h, &cam.ray(px, extent), px, node.rays, across, list, l, ls, query, pics.map(|p| &**p)).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>, extent: Extended]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.held;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
-        let (rays, across) = (self.rays, mr_core::holds::<F, Extended>());
-        sunlit_shading::run::<S, F>(io, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.pics));
+        let (rays, across) = (self.rays, self.features.holds::<Extended>());
+        sunlit_shading::run::<S>(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
 
-/// Makes its node with the features it is given, from its fields.
-struct Make(Node<()>);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        let Node { held, rays, .. } = self.0;
-        Box::new(Node::<F> { held, rays, features: PhantomData })
-    }
-}
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -180,7 +169,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                mr_core::pick_with::<holds::Features, _>(k, Make(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: PhantomData }))
+                Box::new(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

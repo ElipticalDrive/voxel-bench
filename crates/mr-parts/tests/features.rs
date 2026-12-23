@@ -1226,3 +1226,35 @@ fn a_node_made_again_for_its_open_functions_is_made_with_the_features_it_is_made
         }
     }
 }
+
+/// A node object is one type for every set of the features its component supports inside
+/// itself: made with none of them, with every one and with each alone, it is of one type, so its
+/// native code is built once per component, not once per set of features (a feature more would
+/// double it).
+#[test]
+fn a_node_object_is_one_type_for_every_set_of_its_features() {
+    use mr_core::AsAny;
+    let lib = mr_parts::library();
+    let mut featured = 0;
+    for (name, make) in lib.components() {
+        let c = make();
+        let mut names: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(Port::features).map(|f| f.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        if names.is_empty() {
+            continue;
+        }
+        featured += 1;
+        let values: Vec<(&'static str, f64)> = c.knobs.iter().map(|k| (k.name, k.default)).collect();
+        let made = |without: Vec<&'static str>| {
+            let knobs = mr_core::Knobs { values: values.clone(), without, ..Default::default() };
+            (c.new)(&knobs).as_any().type_id()
+        };
+        let mut types = vec![made(names.clone()), made(vec![])];
+        types.extend(names.iter().map(|n| made(names.iter().copied().filter(|m| m != n).collect())));
+        types.sort_unstable();
+        types.dedup();
+        assert_eq!(types.len(), 1, "component `{name}`: a type of node object per set of its features {names:?}");
+    }
+    assert!(featured >= 10, "the library's components supporting features inside themselves: {featured}");
+}

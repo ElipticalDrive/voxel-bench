@@ -17,7 +17,6 @@
 //! hit too (its place: where the bounce ray meets the face given it, `ray_query::place`).
 mod known;
 
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::edges::{
@@ -28,7 +27,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Ray, Read, Write};
+use mr_core::{Members, Component, Domain, DynNode, FnDecl, Io, Ray, Read, Write};
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading;
 use crate::random::hash;
@@ -70,16 +69,16 @@ fn oriented(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 }
 
 /// The node: the parts its hits hold, its seed and the frame's number.
-pub struct Node<F> {
+pub struct Node {
     held: u32,
     seed: u32,
     frame: u32,
-    features: PhantomData<F>,
+    features: mr_core::Chosen<holds::Features>,
 }
 
 /// A new frame begins.
 #[inline]
-pub fn advance<F>(node: &mut Node<F>) {
+pub fn advance(node: &mut Node) {
     node.frame = node.frame.wrapping_add(1);
 }
 
@@ -87,8 +86,8 @@ pub fn advance<F>(node: &mut Node<F>) {
 /// holding of its hits and of the query it calls: [`holds`]) and the node object alike.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    node: &Node<F>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -124,11 +123,11 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     };
     Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             advance(self);
@@ -139,7 +138,7 @@ impl<F: Set> DynNode for Node<F> {
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
         let list: &materials::Value = io.input(2);
@@ -147,30 +146,20 @@ impl<F: Set> ray_query::Holding for Node<F> {
         let ls: &lights::Value = io.input(4);
         let cam: &camera::Value = io.input(5);
         let query = ray_query::input::<Plain>(io, 6);
-        let pics = mr_core::holds::<F, Textured>().then(|| io.input::<pictures::Value>(7));
+        let pics = self.features.holds::<Textured>().then(|| io.input::<pictures::Value>(7));
         let (extent, rows) = (io.extent, io.rows);
         let row = hits.rows(extent[0], rows);
         let mut values = vec![];
         for y in rows[0]..rows[1] {
             for x in 0..extent[0] {
                 let h = &row[(y - rows[0]) as usize * extent[0] as usize + x as usize];
-                values.push(colour(self, [x, y], extent, h, list, &l, ls, &**cam, &*query, F::NONE, pics));
+                values.push(colour(self, [x, y], extent, h, list, &l, ls, &**cam, &*query, self.features, pics));
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
     }
 }
 
-/// Makes its node with the features it is given, from its fields.
-struct Make(Node<()>);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        let Node { held, seed, frame, .. } = self.0;
-        Box::new(Node::<F> { held, seed, frame, features: PhantomData })
-    }
-}
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -191,8 +180,8 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: the lit colour of the hit (the material times the side's light, plus times the sun's strength and n . toward where the way to the sun is free) plus the material times what a bounce ray drawn per pixel and frame brings; sky on a miss.",
             mr_core::node_maker(|k| {
-                let node = Node { held: ray_query::held_in(k, 0), seed: k.get("seed") as u32, frame: 0, features: PhantomData };
-                mr_core::pick_with::<holds::Features, _>(k, Make(node))
+                let node = Node { held: ray_query::held_in(k, 0), seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
+                Box::new(node)
             }),
         )
     })

@@ -27,7 +27,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::marker::PhantomData;
 
 use crate::edges::{
     field,
@@ -39,7 +38,7 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use crate::nodes::medium;
-use mr_core::{Component, DynNode, Io, Ray};
+use mr_core::{Members, Component, DynNode, Io, Ray};
 
 /// The most parts of a ray.
 const MOST: u32 = 32;
@@ -145,9 +144,9 @@ $end
 );
 
 /// The node: the parts of a ray.
-pub struct Node<F> {
+pub struct Node {
     steps: u32,
-    features: PhantomData<F>,
+    features: mr_core::Chosen<holds::Features>,
 }
 
 /// `shafts` per pixel, for scalar code built together: the colour given seen along the
@@ -156,31 +155,22 @@ pub struct Node<F> {
 /// provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Set>(
-    node: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, _: F,
+pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Members>(
+    node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, _: F,
     ms: Option<&media::Value>,
 ) -> Rgb {
     ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, query))
 }
-crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb,
+crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
     ls: &lights::Value, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let steps = self.steps;
-        medium::run::<F>(io, |c, ray, i| seen(c, ray, i.media, steps, i.lights, i.query));
+        medium::run(io, self.features, |c, ray, i| seen(c, ray, i.media, steps, i.lights, i.query));
     }
 }
 
-/// Makes its node with the features it is given, from its fields.
-struct Make(u32);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F> { steps: self.0, features: PhantomData })
-    }
-}
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -203,7 +193,7 @@ pub fn component() -> Component {
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {
                 let steps = (k.get("steps") as u32).clamp(1, MOST);
-                mr_core::pick_with::<holds::Features, _>(k, Make(steps))
+                Box::new(Node { steps, features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

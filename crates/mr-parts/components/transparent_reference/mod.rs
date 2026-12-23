@@ -13,7 +13,6 @@
 //! hits and of its query).
 mod known;
 
-use std::marker::PhantomData;
 
 use crate::edges::{
     camera::Camera,
@@ -24,11 +23,11 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
-use mr_core::{Component, DynNode, Io, Ray, Set};
+use mr_core::{Members, Component, DynNode, Io, Ray, Set};
 
 /// The node, made with the features `F`; its fields: the parts its hits hold, the most surfaces
 /// met along one ray (`layers`).
-pub struct Node<F>(u32, u32, PhantomData<F>);
+pub struct Node(u32, u32, mr_core::Chosen<holds::Features>);
 
 /// The colour of the pixel whose camera ray is `ray` and first hit `h`: shadow rays cast by
 /// `query`, the surfaces behind one letting light through met by `behind` (none: opaque).
@@ -66,8 +65,8 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Size
 /// the ray leaves it.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    node: &Node<F>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -76,39 +75,30 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
     ls: &lights::Value,
     cam: &C,
     query: &Q,
-    _: F,
+    f: F,
     pics: Option<&pictures::Value>,
 ) -> Rgb {
-    let behind = mr_core::holds::<F, Transparent>().then_some(query);
+    let behind = f.holds::<Transparent>().then_some(query);
     Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p), behind, node.1).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>, transparency: Transparent]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.0;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let layers = self.1;
-        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics, i.behind, layers));
+        sunlit_shading::run::<S>(io, self.2, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics, i.behind, layers));
     }
 }
 
-/// Makes its node with the features it is given; its field: the parts its hits hold.
-struct Make(u32, u32);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, self.1, PhantomData))
-    }
-}
 
 
 pub fn component() -> Component {
@@ -123,7 +113,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the surfaces along the ray listed through those letting light through, then composited back to front in f64, each shaded as the shadow reference shades a hit; opaque without transparency.",
-            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), sunlit_shading::layers(k)))),
+            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), sunlit_shading::layers(k), mr_core::made_with::<holds::Features>(k)))),
         )
     })
 }

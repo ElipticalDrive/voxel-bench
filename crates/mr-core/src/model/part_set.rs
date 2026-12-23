@@ -4,8 +4,10 @@
 //!
 //! The features a node is made with are a set alike, each feature a member with no words whose
 //! value is what it brings (the element of the input existing only with it, or nothing): code
-//! generic over it does each feature's work where held ([`Set::get`]) and nothing where not;
-//! [`pick_with`] makes the one type of the features a node is made with.
+//! generic over its members ([`Members`]) does each feature's work where held
+//! ([`Members::get`]) and nothing where not. Built code is made with the set as a type, every
+//! choice a constant; a node object is made once, with the set known at run time ([`Chosen`],
+//! [`made_with`]): one instance of its code however many features its shape lists.
 use std::any::Any;
 use std::fmt::Debug;
 use std::marker::PhantomData;
@@ -35,10 +37,24 @@ pub trait ElementPart: Send + Sync + 'static {
     }
 }
 
+/// The members a value holds and their values, as code generic over them reads them: a set as a
+/// type ([`Set`], each choice a constant of it) or known at run time ([`Chosen`]).
+pub trait Members: Copy + Debug + Send + Sync + 'static {
+    /// `f`'s value as member `X` where held; nothing computed where not.
+    fn with<X: ElementPart>(self, f: impl FnOnce() -> X::Value) -> Self;
+    /// Member `X`'s value, where held.
+    fn get<X: ElementPart>(&self) -> Option<X::Value>;
+    /// Whether it holds member `X` (of a [`Set`], a constant).
+    #[inline]
+    fn holds<X: ElementPart>(&self) -> bool {
+        self.get::<X>().is_some()
+    }
+}
+
 /// Which parts of a shape (a list of parts, the first outermost, at bit 0) are held, and their
 /// values: [`Has`] a part held, [`Not`] one not held, [`Nil`] the end. Every type of one shape
 /// lists the same parts in the same order.
-pub trait Set: Copy + Default + Debug + PartialEq + Send + Sync + 'static {
+pub trait Set: Members + Default + PartialEq {
     /// How many parts its shape lists.
     const COUNT: u32;
     /// Bit `i` set where part `i` is held.
@@ -47,10 +63,8 @@ pub trait Set: Copy + Default + Debug + PartialEq + Send + Sync + 'static {
     const WORDS: usize;
     /// Every part held at its value [`ElementPart::NONE`].
     const NONE: Self;
-    /// `f`'s value as part `X` where held; nothing computed where not.
-    fn with<X: ElementPart>(self, f: impl FnOnce() -> X::Value) -> Self;
-    /// Part `X`'s value, where held.
-    fn get<X: ElementPart>(&self) -> Option<X::Value>;
+    /// The bit of part `X` in its shape, if it lists it.
+    fn position<X: ElementPart>() -> Option<u32>;
     /// `to` with each part both hold set to this one's value.
     fn keep_in<S: Set>(&self, to: S) -> S;
     /// Writes the words of the parts held, in order.
@@ -100,16 +114,47 @@ pub(crate) fn with_bits<Shape: Set>(k: &Knobs) -> u32 {
     members.iter().enumerate().filter(|(_, m)| k.with(m.name)).fold(0, |m, (b, _)| m | 1 << b)
 }
 
-/// `make` made with the set of shape `Shape` holding the features (its members, by their names)
-/// the node is made with: one instance of its code per set of features, chosen once here.
-pub fn pick_with<Shape: Set, M: PickParts>(k: &Knobs, make: M) -> M::Out {
-    pick_parts::<Shape, M>(with_bits::<Shape>(k), make)
+/// The members of shape `Shape` held, known at run time: `bits` (bit `i` member `i`) and the
+/// values of those held. Code generic over [`Members`] made with it is one instance for every
+/// set of the shape, each member's work done where held, nothing where not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chosen<Shape> {
+    bits: u32,
+    values: Shape,
 }
 
-/// Whether the set `S` holds the member `X` (a constant of the types).
-#[inline]
-pub fn holds<S: Set, X: ElementPart>() -> bool {
-    S::NONE.get::<X>().is_some()
+impl<Shape: Set> Chosen<Shape> {
+    /// The members set in `bits` held, each at its value of none.
+    pub fn new(bits: u32) -> Chosen<Shape> {
+        assert!(bits >> Shape::COUNT == 0, "members held beyond the {} its shape lists", Shape::COUNT);
+        Chosen { bits, values: Shape::NONE }
+    }
+    /// The bits of the members held.
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+    #[inline]
+    fn held<X: ElementPart>(&self) -> bool {
+        Shape::position::<X>().is_some_and(|b| self.bits >> b & 1 == 1)
+    }
+}
+
+impl<Shape: Set> Members for Chosen<Shape> {
+    #[inline]
+    fn with<X: ElementPart>(self, f: impl FnOnce() -> X::Value) -> Self {
+        if self.held::<X>() { Chosen { values: self.values.with::<X>(f), ..self } } else { self }
+    }
+    #[inline]
+    fn get<X: ElementPart>(&self) -> Option<X::Value> {
+        if self.held::<X>() { self.values.get::<X>() } else { None }
+    }
+}
+
+/// The members of shape `Shape` the node is made with, as features by their names
+/// ([`Knobs::with`]), known at run time: its node object is one instance of its code for every
+/// set of features.
+pub fn made_with<Shape: Set>(k: &Knobs) -> Chosen<Shape> {
+    Chosen::new(with_bits::<Shape>(k))
 }
 
 /// Whether parts `X` and `Y` are one part (their names: a constant).
@@ -138,17 +183,24 @@ fn cast<A: Any + Copy, B: Any + Copy>(v: A) -> B {
     *(&v as &dyn Any).downcast_ref::<B>().expect("one part, one value type")
 }
 
-impl Set for Nil {
-    const COUNT: u32 = 0;
-    const BITS: u32 = 0;
-    const WORDS: usize = 0;
-    const NONE: Nil = Nil;
+impl Members for Nil {
     #[inline]
     fn with<X: ElementPart>(self, _: impl FnOnce() -> X::Value) -> Nil {
         Nil
     }
     #[inline]
     fn get<X: ElementPart>(&self) -> Option<X::Value> {
+        None
+    }
+}
+
+impl Set for Nil {
+    const COUNT: u32 = 0;
+    const BITS: u32 = 0;
+    const WORDS: usize = 0;
+    const NONE: Nil = Nil;
+    #[inline]
+    fn position<X: ElementPart>() -> Option<u32> {
         None
     }
     #[inline]
@@ -198,11 +250,7 @@ fn pick_part<X: ElementPart, R: Set, M: PickParts>(held: u32, make: M) -> M::Out
     }
 }
 
-impl<X: ElementPart, R: Set> Set for Has<X, R> {
-    const COUNT: u32 = R::COUNT + 1;
-    const BITS: u32 = R::BITS << 1 | 1;
-    const WORDS: usize = X::FIELDS.len() + R::WORDS;
-    const NONE: Self = Has(X::NONE, R::NONE);
+impl<X: ElementPart, R: Set> Members for Has<X, R> {
     #[inline]
     fn with<Y: ElementPart>(self, f: impl FnOnce() -> Y::Value) -> Self {
         if const { same::<X, Y>() } { Has(cast(f()), self.1) } else { Has(self.0, self.1.with::<Y>(f)) }
@@ -210,6 +258,17 @@ impl<X: ElementPart, R: Set> Set for Has<X, R> {
     #[inline]
     fn get<Y: ElementPart>(&self) -> Option<Y::Value> {
         if const { same::<X, Y>() } { Some(cast(self.0)) } else { self.1.get::<Y>() }
+    }
+}
+
+impl<X: ElementPart, R: Set> Set for Has<X, R> {
+    const COUNT: u32 = R::COUNT + 1;
+    const BITS: u32 = R::BITS << 1 | 1;
+    const WORDS: usize = X::FIELDS.len() + R::WORDS;
+    const NONE: Self = Has(X::NONE, R::NONE);
+    #[inline]
+    fn position<Y: ElementPart>() -> Option<u32> {
+        if same::<X, Y>() { Some(0) } else { R::position::<Y>().map(|b| b + 1) }
     }
     #[inline]
     fn keep_in<S: Set>(&self, to: S) -> S {
@@ -243,11 +302,7 @@ impl<X: ElementPart, R: Set> Set for Has<X, R> {
     }
 }
 
-impl<X: ElementPart, R: Set> Set for Not<X, R> {
-    const COUNT: u32 = R::COUNT + 1;
-    const BITS: u32 = R::BITS << 1;
-    const WORDS: usize = R::WORDS;
-    const NONE: Self = Not(PhantomData, R::NONE);
+impl<X: ElementPart, R: Set> Members for Not<X, R> {
     #[inline]
     fn with<Y: ElementPart>(self, f: impl FnOnce() -> Y::Value) -> Self {
         Not(PhantomData, self.1.with::<Y>(f))
@@ -255,6 +310,17 @@ impl<X: ElementPart, R: Set> Set for Not<X, R> {
     #[inline]
     fn get<Y: ElementPart>(&self) -> Option<Y::Value> {
         self.1.get::<Y>()
+    }
+}
+
+impl<X: ElementPart, R: Set> Set for Not<X, R> {
+    const COUNT: u32 = R::COUNT + 1;
+    const BITS: u32 = R::BITS << 1;
+    const WORDS: usize = R::WORDS;
+    const NONE: Self = Not(PhantomData, R::NONE);
+    #[inline]
+    fn position<Y: ElementPart>() -> Option<u32> {
+        if same::<X, Y>() { Some(0) } else { R::position::<Y>().map(|b| b + 1) }
     }
     #[inline]
     fn keep_in<S: Set>(&self, to: S) -> S {
@@ -394,5 +460,22 @@ mod tests {
         both.write(&mut words);
         assert_eq!(Shape::read(&words), both);
         assert_eq!(words.len(), Shape::WORDS);
+    }
+
+    /// A set known at run time is one type for every set of its shape: it holds the members its
+    /// bits say, at the values given, and computes nothing of a member not held, as the set of
+    /// those bits as a type does.
+    #[test]
+    fn a_set_chosen_at_run_time_holds_what_its_bits_say() {
+        for bits in 0..4 {
+            let chosen = Chosen::<Shape>::new(bits).with::<A>(|| 7).with::<B>(|| [1.0, 2.0]);
+            let typed = pick_parts::<Shape, _>(bits, Seen);
+            assert_eq!(chosen.bits(), typed.0);
+            assert_eq!((chosen.get::<A>(), chosen.get::<B>()), ((bits & 1 == 1).then_some(7), (bits & 2 == 2).then_some([1.0, 2.0])));
+            assert_eq!((chosen.holds::<A>(), chosen.holds::<B>()), (bits & 1 == 1, bits & 2 == 2));
+        }
+        let none = Chosen::<Shape>::new(2).with::<A>(|| panic!("computed"));
+        assert_eq!(none.get::<A>(), None);
+        assert_eq!((Shape::position::<A>(), Shape::position::<B>(), Nil::position::<A>()), (Some(0), Some(1), None));
     }
 }

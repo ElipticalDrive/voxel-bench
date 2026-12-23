@@ -11,7 +11,6 @@
 //! step an f32 one; each colour component (colour * side) * share + (colour * strength) * direct.
 mod known;
 
-use std::marker::PhantomData;
 
 use crate::edges::{
     camera::Camera,
@@ -21,7 +20,7 @@ use crate::edges::{
     ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Component, DynNode, Io, Ray};
+use mr_core::{Members, Component, DynNode, Io, Ray};
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs};
 
@@ -63,15 +62,15 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
 }
 
 /// The node; its field: the parts its hits hold.
-pub struct Node<F>(u32, u32, PhantomData<F>);
+pub struct Node(u32, u32, mr_core::Chosen<holds::Features>);
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Set>(
-    node: &Node<F>,
+pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -85,33 +84,24 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Se
 ) -> Rgb {
     Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, node.1, pics.map(|p| &**p)).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2],
+ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
     [textures: Textured => ref pics: Option<&pictures::Value>]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let held = self.0;
         ray_query::run(self, held, io)
     }
 }
 
-impl<F: Set> ray_query::Holding for Node<F> {
+impl ray_query::Holding for Node {
     fn run<S: Set>(&mut self, io: &mut Io) {
         let rays = self.1;
-        sunlit_shading::run::<S, F>(io, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, rays, i.pics));
+        sunlit_shading::run::<S>(io, self.2, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, rays, i.pics));
     }
 }
 
-/// Makes its node with the features it is given; its field: the parts its hits hold, its rays.
-struct Make(u32, u32);
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(self.0, self.1, PhantomData))
-    }
-}
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -125,7 +115,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: the material's colour times the side's light times the share of free occlusion rays, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                mr_core::pick_with::<holds::Features, _>(k, Make(ray_query::held_in(k, 0), (k.get("rays") as u32).clamp(1, 8)))
+                Box::new(Node(ray_query::held_in(k, 0), (k.get("rays") as u32).clamp(1, 8), mr_core::made_with::<holds::Features>(k)))
             }),
         )
     })

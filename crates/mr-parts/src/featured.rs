@@ -1,9 +1,10 @@
 //! A component supporting features inside itself states each once: the features asked of a
 //! node are one set ([`mr_core::Set`], each feature a member whose value is what it brings), its
-//! element functions are generic over the set and do each feature's work where held
-//! ([`mr_core::Set::get`]), its node object is made by [`mr_core::pick_with`], and its scalar
-//! code per set asked comes from one statement of the features: [`featured`] makes the modules,
-//! [`featured_code`] names the one the node's features choose. Components whose ray queries'
+//! element functions are generic over its members ([`mr_core::Members`]) and do each feature's
+//! work where held ([`mr_core::Members::get`]), its node object is made once with the set known
+//! at run time ([`mr_core::made_with`]), and its scalar code per set asked comes from one statement
+//! of the features: [`featured`] makes the modules, [`featured_code`] names the one the node's
+//! features choose. Components whose ray queries'
 //! hits hold parts state their features in `ray_query::holdings!` and `holdings_code!` alike.
 //!
 //! The statement lists each feature as `NAME: TYPE`, or `NAME: TYPE => ARG: &T` where the input
@@ -112,7 +113,7 @@ macro_rules! set_of {
 }
 pub(crate) use set_of;
 
-/// The set of every feature of a statement held: its shape, for [`mr_core::pick_with`].
+/// The set of every feature of a statement held: its shape, for [`mr_core::made_with`].
 macro_rules! features {
     ([]) => { mr_core::Nil };
     ([$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?]) => {

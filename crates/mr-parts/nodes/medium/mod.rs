@@ -18,7 +18,7 @@ use crate::edges::{
     the_world::lighting::{lights::{self, Light}, media::{self, Medium}, sky},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Domain, EdgeOf, ElementPart, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
+use mr_core::{Access, Domain, EdgeOf, ElementPart, Members, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
 
 /// The subtype: how the light is taken away and scattered in.
 const MEDIUM: MetaField = MetaField {
@@ -157,15 +157,15 @@ pub struct Inputs<'a> {
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
 }
 
-/// Runs a node's rows made with the features `F`: per pixel `see(colour, ray, inputs)` (the ray
+/// Runs a node's rows made with the features `f`: per pixel `see(colour, ray, inputs)` (the ray
 /// the camera's for the pixel) where the set holds [`Mediated`], else the colour as it is.
-pub fn run<F: Set>(io: &mut Io, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb) {
+pub fn run(io: &mut Io, f: impl Members, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb) {
     let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
     let (extent, rows) = (io.extent, io.rows);
     let row = colours.rows(extent[0], rows);
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| row[(px[1] - rows[0]) as usize * w + px[0] as usize];
-    let out = if mr_core::holds::<F, Mediated>() {
+    let out = if f.holds::<Mediated>() {
         // Each read only by the components whose function reads it (fog the sky, light
         // shafts the lights): nothing where it is not.
         let sky = io.input_if::<sky::Lights>(2).map_or([0.0; 3], |l| l.sky);

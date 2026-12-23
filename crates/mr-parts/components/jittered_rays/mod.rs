@@ -57,7 +57,7 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     let mut ray = cam.ray([px[0] * k + j[0], px[1] * k + j[1]], [extent[0] * k, extent[1] * k]);
     // The ray stands for its pixel of the frame, not of the finer grid it is cast through: its
     // footprint is the pixel's (asked of the camera only where the hits hold it).
-    if mr_core::holds::<O, ray_query::Footprint>() {
+    if O::NONE.holds::<ray_query::Footprint>() {
         ray.cone = cam.ray(px, extent).cone;
     }
     ray_query::cast_placed(query, &ray, node.tmax)

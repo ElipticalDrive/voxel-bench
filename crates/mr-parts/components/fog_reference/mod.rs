@@ -11,7 +11,6 @@
 //! ([`medium::renders`]), rather than ignore it.
 mod known;
 
-use std::marker::PhantomData;
 
 use crate::edges::{
     camera::Camera,
@@ -22,7 +21,7 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use crate::nodes::medium;
-use mr_core::{Component, DynNode, Io, Ray};
+use mr_core::{Members, Component, DynNode, Io, Ray};
 
 /// The colour `c` seen along `ray`, reaching `length`, through the medium `m` towards `sky`.
 fn through(c: Rgb, ray: &Ray, length: f64, m: &Medium, sky: [f32; 3]) -> Rgb {
@@ -45,37 +44,28 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], sky: 
 }
 
 /// The node, made with the features `F`.
-pub struct Node<F>(PhantomData<F>);
+pub struct Node(mr_core::Chosen<holds::Features>);
 
 /// `fogged` per pixel, for scalar code built together: the colour given seen along the camera's
 /// ray through the world's media towards the sky where the node is made with them, else as it
 /// is.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn fogged<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Set>(
-    _: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb, l: &Lights, cam: &C, query: &Q, _: F,
+pub fn fogged<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Members>(
+    _: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, l: &Lights, cam: &C, query: &Q, _: F,
     ms: Option<&media::Value>,
 ) -> Rgb {
     ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, l.sky, query))
 }
-crate::featured::featured!(fogged<C: Camera, Q: RayQuery<Plain>>(node: &Node<F>, px: [u32; 2], extent: [u32; 2], c: &Rgb,
+crate::featured::featured!(fogged<C: Camera, Q: RayQuery<Plain>>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
     l: &Lights, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
 
-impl<F: Set> DynNode for Node<F> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        medium::run::<F>(io, |c, ray, i| seen(c, ray, i.media, i.sky, i.query));
+        medium::run(io, self.0, |c, ray, i| seen(c, ray, i.media, i.sky, i.query));
     }
 }
 
-/// Makes its node with the features it is given.
-struct Make;
-
-impl mr_core::PickParts for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<F: Set>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<F>(PhantomData))
-    }
-}
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -87,7 +77,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference, in f64: the colour given seen through the world's media towards the sky, each over the span of the camera's ray its box holds: per channel the sky times the scattering share plus the colour's difference from it times exp(-optical depth); up to what the query meets, a far distance on a miss.",
-            mr_core::node_maker(|k| mr_core::pick_with::<holds::Features, _>(k, Make)),
+            mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),
         )
     })
 }
