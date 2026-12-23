@@ -806,6 +806,7 @@ Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against i
               -- a top surface filling overhangs, a coarser level of detail
 Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, fails"
 Q11k o:12-23 must "a check is its name: the component, its reference, the API and device it runs on, its setting; what fed it is not recorded; its inputs are a sequence derived deterministically from that name and the node type's declared inputs (or stated by the type), so the generators and procedures are the same for a given name, and adding, changing or removing a generator renames no check and adds none"
+Q11s o:12-10 must "a generator's type states, as metadata, whether components are scored on its samples only as the first of its port type or always (samples: first|every); one generic rule reads it"
 Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check by itself and may not grow"
 Q11b p may    "a function run once a frame states that the state it writes only chooses among samplings the checks hold equally good; no check demands that losing an update of it lower a score; the check runs the technique with that state at several values and requires their scores to agree within a spread the function states"
               -- a frame counter choosing a jitter, or the phase of a checkerboard
@@ -815,6 +816,7 @@ Q13 o:11-30 must all t: Technique | declares(t, region(t)) and "generators sampl
               -- a column march exact only for level cameras
 Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
 Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
+Q13g p  must  all k: Knob | "the modes of k and the features left out vary one at a time, never as a product"
 Q13d o:12-08 may  all k: Knob | "the reference follows the technique's mode of k: it declares a knob of the same name with modes(k) and computes each"
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
 Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none), and never recorded"

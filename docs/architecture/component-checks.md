@@ -8,6 +8,9 @@
   open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
   its type's reference instead of failing someone else's.
+- A generator's type states, as metadata, whether components are scored on its samples only as
+  the first of its port type or always (`samples: first|every`); one generic rule reads it
+  (owner, 2026-12-10).
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).
