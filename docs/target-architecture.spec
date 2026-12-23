@@ -986,7 +986,7 @@ F7b o:12-09 must "a port reading a part only with a feature, where its providers
 
 ## The editor
 rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(Any)
-rel holds_knob_values(Any), rebuilt(Any), remade(Node), text_form(Any)
+rel holds_knob_values(Any), rebuilt(Any), remade(Node)
 fn views : Any -> Any
 
 E1  o  is     "the document" = Graph
@@ -999,7 +999,6 @@ E4  p  must   all k: Knob, n: Node | "k of n changed live" => remade(n) and "sta
 E4a p  must   all k: Knob, x | "k changed live" and rebuilt(x) => holds_knob_values(x)   -- only code that holds knob values
 E4b p  must   all i: Input | "a state i fills started over" => "the core states i" and "the program around gives i its first value again"   -- by its first-frame path: the core cannot make a whole world from changes
 E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situation"
-E6  o  may    text_form(Graph)                                -- concise, convertible to and from the canvas
 E7  o:12-22 must "the editor edits a program's Rust source, with full Rust editing" and "existing libraries are used for it rather than reinvented"
 E8  o:12-22 must "the editor opens any Rust program at all that uses the library, with modules of its own, other libraries and any other code"
 E8a p  is     "a program is a cargo package (a lone .rs file a package of one), built by cargo against this checkout's library and run in a worker process [R10]; opening it runs its code and needs the Rust toolchain at run time"
