@@ -1685,8 +1685,8 @@ fn the_shipped_graphs_are_chosen_from_another_directory() {
 
 /// A shipped renderer, a Rust program, is listed by its name and opens, by its name and by its
 /// program's file, as a copy of the structure it builds, its text the graph's: saving never
-/// writes it nor any Rust program, and asks for a file. One the editor was not built with is
-/// refused, saying so.
+/// writes it nor any Rust program, and asks for a file. One the editor was not built with
+/// opens through its host as the structure it builds.
 #[test]
 fn a_rust_program_opens_as_the_structure_it_builds() {
     let ctx = egui::Context::default();
@@ -1720,7 +1720,8 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     fs::create_dir_all(&dir).unwrap();
     let other = dir.join("other.rs");
     fs::write(&other, before + "// changed\n").unwrap();
-    assert!(Document::open(&other).err().unwrap().contains("build again"));
+    let (opened, _) = Document::open(&other).unwrap();
+    assert_eq!(opened.graph(), &graph("spine"), "a source not built in opens through its host");
 }
 
 /// A shipped renderer opened, edited or not, is there again the next time, still a copy of it;
