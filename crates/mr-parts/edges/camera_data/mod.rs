@@ -12,36 +12,43 @@
 //! the frames go by.
 //!
 //! The view also holds the features requested with it ([`Parts::stated`](field@Parts::stated)):
-//! [`LIGHTING`], [`EXTENT`], [`TEXTURES`], [`MIP_LEVELS`], [`FOOTPRINT`], [`TRANSPARENCY`] and [`MEDIA`] (declared once,
-//! in [`crate::featured`], where every part may
+//! those of [`VIEWED`] (each declared once, in [`crate::featured`], where every part may
 //! name them), stated by knobs of the input node giving it (`input view : camera data lighting=1`),
 //! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
 //! ([`crate::featured::by_view`]) is made with those its view holds.
 use mr_core::{ApiType, Category, Field, InputKnob, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
 
-use crate::featured::{EXTENT, FOOTPRINT, LIGHTING, MEDIA, MIP_LEVELS, TEXTURES, TRANSPARENCY, part};
+use crate::featured::{VIEWED, part};
 
 /// The part of the view given on demand: the frame's number.
 pub(crate) const FRAME: &str = "frame";
 
-const PARTS: &[TypePart] = &[
-    TypePart {
-        name: FRAME,
-        doc: "which frame this one is, counted from the first (1); 0 where no number was set",
-        needs: &[],
-    },
-    part(LIGHTING),
-    part(EXTENT),
-    part(TEXTURES),
-    part(MIP_LEVELS),
-    part(FOOTPRINT),
-    part(TRANSPARENCY),
-    part(MEDIA),
-];
+/// The frame's number as a part ([`FRAME`]).
+const NUMBERED: TypePart =
+    TypePart { name: FRAME, doc: "which frame this one is, counted from the first (1); 0 where no number was set", needs: &[] };
 
-/// The features a view can request: the full set, stated by knobs of its input node.
-const FEATURES: &[&str] =
-    &[LIGHTING.name, EXTENT.name, TEXTURES.name, MIP_LEVELS.name, FOOTPRINT.name, TRANSPARENCY.name, MEDIA.name];
+/// Its parts: the frame's number, then each feature it can request ([`VIEWED`]), in that order.
+const PARTS: &[TypePart] = &{
+    let mut parts = [NUMBERED; VIEWED.len() + 1];
+    let mut i = 0;
+    while i < VIEWED.len() {
+        parts[i + 1] = part(VIEWED[i]);
+        i += 1;
+    }
+    parts
+};
+
+/// The features a view can request ([`VIEWED`]) by name: the full set, stated by knobs of its
+/// input node.
+const FEATURES: &[&str] = &{
+    let mut names = [""; VIEWED.len()];
+    let mut i = 0;
+    while i < VIEWED.len() {
+        names[i] = VIEWED[i].name;
+        i += 1;
+    }
+    names
+};
 
 /// What a camera data edge carries.
 #[derive(Clone, Copy, Debug, PartialEq)]

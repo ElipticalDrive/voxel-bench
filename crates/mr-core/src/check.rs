@@ -578,12 +578,44 @@ fn probes_contract(c: &Component, r: &Component) -> bool {
     c.inputs.is_empty() && kind(r) != kind(c)
 }
 
-/// The port of `to` that pairs with port `i` of `from`: the k-th of its type in both.
-fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
+/// The port of `to` that pairs with port `i` of `from`: the k-th of its type in both (none
+/// where `to` has fewer of it).
+fn pairing(from: &[crate::Port], i: usize, to: &[crate::Port]) -> Option<usize> {
     let ty = from[i].typed();
     let alike = |p: &crate::Port| p.typed() == ty && p.truth_of.is_none();
     let k = from[..i].iter().filter(|p| alike(p)).count();
-    to.iter().enumerate().filter(|(_, p)| alike(p)).nth(k).expect("same type, same ports").0
+    to.iter().enumerate().filter(|(_, p)| alike(p)).nth(k).map(|(j, _)| j)
+}
+
+/// [`pairing`], once [`unpaired`] found every port paired.
+fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
+    pairing(from, i, to).expect("every port paired, as `unpaired` found")
+}
+
+/// Why `name` (`c`) cannot be checked against `reference` (`r`), where it cannot: each port of
+/// `c` with nothing to pair with in `r` (its inputs with `r`'s inputs, its outputs with `r`'s
+/// outputs, or with `r`'s inputs where `r` probes a source's contract), named with its type and,
+/// where it exists only with features, those features. Kinds of node alike may still differ so:
+/// an optional input existing only with a feature is no part of a kind ([`crate::meta::taken`]).
+fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result<(), String> {
+    let contract = probes_contract(c, r);
+    let sides: [(&str, &[crate::Port], &str, &[crate::Port]); 2] = if contract {
+        [("input", &[], "inputs", &[]), ("output", &c.outputs, "inputs", &r.inputs)]
+    } else {
+        [("input", &c.inputs, "inputs", &r.inputs), ("output", &c.outputs, "outputs", &r.outputs)]
+    };
+    let mut said = vec![];
+    for (side, ours, theirs, to) in sides {
+        for (i, p) in ours.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
+            if pairing(ours, i, to).is_some() {
+                continue;
+            }
+            let with = p.only_with.iter().map(|f| format!("`{}`", f.name)).collect::<Vec<_>>();
+            let only = if with.is_empty() { String::new() } else { format!(" (it exists only with the feature {})", with.join(", ")) };
+            said.push(format!("its {side} `{}` ({}){only} pairs with none of the {theirs} of its reference `{reference}`", p.name, p.category_name()));
+        }
+    }
+    if said.is_empty() { Ok(()) } else { Err(format!("component `{name}`: {}", said.join("; "))) }
 }
 
 /// The iterated edges `c`'s type lets it close on itself, as (output, input) pairs: an output one
@@ -1820,7 +1852,8 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 None => {
                     let t = match crate::meta::refusal(lib, policy.reference, &r) {
                         Some(why) => Err(why),
-                        None => crate::known::trust(&r).map_err(|e| format!("its reference is untrusted: {e}")),
+                        None => unpaired(name, &c, policy.reference, &r)
+                            .and_then(|()| crate::known::trust_reference(&r).map_err(|e| format!("its reference is untrusted: {e}"))),
                     };
                     if let Err(e) = &t {
                         work.push(Ok(unscored(policy.reference, e.clone())));
@@ -2717,6 +2750,24 @@ mod tests {
         assert_eq!(ways_named("c: runs on `cpu` and has no `scalar` code"), []);
         assert_eq!(without_ways(hits), without_ways(&hits.replace("i0w3_p", "i0w7_p")));
         assert!(without_ways(carried).contains("`i0w*_i6w*_p`"), "{}", without_ways(carried));
+    }
+
+    /// A technique with a port its reference lacks (an optional input existing only with a
+    /// feature, no part of its kind) is refused, naming the component, the reference, the port
+    /// and the feature, not a panic; with the port on both, it pairs.
+    #[test]
+    fn a_port_its_reference_lacks_is_refused_by_name() {
+        const PLANTED: crate::Feature = crate::Feature { name: "planted_feature", doc: "", concerns: &[] };
+        let port = |name| crate::Port::of::<Vec<u32>>(name);
+        let r = Component { inputs: vec![port("x")], outputs: vec![port("y")], ..Component::new("", crate::node_maker(|_| unreachable!())) };
+        let mut c = r.clone();
+        c.inputs.push(port("extra").only_with(PLANTED).optional());
+        assert_eq!(kind(&c), kind(&r), "an optional input existing only with a feature is no part of a kind");
+        let why = unpaired("planted", &c, "planted_reference", &r).expect_err("refused");
+        for said in ["`planted`", "`planted_reference`", "`extra`", "`planted_feature`"] {
+            assert!(why.contains(said), "{why}: says {said}");
+        }
+        assert_eq!(unpaired("planted", &c, "planted_reference", &c), Ok(()));
     }
 
     /// A setting leaving out a feature is judged as a knob's end: an output giving its input

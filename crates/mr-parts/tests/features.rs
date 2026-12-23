@@ -155,17 +155,30 @@ fn show_lists_each_outputs_features() {
 }
 
 /// An output beside the picture supporting no feature the picture leaves out: support holds per
-/// output.
+/// output. Of the library's features, each output's supported, unsupported and not applying
+/// partition them, its left-out among its supported: the picture supports lighting alone and
+/// leaves it out, lacking every other feature concerning what lighting concerns; the hits, a
+/// type carrying no kind of information, are asked none.
 #[test]
 fn each_output_says_its_own_features() {
+    let lib = mr_parts::library();
     let mut g = mr_testing::graph("spine");
     mr_testing::set_field(&mut g, "view", "lighting", Some(0.0));
     mr_testing::show(&mut g, "hits", "prim.hits");
-    let p = compiled(&g, &mr_parts::library()).unwrap();
+    let p = compiled(&g, &lib).unwrap();
+    let declared = mr_core::features::declared(&lib);
+    let all: Vec<&str> = declared.keys().copied().collect();
+    for f in p.features() {
+        let mut each = [&f.supported, &f.unsupported, &f.does_not_apply].map(|s| s.iter().copied()).into_iter().flatten().collect::<Vec<_>>();
+        each.sort_unstable();
+        assert_eq!(each, all, "output `{}`: supported, unsupported and not applying partition the features", f.output);
+        assert!(f.left_out.iter().all(|l| f.supported.contains(l)), "output `{}`: left out {:?}", f.output, f.left_out);
+    }
+    let lit = declared["lighting"].concerns;
+    let alike: Vec<&str> = declared.values().filter(|f| f.name != "lighting" && f.concerns.iter().any(|k| lit.contains(k))).map(|f| f.name).collect();
     let said: Vec<_> = p.features().iter().map(|f| (f.output.as_str(), f.supported.clone(), f.left_out.clone(), f.unsupported.clone())).collect();
-    let image = ("image", vec!["lighting"], vec!["lighting"], vec!["extent", "footprint", "media", "mip_levels", "textures", "transparency"]);
-    assert_eq!(said, [image, ("hits", vec![], vec![], vec![])]);
-    assert_eq!(p.features()[1].does_not_apply, ["extent", "footprint", "lighting", "media", "mip_levels", "textures", "transparency"]);
+    assert_eq!(said, [("image", vec!["lighting"], vec!["lighting"], alike), ("hits", vec![], vec![], vec![])]);
+    assert_eq!(p.features()[1].does_not_apply, all);
 }
 
 /// Every shipped graph supports, at each of its outputs, every feature its views
@@ -1257,4 +1270,74 @@ fn a_node_object_is_one_type_for_every_set_of_its_features() {
         assert_eq!(types.len(), 1, "component `{name}`: a type of node object per set of its features {names:?}");
     }
     assert!(featured >= 10, "the library's components supporting features inside themselves: {featured}");
+}
+
+/// A node `inner` made, each output it gives then holding a word changed in its first element
+/// where `wrong`.
+struct Wrong {
+    inner: Box<dyn DynNode>,
+    wrong: bool,
+    outputs: Vec<Port>,
+}
+
+impl DynNode for Wrong {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        self.inner.call(function, io);
+        for (o, port) in self.outputs.iter().enumerate().filter(|_| self.wrong) {
+            let (Some(stored), Some(v)) = (&port.stored, io.take_output(o)) else { continue };
+            let mut words = (stored.upload)(&v);
+            if let Some(w) = words.first_mut() {
+                *w = if *w == 12345.0f32.to_bits() { 54321.0f32.to_bits() } else { 12345.0f32.to_bits() };
+            }
+            io.put_value(o, (stored.download)(&words, Some(v)));
+        }
+    }
+    fn extents(&self) -> Vec<Option<[u32; 2]>> {
+        self.inner.extents()
+    }
+}
+
+/// A technique is scored with each feature it declares on through the path the feature adds,
+/// and with it left out without: of the reference `material_shade` planted as a technique
+/// beside it, a copy wrong only with lighting on (made as without it where made with it) scores
+/// below its total at every setting but the one leaving lighting out, which scores fully; a
+/// copy wrong only with lighting left out (a word of what it gives changed) the other way
+/// round.
+#[test]
+fn a_technique_is_scored_through_each_features_path() {
+    const REFERENCE: &str = "material_shade";
+    const FEATURE: &str = "lighting";
+    let lib = mr_parts::library();
+    let r = lib.component(REFERENCE).unwrap();
+    let technique = |wrong_on: bool| {
+        let r = r.clone();
+        mr_core::component_maker(move || {
+            let inner = r.new.clone();
+            let outputs = r.outputs.clone();
+            let new = mr_core::node_maker(move |k| {
+                let on = k.with(FEATURE);
+                if wrong_on && on {
+                    let mut without = k.clone();
+                    without.without.push(FEATURE);
+                    return inner(&without);
+                }
+                Box::new(Wrong { inner: inner(k), wrong: !wrong_on && !on, outputs: outputs.clone() })
+            });
+            Component { meta: &[("is", "technique")], known: mr_core::known_maker(Vec::new), new, ..r.clone() }
+        })
+    };
+    let sampling = mr_core::check::Sampling { seeds: vec![1], frames: 1, ways: 1 };
+    for wrong_on in [true, false] {
+        let mut planted = lib.clone();
+        planted.components_mut().push(("planted_shade", technique(wrong_on)));
+        let scores = mr_core::check::check(&planted, "planted_shade", &sampling);
+        assert!(scores.iter().any(|s| s.modes.contains(&(FEATURE, "without"))), "{} scores, none leaving {FEATURE} out", scores.len());
+        for s in &scores {
+            println!("{s}");
+            let i = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e:?}"));
+            assert_eq!(s.reference, REFERENCE, "{s}");
+            let left_out = s.modes.contains(&(FEATURE, "without"));
+            assert_eq!(i.equal < i.total, left_out != wrong_on, "wrong with {FEATURE} {}: {s}", if wrong_on { "on" } else { "left out" });
+        }
+    }
 }

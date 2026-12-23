@@ -98,6 +98,10 @@ pub const EXTENT: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// The features a view can request ([`crate::edges::camera_data`]), in the order its parts
+/// hold them: a feature requested by the view is declared above and listed here, nowhere else.
+pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA];
+
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
 pub const fn part(f: Feature) -> TypePart {

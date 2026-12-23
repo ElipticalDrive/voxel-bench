@@ -46,8 +46,9 @@ fn compared(lib: &Library, c: &Component) -> &'static [(&'static str, &'static s
     Box::leak(meta.into_boxed_slice())
 }
 
-/// Every reference passes its hand-checked known answers; one with none is untrusted, a
-/// failure of the library.
+/// Every reference passes its hand-checked known answers, of which it gives two at least
+/// ([`mr_core::known::trust_reference`], the rule every check applies); one with fewer is
+/// untrusted, a failure of the library.
 #[test]
 fn every_reference_passes_its_known_answers() {
     let lib = mr_parts::library();
@@ -55,7 +56,7 @@ fn every_reference_passes_its_known_answers() {
     assert!(!names.is_empty());
     let mut failed = vec![];
     for name in names {
-        match trust(&lib.component(name).unwrap()) {
+        match mr_core::known::trust_reference(&lib.component(name).unwrap()) {
             Ok(n) => println!("{name}: {n} known answers passed"),
             Err(e) => failed.push(format!("{name} is untrusted: {e}")),
         }
@@ -116,8 +117,6 @@ fn wrong(name: &'static str, rotate: bool) -> Component {
 fn an_untrusted_reference_scores_nothing() {
     let lib = mr_parts::library();
     for name in references(&lib) {
-        let r = lib.component(name).unwrap();
-        assert!((r.known)().len() >= 2, "{name}: two known answers at least, so that one can be planted in another");
         let techniques: Vec<&str> = lib
             .components()
             .iter()
@@ -177,61 +176,85 @@ fn every_technique_scores_against_its_reference() {
     assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
     println!("stated unchecked (their metadata carries no meaning to the checks): {:?}", mr_core::check::unchecked(&lib));
     assert!(uncovered.is_empty(), "techniques no reference of their type covers (to be compared, or stated unchecked): {uncovered:?}");
-    // Everything checked is scored somewhere, not only what gave a score.
-    for name in mr_core::check::checked(&lib).into_iter().filter(|n| ran.contains(n)) {
-        assert!(
-            scores.iter().any(|s| s.component == name && s.outcome.is_ok()),
-            "{name} was not scored anywhere: {:?}",
-            scores.iter().filter(|s| s.component == name).map(ToString::to_string).collect::<Vec<_>>()
-        );
-    }
-    // Every declared mode of every knob is tried, and the score names it.
-    let lib = mr_parts::library();
-    let mut modes = 0;
-    for name in scores.iter().map(|s| s.component.as_str()) {
-        for k in lib.component(name).unwrap().knobs {
-            for m in k.modes {
-                modes += 1;
-                assert!(
-                    scores.iter().any(|s| s.component == name && s.modes.contains(&(k.name, m.name)) && s.to_string().contains(&format!("{} {}", k.name, m.name))),
-                    "{name}: knob {} mode {} was not tried",
-                    k.name,
-                    m.name
-                );
-            }
+    // The rules of one component ([`its_rules`]), for each component scored or checked.
+    let mut names: Vec<&str> = scores.iter().map(|s| s.component.as_str()).chain(mr_core::check::checked(&lib).into_iter().filter(|n| ran.contains(n))).collect();
+    names.sort_unstable();
+    names.dedup();
+    let (mut modes, mut stated, mut broken) = (0, 0, vec![]);
+    for name in names {
+        match its_rules(&lib, name, &scores) {
+            Ok((m, s)) => (modes, stated) = (modes + m, stated + s),
+            Err(e) => broken.extend(e),
         }
     }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
     // Across the library: a share's slice may hold no knob with modes, so the whole run asserts
     // this at once and CI's shares report it for `scripts/check.py counts` to sum.
     mr_core::check::whole_count("every_technique: knob modes tried", modes);
-    // Values made inside the regions a reference states for a corner case: every technique
-    // compared with the reference is scored on them, and one stating the case gives there an
-    // answer it allows, its numbers off by steps of the type's measure at most: no other answer,
-    // no element missing. (That the values made meet the case: values_made_for_a_case_meet_it.)
-    let mut stated = 0;
-    for name in references(&lib) {
-        let r = lib.component(name).unwrap();
-        for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
-            let on_made = |s: &Score| case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
-            let compared = |s: &&Score| s.reference == name && meaning(&lib, &lib.component(&s.component).unwrap()) == Some(Meaning::Compared);
-            let mut techniques: Vec<&str> = scores.iter().filter(compared).map(|s| s.component.as_str()).collect();
-            techniques.dedup();
-            for technique in techniques {
-                let of: Vec<&Score> = scores.iter().filter(compared).filter(|s| s.component == technique).collect();
-                for s in of.iter().filter(|s| on_made(s) && s.cases.iter().any(|(c, _)| *c == case.knob)) {
-                    let Ok(ideal) = &s.outcome else { continue };
-                    for o in &ideal.outputs {
-                        let other: Vec<_> = o.kinds.iter().filter(|k| k.largest.is_none()).collect();
-                        assert!(other.is_empty(), "{s}: answers {} does not allow: {other:?}", case.knob);
-                    }
-                    stated += 1;
-                }
-                let there = of.iter().any(|s| on_made(s) && s.outcome.is_ok());
-                assert!(there, "{technique}: not scored on made {}", case.knob);
+    mr_core::check::whole_count("every_technique: technique stating a case scored on made values", stated);
+}
+
+/// The rules the scores of the whole run (`scores`) are held to for one component `name`, from
+/// this one place for the whole run and for one component alone
+/// ([`the_component_mr_check_one_names`]): what [`mr_core::check::checked`] lists is scored
+/// somewhere, not only refused; every declared mode of every knob of it is tried, and the score
+/// names it; a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
+/// made inside the regions a reference states for a corner case, a technique compared with that
+/// reference is scored, and one stating the case gives there an answer it allows, its numbers
+/// off by steps of the type's measure at most: no other answer, no element missing. (That the
+/// values made meet the case: values_made_for_a_case_meet_it.) The modes tried and the scores on
+/// made values judged, or what broke a rule.
+fn its_rules(lib: &Library, name: &str, scores: &[Score]) -> Result<(usize, usize), Vec<String>> {
+    let c = lib.component(name).unwrap();
+    let of: Vec<&Score> = scores.iter().filter(|s| s.component == name).collect();
+    let mut broken = vec![];
+    let said = || of.iter().map(ToString::to_string).collect::<Vec<_>>();
+    if mr_core::check::checked(lib).contains(&name) && !of.iter().any(|s| s.outcome.is_ok()) {
+        broken.push(format!("{name} was not scored anywhere: {:?}", said()));
+    }
+    let mut modes = 0;
+    for k in &c.knobs {
+        for m in k.modes {
+            modes += 1;
+            if !of.iter().any(|s| s.modes.contains(&(k.name, m.name)) && s.to_string().contains(&format!("{} {}", k.name, m.name))) {
+                broken.push(format!("{name}: knob {} mode {} was not tried", k.name, m.name));
             }
         }
     }
-    mr_core::check::whole_count("every_technique: technique stating a case scored on made values", stated);
+    if meaning(lib, &c) == Some(Meaning::Reference) {
+        broken.extend(of.iter().filter(|s| s.reference == name).filter_map(|s| matches_itself(s).err()));
+    }
+    let mut stated = 0;
+    if meaning(lib, &c) == Some(Meaning::Compared) {
+        let mut against: Vec<&str> = of.iter().map(|s| s.reference.as_str()).collect();
+        against.dedup();
+        for reference in against {
+            let Some(r) = lib.component(reference) else { continue };
+            for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
+                let on_made = |s: &&&Score| s.reference == reference && case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
+                for s in of.iter().filter(on_made).filter(|s| s.cases.iter().any(|(c, _)| *c == case.knob)) {
+                    let Ok(ideal) = &s.outcome else { continue };
+                    for o in &ideal.outputs {
+                        let other: Vec<_> = o.kinds.iter().filter(|k| k.largest.is_none()).collect();
+                        if !other.is_empty() {
+                            broken.push(format!("{s}: answers {} does not allow: {other:?}", case.knob));
+                        }
+                    }
+                    stated += 1;
+                }
+                if !of.iter().filter(on_made).any(|s| s.outcome.is_ok()) {
+                    broken.push(format!("{name}: not scored on made {}", case.knob));
+                }
+            }
+        }
+    }
+    if broken.is_empty() { Ok((modes, stated)) } else { Err(broken) }
+}
+
+/// Whether score `s` of a reference against itself is 100 %, having compared something.
+fn matches_itself(s: &Score) -> Result<(), String> {
+    let ideal = s.outcome.as_ref().map_err(|e| format!("{}: {e}", s.component))?;
+    if ideal.total > 0 && ideal.equal == ideal.total { Ok(()) } else { Err(format!("{s}")) }
 }
 
 /// The component `MR_CHECK_ONE` names (`scripts/check.py one NAME`), for one adding it: what
@@ -279,6 +302,9 @@ fn the_component_mr_check_one_names() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
+    if let Err(broken) = its_rules(&lib, &name, &scores) {
+        panic!("{}", broken.join("\n"));
+    }
 }
 
 /// What a generator no reference checks promises, for [`the_component_mr_check_one_names`]:
@@ -502,8 +528,7 @@ fn references_match_themselves() {
     for (name, scores) in references.into_iter().zip(checked) {
         for s in scores {
             println!("{s}");
-            let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(ideal.total > 0 && ideal.equal == ideal.total, "{s}");
+            matches_itself(&s).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 }

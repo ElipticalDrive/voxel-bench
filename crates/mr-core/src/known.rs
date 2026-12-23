@@ -339,6 +339,20 @@ pub fn trust(c: &Component) -> Result<usize, String> {
     Ok(all.len())
 }
 
+/// The fewest known answers a reference is trusted with: one answer can be planted in another's
+/// place, so that a reference checking nothing of its inputs is caught.
+pub const FEWEST: usize = 2;
+
+/// [`trust`] for a reference, which something is scored against: it needs [`FEWEST`] known
+/// answers at least. The one rule, for the check of every component as for the library's tests.
+pub fn trust_reference(c: &Component) -> Result<usize, String> {
+    let n = trust(c)?;
+    if n < FEWEST {
+        return Err(format!("{n} known answer(s): a reference needs {FEWEST} at least, so that one planted in another's place is caught"));
+    }
+    Ok(n)
+}
+
 fn said(p: &Box<dyn Any + Send>) -> String {
     p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "a panic".into())
 }
