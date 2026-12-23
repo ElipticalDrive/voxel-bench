@@ -14,11 +14,14 @@
 //! library: it listens (on 127.0.0.1 unless the person starting it gives another address), and
 //! takes only a caller showing the key it was started with ([`Key`]: from a file or the
 //! environment, never an argument, never printed or logged); before that it reads a bounded
-//! number of bytes and nothing else. It then states what it was built from (the identity of the
-//! program's structure and of the library's names, [`identity`]); a caller built from another is
-//! refused by name. The caller names the machine it is to be (a name of the program), and the far
-//! side runs the nodes of that machine's units only, each edge leaving them an output of its own
-//! ([`cut`]), answering one shot per run of the caller's side as a worker answers its parent.
+//! number of bytes and nothing else. The caller names the machine it is to be (a name of the
+//! program) and, per edge leaving it, the parts of its type the value holds here (what the
+//! readers here read, [`crate::parts`]); the far side runs the nodes of that machine's units
+//! only, each edge leaving them an output of its own asking those parts ([`cut`]), and states
+//! what it was built from (the identity of the program's structure and of the library's names,
+//! [`identity`]): a caller built from another is refused by name. It answers one
+//! shot per run of the caller's side as a worker answers its parent; each value crossing states
+//! the parts it holds, and the gate here refuses, by name, one holding other parts than its edge.
 //! Nothing it receives names a path or a command.
 //!
 //! The far side dying, or the connection dropping, is the failure of the gates reading from it,
@@ -150,8 +153,9 @@ pub(crate) fn machine_of<'g>(graph: &'g Graph, node: &str) -> &'g crate::Machine
 
 /// `graph` as far machine `machine` runs it: the nodes of its units, those units on the machine
 /// running it (this one, there), each edge between them, and an output for each edge leaving
-/// them ([`output_name`]). Refused where it has none of its units.
-pub fn cut(graph: &Graph, machine: &str) -> Result<Graph, String> {
+/// them ([`output_name`]), asking the parts `asked` names for it (by output; one not named asks
+/// every part). Refused where it has none of its units.
+pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Result<Graph, String> {
     let ours = |id: &str| machine_of(graph, id).far() == Some(machine);
     let mut topology = graph.topology.clone();
     topology.units.retain(|u| u.machine.far() == Some(machine));
@@ -175,6 +179,7 @@ pub fn cut(graph: &Graph, machine: &str) -> Result<Graph, String> {
         inputs: vec![],
         nodes: graph.nodes.iter().filter(|n| ours(&n.id)).cloned().collect(),
         groups: graph.groups.iter().filter(|g| g.members.iter().all(|(_, m)| kept(m))).cloned().collect(),
+        asked: asked.iter().filter(|(o, _)| outputs.iter().any(|(n, _)| n == o)).cloned().collect(),
         edges,
         outputs,
         places: graph.places.clone(),
@@ -199,10 +204,18 @@ struct State {
     taken: Vec<String>,
 }
 
+/// Per output of a far machine, the parts of its type its value holds here, by name.
+pub(crate) type Asked = Vec<(String, Vec<String>)>;
+
 impl Session {
-    /// Connects to far machine `machine`, as the run says where it is, shows it the key, and
-    /// checks it was built from what this program was (`identity`).
-    pub(crate) fn open(machine: &str, identity: &str) -> Result<Session, String> {
+    /// [`Session::open`], shared.
+    pub(crate) fn of(machine: &str, identity: &str, asked: &Asked) -> Result<Arc<Session>, String> {
+        Session::open(machine, identity, asked).map(Arc::new)
+    }
+
+    /// Connects to far machine `machine`, as the run says where it is, shows it the key, asks
+    /// the parts `asked`, and checks it was built from what this program was (`identity`).
+    fn open(machine: &str, identity: &str, asked: &Asked) -> Result<Session, String> {
         let Some(reach) = reached(machine) else {
             return Err(format!("the run says nowhere where machine `{machine}` is"));
         };
@@ -217,19 +230,27 @@ impl Session {
         if taken == 0 {
             return Err(format!("{at} refused the connection: {said}"));
         }
+        let mut m = Out::new().str(machine).u64(asked.len() as u64);
+        for (output, parts) in asked {
+            m = parts.iter().fold(m.str(output).u64(parts.len() as u64), |m, p| m.str(p));
+        }
+        m.send(&mut stream).map_err(failed)?;
+        let mut m = In::receive(&mut stream).map_err(|e| format!("{at} refused the connection: {e}"))?;
+        let (runs, said) = (m.u32().map_err(failed)?, m.str().map_err(failed)?);
+        if runs == 0 {
+            return Err(format!("{at} refused the connection: {said}"));
+        }
         if said != identity {
             return Err(format!(
                 "{at} runs a program built from {said}, and this one is built from {identity}: they differ"
             ));
         }
-        Out::new().str(machine).send(&mut stream).map_err(failed)?;
         let state = State { stream: Ok(stream), outputs: vec![], taken: vec![] };
         Ok(Session { machine: machine.into(), address, state: Mutex::new(state) })
     }
 
-    /// The words of the far side's output `name` this run: a shot asked of it where this run
-    /// took none yet.
-    pub(crate) fn value(&self, name: &str) -> Result<Arc<[u32]>, String> {
+    /// The far side's output `name` this run: a shot asked of it where this run took none yet.
+    pub(crate) fn value(&self, name: &str) -> Result<crate::compile::Output, String> {
         let at = format!("machine `{}` at {}", self.machine, self.address);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let state = &mut *state;
@@ -250,7 +271,7 @@ impl Session {
         }
         state.taken.push(name.into());
         let found = state.outputs.iter().find(|o| o.name == name);
-        found.map(|o| o.words.clone()).ok_or_else(|| format!("{at} gives no output `{name}`"))
+        found.cloned().ok_or_else(|| format!("{at} gives no output `{name}`"))
     }
 }
 
@@ -281,27 +302,25 @@ pub fn serve<E: Into<Unmade>>(
     let address = address.unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
     let listener = TcpListener::bind(address).map_err(|e| format!("cannot listen on {address}: {e}"))?;
     let at = listener.local_addr().map_err(|e| format!("cannot listen on {address}: {e}"))?;
-    let built = build()?;
-    let identity = identity(&built.graph, &built.library);
+    let built = Arc::new(build()?);
     println!("far machine listening on {at}");
-    let built = Arc::new(built);
     let compile = Arc::new(compile);
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let (key, identity, built, compile) = (key.clone(), identity.clone(), built.clone(), compile.clone());
+        let (key, built, compile) = (key.clone(), built.clone(), compile.clone());
         let _ = std::thread::Builder::new().name("far caller".into()).spawn(move || {
-            caller(stream, &key, &identity, built, move |a| compile(a).map_err(Into::into));
+            caller(stream, &key, built, move |a| compile(a).map_err(Into::into));
         });
     }
     Ok(())
 }
 
 /// One caller: its key checked, reading no more than [`KEY_MOST`] bytes before; told what this
-/// side is built from; then served as the machine it names.
+/// side runs as the machine it names, asked the parts it asks ([`cut`], [`identity`]); then
+/// served so.
 fn caller(
     mut stream: TcpStream,
     key: &Key,
-    identity: &str,
     built: Arc<Assembled>,
     compile: impl Fn(&Assembled) -> Result<Program, Unmade> + Send + 'static,
 ) {
@@ -311,15 +330,30 @@ fn caller(
         let _ = Out::new().u32(0).str("the key shown is not the one it was started with").send(&mut stream);
         return;
     }
-    if Out::new().u32(1).str(identity).send(&mut stream).is_err() {
+    if Out::new().u32(1).str("").send(&mut stream).is_err() {
         return;
     }
-    let Ok(machine) = In::receive(&mut stream).and_then(|mut m| m.str()) else {
+    let asking = |m: &mut In| -> io::Result<(String, Asked)> {
+        let machine = m.str()?;
+        let asked = (0..m.u64()?).map(|_| Ok((m.str()?, (0..m.u64()?).map(|_| m.str()).collect::<io::Result<_>>()?))).collect::<io::Result<_>>()?;
+        Ok((machine, asked))
+    };
+    let Ok((machine, asked)) = In::receive(&mut stream).and_then(|mut m| asking(&mut m)) else {
         return;
     };
-    let made = move |machine: &str| -> Result<Program, Unmade> {
-        let graph = cut(&built.graph, machine)?;
-        compile(&Assembled { graph, library: built.library.clone(), own: built.own.clone() })
+    let graph = match cut(&built.graph, &machine, &asked) {
+        Ok(graph) => graph,
+        Err(e) => {
+            let _ = Out::new().u32(0).str(&e).send(&mut stream);
+            return;
+        }
+    };
+    let ran = identity(&built.graph, &built.library);
+    if Out::new().u32(1).str(&ran).send(&mut stream).is_err() {
+        return;
+    }
+    let made = move |_: &str| -> Result<Program, Unmade> {
+        compile(&Assembled { graph: graph.clone(), library: built.library.clone(), own: built.own.clone() })
     };
     worker::answer(stream, &worker::Built::default(), machine, made);
 }

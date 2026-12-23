@@ -3,6 +3,7 @@
 //! reader here a gate with a real far end. The values it gives are the one-machine program's,
 //! exactly; a type with no stored form between machines is refused before anything runs, naming
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
+//! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -12,13 +13,15 @@ use std::{
 };
 
 use mr_core::structure::Structure;
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Port, Program, Read, Access, Stored, Write};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
 use mr_core::far::{self, Key};
 
 /// What a far side started by this test serves: the machine its program names.
 const CHILD: &str = "MR_FAR_CHILD";
 /// The environment variable holding the far side's key.
 const KEY: &str = "MR_FAR_KEY";
+/// The components the far side's program is built of: its source and its reader.
+const BUILT: &str = "MR_FAR_BUILT";
 
 type Numbers = Arc<Vec<u32>>;
 
@@ -37,6 +40,83 @@ impl DynNode for Counter {
         self.0 += 1;
         io.put_value(0, Box::new(Arc::new(vec![self.0, 2 * self.0, 7]) as Numbers));
     }
+}
+
+/// Pairs: numbers, and on demand the part `twice` (each number doubled, beside it).
+struct Narrow(Vec<u32>);
+struct Wide(Vec<u32>);
+
+const PAIR_PARTS: &[TypePart] = &[TypePart { name: "twice", doc: "each number doubled", needs: &[] }];
+
+fn pair_variant(held: u32) -> Port {
+    let port = match held {
+        0 => {
+            let up = |v: &mr_core::Value| v.downcast_ref::<Arc<Narrow>>().expect("narrow").0.clone();
+            let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(Narrow(w.to_vec()))) as mr_core::Value;
+            Port::of::<Arc<Narrow>>("").stored(Stored::new(1, up, down))
+        }
+        _ => {
+            let up = |v: &mr_core::Value| v.downcast_ref::<Arc<Wide>>().expect("wide").0.clone();
+            let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(Wide(w.to_vec()))) as mr_core::Value;
+            Port::of::<Arc<Wide>>("").stored(Stored::new(2, up, down))
+        }
+    };
+    port.parts(Parts { parts: PAIR_PARTS, variant: mr_core::variant(pair_variant), stated: &[], members: false, input_knobs: &[] })
+}
+
+fn pairs(name: &'static str) -> Port {
+    Port { name, ..pair_variant(0) }
+}
+
+/// Gives the counter's numbers as pairs, each doubled beside it where `twice` is held.
+struct Pairs(u32, bool);
+
+impl DynNode for Pairs {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        let n = vec![self.0, 2 * self.0, 7];
+        if self.1 {
+            io.put_value(0, Box::new(Arc::new(Wide(n.iter().flat_map(|&v| [v, 2 * v]).collect()))));
+        } else {
+            io.put_value(0, Box::new(Arc::new(Narrow(n))));
+        }
+    }
+}
+
+/// The pairs' numbers plus 1000, and where it reads `twice`, the doubled ones after them.
+struct PlusPairs(bool);
+
+impl DynNode for PlusPairs {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let given = io.value(0).expect("connected");
+        let more: Vec<u32> = if self.0 {
+            let w = &given.downcast_ref::<Arc<Wide>>().expect("held as read: wide").0;
+            w.iter().step_by(2).map(|n| n + 1000).chain(w.iter().skip(1).step_by(2).copied()).collect()
+        } else {
+            given.downcast_ref::<Arc<Narrow>>().expect("held as read: narrow").0.iter().map(|n| n + 1000).collect()
+        };
+        io.put_value(0, Box::new(Arc::new(more) as Numbers));
+    }
+}
+
+const SHINE: mr_core::Feature = mr_core::Feature { name: "shine", doc: "planted", concerns: &[] };
+
+/// Each number plus 1000, and the first of `glow` where made with `shine`.
+struct Shining(bool);
+
+impl DynNode for Shining {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = if self.0 { io.value(1).expect("connected").downcast_ref::<Numbers>().expect("numbers")[0] } else { 0 };
+        let given = io.value(0).expect("connected").downcast_ref::<Numbers>().expect("numbers");
+        io.put_value(0, Box::new(Arc::new(given.iter().map(|n| n + 1000 + glow).collect::<Vec<u32>>()) as Numbers));
+    }
+}
+
+/// The native API and one holding words, of the library.
+fn apis() -> (&'static str, &'static str) {
+    let lib = mr_parts::library();
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    (api(true), api(false))
 }
 
 /// Each number plus 1000.
@@ -67,7 +147,31 @@ fn library() -> Library {
     // A type with no stored form.
     let loose = Component { outputs: vec![Port::of::<Vec<f32>>("loose")], ..counter.clone() };
     let tight = Component { inputs: vec![Port::of::<Vec<f32>>("loose")], ..plus.clone() };
+    let paired = Component {
+        outputs: vec![pairs("pairs").gives("twice")],
+        ..Component::new("Pairs, other each run.", mr_core::node_maker(|k| Box::new(Pairs(0, k.output_holds(0, "twice")))))
+    };
+    let narrow = Component {
+        inputs: vec![pairs("pairs")],
+        ..Component::new("The pairs' numbers plus 1000.", mr_core::node_maker(|_| Box::new(PlusPairs(false))))
+    };
+    let wide = Component {
+        inputs: vec![pairs("pairs").reads("twice")],
+        ..Component::new("The pairs' numbers plus 1000, then doubled.", mr_core::node_maker(|_| Box::new(PlusPairs(true))))
+    };
+    let (paired, narrow, wide) = (Component { functions: counter.functions.clone(), ..paired }, Component { outputs: plus.outputs.clone(), functions: plus.functions.clone(), ..narrow }, Component { outputs: plus.outputs.clone(), functions: plus.functions.clone(), ..wide });
+    let view = mr_parts::planted::sight::sight("view", apis().0, apis().1);
+    let shining = Component {
+        inputs: vec![numbers("numbers"), numbers("glow").only_with(SHINE), view.reads(SHINE.name)],
+        outputs: plus.outputs.clone(),
+        functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
+        ..Component::new("Each number plus 1000, and with shine its glow.", mr_core::node_maker(|k| Box::new(Shining(k.with(SHINE.name)))))
+    };
     lib.components_mut().extend([
+        ("shining", mr_core::component_maker(move || shining.clone())),
+        ("paired", mr_core::component_maker(move || paired.clone())),
+        ("narrow", mr_core::component_maker(move || narrow.clone())),
+        ("wide", mr_core::component_maker(move || wide.clone())),
         ("counter", mr_core::component_maker(move || counter.clone())),
         ("plus", mr_core::component_maker(move || plus.clone())),
         ("loose", mr_core::component_maker(move || loose.clone())),
@@ -85,9 +189,28 @@ fn program(machine: Option<&str>, source: &str, reader: &str) -> mr_core::struct
         there = there.on_machine(m);
     }
     let counted = s.node(source).named("counted").within(there);
-    let port = if source == "loose" { "loose" } else { "numbers" };
+    let port = match source {
+        "loose" => "loose",
+        "paired" => "pairs",
+        _ => "numbers",
+    };
     let more = s.node(reader).named("more");
     more.read(port, counted.out(port));
+    s.output(more.out("more")).named("o");
+    s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The counter on a unit of machine `machine`, as node `far`, read here with the glow of another
+/// counter where the view `v` requests `shine` (off, and switchable).
+fn switched(machine: &str, far: &str) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let there = s.unit(&["cpu"]).named("there").on_machine(machine);
+    let counted = s.node("counter").named(far).within(there);
+    let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+    let more = s.node("shining").named("more");
+    more.read("numbers", counted.out("numbers"));
+    more.read("glow", s.node("counter").named("glowing").out("numbers"));
+    more.read("view", v);
     s.output(more.out("more")).named("o");
     s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -101,7 +224,11 @@ fn compile(a: &mr_core::structure::Assembled) -> Result<Program, String> {
 fn child() {
     let Ok(machine) = env::var(CHILD) else { return };
     let key = Key::from_env(KEY).unwrap();
-    let build = move || Ok(program(Some(&machine), "counter", "plus"));
+    let built = env::var(BUILT).unwrap_or_else(|_| "counter plus".into());
+    let build = move || match built.split_once(' ') {
+        Some((source, reader)) => Ok(program(Some(&machine), source, reader)),
+        None => Ok(switched(&machine, "counted")),
+    };
     far::serve(None, key, build, compile).unwrap();
 }
 
@@ -116,9 +243,15 @@ impl Drop for FarSide {
 }
 
 fn start(machine: &str, key: &str) -> FarSide {
+    start_built(machine, key, "counter plus")
+}
+
+/// A far side serving a program of the components `built` names (a source, a space, a reader;
+/// one word: [`switched`]).
+fn start_built(machine: &str, key: &str, built: &str) -> FarSide {
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]);
-    command.env(CHILD, machine).env(KEY, key).stdout(Stdio::piped());
+    command.env(CHILD, machine).env(KEY, key).env(BUILT, built).stdout(Stdio::piped());
     let mut child = command.spawn().unwrap();
     let lines = BufReader::new(child.stdout.take().unwrap()).lines();
     // The harness may say the test's name first, on the same line.
@@ -156,6 +289,21 @@ fn a_node_on_a_far_machine_gives_what_it_gives_here_and_its_death_is_reported() 
     drop(side);
     let lost = values(&mut two).expect_err("the far side is gone");
     assert!(lost.contains("machine `far-values` at ") && lost.contains("the connection failed"), "{lost}");
+}
+
+#[test]
+fn a_type_with_parts_crosses_holding_what_is_read_here() {
+    for reader in ["narrow", "wide"] {
+        let machine = format!("far-{reader}");
+        let mut one = compile(&program(None, "paired", reader)).unwrap();
+        let side = start_built(&machine, "k", &format!("paired {reader}"));
+        far::reach(&machine, side.1, key("k"));
+        let mut two = compile(&program(Some(&machine), "paired", reader)).unwrap();
+        for run in 1..=2 {
+            let (a, b) = (values(&mut one).unwrap(), values(&mut two));
+            assert_eq!(Ok(a), b, "{reader}, run {run}");
+        }
+    }
 }
 
 #[test]

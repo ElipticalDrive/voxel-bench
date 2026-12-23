@@ -234,7 +234,7 @@ impl Program {
             let given_graph = graph;
             // What it is built from, as a far machine running its nodes is asked: only where it
             // names one.
-            let far = graph.topology.far_machines().first().map(|_| crate::far::identity(graph, lib));
+            let far: Vec<(String, String)> = graph.topology.far_machines().into_iter().map(|m| (m.to_string(), crate::far::identity(graph, lib))).collect();
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
             let knobs = old.as_ref().map(|o| &o.knobs_set[..]).or(beside.as_ref().map(|b| b.1));
@@ -246,7 +246,7 @@ impl Program {
             let featured = traced;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
             let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
-            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, far.as_deref()));
+            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, &far));
             let together = gated.together(&joined);
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());

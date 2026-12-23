@@ -215,12 +215,13 @@ pub(crate) struct Gate {
     far: Option<FarEnd>,
 }
 
-/// The connection to a far machine, shared by the gates reading from it; none until the first
-/// is made.
-type Shared = Arc<Mutex<Option<Arc<crate::far::Session>>>>;
+/// The connection to a far machine, shared by the gates reading from it, and the parts each of
+/// their outputs there is asked; no connection until the first gate is made.
+type Shared = Arc<Mutex<(crate::far::Asked, Option<Arc<crate::far::Session>>)>>;
 
-/// A gate's far end: the far machine its value comes from, the output there giving it, and the
-/// connection to it the program's gates from that machine share, opened by the first made.
+/// A gate's far end: the far machine its value comes from, the output there giving it, what the
+/// program is built from ([`crate::far::identity`]), and the connection to it the program's
+/// gates from that machine share, opened by the first made.
 #[derive(Clone)]
 struct FarEnd {
     machine: String,
@@ -229,17 +230,27 @@ struct FarEnd {
     session: Shared,
 }
 
-/// A far machine's nodes' outputs, as a gate's far end reads them.
+/// A far machine's nodes' outputs, as a gate's far end reads them: holding the parts `parts`.
 struct FarCrossing {
     stored: Stored,
     output: String,
+    parts: Vec<String>,
     session: Arc<crate::far::Session>,
 }
 
 impl DynNode for FarCrossing {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let words = waiting(|| self.session.value(&self.output)).unwrap_or_else(|e| panic!("{e}"));
-        io.outputs[0] = Some((self.stored.download)(&words, None));
+        let given = waiting(|| self.session.value(&self.output)).unwrap_or_else(|e| panic!("{e}"));
+        if given.parts != self.parts {
+            let said = |p: &[String]| if p.is_empty() { "no part".into() } else { p.join(", ") };
+            panic!(
+                "the far side's `{}` holds {} of its type, and the edge here holds {}: they differ",
+                self.output,
+                said(&given.parts),
+                said(&self.parts)
+            );
+        }
+        io.outputs[0] = Some((self.stored.download)(&given.words, None));
     }
 }
 
@@ -333,13 +344,15 @@ impl Gate {
     /// Its node: the connections opened, the relay running.
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
         if let Some(far) = &self.far {
-            let mut session = far.session.lock().unwrap_or_else(|e| e.into_inner());
-            let session = match &*session {
+            let mut shared = far.session.lock().unwrap_or_else(|e| e.into_inner());
+            let (asked, session) = &mut *shared;
+            let session = match session {
                 Some(s) => s.clone(),
-                None => session.insert(Arc::new(crate::far::Session::open(&far.machine, &far.identity)?)).clone(),
+                None => session.insert(crate::far::Session::of(&far.machine, &far.identity, asked)?).clone(),
             };
             let stored = self.port.stored.expect("checked: stored");
-            return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), session }));
+            let parts = held_parts(&self.port);
+            return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), parts, session }));
         }
         let link = Link::open(self.setting, &self.traffic)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
@@ -351,6 +364,11 @@ impl Gate {
             link,
         }))
     }
+}
+
+/// The parts of its type `port` holds, by name.
+fn held_parts(port: &Port) -> Vec<String> {
+    port.parts.as_ref().map_or(vec![], |p| p.names(port.held()).into_iter().map(String::from).collect())
 }
 
 /// A graph with each gate stood on its edge as a node ([`Graph::gated`] says which), and how to
@@ -388,14 +406,15 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 ///
 /// An edge from a node of a far machine to one here is gated by a gate whose far end is that
 /// machine ([`crate::far`]), before the gates it states; one between two nodes of the same far
-/// machine is run there; the far machines' nodes are left out. `identity`: what the program is
-/// built from ([`crate::far::identity`]), given where it names a far machine.
+/// machine is run there; the far machines' nodes are left out. `identities`: per far machine,
+/// what the program is built from ([`crate::far::identity`]); the edge's value is asked there
+/// holding the parts it holds here.
 pub(crate) fn expand(
     graph: &Graph,
     lib: &Library,
     force: bool,
     inputs: &[crate::input::Input],
-    identity: Option<&str>,
+    identities: &[(String, String)],
 ) -> (Expanded, Vec<Invalid>) {
     let mut out = Expanded {
         graph: Graph {
@@ -531,6 +550,9 @@ pub(crate) fn expand(
                     s
                 }
             };
+            let output = crate::far::output_name(graph, of);
+            session.lock().unwrap_or_else(|e| e.into_inner()).0.push((output.clone(), held_parts(&port)));
+            let identity = identities.iter().find(|(m, _)| m == machine).map(|(_, i)| i.as_str());
             out.graph.nodes.push(NodeSpec {
                 id: node.clone(),
                 component: String::new(),
@@ -552,8 +574,8 @@ pub(crate) fn expand(
                 traffic: Arc::default(),
                 far: Some(FarEnd {
                     machine: machine.clone(),
-                    output: crate::far::output_name(graph, of),
-                    identity: identity.expect("given where a far machine is named").into(),
+                    output,
+                    identity: identity.expect("given for each far machine").into(),
                     session,
                 }),
             });
