@@ -106,6 +106,10 @@ needed so far.
   is the same, and its input's type becomes the group type. An element of the system splits
   work going in and joins it coming out, converting between the bundled and the unbundled
   forms (owner, 2026-12-21).
+- Whatever defines a type also defines its split. The split type is a type of its own, not the
+  type that was split: splitting gives a bundle of values of the split type, and the bundle is
+  joined back by the opposite of the function that split it, which the bundle carries with it
+  and which the user may override (owner, 2026-12-22).
 - **◇** Splitting and joining are generic parts over any type that states its split; the
   automatic split of work that depends on its own index alone (Kernels of several devices,
   below) stays as a compile option.
