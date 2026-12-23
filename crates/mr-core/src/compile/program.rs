@@ -8,6 +8,7 @@ use crate::{
     backend::Plan,
     gate,
     graph::Graph,
+    renderer::Knob,
     scheduler::{Placed, Scheduler},
 };
 use super::{
@@ -75,6 +76,17 @@ fn no_generator(graph: &Graph, lib: &Library) -> Result<(), Vec<Invalid>> {
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
+/// What a program is compiled from besides its graph.
+pub(super) enum Base<'a> {
+    /// Nothing: a program of its own.
+    New,
+    /// A running program, which the new one takes over from ([`Program::compile_from`]).
+    Old(&'a mut Program),
+    /// A running program's engines and the knobs set on it: a program compiled beside it, to
+    /// take over from it later ([`super::switch`]).
+    Beside(Vec<Engine>, &'a [Knob]),
+}
+
 impl Program {
     /// Checks `graph` and prepares it to run on the devices the library's APIs reach on this
     /// host, with the default [`Options`]. Every problem found is returned, each on the node or
@@ -96,13 +108,13 @@ impl Program {
     /// Every refusal of `graph` as [`Program::compile_with`] gathers them before any code of it
     /// is made; none if it is made. No code is made.
     pub fn refused(graph: &Graph, lib: &Library, options: Options) -> Vec<Invalid> {
-        Program::gathered(graph, lib, options, None, Some(graph), false).err().unwrap_or_default()
+        Program::gathered(graph, lib, options, Base::New, Some(graph), false).err().unwrap_or_default()
     }
 
     /// A graph fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
     /// input nodes compiled as one, so they may run together on any device.
     pub fn compile_fed(fed: &crate::feed::Generated, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
-        Program::gathered(&fed.joined(), lib, options, None, Some(&fed.graph), true).map(|p| p.expect("made"))
+        Program::with_set(&fed.joined(), lib, options, None, Some(&fed.graph))
     }
 
     /// [`Program::compile_with`]; given a running program of the same graph but for what is
@@ -115,20 +127,55 @@ impl Program {
         old: Option<&mut Program>,
     ) -> Result<Option<Program>, Vec<Invalid>> {
         let outer = old.is_none().then_some(graph);
-        Program::gathered(graph, lib, options, old, outer, true)
+        Program::with_set(graph, lib, options, old, outer).map(Some)
     }
 
-    /// Every refusal of `graph` gathered ([`Refusals`]), directly before any code of it is made;
-    /// with none, its program made if `make` (nothing made else). The nodes of `outer` refused
-    /// where they are generators.
-    fn gathered(
+    /// `graph` gathered and made ([`Program::gathered`]), with the switchable set it states
+    /// ([`super::switch`]): its refusals among the graph's, its members checked once the graph is
+    /// not refused, and the combinations one switch away compiled in the background. A set
+    /// carried from `old` is dropped: what was compiled for it is of the graph before.
+    fn with_set(
         graph: &Graph,
         lib: &Library,
         options: Options,
         old: Option<&mut Program>,
         outer: Option<&Graph>,
+    ) -> Result<Program, Vec<Invalid>> {
+        let (set, mut refused) = super::switch::stated(graph, lib);
+        let from = old.map_or(Base::New, Base::Old);
+        if set.is_empty() && refused.is_empty() {
+            return Program::gathered(graph, lib, options, from, outer, true).map(|p| p.expect("made"));
+        }
+        // The graph's refusals and the set's together, before any code is made; then the members'.
+        let mut errors = Program::gathered(graph, lib, options, Base::New, outer, false).err().unwrap_or_default();
+        errors.append(&mut refused);
+        if errors.is_empty() {
+            errors = super::switch::unswitchable(graph, lib, options, &set);
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let mut program = Program::gathered(graph, lib, options, from, outer, true)?.expect("made");
+        program.switch = Some(Box::new(super::switch::Switches::start(&program, set, graph, options, lib)));
+        Ok(program)
+    }
+
+    /// Every refusal of `graph` gathered ([`Refusals`]), directly before any code of it is made;
+    /// with none, its program made if `make` (nothing made else). The nodes of `outer` refused
+    /// where they are generators.
+    pub(super) fn gathered(
+        graph: &Graph,
+        lib: &Library,
+        options: Options,
+        from: Base,
+        outer: Option<&Graph>,
         make: bool,
     ) -> Result<Option<Program>, Vec<Invalid>> {
+        let (old, beside) = match from {
+            Base::New => (None, None),
+            Base::Old(old) => (Some(old), None),
+            Base::Beside(engines, knobs) => (None, Some((engines, knobs))),
+        };
         let tk = crate::tally::key(&graph.to_string());
         crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut refused = Refusals::default();
@@ -156,7 +203,8 @@ impl Program {
             refused.add(lacking);
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
-            for (node, knob, value) in old.iter().flat_map(|o| &o.knobs_set) {
+            let knobs = old.as_ref().map(|o| &o.knobs_set[..]).or(beside.as_ref().map(|b| b.1));
+            for (node, knob, value) in knobs.into_iter().flatten() {
                 if let Some(n) = featured.nodes.iter_mut().find(|n| n.id == *node) {
                     n.knobs.retain(|(k, _)| k != knob);
                     n.knobs.push((knob.clone(), *value));
@@ -173,7 +221,7 @@ impl Program {
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
             let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together));
-            let reuse = old.as_ref().map_or(vec![], |o| o.engines.clone());
+            let reuse = old.as_ref().map(|o| o.engines.clone()).or(beside.map(|b| b.0)).unwrap_or_default();
             // Every producer's part and the caller's checked, no code made: what makes each,
             // kept for where it is made.
             let producers = old.as_ref().map_or(&[][..], |o| &o.producers[..]);
@@ -207,7 +255,7 @@ impl Program {
                     let map = program.mapping(old).map_err(refused)?;
                     program.make_ready(old, &map).map_err(refused)?;
                     let paused = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
-                    program.take_over(old, &map);
+                    program.take_over(old, &map, false);
                     split.prune();
                     drop(paused);
                     program.gives.take()
@@ -526,6 +574,7 @@ impl Program {
                 open_calls: Default::default(),
                 lib: lib.clone(),
                 unchanged: Default::default(),
+                switch: None,
             };
             if let Some((form, keys)) = pending {
                 program.build_later(form, keys);

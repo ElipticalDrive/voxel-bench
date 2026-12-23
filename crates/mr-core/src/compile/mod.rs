@@ -105,6 +105,7 @@ mod rounds;
 mod run;
 mod settings;
 mod shown;
+mod switch;
 mod system;
 mod take_over;
 mod unchanged;
@@ -139,6 +140,7 @@ pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unrea
 pub use keep::Keep;
 pub use options::{Builds, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
+pub use switch::{Combination, Member, SWITCHABLE, Switching};
 pub(crate) use arrived::arrived_id;
 pub(crate) use engines::Engine;
 pub(crate) use nodes::plan_nodes;
@@ -397,6 +399,9 @@ pub struct Program {
     lib: Library,
     /// What need not run again ([`unchanged`]).
     unchanged: unchanged::Unchanged,
+    /// The switchable set its graph states, and what is compiled for it ([`switch`]); none
+    /// where it states none.
+    switch: Option<Box<switch::Switches>>,
 }
 
 /// `calls` in order, each once.

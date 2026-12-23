@@ -31,11 +31,21 @@ impl Program {
     /// their own to set: refused, naming the node they are made again for. If that code does
     /// not build with the new value, the change is refused and the program runs on as before. A crash while changing it fails the program
     /// ([`Program::failure`]), as a crash in a run does; a failed program refuses changes.
+    ///
+    /// A knob of a view input switching a feature of the switchable set ([`super::switch`])
+    /// remakes nothing: the program compiled for the combination it leads to takes over, at once
+    /// where it is ready, else from the first run after it is ([`Program::switching`]).
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
-        self.change_knob(node, knob, value)?;
+        let switched = match self.switch_knob(node, knob, value) {
+            Some(switched) => switched.map(|()| true)?,
+            None => self.change_knob(node, knob, value).map(|()| false)?,
+        };
         self.unchanged.epoch += 1;
         self.knobs_set.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
         self.knobs_set.push((node.into(), knob.into(), value));
+        if !switched {
+            self.knobs_changed();
+        }
         Ok(())
     }
 
@@ -77,7 +87,7 @@ impl Program {
 
     /// Sets the slots a unit writing one does not read back at its end: those of outputs not
     /// handed out as words, unless an output handed out as words has the same slot.
-    fn not_read(&mut self) {
+    pub(super) fn not_read(&mut self) {
         let words = |name: &str| self.wants(name) && !self.lives.contains(name);
         let kept: HashSet<usize> =
             self.outputs.iter().filter(|o| words(&o.0)).map(|o| o.1).collect();
@@ -113,9 +123,15 @@ impl Program {
     /// ([`crate::input::narrowed`]). Refused, with nothing changed, when there is no such input
     /// (one nothing reads is dropped), when it holds another element than `element` (but for
     /// such parts besides, [`Program::input_element`]),
-    /// when the words are not whole elements, or when the program has failed.
+    /// when the words are not whole elements, or when the program has failed. An input node
+    /// only another combination of the switchable set has keeps the value for when a switch
+    /// brings it ([`super::switch`]).
     pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
         let words: Arc<[u32]> = words.into();
+        if self.switched_away(name) {
+            crate::input::set_whole(&mut self.inputs_set, name, element, words);
+            return Ok(());
+        }
         self.give_input(name, element, words.clone())?;
         crate::input::set_whole(&mut self.inputs_set, name, element, words);
         Ok(())
@@ -149,7 +165,9 @@ impl Program {
     /// rest as it was ([`crate::Field`]); refused as [`Program::set_input`] is, or when the
     /// type has no such field.
     pub fn set_input_field(&mut self, name: &str, field: &str, value: f64) -> Result<(), String> {
-        self.give_input_field(name, field, value)?;
+        if !self.switched_away(name) {
+            self.give_input_field(name, field, value)?;
+        }
         crate::input::set_field(&mut self.inputs_set, name, field, value);
         Ok(())
     }

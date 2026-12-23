@@ -952,8 +952,8 @@ F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bou
               -- overruled in part 2026-12-22 by [F4a]: a feature of the switchable set is built and branched on while off
 F4a o:12-22 must "a pipeline supporting a set of features has a way to switch some or all of them on and off without recompiling, so they can be tried out"   -- stated as probable
 F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as long as they are bounded"
-F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline"
-F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths"   -- [S3]
+F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline, by knobs of the view; its paths are kept compiled as programs each folded for its combination: the present one and those a single switch away, never every combination"
+F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]
 F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
 F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
 F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"

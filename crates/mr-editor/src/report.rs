@@ -181,6 +181,8 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         inputs: _,
         // Asked at a restart, not shown.
         state_inputs: _,
+        // Said by the program (`Program::switching`); not shown yet.
+        switching: _,
         outputs: _,
         handles: _,
         joins,

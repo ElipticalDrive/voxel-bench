@@ -49,9 +49,12 @@
   off without recompiling, so that they can be tried out (owner, 2026-12-22, stated as
   probable). Redundant or near-redundant paths in the compiled output are accepted as long as
   they are bounded. **◇** Folding removes what lies outside the set switchable at run time, not
-  everything the present request leaves unused; the set is stated with the pipeline. **◇** A
-  switch chooses between compiled paths, so no hot path carries a flag for it (see
-  [Speed](speed.md)).
+  everything the present request leaves unused; the set is stated with the pipeline, by knobs of
+  the view (`switchable.FEATURE`), and its paths are kept compiled as programs, each folded for
+  its own combination of the set: the present one and those a single switch away, never every
+  combination. **◇** A switch chooses between compiled paths, so no hot path carries a flag for
+  it (see [Speed](speed.md)): the program compiled for the combination switched to takes over
+  what runs.
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.

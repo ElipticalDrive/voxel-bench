@@ -1266,8 +1266,11 @@ pub mod sight {
     }
 
     /// The parts the type states, in the order of their bits.
-    pub const SIGHT_PARTS: &[TypePart] =
-        &[TypePart { name: "shine", doc: "planted", needs: &[] }, TypePart { name: "gleam", doc: "planted", needs: &[] }];
+    pub const SIGHT_PARTS: &[TypePart] = &[
+        TypePart { name: "shine", doc: "planted", needs: &[] },
+        TypePart { name: "gleam", doc: "planted", needs: &[] },
+        TypePart { name: "glint", doc: "planted", needs: &[] },
+    ];
 
     /// The views in `v` (holding any set) holding the parts whose bits are set in `taken`, for built
     /// code whose reader takes fewer parts than the value holds.
@@ -1275,12 +1278,24 @@ pub mod sight {
         fn of<const B: u32>(v: &Value) -> Option<Vec<u32>> {
             Some(v.downcast_ref::<Vec<Sight<B>>>()?.iter().map(|s| s.0).collect())
         }
-        let words = of::<0>(v).or_else(|| of::<1>(v)).or_else(|| of::<2>(v)).or_else(|| of::<3>(v)).expect("a view");
-        match taken & 3 {
+        let words = of::<0>(v)
+            .or_else(|| of::<1>(v))
+            .or_else(|| of::<2>(v))
+            .or_else(|| of::<3>(v))
+            .or_else(|| of::<4>(v))
+            .or_else(|| of::<5>(v))
+            .or_else(|| of::<6>(v))
+            .or_else(|| of::<7>(v))
+            .expect("a view");
+        match taken & 7 {
             0 => sight_download::<0>(&words, None),
             1 => sight_download::<1>(&words, None),
             2 => sight_download::<2>(&words, None),
-            _ => sight_download::<3>(&words, None),
+            3 => sight_download::<3>(&words, None),
+            4 => sight_download::<4>(&words, None),
+            5 => sight_download::<5>(&words, None),
+            6 => sight_download::<6>(&words, None),
+            _ => sight_download::<7>(&words, None),
         }
     }
 
@@ -1315,10 +1330,14 @@ pub mod sight {
             0 => sight_of::<0>(native, words),
             1 => sight_of::<1>(native, words),
             2 => sight_of::<2>(native, words),
-            _ => sight_of::<3>(native, words),
+            3 => sight_of::<3>(native, words),
+            4 => sight_of::<4>(native, words),
+            5 => sight_of::<5>(native, words),
+            6 => sight_of::<6>(native, words),
+            _ => sight_of::<7>(native, words),
         };
         let variant = mr_core::variant(move |held| sight_variant(native, words, held));
-        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam"], members: false, input_knobs: &[] })
+        port.parts(Parts { parts: SIGHT_PARTS, variant, stated: &["shine", "gleam", "glint"], members: false, input_knobs: &[] })
     }
 
     /// A port named `name` of the view as declared (holding none), stored for the API `words`

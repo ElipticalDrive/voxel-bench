@@ -153,6 +153,8 @@ pub struct Status {
     pub arrived: Vec<(String, u64)>,
     /// The input nodes filling its nodes' state ([`Program::state_inputs`]).
     pub state_inputs: Vec<String>,
+    /// The switchable set and what is compiled for it ([`Program::switching`]).
+    pub switching: Option<crate::compile::Switching>,
     /// The times the last run waited for a device.
     pub waits: usize,
     /// The functions the last run called, in order, as `node.function`, each as often as it ran
@@ -205,6 +207,7 @@ impl Status {
             replaced: program.replaced(),
             arrived: program.arrived(),
             state_inputs: program.state_inputs(),
+            switching: program.switching(),
             waits: program.waits(),
             ran: program.ran(),
             units: program.units(),
@@ -270,6 +273,7 @@ impl Status {
             replaced: vec![],
             arrived: vec![],
             state_inputs: vec![],
+            switching: None,
             waits: 0,
             ran: vec![],
             units: 0,

@@ -18,7 +18,7 @@ pub(crate) struct Mapping {
     /// other parts, [`crate::parts`]): their objects are made anew, given their state.
     anew: Vec<usize>,
     /// What each input node of the running program held.
-    held: Vec<(String, InputElement)>,
+    pub(super) held: Vec<(String, InputElement)>,
 }
 
 /// Whether the ports of `a` and `b` (a node's declaration, compiled twice) carry the same types.
@@ -152,7 +152,9 @@ impl Program {
     /// given, producers, knobs and input values set, failure. A node or slot `old` has not
     /// starts as compiled; so does a slot whose value holds other parts than before, and an
     /// input node whose value was set whole before it did: no value of those parts is there.
-    pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping) {
+    /// `switched`: it was compiled for another combination of the switchable set
+    /// ([`super::switch`]): its producers and what its part gives them are its own.
+    pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping, switched: bool) {
         let mut dynamic: Vec<Option<Box<dyn DynNode>>> = std::mem::take(&mut old.dynamic).into_iter().map(Some).collect();
         let mut states: Vec<Option<NodeState>> = std::mem::take(&mut old.states).into_iter().map(Some).collect();
         let back: HashMap<usize, usize> = map.nodes.iter().enumerate().filter_map(|(n, m)| Some(((*m)?, n))).collect();
@@ -186,11 +188,13 @@ impl Program {
         self.given = std::mem::take(&mut old.given).into_iter().filter_map(|(m, w)| Some((*back.get(&m)?, w))).collect();
         self.given_knobs = std::mem::take(&mut old.given_knobs).into_iter().filter_map(|(m, k)| Some((*back.get(&m)?, k))).collect();
         self.kept = old.kept.iter().filter_map(|m| back.get(m).copied()).collect();
-        self.producers = std::mem::take(&mut old.producers);
+        if !switched {
+            self.producers = std::mem::take(&mut old.producers);
+            self.gives = old.gives.take();
+        }
         self.knobs_set = std::mem::take(&mut old.knobs_set);
         self.restarted = std::mem::take(&mut old.restarted);
         self.failed = old.failed.take();
-        self.gives = old.gives.take();
         self.runs_begun = old.runs_begun;
         let mut costs = std::mem::take(&mut old.build_costs);
         costs.append(&mut self.build_costs);
@@ -228,7 +232,7 @@ impl Program {
 
     /// Becomes the program `made` ([`Program::anew`]), which takes over what runs.
     pub(crate) fn become_anew(&mut self, (mut program, map): (Program, Mapping)) {
-        program.take_over(self, &map);
+        program.take_over(self, &map, false);
         *self = program;
     }
 

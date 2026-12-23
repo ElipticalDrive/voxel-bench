@@ -678,6 +678,35 @@ fn supported_in(m: &mut In) -> io::Result<Supported> {
     })
 }
 
+/// A combination of the switchable set, as a word of `0` and `1`.
+fn combination_out(m: Out, c: &crate::compile::Combination) -> Out {
+    m.str(&c.iter().map(|&on| if on { '1' } else { '0' }).collect::<String>())
+}
+
+fn combination_in(m: &mut In) -> io::Result<crate::compile::Combination> {
+    Ok(m.str()?.chars().map(|c| c == '1').collect())
+}
+
+/// What is said of a switchable set, every field in the order of its declaration.
+fn switching_out(m: Out, s: &crate::compile::Switching) -> Out {
+    let m = count(m, &s.set, |m, k| m.str(&k.input).str(&k.feature));
+    let m = count(combination_out(m, &s.present), &s.prepared, combination_out);
+    let m = option(count(m, &s.preparing, combination_out), &s.waiting, combination_out);
+    count(m.u64(s.compiled as u64), &s.refused, |m, (c, why)| combination_out(m, c).str(why))
+}
+
+fn switching_in(m: &mut In) -> io::Result<crate::compile::Switching> {
+    Ok(crate::compile::Switching {
+        set: list(m, |m| Ok(crate::compile::Member { input: m.str()?, feature: m.str()? }))?,
+        present: combination_in(m)?,
+        prepared: list(m, combination_in)?,
+        preparing: list(m, combination_in)?,
+        waiting: optional(m, combination_in)?,
+        compiled: m.u64()? as usize,
+        refused: list(m, |m| Ok((combination_in(m)?, m.str()?)))?,
+    })
+}
+
 /// A status, every field in the order of its declaration.
 fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m.u32(s.made as u32), &s.invalid, invalid_out);
@@ -690,7 +719,7 @@ fn status_out(m: Out, s: &Status) -> Out {
     let m = count(m, &s.placement, |m, (a, b)| strings_out(m.str(a), b));
     let m = count(m, &s.stated, |m, s| m.str(&s.node).str(&s.api).str(&s.case).str(&s.mode));
     let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
-    let m = strings_out(counts_out(m, &s.arrived), &s.state_inputs).u64(s.waits as u64);
+    let m = option(strings_out(counts_out(m, &s.arrived), &s.state_inputs), &s.switching, switching_out).u64(s.waits as u64);
     let m = strings_out(m, &s.ran).u64(s.units as u64);
     let nanos = |m: Out, t: &Duration| m.u64(t.as_nanos() as u64);
     let m = count(m, &s.times, |m, (f, t): &(String, Option<Duration>)| option(m.str(f), t, nanos));
@@ -720,6 +749,7 @@ fn status_in(m: &mut In) -> io::Result<Status> {
         replaced: counts_in(m)?,
         arrived: counts_in(m)?,
         state_inputs: strings_in(m)?,
+        switching: optional(m, switching_in)?,
         waits: m.u64()? as usize,
         ran: strings_in(m)?,
         units: m.u64()? as usize,

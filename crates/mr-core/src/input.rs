@@ -138,7 +138,8 @@ pub fn empty(port: &Port) -> Vec<u32> {
 /// input node ([`crate::InputKnob`]).
 pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)]) -> Result<Option<Vec<u32>>, String> {
     let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
-    let knob = |n: &str| stated.contains(&n) || declared(port).any(|k| k.name == n);
+    let switchable = |n: &str| n.starts_with(crate::compile::SWITCHABLE);
+    let knob = |n: &str| stated.contains(&n) || switchable(n) || declared(port).any(|k| k.name == n);
     let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !knob(n)).collect();
     if fields.is_empty() {
         return Ok(words);

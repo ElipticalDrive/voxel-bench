@@ -35,6 +35,10 @@
 //! [`crate::chosen`]; a node object: [`crate::Knobs::with`]), never while running. No node is
 //! made twice for a feature: a feature wanted both ways in one graph is two view inputs, each
 //! followed by nodes of its own.
+//!
+//! A feature of the set a view states switchable at run time is switched by its knob with no
+//! recompilation: each combination near the present one is compiled apart, folded as here
+//! ([`crate::compile::Switching`]).
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::graph::{End, Graph};

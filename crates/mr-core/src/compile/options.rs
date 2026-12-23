@@ -156,6 +156,11 @@ options! {
         /// is there, on every core, in no order.
         deterministic: bool = 0.0, words "deterministic", says ["", "deterministic schedule"],
             doc "run the producers of asynchronous edges after each run of the caller's part, once at most, in a fixed order; off, whenever what each needs is there";
+        /// How many programs compiled for combinations of the switchable set are kept besides
+        /// the present one and those a single switch away (`Program::switching`), the least
+        /// recently used dropped beyond it.
+        kept_paths: u32 = 2.0, words "kept paths", says ["", ""],
+            doc "how many programs compiled for other combinations of the switchable features are kept besides those one switch away";
     }
 }
 

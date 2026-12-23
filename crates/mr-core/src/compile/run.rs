@@ -100,6 +100,11 @@ impl Program {
     /// gives the producers reading it theirs, and gives each output asked for as `of` says it
     /// (its name and slot). Where the schedule is deterministic, its producers run after it.
     fn next_as<T>(&mut self, mut of: impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
+        if self.switch.is_some() {
+            // A switch waiting for its program, made between two runs; one refused is said
+            // there (`Program::switching`) and the program runs on.
+            let _ = self.switch_waiting();
+        }
         self.producers_turn();
         crate::tally::time("run", None, || {
             self.parts.clear();
