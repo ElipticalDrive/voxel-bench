@@ -1302,7 +1302,7 @@ impl DynNode for Wrong {
 /// beside it, a copy wrong only with lighting on (made as without it where made with it) scores
 /// below its total at every setting but the one leaving lighting out, which scores fully; a
 /// copy wrong only with lighting left out (a word of what it gives changed) the other way
-/// round.
+/// round; a copy none of whose inputs reads lighting is refused, naming it as never on.
 #[test]
 fn a_technique_is_scored_through_each_features_path() {
     const REFERENCE: &str = "material_shade";
@@ -1340,4 +1340,23 @@ fn a_technique_is_scored_through_each_features_path() {
             assert_eq!(i.equal < i.total, left_out != wrong_on, "wrong with {FEATURE} {}: {s}", if wrong_on { "on" } else { "left out" });
         }
     }
+    // A copy whose inputs read the feature from none of them: never on, refused by name.
+    let mut unread = r.clone();
+    for p in &mut unread.inputs {
+        p.reads.retain(|(n, _)| *n != FEATURE);
+    }
+    let mut planted = lib.clone();
+    planted.components_mut().push(("planted_unread", mr_core::component_maker(move || Component { meta: &[("is", "technique")], ..unread.clone() })));
+    let scores = mr_core::check::check(&planted, "planted_unread", &sampling);
+    let why: Vec<String> = scores.iter().filter_map(|s| s.outcome.as_ref().err().map(|e| e.why.clone())).collect();
+    assert!(scores.len() == 1 && why.len() == 1 && why[0].contains(&format!("`{FEATURE}`")) && why[0].contains("never on"), "{why:?}");
+}
+
+/// No component of the library declares a feature it can never be made with
+/// ([`mr_core::check::never_on`]).
+#[test]
+fn every_feature_declared_can_be_on() {
+    let lib = mr_parts::library();
+    let never: Vec<String> = lib.components().iter().filter_map(|(n, c)| mr_core::check::never_on(n, &c()).err()).collect();
+    assert!(never.is_empty(), "{never:#?}");
 }

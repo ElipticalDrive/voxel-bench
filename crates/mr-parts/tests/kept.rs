@@ -175,3 +175,64 @@ fn each_option_off_gives_the_same_images_and_counts_its_difference() {
     // A graph whose world crosses to a device writes more whole (none does on the CPU only).
     assert!(more > 0 || shown == 1, "writing whole uploaded no more on any graph");
 }
+
+/// A node reading its view for the features it requests alone is made with them and not run
+/// again when the view changes: of faces given made into triangles with textures requested, once
+/// nothing runs again, a frame whose view moved (the faces and the world unchanged) runs nothing
+/// of the triangles, and its triangles are the frame's before.
+#[test]
+fn a_view_read_for_its_features_alone_runs_nothing_again_when_it_moves() {
+    assert_eq!(runs_when_the_view_moves(false), 0, "read for its features alone");
+    assert_eq!(runs_when_the_view_moves(true), 2, "a planted copy whose function reads the view runs at each move");
+}
+
+/// The runs of the triangles' function over two frames moving the view, once nothing ran again
+/// (`reading`: a copy of `faces_to_triangles` whose function reads the view, planted in its
+/// place); the triangles of each such frame are the frame's before where none ran.
+fn runs_when_the_view_moves(reading: bool) -> usize {
+    let g = mr_testing::built(|s| {
+        let view = s.input("camera data").named("view").field("w", 16).field("h", 16).field("textures", 1);
+        let world = s.input("world").named("world");
+        let faces = s.input("faces").named("faces");
+        let tris = s.node("faces_to_triangles").named("tris");
+        tris.read("faces", faces);
+        tris.read("pictures", world);
+        tris.read("view", view);
+        s.output(tris.out("triangles")).named("triangles");
+    });
+    let mut lib = mr_parts::library();
+    if reading {
+        let mut c = lib.component("faces_to_triangles").unwrap();
+        let view = c.inputs.iter().position(|p| p.name == "view").unwrap();
+        c.functions[0].reads.push(mr_core::Read::Input { input: view, how: mr_core::Access::AtAny });
+        lib.components_mut().iter_mut().find(|(n, _)| *n == "faces_to_triangles").unwrap().1 = mr_core::component_maker(move || c.clone());
+    }
+    let mut p = Program::compile_with(&g, &lib, Options { builds: Builds::Wait, ..Options::default() }).unwrap_or_else(|e| panic!("{e:?}"));
+    for (name, el, w) in mr_testing::feeder(&p.inputs()).values() {
+        p.set_input(&name, &el, w).unwrap();
+    }
+    let runs = |p: &Program| p.ran().iter().filter(|f| f.starts_with("tris.") || f.starts_with("faces.")).count();
+    // The frames until nothing runs again (a frame of the inputs as given).
+    let mut first = p.next_values().unwrap();
+    let made = runs(&p);
+    let mut steady = false;
+    for _ in 0..8 {
+        first = p.next_values().unwrap();
+        if runs(&p) == 0 {
+            steady = true;
+            break;
+        }
+    }
+    assert!(made > 0 && steady, "the triangles made, then nothing run again (reading: {reading})");
+    let mut ran = 0;
+    for x in [3.0, -7.5] {
+        p.set_input_field("view", "x", x).unwrap();
+        let moved = p.next_values().unwrap();
+        let now = runs(&p);
+        if now == 0 {
+            assert_eq!(format!("{moved:?}"), format!("{first:?}"), "the triangles as before");
+        }
+        ran += now;
+    }
+    ran
+}

@@ -618,6 +618,24 @@ fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result
     if said.is_empty() { Ok(()) } else { Err(format!("component `{name}`: {}", said.join("; "))) }
 }
 
+/// Why a feature `name` (`c`) declares ([`crate::Port::features`]) can never be on, where it
+/// cannot: a node is made with a feature only where an input of it, of a type stating that
+/// feature ([`crate::Parts::stated`](field@crate::Parts::stated)), reads it
+/// ([`crate::Port::reads`]); a feature no input so reads is off in every graph and its check
+/// alike ([`left_out`]), so its path never runs and leaving it out scores as the defaults do.
+/// One rule over the declarations.
+pub fn never_on(name: &str, c: &Component) -> Result<(), String> {
+    let reads = |f: &str| c.inputs.iter().any(|p| p.parts.as_ref().is_some_and(|t| t.stated.contains(&f)) && p.reads.iter().any(|(r, _)| *r == f));
+    let mut off: Vec<&str> = c.inputs.iter().chain(&c.outputs).flat_map(crate::Port::features).map(|f| f.name).filter(|f| !reads(f)).collect();
+    off.sort();
+    off.dedup();
+    if off.is_empty() {
+        return Ok(());
+    }
+    let off = off.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ");
+    Err(format!("component `{name}`: the feature {off} it declares is never on: no input of it of a type stating the feature reads it, so its path is never run"))
+}
+
 /// The iterated edges `c`'s type lets it close on itself, as (output, input) pairs: an output one
 /// of its functions writes as emitted items, bound back to an input of the same carried type
 /// that one of its functions runs over as items (the k-th such output with the k-th such input
@@ -1829,6 +1847,9 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     }
     if let Err(why) = state_reads(lib, &c) {
         return vec![unscored("-", format!("component `{name}`: {why}"))];
+    }
+    if let Err(why) = never_on(name, &c) {
+        return vec![unscored("-", why)];
     }
     if references_of(lib, &c).is_empty() {
         return vec![unscored("-", "no reference of its type".into())];

@@ -43,9 +43,9 @@ pub fn answers() -> Vec<Known> {
     });
     vec![Known {
         name: "a face towards +y of the origin cell: two triangles",
-        frames: vec![Frame { inputs: vec![given(up), None], expect: vec![Some(expect_up)] }],
+        frames: vec![Frame { inputs: vec![given(up), None, None], expect: vec![Some(expect_up)] }],
     }, Known {
         name: "a face towards +x and one towards -x of one cell: two triangles each, in order",
-        frames: vec![Frame { inputs: vec![given(faces), None], expect: vec![Some(expect)] }],
+        frames: vec![Frame { inputs: vec![given(faces), None, None], expect: vec![Some(expect)] }],
     }]
 }

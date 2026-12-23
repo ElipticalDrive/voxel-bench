@@ -103,6 +103,7 @@ const REPLAY: &[Held] = &[
             n2.read("view", i2);
             n3.read("heightfield", n5.out("heightfield"));
             n4.read("faces", n6.out("faces"));
+            n4.read("view", i0);
             n5.read("changes", i1).asynchronous();
             n6.read("hits", n1.out("hits")).late();
             n6.read("last", n6.out("faces")).late();

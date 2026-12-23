@@ -64,14 +64,17 @@ impl DynNode for Node {
 }
 
 pub fn component() -> Component {
-    Component {
+    crate::featured::by_view(Component {
         inputs: vec![
             faces::port("faces"),
             the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
+            crate::edges::camera_data::port("view"),
         ],
         outputs: vec![triangles::port("triangles").gives(triangles::COORDINATES)],
         functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            // The view is read for the features it requests alone, when the node is made: no
+            // function reads it, so a view that changes runs nothing again.
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
             pure: true,
             apis: vec!["scalar"],
@@ -83,5 +86,5 @@ pub fn component() -> Component {
             "Reference: two triangles to each face, the winding tried and turned by the cross product.",
             mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0) })),
         )
-    }
+    })
 }
