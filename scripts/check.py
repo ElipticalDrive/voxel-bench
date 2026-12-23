@@ -211,20 +211,43 @@ def queued():
             mark.unlink(missing_ok=True)
 
 
+# Memory that must be available for a build to start beside another (GB): one takes 11 at most
+# (rustc on mr_parts, 2026-12-23), and the one running may not have taken its own yet.
+BESIDE_GB = 25
+
+
+def available_gb():
+    try:
+        kb = re.search(r"MemAvailable:\s+(\d+)", pathlib.Path("/proc/meminfo").read_text())
+        return int(kb[1]) / (1 << 20)
+    except (OSError, TypeError):
+        return 0.0
+
+
 def builder(args):
-    """Holds the machine's one place for an optimised build, among all checkouts, while `args` is
-    one (until the file returned is closed): rustc on mr_parts alone was seen at 20 GB
-    (2026-12-23), and three checkouts building at once had the kernel kill one."""
+    """Holds one of the machine's two places for an optimised build, among all checkouts, while
+    `args` is one (until the file returned is closed): the first always, the second only with
+    `BESIDE_GB` of memory available. Three checkouts building at once had the kernel kill one."""
     if args[0] != "build" and "--no-run" not in args:
         return contextlib.nullcontext()
     import fcntl
-    f = open(pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-build.lock", "w")
+    at = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
     began = time.monotonic()
     with queued():
-        fcntl.flock(f, fcntl.LOCK_EX)
-    if (waited := time.monotonic() - began) >= 5:
-        print(f"waited {waited:.0f} s for another checkout's build", flush=True)
-    return f
+        while True:
+            for name in ("mr-check-build.lock", "mr-check-build-2.lock"):
+                if name.endswith("-2.lock") and available_gb() < BESIDE_GB:
+                    continue
+                f = open(at / name, "w")
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    f.close()
+                    continue
+                if (waited := time.monotonic() - began) >= 5:
+                    print(f"waited {waited:.0f} s for another checkout's build", flush=True)
+                return f
+            time.sleep(1)
 
 
 def cargo(args, log, env=None):
@@ -789,7 +812,19 @@ def step(w):
     return rc
 
 
+def tree():
+    """The committed tree the checkout stands on, '' where a file differs from it."""
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    return "" if git("status", "--porcelain") else git("rev-parse", "HEAD^{tree}")
+
+
+stood = tree()
 for w in what:
     # A test run of named files is its own wait, by the names in the order given.
     rc |= waited(" ".join([w, *files]) if w == "test" else w, lambda: step(w)) if w in STEPS else step(w)
+# What passed, by the tree it passed on (unchanged from start to end): who asks for the same
+# check of the same tree again need not run it (a line: tree, steps, test files).
+if not rc and stood and stood == tree() and PART[1] == 1:
+    with open(logs / "passed.tsv", "a") as f:
+        f.write(f"{stood}\t{' '.join(what)}\t{' '.join(files)}\n")
 sys.exit(rc)
