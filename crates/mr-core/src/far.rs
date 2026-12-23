@@ -18,11 +18,15 @@
 //! program) and, per edge leaving it, the parts of its type the value holds here (what the
 //! readers here read, [`crate::parts`]); the far side runs the nodes of that machine's units
 //! only, each edge leaving them an output of its own asking those parts ([`cut`]), and states
-//! what it was built from (the identity of the program's structure and of the library's names,
-//! [`identity`]): a caller built from another is refused by name. It answers one
+//! what it runs (its cut and the library as far as the cut uses it, [`identity`]): a caller whose
+//! program puts other nodes there is refused, naming the machine and what differs. It answers one
 //! shot per run of the caller's side as a worker answers its parent; each value crossing states
 //! the parts it holds, and the gate here refuses, by name, one holding other parts than its edge.
 //! Nothing it receives names a path or a command.
+//!
+//! The connection to a machine is kept while a program holds it: a program compiled anew (a live
+//! edit, a switch of features) whose nodes there are the same, asking the same parts, goes on
+//! with it, the far side's nodes and their state kept.
 //!
 //! The far side dying, or the connection dropping, is the failure of the gates reading from it,
 //! named with the machine and its address, as a worker's death is; the caller waits for nothing
@@ -118,19 +122,45 @@ fn reached(machine: &str) -> Option<Reach> {
     reached.iter().find(|(m, _)| m == machine).map(|(_, r)| r.clone())
 }
 
-/// What a program is built from, as both ends of a far edge compare it: the identity of its
-/// structure's text and of its library's components and APIs by name.
-pub fn identity(graph: &Graph, lib: &Library) -> String {
-    let mut text = graph.to_string();
-    for (name, _) in lib.components() {
-        text.push_str("\ncomponent ");
-        text.push_str(name);
+/// What a far machine runs, as both ends of a far edge compare it: `cut` (a program's [`cut`]) as
+/// written, and per component it uses, by name, the ports (name and type) and functions (name and
+/// APIs) the library declares of it. A line per item, so a difference is named by its line.
+pub fn identity(cut: &Graph, lib: &Library) -> String {
+    let mut text = cut.to_string();
+    let mut used: Vec<&str> = cut.nodes.iter().map(|n| n.component.as_str()).collect();
+    used.sort_unstable();
+    used.dedup();
+    for name in used {
+        text.push_str(&format!("\ncomponent {name}:"));
+        let Some(c) = lib.component(name) else {
+            text.push_str(" none");
+            continue;
+        };
+        for (side, ports) in [("in", &c.inputs), ("out", &c.outputs)] {
+            ports.iter().for_each(|p| text.push_str(&format!(" {side} {}: {}", p.name, p.ty_name)));
+        }
+        c.functions.iter().for_each(|f| text.push_str(&format!(" fn {} on {}", f.name, f.apis.join(", "))));
     }
-    for (name, _) in lib.apis() {
-        text.push_str("\napi ");
-        text.push_str(name);
+    text
+}
+
+/// Where what machine `machine` runs (`there`, its [`identity`]) and what this program puts
+/// there (`here`) differ: their first lines that differ.
+fn differs(machine: &str, there: &str, here: &str) -> String {
+    let (mut a, mut b) = (there.lines(), here.lines());
+    loop {
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            (x, y) => {
+                let said = |l: Option<&str>| l.map_or("nothing".into(), |l| format!("`{}`", l.trim()));
+                return format!(
+                    "machine `{machine}` runs other nodes than this program puts there: it has {} where this program has {}",
+                    said(x),
+                    said(y)
+                );
+            }
+        }
     }
-    crate::speed::identity(&text)
 }
 
 /// The name of the output the far side gives for edge `k` of `graph`, which leaves the nodes
@@ -188,7 +218,7 @@ pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Res
 }
 
 /// The caller's end of the connection to a far machine, shared by the gates reading from it in
-/// one program: one shot of the far side per run of this one.
+/// every program holding it: one shot of the far side per run of the program running.
 pub(crate) struct Session {
     machine: String,
     address: SocketAddr,
@@ -204,17 +234,32 @@ struct State {
     taken: Vec<String>,
 }
 
+/// The connections to far machines some program holds: per machine, what it runs ([`identity`])
+/// and the parts it is asked, the connection.
+type Open = Vec<((String, String, Asked), std::sync::Weak<Session>)>;
+static OPEN: Mutex<Open> = Mutex::new(vec![]);
+
 /// Per output of a far machine, the parts of its type its value holds here, by name.
 pub(crate) type Asked = Vec<(String, Vec<String>)>;
 
 impl Session {
-    /// [`Session::open`], shared.
+    /// The connection to far machine `machine` running `identity` (its [`cut`]'s, of this
+    /// program), asked the parts `asked`: one a program holds already where there is one, else
+    /// [`Session::open`].
     pub(crate) fn of(machine: &str, identity: &str, asked: &Asked) -> Result<Arc<Session>, String> {
-        Session::open(machine, identity, asked).map(Arc::new)
+        let key = (machine.to_string(), identity.to_string(), asked.clone());
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|(_, s)| s.strong_count() > 0);
+        if let Some(s) = open.iter().find(|(k, _)| *k == key).and_then(|(_, s)| s.upgrade()) {
+            return Ok(s);
+        }
+        let s = Arc::new(Session::open(machine, identity, asked)?);
+        open.push((key, Arc::downgrade(&s)));
+        Ok(s)
     }
 
     /// Connects to far machine `machine`, as the run says where it is, shows it the key, asks
-    /// the parts `asked`, and checks it was built from what this program was (`identity`).
+    /// the parts `asked`, and checks it runs what this program puts there (`identity`).
     fn open(machine: &str, identity: &str, asked: &Asked) -> Result<Session, String> {
         let Some(reach) = reached(machine) else {
             return Err(format!("the run says nowhere where machine `{machine}` is"));
@@ -241,9 +286,7 @@ impl Session {
             return Err(format!("{at} refused the connection: {said}"));
         }
         if said != identity {
-            return Err(format!(
-                "{at} runs a program built from {said}, and this one is built from {identity}: they differ"
-            ));
+            return Err(format!("{at}: {}", differs(machine, &said, identity)));
         }
         let state = State { stream: Ok(stream), outputs: vec![], taken: vec![] };
         Ok(Session { machine: machine.into(), address, state: Mutex::new(state) })
@@ -348,7 +391,7 @@ fn caller(
             return;
         }
     };
-    let ran = identity(&built.graph, &built.library);
+    let ran = identity(&cut(&built.graph, &machine, &[]).expect("cut above"), &built.library);
     if Out::new().u32(1).str(&ran).send(&mut stream).is_err() {
         return;
     }

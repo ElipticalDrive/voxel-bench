@@ -4,6 +4,8 @@
 //! exactly; a type with no stored form between machines is refused before anything runs, naming
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
+//! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
+//! what runs there is refused, naming the machine and what differs.
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -324,17 +326,33 @@ fn a_type_with_no_stored_form_between_machines_is_refused_before_anything_runs()
     assert!(said.contains("no stored form") && said.contains("from machine `far-loose` to this machine"), "{said}");
 }
 
+/// The numbers' count this run: the far counter's (the second number less the first).
+fn count(p: &mut Program) -> u32 {
+    let v = values(p).unwrap();
+    v[1] - v[0]
+}
+
 #[test]
-fn a_program_built_otherwise_is_refused_by_name() {
-    let side = start("far-other", "k");
-    far::reach("far-other", side.1, key("k"));
-    // The far side builds the counter read by `plus`; this one has a reader of another name.
-    let s = Structure::default();
-    let there = s.unit(&["cpu"]).named("there").on_machine("far-other");
-    let counted = s.node("counter").named("counted").within(there);
-    let more = s.node("plus").named("other");
-    more.read("numbers", counted.out("numbers"));
-    s.output(more.out("more")).named("o");
-    let refused = compile(&s.assembled(library()).unwrap()).err().expect("refused");
-    assert!(refused.contains("runs a program built from") && refused.contains("they differ"), "{refused}");
+fn a_session_outlives_a_switch_and_an_edit_here_and_an_edit_there_is_refused() {
+    let side = start_built("far-switch", "k", "switched");
+    far::reach("far-switch", side.1, key("k"));
+    let mut p = compile(&switched("far-switch", "counted")).unwrap();
+    assert_eq!(count(&mut p), 1);
+    // A switch: the combination beside it is compiled, and the far counter counts on.
+    p.finish_preparing().unwrap();
+    assert_eq!(p.switching().unwrap().refused, Vec::<(Vec<bool>, String)>::new());
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().present, vec![true]);
+    assert_eq!(count(&mut p), 2);
+    // An edit here (the view's request) compiled anew: the far counter counts on.
+    let mut edited = switched("far-switch", "counted");
+    let v = edited.graph.inputs.iter_mut().find(|i| i.name == "v").expect("the view");
+    v.fields.retain(|(k, _)| k != "switchable.shine");
+    let mut q = compile(&edited).unwrap();
+    assert_eq!(count(&mut q), 3);
+    drop(p);
+    assert_eq!(count(&mut q), 4);
+    // An edit of what runs there: refused, naming the machine and what differs.
+    let refused = compile(&switched("far-switch", "tallied")).err().expect("refused");
+    assert!(refused.contains("machine `far-switch`") && refused.contains("tallied") && refused.contains("counted"), "{refused}");
 }

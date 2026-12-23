@@ -232,9 +232,13 @@ impl Program {
             };
             // The generic parts made for the types bound to them; the graph as given is kept.
             let given_graph = graph;
-            // What it is built from, as a far machine running its nodes is asked: only where it
-            // names one.
-            let far: Vec<(String, String)> = graph.topology.far_machines().into_iter().map(|m| (m.to_string(), crate::far::identity(graph, lib))).collect();
+            // What it puts on each far machine it names, as that machine is asked.
+            let far: Vec<(String, String)> = graph
+                .topology
+                .far_machines()
+                .into_iter()
+                .filter_map(|m| Some((m.to_string(), crate::far::identity(&crate::far::cut(graph, m, &[]).ok()?, lib))))
+                .collect();
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
             let knobs = old.as_ref().map(|o| &o.knobs_set[..]).or(beside.as_ref().map(|b| b.1));

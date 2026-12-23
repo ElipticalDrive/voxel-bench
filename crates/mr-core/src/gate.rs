@@ -219,9 +219,9 @@ pub(crate) struct Gate {
 /// their outputs there is asked; no connection until the first gate is made.
 type Shared = Arc<Mutex<(crate::far::Asked, Option<Arc<crate::far::Session>>)>>;
 
-/// A gate's far end: the far machine its value comes from, the output there giving it, what the
-/// program is built from ([`crate::far::identity`]), and the connection to it the program's
-/// gates from that machine share, opened by the first made.
+/// A gate's far end: the far machine its value comes from, the output there giving it, what that
+/// machine runs ([`crate::far::identity`]), and the connection to it the program's gates from
+/// that machine share, taken by the first made.
 #[derive(Clone)]
 struct FarEnd {
     machine: String,
@@ -407,7 +407,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 /// An edge from a node of a far machine to one here is gated by a gate whose far end is that
 /// machine ([`crate::far`]), before the gates it states; one between two nodes of the same far
 /// machine is run there; the far machines' nodes are left out. `identities`: per far machine,
-/// what the program is built from ([`crate::far::identity`]); the edge's value is asked there
+/// what this program puts there ([`crate::far::identity`]); the edge's value is asked there
 /// holding the parts it holds here.
 pub(crate) fn expand(
     graph: &Graph,
