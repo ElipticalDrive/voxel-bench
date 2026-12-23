@@ -193,12 +193,12 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
         let (_, second, third) = (frame(), frame(), frame());
         assert_ne!(second.rgb, third.rgb, "{world}: a light moved, the frame did not");
     }
-    let pairs = [("shadow-rays", "shadow-rays"), ("soft-shadows", "soft-shadows"), ("sunlit-medium", "sunlit-medium")];
-    for (name, reference) in pairs.map(|(n, r)| (format!("spine-{n}"), format!("reference-{r}"))) {
-        let r = mr_testing::graph(&reference);
-        // Both fed the reference's camera: what is compared is the technique, within the bound
-        // its own components state given equal inputs.
-        let g = mr_testing::with_the_camera_of(&mr_testing::graph(&name), &r);
+    for name in ["spine-shadow-rays", "spine-soft-shadows", "spine-sunlit-medium"] {
+        // Against the reference derived from the graph itself: what is compared is the
+        // technique, within the bound its own components state given equal inputs.
+        let g = mr_testing::graph(name);
+        let (_, r) = mr_testing::reference_of(name, &g).unwrap_or_else(|e| panic!("{e}"));
+        let g = mr_testing::with_the_camera_of(&g, &r);
         let steps = mr_testing::rounding_bound(&lib, &g);
         if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
             ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));
