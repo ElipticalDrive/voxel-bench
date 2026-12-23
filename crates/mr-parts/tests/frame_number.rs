@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use mr_core::{Graph, Library, Program, UnitSpec, graph::INPUT_PORT};
-use mr_testing::{graph, outputs_at, unopened};
+use mr_testing::{Framed, graph, outputs_at, unopened};
 
 const SCREEN: [u32; 2] = [40, 25];
 
@@ -119,6 +119,9 @@ fn a_graph_reading_no_number_holds_none_and_stays_still_as_it_advances() {
     for (name, _) in p.inputs() {
         assert!(!p.input_element(&name).unwrap().parts.iter().any(|q| is_the_number(q)), "input `{name}` holds the number");
     }
+    // The fused form taking over between two frames makes the outputs anew: its builds are
+    // finished before the first frame, which checks it, so it runs from the second.
+    p.program().finish_builds();
     // The fed program numbers its frames 1, 2, 3, ...: from the second on nothing changes.
     let frames: Frames = (0..4).map(|_| outputs_at(&mut p, SCREEN).unwrap().into_iter().map(|o| o.words).collect()).collect();
     for (k, pair) in frames.windows(2).enumerate().skip(1) {
