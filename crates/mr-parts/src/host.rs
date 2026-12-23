@@ -309,7 +309,7 @@ pub fn reported(source: &Path) -> Result<Reported, String> {
 pub fn serve<R: Build>() -> Result<(), String> {
     let options = options_given()?;
     let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
-    worker::serve_built(|_| crate::assembled(structure::build::<R>), compile)
+    worker::serve_built(|| crate::assembled(structure::build::<R>), compile)
 }
 
 /// The argument asking a host's program for the checks of the components its renderer defines

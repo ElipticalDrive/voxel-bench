@@ -781,20 +781,20 @@ pub fn serve<E: Into<Unmade>>(
     serving(Arc::default(), move |source| make(source).map_err(Into::into))
 }
 
-/// [`serve`], the program a structure `build` builds from the source handed (a structure made
+/// [`serve`], the program a structure `build` builds (a structure made
 /// ready to compile, [`crate::Structure::assembled`]), compiled by `compile`; asked, it reports
 /// that structure with its places and the components it defines ([`Worker::structure`]), or why
 /// it was not built.
 pub fn serve_built<E: Into<Unmade>>(
-    mut build: impl FnMut(&str) -> Result<Assembled, String> + Send + 'static,
+    mut build: impl FnMut() -> Result<Assembled, String> + Send + 'static,
     mut compile: impl FnMut(&Assembled) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
     let built: Built = Arc::default();
     let kept = built.clone();
-    serving(built, move |source| {
+    serving(built, move |_| {
         // Said where the building ends the program's making, a panic say.
         *lock(&kept) = Some(Err("its building did not end: see the program's failure".into()));
-        let assembled = build(source);
+        let assembled = build();
         let declared = |a: &Assembled| a.own.iter().filter_map(|n| Some(Declared::of(n, &a.library.component(n)?))).collect();
         let reported = assembled.as_ref().map(|a| Reported { graph: a.graph.clone(), own: declared(a) });
         *lock(&kept) = Some(reported.map_err(Clone::clone));
