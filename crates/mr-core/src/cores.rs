@@ -20,6 +20,9 @@ use std::sync::{Arc, OnceLock};
 
 use crate::scheduler::{Group, waiting};
 
+/// How long a thread waits for a core token before it says what it waits for, once.
+const WAITED: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A pool of tokens: the files of a directory, one per token; and the group of as many cores
 /// whose threads do the work.
 #[derive(Debug)]
@@ -102,10 +105,23 @@ impl Pool {
         let free =
             |slots: &[File]| (0..n).map(|k| (first + k) % n).find(|&k| slots[k].try_lock().is_ok());
         let wait = || {
+            let began = std::time::Instant::now();
+            let mut said = false;
             let _queue = open("wait.lock").ok().filter(|q| q.lock().is_ok());
             loop {
                 if let Some(k) = free(&slots) {
                     return k;
+                }
+                if !said && began.elapsed() >= WAITED {
+                    said = true;
+                    eprintln!(
+                        "cores: process {} waits for one of the {} core tokens in {} (held by \
+                         checks of other worktrees or sessions), for {} s so far",
+                        std::process::id(),
+                        n,
+                        dir.display(),
+                        WAITED.as_secs()
+                    );
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
