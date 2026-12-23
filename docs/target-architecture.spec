@@ -840,6 +840,7 @@ Q17g o:12-09 may "the user describes a test of a whole system, a graph with post
 Q17i o:12-22 must "a pipeline's reference graph is derived from the pipeline itself: each of its nodes replaced by a reference of its node type, on the same ends and edges, by declared facts, never by name; one per pipeline, none written per combination of techniques" [Q9e]
 Q17j o:12-22 accept "the derived reference checks the combination and does not guarantee it; each node stays held to its own reference [Q9]"
 Q17k o:12-22 never "correctness is tested where the work would grow beyond linear in the techniques"
+Q17l o:12-23 never "a test enumerates placements"   -- the pieces are tested, not the structures: each component on each device by its own checks, each edge type crossing once each way, of the rest a fixed seeded number per run
 Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")

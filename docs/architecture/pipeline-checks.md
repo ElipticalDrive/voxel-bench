@@ -26,6 +26,12 @@
   checks the combination, it does not guarantee it: each node stays held to its own reference.
   Correctness is tested only where it can be without the work growing beyond linear; testing
   everything may be impossible (owner, 2026-12-22).
+- Placements are not enumerated: "we don't test structures, we test the pieces of that
+  structure, such that if all pieces are correct the structure must therefore be correct too"
+  (owner, 2026-12-23). Each component on each device its code offers is held by its component
+  checks; each edge type crossing between devices, or engines, is tried once each way; of the
+  other placements a fixed number is drawn per run from a seed, printed so that a failure
+  replays. No test enumerates a product of nodes, components and places.
 - The check sets the reference renderer to the corner-case policy the pipeline's techniques
   state: for each case on whose mode the pipeline's nodes that state one agree, every knob
   of that case the reference graph's nodes declare is set to that mode. Where they disagree

@@ -183,115 +183,15 @@ fn scattered_faces_on_the_gpu_match_reference() {
         );
     }
 }
-
-/// Every placement of the nodes of the spine and of the faces graph in the default unit and a
-/// unit on the device `gpu`, with every component that fits its node of the most alternatives
-/// ([`most_varied`]; in either unit): each valid one
-/// matches the reference; an invalid one may only lack code for its back end, carry a type with
-/// no stored form across back ends, or ask for what a back end does not run yet. Skipped,
-/// saying so, where that device cannot be opened. The placements are listed ([`gpu_placements`])
-/// and dealt out to [`PLACEMENT_CHUNKS`] tests (each running those at its index modulo that), so
-/// they run in parallel and none is run twice.
-const PLACEMENT_CHUNKS: usize = 8;
-
-macro_rules! placement_chunks {
-    ($($name:ident = $k:literal),* $(,)?) => {
-        const _: () = assert!(PLACEMENT_CHUNKS == [$($k),*].len(), "one test per chunk");
-        $(
-            #[test]
-            fn $name() {
-                every_placement_matches_reference($k);
-            }
-        )*
-    };
-}
-
-placement_chunks!(
-    placements_chunk_0 = 0,
-    placements_chunk_1 = 1,
-    placements_chunk_2 = 2,
-    placements_chunk_3 = 3,
-    placements_chunk_4 = 4,
-    placements_chunk_5 = 5,
-    placements_chunk_6 = 6,
-    placements_chunk_7 = 7,
-);
-
-/// The graphs [`gpu_placements`] lists, found once for every test using them, with what
-/// finding them cost.
-struct Placements {
-    all: Vec<(&'static str, Graph)>,
-    /// Components of the type of the node of the most alternatives, per graph, summed:
-    /// those tried there.
-    candidates: usize,
-    /// Graphs compiled to find which of them compile.
-    compiled: usize,
-    /// Component declarations made on the way ([`mr_core::Library::components_made`]).
-    made: usize,
-}
-
-static PLACEMENTS: OnceLock<Option<Placements>> = OnceLock::new();
-
-/// Every graph to try on the GPU: per graph (its name), each variant of its node of the
-/// most alternatives ([`most_varied`]; a component of its node type) that compiles at all (one
-/// refused in both units for more than what cannot be reached here fails), each set of nodes
-/// in the `gpu` unit.
-/// `None` where `gpu` cannot be opened.
-fn gpu_placements() -> Option<(Library, &'static [(&'static str, Graph)])> {
-    let p = PLACEMENTS.get_or_init(find_placements).as_ref()?;
-    Some((mr_parts::library(), &p.all))
-}
-
-fn find_placements() -> Option<Placements> {
-    let lib = mr_parts::library();
-    if !opens(&graph("spine-gpu"), &lib) {
-        return None;
-    }
-    let made_before = lib.components_made();
-    let made = lib.made();
-    let (mut candidates, mut compiled) = (0, 0);
-    let (mut all, mut wrong) = (vec![], vec![]);
-    for name in ["spine", "faces.rs"] {
-        let mut base = graph(name);
-        base.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-        let n = base.nodes.len();
-        let at = most_varied(&made, &base);
-        let variants: Vec<Graph> = alternatives(&made, &base.nodes[at].component)
-            .into_iter()
-            .map(|name| {
-                candidates += 1;
-                let mut g = base.clone();
-                g.nodes[at].component = name.to_string();
-                g
-            })
-            .filter(|g| {
-                let mut on_gpu = g.clone();
-                on_gpu.nodes[at].unit = Some("gpu".into());
-                compiled += 1;
-                let Err(host) = Program::compile(g, &lib).map(mr_testing::fed) else { return true };
-                compiled += 1;
-                let Err(gpu) = Program::compile(&on_gpu, &lib).map(mr_testing::fed) else { return true };
-                // Refused in both units: left out where one cannot be reached here, else wrong.
-                if !unopened(&host) && !unopened(&gpu) {
-                    wrong.push(format!("{name} with {}: {host:?}; in the gpu unit: {gpu:?}", g.nodes[at].component));
-                }
-                false
-            })
-            .collect();
-        for variant in &variants {
-            for mask in 0..1u32 << n {
-                let mut g = variant.clone();
-                for (i, node) in g.nodes.iter_mut().enumerate() {
-                    node.unit = (mask >> i & 1 == 1).then(|| "gpu".into());
-                }
-                all.push((name, g));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "variants refused in both units for more than a device not reached:\n{}", wrong.join("\n"));
-    let made = lib.components_made() - made_before;
-    Some(Placements { all, candidates, compiled, made })
-}
+/// The pieces placements are made of are tested, not every placement: a placement is right where
+/// each of its nodes is right on its device and each edge crossing between devices is right.
+/// Each component on each device its code offers is held to its type's reference by the
+/// component checks (`tests/references.rs`, at every placement; `tests/swaps.rs`, in the place
+/// of its type in the shipped graphs at every placement its code offers); here each edge type
+/// crossing between devices (or engines) is tried once each way ([`crossings`]), and of the
+/// rest a fixed number is drawn per run ([`DRAWN`], from [`seed`]), so the work grows with the
+/// edge types and never with the product of nodes, components and places.
+const DRAWN: usize = 12;
 
 /// The node of `g` with the most alternatives ([`alternatives`]; the first among equals), so
 /// that each of them in its place tries the most.
@@ -332,79 +232,218 @@ fn alternatives_are_of_the_slot_s_subtype() {
     assert!(!alt.contains(&"planted_other"), "{alt:?}");
 }
 
-/// The placements are found once and only components of the type of the node of the most
-/// alternatives are compiled in its place: at most two compiles each (default unit, then
-/// `gpu`), fewer than trying every component of the library in each graph.
-#[test]
-fn placements_are_found_once_from_components_of_the_slots_type() {
-    let _keep = mr_core::Keep::new();
-    let Some(p) = PLACEMENTS.get_or_init(find_placements) else { return };
-    let n = mr_parts::library().components().len();
-    println!(
-        "{} placements from {} candidates ({n} components, 2 graphs): {} compiles, {} components made",
-        p.all.len(),
-        p.candidates,
-        p.compiled,
-        p.made
-    );
-    assert!(p.compiled <= 2 * p.candidates, "each candidate compiled at most twice");
-    assert!(p.candidates < 2 * n, "only components of the slot's node type are tried");
-}
+/// A small deterministic generator (splitmix64), drawing placements.
+struct Rng(u64);
 
-fn every_placement_matches_reference(chunk: usize) {
-    // Its many programs find the devices open.
-    let _keep = mr_core::Keep::new();
-    let Some((lib, all)) = gpu_placements() else { return };
-    let mine: Vec<_> = all.iter().skip(chunk).step_by(PLACEMENT_CHUNKS).collect();
-    // Tried at once on all cores.
-    let valid_each = mr_core::check::each_at_once(&mine, |(name, g)| {
-        let on_gpu: Vec<String> = g
-            .nodes
-            .iter()
-            .filter(|n| n.unit.is_some())
-            .map(|n| format!("{} ({})", n.id, n.component))
-            .collect();
-        match Program::compile(g, &lib).map(mr_testing::fed) {
-            Ok(_) => {
-                assert_matches(g, &format!("{name} on the GPU: {on_gpu:?}"));
-                true
-            }
-            Err(errs) => {
-                for e in errs {
-                    assert!(
-                        (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
-                            || e.reason.contains("has no stored form to cross")
-                            || e.reason.contains("no code to rebuild that state here"),
-                        "{name} on the GPU: {on_gpu:?}: {e}"
-                    );
-                }
-                false
-            }
-        }
-    });
-    let valid = valid_each.iter().filter(|v| **v).count();
-    let lacking = valid_each.len() - valid;
-    eprintln!("chunk {chunk}: {valid} placements valid and matching, {lacking} lacking code or a stored form");
-}
-
-/// At least two placements of each graph compile (the chunks run each placement, this only
-/// compiles them).
-#[test]
-fn at_least_two_placements_of_each_graph_are_valid() {
-    // Its many programs find the devices open.
-    let _keep = mr_core::Keep::new();
-    let Some((lib, all)) = gpu_placements() else { return };
-    for name in ["spine", "faces.rs"] {
-        let valid = all.iter().filter(|(n, g)| *n == name && Program::compile(g, &lib).map(mr_testing::fed).is_ok()).count();
-        assert!(valid >= 2, "{name}");
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    /// A number below `n` (0 when `n` is 0).
+    fn below(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+    }
+    fn heads(&mut self) -> bool {
+        self.next() & 1 == 1
     }
 }
 
-/// Nodes split across both devices of a unit of two (each device running a share of the
-/// rows), every other node on one of them, with every storage that fits: each valid graph
-/// matches the reference; an invalid one may only be split where its work is not per pixel,
-/// lack code or a stored form, or ask for what is not run yet. Skipped where `gpu` cannot be
-/// opened.
+/// The seed of this run's drawn placements: `MR_PLACEMENTS_SEED` where set (a failure's message
+/// says its seed, so it replays), else one from the clock, so each run draws others; printed.
+fn seed() -> u64 {
+    static SEED: OnceLock<u64> = OnceLock::new();
+    *SEED.get_or_init(|| {
+        let s = match std::env::var("MR_PLACEMENTS_SEED") {
+            Ok(s) => s.parse().expect("MR_PLACEMENTS_SEED: a number"),
+            Err(_) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64,
+        };
+        eprintln!("placements drawn from seed {s} (MR_PLACEMENTS_SEED={s} draws them again)");
+        s
+    })
+}
+
+/// The index of node `id` in `g`; `None` for a graph input.
+fn index(g: &Graph, id: &str) -> Option<usize> {
+    g.nodes.iter().position(|n| n.id == id)
+}
+
+/// Per node of `g`, whether it is node `of` or feeds it, through any edges.
+fn upstream(g: &Graph, of: usize) -> Vec<bool> {
+    let mut side: Vec<bool> = (0..g.nodes.len()).map(|i| i == of).collect();
+    loop {
+        let mut grew = false;
+        for e in &g.edges {
+            if let (Some(f), Some(t)) = (index(g, &e.from.node), index(g, &e.to.node))
+                && side[t]
+                && !side[f]
+            {
+                side[f] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            return side;
+        }
+    }
+}
+
+/// One edge per type of value crossing between nodes of `graphs` whose both ends `ends` admits
+/// (the first such edge of its type, in the graphs' order; edges from graph inputs and those
+/// closing a cycle passed over): the graph's name, the type, the graph and, per node, whether it
+/// lies on the edge's output side (its output's node and every node feeding that). Placing that
+/// side in one place and the rest in another crosses the edge.
+fn crossings<'a>(
+    lib: &Library,
+    graphs: &'a [(&'static str, Graph)],
+    ends: impl Fn(&Graph, usize) -> bool,
+) -> Vec<(&'static str, &'static str, &'a Graph, Vec<bool>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut all = vec![];
+    for (name, g) in graphs {
+        for e in &g.edges {
+            let (Some(f), Some(t)) = (index(g, &e.from.node), index(g, &e.to.node)) else { continue };
+            if !ends(g, f) || !ends(g, t) {
+                continue;
+            }
+            let c = lib.component(&g.nodes[f].component).expect("a component of the library");
+            let ty = c
+                .outputs
+                .iter()
+                .find(|p| p.name == e.from.port)
+                .unwrap_or_else(|| panic!("{name}: `{}` has an output `{}`", g.nodes[f].component, e.from.port))
+                .ty_name;
+            let side = upstream(g, f);
+            if side[t] || !seen.insert(ty) {
+                continue;
+            }
+            all.push((*name, ty, g, side));
+        }
+    }
+    all
+}
+
+/// Each graph of `tried` (what it is, the graph) compiled with `lib` and, where valid, matched
+/// with the reference, at once on all cores; an invalid one may only be refused for reasons
+/// `allowed` admits, or for a device not reached here. Whether each was valid.
+fn valid_matching(lib: &Library, tried: &[(String, Graph)], allowed: fn(&str) -> bool) -> Vec<bool> {
+    mr_core::check::each_at_once(tried, |(what, g)| match Program::compile(g, lib).map(mr_testing::fed) {
+        Ok(_) => {
+            assert_matches_in(lib, g, what, Options::default());
+            true
+        }
+        Err(errs) => {
+            if !unopened(&errs) {
+                for e in errs {
+                    assert!(allowed(&e.reason), "{what}: {e}");
+                }
+            }
+            false
+        }
+    })
+}
+
+/// Refused for want of code for a back end, a stored form to cross, or code to rebuild state.
+fn lacking(reason: &str) -> bool {
+    (reason.contains("and has no `") && reason.ends_with("` code"))
+        || reason.contains("has no stored form to cross")
+        || reason.contains("no code to rebuild that state here")
+}
+
+/// Each node of `g`, its component and where it is: unit, devices and API.
+fn placed(g: &Graph) -> String {
+    let at: Vec<String> = g
+        .nodes
+        .iter()
+        .map(|n| format!("{} ({}) in {:?} on {:?} at {:?}", n.id, n.component, n.unit, n.on, n.api))
+        .collect();
+    format!("{at:?}")
+}
+
+/// The spine and the faces graph with a unit `gpu` on the device `gpu`; `None` (said as
+/// skipped) where that device cannot be opened.
+fn with_gpu_unit() -> Option<Vec<(&'static str, Graph)>> {
+    if !opens(&graph("spine-gpu"), &mr_parts::library()) {
+        return None;
+    }
+    Some(
+        ["spine", "faces.rs"]
+            .into_iter()
+            .map(|name| {
+                let mut g = graph(name);
+                g.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
+                (name, g)
+            })
+            .collect(),
+    )
+}
+
+/// Each edge type crossing between nodes of the spine and the faces graph crosses between the
+/// default unit and the unit on `gpu`, each way, once: its output side in one, the rest in the
+/// other ([`crossings`]). Each valid placement matches the reference; an invalid one may only
+/// lack code or a stored form ([`lacking`]); at least two are valid. Skipped where `gpu` cannot
+/// be opened.
+#[test]
+fn each_edge_type_crossing_between_devices_matches_reference() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
+    let Some(graphs) = with_gpu_unit() else { return };
+    let lib = mr_parts::library();
+    let mut tried = vec![];
+    for (name, ty, g, side) in crossings(&lib, &graphs, |_, _| true) {
+        for gpu_side in [true, false] {
+            let mut g = g.clone();
+            for (n, &s) in g.nodes.iter_mut().zip(&side) {
+                n.unit = (s == gpu_side).then(|| "gpu".into());
+            }
+            let way = if gpu_side { "from the gpu" } else { "to the gpu" };
+            tried.push((format!("{name}, `{ty}` crossing {way}: {}", placed(&g)), g));
+        }
+    }
+    let valid = valid_matching(&lib, &tried, lacking).iter().filter(|v| **v).count();
+    eprintln!("{} crossings tried, {valid} valid and matching", tried.len());
+    assert!(valid >= 2, "{valid} of {} crossings valid", tried.len());
+}
+
+/// [`DRAWN`] placements of each of the spine and the faces graph drawn from [`seed`]: its node of
+/// the most alternatives ([`most_varied`]) given one of them, each node in the default unit or
+/// the unit on `gpu`. Each valid one matches the reference; an invalid one may only lack code or a
+/// stored form. Skipped where `gpu` cannot be opened.
+#[test]
+fn drawn_placements_match_reference() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
+    let Some(graphs) = with_gpu_unit() else { return };
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let s = seed();
+    let mut rng = Rng(s);
+    let mut tried = vec![];
+    for (name, base) in &graphs {
+        for k in 0..DRAWN {
+            let mut g = base.clone();
+            let at = most_varied(&made, &g);
+            let alt = alternatives(&made, &g.nodes[at].component);
+            g.nodes[at].component = alt[rng.below(alt.len())].to_string();
+            for n in &mut g.nodes {
+                n.unit = rng.heads().then(|| "gpu".into());
+            }
+            tried.push((format!("{name}, draw {k} of seed {s}: {}", placed(&g)), g));
+        }
+    }
+    let valid = valid_matching(&lib, &tried, lacking).iter().filter(|v| **v).count();
+    eprintln!("{} placements drawn from seed {s}, {valid} valid and matching", tried.len());
+}
+
+/// Nodes split across both devices of a unit of two (each device running a share of the rows),
+/// every other node on one of them: each node split alone, the rest on either device, once; and
+/// [`DRAWN`] more drawn from [`seed`] (the storage of its own subtype, each node split or on
+/// either device). Each valid graph matches the reference; an invalid one may only be split
+/// where its work is not per pixel, lack code or a stored form, or ask for what is not run yet;
+/// at least four are valid. Skipped where `gpu` cannot be opened.
 #[test]
 fn nodes_split_across_devices_match_reference() {
     // Its many programs find the devices open.
@@ -418,56 +457,37 @@ fn nodes_split_across_devices_match_reference() {
     let n = spine.nodes.len();
     let made = lib.made();
     let store = most_varied(&made, &spine);
-    // Every split of every store, then each tried at once on all cores.
-    let mut splits = vec![];
-    for c in alternatives(&made, &spine.nodes[store].component) {
-        let mut g = spine.clone();
-        g.nodes[store].component = c.to_string();
-        if Program::compile(&g, &lib).map(mr_testing::fed).is_err() {
-            continue;
+    let stores = alternatives(&made, &spine.nodes[store].component);
+    let split = |base: &Graph, split: &[bool], rest: &[&str]| {
+        let mut g = base.clone();
+        for (i, node) in g.nodes.iter_mut().enumerate() {
+            node.unit = Some("both".into());
+            node.on = if split[i] { vec!["cpu".into(), "gpu".into()] } else { vec![rest[i].into()] };
         }
-        for (split, rest) in (0..1u32 << n).flat_map(|m| [(m, "cpu"), (m, "gpu")]) {
-            let mut g = g.clone();
-            for (i, node) in g.nodes.iter_mut().enumerate() {
-                node.unit = Some("both".into());
-                node.on = match split >> i & 1 {
-                    1 => vec!["cpu".into(), "gpu".into()],
-                    _ => vec![rest.into()],
-                };
-            }
-            splits.push((c, g));
+        let at: Vec<String> = g.nodes.iter().map(|n| format!("{} ({}) on {:?}", n.id, n.component, n.on)).collect();
+        (at, g)
+    };
+    let mut tried = vec![];
+    for i in 0..n {
+        for rest in ["cpu", "gpu"] {
+            let (at, g) = split(&spine, &(0..n).map(|j| j == i).collect::<Vec<_>>(), &[rest; 32][..n]);
+            tried.push((format!("one split: {at:?}"), g));
         }
     }
-    let valid_each = mr_core::check::each_at_once(&splits, |(c, g)| {
-        let what: Vec<String> = g
-            .nodes
-            .iter()
-            .map(|n| format!("{} on {:?}", n.id, n.on))
-            .collect();
-        match Program::compile(g, &lib).map(mr_testing::fed) {
-            Ok(_) => {
-                assert_matches(g, &format!("{c} as store: {what:?}"));
-                true
-            }
-            Err(errs) => {
-                for e in errs {
-                    assert!(
-                        e.reason.starts_with("is split across devices, and")
-                            || (e.reason.contains("and has no `")
-                                && e.reason.ends_with("` code"))
-                            || e.reason.contains("has no stored form")
-                            || e.reason.contains("no code to rebuild that state here"),
-                        "{c} as store: {what:?}: {e}"
-                    );
-                }
-                false
-            }
-        }
-    });
+    let s = seed();
+    let mut rng = Rng(s);
+    for k in 0..DRAWN {
+        let mut base = spine.clone();
+        base.nodes[store].component = stores[rng.below(stores.len())].to_string();
+        let on: Vec<bool> = (0..n).map(|_| rng.heads()).collect();
+        let rest: Vec<&str> = (0..n).map(|_| if rng.heads() { "gpu" } else { "cpu" }).collect();
+        let (at, g) = split(&base, &on, &rest);
+        tried.push((format!("draw {k} of seed {s}: {at:?}"), g));
+    }
+    let valid_each = valid_matching(&lib, &tried, |r| r.starts_with("is split across devices, and") || unstored(r) || lacking(r));
     let valid = valid_each.iter().filter(|v| **v).count();
-    let refused = valid_each.len() - valid;
-    eprintln!("{valid} split placements valid and matching, {refused} refused");
-    assert!(valid >= 4);
+    eprintln!("{} split placements tried, {valid} valid and matching", tried.len());
+    assert!(valid >= 4, "{valid} of {} split placements valid", tried.len());
 }
 
 /// Component `make` with the code it has for API `from` as its code for `to` too.
@@ -531,87 +551,38 @@ fn twice() -> (Library, &'static str, &'static str) {
     (lib, from, to)
 }
 
-/// The spine in a unit on `gpu` with its API holding words given twice (two engines on that
-/// device), every node having code for it placed in either, the others in the default unit,
-/// with every storage that fits: each valid placement matches the reference, an open function
-/// called in one engine reading its node's state written in the other (copied across through
-/// the host whenever it changed) among them; an invalid one may only lack code or a stored
-/// form. Skipped where `gpu` cannot be opened. The placements are listed ([`two_engines`]) and
-/// dealt out to [`CHUNKS`] tests, each running every one at its index modulo the number of
-/// chunks, so they run in parallel and none is run twice.
-const CHUNKS: usize = 8;
-
-macro_rules! chunks {
-    ($($name:ident = $k:literal),* $(,)?) => {
-        const _: () = assert!(CHUNKS == [$($k),*].len(), "one test per chunk");
-        $(
-            #[test]
-            fn $name() {
-                every_placement_over_two_engines_holding_words_matches_reference($k);
-            }
-        )*
-    };
+/// Per node of `g`, whether all its functions have code for API `from`: those placed in either
+/// engine of the unit on `gpu`.
+fn held_in(lib: &Library, from: &str, g: &Graph) -> Vec<bool> {
+    g.nodes
+        .iter()
+        .map(|n| lib.component(&n.component).unwrap().functions.iter().all(|f| f.apis.contains(&from)))
+        .collect()
 }
 
-chunks!(
-    two_engines_chunk_0 = 0,
-    two_engines_chunk_1 = 1,
-    two_engines_chunk_2 = 2,
-    two_engines_chunk_3 = 3,
-    two_engines_chunk_4 = 4,
-    two_engines_chunk_5 = 5,
-    two_engines_chunk_6 = 6,
-    two_engines_chunk_7 = 7,
-);
-
-/// [`find_two_engines`]'s graphs, found once for every test trying them.
-static TWO_ENGINES: OnceLock<Option<Vec<Graph>>> = OnceLock::new();
-
-/// The placements over two engines: the library with its API given twice, the name of the copy,
-/// the API's own name, and every graph (store component, nodes in either engine) to try.
-/// `None` where `gpu` cannot be opened.
-fn two_engines() -> Option<(Library, &'static str, &'static str, &'static [Graph])> {
-    let all = TWO_ENGINES.get_or_init(find_two_engines).as_ref()?;
-    let (lib, from, again) = twice();
-    Some((lib, again, from, all))
+/// `g` with each node `held` admits in the unit on `gpu`, at the API `api` gives it.
+fn in_engines(g: &Graph, held: &[bool], mut api: impl FnMut(usize) -> &'static str) -> Graph {
+    let mut g = g.clone();
+    for (i, node) in g.nodes.iter_mut().enumerate() {
+        if held[i] {
+            node.unit = Some("gpu".into());
+            node.api = Some(api(i).into());
+        }
+    }
+    g
 }
 
-/// Every graph [`two_engines`] gives; `None` where `gpu` cannot be opened.
-fn find_two_engines() -> Option<Vec<Graph>> {
+/// The spine in a unit on `gpu`, with the library holding its API twice ([`twice`]: two engines
+/// on that device; the library, the API's name and the copy's). `None` where `gpu` cannot be
+/// opened.
+fn two_engines() -> Option<(Graph, Library, &'static str, &'static str)> {
     if !opens(&graph("spine-gpu"), &mr_parts::library()) {
         return None;
     }
     let (lib, from, again) = twice();
     let mut spine = graph("spine");
     spine.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-    let mut all = vec![];
-    let store = most_varied(&lib.made(), &spine);
-    for (c, _) in lib.components() {
-        let mut base = spine.clone();
-        base.nodes[store].component = c.to_string();
-        if Program::compile(&base, &lib).map(mr_testing::fed).is_err() {
-            continue;
-        }
-        let held: Vec<bool> = base
-            .nodes
-            .iter()
-            .map(|n| {
-                let decl = lib.component(&n.component).unwrap();
-                decl.functions.iter().all(|f| f.apis.contains(&from))
-            })
-            .collect();
-        let movable: Vec<usize> = (0..held.len()).filter(|&i| held[i]).collect();
-        for mask in 0..1u32 << movable.len() {
-            let mut g = base.clone();
-            for (j, &i) in movable.iter().enumerate() {
-                let node = &mut g.nodes[i];
-                node.unit = Some("gpu".into());
-                node.api = Some(if mask >> j & 1 == 1 { again } else { from }.into());
-            }
-            all.push(g);
-        }
-    }
-    Some(all)
+    Some((spine, lib, from, again))
 }
 
 /// Whether the rays and the store sit in different engines: the rays call the walk, which calls
@@ -623,49 +594,64 @@ fn across_engines(g: &Graph) -> bool {
     store.api.is_some() && prim.api.is_some() && store.api != prim.api
 }
 
-fn every_placement_over_two_engines_holding_words_matches_reference(chunk: usize) {
-    // Its many programs find the devices open.
-    let _keep = mr_core::Keep::new();
-    let Some((lib, _, _, all)) = two_engines() else { return };
-    let mine: Vec<&Graph> = all.iter().skip(chunk).step_by(CHUNKS).collect();
-    // Tried at once on all cores: whether each is valid and has the store and rays apart.
-    let tried = mr_core::check::each_at_once(&mine, |g| {
-        let what: Vec<String> = g
-            .nodes
-            .iter()
-            .map(|n| format!("{} ({}) in {:?}", n.id, n.component, n.api))
-            .collect();
-        match Program::compile(g, &lib).map(mr_testing::fed) {
-            Ok(_) => {
-                assert_matches_in(&lib, g, &format!("{what:?}"), Options::default());
-                (true, across_engines(g))
-            }
-            Err(errs) => {
-                for e in errs {
-                    assert!(
-                        (e.reason.contains("and has no `") && e.reason.ends_with("` code"))
-                            || e.reason.contains("has no stored form"),
-                        "{what:?}: {e}"
-                    );
-                }
-                (false, false)
-            }
-        }
-    });
-    let valid = tried.iter().filter(|t| t.0).count();
-    let across = tried.iter().filter(|t| t.0 && t.1).count();
-    eprintln!("chunk {chunk}: {valid} placements valid and matching, {across} with the store and the rays in different engines");
+/// Refused for want of code for a back end or a stored form.
+fn unstored(reason: &str) -> bool {
+    (reason.contains("and has no `") && reason.ends_with("` code")) || reason.contains("has no stored form")
 }
 
-/// Some valid placement over two engines has the store and the rays in different engines (the
-/// chunks run each placement, this only compiles them).
+/// The spine in a unit on `gpu` with its API holding words given twice (two engines on that
+/// device), every node having code for it in the unit, the others in the default unit: each edge
+/// type crossing between such nodes crosses between the engines, each way, once (its output side
+/// in one, the rest in the other; [`crossings`]). Each valid placement matches the reference, an
+/// open function called in one engine reading its node's state written in the other (copied
+/// across through the host whenever it changed) among them: some valid one has the store and the
+/// rays apart. An invalid one may only lack code or a stored form. Skipped where `gpu` cannot be
+/// opened.
 #[test]
-fn some_placement_over_two_engines_has_the_store_and_the_rays_apart() {
+fn each_edge_type_crossing_between_engines_matches_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let Some((lib, _, _, all)) = two_engines() else { return };
-    let across = all.iter().filter(|g| Program::compile(g, &lib).map(mr_testing::fed).is_ok() && across_engines(g)).count();
-    assert!(across >= 1);
+    let Some((spine, lib, from, again)) = two_engines() else { return };
+    let held = held_in(&lib, from, &spine);
+    let graphs = [("spine", spine)];
+    let mut tried = vec![];
+    for (_, ty, g, side) in crossings(&lib, &graphs, |_, i| held[i]) {
+        for (a, b) in [(from, again), (again, from)] {
+            let g = in_engines(g, &held, |i| if side[i] { a } else { b });
+            tried.push((format!("`{ty}` crossing from {a} to {b}: {}", placed(&g)), g));
+        }
+    }
+    let valid_each = valid_matching(&lib, &tried, unstored);
+    let valid = valid_each.iter().filter(|v| **v).count();
+    let across = tried.iter().zip(&valid_each).filter(|((_, g), v)| **v && across_engines(g)).count();
+    eprintln!("{} crossings tried, {valid} valid and matching, {across} with the store and the rays apart", tried.len());
+    assert!(across >= 1, "no valid crossing has the store and the rays in different engines");
+}
+
+/// [`DRAWN`] placements of the same drawn from [`seed`]: the storage of its own subtype, each
+/// node having code for the API in either engine. Each valid one matches the reference; an
+/// invalid one may only lack code or a stored form. Skipped where `gpu` cannot be opened.
+#[test]
+fn drawn_placements_over_two_engines_match_reference() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
+    let Some((spine, lib, from, again)) = two_engines() else { return };
+    let made = lib.made();
+    let store = most_varied(&made, &spine);
+    let stores = alternatives(&made, &spine.nodes[store].component);
+    let s = seed();
+    let mut rng = Rng(s);
+    let mut tried = vec![];
+    for k in 0..DRAWN {
+        let mut base = spine.clone();
+        base.nodes[store].component = stores[rng.below(stores.len())].to_string();
+        let held = held_in(&lib, from, &base);
+        let g = in_engines(&base, &held, |_| if rng.heads() { again } else { from });
+        tried.push((format!("draw {k} of seed {s}: {}", placed(&g)), g));
+    }
+    let valid_each = valid_matching(&lib, &tried, unstored);
+    let valid = valid_each.iter().filter(|v| **v).count();
+    eprintln!("{} placements over two engines drawn from seed {s}, {valid} valid and matching", tried.len());
 }
 
 /// The same with the world edited every frame after the first, the whole spine on `gpu` and the
