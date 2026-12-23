@@ -6,6 +6,7 @@ use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 /// A message being written.
@@ -151,6 +152,115 @@ impl In {
             .collect())
     }
 }
+
+/// A value that goes over a connection: put into a message, taken out of one, field by field in
+/// the same order. A struct declared with [`wired!`] has both from its fields, each once.
+pub(crate) trait Wire: Sized {
+    /// Appends `self`.
+    fn put(&self, m: Out) -> Out;
+    /// Takes one out, as `put` wrote it.
+    fn take(m: &mut In) -> io::Result<Self>;
+}
+
+macro_rules! simple {
+    ($($ty:ty: $put:expr, $take:expr;)*) => {$(
+        impl Wire for $ty {
+            fn put(&self, m: Out) -> Out {
+                $put(m, self)
+            }
+            fn take(m: &mut In) -> io::Result<$ty> {
+                $take(m)
+            }
+        }
+    )*};
+}
+
+simple! {
+    (): |m, _| m, |_| Ok(());
+    u32: |m: Out, v: &u32| m.u32(*v), In::u32;
+    u64: |m: Out, v: &u64| m.u64(*v), In::u64;
+    f64: |m: Out, v: &f64| m.f64(*v), In::f64;
+    bool: |m: Out, v: &bool| m.u32(*v as u32), |m: &mut In| Ok(m.u32()? != 0);
+    usize: |m: Out, v: &usize| m.u64(*v as u64), |m: &mut In| Ok(m.u64()? as usize);
+    String: |m: Out, v: &String| m.str(v), In::str;
+    &'static str: |m: Out, v: &&str| m.str(v), In::name;
+    Duration: |m: Out, v: &Duration| m.u64(v.as_nanos() as u64), |m: &mut In| Ok(Duration::from_nanos(m.u64()?));
+}
+
+impl<T: Wire> Wire for Vec<T> {
+    fn put(&self, m: Out) -> Out {
+        self.iter().fold(m.u64(self.len() as u64), |m, v| v.put(m))
+    }
+    fn take(m: &mut In) -> io::Result<Vec<T>> {
+        (0..m.u64()?).map(|_| T::take(m)).collect()
+    }
+}
+
+impl<T: Wire> Wire for Option<T> {
+    fn put(&self, m: Out) -> Out {
+        match self {
+            None => m.u32(0),
+            Some(v) => v.put(m.u32(1)),
+        }
+    }
+    fn take(m: &mut In) -> io::Result<Option<T>> {
+        Ok(if m.u32()? == 0 { None } else { Some(T::take(m)?) })
+    }
+}
+
+impl<T: Wire, E: Wire> Wire for Result<T, E> {
+    fn put(&self, m: Out) -> Out {
+        match self {
+            Ok(v) => v.put(m.u32(1)),
+            Err(e) => e.put(m.u32(0)),
+        }
+    }
+    fn take(m: &mut In) -> io::Result<Result<T, E>> {
+        Ok(if m.u32()? == 0 { Err(E::take(m)?) } else { Ok(T::take(m)?) })
+    }
+}
+
+impl<A: Wire, B: Wire> Wire for (A, B) {
+    fn put(&self, m: Out) -> Out {
+        self.1.put(self.0.put(m))
+    }
+    fn take(m: &mut In) -> io::Result<(A, B)> {
+        Ok((A::take(m)?, B::take(m)?))
+    }
+}
+
+impl<A: Wire, B: Wire, C: Wire> Wire for (A, B, C) {
+    fn put(&self, m: Out) -> Out {
+        self.2.put(self.1.put(self.0.put(m)))
+    }
+    fn take(m: &mut In) -> io::Result<(A, B, C)> {
+        Ok((A::take(m)?, B::take(m)?, C::take(m)?))
+    }
+}
+
+/// Declares a struct of public fields as it is, and its [`Wire`]: every field once, in the
+/// order written, put and taken by its type's own.
+macro_rules! wired {
+    ($(#[$meta:meta])* pub struct $name:ident {
+        $($(#[$fmeta:meta])* pub $field:ident: $ty:ty,)*
+    }) => {
+        $(#[$meta])*
+        pub struct $name {
+            $($(#[$fmeta])* pub $field: $ty,)*
+        }
+
+        impl $crate::wire::Wire for $name {
+            fn put(&self, m: $crate::wire::Out) -> $crate::wire::Out {
+                $(let m = $crate::wire::Wire::put(&self.$field, m);)*
+                m
+            }
+            fn take(m: &mut $crate::wire::In) -> std::io::Result<$name> {
+                Ok($name { $($field: <$ty as $crate::wire::Wire>::take(m)?,)* })
+            }
+        }
+    };
+}
+pub(crate) use wired;
 
 /// `text` as a string that lives as long as the process ([`In::name`]): each distinct text is
 /// kept once.

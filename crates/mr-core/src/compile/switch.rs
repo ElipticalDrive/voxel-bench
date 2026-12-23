@@ -33,35 +33,39 @@ use super::{Engine, Invalid, Options, Program, failure::invalid};
 /// The prefix of a view's knobs stating the switchable set: `switchable.FEATURE`.
 pub const SWITCHABLE: &str = "switchable.";
 
-/// One feature of the set: the input node stating it and the feature.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Member {
-    /// The view input node.
-    pub input: String,
-    /// The feature, as its type states it.
-    pub feature: String,
+crate::wire::wired! {
+    /// One feature of the set: the input node stating it and the feature.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Member {
+        /// The view input node.
+        pub input: String,
+        /// The feature, as its type states it.
+        pub feature: String,
+    }
 }
 
 /// A combination of the set: per member, in the set's order, whether it is on.
 pub type Combination = Vec<bool>;
 
-/// What [`Program::switching`] says of the switchable set.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Switching {
-    /// The set, in the order the combinations list it.
-    pub set: Vec<Member>,
-    /// The combination running.
-    pub present: Combination,
-    /// The combinations compiled and ready, the least recently used first.
-    pub prepared: Vec<Combination>,
-    /// The combinations being compiled.
-    pub preparing: Vec<Combination>,
-    /// A combination switched to that is not ready yet: the present one runs until it is.
-    pub waiting: Option<Combination>,
-    /// The programs compiled for the set since the first, which is among them.
-    pub compiled: usize,
-    /// Combinations whose program could not be made, and why: never switched to.
-    pub refused: Vec<(Combination, String)>,
+crate::wire::wired! {
+    /// What [`Program::switching`] says of the switchable set.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Switching {
+        /// The set, in the order the combinations list it.
+        pub set: Vec<Member>,
+        /// The combination running.
+        pub present: Combination,
+        /// The combinations compiled and ready, the least recently used first.
+        pub prepared: Vec<Combination>,
+        /// The combinations being compiled.
+        pub preparing: Vec<Combination>,
+        /// A combination switched to that is not ready yet: the present one runs until it is.
+        pub waiting: Option<Combination>,
+        /// The programs compiled for the set since the first, which is among them.
+        pub compiled: usize,
+        /// Combinations whose program could not be made, and why: never switched to.
+        pub refused: Vec<(Combination, String)>,
+    }
 }
 
 /// A program compiled for a combination: made with the knobs of `generation`.

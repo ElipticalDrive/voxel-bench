@@ -2,25 +2,27 @@
 
 use super::Program;
 
-/// Why a graph cannot run, attached to the node or edge at fault.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Invalid {
-    /// The node, edge, unit or device at fault, as the graph names it.
-    pub at: String,
-    /// What is wrong there.
-    pub reason: String,
-    /// Whether it only cannot be reached here: the device cannot be opened on this machine, or
-    /// lacks a capability the code declares (such as hardware ray queries). Any other refusal
-    /// says the graph or a node's code is wrong.
-    pub unreachable: bool,
-    /// Whether the way the graph places or wires a node does not fit what the node's component
-    /// offers: no code for the API it is placed in, a value with no stored form to cross or be
-    /// written there, a state its component has no code to rebuild where it is asked, a split
-    /// it cannot run as. Neither a fault of the code nor of this device: another way may fit.
-    pub unfit: bool,
-    /// Whether it is the part rule refusing a provider that does not give the parts its readers
-    /// read or carry (always also [`Invalid::unfit`]).
-    pub parts_not_given: bool,
+crate::wire::wired! {
+    /// Why a graph cannot run, attached to the node or edge at fault.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Invalid {
+        /// The node, edge, unit or device at fault, as the graph names it.
+        pub at: String,
+        /// What is wrong there.
+        pub reason: String,
+        /// Whether it only cannot be reached here: the device cannot be opened on this machine, or
+        /// lacks a capability the code declares (such as hardware ray queries). Any other refusal
+        /// says the graph or a node's code is wrong.
+        pub unreachable: bool,
+        /// Whether the way the graph places or wires a node does not fit what the node's component
+        /// offers: no code for the API it is placed in, a value with no stored form to cross or be
+        /// written there, a state its component has no code to rebuild where it is asked, a split
+        /// it cannot run as. Neither a fault of the code nor of this device: another way may fit.
+        pub unfit: bool,
+        /// Whether it is the part rule refusing a provider that does not give the parts its readers
+        /// read or carry (always also [`Invalid::unfit`]).
+        pub parts_not_given: bool,
+    }
 }
 
 impl Invalid {
@@ -108,17 +110,19 @@ impl std::fmt::Display for Invalid {
     }
 }
 
-/// A run that failed (a crash in a node's call or in the system itself): where, and why.
-/// Defined behaviour: the program lives on and keeps giving this failure for every later
-/// run, since its state may be half-written; compiling the graph again starts it anew (a
-/// held renderer restarts: [`crate::Isolated::restart`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    /// Where it failed: the node the system was calling into, the calls running
-    /// (`node.function`), or "the system".
-    pub at: String,
-    /// `panicked: ...` or `refused: ...`, with the text given.
-    pub reason: String,
+crate::wire::wired! {
+    /// A run that failed (a crash in a node's call or in the system itself): where, and why.
+    /// Defined behaviour: the program lives on and keeps giving this failure for every later
+    /// run, since its state may be half-written; compiling the graph again starts it anew (a
+    /// held renderer restarts: [`crate::Isolated::restart`]).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Failure {
+        /// Where it failed: the node the system was calling into, the calls running
+        /// (`node.function`), or "the system".
+        pub at: String,
+        /// `panicked: ...` or `refused: ...`, with the text given.
+        pub reason: String,
+    }
 }
 
 impl std::fmt::Display for Failure {

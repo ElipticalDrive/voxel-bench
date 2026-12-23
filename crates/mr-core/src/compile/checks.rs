@@ -23,19 +23,21 @@ pub(super) enum Shown {
     Built { made: Made },
 }
 
-/// How a built function's outputs compared with the dynamic form's, on the runs checked
-/// where it replaced that form: when built in the background, when built before the first
-/// run, when rebuilt for a knob change.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SwapCheck {
-    /// `node.function`.
-    pub function: String,
-    /// Runs compared.
-    pub runs: u32,
-    /// The smallest share of elements equal in one run, 0 to 1: of each output (grid
-    /// elements, items) and, for a function writing state, of the state it wrote (words). `Err`: why it
-    /// could not be compared.
-    pub equal: Result<f64, String>,
+crate::wire::wired! {
+    /// How a built function's outputs compared with the dynamic form's, on the runs checked
+    /// where it replaced that form: when built in the background, when built before the first
+    /// run, when rebuilt for a knob change.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct SwapCheck {
+        /// `node.function`.
+        pub function: String,
+        /// Runs compared.
+        pub runs: u32,
+        /// The smallest share of elements equal in one run, 0 to 1: of each output (grid
+        /// elements, items) and, for a function writing state, of the state it wrote (words). `Err`: why it
+        /// could not be compared.
+        pub equal: Result<f64, String>,
+    }
 }
 
 /// The share of elements (`per` words each) of `a` equal to `b`'s, over the longer.

@@ -17,23 +17,25 @@ impl Drop for Program {
     }
 }
 
-/// One build made for the program (at compilation, in the background, for a knob change),
-/// and what it cost.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BuildCost {
-    /// `node.function`.
-    pub function: String,
-    /// The API it was built in.
-    pub api: &'static str,
-    /// When it was built.
-    pub when: BuildWhen,
-    /// The wall time the build took.
-    pub seconds: f64,
-    /// What making it took, as its back end says (compiled, found in a cache), or why it
-    /// failed.
-    pub how: Result<String, String>,
-    /// The size of what it made, as its back end counts it, where it says.
-    pub bytes: Option<u64>,
+crate::wire::wired! {
+    /// One build made for the program (at compilation, in the background, for a knob change),
+    /// and what it cost.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct BuildCost {
+        /// `node.function`.
+        pub function: String,
+        /// The API it was built in.
+        pub api: &'static str,
+        /// When it was built.
+        pub when: BuildWhen,
+        /// The wall time the build took.
+        pub seconds: f64,
+        /// What making it took, as its back end says (compiled, found in a cache), or why it
+        /// failed.
+        pub how: Result<String, String>,
+        /// The size of what it made, as its back end counts it, where it says.
+        pub bytes: Option<u64>,
+    }
 }
 
 /// When a build was made.

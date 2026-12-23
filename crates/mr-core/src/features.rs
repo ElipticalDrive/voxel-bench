@@ -44,25 +44,27 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::graph::{End, Graph};
 use crate::{Component, Feature, Invalid, Library, Need, Port, Read, Write};
 
-/// What one output node supports: the features its path gives, those of them the view feeding
-/// it does not request, and the features the library's parts declare that nothing on its path
-/// gives.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Supported {
-    /// The output node's name.
-    pub output: String,
-    /// The features its path gives.
-    pub supported: Vec<&'static str>,
-    /// The features its path gives that the view feeding it does not request.
-    pub left_out: Vec<&'static str>,
-    /// The features the library declares that concern no kind of information its type carries:
-    /// asked of it by no reader, so neither supported nor lacking.
-    pub does_not_apply: Vec<&'static str>,
-    /// The features the library declares that apply to it and nothing on its path gives.
-    pub unsupported: Vec<&'static str>,
-    /// The views feeding it: the input nodes on its path whose type states features, in the
-    /// graph's order. Their knobs are what requests the features.
-    pub views: Vec<String>,
+crate::wire::wired! {
+    /// What one output node supports: the features its path gives, those of them the view feeding
+    /// it does not request, and the features the library's parts declare that nothing on its path
+    /// gives.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Supported {
+        /// The output node's name.
+        pub output: String,
+        /// The features its path gives.
+        pub supported: Vec<&'static str>,
+        /// The features its path gives that the view feeding it does not request.
+        pub left_out: Vec<&'static str>,
+        /// The features the library declares that concern no kind of information its type carries:
+        /// asked of it by no reader, so neither supported nor lacking.
+        pub does_not_apply: Vec<&'static str>,
+        /// The features the library declares that apply to it and nothing on its path gives.
+        pub unsupported: Vec<&'static str>,
+        /// The views feeding it: the input nodes on its path whose type states features, in the
+        /// graph's order. Their knobs are what requests the features.
+        pub views: Vec<String>,
+    }
 }
 
 /// Every feature some part of `lib` declares a port exists only with, by name.

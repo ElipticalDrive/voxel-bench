@@ -403,10 +403,12 @@ fn alone_next(name: &str, before: usize) -> Frames {
 }
 
 /// A status with what differs run to run set aside: the seconds a build took and how it was
-/// made (compiled, found in this process or in the cache), where it was made.
+/// made (compiled, found in this process or in the cache) and the bytes it made, where it was
+/// made.
 fn steady(mut s: Status) -> Status {
     for b in &mut s.builds {
         b.seconds = 0.0;
+        b.bytes = None;
         b.how = b.how.as_ref().map(|_| String::new()).map_err(Clone::clone);
     }
     s

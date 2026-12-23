@@ -35,18 +35,12 @@ use std::{
 };
 
 use crate::{
-    check::Stated,
-    compile::{
-        BuildCost, BuildWhen, EdgeHow, EdgeShown, Failure, FnGiven, Given, Invalid, Output, Program,
-        SwapCheck,
-    },
-    features::Supported,
-    groups::Join,
+    compile::{BuildWhen, EdgeHow, Failure, Given, Output, Program},
     input::{InputElement, InputSet},
     graph::Graph,
     structure::Assembled,
     renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
-    wire::{In, Out},
+    wire::{In, Out, Wire},
 };
 
 /// The kinds of request, the first field of each: a shot, the status, the outputs asked for,
@@ -337,7 +331,7 @@ impl Worker {
             Out::new().u32(STATUS).send(stream)?;
             In::receive(stream)
         })?;
-        status_in(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))
+        Status::take(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
 }
 
@@ -347,7 +341,7 @@ fn wanting(link: &mut Link, names: &Option<Vec<String>>) -> Result<(), Failure> 
         option(Out::new().u32(WANT), names, |m, n| strings_out(m, n)).send(stream)?;
         In::receive(stream)
     })?;
-    results(&mut m, |_| Ok(()), failure_in).map_err(|e| failure(format!("answered wrongly: {e}")))?
+    Wire::take(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
 }
 
 impl Drop for Worker {
@@ -385,20 +379,9 @@ fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool)> {
     Ok((knobs, inputs, m.u32()? != 0))
 }
 
-fn failed(m: Out, f: &Failure) -> Out {
-    m.str(&f.at).str(&f.reason)
-}
-
-fn failure_in(m: &mut In) -> io::Result<Failure> {
-    Ok(Failure {
-        at: m.str()?,
-        reason: m.str()?,
-    })
-}
-
 fn answering(shot: &Result<Shot, Failure>) -> Out {
     let shot = match shot {
-        Err(f) => return failed(Out::new().u32(0), f),
+        Err(f) => return f.put(Out::new().u32(0)),
         Ok(shot) => shot,
     };
     let mut m = Out::new().u32(1).u64(shot.refused.len() as u64);
@@ -407,7 +390,7 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
     }
     m = count(m.u64(shot.waits as u64), &shot.restarted, |m, r| m.str(r));
     match &shot.outputs {
-        Err(f) => failed(m.u32(0), f),
+        Err(f) => f.put(m.u32(0)),
         Ok(outputs) => {
             m = m.u32(1).u64(outputs.len() as u64);
             for o in outputs {
@@ -424,13 +407,13 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
 
 pub(crate) fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
     if m.u32()? == 0 {
-        return Ok(Err(failure_in(m)?));
+        return Ok(Err(Failure::take(m)?));
     }
     let refused = (0..m.u64()?).map(|_| m.str()).collect::<io::Result<_>>()?;
     let waits = m.u64()? as usize;
     let restarted = list(m, In::str)?;
     let outputs = match m.u32()? {
-        0 => Err(failure_in(m)?),
+        0 => Err(Failure::take(m)?),
         _ => Ok((0..m.u64()?)
             .map(|_| {
                 let (name, ty, parts, words) = (m.str()?, m.str()?, list(m, In::str)?, m.words()?);
@@ -472,18 +455,6 @@ fn optional<T>(m: &mut In, take: impl FnOnce(&mut In) -> io::Result<T>) -> io::R
     }
 }
 
-fn result<T, E>(
-    m: Out,
-    v: &Result<T, E>,
-    ok: impl FnOnce(Out, &T) -> Out,
-    err: impl FnOnce(Out, &E) -> Out,
-) -> Out {
-    match v {
-        Ok(v) => ok(m.u32(1), v),
-        Err(e) => err(m.u32(0), e),
-    }
-}
-
 fn results<T, E>(
     m: &mut In,
     ok: impl FnOnce(&mut In) -> io::Result<T>,
@@ -495,15 +466,6 @@ fn results<T, E>(
     }
 }
 
-fn invalid_out(m: Out, i: &Invalid) -> Out {
-    m.str(&i.at).str(&i.reason).u32(i.unreachable as u32).u32(i.unfit as u32).u32(i.parts_not_given as u32)
-}
-
-fn invalid_in(m: &mut In) -> io::Result<Invalid> {
-    let (at, reason) = (m.str()?, m.str()?);
-    Ok(Invalid { at, reason, unreachable: m.u32()? != 0, unfit: m.u32()? != 0, parts_not_given: m.u32()? != 0 })
-}
-
 fn strings_out(m: Out, v: &[String]) -> Out {
     count(m, v, |m, s| m.str(s))
 }
@@ -512,259 +474,61 @@ fn strings_in(m: &mut In) -> io::Result<Vec<String>> {
     list(m, |m| m.str())
 }
 
-fn names_out(m: Out, v: &[&'static str]) -> Out {
-    count(m, v, |m, s| m.str(s))
-}
+impl Wire for EdgeHow {
+    fn put(&self, m: Out) -> Out {
+        match self {
+            EdgeHow::Fused => m.u32(0),
+            EdgeHow::Stored(why) => why.put(m.u32(1)),
+            EdgeHow::CompiledIn => m.u32(2),
+            EdgeHow::Called(why) => why.put(m.u32(3)),
+            EdgeHow::Iterated => m.u32(4),
+            EdgeHow::Late => m.u32(5),
+            EdgeHow::Asynchronous { waiting } => waiting.put(m.u32(6)),
+        }
+    }
 
-fn names_in(m: &mut In) -> io::Result<Vec<&'static str>> {
-    list(m, |m| m.name())
-}
-
-fn counts_out(m: Out, v: &[(String, u64)]) -> Out {
-    count(m, v, |m, (s, n)| m.str(s).u64(*n))
-}
-
-fn counts_in(m: &mut In) -> io::Result<Vec<(String, u64)>> {
-    list(m, |m| Ok((m.str()?, m.u64()?)))
-}
-
-fn pairs_out(m: Out, v: &[(String, String)]) -> Out {
-    count(m, v, |m, (a, b)| m.str(a).str(b))
-}
-
-fn pairs_in(m: &mut In) -> io::Result<Vec<(String, String)>> {
-    list(m, |m| Ok((m.str()?, m.str()?)))
-}
-
-fn how_out(m: Out, how: &EdgeHow) -> Out {
-    match how {
-        EdgeHow::Fused => m.u32(0),
-        EdgeHow::Stored(why) => m.u32(1).str(why),
-        EdgeHow::CompiledIn => m.u32(2),
-        EdgeHow::Called(why) => option(m.u32(3), why, |m, w| m.str(w)),
-        EdgeHow::Iterated => m.u32(4),
-        EdgeHow::Late => m.u32(5),
-        EdgeHow::Asynchronous { waiting } => option(m.u32(6), waiting, |m, w| m.u64(*w)),
+    fn take(m: &mut In) -> io::Result<EdgeHow> {
+        Ok(match m.u32()? {
+            0 => EdgeHow::Fused,
+            1 => EdgeHow::Stored(String::take(m)?),
+            2 => EdgeHow::CompiledIn,
+            3 => EdgeHow::Called(Wire::take(m)?),
+            4 => EdgeHow::Iterated,
+            5 => EdgeHow::Late,
+            6 => EdgeHow::Asynchronous { waiting: Wire::take(m)? },
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "an edge's way")),
+        })
     }
 }
 
-fn edge_out(m: Out, e: &EdgeShown) -> Out {
-    let m = m.str(&e.edge);
-    let m = how_out(m, &e.how);
-    let m = strings_out(m, &e.gates);
-    let m = option(m, &e.forced, |m, r| result(m, r, |m, _| m, |m, why| m.str(why)));
-    let m = option(m, &e.lockstep, |m, r| result(m, r, how_out, |m, why| m.str(why)));
-    let m = option(m.u32(e.replaces as u32), &e.observed, |m, o| m.str(o));
-    let m = count(m, &e.functions, |m, f| {
-        let how = match f.how {
-            Given::Own => 0,
-            Given::Without => 1,
-            Given::Adapter => 2,
-        };
-        m.str(f.name).u32(how)
-    });
-    option(names_out(m, &e.parts), &e.joined, |m, j| m.str(j))
-}
+impl Wire for Given {
+    fn put(&self, m: Out) -> Out {
+        m.u32(*self as u32)
+    }
 
-fn how_in(m: &mut In) -> io::Result<EdgeHow> {
-    Ok(match m.u32()? {
-        0 => EdgeHow::Fused,
-        1 => EdgeHow::Stored(m.str()?),
-        2 => EdgeHow::CompiledIn,
-        3 => EdgeHow::Called(optional(m, |m| m.str())?),
-        4 => EdgeHow::Iterated,
-        5 => EdgeHow::Late,
-        6 => EdgeHow::Asynchronous {
-            waiting: optional(m, |m| m.u64())?,
-        },
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "an edge's way")),
-    })
-}
-
-fn edge_in(m: &mut In) -> io::Result<EdgeShown> {
-    let edge = m.str()?;
-    let how = how_in(m)?;
-    let gates = strings_in(m)?;
-    let forced = optional(m, |m| results(m, |_| Ok(()), |m| m.str()))?;
-    let lockstep = optional(m, |m| results(m, how_in, |m| m.str()))?;
-    let replaces = m.u32()? != 0;
-    let observed = optional(m, |m| m.str())?;
-    let functions = list(m, |m| {
-        let name = m.name()?;
-        let how = match m.u32()? {
+    fn take(m: &mut In) -> io::Result<Given> {
+        Ok(match m.u32()? {
             0 => Given::Own,
             1 => Given::Without,
             2 => Given::Adapter,
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "how a function is given")),
-        };
-        Ok(FnGiven { name, how })
-    })?;
-    let parts = names_in(m)?;
-    let joined = optional(m, |m| m.str())?;
-    Ok(EdgeShown {
-        edge,
-        how,
-        gates,
-        forced,
-        replaces,
-        lockstep,
-        observed,
-        functions,
-        parts,
-        joined,
-    })
+        })
+    }
 }
 
-fn build_out(m: Out, b: &BuildCost) -> Out {
-    let when = match b.when {
-        BuildWhen::Compile => 0,
-        BuildWhen::Background => 1,
-        BuildWhen::Knob => 2,
-    };
-    let m = m.str(&b.function).str(b.api).u32(when).f64(b.seconds);
-    let m = result(m, &b.how, |m, s| m.str(s), |m, s| m.str(s));
-    option(m, &b.bytes, |m, n| m.u64(*n))
-}
+impl Wire for BuildWhen {
+    fn put(&self, m: Out) -> Out {
+        m.u32(*self as u32)
+    }
 
-fn build_in(m: &mut In) -> io::Result<BuildCost> {
-    let (function, api) = (m.str()?, m.name()?);
-    let when = match m.u32()? {
-        0 => BuildWhen::Compile,
-        1 => BuildWhen::Background,
-        2 => BuildWhen::Knob,
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "when a build was made")),
-    };
-    let seconds = m.f64()?;
-    let how = results(m, |m| m.str(), |m| m.str())?;
-    let bytes = optional(m, |m| m.u64())?;
-    Ok(BuildCost {
-        function,
-        api,
-        when,
-        seconds,
-        how,
-        bytes,
-    })
-}
-
-fn swap_out(m: Out, c: &SwapCheck) -> Out {
-    let m = m.str(&c.function).u32(c.runs);
-    result(m, &c.equal, |m, e| m.f64(*e), |m, why| m.str(why))
-}
-
-fn swap_in(m: &mut In) -> io::Result<SwapCheck> {
-    Ok(SwapCheck {
-        function: m.str()?,
-        runs: m.u32()?,
-        equal: results(m, |m| m.f64(), |m| m.str())?,
-    })
-}
-
-fn supported_out(m: Out, s: &Supported) -> Out {
-    let m = names_out(m.str(&s.output), &s.supported);
-    let m = names_out(m, &s.left_out);
-    let m = names_out(m, &s.does_not_apply);
-    strings_out(names_out(m, &s.unsupported), &s.views)
-}
-
-fn supported_in(m: &mut In) -> io::Result<Supported> {
-    Ok(Supported {
-        output: m.str()?,
-        supported: names_in(m)?,
-        left_out: names_in(m)?,
-        does_not_apply: names_in(m)?,
-        unsupported: names_in(m)?,
-        views: strings_in(m)?,
-    })
-}
-
-/// A combination of the switchable set, as a word of `0` and `1`.
-fn combination_out(m: Out, c: &crate::compile::Combination) -> Out {
-    m.str(&c.iter().map(|&on| if on { '1' } else { '0' }).collect::<String>())
-}
-
-fn combination_in(m: &mut In) -> io::Result<crate::compile::Combination> {
-    Ok(m.str()?.chars().map(|c| c == '1').collect())
-}
-
-/// What is said of a switchable set, every field in the order of its declaration.
-fn switching_out(m: Out, s: &crate::compile::Switching) -> Out {
-    let m = count(m, &s.set, |m, k| m.str(&k.input).str(&k.feature));
-    let m = count(combination_out(m, &s.present), &s.prepared, combination_out);
-    let m = option(count(m, &s.preparing, combination_out), &s.waiting, combination_out);
-    count(m.u64(s.compiled as u64), &s.refused, |m, (c, why)| combination_out(m, c).str(why))
-}
-
-fn switching_in(m: &mut In) -> io::Result<crate::compile::Switching> {
-    Ok(crate::compile::Switching {
-        set: list(m, |m| Ok(crate::compile::Member { input: m.str()?, feature: m.str()? }))?,
-        present: combination_in(m)?,
-        prepared: list(m, combination_in)?,
-        preparing: list(m, combination_in)?,
-        waiting: optional(m, combination_in)?,
-        compiled: m.u64()? as usize,
-        refused: list(m, |m| Ok((combination_in(m)?, m.str()?)))?,
-    })
-}
-
-/// A status, every field in the order of its declaration.
-fn status_out(m: Out, s: &Status) -> Out {
-    let m = count(m.u32(s.made as u32), &s.invalid, invalid_out);
-    let m = option(m, &s.failure, failed);
-    let m = strings_out(count(m, &s.edges, edge_out), &s.made_from);
-    let m = count(m, &s.builds, build_out);
-    let m = count(strings_out(m, &s.building), &s.build_failures, invalid_out);
-    let m = count(m, &s.swap_checks, swap_out);
-    let m = count(m, &s.features, supported_out);
-    let m = count(m, &s.placement, |m, (a, b)| strings_out(m.str(a), b));
-    let m = count(m, &s.stated, |m, s| m.str(&s.node).str(&s.api).str(&s.case).str(&s.mode));
-    let m = counts_out(strings_out(m, &s.device_names), &s.replaced);
-    let m = option(strings_out(counts_out(m, &s.arrived), &s.state_inputs), &s.switching, switching_out).u64(s.waits as u64);
-    let m = strings_out(m, &s.ran).u64(s.batches as u64);
-    let nanos = |m: Out, t: &Duration| m.u64(t.as_nanos() as u64);
-    let m = count(m, &s.times, |m, (f, t): &(String, Option<Duration>)| option(m.str(f), t, nanos));
-    let m = option(count(m, &s.parts, |m, (n, t): &(String, Duration)| nanos(m.str(n), t)), &s.shot, nanos);
-    let m = count(m, &s.knobs_set, |m, (node, knob, v)| m.str(node).str(knob).f64(*v));
-    let m = pairs_out(pairs_out(m, &s.inputs), &s.outputs);
-    let m = count(m, &s.handles, |m, (name, h)| result(m.str(name), h, |m, ()| m, |m, why| m.str(why)));
-    let m = count(m, &s.joins, |m, j| strings_out(pairs_out(m.str(&j.name).str(&j.ty), &j.members), &j.readers));
-    pairs_out(m, &s.observed).u64(s.relayed).u64(s.dropped)
-}
-
-fn status_in(m: &mut In) -> io::Result<Status> {
-    Ok(Status {
-        made: m.u32()? != 0,
-        invalid: list(m, invalid_in)?,
-        failure: optional(m, failure_in)?,
-        edges: list(m, edge_in)?,
-        made_from: strings_in(m)?,
-        builds: list(m, build_in)?,
-        building: strings_in(m)?,
-        build_failures: list(m, invalid_in)?,
-        swap_checks: list(m, swap_in)?,
-        features: list(m, supported_in)?,
-        placement: list(m, |m| Ok((m.str()?, strings_in(m)?)))?,
-        stated: list(m, |m| Ok(Stated { node: m.str()?, api: m.str()?, case: m.str()?, mode: m.str()? }))?,
-        device_names: strings_in(m)?,
-        replaced: counts_in(m)?,
-        arrived: counts_in(m)?,
-        state_inputs: strings_in(m)?,
-        switching: optional(m, switching_in)?,
-        waits: m.u64()? as usize,
-        ran: strings_in(m)?,
-        batches: m.u64()? as usize,
-        times: list(m, |m| Ok((m.str()?, optional(m, |m| Ok(Duration::from_nanos(m.u64()?)))?)))?,
-        parts: list(m, |m| Ok((m.str()?, Duration::from_nanos(m.u64()?))))?,
-        shot: optional(m, |m| Ok(Duration::from_nanos(m.u64()?)))?,
-        knobs_set: knobs_in(m)?,
-        inputs: pairs_in(m)?,
-        outputs: pairs_in(m)?,
-        handles: list(m, |m| Ok((m.str()?, results(m, |_| Ok(()), |m| m.str())?)))?,
-        joins: list(m, |m| Ok(Join { name: m.str()?, ty: m.str()?, members: pairs_in(m)?, readers: strings_in(m)? }))?,
-        observed: pairs_in(m)?,
-        relayed: m.u64()?,
-        dropped: m.u64()?,
-    })
+    fn take(m: &mut In) -> io::Result<BuildWhen> {
+        Ok(match m.u32()? {
+            0 => BuildWhen::Compile,
+            1 => BuildWhen::Background,
+            2 => BuildWhen::Knob,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "when a build was made")),
+        })
+    }
 }
 
 /// Whether this process was started as a worker ([`ADDRESS`] is set).
@@ -833,7 +597,7 @@ pub(crate) fn answer(
         match m.u32() {
             Ok(STATUS) => match renderer.status().wait() {
                 Ok(status) => {
-                    if status_out(Out::new(), &status).send(&mut stream).is_err() {
+                    if status.put(Out::new()).send(&mut stream).is_err() {
                         break;
                     }
                     continue;
@@ -845,7 +609,7 @@ pub(crate) fn answer(
                     break;
                 };
                 let wanted = renderer.want_outputs(names).wait();
-                if result(Out::new(), &wanted, |m, ()| m, failed).send(&mut stream).is_err() {
+                if wanted.put(Out::new()).send(&mut stream).is_err() {
                     break;
                 }
                 continue;

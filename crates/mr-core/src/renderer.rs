@@ -116,76 +116,78 @@ pub struct NodeTime {
     pub unmeasured: usize,
 }
 
-/// Everything a running renderer reports, as [`Isolated::status`] gives it: what the program
-/// shows ([`Program`]'s accessors, by the same names), or, of a renderer with no program, why
-/// there is none.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Status {
-    /// Whether the renderer has a program (it may have failed: see `failure`).
-    pub made: bool,
-    /// Why there is none, where the compiler gave its reasons, each with its place.
-    pub invalid: Vec<Invalid>,
-    /// The failure of the program or, with none made, of the renderer.
-    pub failure: Option<Failure>,
-    /// Every edge of the graph and how it came out ([`Program::edges`]).
-    pub edges: Vec<EdgeShown>,
-    /// Per edge of `edges`, the edge of the graph it is made from ([`Program::made_from`]).
-    pub made_from: Vec<String>,
-    /// Every build made so far and what it cost ([`Program::builds`]).
-    pub builds: Vec<BuildCost>,
-    /// The functions being built; none: no build is under way.
-    pub building: Vec<String>,
-    /// The builds that failed.
-    pub build_failures: Vec<Invalid>,
-    /// How the fused functions compared with the dynamic form before the swap.
-    pub swap_checks: Vec<SwapCheck>,
-    /// Per output node, the features it supports.
-    pub features: Vec<Supported>,
-    /// Per node, where it runs (`API on DEVICE`, several when split).
-    pub placement: Vec<(String, Vec<String>)>,
-    /// The modes the nodes keep of corner cases, as stated where each is placed.
-    pub stated: Vec<Stated>,
-    /// The names of the devices the program opened back ends on.
-    pub device_names: Vec<String>,
-    /// Per source node, the values a newer one replaced before a reader took them.
-    pub replaced: Vec<(String, u64)>,
-    /// Per source node of an asynchronous edge, how many values have arrived.
-    pub arrived: Vec<(String, u64)>,
-    /// The input nodes filling its nodes' state ([`Program::state_inputs`]).
-    pub state_inputs: Vec<String>,
-    /// The switchable set and what is compiled for it ([`Program::switching`]).
-    pub switching: Option<crate::compile::Switching>,
-    /// The times the last run waited for a device.
-    pub waits: usize,
-    /// The functions the last run called, in order, as `node.function`, each as often as it ran
-    /// ([`Program::ran`]).
-    pub ran: Vec<String>,
-    /// The batches the last run made ([`Program::batches`]).
-    pub batches: usize,
-    /// With the option `time_functions`, the wall time of each function the last run called,
-    /// as `node.function`; none: run on a device, not measured ([`Program::times`]).
-    pub times: Vec<(String, Option<Duration>)>,
-    /// With the option `time_functions`, the parts of the last shot outside its functions and
-    /// their wall times ([`Program::parts`]).
-    pub parts: Vec<(String, Duration)>,
-    /// With the option `time_functions`, the wall time of the last shot ([`Program::shot_time`]).
-    pub shot: Option<Duration>,
-    /// The knobs set since compilation, each once with its latest value.
-    pub knobs_set: Vec<Knob>,
-    /// The input nodes: name and type.
-    pub inputs: Vec<(String, String)>,
-    /// The output nodes: name and type.
-    pub outputs: Vec<(String, String)>,
-    /// The observed open functions: name, and whether a handle is handed out or why not.
-    pub handles: Vec<(String, Result<(), String>)>,
-    /// Its joining parts ([`Program::joins`]).
-    pub joins: Vec<crate::groups::Join>,
-    /// What is observed: the name, and the edge of the graph it is of ([`Program::observed`]).
-    pub observed: Vec<(String, String)>,
-    /// Bytes the relays of the program's gates have passed on ([`crate::gate::Traffic::relayed`]).
-    pub relayed: u64,
-    /// Pieces they have dropped ([`crate::gate::Traffic::dropped`]).
-    pub dropped: u64,
+crate::wire::wired! {
+    /// Everything a running renderer reports, as [`Isolated::status`] gives it: what the program
+    /// shows ([`Program`]'s accessors, by the same names), or, of a renderer with no program, why
+    /// there is none.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Status {
+        /// Whether the renderer has a program (it may have failed: see `failure`).
+        pub made: bool,
+        /// Why there is none, where the compiler gave its reasons, each with its place.
+        pub invalid: Vec<Invalid>,
+        /// The failure of the program or, with none made, of the renderer.
+        pub failure: Option<Failure>,
+        /// Every edge of the graph and how it came out ([`Program::edges`]).
+        pub edges: Vec<EdgeShown>,
+        /// Per edge of `edges`, the edge of the graph it is made from ([`Program::made_from`]).
+        pub made_from: Vec<String>,
+        /// Every build made so far and what it cost ([`Program::builds`]).
+        pub builds: Vec<BuildCost>,
+        /// The functions being built; none: no build is under way.
+        pub building: Vec<String>,
+        /// The builds that failed.
+        pub build_failures: Vec<Invalid>,
+        /// How the fused functions compared with the dynamic form before the swap.
+        pub swap_checks: Vec<SwapCheck>,
+        /// Per output node, the features it supports.
+        pub features: Vec<Supported>,
+        /// Per node, where it runs (`API on DEVICE`, several when split).
+        pub placement: Vec<(String, Vec<String>)>,
+        /// The modes the nodes keep of corner cases, as stated where each is placed.
+        pub stated: Vec<Stated>,
+        /// The names of the devices the program opened back ends on.
+        pub device_names: Vec<String>,
+        /// Per source node, the values a newer one replaced before a reader took them.
+        pub replaced: Vec<(String, u64)>,
+        /// Per source node of an asynchronous edge, how many values have arrived.
+        pub arrived: Vec<(String, u64)>,
+        /// The input nodes filling its nodes' state ([`Program::state_inputs`]).
+        pub state_inputs: Vec<String>,
+        /// The switchable set and what is compiled for it ([`Program::switching`]).
+        pub switching: Option<crate::compile::Switching>,
+        /// The times the last run waited for a device.
+        pub waits: usize,
+        /// The functions the last run called, in order, as `node.function`, each as often as it ran
+        /// ([`Program::ran`]).
+        pub ran: Vec<String>,
+        /// The batches the last run made ([`Program::batches`]).
+        pub batches: usize,
+        /// With the option `time_functions`, the wall time of each function the last run called,
+        /// as `node.function`; none: run on a device, not measured ([`Program::times`]).
+        pub times: Vec<(String, Option<Duration>)>,
+        /// With the option `time_functions`, the parts of the last shot outside its functions and
+        /// their wall times ([`Program::parts`]).
+        pub parts: Vec<(String, Duration)>,
+        /// With the option `time_functions`, the wall time of the last shot ([`Program::shot_time`]).
+        pub shot: Option<Duration>,
+        /// The knobs set since compilation, each once with its latest value.
+        pub knobs_set: Vec<Knob>,
+        /// The input nodes: name and type.
+        pub inputs: Vec<(String, String)>,
+        /// The output nodes: name and type.
+        pub outputs: Vec<(String, String)>,
+        /// The observed open functions: name, and whether a handle is handed out or why not.
+        pub handles: Vec<(String, Result<(), String>)>,
+        /// Its joining parts ([`Program::joins`]).
+        pub joins: Vec<crate::groups::Join>,
+        /// What is observed: the name, and the edge of the graph it is of ([`Program::observed`]).
+        pub observed: Vec<(String, String)>,
+        /// Bytes the relays of the program's gates have passed on ([`crate::gate::Traffic::relayed`]).
+        pub relayed: u64,
+        /// Pieces they have dropped ([`crate::gate::Traffic::dropped`]).
+        pub dropped: u64,
+    }
 }
 
 impl Status {

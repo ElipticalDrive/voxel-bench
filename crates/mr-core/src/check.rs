@@ -804,18 +804,20 @@ fn pick(lib: &Library, c: &Component, api: Option<&str>, among: Vec<&'static str
     Some(Policy { reference, kept, setting, rank, free, uncovered })
 }
 
-/// A mode a node of a pipeline keeps of a corner case, stated ([`stated`]) by its component for
-/// the API it is placed on ([`Program::stated`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stated {
-    /// The node of the pipeline.
-    pub node: String,
-    /// The API it is placed on.
-    pub api: String,
-    /// The corner case, by its knob's name.
-    pub case: String,
-    /// The mode of that case it keeps there.
-    pub mode: String,
+crate::wire::wired! {
+    /// A mode a node of a pipeline keeps of a corner case, stated ([`stated`]) by its component for
+    /// the API it is placed on ([`Program::stated`]).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Stated {
+        /// The node of the pipeline.
+        pub node: String,
+        /// The API it is placed on.
+        pub api: String,
+        /// The corner case, by its knob's name.
+        pub case: String,
+        /// The mode of that case it keeps there.
+        pub mode: String,
+    }
 }
 
 /// What [`adopt`] did to a reference graph: per corner case a pipeline's nodes state, one of

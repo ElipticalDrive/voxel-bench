@@ -30,41 +30,45 @@ pub enum EdgeHow {
     },
 }
 
-/// An edge of the graph (`from -> to`, as written) and how it came out.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EdgeShown {
-    /// The edge, `A.x -> B.y`.
-    pub edge: String,
-    /// How it came out.
-    pub how: EdgeHow,
-    /// The gates on it, each as its knobs say, in the order what crosses passes them.
-    pub gates: Vec<String>,
-    /// For a gated plain edge when `Options::gates_async` is on: made asynchronous, or
-    /// why it could not be.
-    pub forced: Option<Result<(), String>>,
-    /// An asynchronous edge from the caller's part into a producer: when `waiting` values wait
-    /// untaken, the newest replaces the oldest, counted ([`Program::replaced`]).
-    pub replaces: bool,
-    /// For an asynchronous edge between two parts: how it came out within the one part its two
-    /// ends are run as, being in lockstep, or why they run apart; none for any other edge.
-    pub lockstep: Option<Result<EdgeHow, String>>,
-    /// Observed under this name ([`Program::observe`]).
-    pub observed: Option<String>,
-    /// Per optional function of its type its reader uses ([`crate::Use`]), how it is given.
-    pub functions: Vec<FnGiven>,
-    /// The parts of its type its value holds ([`crate::Parts`]), by name.
-    pub parts: Vec<&'static str>,
-    /// The joining part whose joined value its reader reads by it, by name ([`crate::groups`]).
-    pub joined: Option<String>,
+crate::wire::wired! {
+    /// An edge of the graph (`from -> to`, as written) and how it came out.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct EdgeShown {
+        /// The edge, `A.x -> B.y`.
+        pub edge: String,
+        /// How it came out.
+        pub how: EdgeHow,
+        /// The gates on it, each as its knobs say, in the order what crosses passes them.
+        pub gates: Vec<String>,
+        /// For a gated plain edge when `Options::gates_async` is on: made asynchronous, or
+        /// why it could not be.
+        pub forced: Option<Result<(), String>>,
+        /// An asynchronous edge from the caller's part into a producer: when `waiting` values wait
+        /// untaken, the newest replaces the oldest, counted ([`Program::replaced`]).
+        pub replaces: bool,
+        /// For an asynchronous edge between two parts: how it came out within the one part its two
+        /// ends are run as, being in lockstep, or why they run apart; none for any other edge.
+        pub lockstep: Option<Result<EdgeHow, String>>,
+        /// Observed under this name ([`Program::observe`]).
+        pub observed: Option<String>,
+        /// Per optional function of its type its reader uses ([`crate::Use`]), how it is given.
+        pub functions: Vec<FnGiven>,
+        /// The parts of its type its value holds ([`crate::Parts`]), by name.
+        pub parts: Vec<&'static str>,
+        /// The joining part whose joined value its reader reads by it, by name ([`crate::groups`]).
+        pub joined: Option<String>,
+    }
 }
 
-/// How an optional function of an edge's type is given to its reader.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FnGiven {
-    /// The function's name in its type.
-    pub name: &'static str,
-    /// How its reader gets it.
-    pub how: Given,
+crate::wire::wired! {
+    /// How an optional function of an edge's type is given to its reader.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct FnGiven {
+        /// The function's name in its type.
+        pub name: &'static str,
+        /// How its reader gets it.
+        pub how: Given,
+    }
 }
 
 /// Which code an optional function of an edge's type comes to, chosen at compile time.
