@@ -948,7 +948,7 @@ impl<T: Finds> Finds for Indirect<T> {
 
 /// The query carried, as its dynamic form (scalar code calling it at run time).
 #[inline]
-pub fn open(v: &Value) -> &dyn Native {
+pub fn open(v: &Value) -> &(dyn Native + 'static) {
     &**v
 }
 
