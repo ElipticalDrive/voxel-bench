@@ -546,6 +546,12 @@ def scanned(text):
     return out
 
 
+def compared(text):
+    """How many keys the binary's lines (`multirenderer scores`) judge: each `COMPONENT vs REF
+    (PLACEMENT): VERDICT` line, so that no component differing is not read as nothing scanned."""
+    return sum(1 for l in text.splitlines() if " vs " in l and "): " in l)
+
+
 def scan_self_check():
     """The scan's reading on made lines: each word found under its component, nothing else."""
     made = "\n".join([
@@ -559,10 +565,11 @@ def scan_self_check():
     got = {c: dict(w) for c, w in scanned(made).items()}
     want = {"a": {"no record": ["a vs a_ref (scalar)"]},
             "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]}}
-    print(f"records --self-check: {'ok' if got == want else 'FAILED'}")
-    if got != want:
-        print(f" read {got}\n wanted {want}")
-    return int(got != want)
+    counted = compared(made)
+    print(f"records --self-check: {'ok' if got == want and counted == 5 else 'FAILED'}")
+    if got != want or counted != 5:
+        print(f" read {got}, {counted} keys compared\n wanted {want}, 5")
+    return int(got != want or counted != 5)
 
 
 def records_scan():
@@ -575,7 +582,7 @@ def records_scan():
     for c in sorted(found):
         print(f"{c}: " + ", ".join(f"{len(k)} {w}" for w, k in found[c].items()))
     totals = collections.Counter({w: sum(len(f.get(w, [])) for f in found.values()) for w in SCANNED})
-    print(f"records: {'ok' if not found else 'FAILED'} components={len(found)} "
+    print(f"records: {'ok' if not found else 'FAILED'} keys-compared={compared(r.stdout)} differing-components={len(found)} "
           + " ".join(f"{w.replace(' ', '-')}={n}" for w, n in totals.items()) + f" ({took()}; {logs / 'records-scan.log'})")
     if r.returncode != 0 and not found:
         print("\n".join((r.stdout + r.stderr).splitlines()[-20:]))
