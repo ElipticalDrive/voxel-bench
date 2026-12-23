@@ -14,7 +14,7 @@ use crate::edges::{
     field,
     the_world::lighting::sky,
     the_world::materials::{self, levels::{self, Levels, Mipped}, pictures::{Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Set},
+    ray_query::{self, Hit, Orientation},
 };
 use mr_core::{Members, Access, Component, DynNode, Has, Io, Nil, Read};
 use crate::image::Rgb;
@@ -26,7 +26,7 @@ type Features = Has<sky::Lit, Has<Textured, Has<Mipped, Nil>>>;
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is. With levels, the texel of
 /// the level the ray's footprint chooses.
-fn colour<S: Set, F: Members>(
+fn colour<S: Members, F: Members>(
     h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>, mips: Option<&Levels>,
 ) -> Rgb {
     let surface = || shading::surface_seen(h, list, pics, mips);
@@ -35,24 +35,16 @@ fn colour<S: Set, F: Members>(
     sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c)
 }
 
-/// The node, made with the features `F`; its field: the parts its hits hold.
-struct Node(u32, mr_core::Chosen<Features>);
+/// The node, made with the features `F`.
+struct Node(mr_core::Chosen<Features>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let mips = io.input_if::<levels::Value>(LEVELS).filter(|_| self.1.holds::<Mipped>()).cloned();
+        let mips = io.input_if::<levels::Value>(LEVELS).filter(|_| self.0.holds::<Mipped>()).cloned();
         let mips = mips.as_deref();
-        shading::run::<S, _>(io, self.1, |_, h, list, f, pics| colour::<_, _>(h, list, f, pics, mips))
+        shading::run(io, self.0, |_, h, list, f, pics| colour::<_, _>(h, list, f, pics, mips))
     }
 }
-
 
 /// The input of the levels, after [`shading::ports`].
 const LEVELS: usize = 5;
@@ -73,7 +65,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), mr_core::made_with::<Features>(k)))),
+            mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<Features>(k)))),
         )
     })
 }

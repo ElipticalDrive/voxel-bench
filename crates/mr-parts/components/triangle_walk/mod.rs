@@ -12,7 +12,7 @@ mod known;
 mod mixed;
 
 use crate::edges::{
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
     triangles::{self, reference::{self, Rules}},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
@@ -26,7 +26,7 @@ impl Finds for Mesh {
             let tri = &self.0[i as usize];
             let hit = Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
             hit.orientation(|| triangles::orientation(n, facing))
-                .with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t))
+                .with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
         };
         reference::nearest(&self.0, ray, f64::from(tmax), &self.1, hit, ray_query::allow_all)
     }

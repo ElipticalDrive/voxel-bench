@@ -43,7 +43,7 @@ impl Word for B {
 
 fn word<T: Word>() -> Port {
     let up = |v: &Value| vec![v.downcast_ref::<T>().expect("a member").get()];
-    let down = |w: &[u32], _| Box::new(T::new(w.first().copied().unwrap_or(0))) as Value;
+    let down = |w: &[u32], _, _| Box::new(T::new(w.first().copied().unwrap_or(0))) as Value;
     Port::of::<T>("").category(Category::new(T::CATEGORY, "a member of a pair")).stored(crate::Stored::new(1, up, down))
 }
 
@@ -333,7 +333,7 @@ fn plain_variant(held: u32) -> Port {
                 let p = v.downcast_ref::<PlainExtra>().expect("a plain word with its extra");
                 vec![p.0, p.1]
             };
-            let down = |w: &[u32], _| Box::new(PlainExtra(w[0], w[1])) as Value;
+            let down = |w: &[u32], _, _| Box::new(PlainExtra(w[0], w[1])) as Value;
             Port::of::<PlainExtra>("").category(Category::new("nest plain extra", "a word and its extra")).stored(crate::Stored::new(2, up, down))
         }
     }

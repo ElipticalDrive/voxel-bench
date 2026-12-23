@@ -9,7 +9,7 @@
 //! as the edge type of triangles states it. The triangles are kept as the node's state, given to
 //! the device as words.
 use crate::edges::{
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
     triangles::{self, Triangle},
 };
 use crate::edges::triangles::meet::sub;
@@ -104,7 +104,7 @@ impl Finds for Mesh {
         best.map(|(t, tri, facing, i)| {
             Hit::of(none, t, ray_query::cell_behind(ray, t, self.1), tri.material)
                 .orientation(|| tri.orientation(facing))
-                .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i + 1))
+                .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i + 1).into())
         })
     }
 }
@@ -372,7 +372,7 @@ mod tests {
         for (z, id) in [(-1.0, 1), (2.0, 2)] {
             let ray = Ray { origin: [0.5, 0.5, z], dir: [0.0, 0.0, -z.signum()] };
             let hit: Hit<ray_query::Full> = mesh.cast(&ray, 100.0).unwrap();
-            assert_eq!(hit.part::<ray_query::Weights>(), ([0.25, 0.25], id));
+            assert_eq!(hit.part::<ray_query::Weights>(), ray_query::Weighed([0.25, 0.25], id));
         }
     }
 

@@ -23,9 +23,8 @@ use mr_core::{Members, Component, DynNode, Io, Set};
 /// How far past where the ray leaves a surface the query behind it starts.
 const OFFSET: f32 = 1.0 / 1024.0;
 
-/// The node, made with the features `F`; its fields: the parts its hits hold, the most surfaces
-/// met along one ray.
-pub struct Node(u32, u32, mr_core::Chosen<holds::Features>);
+/// The node, made with the features `F`; its field: the most surfaces met along one ray.
+pub struct Node(u32, mr_core::Chosen<holds::Features>);
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
@@ -34,7 +33,7 @@ pub struct Node(u32, u32, mr_core::Chosen<holds::Features>);
 /// the ray leaves it.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -49,7 +48,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Me
 ) -> Rgb {
     let pics = pics.map(|p| &**p);
     let behind = f.holds::<Transparent>().then_some(query);
-    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, pics, OFFSET, node.1, |h, ray| {
+    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, pics, OFFSET, node.0, |h, ray| {
         sunlit_shading::shadowed(h, ray, list, l, ls, query, pics)
     });
     Rgb(c.0)
@@ -60,23 +59,14 @@ ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2]
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let layers = self.1;
-        sunlit_shading::run::<S>(io, self.2, |_, h, ray, i: &Inputs| {
+        let layers = self.0;
+        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| {
             sunlit_shading::through(h, ray, i.behind, i.pics, OFFSET, layers, |h, ray| {
                 sunlit_shading::shadowed(h, ray, i.list, &i.sky, i.lights, i.query, i.pics)
             })
         });
     }
 }
-
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -92,7 +82,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 0)]),
         ..Component::new(
             "Shadow rays' shading front to back through surfaces letting through the share of light their material's texture `transmission` describes, the query asked again behind each; opaque without transparency.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), sunlit_shading::layers(k), mr_core::made_with::<holds::Features>(k)))),
+            mr_core::node_maker(|k| Box::new(Node(sunlit_shading::layers(k), mr_core::made_with::<holds::Features>(k)))),
         )
     })
 }

@@ -10,7 +10,6 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     camera_data::View,
-    field::{self, Field},
     ray_query::{self, Full, Hit, RayQuery, Set},
     tiles::{self, Tile},
     voxel_volume::{self, Given},
@@ -61,7 +60,8 @@ fn frame(step: f32, dir: [f32; 3], tiles: Vec<Tile>, children: Vec<Tile>, hits: 
     let query: ray_query::Value = Arc::new(ray_query::Kept(Wall));
     let tiles: tiles::Value = Arc::new(tiles);
     let children: tiles::Value = Arc::new(children);
-    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: ray_query::placed_along(hits.to_vec(), &rays) });
+    let hits: Vec<Hit<Full>> = ray_query::placed_along(hits.to_vec(), &rays);
+    let hits = crate::edges::ray_query::laid::of(&hits);
     Frame {
         inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],
         expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))],

@@ -14,7 +14,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
     field,
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Hit, laid},
     tiles::{self, Tile},
     the_world::geometry,
 };
@@ -24,7 +24,6 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Rea
 pub struct Node {
     size: u32,
     period: u32,
-    held: u32,
     sky: Vec<bool>,
     /// Per pixel: in a tile given the frame before.
     asked: Vec<bool>,
@@ -50,9 +49,9 @@ fn same(a: &View, b: &View) -> bool {
 /// The function `holes`, for scalar code built together (one per holding of its hits:
 /// [`holds`]) and its node's own `call` alike: the blocks into `out`.
 #[inline]
-pub fn holes<O: Set, C: Camera + ?Sized>(
+pub fn holes<O, H: laid::Indexed<O> + ?Sized, C: Camera + ?Sized>(
     node: &mut Node,
-    hits: &field::Value<Hit<O>>,
+    hits: &H,
     changes: &geometry::Value,
     cam: &C,
     view: &View,
@@ -65,7 +64,7 @@ pub fn holes<O: Set, C: Camera + ?Sized>(
         node.sky = vec![false; n];
         node.asked = vec![false; n];
     }
-    let empty: Vec<bool> = (0..n).map(|p| hits.values.len() != n || hits.values[p].material == 0).collect();
+    let empty: Vec<bool> = (0..n).map(|p| hits.count() != n || hits.hit(p).material == 0).collect();
     for p in 0..n {
         if node.asked[p] {
             node.sky[p] = empty[p];
@@ -116,25 +115,18 @@ pub fn holes<O: Set, C: Camera + ?Sized>(
     }
     out.extend(tiles);
 }
-ray_query::holdings!(holes<C: Camera>(node: &mut Node, hits: &field::Value<Hit<O>>,
+ray_query::holdings!(holes<H: laid::Indexed<O>, C: Camera>(node: &mut Node, hits: &H,
     changes: &geometry::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
 
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: &field::Value<Hit<S>> = io.input(0);
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let hits: &laid::Value = io.input(0);
         let changes: &geometry::Value = io.input(1);
         let cam: &camera::Value = io.input(2);
         let view = *io.input::<View>(3);
         let mut out = vec![];
-        holes(self, hits, changes, &**cam, &view, &mut out);
+        holes(self, &**hits, changes, &**cam, &view, &mut out);
         io.put::<tiles::Value>(0, Arc::new(out));
-    }
-}
-
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
     }
 }
 
@@ -165,7 +157,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: blocks asked pixel by pixel where the frame before left a hole, the view changed, a changed cell is seen, or one in period in turn.",
-            mr_core::node_maker(|k| Box::new(Node { size: k.get("size") as u32, period: k.get("period") as u32, jitter: k.get("jitter") != 0.0, held: ray_query::held_in(k, 0), ..Node::default() })),
+            mr_core::node_maker(|k| Box::new(Node { size: k.get("size") as u32, period: k.get("period") as u32, jitter: k.get("jitter") != 0.0, ..Node::default() })),
         )
     }
 }
@@ -196,11 +188,11 @@ mod known {
 
     fn frame(drawn: impl Fn(u32, u32) -> bool, changes: &[[i32; 3]], view: View, want: Vec<Tile>) -> Frame {
         let hit = Hit::<Full>::new(1.0, [0; 3], 1);
-        let hits = (0..128).map(|p| if drawn(p % 16, p / 16) { hit } else { Hit::MISS }).collect();
+        let hits: Vec<_> = (0..128).map(|p| if drawn(p % 16, p / 16) { hit } else { Hit::MISS }).collect();
         let changes: geometry::Value = Arc::new(changes.iter().map(|&cell| geometry::Change { cell, material: 1 }).collect());
         let cam: camera::Value = Arc::new(Fixed);
         Frame {
-            inputs: vec![given(Arc::new(field::Field { values: hits })), given(changes), given(cam), given(view)],
+            inputs: vec![given(laid::of(&hits)), given(changes), given(cam), given(view)],
             expect: vec![Some(Expect::asked(move |got: &tiles::Value| {
                 if **got == want { vec![] } else { vec![format!("{got:?}, expected {want:?}")] }
             }))],

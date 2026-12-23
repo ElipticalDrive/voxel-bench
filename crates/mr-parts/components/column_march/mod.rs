@@ -2,7 +2,7 @@
 //! taken as lying in one vertical plane; the call walks the heightfield's cells along that
 //! plane's ground line front to back, meets each still uncovered pixel's ray with the columns
 //! it passes, and stops a pixel at its nearest hit (the y-buffer: covered pixels drop out).
-//! Each pixel is written once (a scatter, unique); nothing hit: `Hit::MISS`.
+//! Each pixel is written once (a scatter, unique); nothing hit: `Hit::miss(gives)`.
 //!
 //! Only a camera whose screen columns are vertical planes (eye level, looking up or down by lens
 //! shift) gives exact images. The knob `tilt` says what to do with other cameras: `0` (exact)
@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
-    field::{self, Field},
+    field,
     heightfield::{self, Column, Heightfield},
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Held, Hit, Members, laid},
     camera_data::{self, View},
 };
 use mr_core::{Access, Combine, Component, Declare, Domain, DynNode, FnDecl, InPort, Io, KnobDecl, Mode, Out, OutPort, Ray};
@@ -34,7 +34,7 @@ pub struct Node {
 /// Where `ray` first meets the solid box of the column at `(x, z)`, within `0..=tmax`: the same
 /// slab test as the reference walk's, over the whole column.
 #[inline]
-fn meet<O: Set>(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32) -> Option<Hit<O>> {
+fn meet<O: Members>(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32, gives: O) -> Option<Hit<O>> {
     let lo = [x as f32, col.bottom as f32, z as f32];
     let hi = [x as f32 + 1.0, col.top as f32 + 1.0, z as f32 + 1.0];
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
@@ -66,7 +66,7 @@ fn meet<O: Set>(ray: &Ray, x: i32, z: i32, col: Column, tmax: f32) -> Option<Hit
         }
         None => (ray.origin[1].floor() as i32).clamp(col.bottom, col.top),
     };
-    Some(Hit::new(t0, [x, y, z], col.material).orientation(|| ray_query::face(axis, ray.dir)))
+    Some(Hit::of(gives, t0, [x, y, z], col.material).orientation(|| ray_query::face(axis, ray.dir)))
 }
 
 /// The 2D cells a line from `p` along unit `g` crosses, in order, with the distance along the
@@ -100,7 +100,7 @@ fn cells_along(p: [f64; 2], g: [f64; 2], start: f64, end: f64, mut visit: impl F
 
 impl Node {
     /// One screen column: its pixels' hits, top to bottom.
-    fn column<O: Set, C: Camera + ?Sized, H: Heightfield + ?Sized>(&self, cam: &C, field: &H, c: u32, screen: [u32; 2], out: &mut [Hit<O>]) {
+    fn column<O: Members, C: Camera + ?Sized, H: Heightfield + ?Sized>(&self, cam: &C, field: &H, c: u32, screen: [u32; 2], out: &mut [Hit<O>], gives: O) {
         let mut rays = camera::column(cam, c, screen);
         let Some((g, o0)) = camera::column_plane(&rays) else { return };
         let n = [-g[1], g[0]];
@@ -123,13 +123,14 @@ impl Node {
             rays[i].dir[0] as f64 * g[0] + rays[i].dir[2] as f64 * g[1] >= 0.0
         });
         for (pixels, g) in [(forward, g), (back, [-g[0], -g[1]])] {
-            self.walk(&rays, pixels, [o0[0] as f64, o0[2] as f64], g, field, out);
+            self.walk(&rays, pixels, [o0[0] as f64, o0[2] as f64], g, field, out, gives);
         }
     }
 
     /// Walks the cells along the line from `p` along `g`, front to back, meeting the rays of
     /// `pixels` (all going that way) with the columns there.
-    fn walk<O: Set, H: Heightfield + ?Sized>(&self, rays: &[camera::Cast], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &H, out: &mut [Hit<O>]) {
+    #[allow(clippy::too_many_arguments)]
+    fn walk<O: Members, H: Heightfield + ?Sized>(&self, rays: &[camera::Cast], mut pending: Vec<usize>, p: [f64; 2], g: [f64; 2], field: &H, out: &mut [Hit<O>], gives: O) {
         if pending.is_empty() {
             return;
         }
@@ -175,7 +176,7 @@ impl Node {
                     let Some(col) = field.column(x, z) else { continue };
                     for &i in &pending {
                         let r = &rays[i];
-                        if let Some(hit) = meet(r, x, z, col, self.tmax)
+                        if let Some(hit) = meet(r, x, z, col, self.tmax, gives)
                             && best[i].is_none_or(|(b, _)| hit.t < b.t)
                         {
                             let q = [(r.origin[0] + hit.t * r.dir[0]) as f64, (r.origin[2] + hit.t * r.dir[2]) as f64];
@@ -405,11 +406,12 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
 }
 ");
 
-/// Screen column `px[0]` marched: each of its pixels' hits (`Hit::MISS` where none) scattered
-/// there, for scalar code built together (camera and heightfield compiled in where the build
+/// Screen column `px[0]` marched: each of its pixels' hits (a miss where none) scattered there,
+/// for scalar code built together (camera and heightfield compiled in where the build
 /// gives them as their providers' own values) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized, H: Heightfield + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized, H: Heightfield + ?Sized>(
     node: &Node,
     px: [u32; 2],
     _: [u32; 2],
@@ -417,44 +419,39 @@ pub fn hits<O: Set, C: Camera + ?Sized, H: Heightfield + ?Sized>(
     field: &H,
     size: &View,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    (_, gives): (I, O),
 ) {
     let (c, screen) = (px[0], [size.w, size.h]);
-    let mut col = vec![Hit::<O>::MISS; screen[1] as usize];
-    node.column(cam, field, c, screen, &mut col);
+    let mut col = vec![Hit::miss(gives); screen[1] as usize];
+    node.column(cam, field, c, screen, &mut col, gives);
     hits.extend(col.into_iter().enumerate().map(|(y, hit)| (y as u32 * screen[0] + c, 0.0, hit)));
 }
 ray_query::holdings!(hits<C: Camera, H: Heightfield>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    cam: &C, field: &H, size: &View, hits: &mut Vec<(u32, f32, Hit<O>)>));
+    cam: &C, field: &H, size: &View, hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let p = self.p;
         let cam: &camera::Value = io.read(p.camera);
         let field: &heightfield::Value = io.read(p.heightfield);
         let size: &View = io.read(p.view);
         let (w, h) = (size.w as usize, size.h as usize);
-        let mut values = vec![Hit::<O>::MISS; w * h];
+        let mut values = vec![Hit::miss(held); w * h];
         let mut landed = vec![];
         for c in 0..size.w {
-            hits(self, [c, 0], [size.w, 1], &**cam, &**field, size, &mut landed);
+            hits(self, [c, 0], [size.w, 1], &**cam, &**field, size, &mut landed, (held, held));
             for (k, _, hit) in landed.drain(..) {
                 values[k as usize] = hit;
             }
         }
-        io.write::<field::Value<Hit<O>>>(p.hits, Arc::new(Field { values }));
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
+        io.write::<laid::Value>(p.hits, Arc::new(laid::HitField::of(held.bits(), &values)));
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        self.run(io)
     }
     fn words(&self) -> Vec<Vec<u32>> {
         vec![vec![0]]

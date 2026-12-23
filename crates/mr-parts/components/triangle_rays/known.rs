@@ -12,7 +12,6 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Rays},
     camera_data::View,
-    field::{self, Field},
     ray_query::{self, Full, Hit},
     triangles::{self, Triangle},
 };
@@ -23,7 +22,8 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Triangle>, hi
     let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: triangles::Value = Arc::new(set);
-    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    let want: Vec<Hit<Full>> = hits;
+    let want = crate::edges::ray_query::laid::of(&want);
     Known { name, frames: vec![Frame { inputs: vec![given(set), given(cam), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
@@ -42,7 +42,7 @@ fn up(x: f32, y: f32) -> Ray {
 /// triangle's index plus one.
 fn hit(t: f32, cell: [i32; 3], material: u16, id: u32) -> Hit<Full> {
     let w = [cell[0] as f32 / 4.0, cell[1] as f32 / 4.0];
-    Hit::new(t, cell, material).orientation(|| [-0.0, -0.0, -1.0]).with::<ray_query::Weights>(|| (w, id))
+    Hit::new(t, cell, material).orientation(|| [-0.0, -0.0, -1.0]).with::<ray_query::Weights>(|| (w, id).into())
 }
 
 pub fn answers() -> Vec<Known> {

@@ -1,13 +1,13 @@
 //! Faces drawn into a frame of the size given: each face is intersected exactly with the ray of every pixel
 //! the camera bounds it to, and the nearest hit per pixel wins (a scatter). Back faces are
-//! skipped. Nothing hit: `Hit::MISS`.
+//! skipped. Nothing hit: `Hit::miss(gives)`.
 use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
     faces::{self, Face},
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
     camera_data,
 };
 use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
@@ -20,7 +20,14 @@ pub struct Node {
 
 /// Where the ray through `px` meets `face` from its front, if within `tmax`.
 #[inline]
-fn meet<O: Set, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Option<Hit<O>> {
+fn meet<O: Members, C: Camera + ?Sized>(
+    cam: &C,
+    face: &Face,
+    px: [u32; 2],
+    screen: [u32; 2],
+    tmax: f32,
+    gives: O,
+) -> Option<Hit<O>> {
     let a = face.axis();
     let n = face.normal[a] as f32;
     let ray = cam.ray(px, screen);
@@ -39,7 +46,7 @@ fn meet<O: Set, C: Camera + ?Sized>(cam: &C, face: &Face, px: [u32; 2], screen: 
             return None;
         }
     }
-    Some(Hit::new(t, face.cell, face.material).orientation(|| face.normal.map(f32::from)).placed(&ray))
+    Some(Hit::of(gives, t, face.cell, face.material).orientation(|| face.normal.map(f32::from)).placed(&ray))
 }
 
 /// The face's four corners.
@@ -104,7 +111,8 @@ $end
 /// distance and the hit, for scalar code built together (the camera compiled in where the build
 /// gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
     _: u32,
     _: u32,
@@ -112,43 +120,38 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     cam: &C,
     face: &Face,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    (_, gives): (I, O),
 ) {
     let [x0, y0, x1, y1] = cam.bounds(&corners(face), screen);
     for y in y0..y1 {
         for x in x0..x1 {
-            if let Some(hit) = meet(cam, face, [x, y], screen, node.tmax) {
+            if let Some(hit) = meet(cam, face, [x, y], screen, node.tmax, gives) {
                 hits.push((y * screen[0] + x, hit.t, hit));
             }
         }
     }
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u32; 2], cam: &C,
-    face: &Face, hits: &mut Vec<(u32, f32, Hit<O>)>));
+    face: &Face, hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let faces: &faces::Value = io.input(1);
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
-        let (values, near) = ray_query::nearest_wins::<O, _>(size, faces.iter(), |i, count, face, landed| {
-            hits(self, i, count, screen, &**cam, face, landed)
+        let (values, near) = ray_query::nearest_wins(held, size, faces.iter(), |i, count, face, landed| {
+            hits(self, i, count, screen, &**cam, face, landed, (held, held))
         });
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
+        io.put::<laid::Value>(0, Arc::new(laid::HitField::of(held.bits(), &values)));
         ray_query::put_distances(io, &near);
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        self.run(io)
     }
 }
 

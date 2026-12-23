@@ -52,7 +52,7 @@ fn weights_port(name: &'static str) -> Port {
     fn upload(v: &Value) -> Vec<u32> {
         v.downcast_ref::<Weights>().unwrap().0.iter().flat_map(|e| [e.n, e.w.to_bits()]).collect()
     }
-    fn download(w: &[u32], _: Option<Value>) -> Value {
+    fn download(w: &[u32], _: Option<Value>, _: u32) -> Value {
         Box::new(Weights(w.as_chunks::<2>().0.iter().map(|c| Weight { n: c[0], w: f32::from_bits(c[1]) }).collect()))
     }
     fn elements(v: &Value) -> (&dyn std::any::Any, usize) {
@@ -77,7 +77,7 @@ fn size_port(name: &'static str) -> Port {
     fn upload(v: &Value) -> Vec<u32> {
         v.downcast_ref::<Size>().unwrap().0.to_vec()
     }
-    fn download(w: &[u32], _: Option<Value>) -> Value {
+    fn download(w: &[u32], _: Option<Value>, _: u32) -> Value {
         Box::new(Size([w[0], w[1]]))
     }
     Port::of::<Size>(name).stored(Stored::new(2, upload, download))

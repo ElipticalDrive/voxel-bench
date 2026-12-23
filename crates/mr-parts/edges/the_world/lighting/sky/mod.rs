@@ -93,12 +93,12 @@ fn upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Lights>().expect("lights").words()
 }
 
-fn download(words: &[u32], _: Option<Value>) -> Value {
+fn download(words: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(Lights::of(words))
 }
 
 /// Per word, its rounding steps (kinds: the sky, a side's light).
-fn measure(a: &[u32], b: &[u32]) -> Vec<Difference> {
+fn measure(a: &[u32], b: &[u32], _: u32) -> Vec<Difference> {
     let (a, b) = (Lights::of(a).words(), Lights::of(b).words());
     (0..9)
         .filter(|&i| a[i] != b[i])

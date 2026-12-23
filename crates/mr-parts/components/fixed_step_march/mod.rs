@@ -6,7 +6,7 @@
 //! last (from the point of entry for a first sample). It scores below 100 % against the
 //! references, by the cells it misses; a step far below the cells' size scores nearer to it.
 use crate::edges::{
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
     voxel_volume::{self, VoxelVolume, stepping},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};

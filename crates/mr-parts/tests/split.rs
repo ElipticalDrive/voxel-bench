@@ -164,7 +164,7 @@ fn a_type_splits_by_its_stored_form() {
     let tiles = by_form(&mr_parts::library().component("screen_tiles").unwrap().outputs[0]);
     let (form, split) = (tiles.stored.unwrap(), tiles.splitting.unwrap());
     let words: Vec<u32> = (0..20).collect();
-    let whole = (form.download)(&words, None);
+    let whole = (form.download)(&words, None, form.held);
     assert_eq!((split.count(&whole), split.shares(5, 2)), (5, vec![[0, 2], [2, 5]]));
     let pieces: Vec<_> = split.shares(5, 2).into_iter().map(|s| split.piece(&whole, s)).collect();
     assert_eq!((form.upload)(&pieces[1]), words[8..]);

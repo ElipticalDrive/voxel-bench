@@ -39,7 +39,8 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, planes: Vec<Hit<Full>>, colour
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
     let query: ray_query::Value = Arc::new(ray_query::Kept(Planes(planes)));
-    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    let hits: Vec<Hit<Full>> = hits;
+    let hits = crate::edges::ray_query::laid::of(&hits);
     let colours = [[1.0; 3], [1.0; 3], [0.5, 1.0, 0.5], [1.0, 0.5, 0.25]];
     let list: materials::Value = Arc::new(colours.map(|colour| Material { colour }).to_vec());
     let shares = [[0.5, 0.25, 0.75], [0.25, 0.5, 0.5]].map(|t| Picture { size: [1, 1], texels: vec![t] });

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field, mean::Exact, occlusion::Occlusion},
-    ray_query::{self, Hit, Set},
+    ray_query::{self, laid},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -30,14 +30,12 @@ use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read,
 pub struct Node {
     /// The knobs, as read.
     knobs: Occlusion,
-    /// The parts its input's hits hold.
-    held: u32,
 }
 
 /// The occluders of pixel `px` among `hits` in a frame `size` large.
 #[inline]
-fn occluders<S: Set>(o: &Occlusion, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2]) -> u32 {
-    let h = field::clamped_at(hits, px, [0, 0], size);
+fn occluders<S, H: laid::Indexed<S> + ?Sized>(o: &Occlusion, hits: &H, px: [u32; 2], size: [u32; 2]) -> u32 {
+    let h = hits.hit(field::clamped_index(px, [0, 0], size));
     if h.material == 0 {
         return 0;
     }
@@ -46,7 +44,7 @@ fn occluders<S: Set>(o: &Occlusion, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2
     let mut n = 0;
     for dy in -r..=r {
         for dx in -r..=r {
-            let q = field::clamped_at(hits, px, [dx, dy], size);
+            let q = hits.hit(field::clamped_index(px, [dx, dy], size));
             n += u32::from(q.material != 0 && q.t < near && q.t >= far);
         }
     }
@@ -56,7 +54,7 @@ fn occluders<S: Set>(o: &Occlusion, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2
 /// The output at pixel `px` of colour `c`, its frame's hits `hits`: per channel the mean of
 /// its size and black by [`Occlusion::weights`], given its sign.
 #[inline]
-fn darken<S: Set>(o: &Occlusion, c: Rgb, hits: &[Hit<S>], px: [u32; 2], size: [u32; 2]) -> Rgb {
+fn darken<S, H: laid::Indexed<S> + ?Sized>(o: &Occlusion, c: Rgb, hits: &H, px: [u32; 2], size: [u32; 2]) -> Rgb {
     let (keep, dark) = o.weights(occluders(o, hits, px, size));
     Rgb(c.map(|v| {
         let mut a = Exact::default();
@@ -107,27 +105,23 @@ fn $self.darkened(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
 
 /// `darken` per pixel, for scalar code built together, its hits holding `S`.
 #[inline]
-pub fn darkened<S: Set>(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb, hits: &field::Value<Hit<S>>) -> Rgb {
-    darken(&node.knobs, *c, &hits.values, px, size)
+pub fn darkened<S, H>(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb, hits: &H) -> Rgb
+where
+    H: laid::Indexed<S> + ?Sized,
+{
+    darken(&node.knobs, *c, hits, px, size)
 }
-ray_query::holdings!(darkened<>(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb, hits: &field::Value<Hit<O>>)
-    -> Rgb);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(1).clone();
-        let size = io.extent;
-        let at = |px: [u32; 2]| colours.values.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
-        let out = Field::from_fn(size, io.rows, |px| darken(&self.knobs, at(px), &hits.values, px, size));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
-    }
-}
+ray_query::holdings!(darkened<H: laid::Indexed<O>>(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb,
+    hits: &H) -> Rgb);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
+        let hits: laid::Value = io.input::<laid::Value>(1).clone();
+        let size = io.extent;
+        let at = |px: [u32; 2]| colours.values.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
+        let out = Field::from_fn(size, io.rows, |px| darken(&self.knobs, at(px), &*hits, px, size));
+        io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
 
@@ -147,7 +141,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("effect", "occlusion")],
         ..Component::new(
             "Screen-space ambient occlusion: each pixel's colour times 1 - strength n / (2 reach + 1)^2 (strength in 128ths), rounded once, n the pixels of its window nearer than it by more than bias and no more than range; a count in the image plane.",
-            mr_core::node_maker(|k| Box::new(Node { knobs: Occlusion::of(k), held: ray_query::held_in(k, 1) })),
+            mr_core::node_maker(|k| Box::new(Node { knobs: Occlusion::of(k) })),
         )
     }
 }
@@ -200,7 +194,7 @@ mod tests {
                 for x in 0..size[0] {
                     let i = (y * size[0] + x) as usize;
                     let (h, c) = (hits[i], colours[i]);
-                    let got_n = occluders(&o, &hits, [x, y], size);
+                    let got_n = occluders(&o, &hits[..], [x, y], size);
                     let window = square(&hits, [size[0].into(), size[1].into()], x.into(), y.into(), o.reach.into());
                     let want_n = if h.material == 0 {
                         0
@@ -210,7 +204,7 @@ mod tests {
                     };
                     assert_eq!(got_n, want_n, "{x}, {y} of {size:?}");
                     by[(got_n.min(2)) as usize] += 1;
-                    let got = darken(&o, Rgb(c), &hits, [x, y], size);
+                    let got = darken(&o, Rgb(c), &hits[..], [x, y], size);
                     if o.reach == 0 || o.strength == 0 || h.material == 0 {
                         assert_eq!(got.map(f32::to_bits), c.map(f32::to_bits));
                     }

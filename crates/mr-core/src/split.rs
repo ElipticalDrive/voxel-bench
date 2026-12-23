@@ -278,13 +278,13 @@ impl Divides for Stored {
     }
     fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
         let [first, end] = share.map(|i| i as usize * self.words);
-        (self.download)(&(self.upload)(v)[first..end], None)
+        (self.download)(&(self.upload)(v)[first..end], None, self.held)
     }
     fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
-        (self.download)(&pieces.iter().flat_map(self.upload).collect::<Vec<u32>>(), reuse)
+        (self.download)(&pieces.iter().flat_map(self.upload).collect::<Vec<u32>>(), reuse, self.held)
     }
     fn same(&self, v: &Value) -> Value {
-        (self.download)(&(self.upload)(v), None)
+        (self.download)(&(self.upload)(v), None, self.held)
     }
 }
 

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
-    field::{self, Field},
-    ray_query::{self, Hit, Set, RayQuery},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -20,38 +20,33 @@ pub struct Node(u32);
 /// compiled in where the build gives them as their providers' own values) and its node's own
 /// `call` alike.
 #[inline]
-pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
     _: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     cam: &C,
     query: &Q,
+    (asks, gives): (I, O),
 ) -> Hit<O> {
-    ray_query::cast_placed(query, &cam.ray(px, extent), 1000.0)
+    ray_query::cast_placed(query, &cam.ray(px, extent), 1000.0, (asks, gives))
 }
-ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(
-    node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, query: &Q) -> Hit<O>);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        run::<S>(self, io)
-    }
-}
+ray_query::holdings!(hits<C: Camera, Q: Finds>(
+    node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, query: &Q) -> Hit<O>; sets);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        run(self, io)
     }
 }
 
-fn run<O: Set>(node: &Node, io: &mut Io) {
+fn run(node: &Node, io: &mut Io) {
+    let held = Held::new(node.0);
     let cam: &camera::Value = io.input(0);
     let query = ray_query::input(io, 1);
     let screen = io.extent;
-    let hit = |px| hits::<O, O, _, _>(node, px, screen, &**cam, &query);
-    let out = Field::from_fn(io.extent, io.rows, hit);
-    io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
+    let hit = |px| hits(node, px, screen, &**cam, &query, (held, held));
+    let out = laid::HitField::from_fn(held, io.extent, io.rows, hit);
+    io.put::<laid::Value>(0, Arc::new(out));
 }
 
 pub fn component() -> Component {

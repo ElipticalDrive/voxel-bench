@@ -1775,7 +1775,7 @@ fn a_planted_region_is_respected() {
             let mut g = Graph { nodes: vec![node_of("g", n)], ..Graph::default() };
             show(&mut g, "out", &format!("g.{}", p.name));
             let mut program = mr_testing::compile_feeding(&g, &lib, Default::default()).ok()?;
-            Some((stored.download)(&program.next_values().unwrap_or_else(|f| panic!("{g}{f}")).remove(0).words, None))
+            Some((stored.download)(&program.next_values().unwrap_or_else(|f| panic!("{g}{f}")).remove(0).words, None, stored.held))
         };
         c.outputs.iter().flat_map(|p| {
             let value = first(p);
@@ -2019,7 +2019,7 @@ fn the_declared_checks_of_every_source_are_the_contracts_of_its_outputs() {
     };
     let breaches = |p: &Port| {
         p.stored_form().is_some_and(|s| s.measure.is_some_and(|m| {
-            let d = m(&vec![0; s.words], &vec![1; s.words]);
+            let d = m(&vec![0; s.words], &vec![1; s.words], s.held);
             !d.is_empty() && d.iter().all(|d| d.kind == "breach")
         }))
     };

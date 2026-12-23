@@ -18,35 +18,34 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field, occlusion::Occlusion},
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Plain, Set, laid},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 struct Node {
     knobs: Occlusion,
-    /// The parts its input's hits hold.
-    held: u32,
 }
 
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
         let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(1).clone();
+        let hits: laid::Value = io.input::<laid::Value>(1).clone();
         let [w, h] = io.extent;
         let o = &self.knobs;
         let mut values = vec![];
+        let all: Vec<_> = hits.iter().map(|h| h.kept_in(Plain::NONE)).collect();
         for y in io.rows[0]..io.rows[1] {
             for x in 0..w {
                 let i = (y * w + x) as usize;
-                let centre = hits.values.get(i).copied().unwrap_or(Hit::MISS);
+                let centre = hits.get(i);
                 let c = colours.values.get(i).copied().unwrap_or_default();
                 let n = if centre.material == 0 {
                     0
                 } else {
                     let (near, far) = (centre.t - o.bias, centre.t - o.range);
                     let size = [i64::from(w), i64::from(h)];
-                    let window = field::window::square(&hits.values, size, x.into(), y.into(), o.reach.into());
+                    let window = field::window::square(&all, size, x.into(), y.into(), o.reach.into());
                     window.iter().filter(|q| q.material != 0 && q.t < near && q.t >= far).count()
                 };
                 let (keep, dark) = o.weights(n as u32);
@@ -58,13 +57,6 @@ impl ray_query::Holding for Node {
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
-    }
-}
-
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
     }
 }
 
@@ -84,7 +76,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: screen-space ambient occlusion, the occluders of each pixel's window counted on the same f32 differences, the colour times 1 - strength n / (2 reach + 1)^2 (strength in 128ths) by exact f64 expansions, rounded once.",
-            mr_core::node_maker(|k| Box::new(Node { knobs: Occlusion::of(k), held: ray_query::held_in(k, 1) })),
+            mr_core::node_maker(|k| Box::new(Node { knobs: Occlusion::of(k) })),
         )
     }
 }

@@ -127,7 +127,7 @@ pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<
 /// arrivals give it.
 pub fn empty(port: &Port) -> Vec<u32> {
     let stored = port.stored.expect("an input's type is stored");
-    (stored.upload)(&(stored.download)(&[], None))
+    (stored.upload)(&(stored.download)(&[], None, stored.held))
 }
 
 /// `words` (a value of `port`'s type, or its empty value when `None`) with each of `fields`
@@ -454,6 +454,6 @@ impl Giver {
 impl DynNode for Giver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.port.stored.expect("an input's type is stored");
-        io.outputs[0] = Some((stored.download)(self.value.as_ref().map_or(&[], |v| v), None));
+        io.outputs[0] = Some((stored.download)(self.value.as_ref().map_or(&[], |v| v), None, stored.held));
     }
 }

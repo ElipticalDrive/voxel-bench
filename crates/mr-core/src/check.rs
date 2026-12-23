@@ -283,6 +283,8 @@ pub struct Compared {
     /// The output's name.
     pub output: String,
     measure: Option<Measure>,
+    /// The parts its elements hold ([`crate::Stored::held`]), handed to its measure.
+    held: u32,
     words: usize,
     /// The elements equal to the reference's (the measure finding no difference counts as equal).
     pub equal: usize,
@@ -333,7 +335,7 @@ impl Compared {
 
     /// An output of the stored type `stored`, nothing compared yet.
     pub fn new(output: &str, stored: &Stored) -> Compared {
-        Compared { output: output.into(), measure: stored.measure, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![] }
+        Compared { output: output.into(), measure: stored.measure, held: stored.held, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![] }
     }
 
     /// Whether its type states a measure.
@@ -381,10 +383,10 @@ impl Compared {
         let (both, n) = (a.len().min(b.len()), a.len().max(b.len()));
         let mut first = None;
         let mut equal = 0;
-        let (measure, words) = (self.measure, self.words);
+        let (measure, words, held) = (self.measure, self.words, self.held);
         let differ = |x: &[u32], y: &[u32]| match measure {
             _ if x == y => vec![],
-            Some(m) => m(x, y),
+            Some(m) => m(x, y, held),
             None => vec![Difference { kind: "unequal", steps: None }],
         };
         for (i, (x, y)) in a.zip(b).enumerate() {
@@ -416,7 +418,7 @@ impl Compared {
         for (x, y) in ours.chunks(self.words).zip(truth.chunks(self.words)) {
             let differences = match self.measure {
                 _ if x == y => continue,
-                Some(m) => m(x, y),
+                Some(m) => m(x, y, self.held),
                 None => vec![Difference { kind: TRUTH, steps: None }],
             };
             if differences.is_empty() {
@@ -1288,7 +1290,7 @@ fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, plac
         let drawn = |len: usize| -> Vec<u32> { (0..len * stored.words).map(|i| (i as u32).wrapping_mul(2_654_435_761) % 1000).collect() };
         for len in [0, 1, 5, 37] {
             // As a value holds them: words of no value of the type are made one first.
-            let words = (stored.upload)(&(stored.download)(&drawn(len), None));
+            let words = (stored.upload)(&(stored.download)(&drawn(len), None, stored.held));
             back(split, &stored, &words).map_err(|e| format!("{len} elements drawn: {e}"))?;
         }
         return Ok(1);
@@ -1316,7 +1318,7 @@ fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, plac
 /// Whether the value of `words` (of form `stored`) split as `split` among a few member counts
 /// joins back to it word for word, its shares in order and together every element; else why not.
 fn back(split: &crate::Splitting, stored: &Stored, words: &[u32]) -> Result<(), String> {
-    let whole = (stored.download)(words, None);
+    let whole = (stored.download)(words, None, stored.held);
     let lines = split.count(&whole) as u32;
     for members in [1, 2, 3, 7, lines as usize + 3] {
         let shares = split.shares(lines, members);
@@ -2713,7 +2715,7 @@ mod tests {
         const FULL: &[crate::Field] = &[crate::Field { name: "a", word: 0, number: crate::Number::U32 }, crate::Field { name: "p", word: 1, number: crate::Number::U32 }, crate::Field { name: "b", word: 2, number: crate::Number::U32 }];
         const HELD: &[crate::Field] = &[crate::Field { name: "a", word: 0, number: crate::Number::U32 }, crate::Field { name: "b", word: 1, number: crate::Number::U32 }];
         const ODD: &[crate::Field] = &[crate::Field { name: "q", word: 0, number: crate::Number::U32 }];
-        let stored = |words, fields| Stored { fields, ..Stored::new(words, |_| vec![], |_, _| Box::new(())) };
+        let stored = |words, fields| Stored { fields, ..Stored::new(words, |_| vec![], |_, _, _| Box::new(())) };
         let (full, held) = (stored(3, FULL), stored(2, HELD));
         let whole = [1, 9, 2, 3, 8, 4];
         assert_eq!(remains(&[1, 2, 3, 4], &held, &whole, &full), None);
@@ -2805,7 +2807,7 @@ mod tests {
         assert!(as_an_end(&c, &left_out, false));
         assert!(!as_an_end(&c, &[("level", Mode { value: 2.0, name: "two" })], false));
         assert!(as_an_end(&c, &[("level", Mode { value: 2.0, name: "two" })], true));
-        let stored = Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let stored = Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let mut out = Compared::new("out", &stored);
         out.add_any(&[1, 2], &[&[1, 2]]);
         out.add_changed("in", &[1, 2], &[1, 2]);
@@ -2820,7 +2822,7 @@ mod tests {
     /// A score of `equal` of 100 elements equal, the others differing by `steps` steps each
     /// (by nothing counted in steps where `None`).
     fn score(equal: usize, steps: Option<u64>) -> Ideal {
-        let stored = Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let stored = Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let mut out = Compared::new("out", &stored);
         let bits = steps.map_or(0, |s| 64 - s.leading_zeros() as usize);
         let mut by = vec![0; bits + 1];
@@ -2838,7 +2840,7 @@ mod tests {
     /// type: an output of no input's type has no field.
     #[test]
     fn what_an_output_changed_from_an_input_of_its_type_is_counted() {
-        let stored = crate::Stored::new(2, |_| vec![], |_, _| Box::new(()));
+        let stored = crate::Stored::new(2, |_| vec![], |_, _, _| Box::new(()));
         let mut c = Compared::new("out", &stored);
         c.add_changed("same", &[1, 2, 3, 4], &[1, 2, 3, 4]);
         c.add_changed("other", &[1, 2, 3, 4], &[5, 6, 7, 8]);

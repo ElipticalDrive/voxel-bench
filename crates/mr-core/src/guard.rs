@@ -707,7 +707,7 @@ mod tests {
     /// A score that compared no element is no score: not checked, not recorded, not 100 %.
     #[test]
     fn a_score_that_compared_nothing_is_no_score() {
-        let stored = crate::Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let stored = crate::Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
         let was = vec![Output { name: "out".into(), equal: 3, total: 3, kinds: vec![], changed: vec![] }];
         for w in [None, Some(&was)] {
@@ -739,7 +739,7 @@ mod tests {
     /// means and what to do: the technique and its reference are both the identity there.
     #[test]
     fn a_score_that_changed_nothing_fails() {
-        let stored = crate::Stored::new(1, |_| vec![], |_, _| Box::new(()));
+        let stored = crate::Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let mut out = Compared::new("out", &stored);
         out.add_any(&[1, 2], &[&[1, 2]]);
         out.add_changed("in", &[1, 2], &[1, 2]);

@@ -13,8 +13,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
     triangles,
 };
 use crate::tree_mesh::Nearest;
@@ -60,35 +60,26 @@ pub fn bin<C: Camera + ?Sized>(node: &mut Node, set: &triangles::Value, cam: &C,
 /// camera compiled in where the build gives it as its provider's own value) and its node's own
 /// `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
     px: [u32; 2],
     screen: [u32; 2],
     set: &triangles::Value,
     cam: &C,
+    (_, gives): (I, O),
 ) -> Hit<O> {
     let size = node.size.max(1);
     let ray = cam.ray(px, screen);
     let mut best = Nearest::default();
-    let Some(bin) = node.bins.get(((px[1] / size) * node.across + px[0] / size) as usize) else { return Hit::MISS };
+    let Some(bin) = node.bins.get(((px[1] / size) * node.across + px[0] / size) as usize) else { return Hit::miss(gives) };
     for &i in bin {
         best.offer(set, i, ray.origin, ray.dir, node.tmax);
     }
-    let hit = ray_query::trees::hit(set, &ray, ray_query::BEHIND, best.0, O::NONE);
-    hit.map_or(Hit::MISS, |h| h.placed(&ray))
+    let hit = ray_query::trees::hit(set, &ray, ray_query::BEHIND, best.0, gives);
+    hit.map_or(Hit::miss(gives), |h| h.placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
-    set: &triangles::Value, cam: &C) -> Hit<O>);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let set = &triangles::input(io, 0);
-        let cam: &camera::Value = io.input(1);
-        let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, set, &**cam));
-        io.put::<field::Value<Hit<S>>>(0, Arc::new(out));
-    }
-}
+    set: &triangles::Value, cam: &C) -> Hit<O>; sets);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -98,8 +89,14 @@ impl DynNode for Node {
             let view = *io.input::<View>(2);
             bin(self, &set, &*cam, &view);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            let set = &triangles::input(io, 0);
+            let cam: &camera::Value = io.input(1);
+            let screen = io.extent;
+            let held = Held::new(self.held);
+            let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+                hits(self, px, screen, set, &**cam, (held, held))
+            });
+            io.put::<laid::Value>(0, Arc::new(out));
         }
     }
 }
@@ -158,6 +155,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edges::ray_query::{Set};
     use crate::edges::ray_query::Full;
     use crate::edges::triangles::{Triangle, meet::meet};
     use camera::Pinhole;
@@ -193,7 +191,7 @@ mod tests {
             bin(&mut node, &set, &cam, &view);
             for y in 0..view.h {
                 for x in 0..view.w {
-                    let got: Hit<Full> = hits(&node, [x, y], screen, &set, &cam);
+                    let got: Hit<Full> = hits(&node, [x, y], screen, &set, &cam, (Full::NONE, Full::NONE));
                     let ray = cam.ray([x, y], screen);
                     let mut want: Option<(f32, u16)> = None;
                     for tri in set.iter() {

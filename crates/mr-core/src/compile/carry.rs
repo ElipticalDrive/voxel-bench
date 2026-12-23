@@ -77,7 +77,7 @@ impl Program {
                 self.slots[l] = before;
                 continue;
             }
-            self.slots[l] = Slot { native: Some((stored.download)(&[], None)), ..Slot::default() };
+            self.slots[l] = Slot { native: Some((stored.download)(&[], None, stored.held)), ..Slot::default() };
         }
     }
 

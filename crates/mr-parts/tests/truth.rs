@@ -22,7 +22,7 @@ impl DynNode for Shifted {
         self.inner.call(function, io);
         let Some(value) = io.output(0) else { return };
         let words: Vec<u32> = (self.stored.upload)(value).into_iter().map(|w| w.wrapping_add(self.by)).collect();
-        io.put_value(self.truth, (self.stored.download)(&words, None));
+        io.put_value(self.truth, (self.stored.download)(&words, None, self.stored.held));
     }
 }
 

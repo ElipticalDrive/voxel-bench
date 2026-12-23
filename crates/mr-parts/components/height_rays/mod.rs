@@ -9,9 +9,9 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
-    field::{self, Field},
+    field,
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Held, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -34,17 +34,11 @@ pub fn list<H: Heightfield + ?Sized>(node: &mut Node, h: &H) {
 /// built together (the camera compiled in where the build gives it as its provider's own value)
 /// and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O> {
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, extent);
-    ray_query::nearest_cell(&node.cells, &ray, 1000.0, O::NONE).map_or(Hit::MISS, |h| h.placed(&ray))
+    ray_query::nearest_cell(&node.cells, &ray, 1000.0, gives).map_or(Hit::miss(gives), |h| h.placed(&ray))
 }
-ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
+ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>; sets);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -52,18 +46,20 @@ impl DynNode for Node {
             let h: heightfield::Value = io.input::<heightfield::Value>(1).clone();
             list(self, &*h);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            Node::run(self, io)
         }
     }
 }
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, screen, &**cam, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

@@ -242,6 +242,6 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     v.downcast_ref::<Value>().expect("levels").words()
 }
 
-fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     Box::new(Arc::new(Levels::of(words)) as Value)
 }

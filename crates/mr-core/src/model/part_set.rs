@@ -82,18 +82,65 @@ pub trait Set: Members + Default {
     fn parts(out: &mut Vec<TypePart>);
     /// The fields of the parts held, in order.
     fn fields(out: &mut Vec<(&'static str, Number)>);
+    /// The fields of the parts of this shape set in `bits`, in order: [`Set::fields`] of the
+    /// set holding them, for code knowing the set only at run time.
+    fn fields_held(bits: u32, out: &mut Vec<(&'static str, Number)>);
     /// `make` made with the set of this shape holding the parts set in `held`.
     fn pick_from<M: PickParts>(held: u32, make: M) -> M::Out;
+    /// Where the parts of the set of this shape holding those set in `bits` (bit 0 its first)
+    /// lie in a value of it, by the rules of `#[repr(C)]` (every set type is): computed from the
+    /// bits, for code knowing the set only at run time.
+    fn laid_held(bits: u32) -> Laid;
+    /// The offset of each part, where held, in a value this set lies in at offset `at`: where
+    /// the compiler laid them (`offset_of!`), to check [`Set::laid_held`] against.
+    fn placed(at: usize, out: &mut Vec<Option<usize>>);
+    /// `to` with the parts of this shape set in `bits` read from `words`, their fields in order
+    /// (as [`Set::write`] writes those of a set holding them).
+    fn read_held<T: Members>(bits: u32, words: &[u32], to: T) -> T;
+    /// The words of the parts of this shape set in `bits`, `from`'s values of them, in order.
+    fn write_held<T: Members>(bits: u32, from: &T, out: &mut Vec<u32>);
+    /// How the parts of this shape set in `bits` differ between `a` and `b`, in order.
+    fn differ_held<T: Members>(bits: u32, a: &T, b: &T, out: &mut Vec<Difference>);
+}
+
+/// Where the parts of a set lie in a value of it: its size and alignment and the offset of each
+/// part of its shape (by bit; `None` where not held), in bytes ([`Set::laid_held`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Laid {
+    /// Its size in bytes.
+    pub size: usize,
+    /// Its alignment in bytes.
+    pub align: usize,
+    /// The offset of each part from its start, by bit; `None` where not held.
+    pub at: Vec<Option<usize>>,
+}
+
+impl Laid {
+    /// It after part `X` held at its start (`#[repr(C)]`: the rest at the next offset of its
+    /// alignment).
+    fn after<X: ElementPart>(self) -> Laid {
+        let from = size_of::<X::Value>().next_multiple_of(self.align);
+        let align = align_of::<X::Value>().max(self.align);
+        let at = [Some(0)].into_iter().chain(self.at.into_iter().map(|a| a.map(|a| a + from))).collect();
+        Laid { size: (from + self.size).next_multiple_of(align), align, at }
+    }
+    /// It after a part not held (no room: the rest at its start).
+    fn without(self) -> Laid {
+        Laid { at: [None].into_iter().chain(self.at).collect(), ..self }
+    }
 }
 
 /// The end of a shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Nil;
 
 /// Part `X` held, at value `.0`; the parts after it `.1`.
+#[repr(C)]
 pub struct Has<X: ElementPart, R>(pub X::Value, pub R);
 
 /// Part `X` not held; the parts after it `.1`.
+#[repr(C)]
 pub struct Not<X, R>(pub PhantomData<X>, pub R);
 
 /// What is made of a set of parts ([`pick_parts`]): code generic over it.
@@ -233,6 +280,16 @@ impl Set for Nil {
     fn differ(&self, _: &Nil, _: &mut Vec<Difference>) {}
     fn parts(_: &mut Vec<TypePart>) {}
     fn fields(_: &mut Vec<(&'static str, Number)>) {}
+    fn fields_held(_: u32, _: &mut Vec<(&'static str, Number)>) {}
+    fn laid_held(_: u32) -> Laid {
+        Laid { size: 0, align: 1, at: vec![] }
+    }
+    fn placed(_: usize, _: &mut Vec<Option<usize>>) {}
+    fn read_held<T: Members>(_: u32, _: &[u32], to: T) -> T {
+        to
+    }
+    fn write_held<T: Members>(_: u32, _: &T, _: &mut Vec<u32>) {}
+    fn differ_held<T: Members>(_: u32, _: &T, _: &T, _: &mut Vec<Difference>) {}
     fn pick_from<M: PickParts>(_: u32, make: M) -> M::Out {
         make.make::<Nil>()
     }
@@ -323,6 +380,40 @@ impl<X: ElementPart, R: Set> Set for Has<X, R> {
         out.extend_from_slice(X::FIELDS);
         R::fields(out);
     }
+    fn fields_held(bits: u32, out: &mut Vec<(&'static str, Number)>) {
+        if bits & 1 == 1 {
+            out.extend_from_slice(X::FIELDS);
+        }
+        R::fields_held(bits >> 1, out);
+    }
+    fn laid_held(bits: u32) -> Laid {
+        let rest = R::laid_held(bits >> 1);
+        if bits & 1 == 1 { rest.after::<X>() } else { rest.without() }
+    }
+    fn placed(at: usize, out: &mut Vec<Option<usize>>) {
+        out.push(Some(at + std::mem::offset_of!(Self, 0)));
+        R::placed(at + std::mem::offset_of!(Self, 1), out);
+    }
+    fn read_held<T: Members>(bits: u32, words: &[u32], to: T) -> T {
+        if bits & 1 == 0 {
+            return R::read_held(bits >> 1, words, to);
+        }
+        let n = X::FIELDS.len();
+        R::read_held(bits >> 1, &words[n..], to.with::<X>(|| X::read(&words[..n])))
+    }
+    fn write_held<T: Members>(bits: u32, from: &T, out: &mut Vec<u32>) {
+        if bits & 1 == 1 {
+            X::write(&from.get::<X>().unwrap_or(X::NONE), out);
+        }
+        R::write_held(bits >> 1, from, out);
+    }
+    fn differ_held<T: Members>(bits: u32, a: &T, b: &T, out: &mut Vec<Difference>) {
+        if bits & 1 == 1 {
+            let (a_, b_) = (a.get::<X>().unwrap_or(X::NONE), b.get::<X>().unwrap_or(X::NONE));
+            out.extend(X::differ(&a_, &b_));
+        }
+        R::differ_held(bits >> 1, a, b, out);
+    }
     fn pick_from<M: PickParts>(held: u32, make: M) -> M::Out {
         pick_part::<X, R, M>(held, make)
     }
@@ -377,6 +468,25 @@ impl<X: ElementPart, R: Set> Set for Not<X, R> {
     }
     fn fields(out: &mut Vec<(&'static str, Number)>) {
         R::fields(out);
+    }
+    fn fields_held(bits: u32, out: &mut Vec<(&'static str, Number)>) {
+        R::fields_held(bits >> 1, out);
+    }
+    fn laid_held(bits: u32) -> Laid {
+        R::laid_held(bits >> 1).without()
+    }
+    fn placed(at: usize, out: &mut Vec<Option<usize>>) {
+        out.push(None);
+        R::placed(at + std::mem::offset_of!(Self, 1), out);
+    }
+    fn read_held<T: Members>(bits: u32, words: &[u32], to: T) -> T {
+        R::read_held(bits >> 1, words, to)
+    }
+    fn write_held<T: Members>(bits: u32, from: &T, out: &mut Vec<u32>) {
+        R::write_held(bits >> 1, from, out);
+    }
+    fn differ_held<T: Members>(bits: u32, a: &T, b: &T, out: &mut Vec<Difference>) {
+        R::differ_held(bits >> 1, a, b, out);
     }
     fn pick_from<M: PickParts>(held: u32, make: M) -> M::Out {
         pick_part::<X, R, M>(held, make)

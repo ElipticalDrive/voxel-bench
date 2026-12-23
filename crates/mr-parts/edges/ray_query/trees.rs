@@ -31,7 +31,7 @@ pub fn hit<I: Items, O: Members>(
     let (t, i, facing) = met?;
     let hit = Hit::of(none, t, cell_behind(ray, t, behind), items.material(i));
     let hit = hit.orientation(|| items.orientation(i, facing));
-    Some(hit.with::<Weights>(|| items.weights(i, ray.origin, ray.dir)))
+    Some(hit.with::<Weights>(|| items.weights(i, ray.origin, ray.dir).into()))
 }
 
 impl<I: Items, T: Walk> DynNode for Node<I, T> {

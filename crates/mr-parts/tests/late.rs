@@ -355,7 +355,7 @@ fn numbers(name: &'static str) -> mr_core::Port {
         ..mr_core::Stored::new(
             1,
             |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-            |w, _| Box::new(w.to_vec()),
+            |w, _, _| Box::new(w.to_vec()),
         )
     })
 }

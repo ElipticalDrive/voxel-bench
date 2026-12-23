@@ -11,7 +11,7 @@ use crate::edges::{
     field,
     the_world::lighting::sky::{self, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Set},
+    ray_query::{self, Hit, Orientation},
 };
 use mr_core::{Members, Component, DynNode, Io, KnobDecl};
 use crate::image::Rgb;
@@ -28,7 +28,7 @@ fn gradient(fall: f32, y: u32, rows: u32) -> f32 {
 /// is.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn shade<O: Set, F: Members>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
+fn shade<O: Members, F: Members>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let miss = |sky: [f32; 3]| sky.map(|c| c * gradient(fall, px[1], screen[1]));
@@ -41,35 +41,27 @@ const WGSL: &str = shading::wgsl!(
     "c"
 );
 
-/// The node, made with the features `F`; its field: the parts its hits hold, then `fall`.
-pub struct Node(u32, f32, mr_core::Chosen<holds::Features>);
+/// The node, made with the features `F`; its field: `fall`.
+pub struct Node(f32, mr_core::Chosen<holds::Features>);
 
 /// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
 /// features `F` (given last).
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn colour<O: Set, F: Members>(
+pub fn colour<O: Members, F: Members>(
     node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
 ) -> Rgb {
-    shade::<_, _>(node.1, px, extent, h, list, &f, pics.map(|p| &**p))
+    shade::<_, _>(node.0, px, extent, h, list, &f, pics.map(|p| &**p))
 }
 ray_query::holdings!(colour<>(node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
     -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        let (extent, fall) = (io.extent, self.0);
+        shading::run(io, self.1, |px, h, list, f, pics| shade::<_, _>(fall, px, extent, h, list, f, pics))
     }
 }
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let (extent, fall) = (io.extent, self.1);
-        shading::run::<S, _>(io, self.2, |px, h, list, f, pics| shade::<_, _>(fall, px, extent, h, list, f, pics))
-    }
-}
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -91,7 +83,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Colour from the material, times the light on the face's side; on a miss the sky darkening towards the bottom of the image by `fall` (lossy: the reference shows the sky itself). Unlit: the material's colour, black on a miss.",
             mr_core::node_maker(|k| {
-                Box::new(Node(ray_query::held_in(k, 0), k.get("fall") as f32, mr_core::made_with::<holds::Features>(k)))
+                Box::new(Node(k.get("fall") as f32, mr_core::made_with::<holds::Features>(k)))
             }),
         )
     })
@@ -100,7 +92,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edges::ray_query::Full;
+    use crate::edges::ray_query::{Full, Set};
     use mr_core::{Has, Nil};
 
     /// Random hits shaded as the shading type's reference states (the material's colour times

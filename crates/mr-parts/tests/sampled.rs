@@ -543,7 +543,7 @@ impl DynNode for Hands {
             true => (stored.upload)(io.value(0).expect("connected")),
             false => words(self.held),
         };
-        io.put_value(0, (stored.download)(&words, None));
+        io.put_value(0, (stored.download)(&words, None, stored.held));
     }
 }
 
@@ -617,7 +617,7 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
         assert_eq!(p.input_element("i"), Ok(&element));
         let mut feeds = Feeds::new(&lib, &p, 1).unwrap();
         let stored = port.holding(held).stored.unwrap();
-        let given = (stored.upload)(&(stored.download)(&words(held), None));
+        let given = (stored.upload)(&(stored.download)(&words(held), None, stored.held));
         assert_eq!(feeds.values().unwrap(), [("i".to_string(), element, given.clone())]);
         feeds.feed(&mut p).unwrap();
         assert_eq!(p.next_stored().unwrap()[0].1[..], given[..], "{node}");

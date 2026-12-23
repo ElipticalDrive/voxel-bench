@@ -118,7 +118,7 @@ impl DynNode for Stream {
         let mut values = self.feeder.values();
         for (out, input, stored) in &self.held {
             let k = values.iter().position(|v| &v.0 == input).expect("each member fed");
-            io.put_value(*out, (stored.download)(&values.remove(k).2, None));
+            io.put_value(*out, (stored.download)(&values.remove(k).2, None, stored.held));
         }
     }
 }
@@ -581,7 +581,7 @@ impl DynNode for Relay {
         self.1.relay_runs.fetch_add(1, Ordering::SeqCst);
         for (input, output, stored) in &self.0 {
             let words = (stored.upload)(io.value(*input).expect("the relay's input is connected"));
-            io.put_value(*output, (stored.download)(&words, None));
+            io.put_value(*output, (stored.download)(&words, None, stored.held));
         }
     }
 }
@@ -970,7 +970,7 @@ fn numbers(name: &'static str) -> Port {
         ..Stored::new(
             1,
             |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-            |w, _| Box::new(w.to_vec()),
+            |w, _, _| Box::new(w.to_vec()),
         )
     })
 }

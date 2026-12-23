@@ -147,7 +147,7 @@ fn upload_numbered(v: &Value) -> Vec<u32> {
     v.downcast_ref::<View>().expect("camera data").words_numbered()
 }
 
-fn download(words: &[u32], _: Option<Value>) -> Value {
+fn download(words: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(View::of(words))
 }
 

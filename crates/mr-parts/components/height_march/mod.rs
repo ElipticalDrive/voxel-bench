@@ -5,7 +5,7 @@
 //! those met at once the lower axis first, and each column and span holds `[lo, hi)` per axis.
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, Rules, Finds, Members},
+    ray_query::{self, Finds, Hit, Members, Rules},
     voxel_volume::stepping,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};

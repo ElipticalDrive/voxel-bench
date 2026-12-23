@@ -13,8 +13,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
-    field::{self, Field},
-    ray_query::{self, Hit, RayQuery, Set},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Samplings, Write};
 use crate::random::{self, hash};
@@ -46,38 +46,36 @@ pub fn advance(node: &mut Node) {
 /// `hits` per pixel, for scalar code built together (camera and query compiled in where the
 /// build gives them as their providers' own values) and its node's own `call` alike.
 #[inline]
-pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     cam: &C,
     query: &Q,
+    (asks, gives): (I, O),
 ) -> Hit<O> {
     let (k, j) = (node.grid, node.jitter());
     let mut ray = cam.ray([px[0] * k + j[0], px[1] * k + j[1]], [extent[0] * k, extent[1] * k]);
     // The ray stands for its pixel of the frame, not of the finer grid it is cast through: its
     // footprint is the pixel's (asked of the camera only where the hits hold it).
-    if O::NONE.holds::<ray_query::Footprint>() {
+    if gives.holds::<ray_query::Footprint>() {
         ray.cone = cam.ray(px, extent).cone;
     }
-    ray_query::cast_placed(query, &ray, node.tmax)
+    ray_query::cast_placed(query, &ray, node.tmax, (asks, gives))
 }
-ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    cam: &C, query: &Q) -> Hit<O>);
+ray_query::holdings!(hits<C: Camera, Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    cam: &C, query: &Q) -> Hit<O>; sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let query = ray_query::input(io, 1);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits::<O, O, _, _>(self, px, screen, &**cam, &query));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, screen, &**cam, &query, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 
@@ -86,8 +84,7 @@ impl DynNode for Node {
         if f == 0 {
             advance(self);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            Node::run(self, io)
         }
     }
 }
@@ -135,6 +132,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edges::ray_query::{RayQuery, Set};
     use crate::edges::camera::Pinhole;
     use crate::edges::ray_query::Full;
     use mr_core::Ray;
@@ -161,7 +159,7 @@ mod tests {
                 assert!(j[0] < grid && j[1] < grid);
                 seen.insert((grid, j));
                 for (px, screen) in [([0, 0], [7, 5]), ([6, 4], [7, 5]), ([3, 9], [16, 10])] {
-                    let got: Hit<Full> = hits::<Full, Full, _, _>(&node, px, screen, &cam, &Echo);
+                    let got: Hit<Full> = hits(&node, px, screen, &cam, &ray_query::Kept(Echo), (Full::NONE, Full::NONE));
                     // The finer grid's ray, the footprint its pixel's.
                     let fine = cam.ray([px[0] * grid + j[0], px[1] * grid + j[1]], [screen[0] * grid, screen[1] * grid]);
                     let want = crate::cone::Cast { cone: cam.ray(px, screen).cone, ..fine };

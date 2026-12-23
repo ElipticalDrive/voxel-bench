@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Hit, Members, laid},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -32,14 +32,12 @@ pub struct Node {
     range: f32,
     /// The largest reach R, from the knob `reach`.
     reach: u32,
-    /// The parts its input's hits hold.
-    held: u32,
 }
 
 /// The reach of a pixel whose hit is `h`: the k in 1 ..= R with |t - focus| >= k range, all R
 /// on a miss or with range 0 or less.
 #[inline]
-fn reach<S: Set>(node: &Node, h: &Hit<S>) -> u32 {
+fn reach<S: Members>(node: &Node, h: &Hit<S>) -> u32 {
     if h.material == 0 || node.range <= 0.0 {
         return node.reach;
     }
@@ -49,7 +47,7 @@ fn reach<S: Set>(node: &Node, h: &Hit<S>) -> u32 {
 
 /// The output at pixel `px` of `colours`, a frame `size` large, its hit `h`.
 #[inline]
-fn blur<S: Set>(node: &Node, colours: &[Rgb], px: [u32; 2], size: [u32; 2], h: &Hit<S>) -> Rgb {
+fn blur<S: Members>(node: &Node, colours: &[Rgb], px: [u32; 2], size: [u32; 2], h: &Hit<S>) -> Rgb {
     field::window::square_mean(colours, px, size, reach(node, h))
 }
 
@@ -77,27 +75,20 @@ const WGSL: &str = concat!(
 
 /// `blur` per pixel, for scalar code built together, its hits holding `S`.
 #[inline]
-pub fn blurred<S: Set>(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value<Rgb>, h: &Hit<S>) -> Rgb {
+pub fn blurred<S: Members>(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value<Rgb>, h: &Hit<S>) -> Rgb {
     blur(node, &colours.values, px, size, h)
 }
 ray_query::holdings!(blurred<>(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value<Rgb>, h: &Hit<O>)
     -> Rgb);
 
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(1).clone();
-        let size = io.extent;
-        let at = |px: [u32; 2]| hits.values.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or(Hit::MISS);
-        let out = Field::from_fn(size, io.rows, |px| blur(self, &colours.values, px, size, &at(px)));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
-    }
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
+        let hits: laid::Value = io.input::<laid::Value>(1).clone();
+        let size = io.extent;
+        let at = |px: [u32; 2]| hits.get((px[1] * size[0] + px[0]) as usize);
+        let out = Field::from_fn(size, io.rows, |px| blur(self, &colours.values, px, size, &at(px)));
+        io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
 
@@ -123,7 +114,7 @@ pub fn component() -> Component {
                     focus: k.get("focus") as f32,
                     range: k.get("range") as f32,
                     reach: field::window::whole(k.get("reach"), 0, field::focus::MOST),
-                    held: ray_query::held_in(k, 1),
+                    
                 })
             }),
         )
@@ -160,7 +151,6 @@ mod tests {
                 focus: [0.0, 16.0, 3.5][m.below(3) as usize],
                 range: [8.0, 0.75, 3.0, 0.0][m.below(4) as usize],
                 reach: m.below(5),
-                held: 0,
             };
             let hits: Vec<Hit<Plain>> = (0..n)
                 .map(|_| match m.below(4) {

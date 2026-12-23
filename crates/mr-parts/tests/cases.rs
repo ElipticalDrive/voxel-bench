@@ -57,7 +57,7 @@ fn near_upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Near>().expect("near").0.clone()
 }
 
-fn near_download(w: &[u32], _: Option<Value>) -> Value {
+fn near_download(w: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(Near(w.to_vec()))
 }
 
@@ -79,7 +79,7 @@ fn total_upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Total>().expect("total").0.clone()
 }
 
-fn total_download(w: &[u32], _: Option<Value>) -> Value {
+fn total_download(w: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(Total(w.to_vec()))
 }
 
@@ -791,7 +791,7 @@ fn breaches_upload<const K: u8>(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Breaches<K>>().expect("breaches").0.clone()
 }
 
-fn breaches_download<const K: u8>(w: &[u32], _: Option<Value>) -> Value {
+fn breaches_download<const K: u8>(w: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(Breaches::<K>(w.to_vec()))
 }
 

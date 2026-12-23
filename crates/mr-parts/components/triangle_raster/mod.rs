@@ -5,14 +5,14 @@
 //! scatter; of equal ones the first drawn in scalar code, any on the GPU, so of triangles met
 //! at one distance any, as t rounds). Seen from both sides. A hit names the cell just behind
 //! its point along the ray ([`ray_query::BEHIND`]) and the triangle's orientation turned
-//! towards the ray. Nothing hit: `Hit::MISS`.
+//! towards the ray. Nothing hit: `Hit::miss(gives)`.
 use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
     triangles::{self, Triangle, meet},
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
@@ -62,7 +62,8 @@ $end
 /// the hit, for scalar code built together (the camera compiled in where the build gives it as
 /// its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
     _: u32,
     _: u32,
@@ -70,6 +71,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     tri: &Triangle,
     cam: &C,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    (_, gives): (I, O),
 ) {
     let [x0, y0, x1, y1] = cam.bounds(&tri.corners, screen);
     let prepared = meet::prepare(tri);
@@ -79,7 +81,7 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
             let met = meet::meet_prepared(&prepared, ray.origin, ray.dir, node.tmax);
             if let Some((t, facing)) = met {
                 let cell = ray_query::cell_behind(&ray, t, ray_query::BEHIND);
-                let hit = Hit::new(t, cell, tri.material).orientation(|| tri.orientation(facing))
+                let hit = Hit::of(gives, t, cell, tri.material).orientation(|| tri.orientation(facing))
                 .placed(&ray);
                 hits.push((y * screen[0] + x, t, hit));
             }
@@ -87,26 +89,20 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     }
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u32; 2],
-    tri: &Triangle, cam: &C, hits: &mut Vec<(u32, f32, Hit<O>)>));
+    tri: &Triangle, cam: &C, hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
-impl ray_query::Holding for Node {
-    fn run<O: Set>(&mut self, io: &mut Io) {
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(1);
         let tris = &triangles::input(io, 0);
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
-        let (values, near) = ray_query::nearest_wins::<O, _>(size, tris.iter(), |i, count, tri, landed| {
-            hits(self, i, count, screen, tri, &**cam, landed)
+        let held = Held::new(self.held);
+        let (values, near) = ray_query::nearest_wins(held, size, tris.iter(), |i, count, tri, landed| {
+            hits(self, i, count, screen, tri, &**cam, landed, (held, held))
         });
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
+        io.put::<laid::Value>(0, Arc::new(laid::HitField::of(held.bits(), &values)));
         ray_query::put_distances(io, &near);
-    }
-}
-
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
     }
 }
 

@@ -18,8 +18,8 @@ fn case(name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, t: Vec
     let colours: Vec<Rgb> = colours.into_iter().map(Into::into).collect();
     let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     let colours: Value<Rgb> = Arc::new(Field { values: colours });
-    let hits: Value<Hit<Full>> =
-        Arc::new(Field { values: t.into_iter().map(|t| Hit::new(t, [0; 3], 1).orientation(|| [0.0, 0.0, 1.0])).collect() });
+    let hits: Vec<Hit<Full>> = t.into_iter().map(|t| Hit::new(t, [0; 3], 1).orientation(|| [0.0, 0.0, 1.0])).collect();
+    let hits = crate::edges::ray_query::laid::of(&hits);
     let want: Value<Rgb> = Arc::new(Field { values: out });
     let view = View { w, h, ..View::EMPTY };
     Known { name, frames: vec![Frame { inputs: vec![given(colours), given(hits), given(view)], expect: vec![Some(Expect::stored(want))] }] }

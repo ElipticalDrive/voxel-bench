@@ -12,8 +12,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
-    field::{self, Field},
-    ray_query::{self, Hit, RayQuery, Set},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Samplings, Write};
 
@@ -43,7 +43,7 @@ pub fn advance(node: &mut Node) {
 /// alike.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
     node: &Node,
     px: [u32; 2],
     _: [u32; 2],
@@ -51,38 +51,34 @@ pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     query: &Q,
     view: &View,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    sets: (I, O),
 ) {
     let (screen, x0, y) = ([view.w, view.h], px[0] * 2, px[1]);
     let cast = x0 + (y.wrapping_add(node.frame) & 1);
     let cast = if cast < screen[0] { cast } else { x0 };
-    let hit = ray_query::cast_placed(query, &cam.ray([cast, y], screen), node.tmax);
+    let hit = ray_query::cast_placed(query, &cam.ray([cast, y], screen), node.tmax, sets);
     hits.extend((x0..(x0 + 2).min(screen[0])).map(|x| (y * screen[0] + x, 0.0, hit)));
 }
-ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    cam: &C, query: &Q, view: &View, hits: &mut Vec<(u32, f32, Hit<O>)>));
+ray_query::holdings!(hits<C: Camera, Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    cam: &C, query: &Q, view: &View, hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let query = ray_query::input(io, 1);
         let view: &View = io.input(2);
-        let mut values = vec![Hit::<O>::MISS; view.w as usize * view.h as usize];
+        let mut values = vec![Hit::miss(held); view.w as usize * view.h as usize];
         let (grid, mut landed) = (pairs(&view.words()), vec![]);
         for y in 0..grid[1] {
             for k in 0..grid[0] {
-                hits::<O, O, _, _>(self, [k, y], grid, &**cam, &query, view, &mut landed);
+                hits(self, [k, y], grid, &**cam, &query, view, &mut landed, (held, held));
                 for (i, _, hit) in landed.drain(..) {
                     values[i as usize] = hit;
                 }
             }
         }
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
+        io.put::<laid::Value>(0, Arc::new(laid::HitField::of(held.bits(), &values)));
     }
 }
 
@@ -91,8 +87,7 @@ impl DynNode for Node {
         if f == 0 {
             advance(self);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            self.run(io)
         }
     }
 }
@@ -137,6 +132,8 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edges::ray_query::{Set};
+    use crate::edges::ray_query::RayQuery;
     use crate::edges::camera::Pinhole;
     use crate::edges::ray_query::Full;
     use mr_core::Ray;
@@ -166,7 +163,7 @@ mod tests {
                 for y in 0..h {
                     for k in 0..grid[0] {
                         let mut landed = vec![];
-                        hits::<Full, Full, _, _>(&node, [k, y], grid, &cam, &Echo, &view, &mut landed);
+                        hits(&node, [k, y], grid, &cam, &ray_query::Kept(Echo), &view, &mut landed, (Full::NONE, Full::NONE));
                         for (i, _, hit) in landed {
                             assert!(out[i as usize].replace(hit).is_none(), "pixel {i} written twice");
                         }

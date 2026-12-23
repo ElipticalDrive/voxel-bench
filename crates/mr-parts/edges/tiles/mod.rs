@@ -76,7 +76,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     tiles.iter().flat_map(|t| [t.x0, t.y0, t.x1, t.y1]).collect()
 }
 
-fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     let tiles = words.as_chunks::<4>().0.iter().map(|w| Tile { x0: w[0], y0: w[1], x1: w[2], y1: w[3] }).collect();
     Box::new(Arc::new(tiles) as Value)
 }

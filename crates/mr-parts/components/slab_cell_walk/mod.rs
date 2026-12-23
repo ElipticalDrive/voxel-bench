@@ -9,7 +9,7 @@
 //! except where such a tie decides. It never asks `empty`; where its volume offers a cursor, the
 //! walk keeps it from one lookup to the next.
 use crate::edges::{
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{

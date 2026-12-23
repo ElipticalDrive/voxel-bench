@@ -24,7 +24,7 @@ use crate::edges::{
     field::{self, Field},
     the_world::lighting::sky::Lights,
     the_world::materials::{self, pictures::{self, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set},
+    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set, laid},
     the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Members, Component, Domain, DynNode, FnDecl, Io, Ray, Read, Write};
@@ -70,7 +70,6 @@ fn oriented(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 
 /// The node: the parts its hits hold, its seed and the frame's number.
 pub struct Node {
-    held: u32,
     seed: u32,
     frame: u32,
     features: mr_core::Chosen<holds::Features>,
@@ -86,7 +85,7 @@ pub fn advance(node: &mut Node) {
 /// holding of its hits and of the query it calls: [`holds`]) and the node object alike.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -132,34 +131,25 @@ impl DynNode for Node {
         if f == 0 {
             advance(self);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
-        }
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        let list: &materials::Value = io.input(2);
-        let l: Lights = *io.input::<Lights>(3);
-        let ls: &lights::Value = io.input(4);
-        let cam: &camera::Value = io.input(5);
-        let query = ray_query::input(io, 6);
-        let pics = self.features.holds::<Textured>().then(|| io.input::<pictures::Value>(7));
-        let (extent, rows) = (io.extent, io.rows);
-        let row = hits.rows(extent[0], rows);
-        let mut values = vec![];
-        for y in rows[0]..rows[1] {
-            for x in 0..extent[0] {
-                let h = &row[(y - rows[0]) as usize * extent[0] as usize + x as usize];
-                values.push(colour::<S, Plain, _, _, _>(self, [x, y], extent, h, list, &l, ls, &**cam, &query, self.features, pics));
+            let hits: laid::Value = io.input::<laid::Value>(0).clone();
+            let list: &materials::Value = io.input(2);
+            let l: Lights = *io.input::<Lights>(3);
+            let ls: &lights::Value = io.input(4);
+            let cam: &camera::Value = io.input(5);
+            let query = ray_query::input(io, 6);
+            let pics = self.features.holds::<Textured>().then(|| io.input::<pictures::Value>(7));
+            let (extent, rows) = (io.extent, io.rows);
+            let mut values = vec![];
+            for y in rows[0]..rows[1] {
+                for x in 0..extent[0] {
+                    let h = &hits.get(y as usize * extent[0] as usize + x as usize);
+                    values.push(colour::<_, Plain, _, _, _>(self, [x, y], extent, h, list, &l, ls, &**cam, &query, self.features, pics));
+                }
             }
+            io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
         }
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
     }
 }
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -180,7 +170,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: the lit colour of the hit (the material times the side's light, plus times the sun's strength and n . toward where the way to the sun is free) plus the material times what a bounce ray drawn per pixel and frame brings; sky on a miss.",
             mr_core::node_maker(|k| {
-                let node = Node { held: ray_query::held_in(k, 0), seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
+                let node = Node { seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
                 Box::new(node)
             }),
         )

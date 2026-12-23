@@ -18,31 +18,24 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     faces::{self, Face},
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The parts its hits hold.
 pub struct Node(u32);
 
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        Node::run(self, io)
     }
 }
 
 /// The nearest box along pixel `px`'s ray, for scalar code built together (the camera compiled
 /// in where the build gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &blocks::Value) -> Hit<O> {
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &blocks::Value, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, Face)> = None;
     for b in set.iter() {
@@ -51,18 +44,21 @@ pub fn hits<O: Set, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2]
             best = Some((t, f));
         }
     }
-    best.map_or(Hit::MISS, |(t, f)| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray))
+    best.map_or(Hit::miss(gives), |(t, f)| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
-    set: &blocks::Value) -> Hit<O>);
+    set: &blocks::Value) -> Hit<O>; sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.0);
         let cam: &camera::Value = io.input(0);
         let set: &blocks::Value = io.input(1);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam, set));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, screen, &**cam, set, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

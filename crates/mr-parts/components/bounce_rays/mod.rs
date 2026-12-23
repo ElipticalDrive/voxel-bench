@@ -68,7 +68,7 @@ fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
 /// `frame`, of a query of hits holding `I` (none of its parts read).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>) -> Rgb {
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
@@ -92,7 +92,6 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u3
 /// The node: the parts its hits hold, its seed and the frame's number (how many frames
 /// `advance` began).
 pub struct Node {
-    held: u32,
     seed: u32,
     frame: u32,
     features: mr_core::Chosen<holds::Features>,
@@ -109,7 +108,7 @@ pub fn advance(node: &mut Node) {
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -133,19 +132,11 @@ impl DynNode for Node {
         if f == 0 {
             advance(self);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            let (seed, frame) = (self.seed, self.frame);
+            sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, seed, frame, i.list, &i.sky, i.lights, i.query, i.pics));
         }
     }
 }
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let (seed, frame) = (self.seed, self.frame);
-        sunlit_shading::run::<S>(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, seed, frame, i.list, &i.sky, i.lights, i.query, i.pics));
-    }
-}
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -171,7 +162,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",
             mr_core::node_maker(|k| {
-                let node = Node { held: ray_query::held_in(k, 0), seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
+                let node = Node { seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
                 Box::new(node)
             }),
         )

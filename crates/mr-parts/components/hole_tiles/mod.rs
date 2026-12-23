@@ -14,7 +14,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
     field,
-    ray_query::{self, Hit, Set},
+    ray_query::{self, laid},
     tiles::{self, Tile},
     the_world::geometry::{self, Change},
 };
@@ -26,7 +26,6 @@ pub struct Node {
     size: u32,
     period: u32,
     /// The parts its hits hold.
-    held: u32,
     /// The screen the state is of.
     screen: [u32; 2],
     /// Per pixel: known sky.
@@ -57,7 +56,11 @@ fn corners(c: [i32; 3]) -> [[f32; 3]; 8] {
 
 impl Node {
     /// This frame's blocks.
-    pub fn asked<S: Set, C: Camera + ?Sized>(&mut self, hits: &[Hit<S>], changes: &[Change], cam: &C, view: &View) -> Vec<Tile> {
+    pub fn asked<S, H, C>(&mut self, hits: &H, changes: &[Change], cam: &C, view: &View) -> Vec<Tile>
+    where
+        H: laid::Indexed<S> + ?Sized,
+        C: Camera + ?Sized,
+    {
         let screen = [view.w, view.h];
         let s = self.size.max(1);
         let pixels = (screen[0] * screen[1]) as usize;
@@ -66,8 +69,8 @@ impl Node {
             self.sky = vec![false; pixels];
             self.asked = vec![false; pixels];
         }
-        let drawn = hits.len() == pixels;
-        let empty = |p: usize| !drawn || hits[p].material == 0;
+        let drawn = hits.count() == pixels;
+        let empty = |p: usize| !drawn || hits.hit(p).material == 0;
         // What was asked and is still drawn empty is sky.
         for (p, sky) in self.sky.iter_mut().enumerate() {
             if self.asked[p] {
@@ -125,12 +128,12 @@ impl Node {
         }
         tiles
     }
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
+    fn run(&mut self, io: &mut Io) {
+        let hits: laid::Value = io.input::<laid::Value>(0).clone();
         let changes: geometry::Value = io.input::<geometry::Value>(1).clone();
         let cam: camera::Value = io.input::<camera::Value>(2).clone();
         let view = *io.input::<View>(3);
-        let out = self.asked(&hits.values, &changes, &*cam, &view);
+        let out = self.asked(&*hits, &changes, &*cam, &view);
         io.put::<tiles::Value>(0, Arc::new(out));
     }
 }
@@ -139,29 +142,22 @@ impl Node {
 /// [`holds`]) and its node's own `call` alike: the blocks into `out`, the camera compiled in
 /// where the build gives it as its provider's own value.
 #[inline]
-pub fn blocks<O: Set, C: Camera + ?Sized>(
+pub fn blocks<O, H: laid::Indexed<O> + ?Sized, C: Camera + ?Sized>(
     node: &mut Node,
-    hits: &field::Value<Hit<O>>,
+    hits: &H,
     changes: &geometry::Value,
     cam: &C,
     view: &View,
     out: &mut Vec<Tile>,
 ) {
-    out.extend(node.asked(&hits.values, changes, cam, view));
+    out.extend(node.asked(hits, changes, cam, view));
 }
-ray_query::holdings!(blocks<C: Camera>(node: &mut Node, hits: &field::Value<Hit<O>>,
+ray_query::holdings!(blocks<H: laid::Indexed<O>, C: Camera>(node: &mut Node, hits: &H,
     changes: &geometry::Value, cam: &C, view: &View, out: &mut Vec<Tile>));
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        self.run(io)
     }
 }
 
@@ -191,7 +187,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         ..Component::new(
             "Blocks asked where the frame before drew a hole (empty, not known sky), the view changed, a changed cell is seen, or in turn one in `period`.",
-            mr_core::node_maker(|k| Box::new(Node { size: k.get("size") as u32, period: k.get("period") as u32, jitter: k.get("jitter") != 0.0, held: ray_query::held_in(k, 0), ..Node::default() })),
+            mr_core::node_maker(|k| Box::new(Node { size: k.get("size") as u32, period: k.get("period") as u32, jitter: k.get("jitter") != 0.0, ..Node::default() })),
         )
     }
 }

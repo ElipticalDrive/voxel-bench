@@ -790,7 +790,7 @@ impl DynNode for Receiver {
                 self.extents.push(None);
                 continue;
             };
-            io.outputs[i] = Some((stored.download)(words, None));
+            io.outputs[i] = Some((stored.download)(words, None, stored.held));
             self.extents.push(extent);
         }
     }

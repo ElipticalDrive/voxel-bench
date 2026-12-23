@@ -52,7 +52,7 @@ struct Marks(Vec<u32>);
 fn marks(name: &'static str) -> Port {
     static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
     let upload = |v: &Value| v.downcast_ref::<Marks>().expect("marks").0.clone();
-    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Marks(w.to_vec())) };
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Marks(w.to_vec())) };
     Port::of::<Marks>(name)
         .stored(Stored {
             types: TYPES.get_or_init(|| [ApiType { api: apis().1, name: "u32", decls: "" }]),

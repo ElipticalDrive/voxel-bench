@@ -2,7 +2,7 @@
 //! every pixel the camera bounds it to (the projection of its up to three visible sides is the
 //! bounds' hull of its eight corners, each pixel in it entered by the slab method, as
 //! `box_rays` does), and the nearest hit per pixel wins (a scatter), of equally near ones the
-//! first. A ray starting inside a block does not meet it. Nothing hit: `Hit::MISS`. In WGSL a
+//! first. A ray starting inside a block does not meet it. Nothing hit: `Hit::miss(gives)`. In WGSL a
 //! ray entering at an edge or corner takes the first axis (x, y, z) of equal entries, where
 //! the scalar code takes the face of least order, as `box_rays` does.
 use std::sync::Arc;
@@ -11,8 +11,8 @@ use crate::edges::{
     blocks::{self, Block},
     camera::{self, Camera},
     camera_data,
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -90,7 +90,8 @@ $end
 /// and the hit, for scalar code built together (the camera compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
     _: u32,
     _: u32,
@@ -98,45 +99,40 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
     cam: &C,
     block: &Block,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    (_, gives): (I, O),
 ) {
     let [x0, y0, x1, y1] = cam.bounds(&corners(block), screen);
     for y in y0..y1 {
         for x in x0..x1 {
             let ray = cam.ray([x, y], screen);
             if let Some((t, cell, normal)) = block.enter(ray.origin, ray.dir, node.tmax) {
-                let hit = Hit::new(t, cell, block.material).orientation(|| normal.map(f32::from)).placed(&ray);
+                let hit = Hit::of(gives, t, cell, block.material).orientation(|| normal.map(f32::from)).placed(&ray);
                 hits.push((y * screen[0] + x, t, hit));
             }
         }
     }
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, i: u32, count: u32, screen: [u32; 2], cam: &C,
-    block: &Block, hits: &mut Vec<(u32, f32, Hit<O>)>));
+    block: &Block, hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let set: &blocks::Value = io.input(1);
         let screen = io.extent;
         let size = screen[0] as usize * screen[1] as usize;
-        let (values, near) = ray_query::nearest_wins::<O, _>(size, set.iter(), |i, count, block, landed| {
-            hits(self, i, count, screen, &**cam, block, landed)
+        let (values, near) = ray_query::nearest_wins(held, size, set.iter(), |i, count, block, landed| {
+            hits(self, i, count, screen, &**cam, block, landed, (held, held))
         });
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(Field { values }));
+        io.put::<laid::Value>(0, Arc::new(laid::HitField::of(held.bits(), &values)));
         ray_query::put_distances(io, &near);
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        self.run(io)
     }
 }
 

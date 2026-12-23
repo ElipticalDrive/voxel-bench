@@ -718,7 +718,7 @@ impl DynNode for Crossing {
     fn call(&mut self, _: usize, io: &mut Io) {
         let words = io.value(0).map(|v| (self.stored.upload)(v)).unwrap_or_default();
         let (arrived, _) = waiting(|| self.link.cross(&words, &[])).unwrap_or_else(|e| self.link.failed(e));
-        io.outputs[0] = Some((self.stored.download)(&arrived, None));
+        io.outputs[0] = Some((self.stored.download)(&arrived, None, self.stored.held));
     }
 }
 

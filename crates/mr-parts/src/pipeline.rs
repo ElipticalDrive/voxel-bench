@@ -253,7 +253,7 @@ fn as_held(from: &InputElement, to: &InputElement, words: &[u32]) -> Option<Vec<
     let bits = |e: &InputElement| parts.bits(e.parts.iter().map(String::as_str));
     let stored = |e: &InputElement| port.holding(bits(e)).stored;
     let (read, written) = (stored(from)?, stored(to)?);
-    Some((written.upload)(&(read.download)(words, None)))
+    Some((written.upload)(&(read.download)(words, None, read.held)))
 }
 
 impl Check {

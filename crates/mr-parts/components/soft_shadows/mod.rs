@@ -51,7 +51,7 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Li
 /// The colour of hit `h`, met along `ray` at pixel `px`, by a query of hits holding `I` (none
 /// of its parts read), each light across its extent where `across`.
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
@@ -105,7 +105,6 @@ $end
 
 /// The node: the parts its hits hold and its rays per hit and light.
 pub struct Node {
-    held: u32,
     rays: u32,
     features: mr_core::Chosen<holds::Features>,
 }
@@ -115,7 +114,7 @@ pub struct Node {
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -137,18 +136,10 @@ ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2]
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
         let (rays, across) = (self.rays, self.features.holds::<Extended>());
-        sunlit_shading::run::<S>(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.pics));
+        sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -169,7 +160,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                Box::new(Node { held: ray_query::held_in(k, 0), rays: (k.get("rays") as u32).clamp(1, MOST), features: mr_core::made_with::<holds::Features>(k) })
+                Box::new(Node { rays: (k.get("rays") as u32).clamp(1, MOST), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

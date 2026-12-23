@@ -28,7 +28,7 @@ fn native() -> Vec<&'static str> {
 
 fn numbers(name: &'static str) -> Port {
     let words = |v: &mr_core::Value| v.downcast_ref::<Vec<u32>>().expect("numbers").clone();
-    Port::of::<Vec<u32>>(name).stored(Stored::new(1, words, |w, _| Box::new(w.to_vec()))).code(native()[0], planted::grid::CODE)
+    Port::of::<Vec<u32>>(name).stored(Stored::new(1, words, |w, _, _| Box::new(w.to_vec()))).code(native()[0], planted::grid::CODE)
 }
 
 /// Gives which of its runs this is: once, or as the size (that many, 1) of a grid.

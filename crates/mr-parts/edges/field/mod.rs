@@ -15,9 +15,7 @@ pub mod exposure;
 pub use crate::mean;
 pub mod window;
 
-use std::collections::HashMap;
-use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use crate::image::{Image, Rgb};
 use mr_core::{Across, Category, Element, Family, Parts, Port, Split, Stored};
@@ -51,14 +49,14 @@ impl<T> Field<T> {
 /// What a field edge of value type `T` carries.
 pub type Value<T> = Arc<Field<T>>;
 
+/// What a field is, of whatever elements.
+const FIELD: Category = Category::new("field", "One value per cell of a grid, row by row.");
+
 /// A port carrying fields of `T`; stored, an array of `T`'s element, row by row. Scalar code
 /// built together reads it with [`at`] and [`len`] and writes it with [`collect`] and
 /// [`scattered`].
 pub fn port<T: Element>(name: &'static str) -> Port {
-    Port::of::<Value<T>>(name).category(Category::new(
-        "field",
-        "One value per cell of a grid, row by row.",
-    ).of(const { &T::CATEGORY })).code("scalar", concat!(module_path!(), "::{at, len, collect, scattered}")).stored(Stored {
+    Port::of::<Value<T>>(name).category(FIELD.of(const { &T::CATEGORY })).code("scalar", concat!(module_path!(), "::{at, len, collect, scattered}")).stored(Stored {
         types: T::TYPES,
         shared: T::SHARED,
         measure: mr_core::measure_of::<T>(),
@@ -117,45 +115,10 @@ fn collected<T: Element>(_: [u32; 2], _: [u32; 2], values: Box<dyn std::any::Any
     Box::new(Arc::new(Field { values }) as Value<T>)
 }
 
-/// Fields as a container of elements ([`mr_core::Container`]).
-struct Fields;
-
-impl mr_core::Container for Fields {
-    fn port<T: Element>() -> Port {
-        port::<T>("")
-    }
-    fn map<A: Element, B: Element>(v: &mr_core::Value, to: fn(&A) -> B) -> Option<mr_core::Value> {
-        let held = v.downcast_ref::<Value<A>>()?;
-        Some(Box::new(Arc::new(Field { values: held.values.iter().map(to).collect() }) as Value<B>))
-    }
-}
-
-/// The fields of the elements of family `F` (holding any set of its parts) as fields of those
-/// holding fewer: their scalar `narrow` ([`mr_core::narrow_family`]).
-pub struct Parted<F>(PhantomData<F>);
-
-impl<F: Family> Parted<F> {
-    /// The field `v` as one of elements holding the parts whose bits are set in `taken`.
-    pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
-        mr_core::narrow_family::<F, Fields>(v, taken)
-    }
-    /// Element `e` of `F` as the one holding the parts of `B` ([`mr_core::family_to`]).
-    pub fn to<A: mr_core::InFamily<Family = F>, B: mr_core::InFamily<Family = F>>(e: &A) -> B {
-        mr_core::family_to(e)
-    }
-}
-
-/// The scalar code naming [`Parted::<F>::narrow`] and [`Parted::<F>::to`], made once per family.
-fn parted_code<F: Family>() -> &'static str {
-    static MADE: OnceLock<Mutex<HashMap<std::any::TypeId, &'static str>>> = OnceLock::new();
-    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let name = std::any::type_name::<F>();
-    let code = || &*Box::leak(format!("{}::{{Parted::<{name}>::narrow, Parted::<{name}>::to}}", module_path!()).into_boxed_str());
-    made.entry(std::any::TypeId::of::<F>()).or_insert_with(code)
-}
-
+/// The port of the fields of family `F`'s elements holding the parts set in `held` (the family's
+/// own: [`Family::port`]), stating them.
 fn parted_variant<F: Family>(held: u32) -> Port {
-    F::port::<Fields>(held).code("scalar", parted_code::<F>()).parts(Parts { parts: F::PARTS, variant: mr_core::variant(parted_variant::<F>), stated: &[], members: false, input_knobs: &[] })
+    F::port(held).category(FIELD.of(const { &F::CATEGORY })).parts(Parts { parts: F::PARTS, variant: mr_core::variant(parted_variant::<F>), stated: &[], members: false, input_knobs: &[] })
 }
 
 /// A port carrying fields of the elements of family `F` (as declared: holding no part): each
@@ -170,9 +133,15 @@ pub(crate) fn parted<F: Family>(name: &'static str) -> Port {
 /// scalar side of `clamped_px` in WGSL.
 #[inline]
 pub fn clamped_at<T: Copy + Default>(values: &[T], px: [u32; 2], d: [i32; 2], size: [u32; 2]) -> T {
+    values.get(clamped_index(px, d, size)).copied().unwrap_or_default()
+}
+
+/// The index of the pixel [`clamped_at`] reads.
+#[inline]
+pub fn clamped_index(px: [u32; 2], d: [i32; 2], size: [u32; 2]) -> usize {
     let near = |p: u32, d: i32, n: u32| (p as i32 + d).clamp(0, n as i32 - 1) as u32;
     let (x, y) = (near(px[0], d[0], size[0]), near(px[1], d[1], size[1]));
-    values.get((y * size[0] + x) as usize).copied().unwrap_or_default()
+    (y * size[0] + x) as usize
 }
 
 /// The WGSL of [`clamped_at`] over a colour field read at any index, its input port named
@@ -348,7 +317,7 @@ fn upload<T: Element>(v: &mr_core::Value) -> Vec<u32> {
     out
 }
 
-fn download<T: Element>(words: &[u32], reuse: Option<mr_core::Value>) -> mr_core::Value {
+fn download<T: Element>(words: &[u32], reuse: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     let values = words.chunks_exact(T::WORDS).map(T::read);
     if let Some(mut old) = reuse
         && let Some(f) = old.downcast_mut::<Value<T>>().and_then(Arc::get_mut)

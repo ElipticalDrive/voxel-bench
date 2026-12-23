@@ -47,7 +47,7 @@ impl Seen {
 
 fn numbers(name: &'static str) -> Port {
     let words = |v: &mr_core::Value| v.downcast_ref::<Vec<u32>>().expect("numbers").clone();
-    Port::of::<Vec<u32>>(name).stored(Stored::new(1, words, |w, _| Box::new(w.to_vec())))
+    Port::of::<Vec<u32>>(name).stored(Stored::new(1, words, |w, _, _| Box::new(w.to_vec())))
 }
 
 /// A planted node: counts its runs and gives its count (below 1000) and, 1000 times, the count of

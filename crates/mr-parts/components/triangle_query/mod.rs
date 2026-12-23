@@ -6,7 +6,7 @@
 //! `behind`), and where asked the triangle's orientation as the edge type of triangles states it. The triangles are kept as the node's state, given to the
 //! device as words.
 use crate::edges::{
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
     triangles::{self, Triangle},
 };
 use crate::tree_mesh::Nearest;

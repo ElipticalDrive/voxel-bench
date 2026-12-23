@@ -10,8 +10,8 @@ use crate::random::ray;
 
 use crate::edges::{
     camera_data,
-    field::{self, Field},
-    ray_query::{self, Hit, Set, RayQuery},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -87,37 +87,34 @@ pub struct Node {
 /// compiled in where the build gives it as its provider's own value) and its node's own `call`
 /// alike.
 #[inline]
-pub fn hits<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(
+pub fn hits<I: Members, O: Members, Q: Finds + ?Sized>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     query: &Q,
+    (asks, gives): (I, O),
 ) -> Hit<O> {
     let (ray, tmax) = ray(px[1] * extent[0] + px[0], node.seed, node.range, node.aim);
-    query.cast(&ray, tmax).map_or(Hit::MISS, Hit::to)
+    query.find(&ray, tmax, asks).map_or(Hit::miss(gives), |h| h.kept_in(gives))
 }
-ray_query::holdings!(hits<Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2], query: &Q)
-    -> Hit<O>);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
+ray_query::holdings!(hits<Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2], query: &Q)
+    -> Hit<O>; sets);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        Node::run(self, io)
     }
 }
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let q = ray_query::input(io, 0);
         let extent = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits::<O, O, _>(self, px, extent, &q));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, extent, &q, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

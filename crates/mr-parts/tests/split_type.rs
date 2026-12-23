@@ -64,7 +64,7 @@ const COUNT: u32 = 10;
 
 fn numbers(name: &'static str) -> Port {
     let up = |v: &mr_core::Value| v.downcast_ref::<Numbers>().expect("numbers").to_vec();
-    let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
+    let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
     Port::of::<Numbers>(name).stored(Stored::new(1, up, down)).splits::<Runs>()
 }
 
@@ -205,10 +205,10 @@ static FORM: std::sync::OnceLock<Stored> = std::sync::OnceLock::new();
 
 /// The value of `words` but its last element: a split by it loses an element at each piece and
 /// at the join.
-fn dropping(words: &[u32], reuse: Option<mr_core::Value>) -> mr_core::Value {
+fn dropping(words: &[u32], reuse: Option<mr_core::Value>, held: u32) -> mr_core::Value {
     let form = FORM.get().expect("the form planted");
     let end = if words.len() > form.words { words.len() - form.words } else { words.len() };
-    (form.download)(&words[..end], reuse)
+    (form.download)(&words[..end], reuse, held)
 }
 
 #[test]

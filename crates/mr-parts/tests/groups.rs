@@ -49,7 +49,7 @@ word!(U "nest inner u", V "nest inner v", Plain "nest plain");
 
 fn word<T: Word>() -> Port {
     let up = |v: &Value| vec![v.downcast_ref::<T>().expect("its word").get()];
-    let down = |w: &[u32], _| Box::new(T::new(w.first().copied().unwrap_or(0))) as Value;
+    let down = |w: &[u32], _, _| Box::new(T::new(w.first().copied().unwrap_or(0))) as Value;
     Port::of::<T>("").category(Category::new(T::NAME, "a word")).stored(Stored::new(1, up, down))
 }
 
@@ -87,7 +87,7 @@ fn native() -> &'static str {
 }
 
 fn number(name: &'static str) -> Port {
-    Port::of::<u32>(name).stored(Stored::new(1, |v| vec![*v.downcast_ref::<u32>().expect("a number")], |w, _| Box::new(w.first().copied().unwrap_or(0))))
+    Port::of::<u32>(name).stored(Stored::new(1, |v| vec![*v.downcast_ref::<u32>().expect("a number")], |w, _, _| Box::new(w.first().copied().unwrap_or(0))))
 }
 
 /// A node of one function run once, reading every input and writing every output.

@@ -74,7 +74,7 @@ impl Program {
                 continue;
             }
             let words = vec![0; now[0] as usize * now[1] as usize * stored.words];
-            self.slots[l] = Slot { native: Some((stored.download)(&words, None)), held: vec![], extent: Some(now) };
+            self.slots[l] = Slot { native: Some((stored.download)(&words, None, stored.held)), held: vec![], extent: Some(now) };
         }
     }
 
@@ -133,7 +133,7 @@ impl Program {
                 continue;
             }
             words.resize(want * stored.words, 0);
-            out.push((i, (stored.download)(&words, None)));
+            out.push((i, (stored.download)(&words, None, stored.held)));
         }
         out
     }

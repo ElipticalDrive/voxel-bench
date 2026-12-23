@@ -24,21 +24,21 @@ use crate::nodes::sunlit_shading::{self, Inputs};
 
 /// The colour of hit `h`, met along `ray` ([`sunlit_shading::shadowed_plainly`]).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, pics)
 }
 
 /// The node; its field: the parts its hits hold.
-pub struct Node(u32, mr_core::Chosen<holds::Features>);
+pub struct Node(mr_core::Chosen<holds::Features>);
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
 /// and the query, so either is compiled in where the build gives it as its provider's own value.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
     _: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -59,17 +59,9 @@ ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2]
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
     }
 }
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        sunlit_shading::run::<S>(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
-    }
-}
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -81,7 +73,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), mr_core::made_with::<holds::Features>(k)))),
+            mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),
         )
     })
 }

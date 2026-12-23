@@ -7,7 +7,7 @@
 //! below 100 % against the references.
 use crate::edges::{
     heightfield::{self, Heightfield},
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 

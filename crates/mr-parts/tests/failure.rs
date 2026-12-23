@@ -764,7 +764,7 @@ fn marks<const BESIDE: bool>() -> Component {
         ..Stored::new(
             1,
             |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-            |w, _| Box::new(w.to_vec()),
+            |w, _, _| Box::new(w.to_vec()),
         )
     });
     Component {

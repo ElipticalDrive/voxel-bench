@@ -57,7 +57,7 @@ impl Program {
     pub(super) fn copy_slot(&mut self, from: usize, to: usize) {
         let stored = self.plan.ports[from].stored.expect("checked: an iterated edge's value has a stored form");
         let s = &self.slots[from];
-        let native = s.native.as_ref().map(|v| (stored.download)(&(stored.upload)(v), None));
+        let native = s.native.as_ref().map(|v| (stored.download)(&(stored.upload)(v), None, stored.held));
         self.slots[to] = Slot { native, held: s.held.clone(), extent: s.extent };
     }
 
@@ -155,7 +155,7 @@ impl Program {
             .stored
             .expect("read back through its stored form");
         let reuse = self.last[slot].native.take();
-        self.slots[slot].native = Some((stored.download)(&words, reuse));
+        self.slots[slot].native = Some((stored.download)(&words, reuse, stored.held));
         self.scratch[slot] = words;
     }
 

@@ -7,7 +7,7 @@
 //! Where its volume offers a cursor, the walk keeps it from one lookup to the next along the
 //! ray (each lookup resuming where the last left off); else its code holds none.
 use crate::edges::{
-    ray_query::{self, Hit, Rules, Finds, Members},
+    ray_query::{self, Finds, Hit, Members, Rules},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{

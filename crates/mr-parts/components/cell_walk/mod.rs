@@ -5,7 +5,7 @@ mod known;
 use std::collections::BTreeMap;
 
 use crate::edges::{
-    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
+    ray_query::{self, Allowed, Finds, Hit, Members, Rules},
     the_world::geometry,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};

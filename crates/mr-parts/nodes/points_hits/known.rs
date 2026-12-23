@@ -11,7 +11,6 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Rays},
     camera_data::View,
-    field::{self, Field},
     points::{self, Point},
     ray_query::{self, Full, Hit},
 };
@@ -22,7 +21,8 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Point>, hits:
     let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: points::Value = Arc::new(set);
-    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    let want: Vec<Hit<Full>> = hits;
+    let want = crate::edges::ray_query::laid::of(&want);
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

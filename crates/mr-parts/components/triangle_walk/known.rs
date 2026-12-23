@@ -28,7 +28,7 @@ fn frame(tris: Vec<Triangle>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Fram
 }
 
 fn hit(t: f32, cell: [i32; 3], orientation: [f32; 3], material: u16, w: [f32; 2], id: u32) -> Option<Hit<Full>> {
-    Some(Hit::new(t, cell, material).orientation(|| orientation).with::<ray_query::Weights>(|| (w, id)))
+    Some(Hit::new(t, cell, material).orientation(|| orientation).with::<ray_query::Weights>(|| (w, id).into()))
 }
 
 /// The weights on T of the point (x, y): `[x / 4, y / 4]`.

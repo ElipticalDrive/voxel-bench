@@ -73,7 +73,7 @@ impl DynNode for Num {
 /// A number, with its stored form (one word), so that it can be an output.
 fn num(name: &'static str) -> Port {
     let upload = |v: &Value| vec![*v.downcast_ref::<u32>().expect("a number")];
-    Port::of::<u32>(name).stored(crate::Stored::new(1, upload, |w, _| Box::new(w.first().copied().unwrap_or(0))))
+    Port::of::<u32>(name).stored(crate::Stored::new(1, upload, |w, _, _| Box::new(w.first().copied().unwrap_or(0))))
 }
 
 fn component(input: bool, out: Port) -> Component {
@@ -155,7 +155,7 @@ fn set_port(name: &'static str) -> Port {
     fn upload(v: &Value) -> Vec<u32> {
         v.downcast_ref::<Set>().unwrap().clone()
     }
-    fn download(w: &[u32], _: Option<Value>) -> Value {
+    fn download(w: &[u32], _: Option<Value>, _: u32) -> Value {
         Box::new(w.to_vec())
     }
     Port::of::<Set>(name).stored(crate::Stored {

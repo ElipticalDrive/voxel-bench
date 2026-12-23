@@ -80,7 +80,7 @@ pub mod grid {
 pub fn list(name: &'static str, (native, device): (&'static str, &'static str)) -> Port {
     static TYPES: OnceLock<[ApiType; 1]> = OnceLock::new();
     let upload = |v: &Value| v.downcast_ref::<Vec<u32>>().expect("a list").clone();
-    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(w.to_vec()) };
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(w.to_vec()) };
     Port::of::<Vec<u32>>(name)
         .stored(Stored {
             types: TYPES.get_or_init(|| [ApiType { api: device, name: "u32", decls: "" }]),
@@ -1250,7 +1250,7 @@ pub mod sight {
         v.downcast_ref::<Vec<Sight<B>>>().expect("a sight").iter().map(|s| s.0).collect()
     }
 
-    pub fn sight_download<const B: u32>(w: &[u32], _: Option<Value>) -> Value {
+    pub fn sight_download<const B: u32>(w: &[u32], _: Option<Value>, _: u32) -> Value {
         Box::new(w.iter().map(|&x| Sight::<B>(x)).collect::<Vec<Sight<B>>>())
     }
 
@@ -1277,14 +1277,14 @@ pub mod sight {
             .or_else(|| of::<7>(v))
             .expect("a view");
         match taken & 7 {
-            0 => sight_download::<0>(&words, None),
-            1 => sight_download::<1>(&words, None),
-            2 => sight_download::<2>(&words, None),
-            3 => sight_download::<3>(&words, None),
-            4 => sight_download::<4>(&words, None),
-            5 => sight_download::<5>(&words, None),
-            6 => sight_download::<6>(&words, None),
-            _ => sight_download::<7>(&words, None),
+            0 => sight_download::<0>(&words, None, 0),
+            1 => sight_download::<1>(&words, None, 0),
+            2 => sight_download::<2>(&words, None, 0),
+            3 => sight_download::<3>(&words, None, 0),
+            4 => sight_download::<4>(&words, None, 0),
+            5 => sight_download::<5>(&words, None, 0),
+            6 => sight_download::<6>(&words, None, 0),
+            _ => sight_download::<7>(&words, None, 0),
         }
     }
 
@@ -1392,7 +1392,7 @@ pub mod asked {
 #[derive(Clone, Copy)]
 pub struct Words {
     pub upload: fn(&mr_core::Value) -> Vec<u32>,
-    pub download: fn(&[u32], Option<mr_core::Value>) -> mr_core::Value,
+    pub download: fn(&[u32], Option<mr_core::Value>, u32) -> mr_core::Value,
 }
 
 /// The colours `f` gives for each index of `rows` of a grid `extent` wide, as a value of the
@@ -1404,7 +1404,7 @@ fn colours(words: Words, extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut(usi
     for i in first..(rows[1] * extent[0]) as usize {
         f(i).write(&mut out);
     }
-    (words.download)(&out, None)
+    (words.download)(&out, None, 0)
 }
 
 /// Over the frame: every value the bare colour [`BRIGHT`], one channel below 0, one between 0

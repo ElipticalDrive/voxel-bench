@@ -10,7 +10,6 @@ use crate::edges::{
     blocks::{self, Block},
     camera::{self, Rays},
     camera_data::View,
-    field::{self, Field},
     ray_query::{self, Full, Hit},
 };
 use mr_core::Ray;
@@ -20,7 +19,8 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Block>, hits:
     let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
     let set: blocks::Value = Arc::new(set);
-    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    let want: Vec<Hit<Full>> = hits;
+    let want = crate::edges::ray_query::laid::of(&want);
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

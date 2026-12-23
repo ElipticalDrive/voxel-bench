@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    ray_query::{self, Hit, Set},
+    ray_query::{self, Hit, Members, laid},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -26,13 +26,11 @@ struct Node {
     range: f64,
     /// The largest reach.
     most: i64,
-    /// The parts its input's hits hold.
-    held: u32,
 }
 
 impl Node {
     /// The reach of a pixel whose hit is `h`.
-    fn reach<S: Set>(&self, h: &Hit<S>) -> i64 {
+    fn reach<S: Members>(&self, h: &Hit<S>) -> i64 {
         if h.material == 0 || self.range <= 0.0 {
             return self.most;
         }
@@ -41,15 +39,15 @@ impl Node {
     }
 }
 
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
         let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(1).clone();
+        let hits: laid::Value = io.input::<laid::Value>(1).clone();
         let [w, h] = io.extent;
         let mut values = vec![];
         for y in io.rows[0]..io.rows[1] {
             for x in 0..w {
-                let hit = hits.values.get((y * w + x) as usize).copied().unwrap_or(Hit::MISS);
+                let hit = hits.get((y * w + x) as usize);
                 let size = [i64::from(w), i64::from(h)];
                 let window = field::window::square(&colours.values, size, x.into(), y.into(), self.reach(&hit));
                 values.push(Rgb([0, 1, 2].map(|k| {
@@ -58,13 +56,6 @@ impl ray_query::Holding for Node {
             }
         }
         io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
-    }
-}
-
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
     }
 }
 
@@ -89,7 +80,7 @@ pub fn component() -> Component {
                     focus: k.get("focus"),
                     range: k.get("range"),
                     most: i64::from(field::window::whole(k.get("reach"), 0, field::focus::MOST)),
-                    held: ray_query::held_in(k, 1),
+                    
                 })
             }),
         )

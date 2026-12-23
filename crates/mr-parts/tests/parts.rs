@@ -106,7 +106,7 @@ fn upload<E: Elem>(v: &Value) -> Vec<u32> {
     out
 }
 
-fn download<E: Elem>(w: &[u32], _: Option<Value>) -> Value {
+fn download<E: Elem>(w: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(w.chunks_exact(E::WORDS).map(E::read).collect::<Vec<E>>())
 }
 
@@ -2164,4 +2164,62 @@ fn a_feature_read_with_is_supported_only_where_what_exists_with_it_is_fed() {
     assert!(supported_by(&c, p, |_| true).contains(f.name), "{}: every input bound", f.name);
     c.inputs[i].reads.iter_mut().filter(|(_, g)| *g == Some(f)).for_each(|(_, g)| *g = Some(SHINE));
     assert!(supported_by(&c, p, |_| false).contains(SHINE.name), "a feature nothing exists only with");
+}
+
+/// Hits are one type for every set of their parts, and so is every node object reading or
+/// giving them: made holding none of the parts, every one and each alone (2 + n sets, n the
+/// parts declared), each is of one type, so the code over hits is built once, not once per set
+/// (a part more would double it).
+#[test]
+fn hits_and_their_node_objects_are_one_type_for_every_set_of_parts() {
+    use mr_core::AsAny;
+    let lib = mr_parts::library();
+    // The field of hits: the port of a type stating parts on demand (not members) and a stored
+    // form, found in the library, so this file names no part.
+    let field = lib
+        .components()
+        .iter()
+        .map(|(_, make)| make())
+        .flat_map(|c| c.inputs.into_iter().chain(c.outputs))
+        .find(|p| p.stored.is_some() && p.parts.as_ref().is_some_and(|ps| !ps.members))
+        .expect("a field of hits");
+    let parts = field.parts.clone().expect("found by them");
+    let names: Vec<&'static str> = parts.parts.iter().map(|p| p.name).collect();
+    let n = names.len() as u32;
+    let sets: Vec<u32> = [0, (1 << n) - 1].into_iter().chain((0..n).map(|k| 1 << k)).collect();
+    let held = |bits: u32| -> Vec<&'static str> {
+        names.iter().enumerate().filter(|(k, _)| bits >> k & 1 == 1).map(|(_, &p)| p).collect()
+    };
+    let one = |mut types: Vec<std::any::TypeId>| {
+        types.sort_unstable();
+        types.dedup();
+        types.len() == 1
+    };
+    let ports = sets.iter().map(|&b| field.holding(b).typed()).collect();
+    assert!(one(ports), "a type of hits per set of {names:?}");
+    let of_hits = |p: &Port| {
+        p.parts.as_ref().is_some_and(|ps| ps.parts.iter().map(|t| t.name).eq(names.iter().copied()))
+    };
+    let mut holding = 0;
+    for (name, make) in lib.components() {
+        let c = make();
+        let ins: Vec<usize> = (0..c.inputs.len()).filter(|&i| of_hits(&c.inputs[i])).collect();
+        let outs: Vec<usize> = (0..c.outputs.len()).filter(|&o| of_hits(&c.outputs[o])).collect();
+        if ins.is_empty() && outs.is_empty() {
+            continue;
+        }
+        holding += 1;
+        let values: Vec<(&'static str, f64)> = c.knobs.iter().map(|k| (k.name, k.default)).collect();
+        let made = |bits: u32| {
+            let at = |ports: &[usize]| {
+                ports.iter().flat_map(|&i| held(bits).into_iter().map(move |p| (i, p))).collect()
+            };
+            let (held_in, held_out) = (at(&ins), at(&outs));
+            let knobs = mr_core::Knobs { values: values.clone(), held_in, held_out, ..Default::default() };
+            (c.new)(&knobs).as_any().type_id()
+        };
+        let types = sets.iter().map(|&b| made(b)).collect();
+        assert!(one(types), "component `{name}`: a type of node object per set of {names:?}");
+    }
+    assert!(holding >= 40, "the library's components reading or giving hits: {holding}");
 }

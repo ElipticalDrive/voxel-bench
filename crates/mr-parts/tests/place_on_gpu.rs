@@ -226,7 +226,7 @@ fn unexplained(ours: &[Output], theirs: &[StoredOutput], shown: &str, allowed: &
     for o in ours.iter().filter(|o| o.name != shown) {
         let (_, words, stored) = their(&o.name);
         for (i, (a, b)) in o.words.chunks(stored.words).zip(words.chunks(stored.words)).enumerate() {
-            let differences = measure(&hits.words[i * hw..][..hw], &their_hits.1[i * hw..][..hw]);
+            let differences = measure(&hits.words[i * hw..][..hw], &their_hits.1[i * hw..][..hw], their_hits.2.held);
             hits_differ += usize::from(!differences.is_empty());
             if a == b {
                 continue;

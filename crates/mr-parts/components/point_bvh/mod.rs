@@ -15,8 +15,8 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     points::{self, Point},
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -51,12 +51,13 @@ pub fn build(node: &mut Node, set: &points::Value) {
 /// compiled in where the build gives it as its provider's own value) and its node's own `call`
 /// alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
     px: [u32; 2],
     screen: [u32; 2],
     cam: &C,
     set: &points::Value,
+    (_, gives): (I, O),
 ) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let order = |p: &Point| {
@@ -73,16 +74,10 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
         }
         best.map_or(f32::INFINITY, |b| b.0)
     });
-    best.map_or(Hit::MISS, |(t, p, n)| Hit::new(t, p.cell(), p.material).orientation(|| n.map(f32::from)).placed(&ray))
+    best.map_or(Hit::miss(gives), |(t, p, n)| Hit::of(gives, t, p.cell(), p.material).orientation(|| n.map(f32::from)).placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
-    set: &points::Value) -> Hit<O>);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
+    set: &points::Value) -> Hit<O>; sets);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -90,19 +85,21 @@ impl DynNode for Node {
             let set: points::Value = io.input::<points::Value>(1).clone();
             build(self, &set);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            Node::run(self, io)
         }
     }
 }
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let set: &points::Value = io.input(1);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam, set));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, screen, &**cam, set, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 
@@ -148,6 +145,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
+    use crate::edges::ray_query::{Plain, Set};
     use camera::Pinhole;
     use camera_data::View;
     use mr_core::math;
@@ -186,7 +184,7 @@ mod tests {
             };
             for y in 0..view.h {
                 for x in 0..view.w {
-                    let got: Hit = hits(&node, [x, y], [view.w, view.h], &cam, &set);
+                    let got: Hit = hits(&node, [x, y], [view.w, view.h], &cam, &set, (Plain::NONE, Plain::NONE));
                     let ray = cam.ray([x, y], [view.w, view.h]);
                     let mut want: Option<(f32, &Point, [i8; 3])> = None;
                     for p in set.iter() {

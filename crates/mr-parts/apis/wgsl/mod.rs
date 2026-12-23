@@ -1223,7 +1223,7 @@ mod tests {
         const ALL: [&[Field]; 4] =
             [&[K], &[K, f("a0", 1), f("a1", 2)], &[K, f("b0", 1)], &[K, f("a0", 1), f("a1", 2), f("b0", 3)]];
         let f = ALL[held as usize];
-        let none = mr_core::Stored::new(f.len(), |_| vec![], |_, _| Box::new(()));
+        let none = mr_core::Stored::new(f.len(), |_| vec![], |_, _, _| Box::new(()));
         let stored = mr_core::Stored { fields: f, ..none };
         let (a, b) = ("two words", "one word");
         let parts = [mr_core::TypePart { name: "a", doc: a, needs: &[] }, mr_core::TypePart { name: "b", doc: b, needs: &[] }];

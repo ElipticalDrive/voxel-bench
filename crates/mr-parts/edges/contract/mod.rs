@@ -27,7 +27,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     v.downcast_ref::<Value>().expect("breaches").iter().map(|b| b.0).collect()
 }
 
-fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     Box::new(Arc::new(words.iter().map(|&w| Breach(w)).collect::<Vec<_>>()) as Value)
 }
 

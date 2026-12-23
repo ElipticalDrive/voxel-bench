@@ -48,7 +48,7 @@ fn upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Vec<u32>>().expect("a list").clone()
 }
 
-fn download(w: &[u32], _: Option<Value>) -> Value {
+fn download(w: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(w.to_vec())
 }
 

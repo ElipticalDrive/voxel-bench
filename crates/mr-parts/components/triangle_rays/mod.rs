@@ -16,8 +16,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
     triangles::{self, reference::{self, Rules}},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -32,34 +32,30 @@ pub struct Node {
 /// compiled in where the build gives it as its provider's own value) and its node's own `call`
 /// alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], set: &triangles::Value, cam: &C) -> Hit<O> {
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], set: &triangles::Value, cam: &C, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
     let hit = |t, n, facing, i| {
         let tri = &set[i as usize];
-        let hit = Hit::new(t as f32, ray_query::cell_behind64(o, d, t), tri.material);
+        let hit = Hit::of(gives, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
         let hit = hit.orientation(|| triangles::orientation(n, facing)).placed(&ray);
-        hit.with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t))
+        hit.with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
     };
-    reference::nearest(set, &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::MISS)
+    reference::nearest(set, &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::miss(gives))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
-    set: &triangles::Value, cam: &C) -> Hit<O>);
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let set = &triangles::input(io, 0);
-        let cam: &camera::Value = io.input(1);
-        let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, set, &**cam));
-        io.put::<field::Value<Hit<S>>>(0, Arc::new(out));
-    }
-}
+    set: &triangles::Value, cam: &C) -> Hit<O>; sets);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        let set = &triangles::input(io, 0);
+        let cam: &camera::Value = io.input(1);
+        let screen = io.extent;
+        let held = Held::new(self.held);
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, screen, set, &**cam, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

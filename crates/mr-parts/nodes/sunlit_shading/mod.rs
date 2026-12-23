@@ -17,7 +17,7 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    ray_query::{self, Exit, Full, Hit, Plain, RayQuery, Set},
+    ray_query::{self, Exit, Full, Held, Hit, Plain, RayQuery, Set, laid},
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, pictures::{self, Textures, Textured}}},
 };
 use crate::image::Rgb;
@@ -36,7 +36,7 @@ pub fn node_type() -> NodeType {
         doc: "Shades a view's hits with materials, the sky's light and the world's lights, asking a ray query for shadows: ambient (the material times the side's light) plus, per light, direct (the material times its strength times max(0, n . toward) times the share of rays towards it across its extent meeting nothing); the sky on a miss.",
         inputs: vec![
             EdgeOf::of::<materials::Value>(),
-            EdgeOf::of::<field::Value<ray_query::Hit>>(),
+            EdgeOf::of::<ray_query::laid::Value>(),
             EdgeOf::of::<camera_data::View>(),
             EdgeOf::of::<sky::Lights>(),
             EdgeOf::of::<lights::Value>(),
@@ -107,7 +107,7 @@ pub(crate) fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3
 /// (`sky::sun::shade`); with `pics`, the surface's colour by them.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shadowed<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+pub fn shadowed<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
@@ -144,7 +144,7 @@ pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 /// given) times the side's light, plus [`added`]'s direct terms from the hit point (the ray at
 /// `t` moved [`OFFSET`] along the orientation, each step an f32 one). For the references.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn shadowed_plainly<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+pub(crate) fn shadowed_plainly<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
 ) -> Rgb {
     if h.material == 0 {
@@ -169,11 +169,11 @@ pub struct Inputs<'a> {
     pub behind: Option<&'a (dyn RayQuery<ray_query::Exiting> + Send + Sync)>,
 }
 
-/// Runs a node's rows with hits holding `S`, made with the features `f`: `shade(px, hit, ray,
-/// inputs)` per pixel (the ray the camera's for the pixel), read from [`ports`], written to the
-/// output `colour`.
-pub fn run<S: Set>(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<S>, &Ray, &Inputs) -> Rgb) {
-    let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
+/// Runs a node's rows, made with the features `f`: `shade(px, hit, ray, inputs)` per pixel (the
+/// hit holding what its field holds, the ray the camera's for the pixel), read from [`ports`],
+/// written to the output `colour`.
+pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &Ray, &Inputs) -> Rgb) {
+    let hits: laid::Value = io.input::<laid::Value>(0).clone();
     let list: &materials::Value = io.input(2);
     let sky: Lights = *io.input::<Lights>(3);
     let lights: &lights::Value = io.input(4);
@@ -183,10 +183,9 @@ pub fn run<S: Set>(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<S
     let behind = f.holds::<Transparent>().then(|| ray_query::input(io, 6));
     let inputs = Inputs { list, sky, lights, query: &query, pics, behind: behind.as_ref().map(|q| q as _) };
     let (extent, rows) = (io.extent, io.rows);
-    let row = hits.rows(extent[0], rows);
     let w = extent[0] as usize;
-    let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * w + px[0] as usize];
-    let out = Field::from_fn(extent, rows, |px| Rgb(shade(px, at(px), &cam.ray(px, extent), &inputs).0));
+    let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);
+    let out = Field::from_fn(extent, rows, |px| Rgb(shade(px, &at(px), &cam.ray(px, extent), &inputs).0));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 
@@ -283,11 +282,11 @@ pub(crate) fn behind_hit<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) 
 /// through the last of those is lost. Each step an f32 one. Without `behind` (transparency
 /// off): `shade(h, ray)` alone.
 #[allow(clippy::too_many_arguments)]
-pub fn through<S: Set, I: Set, Q: RayQuery<I> + ?Sized>(
+pub fn through<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     h: &Hit<S>, ray: &Ray, behind: Option<&Q>, pics: Option<&Textures>, offset: f32, layers: u32,
     shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
 ) -> Rgb {
-    let (mut h, mut ray) = (h.to::<Full>(), *ray);
+    let (mut h, mut ray) = (h.kept_in(Full::NONE), *ray);
     let Some(query) = behind else { return shade(&h, &ray) };
     let (mut out, mut left) = ([0.0f32; 3], [1.0f32; 3]);
     for _ in 0..layers {

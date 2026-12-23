@@ -654,7 +654,7 @@ fn upload<S: Set>(v: &mr_core::Value) -> Vec<u32> {
     out
 }
 
-fn download<S: Set>(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+fn download<S: Set>(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     let tris = words.chunks_exact(Triangle::<S>::WORDS).map(Triangle::<S>::read).collect();
     Box::new(Arc::new(tris) as Value<S>)
 }

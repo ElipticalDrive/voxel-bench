@@ -8,6 +8,7 @@ use mr_core::Ray;
 /// wide ([`Cone::at`]). A camera's ray is as wide as its pixel; [`Cone::POINT`], zero width, is a
 /// ray sampling at a point, the value of a ray no camera made.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Cone {
     pub width: f32,
     pub spread: f32,

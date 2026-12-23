@@ -6,15 +6,22 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
-    field::{self, Field},
-    ray_query::{self, Hit, Set, RayQuery},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 /// The function per pixel.
 #[inline]
-fn hit<C: Camera + ?Sized, I: Set, O: Set, Q: RayQuery<I> + ?Sized>(cam: &C, query: &Q, px: [u32; 2], screen: [u32; 2], tmax: f32) -> Hit<O> {
-    ray_query::cast_placed(query, &cam.ray(px, screen), tmax)
+fn hit<C: Camera + ?Sized, I: Members, O: Members, Q: Finds + ?Sized>(
+    cam: &C,
+    query: &Q,
+    px: [u32; 2],
+    screen: [u32; 2],
+    tmax: f32,
+    sets: (I, O),
+) -> Hit<O> {
+    ray_query::cast_placed(query, &cam.ray(px, screen), tmax, sets)
 }
 
 const WGSL: &str = concat!("
@@ -37,37 +44,35 @@ pub struct Node {
 /// and its hits, so the build names the types: [`holds`]); generic over the camera and the
 /// query, so either is compiled in where the build gives it as its provider's own value.
 #[inline]
-pub fn hits<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     cam: &C,
     query: &Q,
+    sets: (I, O),
 ) -> Hit<O> {
-    hit(cam, query, px, extent, node.tmax)
+    hit(cam, query, px, extent, node.tmax, sets)
 }
-ray_query::holdings!(hits<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C,
-    query: &Q) -> Hit<O>);
+ray_query::holdings!(hits<C: Camera, Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C,
+    query: &Q) -> Hit<O>; sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let query = ray_query::input(io, 1);
-        let out = Field::from_fn(io.extent, io.rows, |px| hit::<_, O, O, _>(&**cam, &query, px, io.extent, self.tmax));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
+        let extent = io.extent;
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hit(&**cam, &query, px, extent, self.tmax, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held;
-        ray_query::run(self, held, io)
+        Node::run(self, io)
     }
 }
 

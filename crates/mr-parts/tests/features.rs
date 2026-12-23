@@ -252,7 +252,7 @@ fn upload(v: &Value) -> Vec<u32> {
     v.downcast_ref::<Words>().expect("words").0.clone()
 }
 
-fn download(w: &[u32], _: Option<Value>) -> Value {
+fn download(w: &[u32], _: Option<Value>, _: u32) -> Value {
     Box::new(Words(w.to_vec()))
 }
 
@@ -266,7 +266,7 @@ struct Marks(Vec<u32>);
 
 fn marks(name: &'static str) -> Port {
     let upload = |v: &Value| v.downcast_ref::<Marks>().expect("marks").0.clone();
-    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Marks(w.to_vec())) };
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Marks(w.to_vec())) };
     Port::of::<Marks>(name).stored(Stored { ..Stored::new(1, upload, download) })
 }
 
@@ -1280,7 +1280,7 @@ impl DynNode for Wrong {
             if let Some(w) = words.first_mut() {
                 *w = if *w == 12345.0f32.to_bits() { 54321.0f32.to_bits() } else { 12345.0f32.to_bits() };
             }
-            io.put_value(o, (stored.download)(&words, Some(v)));
+            io.put_value(o, (stored.download)(&words, Some(v), stored.held));
         }
     }
     fn extents(&self) -> Vec<Option<[u32; 2]>> {

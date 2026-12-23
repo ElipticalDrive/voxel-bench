@@ -11,8 +11,8 @@ use crate::edges::{
     camera_data,
     camera::{self, Camera},
     faces::{self, Face},
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -23,16 +23,9 @@ pub struct Node(u8, usize, u32);
 /// The modes of the knob `tie`.
 const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, mr_core::Mode { value: 1.0, name: "first" }, mr_core::Mode { value: 2.0, name: "last" }];
 
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.2;
-        ray_query::run(self, held, io)
+        Node::run(self, io)
     }
 }
 
@@ -40,18 +33,19 @@ impl DynNode for Node {
 /// compiled in where the build gives it as its provider's own value) and its node's own `call`
 /// alike.
 #[inline]
-pub fn hits<O: Set, C: Camera + ?Sized>(
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
     px: [u32; 2],
     screen: [u32; 2],
     cam: &C,
     set: &faces::Value,
+    (_, gives): (I, O),
 ) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, &Face)> = None;
     // The nearest so far, where a tie is free.
     let mut tied: Vec<Hit<O>> = vec![];
-    let hit = |t: f32, f: &Face| Hit::new(t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray);
+    let hit = |t: f32, f: &Face| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray);
     for f in set.iter() {
         let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
         if node.0 > 2 {
@@ -68,20 +62,23 @@ pub fn hits<O: Set, C: Camera + ?Sized>(
         }
     }
     if node.0 > 2 {
-        return ray_query::ranked(&tied, node.1).unwrap_or(Hit::MISS);
+        return ray_query::ranked(&tied, node.1).unwrap_or(Hit::miss(gives));
     }
-    best.map_or(Hit::MISS, |(t, f)| hit(t, f))
+    best.map_or(Hit::miss(gives), |(t, f)| hit(t, f))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
-    set: &faces::Value) -> Hit<O>);
+    set: &faces::Value) -> Hit<O>; sets);
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.2);
         let cam: &camera::Value = io.input(0);
         let set: &faces::Value = io.input(1);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| hits(self, px, screen, &**cam, set));
-        io.put::<field::Value<Hit<O>>>(0, Arc::new(out));
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
+            hits(self, px, screen, &**cam, set, (held, held))
+        });
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

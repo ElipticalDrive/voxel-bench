@@ -8,7 +8,7 @@
 //! alone. It hits exactly what the plain walk hits. Where its volume offers a cursor, the walk
 //! keeps it from one lookup to the next.
 use crate::edges::{
-    ray_query::{self, Hit, Rules, Finds, Members},
+    ray_query::{self, Finds, Hit, Members, Rules},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{

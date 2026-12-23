@@ -9,7 +9,7 @@ mod known;
 
 use crate::edges::{
     blocks,
-    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
+    ray_query::{self, Allowed, Finds, Hit, Members, Rules},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 

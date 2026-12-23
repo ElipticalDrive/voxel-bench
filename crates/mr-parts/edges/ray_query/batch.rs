@@ -49,7 +49,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     rays.iter().flat_map(|r| r.origin.into_iter().chain(r.dir)).map(f32::to_bits).collect()
 }
 
-fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     let rays = words.as_chunks::<6>().0.iter().map(|w| w.map(f32::from_bits));
     let rays = rays.map(|[ox, oy, oz, dx, dy, dz]| Ray { origin: [ox, oy, oz], dir: [dx, dy, dz] });
     Box::new(Arc::new(rays.collect::<Vec<Ray>>()) as Value)

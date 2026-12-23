@@ -7,7 +7,7 @@
 //! pixels a side is all corners: each holds its corner's answer. Any other tile is split into
 //! four, given back as children for the next round. Lossy: something small between agreeing
 //! corners (a cell in front of the face, a hole in it, a cell in the sky) is not seen. Nothing
-//! hit: `Hit::MISS`. Work that creates work: its children reach its own tiles by an iterated
+//! hit: `Hit::miss(gives)`. Work that creates work: its children reach its own tiles by an iterated
 //! edge. What the camera sees of the volume's bounds is its state, made once a frame (`sight`).
 //! Its hits hold the face's normal as their orientation where asked, and the place on the face
 //! from it (`ray_query::place`) where asked; the ray they are made from is computed whole
@@ -21,8 +21,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     faces::{self, Face},
-    field::{self, Field},
-    ray_query::{self, Hit, Set, RayQuery},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, Set, laid},
     tiles::{self, Tile},
     voxel_volume::{self, VoxelVolume},
 };
@@ -54,7 +54,7 @@ fn clip(t: &Tile, r: [u32; 4]) -> Option<Tile> {
 /// The face of `hit` (met along `ray`): of the sides of its cell the ray can cross going in, the
 /// one whose plane the point met lies nearest, among those exposed in the volume (the cell
 /// beside it empty); none where no such side is exposed.
-fn face_of<S: Set, V: VoxelVolume + ?Sized>(volume: &V, ray: &Ray, hit: &Hit<S>) -> Option<Face> {
+fn face_of<S: Members, V: VoxelVolume + ?Sized>(volume: &V, ray: &Ray, hit: &Hit<S>) -> Option<Face> {
     let p = [0, 1, 2].map(|a| ray.origin[a] + ray.dir[a] * hit.t);
     let mut sides: Vec<(f32, usize)> = (0..3)
         .filter(|&a| ray.dir[a] != 0.0)
@@ -74,18 +74,29 @@ fn face_of<S: Set, V: VoxelVolume + ?Sized>(volume: &V, ray: &Ray, hit: &Hit<S>)
 }
 
 /// What the query answers along `ray`, with its face where it meets one.
-fn ask<I: Set, Q: RayQuery<I> + ?Sized, V: VoxelVolume + ?Sized>(query: &Q, volume: &V, ray: &Ray, tmax: f32) -> (Hit<I>, Option<Face>) {
-    match query.cast(ray, tmax) {
+fn ask<I: Members, Q: Finds + ?Sized, V: VoxelVolume + ?Sized>(
+    query: &Q,
+    volume: &V,
+    ray: &Ray,
+    tmax: f32,
+    asks: I,
+) -> (Hit<I>, Option<Face>) {
+    match query.find(ray, tmax, asks) {
         Some(h) => (h, face_of(volume, ray, &h)),
-        None => (Hit::MISS, None),
+        None => (Hit::miss(asks), None),
     }
 }
 
 /// `hit` along `ray` as a hit holding `O`, its orientation the face's normal, the place on the
 /// face from it where held ([`Hit::placed`]).
-fn holding<I: Set, O: Set>(hit: Hit<I>, face: Option<Face>, ray: &camera::Cast) -> Hit<O> {
+fn holding<I: Members, O: Members>(
+    hit: Hit<I>,
+    face: Option<Face>,
+    ray: &camera::Cast,
+    gives: O,
+) -> Hit<O> {
     let n = face.map_or([0.0; 3], |f| f.normal.map(f32::from));
-    let h = hit.to::<O>().orientation(|| n);
+    let h = hit.kept_in(gives).orientation(|| n);
     if h.material == 0 { h } else { h.placed(ray) }
 }
 
@@ -275,12 +286,13 @@ pub fn discover<I, O, C, V, Q>(
     tile: &Tile,
     children: &mut Vec<Tile>,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    (asks, gives): (I, O),
 ) where
-    I: Set,
-    O: Set,
+    I: Members,
+    O: Members,
     C: Camera + ?Sized,
     V: VoxelVolume + ?Sized,
-    Q: RayQuery<I> + ?Sized,
+    Q: Finds + ?Sized,
 {
     let Some(t) = clip(tile, node.seen) else { return };
     let index = |x: u32, y: u32| y * screen[0] + x;
@@ -289,11 +301,11 @@ pub fn discover<I, O, C, V, Q>(
     at.sort();
     at.dedup();
     let rays: Vec<_> = at.iter().map(|&px| cam.ray(px, screen)).collect();
-    let cast: Vec<_> = rays.iter().map(|ray| ask::<I, _, _>(query, volume, ray, node.tmax)).collect();
+    let cast: Vec<_> = rays.iter().map(|ray| ask(query, volume, ray, node.tmax, asks)).collect();
     let [w, h] = t.size();
     if w <= 2 && h <= 2 {
         for ((&[x, y], &(hit, face)), ray) in at.iter().zip(&cast).zip(&rays) {
-            hits.push((index(x, y), 0.0, holding(hit, face, ray)));
+            hits.push((index(x, y), 0.0, holding(hit, face, ray, gives)));
         }
         return;
     }
@@ -306,10 +318,10 @@ pub fn discover<I, O, C, V, Q>(
             for x in t.x0..t.x1 {
                 let ray = cam.ray([x, y], screen);
                 let hit = match faces::meet(&f, ray.origin, ray.dir).filter(|&d| d <= node.tmax) {
-                    Some(d) => holding::<I, O>(Hit::new(d, f.cell, f.material), Some(f), &ray),
+                    Some(d) => holding(Hit::of(asks, d, f.cell, f.material), Some(f), &ray, gives),
                     None => {
-                        let (hit, face) = ask::<I, _, _>(query, volume, &ray, node.tmax);
-                        holding(hit, face, &ray)
+                        let (hit, face) = ask(query, volume, &ray, node.tmax, asks);
+                        holding(hit, face, &ray, gives)
                     }
                 };
                 hits.push((index(x, y), 0.0, hit));
@@ -318,22 +330,16 @@ pub fn discover<I, O, C, V, Q>(
     } else if all_miss && w.max(h) <= node.sky {
         for y in t.y0..t.y1 {
             for x in t.x0..t.x1 {
-                hits.push((index(x, y), 0.0, Hit::MISS));
+                hits.push((index(x, y), 0.0, Hit::miss(gives)));
             }
         }
     } else {
         children.extend(t.quarters());
     }
 }
-ray_query::holdings!(discover<C: Camera, V: VoxelVolume, Q: RayQuery<I>>(node: &Node, i: u32,
+ray_query::holdings!(discover<C: Camera, V: VoxelVolume, Q: Finds>(node: &Node, i: u32,
     count: u32, screen: [u32; 2], cam: &C, volume: &V, query: &Q, tile: &Tile,
-    children: &mut Vec<Tile>, hits: &mut Vec<(u32, f32, Hit<O>)>));
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
+    children: &mut Vec<Tile>, hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -343,8 +349,7 @@ impl DynNode for Node {
             let view = *io.input::<View>(4);
             sight(self, &*cam, &*volume, &view);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            self.run(io)
         }
     }
     fn words_version(&self) -> u64 {
@@ -364,17 +369,19 @@ impl DynNode for Node {
 }
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let volume: &voxel_volume::Value = io.input(1);
         let query = ray_query::input(io, 2);
         let tiles: &tiles::Value = io.input(3);
         let screen = io.extent;
-        let (children, values) = ray_query::settled::<O, _, _>(screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
-            discover::<ray_query::Plain, O, _, _, _>(self, i, count, screen, &**cam, &**volume, &query, t, out, landed)
+        let (children, values) = ray_query::settled(held, screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
+            let sets = (ray_query::Plain::NONE, held);
+            discover(self, i, count, screen, &**cam, &**volume, &query, t, out, landed, sets)
         });
         io.put::<tiles::Value>(0, Arc::new(children));
-        io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
+        io.put::<laid::Value>(1, Arc::new(laid::HitField::of(held.bits(), &values)));
     }
 }
 
@@ -431,15 +438,16 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::edges::ray_query::{Set};
     use crate::edges::{camera::Rays, ray_query::Full, voxel_volume::Given};
 
     /// The nearest of the given cells, each cast counted.
     struct Counted<'a>(&'a [([i32; 3], u16)], Cell<u32>);
 
-    impl RayQuery<Full> for Counted<'_> {
-        fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
+    impl Finds for Counted<'_> {
+        fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
             self.1.set(self.1.get() + 1);
-            ray_query::nearest_cell(self.0, ray, tmax, ray_query::Full::NONE)
+            ray_query::nearest_cell(self.0, ray, tmax, none)
         }
     }
 
@@ -457,7 +465,7 @@ mod tests {
         let query = Counted(&cells, Cell::new(0));
         let (mut children, mut landed) = (vec![], vec![]);
         let t = Tile { x0: 0, y0: 0, x1: 8, y1: 8 };
-        discover::<Full, Full, _, _, _>(&node, 0, 1, [8, 8], &cam, &volume, &query, &t, &mut children, &mut landed);
+        discover(&node, 0, 1, [8, 8], &cam, &volume, &query, &t, &mut children, &mut landed, (Full::NONE, Full::NONE));
         let mut hits = vec![Hit::MISS; 64];
         for (k, _, h) in landed {
             hits[k as usize] = h;
@@ -486,7 +494,7 @@ mod tests {
         assert_eq!((children.len(), rays), (0, 4));
         assert_eq!(hits[36].cell, [0, 0, 4]);
         let query = Counted(&[([2, 0, 3], 2), ([0, 0, 4], 1)], Cell::new(0));
-        assert_eq!(query.cast(&aside, 1000.0).map(|h| h.cell), Some([2, 0, 3]), "a ray of its own sees it");
+        assert_eq!(query.find(&aside, 1000.0, Full::NONE).map(|h| h.cell), Some([2, 0, 3]), "a ray of its own sees it");
     }
 
     /// The face of a hit is the side its ray crosses going in, a hidden side passed over.

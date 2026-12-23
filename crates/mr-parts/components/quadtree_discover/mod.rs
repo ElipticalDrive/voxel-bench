@@ -1,7 +1,7 @@
 //! Quadtree discovery over the screen: a tile no ray of which can meet the volume's bounds (as
 //! the camera bounds them) is left empty; a single pixel asks the ray query along its ray; any
 //! other tile is split into four, given back as children for the next round. Nothing hit:
-//! `Hit::MISS`. Work that creates work: its children reach its own tiles by an iterated edge.
+//! `Hit::miss(gives)`. Work that creates work: its children reach its own tiles by an iterated edge.
 //! What the camera sees of the volume's bounds is its state, made once a frame (`sight`) and
 //! read per tile.
 mod known;
@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
-    field::{self, Field},
-    ray_query::{self, Hit, Set, RayQuery},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
     tiles::{self, Tile},
     voxel_volume::{self, VoxelVolume},
 };
@@ -110,29 +110,24 @@ pub fn discover<I, O, C, Q>(
     tile: &Tile,
     children: &mut Vec<Tile>,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    sets: (I, O),
 ) where
-    I: Set,
-    O: Set,
+    I: Members,
+    O: Members,
     C: Camera + ?Sized,
-    Q: RayQuery<I> + ?Sized,
+    Q: Finds + ?Sized,
 {
     let Some(t) = clip(tile, node.seen) else { return };
     if t.size() == [1, 1] {
-        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), node.tmax);
+        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), node.tmax, sets);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
         children.extend(t.quarters());
     }
 }
-ray_query::holdings!(discover<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, count: u32,
+ray_query::holdings!(discover<C: Camera, Q: Finds>(node: &Node, i: u32, count: u32,
     screen: [u32; 2], cam: &C, query: &Q, tile: &Tile, children: &mut Vec<Tile>,
-    hits: &mut Vec<(u32, f32, Hit<O>)>));
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        Node::run::<S>(self, io)
-    }
-}
+    hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -142,8 +137,7 @@ impl DynNode for Node {
             let view = *io.input::<View>(4);
             sight(self, &*cam, &*volume, &view);
         } else {
-            let held = self.held;
-            ray_query::run(self, held, io)
+            self.run(io)
         }
     }
     fn words_version(&self) -> u64 {
@@ -163,16 +157,17 @@ impl DynNode for Node {
 }
 
 impl Node {
-    fn run<O: Set>(&self, io: &mut Io) {
+    fn run(&self, io: &mut Io) {
+        let held = Held::new(self.held);
         let cam: &camera::Value = io.input(0);
         let query = ray_query::input(io, 2);
         let tiles: &tiles::Value = io.input(3);
         let screen = io.extent;
-        let (children, values) = ray_query::settled::<O, _, _>(screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
-            discover::<O, O, _, _>(self, i, count, screen, &**cam, &query, t, out, landed)
+        let (children, values) = ray_query::settled(held, screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
+            discover(self, i, count, screen, &**cam, &query, t, out, landed, (held, held))
         });
         io.put::<tiles::Value>(0, Arc::new(children));
-        io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
+        io.put::<laid::Value>(1, Arc::new(laid::HitField::of(held.bits(), &values)));
     }
 }
 

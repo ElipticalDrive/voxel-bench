@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     blocks,
-    ray_query::{self, Hit, Finds, Members},
+    ray_query::{self, Finds, Hit, Members},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 

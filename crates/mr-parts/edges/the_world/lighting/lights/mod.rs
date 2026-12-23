@@ -355,7 +355,7 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
     out
 }
 
-fn download(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
+fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     let list = words.as_chunks::<{ Light::WORDS }>().0.iter().map(|w| Light::read(w)).collect();
     Box::new(Arc::new(list) as Value)
 }

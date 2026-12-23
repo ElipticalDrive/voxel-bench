@@ -108,12 +108,13 @@ pub struct Difference {
     pub steps: Option<u64>,
 }
 
-/// A stored type's measure over two elements' words: their differences, empty when equal.
-pub type Measure = fn(&[u32], &[u32]) -> Vec<Difference>;
+/// A stored type's measure over two elements' words: their differences, empty when equal; `held`
+/// the parts they hold ([`Stored::held`]).
+pub type Measure = fn(&[u32], &[u32], held: u32) -> Vec<Difference>;
 
 /// The [`Measure`] of an [`Element`] type that states one, for its stored form.
 pub fn measure_of<T: Element>() -> Option<Measure> {
-    fn words<T: Element>(a: &[u32], b: &[u32]) -> Vec<Difference> {
+    fn words<T: Element>(a: &[u32], b: &[u32], _: u32) -> Vec<Difference> {
         T::MEASURE.map_or(vec![], |m| m(&T::read(a), &T::read(b)))
     }
     T::MEASURE.map(|_| words::<T> as Measure)
@@ -133,8 +134,13 @@ pub struct Stored {
     /// The words of a value, one element per index, in the stored form.
     pub upload: fn(&Value) -> Vec<u32>,
     /// The value from its stored form; `reuse`, when given, is an earlier value of the same
-    /// port that nothing else holds, whose memory it may fill instead of allocating.
-    pub download: fn(words: &[u32], reuse: Option<Value>) -> Value,
+    /// port that nothing else holds, whose memory it may fill instead of allocating; `held` the
+    /// parts its elements hold ([`Stored::held`]).
+    pub download: fn(words: &[u32], reuse: Option<Value>, held: u32) -> Value,
+    /// For a type stating parts given on demand ([`crate::Parts`]): the bits of those its
+    /// elements hold, handed to `download` and `measure`, so one stored form serves every set of
+    /// them; 0 for any other type.
+    pub held: u32,
     /// The type's own measure of difference between two elements; `None`: compared for
     /// equality only.
     pub measure: Option<Measure>,
@@ -255,9 +261,9 @@ impl Stored {
     pub fn new(
         words: usize,
         upload: fn(&Value) -> Vec<u32>,
-        download: fn(&[u32], Option<Value>) -> Value,
+        download: fn(&[u32], Option<Value>, u32) -> Value,
     ) -> Stored {
-        Stored { words, types: &[], shared: None, upload, download, measure: None, fields: &[], input_knobs: &[], form: None, elements: None, collect: None }
+        Stored { words, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, elements: None, collect: None }
     }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {

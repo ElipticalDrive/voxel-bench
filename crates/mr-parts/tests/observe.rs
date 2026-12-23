@@ -267,7 +267,10 @@ fn late_handle(lib: &Library, g: &Graph, k: usize, edits: f64) -> Option<usize> 
                 .inputs
                 .iter()
                 .zip(&args)
-                .map(|(inp, a)| Some((inp.stored?.download)(&named(got, a.as_deref()?)?.words, None)))
+                .map(|(inp, a)| {
+                    let s = inp.stored?;
+                    Some((s.download)(&named(got, a.as_deref()?)?.words, None, s.held))
+                })
                 .collect();
             let inputs: Vec<Option<&Value>> = stored.iter().map(|s| s.as_ref().or(Some(open))).collect();
             let out = mr_core::known::call(probe, &inputs).unwrap_or_else(|e| panic!("{edge}: {e}"));
@@ -374,7 +377,7 @@ fn an_open_edge_is_called_from_outside() {
                         .zip(&args)
                         .map(|(inp, a)| {
                             let o = named(&got, a.as_deref()?)?;
-                            Some((inp.stored?.download)(&o.words, None))
+                            inp.stored.map(|s| (s.download)(&o.words, None, s.held))
                         })
                         .collect();
                     let inputs: Vec<Option<&Value>> = args
@@ -548,7 +551,10 @@ fn probed(probe: &mr_core::Component, args: &[Option<String>], got: &[Output], o
         .inputs
         .iter()
         .zip(args)
-        .map(|(inp, a)| Some((inp.stored?.download)(&named(got, a.as_deref()?)?.words, None)))
+        .map(|(inp, a)| {
+            let s = inp.stored?;
+            Some((s.download)(&named(got, a.as_deref()?)?.words, None, s.held))
+        })
         .collect();
     let inputs: Vec<Option<&Value>> = stored.iter().map(|s| s.as_ref().or(Some(open))).collect();
     let out = mr_core::known::call(probe, &inputs).unwrap_or_else(|e| panic!("{e}"));

@@ -36,7 +36,8 @@ fn case(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb],
 
 fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[Rgb], pics: Textures, colours_out: Vec<impl Into<Rgb>>) -> Known {
     let colours_out: Vec<Rgb> = colours_out.into_iter().map(Into::into).collect();
-    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits });
+    let hits: Vec<Hit<Full>> = hits;
+    let hits = crate::edges::ray_query::laid::of(&hits);
     let list: materials::Value = Arc::new(colours.iter().map(|&colour| Material { colour: *colour }).collect());
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     Known {

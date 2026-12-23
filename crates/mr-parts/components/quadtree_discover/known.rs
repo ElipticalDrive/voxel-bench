@@ -9,7 +9,6 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera, Rays},
     camera_data::View,
-    field::{self, Field},
     ray_query::{self, Hit, Full, RayQuery},
     tiles::{self, Tile},
     voxel_volume::{self, Given},
@@ -69,7 +68,8 @@ fn frame(cam: camera::Value, volume: voxel_volume::Value, tiles: Vec<Tile>, chil
     let placed = |h: Hit<Full>| {
         if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]).with::<ray_query::Direction>(|| [0.0, 0.0, 1.0]) } else { h }
     };
-    let hits: field::Value<Hit<Full>> = Arc::new(Field { values: hits.map(placed).to_vec() });
+    let hits: Vec<Hit<Full>> = hits.map(placed).to_vec();
+    let hits = crate::edges::ray_query::laid::of(&hits);
     Frame {
         inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],
         expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))],

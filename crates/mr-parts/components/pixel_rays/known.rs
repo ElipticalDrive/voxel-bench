@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Rays},
-    field::{self, Field},
     ray_query::{self, Hit, Full, RayQuery},
 };
 use mr_core::known::{Expect, Frame, Known, given};
@@ -36,7 +35,8 @@ fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit<Ful
     let placed = |h: Hit<Full>| {
         if h == NEAR { h.with::<ray_query::Place>(|| [0.5, 0.5]).with::<ray_query::Direction>(|| [0.0, 0.0, 1.0]) } else { h }
     };
-    let want: field::Value<Hit<Full>> = Arc::new(Field { values: hits.into_iter().map(placed).collect() });
+    let want: Vec<Hit<Full>> = hits.into_iter().map(placed).collect();
+    let want = crate::edges::ray_query::laid::of(&want);
     Known { name, frames: vec![Frame { inputs: vec![given(cam), given(query), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 

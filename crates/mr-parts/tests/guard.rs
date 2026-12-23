@@ -489,7 +489,7 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
 /// A score of `name` (scalar on cpu) of 10 elements, `equal` of them equal, the others of kind
 /// `kind`, `steps` steps off where it has steps; at an end of a knob's range where `extreme`.
 fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extreme: bool) -> mr_core::check::Score {
-    let mut out = mr_core::check::Compared::new("out", &mr_core::Stored::new(1, |_| vec![], |_, _| Box::new(())));
+    let mut out = mr_core::check::Compared::new("out", &mr_core::Stored::new(1, |_| vec![], |_, _, _| Box::new(())));
     out.equal = equal;
     out.total = 10;
     if equal < 10 {

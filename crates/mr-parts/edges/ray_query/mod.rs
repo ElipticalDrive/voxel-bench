@@ -20,13 +20,12 @@
 //! (`$type.PORT`, fields by name: `t`, `cx`, `cy`, `cz`, each part's, `material`; a part not
 //! given is zero), and `$as.PORT.FROM(h)` keeps of a hit what PORT's holds.
 use std::collections::HashMap;
-use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::cone::{Cast, Cone};
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Category, Container, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, PickParts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
+use mr_core::{ApiType, Category, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
 
 pub use mr_core::{Members, Set};
 
@@ -117,29 +116,41 @@ impl ElementPart for Exit {
 /// a reader finds a place in what the triangle holds per corner without asking who made it.
 pub struct Weights;
 
+/// The value of [`Weights`]: the weights of the triangle's second and third corner and its id
+/// (laid out as its words: `#[repr(C)]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct Weighed(pub [f32; 2], pub u32);
+
+impl From<([f32; 2], u32)> for Weighed {
+    fn from((w, id): ([f32; 2], u32)) -> Weighed {
+        Weighed(w, id)
+    }
+}
+
 impl ElementPart for Weights {
     const PART: TypePart = TypePart {
         name: WEIGHTS,
         doc: "the weights of the second and third corner of the triangle met at the point met (the first's 1 - w1 - w2) and the triangle's id, its index in its list plus one; all zero (id 0) where no triangle was met; the weights compared in steps of 2^-24, as the place",
         needs: &[],
     };
-    type Value = ([f32; 2], u32);
-    const NONE: ([f32; 2], u32) = ([0.0; 2], 0);
+    type Value = Weighed;
+    const NONE: Weighed = Weighed([0.0; 2], 0);
     const FIELDS: &'static [(&'static str, Number)] = &[("w1", Number::F32), ("w2", Number::F32), ("id", Number::U32)];
     #[inline]
-    fn write(v: &([f32; 2], u32), out: &mut Vec<u32>) {
+    fn write(v: &Weighed, out: &mut Vec<u32>) {
         out.extend(v.0.map(f32::to_bits));
         out.push(v.1);
     }
     #[inline]
-    fn read(w: &[u32]) -> ([f32; 2], u32) {
-        ([f32::from_bits(w[0]), f32::from_bits(w[1])], w[2])
+    fn read(w: &[u32]) -> Weighed {
+        Weighed([f32::from_bits(w[0]), f32::from_bits(w[1])], w[2])
     }
     /// In steps of [`math::UNIT_STEP`], as the place ([`pair_steps`]): the weights are sums of
     /// products of the size of 1 rounded in its steps, so a weight near 0 (a point near an edge)
     /// counts by 1, not by its own finer steps. The weights in another triangle are not compared:
     /// the hit tells another triangle met (its measure, [`WRONG_TRIANGLE`]).
-    fn differ(a: &([f32; 2], u32), b: &([f32; 2], u32)) -> Option<Difference> {
+    fn differ(a: &Weighed, b: &Weighed) -> Option<Difference> {
         if a.1 != b.1 {
             return None;
         }
@@ -343,16 +354,28 @@ pub type Exiting = mr_core::Has<Orientation, mr_core::Not<Direction, mr_core::No
 pub type Exiting =
     mr_core::Has<Orientation, mr_core::Not<planted::Mark, mr_core::Not<Direction, mr_core::Not<Place, mr_core::Has<Exit, mr_core::Nil>>>>>;
 
-/// Where a ray first meets the world; `S`: the parts it holds ([`Set`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Where a ray first meets the world; `S`: the parts it holds ([`Set`]). Laid out as stated
+/// (`#[repr(C)]`, no padding: every field whole words), so a field of hits holding a set known at
+/// run time is laid out as this type of that set ([`laid`]).
+#[derive(Clone, Copy, PartialEq)]
+#[repr(C)]
 pub struct Hit<S = Plain> {
     /// Distance along the ray, in units of its direction.
     pub t: f32,
     /// The cell holding the point of the hit taken just behind the surface ([`cell_behind`]).
     pub cell: [i32; 3],
     pub material: u16,
+    /// Zero: the material's word filled.
+    pub pad: u16,
     /// The parts held ([`PARTS`]).
     pub parts: S,
+}
+
+impl<S: std::fmt::Debug> std::fmt::Debug for Hit<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Hit { t, cell, material, parts, .. } = self;
+        f.debug_struct("Hit").field("t", t).field("cell", cell).field("material", material).field("parts", parts).finish()
+    }
 }
 
 /// A miss: what a field of hits gives one past its end.
@@ -363,7 +386,7 @@ impl<S: Set> Default for Hit<S> {
 }
 
 impl<S: Set> Hit<S> {
-    pub(crate) const MISS: Hit<S> = Hit { t: 0.0, cell: [0; 3], material: 0, parts: S::NONE };
+    pub(crate) const MISS: Hit<S> = Hit { t: 0.0, cell: [0; 3], material: 0, pad: 0, parts: S::NONE };
 
     /// A hit, giving no part yet.
     #[inline]
@@ -382,7 +405,7 @@ impl<S: Members> Hit<S> {
     /// query asked with a set ([`Finds::find`]) makes.
     #[inline]
     pub fn of(none: S, t: f32, cell: [i32; 3], material: u16) -> Hit<S> {
-        Hit { t, cell, material, parts: none }
+        Hit { t, cell, material, pad: 0, parts: none }
     }
     /// A miss holding the parts `none` holds.
     #[inline]
@@ -416,7 +439,7 @@ impl<S: Members> Hit<S> {
     /// As the set of `none`: the parts both hold kept.
     #[inline]
     pub fn kept_in<P: Members>(self, none: P) -> Hit<P> {
-        Hit { t: self.t, cell: self.cell, material: self.material, parts: self.parts.keep_in(none) }
+        Hit { t: self.t, cell: self.cell, material: self.material, pad: 0, parts: self.parts.keep_in(none) }
     }
 }
 
@@ -430,8 +453,8 @@ pub(crate) fn placed_along<S: Set>(hits: Vec<Hit<S>>, rays: &[Ray]) -> Vec<Hit<S
 /// What a caster's hits hold of `query`'s first hit along `ray` (a miss: none), giving what the
 /// caster gives where held ([`Hit::placed`]): every caster of rays the same way.
 #[inline]
-pub(crate) fn cast_placed<I: Set, O: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Cast, tmax: f32) -> Hit<O> {
-    query.cast(ray, tmax).map_or(Hit::MISS, |h| h.to::<O>().placed(ray))
+pub(crate) fn cast_placed<I: Members, O: Members, Q: Finds + ?Sized>(query: &Q, ray: &Cast, tmax: f32, (asks, gives): (I, O)) -> Hit<O> {
+    query.find(ray, tmax, asks).map_or(Hit::miss(gives), |h| h.kept_in(gives).placed(ray))
 }
 
 /// The output of hits `hits` of a caster: stating it gives what every caster gives itself
@@ -508,7 +531,7 @@ pub(crate) use after_first;
 /// none), a voxel face's axis given as `[0, 0, -1]` (all zero: none).
 pub(crate) const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: u16) -> Hit<Full> {
     let n = [normal[0] as f32, normal[1] as f32, normal[2] as f32];
-    Hit { t, cell, material, parts: mr_core::Has(n, <declared!(after_first) as Set>::NONE) }
+    Hit { t, cell, material, pad: 0, parts: mr_core::Has(n, <declared!(after_first) as Set>::NONE) }
 }
 
 /// How far behind the surface, along the ray (in units of length), the point naming a hit's
@@ -662,16 +685,11 @@ struct Words {
     empty: &'static [(&'static str, &'static str)],
 }
 
-/// The fields of the parts a set holds.
-struct FieldsOf;
-
-impl PickParts for FieldsOf {
-    type Out = Vec<(&'static str, Number)>;
-    fn make<S: Set>(self) -> Self::Out {
-        let mut out = vec![];
-        S::fields(&mut out);
-        out
-    }
+/// The fields of the parts set in `held`.
+fn fields_held(held: u32) -> Vec<(&'static str, Number)> {
+    let mut out = vec![];
+    Full::fields_held(held, &mut out);
+    out
 }
 
 /// [`Words`] of the set holding the parts set in `held`, made once.
@@ -682,7 +700,7 @@ fn words(held: u32) -> Words {
         let names: Vec<&str> = PARTS.iter().enumerate().filter(|(k, _)| held >> k & 1 == 1).map(|(_, p)| p.name).collect();
         let name: &'static str = if names.is_empty() { "Hit" } else { Box::leak(format!("Hit_{}", names.join("_")).into_boxed_str()) };
         let head = [("t", Number::F32), ("cx", Number::I32), ("cy", Number::I32), ("cz", Number::I32)];
-        let all: Vec<(&str, Number)> = head.into_iter().chain(pick(held, FieldsOf)).chain([("material", Number::U32)]).collect();
+        let all: Vec<(&str, Number)> = head.into_iter().chain(fields_held(held)).chain([("material", Number::U32)]).collect();
         let fields: Vec<Field> = all.iter().enumerate().map(|(word, &(name, number))| Field { name, word, number }).collect();
         let wgsl = |n: Number| match n {
             Number::F32 => "f32",
@@ -699,8 +717,7 @@ fn words(held: u32) -> Words {
 }
 
 impl<S: Set> Element for Hit<S> {
-    const CATEGORY: Category =
-        Category::new("hits", "Where along a ray it met something, what and the place.");
+    const CATEGORY: Category = HITS;
     const WORDS: usize = 5 + S::WORDS;
     // Stated per set by its port ([`Words`]).
     const TYPES: &'static [ApiType] = &[];
@@ -718,6 +735,7 @@ impl<S: Set> Element for Hit<S> {
             cell: [w[1] as i32, w[2] as i32, w[3] as i32],
             parts: S::read(&w[4..]),
             material: w[4 + S::WORDS] as u16,
+            pad: 0,
         }
     }
     /// A wrong cell (another cell or material, or a hit for a miss); else each part held in its
@@ -738,38 +756,23 @@ impl<S: Set> Element for Hit<S> {
     });
 }
 
-/// `make` made with the set of the declared parts holding those set in `held`.
-pub fn pick<M: PickParts>(held: u32, make: M) -> M::Out {
-    mr_core::pick_parts::<Full, M>(held, make)
-}
-
 /// The bits of the parts the value on output `output` holds, as its node's knobs say.
 pub(crate) fn held_out(k: &Knobs, output: usize) -> u32 {
     PARTS.iter().enumerate().filter(|(_, p)| k.output_holds(output, p.name)).fold(0, |m, (b, _)| m | 1 << b)
-}
-
-/// The bits of the parts the value on input `input` holds, as its node's knobs say.
-pub(crate) fn held_in(k: &Knobs, input: usize) -> u32 {
-    PARTS.iter().enumerate().filter(|(_, p)| k.input_holds(input, p.name)).fold(0, |m, (b, _)| m | 1 << b)
-}
-
-/// A node object whose code is generic over the parts its hits hold ([`run`]).
-pub trait Holding {
-    /// Its call, its hits holding `S`.
-    fn run<S: Set>(&mut self, io: &mut Io);
 }
 
 /// The hits of a scatter and their distances (infinite for a miss): `landed` of each item (its
 /// index, the item count, the item, a list to fill with the pixel, the distance and the hit of
 /// each pixel it lands on) over `size` pixels, the nearest hit per pixel winning, of equally
 /// near ones the first.
-pub(crate) fn nearest_wins<S: Set, T>(
+pub(crate) fn nearest_wins<S: Members, T>(
+    gives: S,
     size: usize,
     items: impl ExactSizeIterator<Item = T>,
     mut landed: impl FnMut(u32, u32, T, &mut Vec<(u32, f32, Hit<S>)>),
 ) -> (Vec<Hit<S>>, Vec<f32>) {
     let mut near = vec![f32::INFINITY; size];
-    let mut values = vec![Hit::<S>::MISS; size];
+    let mut values = vec![Hit::miss(gives); size];
     let mut list = vec![];
     let count = items.len() as u32;
     for (i, item) in items.enumerate() {
@@ -786,12 +789,13 @@ pub(crate) fn nearest_wins<S: Set, T>(
 /// The hits of a descent over tiles: `step` of each item (its index, the item count, the item,
 /// a list for the children it gives, a list for the pixel and the hit of each pixel it
 /// settles) over `size` pixels; the children and the hits (the last landed on a pixel wins).
-pub fn settled<S: Set, T, C>(
+pub fn settled<S: Members, T, C>(
+    gives: S,
     size: usize,
     items: impl ExactSizeIterator<Item = T>,
     mut step: impl FnMut(u32, u32, T, &mut Vec<C>, &mut Vec<(u32, f32, Hit<S>)>),
 ) -> (Vec<C>, Vec<Hit<S>>) {
-    let mut values = vec![Hit::<S>::MISS; size];
+    let mut values = vec![Hit::miss(gives); size];
     let (mut children, mut landed) = (vec![], vec![]);
     let count = items.len() as u32;
     for (i, item) in items.enumerate() {
@@ -810,20 +814,6 @@ pub(crate) fn put_distances(io: &mut Io, near: &[f32]) {
     }
 }
 
-/// Runs `node` with its hits holding the parts set in `held`.
-pub fn run<N: Holding>(node: &mut N, held: u32, io: &mut Io) {
-    pick(held, Running(node, io))
-}
-
-struct Running<'a, 'b, N>(&'a mut N, &'a mut Io<'b>);
-
-impl<N: Holding> PickParts for Running<'_, '_, N> {
-    type Out = ();
-    fn make<S: Set>(self) {
-        self.0.run::<S>(self.1)
-    }
-}
-
 /// Hits as a family of elements stating the parts ([`PARTS`]): a container of hits (a field of
 /// them, one per pixel) holds the hits holding what its readers read.
 pub struct Hits;
@@ -831,24 +821,38 @@ pub struct Hits;
 impl Family for Hits {
     const PARTS: &'static [TypePart] = PARTS;
     type Shape = Full;
-    type Of<S: Set> = Hit<S>;
-    fn port<C: Container>(held: u32) -> Port {
-        pick(held, HitsPort::<C>(PhantomData))
-    }
-    fn to<A: Set, B: Set>(e: &Hit<A>) -> Hit<B> {
-        e.to()
+    const CATEGORY: Category = HITS;
+    fn port(held: u32) -> Port {
+        let w = words(held);
+        let stored = Stored {
+            types: w.types,
+            fields: w.fields,
+            measure: Some(measure),
+            held,
+            ..Stored::new(w.fields.len(), upload_field, download_field)
+        };
+        let port = Port::of::<laid::Value>("")
+            .code("scalar", concat!(module_path!(), "::laid::{view, at, len, collect, scattered, narrow, to}"))
+            .stored(stored)
+            .splits::<laid::HitField>();
+        if PARTS.iter().position(|p| p.name == PLACE).is_some_and(|b| held & 1 << b != 0) {
+            return port.code("wgsl", PLACE_WGSL).code("wgsl", SIDE_WGSL);
+        }
+        port
     }
 }
 
-impl<S: Set> mr_core::InFamily for Hit<S> {
-    type Family = Hits;
-    type Set = S;
-    fn of(&self) -> &Hit<S> {
-        self
-    }
-    fn from(e: Hit<S>) -> Hit<S> {
-        e
-    }
+/// What a hit is.
+const HITS: Category = Category::new("hits", "Where along a ray it met something, what and the place.");
+
+/// A field of hits in its stored form ([`laid::HitField::stored`]).
+fn upload_field(v: &mr_core::Value) -> Vec<u32> {
+    v.downcast_ref::<laid::Value>().expect("a field of hits").stored()
+}
+
+/// The field of hits holding the parts set in `held` of its stored form.
+fn download_field(words: &[u32], _: Option<mr_core::Value>, held: u32) -> mr_core::Value {
+    Box::new(Arc::new(laid::HitField::from_stored(held, words)) as laid::Value)
 }
 
 /// Hit `e` as one holding the parts of `B`, for built code whose reader takes fewer parts than
@@ -857,21 +861,29 @@ pub fn to<A: Set, B: Set>(e: &Hit<A>) -> Hit<B> {
     e.to()
 }
 
-struct HitsPort<C>(PhantomData<C>);
+/// The hit holding the parts set in `held` of its stored words.
+fn stored_hit(w: &[u32], held: u32) -> Hit<Held> {
+    let none = Hit::of(Held::new(held), f32::from_bits(w[0]), [w[1] as i32, w[2] as i32, w[3] as i32], w[w.len() - 1] as u16);
+    Hit { parts: Full::read_held(held, &w[4..], none.parts), ..none }
+}
 
-impl<C: Container> PickParts for HitsPort<C> {
-    type Out = Port;
-    fn make<S: Set>(self) -> Port {
-        let mut port = C::port::<Hit<S>>();
-        let w = words(S::BITS);
-        if let Some(s) = &mut port.stored {
-            (s.types, s.fields) = (w.types, w.fields);
-        }
-        if PARTS.iter().position(|p| p.name == PLACE).is_some_and(|b| S::BITS & 1 << b != 0) {
-            port = port.code("wgsl", PLACE_WGSL).code("wgsl", SIDE_WGSL);
-        }
-        port
+/// How two hits holding the parts set in `held` differ, by their stored words: a wrong cell
+/// (another cell or material, or a hit for a miss); else each part held in its own measure
+/// ([`ElementPart::differ`]), and t in rounding steps; where t is the same, another triangle
+/// named ([`WRONG_TRIANGLE`]; at another t it follows from the t).
+fn measure(a: &[u32], b: &[u32], held: u32) -> Vec<Difference> {
+    let (a, b) = (stored_hit(a, held), stored_hit(b, held));
+    if a.cell != b.cell || a.material != b.material {
+        return vec![Difference { kind: WRONG_CELL, steps: None }];
     }
+    let mut out = vec![];
+    Full::differ_held(held, &a.parts, &b.parts, &mut out);
+    if a.t.to_bits() != b.t.to_bits() {
+        out.push(Difference { kind: "t", steps: Some(rounding_steps(a.t, b.t)) });
+    } else if a.part::<Weights>().1 != b.part::<Weights>().1 {
+        out.push(Difference { kind: WRONG_TRIANGLE, steps: None });
+    }
+    out
 }
 
 /// What a ray query answers, as its callers ask it: the first hit with `0 <= t <= tmax`, if any,
@@ -969,10 +981,20 @@ pub fn put<Q: Finds + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
 /// `holdings!(NAME<GENERICS>(ARGS) -> R; [FEATURES])`: the features it supports inside itself
 /// stated as `featured!` states them (`crate::featured`), a `Holds` per set of them in their
 /// modules, `F` fixed too, the generic `NAME` given the set of features last.
+/// `holdings!(NAME<GENERICS>(ARGS) -> R; sets)`: of a function making hits, the generic `NAME`
+/// given the sets as values last (`(I::NONE, O::NONE)`; a node's own `call` gives the sets its
+/// knobs hold, [`Held`]), so its code is one instance for every set where the set is known at
+/// run time and each choice a constant where built.
 /// `..; const [KNOBS]` last: per knob needing recompilation named, a constant of `Holds` of that
 /// name (`Holds<I, O, KNOB..>`, a whole number) its ARGS may name (`node: &Node<F, headroom>`), its
 /// value the knob's reaching the node ([`holdings_code`] stating the same names).
 macro_rules! holdings {
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; sets $(; const [$($k:ident),*])?) => {
+        pub mod holds {
+            $crate::edges::ray_query::declared!(holdings_names);
+            $crate::edges::ray_query::holdings_leaf!([super::] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; [$($($k),*)?] } sets);
+        }
+    };
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)? $(; const [$($k:ident),*])?) => {
         pub mod holds {
             $crate::edges::ray_query::declared!(holdings_names);
@@ -1046,6 +1068,22 @@ pub(crate) use holdings_parts;
 
 /// The type `Holds<I, O>` of [`holdings`] and what its module re-exports.
 macro_rules! holdings_leaf {
+    // Making hits: the generic given the sets as values last, `(I::NONE, O::NONE)`.
+    ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?; [$($k:ident),*] } sets) => {
+        #[allow(unused_imports)]
+        pub use $($up)* *;
+        /// The element function with the query's hits holding `I` and its own `O`.
+        #[allow(dead_code, non_upper_case_globals)]
+        pub struct Holds<I, O $(, const $k: u32)*>(std::marker::PhantomData<(I, O)>);
+        #[allow(non_upper_case_globals)]
+        impl<I: mr_core::Set, O: mr_core::Set $(, const $k: u32)*> Holds<I, O $(, $k)*> {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn $f<$($g: $b + ?Sized),*>($($a: $t),*) $(-> $r)? {
+                $($up)* $f($($a,)* (<I as mr_core::Set>::NONE, <O as mr_core::Set>::NONE))
+            }
+        }
+    };
     // With features: `F` fixed too, the generic given the set of features last.
     ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?; [$($k:ident),*] }
         { [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] }) => {
@@ -1161,37 +1199,18 @@ fn misses() -> mr_core::Value {
     Box::new(Arc::new(Misses) as Value)
 }
 
-/// A list of hits holding `S` as words (the stored form of what a query answers with).
-fn upload<S: Set>(v: &mr_core::Value) -> Vec<u32> {
-    let mut out = vec![];
-    v.downcast_ref::<Vec<Hit<S>>>().expect("a list of hits").iter().for_each(|h| h.write(&mut out));
-    out
-}
-
-fn download<S: Set>(words: &[u32], _: Option<mr_core::Value>) -> mr_core::Value {
-    Box::new(words.chunks(Hit::<S>::WORDS).map(Hit::<S>::read).collect::<Vec<_>>())
-}
-
-/// The query port of each set held.
-struct QueryPort;
-
-impl PickParts for QueryPort {
-    type Out = Port;
-    fn make<S: Set>(self) -> Port {
-        let w = words(S::BITS);
-        let hits = Stored { types: w.types, fields: w.fields, measure: mr_core::measure_of::<Hit<S>>(), ..Stored::new(Hit::<S>::WORDS, upload::<S>, download::<S>) };
-        Port::of::<Value>("")
-            .code("scalar", concat!(module_path!(), "::{open, narrow, to}"))
-            .code("wgsl", WGSL)
-            .code("wgsl", SIDE_WGSL)
-            .code("wgsl", PLACE_WGSL)
-            .element(hits)
-            .empty(mr_core::Empty { native: misses, code: words(S::BITS).empty, offers: &[] })
-    }
-}
-
+/// The query port of the set holding the parts set in `held`; the stored form of what it
+/// answers with a list of hits, as a field of them.
 fn query_variant(held: u32) -> Port {
-    pick(held, QueryPort)
+    let w = words(held);
+    let hits = Stored { types: w.types, fields: w.fields, measure: Some(measure), held, ..Stored::new(w.fields.len(), upload_field, download_field) };
+    Port::of::<Value>("")
+        .code("scalar", concat!(module_path!(), "::{open, narrow, to}"))
+        .code("wgsl", WGSL)
+        .code("wgsl", SIDE_WGSL)
+        .code("wgsl", PLACE_WGSL)
+        .element(hits)
+        .empty(mr_core::Empty { native: misses, code: w.empty, offers: &[] })
         .category(Category::new(
             "ray queries",
             "Asked along a ray, answers with the first hit.",
@@ -1723,6 +1742,7 @@ pub(crate) mod mixed;
 #[cfg(feature = "planted")]
 pub(crate) mod batch;
 pub mod trees;
+pub mod laid;
 
 #[cfg(feature = "planted")]
 pub mod planted;
@@ -1731,7 +1751,7 @@ pub mod planted;
 /// alone; hits naming one triangle by their weights.
 #[test]
 fn a_hit_naming_another_triangle_is_told() {
-    let hit = |t: f32, w: f32, id: u32| Hit::<Full>::new(t, [0; 3], 1).with::<Weights>(|| ([w, 0.25], id));
+    let hit = |t: f32, w: f32, id: u32| Hit::<Full>::new(t, [0; 3], 1).with::<Weights>(|| Weighed([w, 0.25], id));
     let kinds = |a, b| (Hit::MEASURE.unwrap())(&a, &b).iter().map(|d| d.kind).collect::<Vec<_>>();
     assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.0, 0.25, 1)), [""; 0]);
     assert_eq!(kinds(hit(1.0, 0.25, 1), hit(1.0, 0.25, 2)), [WRONG_TRIANGLE]);

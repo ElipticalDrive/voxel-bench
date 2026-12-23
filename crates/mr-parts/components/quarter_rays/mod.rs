@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
-    field::{self, Field},
-    ray_query::{self, Hit, Set, RayQuery},
+    field,
+    ray_query::{self, Finds, Held, Hit, Members, laid},
     tiles::{self, Tile},
     voxel_volume,
 };
@@ -26,7 +26,7 @@ pub struct Node(u32);
 /// where the build gives them as their providers' own values) and its node's own `call` alike.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn quarter<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
+pub fn quarter<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
     _: &Node,
     _: u32,
     _: u32,
@@ -36,45 +36,40 @@ pub fn quarter<I: Set, O: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized>(
     tile: &Tile,
     children: &mut Vec<Tile>,
     hits: &mut Vec<(u32, f32, Hit<O>)>,
+    sets: (I, O),
 ) {
     let t = Tile { x0: tile.x0, y0: tile.y0, x1: tile.x1.min(screen[0]), y1: tile.y1.min(screen[1]) };
     if t.x0 >= t.x1 || t.y0 >= t.y1 {
         return;
     }
     if t.size() == [1, 1] {
-        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), 1000.0);
+        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), 1000.0, sets);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
         children.extend(t.quarters());
     }
 }
-ray_query::holdings!(quarter<C: Camera, Q: RayQuery<I>>(node: &Node, i: u32, count: u32,
+ray_query::holdings!(quarter<C: Camera, Q: Finds>(node: &Node, i: u32, count: u32,
     screen: [u32; 2], cam: &C, query: &Q, tile: &Tile, children: &mut Vec<Tile>,
-    hits: &mut Vec<(u32, f32, Hit<O>)>));
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        run::<S>(self, io)
-    }
-}
+    hits: &mut Vec<(u32, f32, Hit<O>)>); sets);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        run(self, io)
     }
 }
 
-fn run<O: Set>(node: &Node, io: &mut Io) {
+fn run(node: &Node, io: &mut Io) {
+    let held = Held::new(node.0);
     let cam: &camera::Value = io.input(0);
     let query = ray_query::input(io, 2);
     let tiles: &tiles::Value = io.input(3);
     let screen = io.extent;
-    let (children, values) = ray_query::settled::<O, _, _>(screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
-        quarter::<O, O, _, _>(node, i, count, screen, &**cam, &query, t, out, landed)
+    let (children, values) = ray_query::settled(held, screen[0] as usize * screen[1] as usize, tiles.iter(), |i, count, t, out, landed| {
+        quarter(node, i, count, screen, &**cam, &query, t, out, landed, (held, held))
     });
     io.put::<tiles::Value>(0, Arc::new(children));
-    io.put::<field::Value<Hit<O>>>(1, Arc::new(Field { values }));
+    io.put::<laid::Value>(1, Arc::new(laid::HitField::of(held.bits(), &values)));
 }
 
 pub fn component() -> Component {

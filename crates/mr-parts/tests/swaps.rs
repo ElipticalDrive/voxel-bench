@@ -336,7 +336,7 @@ impl DynNode for Inverting {
             let form = io.output(p).and_then(|v| forms.iter().find(|(ty, _)| *ty == std::any::Any::type_id(&**v)));
             if let (Some((_, Some(s))), Some(v)) = (form, io.output(p)) {
                 let words: Vec<u32> = (s.upload)(v).iter().map(|w| !w).collect();
-                io.put_value(p, (s.download)(&words, None));
+                io.put_value(p, (s.download)(&words, None, s.held));
             }
         }
     }

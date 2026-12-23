@@ -7,7 +7,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     the_world::{self, lighting::sky::{self, Lights}, materials::{self, levels::{self, Levels}, pictures::{self, Textures, Textured}}},
-    ray_query::{self, Direction, Footprint, Hit, Orientation, Place, Set},
+    ray_query::{self, Direction, Footprint, Held, Hit, Orientation, Place, laid},
 };
 use crate::image::Rgb;
 use mr_core::{
@@ -17,7 +17,7 @@ use mr_core::{
 pub fn node_type() -> NodeType {
     NodeType {
         doc: "Shades a view's hits with materials and lights.",
-        inputs: vec![EdgeOf::of::<materials::Value>(), EdgeOf::of::<field::Value<ray_query::Hit>>(), EdgeOf::of::<camera_data::View>(), EdgeOf::of::<sky::Lights>()],
+        inputs: vec![EdgeOf::of::<materials::Value>(), EdgeOf::of::<ray_query::laid::Value>(), EdgeOf::of::<camera_data::View>(), EdgeOf::of::<sky::Lights>()],
         outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
         form: &[MetaField::IS_COMPARED],
         ..Default::default()
@@ -60,7 +60,7 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
 /// The colour of the surface hit: the texel at the place on the side hit where its material has
 /// a picture there, else the material's colour.
 #[inline]
-pub(crate) fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>) -> Vec3 {
+pub(crate) fn surface<S: Members>(h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>) -> Vec3 {
     let at = || (ray_query::side(h.part::<Orientation>()), h.part::<Place>());
     pictures::surface(list, pics, h.material, at)
 }
@@ -70,7 +70,7 @@ pub(crate) fn surface<S: Set>(h: &Hit<S>, list: &[materials::Material], pics: Op
 /// held: level 0), the footprint in `f64` by its definition ([`levels::footprint64`]), level 0
 /// the nearest texel; without textures or levels [`surface`].
 #[inline]
-pub(crate) fn surface_seen<S: Set>(
+pub(crate) fn surface_seen<S: Members>(
     h: &Hit<S>, list: &[materials::Material], pics: Option<&Textures>, mips: Option<&Levels>,
 ) -> Vec3 {
     match (pics, mips) {
@@ -85,20 +85,20 @@ pub(crate) fn surface_seen<S: Set>(
     }
 }
 
-/// Runs a node's rows with hits holding `S`, made with the features `features`: `shade(px, hit,
-/// list, features, pictures)` per pixel, read from [`ports`], written to the output `colour`.
-pub fn run<S: Set, F: Members>(
-    io: &mut Io, features: F, shade: impl Fn([u32; 2], &Hit<S>, &[materials::Material], &F, Option<&Textures>) -> Rgb,
+/// Runs a node's rows, made with the features `features`: `shade(px, hit, list, features,
+/// pictures)` per pixel (the hit holding what its field holds), read from [`ports`], written to
+/// the output `colour`.
+pub fn run<F: Members>(
+    io: &mut Io, features: F, shade: impl Fn([u32; 2], &Hit<Held>, &[materials::Material], &F, Option<&Textures>) -> Rgb,
 ) {
-    let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
+    let hits: laid::Value = io.input::<laid::Value>(0).clone();
     let list: &materials::Value = io.input(2);
     let f = features.with::<sky::Lit>(|| *io.input::<Lights>(3));
     let pics = f.holds::<Textured>().then(|| &**io.input::<pictures::Value>(4));
     let (extent, rows) = (io.extent, io.rows);
-    let row = hits.rows(extent[0], rows);
     let w = extent[0] as usize;
-    let at = |px: [u32; 2]| &row[(px[1] - rows[0]) as usize * w + px[0] as usize];
-    let out = Field::from_fn(extent, rows, |px| shade(px, at(px), list, &f, pics));
+    let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);
+    let out = Field::from_fn(extent, rows, |px| shade(px, &at(px), list, &f, pics));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 

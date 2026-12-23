@@ -2,16 +2,16 @@
 //! t 1 to 5 (corners and centre, one a miss), the others junk that must not show; each of those
 //! takes its nearest neighbour; a row with a tie (the left one wins) and a column; one pixel.
 use crate::edges::camera_data::View;
-use crate::edges::field;
-use crate::edges::ray_query::{Full, Hit};
-use mr_core::known::Known;
+use crate::edges::ray_query::{Full, Hit, laid};
+use mr_core::known::{Expect, Frame, Known, given};
 
 fn hit(t: f32, x: i32) -> Hit<Full> {
     Hit::new(t, [x, 0, 0], 1).orientation(|| [0.0, 0.0, 1.0])
 }
 
 fn case(name: &'static str, w: u32, h: u32, hits: Vec<Hit<Full>>, filled: Vec<Hit<Full>>) -> Known {
-    field::map::case::<Hit<Full>, Hit<Full>, _>(name, View { w, h, ..View::EMPTY }, hits, filled)
+    let (input, want) = (given(laid::of(&hits)), Expect::stored(laid::of(&filled)));
+    Known { name, frames: vec![Frame { inputs: vec![input, given(View { w, h, ..View::EMPTY })], expect: vec![Some(want)] }] }
 }
 
 pub fn answers() -> Vec<Known> {

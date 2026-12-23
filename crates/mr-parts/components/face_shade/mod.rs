@@ -9,7 +9,7 @@ use crate::edges::{
     field,
     the_world::lighting::sky::{self, Lights},
     the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Set},
+    ray_query::{self, Hit, Orientation},
 };
 use mr_core::{Members, Component, DynNode, Io};
 use crate::image::Rgb;
@@ -18,7 +18,7 @@ use crate::nodes::shading;
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side; unlit, black and the colour as it is.
 #[inline]
-fn shade<O: Set, F: Members>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
+fn shade<O: Members, F: Members>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
     let surface = || shading::surface(h, list, pics);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
@@ -31,14 +31,14 @@ const WGSL: &str = shading::wgsl!(
     "c"
 );
 
-/// The node, made with the features `F`; its field: the parts its hits hold.
-pub struct Node(u32, mr_core::Chosen<holds::Features>);
+/// The node, made with the features its field holds.
+pub struct Node(mr_core::Chosen<holds::Features>);
 
 /// `colour` per pixel, for scalar code built together, its hits holding `O`, made with the
 /// features `F` (given last).
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn colour<O: Set, F: Members>(
+pub fn colour<O: Members, F: Members>(
     _: &Node, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
 ) -> Rgb {
     shade::<_, _>(h, list, &f, pics.map(|p| &**p))
@@ -48,17 +48,9 @@ ray_query::holdings!(colour<>(node: &Node, px: [u32; 2], extent: [u32; 2], h: &H
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        shading::run(io, self.0, |_, h, list, f, pics| shade::<_, _>(h, list, f, pics))
     }
 }
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        shading::run::<S, _>(io, self.1, |_, h, list, f, pics| shade::<_, _>(h, list, f, pics))
-    }
-}
-
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
@@ -72,7 +64,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         ..Component::new(
             "Colour from the material, times the light on the face's side; sky on a miss. Unlit: the material's colour, black on a miss.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), mr_core::made_with::<holds::Features>(k)))),
+            mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),
         )
     })
 }

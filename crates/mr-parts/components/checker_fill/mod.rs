@@ -11,10 +11,10 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data::{self, View},
-    field::{self, Field},
-    ray_query::{self, Hit, Set},
+    field,
+    ray_query::{self, Held, Hit, laid},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, PickParts, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// Whether pixel `px` is cast: x + y even.
 #[inline]
@@ -24,13 +24,13 @@ pub fn cast(px: [u32; 2]) -> bool {
 
 /// Whether `a` is nearer the eye than `b`: a hit before a miss, then the smaller t.
 #[inline]
-fn nearer<S: Set>(a: &Hit<S>, b: &Hit<S>) -> bool {
+fn nearer<S>(a: &Hit<S>, b: &Hit<S>) -> bool {
     a.material != 0 && (b.material == 0 || a.t < b.t)
 }
 
 /// The value of pixel `px` of a `screen` whose hits are `hits` (an index outside them a miss).
-pub fn filled<S: Set>(hits: &[Hit<S>], px: [u32; 2], screen: [u32; 2]) -> Hit<S> {
-    let at = |x: u32, y: u32| hits.get((y * screen[0] + x) as usize).copied().unwrap_or(Hit::MISS);
+pub fn filled<S: Copy, H: laid::Indexed<S> + ?Sized>(hits: &H, px: [u32; 2], screen: [u32; 2]) -> Hit<S> {
+    let at = |x: u32, y: u32| hits.hit((y * screen[0] + x) as usize);
     let [x, y] = px;
     if cast(px) {
         return at(x, y);
@@ -53,40 +53,20 @@ pub fn filled<S: Set>(hits: &[Hit<S>], px: [u32; 2], screen: [u32; 2]) -> Hit<S>
     if y + 1 < screen[1] {
         take(at(x, y + 1));
     }
-    best.unwrap_or(Hit::MISS)
+    best.unwrap_or(hits.miss())
 }
 
-pub struct Node {
-    /// The parts its input's hits hold.
-    held_in: u32,
-    /// The parts its output's hits hold.
-    held_out: u32,
-}
-
-/// Fills the rows asked with hits holding `S`, put holding the parts picked.
-struct Put<'a, 'b, S: Set>(&'a [Hit<S>], &'a mut Io<'b>);
-
-impl<S: Set> PickParts for Put<'_, '_, S> {
-    type Out = ();
-    fn make<O: Set>(self) {
-        let view: &View = self.1.input(1);
-        let screen = [view.w, view.h];
-        let field = Field::from_fn(self.1.extent, self.1.rows, |px| filled(self.0, px, screen).to::<O>());
-        self.1.put::<field::Value<Hit<O>>>(0, Arc::new(field));
-    }
-}
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: field::Value<Hit<S>> = io.input::<field::Value<Hit<S>>>(0).clone();
-        ray_query::pick(self.held_out, Put(&hits.values, io))
-    }
-}
+/// The parts its output's hits hold.
+struct Node(u32);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.held_in;
-        ray_query::run(self, held, io)
+        let hits: laid::Value = io.input::<laid::Value>(0).clone();
+        let view: &View = io.input(1);
+        let (screen, held) = ([view.w, view.h], Held::new(self.0));
+        let fill = |px| filled(&*hits, px, screen).kept_in(held);
+        let out = laid::HitField::from_fn(held, io.extent, io.rows, fill);
+        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 
@@ -105,7 +85,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The hits with the pixels of odd x + y filled from their neighbours: the nearest of those left, above, right and below.",
-            mr_core::node_maker(|k| Box::new(Node { held_in: ray_query::held_in(k, 0), held_out: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
         )
     }
 }
@@ -125,14 +105,14 @@ mod tests {
         //         -  5  -     (- not cast: what they hold is ignored)
         let junk = hit(0.5);
         let hits = [hit(1.0), junk, hit(3.0), junk, hit(5.0), junk];
-        let got: Vec<_> = (0..6).map(|i| filled(&hits, [i % 3, i / 3], [3, 2])).collect();
+        let got: Vec<_> = (0..6).map(|i| filled(&hits[..], [i % 3, i / 3], [3, 2])).collect();
         assert_eq!(got, [hit(1.0), hit(1.0), hit(3.0), hit(1.0), hit(5.0), hit(3.0)]);
         // A miss loses to a hit; equally near ones: the first of left, above, right, below.
         let hits = [Hit::MISS, junk, hit(2.0)];
-        assert_eq!(filled(&hits, [1, 0], [3, 1]), hit(2.0));
+        assert_eq!(filled(&hits[..], [1, 0], [3, 1]), hit(2.0));
         let (a, b) = (Hit::new(2.0, [1, 0, 0], 1), Hit::new(2.0, [2, 0, 0], 1));
-        assert_eq!(filled(&[a, junk, b], [1, 0], [3, 1]), a);
+        assert_eq!(filled(&[a, junk, b][..], [1, 0], [3, 1]), a);
         // No neighbour inside the frame never happens for a pixel not cast; one alone is cast.
-        assert_eq!(filled(&[junk], [0, 0], [1, 1]), junk);
+        assert_eq!(filled(&[junk][..], [0, 0], [1, 1]), junk);
     }
 }

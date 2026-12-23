@@ -10,16 +10,15 @@ use std::sync::Arc;
 use crate::edges::{
     faces::{self, Face},
     field,
-    ray_query::{self, Full, Hit, Orientation, Set},
+    ray_query::{self, Full, Hit, Members, Orientation, laid},
     voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// The parts its hits hold.
-pub struct Node(u32);
+pub struct Node;
 
 /// The face `h` meets, if it is a hit with an orientation.
-fn face<S: Set>(h: &Hit<S>) -> Option<Face> {
+fn face<S: Members>(h: &Hit<S>) -> Option<Face> {
     let n = h.part::<Orientation>();
     let mut a = 0;
     for b in 1..3 {
@@ -37,23 +36,31 @@ fn face<S: Set>(h: &Hit<S>) -> Option<Face> {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        let hits: &laid::Value = io.input(0);
+        let last: &faces::Value = io.input(1);
+        let volume: &voxel_volume::Value = io.input(2);
+        let mut out: Vec<Face> = vec![];
+        met(self, &**hits, last, &**volume, &laid::HitField::new(0, 0), &mut out);
+        io.put::<faces::Value>(0, Arc::new(out));
     }
 }
 
 /// The function `met`, for scalar code built together (one per holding of its hits and of the
 /// hits drawn: [`holds`]) and its node's own `call` alike: the set into `out`.
 #[inline]
-pub fn met<O: Set, I: Set, V: VoxelVolume + ?Sized>(
+pub fn met<O: Members, I: Members, H, D, V>(
     _: &Node,
-    hits: &field::Value<Hit<O>>,
+    hits: &H,
     last: &faces::Value,
     volume: &V,
-    _: &field::Value<Hit<I>>,
+    _: &D,
     out: &mut Vec<Face>,
-) {
-    for f in last.iter().copied().chain(hits.values.iter().filter_map(face)) {
+) where
+    H: laid::Indexed<O> + ?Sized,
+    D: laid::Indexed<I> + ?Sized,
+    V: VoxelVolume + ?Sized,
+{
+    for f in last.iter().copied().chain(hits.each().filter_map(|h| face(&h))) {
         if out.iter().any(|g| g.cell == f.cell && g.normal == f.normal) {
             continue;
         }
@@ -64,20 +71,8 @@ pub fn met<O: Set, I: Set, V: VoxelVolume + ?Sized>(
         }
     }
 }
-ray_query::holdings!(met<V: VoxelVolume>(node: &Node, hits: &field::Value<Hit<O>>,
-    last: &faces::Value, volume: &V, drawn: &field::Value<Hit<I>>, out: &mut Vec<Face>));
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let hits: &field::Value<Hit<S>> = io.input(0);
-        let last: &faces::Value = io.input(1);
-        let volume: &voxel_volume::Value = io.input(2);
-        let mut out: Vec<Face> = vec![];
-        let none = field::Field::<Hit<S>> { values: vec![] };
-        met(self, hits, last, &**volume, &Arc::new(none), &mut out);
-        io.put::<faces::Value>(0, Arc::new(out));
-    }
-}
+ray_query::holdings!(met<H: laid::Indexed<O>, D: laid::Indexed<I>, V: VoxelVolume>(node: &Node,
+    hits: &H, last: &faces::Value, volume: &V, drawn: &D, out: &mut Vec<Face>));
 
 pub fn component() -> Component {
     Component {
@@ -105,7 +100,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(answers),
         ..Component::new(
             "Reference: the faces of last and of this frame's hits, each once, each still exposed in the volume.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0)))),
+            mr_core::node_maker(|_| Box::new(Node)),
         )
     }
 }
@@ -118,7 +113,7 @@ fn answers() -> Vec<mr_core::known::Known> {
     let hit = |cell, n: [f32; 3]| Hit::<Full>::new(1.0, cell, 1).orientation(|| n);
     let volume: voxel_volume::Value = Arc::new(Given { bounds: ([-4; 3], [4; 3]), cells: vec![([0, 0, 0], 1), ([1, 0, 0], 2)] });
     let frame = |hits: Vec<Hit<Full>>, last: Vec<Face>, want: Vec<Face>| Frame {
-        inputs: vec![given(Arc::new(field::Field { values: hits })), given(Arc::new(last) as faces::Value), given(volume.clone()), given(Arc::new(field::Field::<Hit<Full>> { values: vec![] }))],
+        inputs: vec![given(laid::of(&hits)), given(Arc::new(last) as faces::Value), given(volume.clone()), given(laid::of::<Full>(&[]))],
         expect: vec![Some(faces::answers(want))],
     };
     vec![Known {

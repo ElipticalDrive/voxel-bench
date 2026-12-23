@@ -51,6 +51,8 @@
 //!   order, row by row; `scattered([w, h], impl FnMut(u32) -> Option<E>) -> V`, a scatter's
 //!   value, `f` giving what landed on each index of its grid (none: the type's empty value);
 //!   `len(&V) -> usize`, the number of items of a value a function runs over;
+//!   `view(&V) -> &W`, where stated, the form its built code reads a value in: every value
+//!   read is bound through it, so `at`, `len` and a function taking the whole value take `&W`;
 //! - a component giving open functions: per such function, `fn NAME(node, ARGS) -> V`, `V`
 //!   its own value of them (implementing its edge type's trait), ARGS as above (never at its
 //!   own index), but an input it calls taken by value, generic over its edge type's trait (the
@@ -270,7 +272,17 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     self.binds.push(b);
                     let k = self.binds.len() - 1;
                     let mutable = if get == "node_mut" { "mut " } else { "" };
-                    writeln!(self.pre, "    let {mutable}b{k} = g.{get}({k});").unwrap();
+                    // A type stating a `view` is read through it, as the form its code takes.
+                    let view = match b {
+                        Bind::Input(slot) if get != "value_if" => port_fn(self.plan, slot, "view").ok(),
+                        _ => None,
+                    };
+                    let got = match view {
+                        Some(view) if get == "input_if" => format!("g.{get}({k}).map({view})"),
+                        Some(view) => format!("{view}(g.{get}({k}))"),
+                        None => format!("g.{get}({k})"),
+                    };
+                    writeln!(self.pre, "    let {mutable}b{k} = {got};").unwrap();
                     k
                 }
             };
@@ -283,7 +295,9 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             let k = &b[1..];
             let got = if optional { "" } else { ".expect(\"a value this frame\")" };
             writeln!(self.pre, "    let n{k} = g.value_if({k}).map(|v| {narrow}(v, {taken}));").unwrap();
-            writeln!(self.pre, "    let n{k} = n{k}.as_ref().map(|v| v.downcast_ref().expect(\"narrowed\")){got};").unwrap();
+            let down = "v.downcast_ref().expect(\"narrowed\")";
+            let down = port_fn(self.plan, slot, "view").map_or(down.to_string(), |view| format!("{view}({down})"));
+            writeln!(self.pre, "    let n{k} = n{k}.as_ref().map(|v| {down}){got};").unwrap();
             format!("n{k}")
         }
         /// The value in `slot` as its reader's code takes it: the value bound there, or the
@@ -557,7 +571,7 @@ fn formed(plan: &Plan, n: usize, slot: usize, e: &str) -> String {
 }
 
 /// Gives `e`, its type the element `at` gives (what a fused writer's value is pinned by).
-const TYPED: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n";
+const TYPED: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V: ?Sized, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n";
 
 /// Shared libraries this process has loaded whose file name starts with `prefix`, with the
 /// inode each was mapped from.

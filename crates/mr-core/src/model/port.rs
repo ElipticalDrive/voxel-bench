@@ -427,10 +427,14 @@ impl Port {
     pub fn has_members(&self) -> bool {
         self.parts.as_ref().is_some_and(|p| p.members)
     }
-    /// The parts this port's type holds, as bits ([`Port::holding`]): which variant of its type
-    /// its Rust type is (none stated: 0).
+    /// The parts this port's type holds, as bits ([`Port::holding`]): those its stored form
+    /// states ([`Stored::held`]), else which variant of its type its Rust type is (none: 0).
     pub fn held(&self) -> u32 {
         let Some(parts) = &self.parts else { return 0 };
+        // A type of one Rust type for every set says the set in its stored form.
+        if let Some(s) = self.stored.filter(|s| s.held != 0) {
+            return s.held;
+        }
         (0..1u32 << parts.parts.len()).find(|&held| (parts.variant)(held).ty == self.ty).unwrap_or(0)
     }
     /// This port as the variant of its type holding the parts named `parts` (none: when its

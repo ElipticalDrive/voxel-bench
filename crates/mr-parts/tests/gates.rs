@@ -502,7 +502,7 @@ impl DynNode for Pass {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.1.holding(self.0).stored.unwrap();
         let words = (stored.upload)(io.value(0).expect("connected"));
-        io.put_value(0, (stored.download)(&words, None));
+        io.put_value(0, (stored.download)(&words, None, stored.held));
     }
 }
 
@@ -832,7 +832,7 @@ fn numbers(name: &'static str) -> Port {
         ..mr_core::Stored::new(
             1,
             |v| v.downcast_ref::<Vec<u32>>().expect("numbers").clone(),
-            |w, _| Box::new(w.to_vec()),
+            |w, _, _| Box::new(w.to_vec()),
         )
     })
 }

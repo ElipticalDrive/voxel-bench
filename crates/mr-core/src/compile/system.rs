@@ -30,7 +30,7 @@ impl DynNode for Carried {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.port.stored.expect("a carried value is stored");
         let whole = self.words.len() - self.words.len() % stored.words.max(1);
-        io.outputs[0] = Some((stored.download)(&self.words[..whole], None));
+        io.outputs[0] = Some((stored.download)(&self.words[..whole], None, stored.held));
     }
 
     fn takes_words(&self) -> bool {

@@ -5,7 +5,7 @@ mod known;
 mod mixed;
 
 use crate::edges::{
-    ray_query::{self, Allowed, Hit, Rules, Finds, Members},
+    ray_query::{self, Allowed, Finds, Hit, Members, Rules},
     voxel_volume::{self, VoxelVolume},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};

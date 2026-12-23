@@ -17,7 +17,7 @@ pub fn node_type() -> NodeType {
         doc: "Maps a view's colours to shown ones, led by each pixel's hit beside its colour and by the lights.",
         inputs: vec![
             EdgeOf::of::<field::Value<Rgb>>(),
-            EdgeOf::of::<field::Value<ray_query::Hit>>(),
+            EdgeOf::of::<ray_query::laid::Value>(),
             EdgeOf::of::<sky::Lights>(),
             EdgeOf::of::<camera_data::View>(),
         ],

@@ -25,20 +25,20 @@ use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
 use mr_core::{Members, Component, DynNode, Io, Ray, Set};
 
-/// The node, made with the features `F`; its fields: the parts its hits hold, the most surfaces
-/// met along one ray (`layers`).
-pub struct Node(u32, u32, mr_core::Chosen<holds::Features>);
+/// The node, made with the features `F`; its field: the most surfaces met along one ray
+/// (`layers`).
+pub struct Node(u32, mr_core::Chosen<holds::Features>);
 
 /// The colour of the pixel whose camera ray is `ray` and first hit `h`: shadow rays cast by
 /// `query`, the surfaces behind one letting light through met by `behind` (none: opaque).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q,
     pics: Option<&Textures>, behind: Option<&B>, layers: u32,
 ) -> Rgb {
     let shade = |h: &Hit<Full>, ray: &Ray| sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, pics);
-    let Some(behind) = behind else { return shade(&h.to(), ray) };
-    let mut met = vec![(h.to::<Full>(), *ray)];
+    let Some(behind) = behind else { return shade(&h.kept_in(Full::NONE), ray) };
+    let mut met = vec![(h.kept_in(Full::NONE), *ray)];
     while met.len() < layers as usize {
         let (h, ray) = met[met.len() - 1];
         if h.material == 0 || sunlit_shading::share(&h, pics) == [0.0; 3] {
@@ -65,7 +65,7 @@ fn shade<S: Set, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Size
 /// the ray leaves it.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
     node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
@@ -79,7 +79,7 @@ pub fn colour<O: Set, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Me
     pics: Option<&pictures::Value>,
 ) -> Rgb {
     let behind = f.holds::<Transparent>().then_some(query);
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p), behind, node.1).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p), behind, node.0).0)
 }
 ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
@@ -87,19 +87,10 @@ ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2]
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let held = self.0;
-        ray_query::run(self, held, io)
+        let layers = self.0;
+        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics, i.behind, layers));
     }
 }
-
-impl ray_query::Holding for Node {
-    fn run<S: Set>(&mut self, io: &mut Io) {
-        let layers = self.1;
-        sunlit_shading::run::<S>(io, self.2, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics, i.behind, layers));
-    }
-}
-
-
 
 pub fn component() -> Component {
     let sky = crate::edges::the_world::port("sky").reads("lighting.sky");
@@ -113,7 +104,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the surfaces along the ray listed through those letting light through, then composited back to front in f64, each shaded as the shadow reference shades a hit; opaque without transparency.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_in(k, 0), sunlit_shading::layers(k), mr_core::made_with::<holds::Features>(k)))),
+            mr_core::node_maker(|k| Box::new(Node(sunlit_shading::layers(k), mr_core::made_with::<holds::Features>(k)))),
         )
     })
 }

@@ -103,7 +103,7 @@ struct Words(Vec<u32>);
 
 fn words(name: &'static str) -> Port {
     let upload = |v: &Value| v.downcast_ref::<Words>().expect("words").0.clone();
-    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Words(w.to_vec())) };
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Words(w.to_vec())) };
     let category = Category::new("Words", "A planted list of words.").carrying(&[LOOK]);
     Port::of::<Words>(name).stored(Stored::new(1, upload, download)).category(category)
 }
