@@ -25,7 +25,7 @@ use std::{
 
 use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement};
 use mr_parts::{
-    chain::{Chain, Effect},
+    chain::Chain,
     flown::Pose,
     paced::Live,
     sink::{self, Sink},
@@ -90,7 +90,7 @@ pub struct Drive<'a> {
     pub want: Option<f64>,
     pub launch: Launch,
     /// The chain of post effects run on every frame's outputs ([`refine`]).
-    pub chain: &'a [Effect],
+    pub chain: &'a crate::chain::Setting,
 }
 
 /// The state of an open graph, always one of these.
@@ -159,7 +159,7 @@ struct Shares {
     /// Knobs to set before its next frame.
     knobs: Vec<Knob>,
     /// The chain of post effects run on its outputs.
-    chain: Vec<Effect>,
+    chain: crate::chain::Setting,
     /// This frame does not continue the last (the view or the world jumped): the chain's
     /// histories restart with it.
     jumped: bool,
@@ -211,7 +211,7 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob>, chain: Vec<Effect>, jumped: bool },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob>, chain: crate::chain::Setting, jumped: bool },
     Status,
     Stop,
 }
@@ -267,11 +267,13 @@ fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary:
     Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
 }
 
-/// `outputs` refined by the chain of `effects` (`chain` holding it as it runs, made anew when
-/// its effects change but for their knobs) given `whole`, the whole view: the chain's output
-/// takes the place and name of the output it refined, which follows as `NAME bare`. Where the
-/// chain holds no effect or is refused, `outputs` stay as they are.
-fn refine(chain: &mut Option<Chain>, effects: &[Effect], outputs: &mut Vec<Output>, whole: &[mr_core::InputValue]) -> Result<(), String> {
+/// `outputs` (`graph`'s) refined by the chain `setting` (`chain` holding it as it runs, made
+/// anew when its effects change but for their knobs, or the output it names) given `whole`, the
+/// whole view: the chain's output takes the place and name of the output it refined, which
+/// follows as `NAME bare`. Where the chain holds no effect or is refused, `outputs` stay as they
+/// are.
+fn refine(chain: &mut Option<Chain>, setting: &crate::chain::Setting, graph: &Graph, outputs: &mut Vec<Output>, whole: &[mr_core::InputValue]) -> Result<(), String> {
+    let effects = &setting.effects;
     if effects.is_empty() {
         *chain = None;
         return Ok(());
@@ -279,7 +281,7 @@ fn refine(chain: &mut Option<Chain>, effects: &[Effect], outputs: &mut Vec<Outpu
     let same = |c: &Chain| c.effects().iter().map(|e| &e.component).eq(effects.iter().map(|e| &e.component));
     // Knobs only set are set in the running chain, its histories kept; one back at its default
     // makes it anew.
-    let kept = |c: &Chain| same(c) && c.effects().iter().zip(effects).all(|(a, b)| a.knobs.iter().all(|k| b.knobs.iter().any(|l| l.0 == k.0)));
+    let kept = |c: &Chain| same(c) && c.output() == setting.refines.as_deref() && c.effects().iter().zip(effects).all(|(a, b)| a.knobs.iter().all(|k| b.knobs.iter().any(|l| l.0 == k.0)));
     match chain {
         Some(c) if kept(c) => {
             for (at, (a, b)) in c.effects().to_vec().iter().zip(effects).enumerate() {
@@ -288,11 +290,11 @@ fn refine(chain: &mut Option<Chain>, effects: &[Effect], outputs: &mut Vec<Outpu
                 }
             }
         }
-        _ => *chain = Some(Chain::new(mr_parts::library(), effects.to_vec())),
+        _ => *chain = Some(Chain::new(mr_parts::library(), effects.to_vec()).refining(setting.refines.as_deref())),
     }
     let c = chain.as_mut().expect("made above");
-    let at = c.refines(outputs).ok_or("no output of the graph is of the type its first effect refines")?;
-    let refined = c.frame(outputs, whole)?;
+    let at = c.refines(outputs)?;
+    let refined = c.frame(graph, outputs, whole)?;
     let name = outputs[at].name.clone();
     let bare = std::mem::replace(&mut outputs[at], Output { name, ..refined });
     outputs.push(Output { name: format!("{} bare", bare.name), ..bare });
@@ -362,7 +364,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, around: &Aroun
                     if let Some(c) = chain.as_mut().filter(|_| jumped) {
                         c.restart();
                     }
-                    let why = refine(&mut chain, &effects, outputs, &whole).err();
+                    let why = refine(&mut chain, &effects, graph, outputs, &whole).err();
                     if why.is_some() && why != refused {
                         shared.lock().got.said.extend(why.iter().map(|w| format!("the chain of post effects: {w}")));
                     }
@@ -541,7 +543,7 @@ impl Run {
             shown: shown.clone(),
             knobs: vec![],
             jumped: false,
-            chain: drive.chain.to_vec(),
+            chain: drive.chain.clone(),
             pace: Live::new(name, size, drive.cap, drive.want).expect("rates accepted before"),
             stop: false,
             asking: true,
@@ -748,7 +750,7 @@ pub struct Session {
     /// The outputs shown or used ([`Session::show`]).
     shown: Option<Vec<String>>,
     /// The chain of post effects its programs run on their outputs.
-    chain: Vec<Effect>,
+    chain: crate::chain::Setting,
     /// What was written last, per output.
     written: Vec<(String, String)>,
     /// The check under way, and how the last came out; another is to follow.
@@ -797,7 +799,7 @@ impl Session {
             rates: (drive.cap, drive.want),
             around: Arc::new(around.clone()),
             shown: None,
-            chain: drive.chain.to_vec(),
+            chain: drive.chain.clone(),
             written: vec![],
             checking: None,
             checked: None,
@@ -974,8 +976,8 @@ impl Session {
         {
             self.resize(size);
         }
-        if self.chain != drive.chain {
-            self.chain = drive.chain.to_vec();
+        if self.chain != *drive.chain {
+            self.chain = drive.chain.clone();
             for run in self.current.iter_mut().chain(&mut self.next) {
                 run.tell(|s| s.chain.clone_from(&self.chain));
             }

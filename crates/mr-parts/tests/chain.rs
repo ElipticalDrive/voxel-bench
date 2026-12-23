@@ -1,7 +1,9 @@
 //! The program's chain of post effects, run after a graph on its outputs: a tone curve run by the
 //! chain is the curve worked on the host, before and after its knob changes; each post effect fed
 //! by the spine runs by a chain after it, and each so is its reference run so; a type
-//! nothing given is of is refused by name; and a restart drops the history an effect holds.
+//! nothing given is of is refused by name; a restart drops the history an effect holds; and of
+//! two outputs of one type, each fed by its own view, the chain refines the one it names, given
+//! the view feeding it, and says which it could refine where it names none.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::{Component, Graph, Options};
@@ -14,6 +16,11 @@ const SIZE: [u32; 2] = [64, 40];
 /// on demand (the frame's number, 1, among them), which the chain drops where no effect reads
 /// it.
 fn view(g: &Graph) -> (String, InputElement, Vec<u32>) {
+    view_at(g, 1)
+}
+
+/// The view of [`view`] at the frame numbered `frame`.
+fn view_at(g: &Graph, frame: u32) -> (String, InputElement, Vec<u32>) {
     let mut sized = mr_parts::sized(g, SIZE).unwrap();
     assert_eq!(sized.len(), 1, "one view");
     let (name, element, _) = sized.remove(0);
@@ -22,7 +29,7 @@ fn view(g: &Graph) -> (String, InputElement, Vec<u32>) {
     let whole = port.holding(all);
     let spec = g.inputs.iter().find(|i| i.name == name).unwrap();
     let mut fields = spec.fields.clone();
-    fields.extend([("w".into(), SIZE[0] as f64), ("h".into(), SIZE[1] as f64), ("frame".into(), 1.0)]);
+    fields.extend([("w".into(), SIZE[0] as f64), ("h".into(), SIZE[1] as f64), ("frame".into(), frame as f64)]);
     let fields: Vec<_> = fields.into_iter().filter(|(f, _)| whole.stored.unwrap().fields.iter().any(|x| x.name == f)).collect();
     let words = mr_core::input::with_fields(&whole, None, &fields).unwrap().unwrap();
     (name, InputElement::given(&element.ty, &port, all), words)
@@ -92,7 +99,7 @@ fn a_tone_curve_is_the_curve_on_the_host() {
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(curve), &[("white", 4.0)])]);
     for white in [4.0f32, 1.5] {
         chain.set_knob(0, "white", white as f64).unwrap();
-        let toned = floats(&chain.frame(&given, &[view(&g)]).unwrap());
+        let toned = floats(&chain.frame(&g, &given, &[view(&g)]).unwrap());
         let w2 = white * white;
         let want: Vec<f32> = colours.iter().map(|&c| {
             let c = if c > 0.0 { c } else { 0.0 };
@@ -139,8 +146,8 @@ fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> 
     let seen = view(g);
     let mut all: Vec<InputElement> = given.iter().map(|o| InputElement { ty: o.ty.clone(), parts: o.parts.clone() }).collect();
     all.push(seen.1.clone());
-    let bound = mr_testing::rounding_bound(&lib, &chain.graph(&all)?);
-    let frames = (0..2).map(|_| chain.frame(given, std::slice::from_ref(&seen)).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
+    let bound = mr_testing::rounding_bound(&lib, &chain.graph(&all, chain.refines(given)?)?);
+    let frames = (0..2).map(|_| chain.frame(g, given, std::slice::from_ref(&seen)).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
     Ok((frames, bound))
 }
 
@@ -205,7 +212,7 @@ fn a_missing_type_is_refused_by_name() {
     let c = lib.component(&name).unwrap();
     let chain = Chain::new(lib, vec![Effect::new(&name, &[])]);
     let given = [InputElement::of(&refined(&c), &[]), view.clone()];
-    let refused = chain.graph(&given).unwrap_err();
+    let refused = chain.graph(&given, 0).unwrap_err();
     assert!(refused.contains(&format!("`{}`", others(&c)[0])), "{refused}");
 }
 
@@ -217,11 +224,92 @@ fn a_restart_drops_the_history_giving_a_fresh_chains_first_frame() {
     let g = graph("spine");
     let Some(given) = outputs(&g) else { return };
     let effects = || vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])];
-    let fresh = Chain::new(mr_parts::library(), effects()).frame(&given, &[view(&g)]).unwrap().words;
+    let fresh = Chain::new(mr_parts::library(), effects()).frame(&g, &given, &[view(&g)]).unwrap().words;
     let mut chain = Chain::new(mr_parts::library(), effects());
-    let frames: Vec<_> = (0..4).map(|_| chain.frame(&given, &[view(&g)]).unwrap().words).collect();
+    let frames: Vec<_> = (0..4).map(|_| chain.frame(&g, &given, &[view(&g)]).unwrap().words).collect();
     assert_ne!(frames[1], frames[0], "the history kept");
     assert_ne!(frames[3], fresh, "no jump: the history is used");
     chain.restart();
-    assert_eq!(chain.frame(&given, &[view(&g)]).unwrap().words, fresh, "after a jump: as fresh");
+    assert_eq!(chain.frame(&g, &given, &[view(&g)]).unwrap().words, fresh, "after a jump: as fresh");
+}
+
+/// `name` of `g`'s second copy in [`twice`].
+fn second(name: &str) -> String {
+    format!("{name}_2")
+}
+
+/// `g` beside a copy of itself, every name of the copy (nodes, input nodes, groups, outputs)
+/// [`second`]: two outputs of each type, each fed by its own view.
+fn twice(g: &Graph) -> Graph {
+    let mut copy = g.clone();
+    copy.nodes.iter_mut().for_each(|n| n.id = second(&n.id));
+    copy.inputs.iter_mut().for_each(|i| i.name = second(&i.name));
+    copy.groups.iter_mut().for_each(|gr| {
+        gr.name = second(&gr.name);
+        gr.members.iter_mut().for_each(|(_, e)| e.node = second(&e.node));
+    });
+    copy.edges.iter_mut().for_each(|e| (e.from.node, e.to.node) = (second(&e.from.node), second(&e.to.node)));
+    copy.outputs.iter_mut().for_each(|(n, e)| (*n, e.node) = (second(n), second(&e.node)));
+    let mut both = g.clone();
+    both.nodes.extend(copy.nodes);
+    both.inputs.extend(copy.inputs);
+    both.groups.extend(copy.groups);
+    both.edges.extend(copy.edges);
+    both.outputs.extend(copy.outputs);
+    both
+}
+
+/// Of two outputs of one type, each fed by its own view, the chain refines the one it names,
+/// given the view feeding it alone: an effect refining the spine's colours and reading the
+/// view's frame number (and nothing else but its history), run on [`twice`] the spine, the
+/// second copy's colours halved and its view at another frame, gives on each output named what
+/// the chain gives on that output and its view alone, and the two differ. Named none, it says
+/// the outputs it could refine; named one the graph lacks or of another type, it says so.
+#[test]
+fn of_two_outputs_of_one_type_the_named_one_is_refined_with_its_own_view() {
+    let g = graph("spine");
+    let Some(given) = outputs(&g) else { return };
+    let viewed = view(&g).1.ty;
+    let numbers = mr_parts::frame_numbers();
+    let numbered = |p: &mr_core::Port| numbers.iter().any(|f| f.ty == p.ty && p.reads.iter().any(|r| r.0 == f.part));
+    let refined = given_type(&g);
+    let reads_only_these = |c: &Component| c.inputs.iter().all(|i| [&refined, &viewed].contains(&&i.category_name()) || i.ty == c.outputs[0].ty);
+    let name = effect_where(|c| c.outputs[0].category_name() == refined && c.inputs.iter().any(numbered) && reads_only_these(c));
+    let halved = |o: &Output| {
+        let words: Vec<u32> = floats(o).iter().map(|f| (f * 0.5).to_bits()).collect();
+        Output { words: words.into(), ..o.clone() }
+    };
+    // The second copy's outputs: of the type refined, halved.
+    let others: Vec<Output> = given.iter().map(|o| if o.ty == refined { halved(o) } else { o.clone() }).collect();
+    let (first_view, other_view) = (view_at(&g, 1), view_at(&g, 3));
+    let both = twice(&g);
+    let mut all = given.clone();
+    all.extend(others.iter().map(|o| Output { name: second(&o.name), ..o.clone() }));
+    let second_view = (second(&other_view.0), other_view.1.clone(), other_view.2.clone());
+    let views = [first_view.clone(), second_view];
+    let alone = |outputs: &[Output], seen: &(String, InputElement, Vec<u32>)| {
+        Chain::new(mr_parts::library(), vec![Effect::new(&name, &[])]).frame(&g, outputs, std::slice::from_ref(seen)).unwrap().words
+    };
+    let shown = &given.iter().find(|o| o.ty == refined).unwrap().name;
+    let mut ran = vec![];
+    for (output, want) in [(shown.clone(), alone(&given, &first_view)), (second(shown), alone(&others, &other_view))] {
+        let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&name, &[])]).refining(Some(output.as_str()));
+        let made = chain.frame(&both, &all, &views).unwrap_or_else(|e| panic!("{name} on `{output}`: {e}"));
+        assert_eq!(made.words, want, "{name} on `{output}`: not as on it and its view alone");
+        ran.push(made.words);
+    }
+    assert_ne!(ran[0], ran[1], "{name}: the output named changes nothing");
+    let chain = |output: Option<&str>| Chain::new(mr_parts::library(), vec![Effect::new(&name, &[])]).refining(output);
+    let several = chain(None).frame(&both, &all, &views).unwrap_err();
+    assert!(several.contains("several") && several.contains(&format!("`{shown}`")) && several.contains(&format!("`{}`", second(shown))), "{several}");
+    let lacking = chain(Some("no_such_output")).frame(&both, &all, &views).unwrap_err();
+    assert!(lacking.contains("no output `no_such_output`"), "{lacking}");
+    let other = all.iter().find(|o| o.ty != refined).map(|o| o.name.clone());
+    if let Some(other) = other {
+        let wrong = chain(Some(other.as_str())).frame(&both, &all, &views).unwrap_err();
+        assert!(wrong.contains(&format!("`{other}` is a")), "{wrong}");
+    }
+    let none: Vec<Output> = all.iter().filter(|o| o.ty != refined).cloned().collect();
+    let missing = chain(None).frame(&both, &none, &views).unwrap_err();
+    assert!(missing.contains("no output") && !missing.contains("several"), "{missing}");
 }

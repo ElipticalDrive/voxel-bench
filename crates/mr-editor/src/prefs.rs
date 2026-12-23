@@ -219,7 +219,7 @@ pub struct Kept {
     /// The text form's notes saying all the canvas shows.
     pub notes_all: bool,
     /// The chain of post effects ([`crate::chain`]).
-    pub chain: Vec<crate::chain::Effect>,
+    pub chain: crate::chain::Setting,
 }
 
 impl Kept {
@@ -284,8 +284,7 @@ impl Kept {
                 continue;
             }
             let words: Vec<&str> = line.split_whitespace().collect();
-            if let Some(effect) = crate::chain::line(&words)? {
-                k.chain.push(effect);
+            if crate::chain::line(&mut k.chain, &words)? {
                 continue;
             }
             match words.as_slice() {

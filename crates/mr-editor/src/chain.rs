@@ -1,10 +1,28 @@
 //! The chain of post effects as the editor holds it: its own setting, not a graph's (no graph
 //! file holds it), kept with its other settings ([`crate::prefs::Kept::chain`]). It is the
 //! effects, in order, each a library component by its name with its knobs
-//! ([`mr_parts::chain::Effect`]); the changes the user makes to it are [`Change`]s, the same from
-//! the pane, a script and the kept lines.
+//! ([`mr_parts::chain::Effect`]), and the graph output it refines where it names one
+//! ([`Setting`]); the changes the user makes to it are [`Change`]s, the same from the pane, a
+//! script and the kept lines.
 use mr_core::{Graph, Library};
 pub use mr_parts::chain::Effect;
+
+/// The chain as the editor holds it: its effects, in order, and the graph output it refines by
+/// name (`None`: the only output of the type its first effect refines).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Setting {
+    pub effects: Vec<Effect>,
+    pub refines: Option<String>,
+}
+
+/// The chain holding nothing, the setting of a [`crate::session::Drive`] by default.
+static NONE: Setting = Setting { effects: Vec::new(), refines: None };
+
+impl Default for &Setting {
+    fn default() -> Self {
+        &NONE
+    }
+}
 
 /// A change of the chain.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,12 +35,14 @@ pub enum Change {
     Move(usize, usize),
     /// A knob of the effect at this place set, or (`None`) back at its default.
     Knob(usize, String, Option<f64>),
+    /// The graph output of this name refined, or (`None`) the only one of the type refined.
+    Refines(Option<String>),
 }
 
 impl Change {
     /// Reads `chain-add NAME`, `chain-remove N`, `chain-move N TO`, `chain-knob N KNOB VALUE`
-    /// (places counted from 0; the value `-`: back at its default); `None`: the words are no
-    /// change of the chain.
+    /// (places counted from 0; the value `-`: back at its default), `chain-refines OUTPUT` (`-`:
+    /// the only output of the type refined); `None`: the words are no change of the chain.
     pub fn parse(words: &[&str]) -> Result<Option<Change>, String> {
         let at = |w: &str| w.parse::<usize>().map_err(|_| format!("`{w}` is no place in the chain"));
         Ok(Some(match words {
@@ -34,14 +54,18 @@ impl Change {
                 let v = v.parse().ok().filter(|v: &f64| v.is_finite()).ok_or(format!("`{v}` is not a number"))?;
                 Change::Knob(at(a)?, knob.to_string(), Some(v))
             }
+            ["chain-refines", "-"] => Change::Refines(None),
+            ["chain-refines", output] => Change::Refines(Some(output.to_string())),
             _ => return Ok(None),
         }))
     }
 }
 
-/// `chain` changed by `change`; refused, unchanged, where a place is beyond its end or a
-/// component is not in `lib`.
-pub fn apply(chain: &mut Vec<Effect>, change: &Change, lib: &Library) -> Result<(), String> {
+/// `setting` changed by `change`; refused, unchanged, where a place is beyond its end or a
+/// component is not in `lib`. The output named is not held to a graph: the chain runs after
+/// every graph opened, and one giving no output of that name refuses it as it runs.
+pub fn apply(setting: &mut Setting, change: &Change, lib: &Library) -> Result<(), String> {
+    let chain = &mut setting.effects;
     let len = chain.len();
     let place = |at: usize| if at < len { Ok(at) } else { Err(format!("the chain has no effect at {at} (it holds {len})")) };
     match change {
@@ -60,26 +84,34 @@ pub fn apply(chain: &mut Vec<Effect>, change: &Change, lib: &Library) -> Result<
             knobs.retain(|(k, _)| k != knob);
             knobs.extend(value.map(|v| (knob.clone(), v)));
         }
+        Change::Refines(output) => setting.refines.clone_from(output),
     }
     Ok(())
 }
 
-/// The lines keeping `chain`: one `effect NAME KNOB=VALUE ...` per effect, in order.
-pub fn lines(chain: &[Effect]) -> String {
+/// The lines keeping `chain`: one `effect NAME KNOB=VALUE ...` per effect, in order, and
+/// `refines OUTPUT` where it names the output it refines.
+pub fn lines(chain: &Setting) -> String {
     let knobs = |e: &Effect| e.knobs.iter().map(|(k, v)| format!(" {k}={v}")).collect::<String>();
-    chain.iter().map(|e| format!("effect {}{}\n", e.component, knobs(e))).collect()
+    let effects = chain.effects.iter().map(|e| format!("effect {}{}\n", e.component, knobs(e)));
+    effects.chain(chain.refines.iter().map(|o| format!("refines {o}\n"))).collect()
 }
 
-/// Reads a line [`lines`] wrote; `None`: it is no effect's.
-pub fn line(words: &[&str]) -> Result<Option<Effect>, String> {
-    let ["effect", name, knobs @ ..] = words else { return Ok(None) };
+/// Reads a line [`lines`] wrote into `chain`; `false`: it is no line of the chain's.
+pub fn line(chain: &mut Setting, words: &[&str]) -> Result<bool, String> {
+    if let ["refines", output] = words {
+        chain.refines = Some(output.to_string());
+        return Ok(true);
+    }
+    let ["effect", name, knobs @ ..] = words else { return Ok(false) };
     let mut effect = Effect::new(name, &[]);
     for k in knobs {
         let (knob, v) = k.split_once('=').ok_or(format!("`{k}` is no KNOB=VALUE"))?;
         let v = v.parse().ok().filter(|v: &f64| v.is_finite()).ok_or(format!("`{v}` is not a number"))?;
         effect.knobs.push((knob.into(), v));
     }
-    Ok(Some(effect))
+    chain.effects.push(effect);
+    Ok(true)
 }
 
 /// Every component of `lib` a chain may hold, by name, with the type of its output carrying an
@@ -89,17 +121,20 @@ pub fn carriers(lib: &Library) -> Vec<(&'static str, String)> {
     lib.components().iter().filter_map(|(n, _)| Some((*n, carried(n)?))).collect()
 }
 
+/// The outputs of `graph`, by name, each with the name of its type (those of no known node's
+/// port left out).
+pub fn outputs(graph: &Graph, lib: &Library) -> Vec<(String, String)> {
+    let ty = |end: &mr_core::graph::End| {
+        let node = graph.nodes.iter().find(|n| n.id == end.node)?;
+        let c = lib.component(&node.component)?;
+        c.outputs.iter().find(|o| o.name == end.port).map(|o| o.category_name())
+    };
+    graph.outputs.iter().filter_map(|(name, end)| Some((name.clone(), ty(end)?))).collect()
+}
+
 /// Of `carriers`, the components the chain may take after `graph`: those refining a type one of
 /// the graph's outputs is of.
 pub fn offered<'a>(carriers: &'a [(&'static str, String)], graph: &Graph, lib: &Library) -> Vec<&'a (&'static str, String)> {
-    let given: Vec<String> = graph
-        .outputs
-        .iter()
-        .filter_map(|(_, end)| {
-            let node = graph.nodes.iter().find(|n| n.id == end.node)?;
-            let c = lib.component(&node.component)?;
-            c.outputs.iter().find(|o| o.name == end.port).map(|o| o.category_name())
-        })
-        .collect();
-    carriers.iter().filter(|(_, t)| given.contains(t)).collect()
+    let given = outputs(graph, lib);
+    carriers.iter().filter(|(_, t)| given.iter().any(|(_, g)| g == t)).collect()
 }

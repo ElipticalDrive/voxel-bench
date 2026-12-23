@@ -155,7 +155,7 @@ pub struct Editor {
     /// how the edges came out.
     pub notes_all: bool,
     /// The chain of post effects run after the graphs: the editor's own setting, no graph's.
-    pub chain: Vec<crate::chain::Effect>,
+    pub chain: crate::chain::Setting,
     /// What the editor has to say at its start.
     pub notice: Option<String>,
     pub log: Vec<Line>,
@@ -236,7 +236,7 @@ impl Default for Editor {
             hints: true,
             open_as_text: false,
             notes_all: false,
-            chain: vec![],
+            chain: crate::chain::Setting::default(),
             notice: None,
             log: vec![],
             said: 0,
@@ -356,7 +356,7 @@ impl Editor {
         let tour = self.tour.as_ref().is_some_and(|t| t.reads_outputs());
         // The chain of post effects may read any output, and its output and the bare one are
         // shown under the names of outputs it refined.
-        if tour && self.shown == Some(open.id) || !self.chain.is_empty() {
+        if tour && self.shown == Some(open.id) || !self.chain.effects.is_empty() {
             return None;
         }
         let tiled = |name: &str| self.view.narrowed.as_ref().is_none_or(|n| n.iter().any(|t| t.0 == open.id && t.1 == name));

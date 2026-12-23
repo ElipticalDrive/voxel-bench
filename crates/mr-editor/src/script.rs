@@ -39,6 +39,7 @@
 //! notes all
 //! chain-add a_component
 //! chain-knob 0 a_knob 0.5
+//! chain-refines an_output
 //! chain-move 0 0
 //! chain-remove 0
 //! preferences on
@@ -290,6 +291,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("chain-remove", "N", "the chain's Nth post effect taken out (from 0)"),
     ("chain-move", "N N", "the chain's post effect at the first place moved to the second"),
     ("chain-knob", "N NAME VALUE", "a knob of the chain's Nth post effect set (`-`: back at its default)"),
+    ("chain-refines", "OUTPUT or -", "the graph output the chain refines (`-`: the only output of the type its first effect refines)"),
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of GRAPH` shows that graph"),
     ("pick-also", "ITEM", "select another beside what is selected"),
     ("delete", "", "remove what is selected"),

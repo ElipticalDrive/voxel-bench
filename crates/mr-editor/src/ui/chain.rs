@@ -7,7 +7,7 @@ use mr_core::Library;
 
 use super::{inspector::rows, tip::Tip};
 use crate::{
-    chain::{Change, carriers, offered},
+    chain::{Change, carriers, offered, outputs},
     command::Command,
     editor::Editor,
 };
@@ -40,12 +40,34 @@ impl Chain {
                 }
             });
         });
-        let last = editor.chain.len().saturating_sub(1);
+        // The outputs of the shown graph of the type the first effect refines: the one named is
+        // refined, or else the only one.
+        let first = editor.chain.effects.first().and_then(|e| all.iter().find(|(n, _)| *n == e.component));
+        let given = editor.shown().map_or(vec![], |o| outputs(o.doc.graph(), lib));
+        if let Some((_, ty)) = first {
+            let named = editor.chain.refines.clone();
+            ui.horizontal(|ui| {
+                ui.label("refines");
+                let text = named.clone().unwrap_or("the only output of its type".into());
+                ComboBox::from_id_salt("chain refines").selected_text(text).show_ui(ui, |ui| {
+                    if ui.selectable_label(named.is_none(), "the only output of its type").clicked() {
+                        changes.push(Change::Refines(None));
+                    }
+                    for (name, _) in given.iter().filter(|(_, t)| t == ty) {
+                        let on = named.as_ref() == Some(name);
+                        if ui.selectable_label(on, name).tip(format!("a `{ty}`")).clicked() {
+                            changes.push(Change::Refines(Some(name.clone())));
+                        }
+                    }
+                });
+            });
+        }
+        let last = editor.chain.effects.len().saturating_sub(1);
         ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {
-            if editor.chain.is_empty() {
+            if editor.chain.effects.is_empty() {
                 ui.weak("The chain holds no effect: the graphs' outputs are shown as they are.");
             }
-            for (at, effect) in editor.chain.iter().enumerate() {
+            for (at, effect) in editor.chain.effects.iter().enumerate() {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{at}. {}", effect.component)).strong());

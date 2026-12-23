@@ -2,13 +2,14 @@
 //! the user chose, each with its knobs. The chain is the program's setting; no graph holds
 //! it. It is run as a program of its own, compiled from a graph made of the chain and of the
 //! types it is given: every effect's input that its output carries (the colour it refines)
-//! takes the effect before's output, the first effect's that of the graph output of its type (a
-//! reference's truth of its output is no value of the chain);
+//! takes the effect before's output, the first effect's that of the graph output the chain
+//! refines: the one it names, or else the only output of that type (a reference's truth of its
+//! output is no value of the chain);
 //! an input of the type its output gives, other than that one, is its history, its own output of
 //! the frame before over a late edge (so the chain's program holds it, one per effect); every
-//! other input takes the value of its type among the graph's outputs and the view, and where
-//! none is of it the chain is refused, naming the type. Nothing depends on which effects these
-//! are.
+//! other input takes the value of its type among the graph's outputs and the views feeding the
+//! output it refines (traced by the graph's edges), and where none is of it the chain is refused,
+//! naming the type. Nothing depends on which effects these are.
 //!
 //! Resampling to the display's resolution comes last in every chain; the library holds no resampling component yet, so nothing stands there.
 use mr_core::compile::Output;
@@ -49,7 +50,29 @@ type Given = (String, InputElement, Vec<u32>);
 pub struct Chain {
     lib: Library,
     effects: Vec<Effect>,
-    run: Option<(Vec<InputElement>, Program)>,
+    /// The graph output it refines, by name; `None`: the only one of the type it refines.
+    output: Option<String>,
+    /// The program running it, made for the types given and the place of the one refined.
+    run: Option<((Vec<InputElement>, usize), Program)>,
+}
+
+/// The input nodes of `graph` whose values reach its output `output`, traced back by its edges
+/// (through groups to their members); none where it has no such output.
+pub fn feeding(graph: &Graph, output: &str) -> Vec<String> {
+    let mut seen: Vec<String> = graph.outputs.iter().filter(|(n, _)| n == output).map(|(_, e)| e.node.clone()).collect();
+    let mut at = 0;
+    while let Some(name) = seen.get(at).cloned() {
+        at += 1;
+        let from_edges = graph.edges.iter().filter(|e| e.to.node == name).map(|e| &e.from.node);
+        let members = graph.groups.iter().filter(|g| g.name == name).flat_map(|g| g.members.iter().map(|(_, e)| &e.node));
+        for n in from_edges.chain(members) {
+            if !seen.contains(n) {
+                seen.push(n.clone());
+            }
+        }
+    }
+    seen.retain(|n| graph.inputs.iter().any(|i| i.name == *n));
+    seen
 }
 
 /// The name of the chain's input node of the `k`th value it is given.
@@ -68,7 +91,18 @@ pub const OUTPUT: &str = "refined";
 impl Chain {
     /// The chain of `effects` in this order, their components taken from `lib`.
     pub fn new(lib: Library, effects: Vec<Effect>) -> Chain {
-        Chain { lib, effects, run: None }
+        Chain { lib, effects, output: None, run: None }
+    }
+
+    /// The chain refining the graph output named `output`; `None`: the only one of the type its
+    /// first effect refines.
+    pub fn refining(self, output: Option<&str>) -> Chain {
+        Chain { output: output.map(Into::into), run: None, ..self }
+    }
+
+    /// The graph output it refines, by name, where it names one.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
     }
 
     /// The effects, in order.
@@ -93,24 +127,39 @@ impl Chain {
         Ok(())
     }
 
-    /// Which of `outputs` the chain refines: the one of the type its first effect refines; `None`
-    /// where it holds no effect or not one of `outputs` is of that type.
-    pub fn refines(&self, outputs: &[Output]) -> Option<usize> {
-        let c = self.lib.component(&self.effects.first()?.component)?;
-        let refined = carried(&c)?.carries[0];
-        let input = c.inputs.iter().find(|i| i.name == refined)?;
-        let ty = input.category_name();
+    /// Which of `outputs` the chain refines: the one it names, or else the only one of the type
+    /// its first effect refines; refused, saying why, where it holds no effect, the one it names
+    /// is not among them or not of that type, or not one or several are of that type (named).
+    pub fn refines(&self, outputs: &[Output]) -> Result<usize, String> {
+        let first = self.effects.first().ok_or("the chain holds no effect")?;
+        let c = self.lib.component(&first.component).ok_or(format!("no component `{}`", first.component))?;
+        let ty = carried(&c)
+            .and_then(|out| c.inputs.iter().find(|i| i.name == out.carries[0]))
+            .map(|i| i.category_name())
+            .ok_or(format!("`{}` gives no one output carrying an input", first.component))?;
+        if let Some(name) = &self.output {
+            let k = outputs.iter().position(|o| o.name == *name).ok_or(format!("the graph gives no output `{name}`"))?;
+            return match &outputs[k].ty {
+                t if *t == ty => Ok(k),
+                t => Err(format!("its output `{name}` is a `{t}`, not the `{ty}` `{}` refines", first.component)),
+            };
+        }
         let at: Vec<usize> = (0..outputs.len()).filter(|&k| outputs[k].ty == ty).collect();
         match at[..] {
-            [k] => Some(k),
-            _ => None,
+            [k] => Ok(k),
+            [] => Err(format!("no output of the graph is a `{ty}`, which `{}` refines", first.component)),
+            _ => {
+                let names: Vec<String> = at.iter().map(|&k| format!("`{}`", outputs[k].name)).collect();
+                Err(format!("several outputs of the graph are a `{ty}` ({}): name the one it refines", names.join(", ")))
+            }
         }
     }
 
     /// The graph running the chain on values of the types `given` (in this order, the input
-    /// nodes [`given_name`]), its output [`OUTPUT`]; refused when an effect is not in the library,
-    /// carries no input to its output, or needs a type nothing given is of (named).
-    pub fn graph(&self, given: &[InputElement]) -> Result<Graph, String> {
+    /// nodes [`given_name`]), the first effect refining the `first`th, its output [`OUTPUT`];
+    /// refused when an effect is not in the library, carries no input to its output, or needs a
+    /// type nothing given is of (named).
+    pub fn graph(&self, given: &[InputElement], first: usize) -> Result<Graph, String> {
         if self.effects.is_empty() {
             return Err("the chain holds no effect".into());
         }
@@ -142,7 +191,8 @@ impl Chain {
                         Some((_, was)) => {
                             return Err(format!("`{}` refines a `{ty}`, given a `{was}`", effect.component));
                         }
-                        None => of_type(&ty)?,
+                        None if given.get(first).is_some_and(|g| g.ty == ty) => inputs[first].into(),
+                        None => return Err(format!("`{}` refines a `{ty}`, given no such value", effect.component)),
                     }
                 } else if input.ty == out.ty {
                     node.read(input.name, node.out(out.name)).late();
@@ -159,23 +209,27 @@ impl Chain {
         s.graph_in(&self.lib)
     }
 
-    /// The chain run once on `outputs` (a graph's after a frame) and `views` (the values of the
-    /// inputs the program drives, each holding every part of its type: the whole view): the
-    /// last effect's output. Each is taken as the parts its
-    /// effects read, those besides dropped where it enters ([`mr_core::input::narrowed`]). The program is made at the
-    /// first frame and anew when the types given change (its histories then start again).
-    pub fn frame(&mut self, outputs: &[Output], views: &[Given]) -> Result<Output, String> {
+    /// The chain run once on `outputs` (`graph`'s after a frame) and `views` (the values of the
+    /// inputs the program drives, each holding every part of its type: the whole view), of
+    /// which those [`feeding`] the output it refines ([`Chain::refines`]) are given: the last
+    /// effect's output. Each is taken as the parts its effects read, those besides dropped where
+    /// it enters ([`mr_core::input::narrowed`]). The program is made at the first frame and anew
+    /// when the types given change (its histories then start again).
+    pub fn frame(&mut self, graph: &Graph, outputs: &[Output], views: &[Given]) -> Result<Output, String> {
+        let refined = self.refines(outputs)?;
+        let fed = feeding(graph, &outputs[refined].name);
         let mut given: Vec<Given> = outputs
             .iter()
             .map(|o| (o.name.clone(), InputElement { ty: o.ty.clone(), parts: o.parts.clone() }, o.words.to_vec()))
             .collect();
-        given.extend(views.iter().cloned());
+        given.extend(views.iter().filter(|v| fed.contains(&v.0)).cloned());
         let elements: Vec<InputElement> = given.iter().map(|g| g.1.clone()).collect();
-        if self.run.as_ref().is_none_or(|(was, _)| *was != elements) {
-            let graph = self.graph(&elements)?;
+        let made_for = (elements, refined);
+        if self.run.as_ref().is_none_or(|(was, _)| *was != made_for) {
+            let graph = self.graph(&made_for.0, refined)?;
             let program = Program::compile_with(&graph, &self.lib, Options::default())
                 .map_err(|e| e.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("; "))?;
-            self.run = Some((elements.clone(), program));
+            self.run = Some((made_for, program));
         }
         let (_, program) = self.run.as_mut().expect("made above");
         let read: Vec<String> = program.inputs().into_iter().map(|(name, _)| name).collect();

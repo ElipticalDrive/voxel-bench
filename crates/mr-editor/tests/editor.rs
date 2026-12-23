@@ -326,14 +326,14 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
         let held = numbers.iter().filter(|f| f.ty == port.ty).any(|f| element.parts.iter().any(|p| p == f.part));
         assert!(!held, "the spine reads the frame's number at `{}`: the test shows nothing", i.name);
     }
-    let chain = [mr_editor::chain::Effect::new(effect, &[])];
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
     let drive = Drive { chain: &chain, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
     let bare = format!("{shown} bare");
     let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
     let said = until(&mut s, &drive, "the chain's output", |s| value(s, &bare).is_some());
-    let refused: Vec<_> = said.iter().map(|w| w.text.clone()).filter(|w| w.contains("chain")).collect();
+    let refused: Vec<_> = said.iter().map(|w| w.text.clone()).filter(|w| w.contains("the chain of post effects")).collect();
     assert!(refused.is_empty(), "{effect}: {refused:?}");
     let (first, first_bare) = (value(&s, shown).unwrap(), value(&s, &bare).unwrap());
     assert_eq!(first.len(), first_bare.len());
@@ -357,7 +357,7 @@ fn setting_the_camera_restarts_the_chains_histories() {
         t == &ty && !numbered && c.inputs.iter().any(|i| i.ty == out.ty && i.name != out.carries[0])
     };
     let (effect, _) = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history");
-    let chain = [mr_editor::chain::Effect::new(effect, &[])];
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
     let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -1443,7 +1443,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
-    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, notes_all: true, chain: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])] };
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, notes_all: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()) } };
     assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
     // The directory is where the variable says.
     let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
@@ -2675,7 +2675,7 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
         app.editor.frame()
     };
     run(&mut app, &[format!("chain-add {knobbed}"), format!("chain-add {other}"), format!("chain-knob 0 {knob} 0.25"), "chain-move 0 1".into()]);
-    let effects = |app: &App| app.editor.chain.iter().map(|e| (e.component.clone(), e.knobs.clone())).collect::<Vec<_>>();
+    let effects = |app: &App| app.editor.chain.effects.iter().map(|e| (e.component.clone(), e.knobs.clone())).collect::<Vec<_>>();
     assert_eq!(effects(&app), [(other.to_string(), vec![]), (knobbed.to_string(), vec![(knob.to_string(), 0.25)])]);
     // Refused changes leave it as it was; no graph holds it.
     run(&mut app, &["chain-remove 2".into(), "chain-move 0 5".into(), "chain-add no_such_component".into()]);
@@ -2684,6 +2684,12 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
     run(&mut app, &[format!("chain-knob 1 {knob} -"), "chain-remove 0".into()]);
     assert_eq!(effects(&app), [(knobbed.to_string(), vec![])]);
     assert!(Command::parse("chain-knob 0 k nan").is_err() && Command::parse("chain-move x 0").is_err());
+    // The output it refines is named, and named no more.
+    run(&mut app, &["chain-refines lit".into()]);
+    assert_eq!(app.editor.chain.refines.as_deref(), Some("lit"));
+    run(&mut app, &["chain-refines -".into()]);
+    assert_eq!(app.editor.chain.refines, None);
+    assert_eq!(app.editor.shown().unwrap().doc.text(), graph);
 }
 
 /// A group ([`mr_core::groups`]) is kept by every edit, as text and across copying: what gives a
