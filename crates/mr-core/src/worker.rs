@@ -365,13 +365,13 @@ fn knobs_out(mut m: Out, knobs: &[Knob]) -> Out {
     m
 }
 
-fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
+pub(crate) fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
     (0..m.u64()?)
         .map(|_| Ok((m.str()?, m.str()?, m.f64()?)))
         .collect()
 }
 
-fn asking(knobs: &[Knob], inputs: &[InputValue], values: bool) -> Out {
+pub(crate) fn asking(knobs: &[Knob], inputs: &[InputValue], values: bool) -> Out {
     let mut m = knobs_out(Out::new().u32(SHOT), knobs).u64(inputs.len() as u64);
     for (name, element, words) in inputs {
         m = strings_out(m.str(name).str(&element.ty), &element.parts).words(words);
@@ -422,7 +422,7 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
     }
 }
 
-fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
+pub(crate) fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
     if m.u32()? == 0 {
         return Ok(Err(failure_in(m)?));
     }
@@ -454,7 +454,7 @@ fn count<T>(m: Out, items: &[T], put: impl FnMut(Out, &T) -> Out) -> Out {
     items.iter().fold(m.u64(items.len() as u64), put)
 }
 
-fn list<T>(m: &mut In, mut take: impl FnMut(&mut In) -> io::Result<T>) -> io::Result<Vec<T>> {
+pub(crate) fn list<T>(m: &mut In, mut take: impl FnMut(&mut In) -> io::Result<T>) -> io::Result<Vec<T>> {
     (0..m.u64()?).map(|_| take(m)).collect()
 }
 
@@ -803,17 +803,30 @@ pub fn serve_built<E: Into<Unmade>>(
 }
 
 /// The structure a worker's program was last built by; `None`: by none.
-type Built = Arc<Mutex<Option<Result<Reported, String>>>>;
+pub(crate) type Built = Arc<Mutex<Option<Result<Reported, String>>>>;
 
 fn serving(
     built: Built,
-    mut make: impl FnMut(&str) -> Result<Program, Unmade> + Send + 'static,
+    make: impl FnMut(&str) -> Result<Program, Unmade> + Send + 'static,
 ) -> Result<(), String> {
     let address = std::env::var(ADDRESS).map_err(|_| format!("{ADDRESS} is not set"))?;
     let cannot = |e: io::Error| format!("cannot connect to {address}: {e}");
     let mut stream = TcpStream::connect(&address).map_err(cannot)?;
     let _ = stream.set_nodelay(true);
     let source = In::receive(&mut stream).and_then(|mut m| m.str()).map_err(cannot)?;
+    answer(stream, &built, source, make);
+    Ok(())
+}
+
+/// Answers what is asked over `stream`, the program made with `make` from `source`, until the
+/// connection closes or a message is not understood: a worker's whole service, whoever opened
+/// the connection (the parent, or a caller from another machine, [`crate::far`]).
+pub(crate) fn answer(
+    mut stream: TcpStream,
+    built: &Built,
+    source: String,
+    mut make: impl FnMut(&str) -> Result<Program, Unmade> + Send + 'static,
+) {
     let renderer = Renderer::start("worker", move || make(&source));
     // A message that is not understood ends it: the caller is not what it expects.
     while let Ok(mut m) = In::receive(&mut stream) {
@@ -842,7 +855,7 @@ fn serving(
                 if renderer.status().wait().is_err() {
                     break;
                 }
-                let answer = match &*lock(&built) {
+                let answer = match &*lock(built) {
                     Some(Ok(r)) => report::graph_out(Out::new().u32(1), &r.graph).map(|m| count(m, &r.own, report::declared_out)),
                     Some(Err(e)) => Err(e.clone()),
                     None => Err("its program was built by no structure".into()),
@@ -877,5 +890,4 @@ fn serving(
             break;
         }
     }
-    Ok(())
 }

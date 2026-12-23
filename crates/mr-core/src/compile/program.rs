@@ -196,6 +196,9 @@ impl Program {
             };
             // The generic parts made for the types bound to them; the graph as given is kept.
             let given_graph = graph;
+            // What it is built from, as a far machine running its nodes is asked: only where it
+            // names one.
+            let far = graph.topology.far_machines().first().map(|_| crate::far::identity(graph, lib));
             let ((typed, made_with), unsplit) = crate::split::typed(graph, lib);
             refused.add(unsplit);
             let (graph, lib) = (&*typed, &*made_with);
@@ -215,7 +218,7 @@ impl Program {
             let featured = traced;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
             let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
-            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs));
+            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, far.as_deref()));
             let together = gated.together(&joined);
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());

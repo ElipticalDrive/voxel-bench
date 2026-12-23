@@ -147,11 +147,12 @@ impl Program {
     }
 
     /// After function `f` of node `n` ran: each slot it wrote over a grid knows that grid; a
-    /// value handed on knows the grid it was written over: a gate's its input's, an arriving
+    /// value handed on knows the grid it was written over: a gate's its input's (one from a far
+    /// machine has none here), an arriving
     /// one what its node says (`DynNode::extents`).
     pub(super) fn mark_extents(&mut self, n: usize, f: usize) {
         if self.hands_on.contains(&n)
-            && let (Some(from), &[to]) = (self.plan.nodes[n].bound[0], &self.plan.nodes[n].slots[..])
+            && let (Some(&Some(from)), &[to]) = (self.plan.nodes[n].bound.first(), &self.plan.nodes[n].slots[..])
         {
             self.slots[to].extent = self.slots[from].extent;
         }

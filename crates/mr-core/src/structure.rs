@@ -134,6 +134,7 @@ enum Source {
 
 struct MadeUnit {
     name: Option<String>,
+    machine: crate::Machine,
     devices: Vec<String>,
     cores: Option<usize>,
     driver: Option<usize>,
@@ -319,7 +320,7 @@ impl Structure {
     #[track_caller]
     pub fn unit(&self, devices: &[&str]) -> Unit<'_> {
         let all = &mut self.made.borrow_mut().units;
-        all.push(MadeUnit { name: None, devices: owned(devices), cores: None, driver: None, members: vec![], places: Places::made_at(Place::of_caller()) });
+        all.push(MadeUnit { name: None, machine: crate::Machine::This, devices: owned(devices), cores: None, driver: None, members: vec![], places: Places::made_at(Place::of_caller()) });
         Unit { of: self, at: all.len() - 1 }
     }
 
@@ -335,7 +336,7 @@ impl Structure {
         }
         let members = units.iter().map(|u| u.at).collect();
         let all = &mut self.made.borrow_mut().units;
-        all.push(MadeUnit { name: None, devices: vec![], cores: None, driver: None, members, places: Places::made_at(Place::of_caller()) });
+        all.push(MadeUnit { name: None, machine: crate::Machine::This, devices: vec![], cores: None, driver: None, members, places: Places::made_at(Place::of_caller()) });
         Unit { of: self, at: all.len() - 1 }
     }
 
@@ -464,7 +465,7 @@ impl Structure {
         for (k, name) in made.units.iter().zip(&units) {
             let driver = k.driver.map(|d| units[d].clone());
             let members = k.members.iter().map(|&m| units[m].clone()).collect();
-            g.topology.units.push(UnitSpec { name: name.clone(), devices: k.devices.clone(), cores: k.cores, driver, members, places: k.places.clone(), ..UnitSpec::default() });
+            g.topology.units.push(UnitSpec { name: name.clone(), machine: k.machine.clone(), devices: k.devices.clone(), cores: k.cores, driver, members, places: k.places.clone() });
         }
         g.topology.default = made.default.map(|d| units[d].clone());
         g.places = made.places.clone();
@@ -588,6 +589,15 @@ impl<'s> Unit<'s> {
     pub fn driven_by(self, unit: Unit<'s>) -> Self {
         self.of.own(unit.of, "a unit is driven by");
         self.with(Call::DrivenBy, "", |u| u.driver = Some(unit.at))
+    }
+
+    /// Puts it on the far machine `machine`, a name of the program's: where that machine is,
+    /// the run says ([`crate::far::reach`]); no structure holds it. Its devices are slots of
+    /// that machine's run; an edge between it and a unit of another machine is a gate with a
+    /// real far end ([`crate::far`]).
+    #[track_caller]
+    pub fn on_machine(self, machine: &str) -> Self {
+        self.with(Call::Machine, machine, |u| u.machine = crate::Machine::Far(machine.into()))
     }
 }
 

@@ -250,7 +250,8 @@ pub struct Through {
     pub edge: String,
     /// The edge's source.
     pub source: End,
-    /// Which of the edge's gates it is, counted from 1 in the order what crosses passes them.
+    /// Which of the edge's gates it is, counted from 1 in the order what crosses passes them; 0:
+    /// its far end, before them ([`crate::far`]).
     pub gate: usize,
 }
 

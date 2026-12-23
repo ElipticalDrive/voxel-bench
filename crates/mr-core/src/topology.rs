@@ -19,15 +19,41 @@
 //!
 //! A node runs on the unit it is placed on; placed nowhere, on the default unit: the one the
 //! program states ([`Topology::default`]), else the whole CPU. No node knows its unit.
+//!
+//! A unit is part of a machine: this one, or a far one the program names
+//! ([`Machine::Far`]), whose address the run gives ([`crate::far`]). Units on one machine share
+//! its memory; an edge between units on different machines is a gate with a real far end.
 use crate::{Invalid, Library, source::Places};
 
-/// A machine a unit is part of. There is one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+/// A machine a unit is part of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Machine {
     /// The one the program runs on.
     #[default]
     This,
+    /// Another, by the name the program gives it; where it is, the run says
+    /// ([`crate::far::reach`]).
+    Far(String),
+}
+
+impl Machine {
+    /// The name of a far one; `None`: this one.
+    pub fn far(&self) -> Option<&str> {
+        match self {
+            Machine::This => None,
+            Machine::Far(name) => Some(name),
+        }
+    }
+}
+
+impl std::fmt::Display for Machine {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Machine::This => write!(f, "this machine"),
+            Machine::Far(name) => write!(f, "machine `{name}`"),
+        }
+    }
 }
 
 /// A unit as a program states it (see the module's documentation).
@@ -66,7 +92,8 @@ impl UnitSpec {
         let cores = self.cores.map(|n| format!("owns {n} cores"));
         let driver = self.driver.as_ref().map(|d| format!("is driven by unit {d}"));
         let group = self.is_group().then(|| format!("is the work group of {}", self.members.join(", ")));
-        let said: Vec<String> = cores.into_iter().chain(driver).chain(group).collect();
+        let far = self.machine.far().map(|m| format!("is on machine {m}"));
+        let said: Vec<String> = cores.into_iter().chain(driver).chain(group).chain(far).collect();
         (!said.is_empty()).then(|| format!("unit {} {}", self.name, said.join(" and ")))
     }
 }
@@ -84,6 +111,24 @@ impl Topology {
     /// The unit named `name`.
     pub fn unit(&self, name: &str) -> Option<&UnitSpec> {
         self.units.iter().find(|u| u.name == name)
+    }
+
+    /// The machine node `node` runs on: its unit's, else the default unit's.
+    pub fn machine_of(&self, node: &crate::graph::NodeSpec) -> &Machine {
+        static THIS: Machine = Machine::This;
+        let unit = node.unit.as_deref().or(self.default.as_deref());
+        unit.and_then(|u| self.unit(u)).map_or(&THIS, |u| &u.machine)
+    }
+
+    /// The far machines it names, each once, in the order of their units.
+    pub fn far_machines(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = vec![];
+        for m in self.units.iter().filter_map(|u| u.machine.far()) {
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+        out
     }
 
     /// Why `group` is no work group.
@@ -111,6 +156,13 @@ impl Topology {
         let mut out = Driven { groups: vec![Cores { units: vec![], size: machine }], of: vec![WHOLE; self.units.len()], default: WHOLE, refused: vec![] };
         for (k, u) in self.units.iter().enumerate() {
             let mut refuse = |why: String| out.refused.push(Invalid::new(&u.name, why));
+            if u.machine != Machine::This {
+                // Its machine runs it: checked there.
+                if u.is_group() {
+                    refuse("a work group is on no machine of its own: its units are".into());
+                }
+                continue;
+            }
             if u.is_group() {
                 self.no_group(u).into_iter().for_each(refuse);
                 continue;
@@ -140,7 +192,7 @@ impl Topology {
                 None => out.refused.push(Invalid::new(name, "the default unit, and there is no unit of this name")),
             }
         }
-        for (k, u) in self.units.iter().enumerate().filter(|(_, u)| !owns(u) && !u.is_group()) {
+        for (k, u) in self.units.iter().enumerate().filter(|(_, u)| !owns(u) && !u.is_group() && u.machine == Machine::This) {
             out.of[k] = match &u.driver {
                 None => out.default,
                 Some(d) => match at(d) {
@@ -163,7 +215,7 @@ impl Topology {
                 out.of[k] = out.of[first];
             }
         }
-        for (u, &of) in self.units.iter().zip(&out.of).filter(|(u, _)| !u.is_group()) {
+        for (u, &of) in self.units.iter().zip(&out.of).filter(|(u, _)| !u.is_group() && u.machine == Machine::This) {
             out.groups[of].units.push(u.name.clone());
         }
         if self.default.is_none() {

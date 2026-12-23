@@ -211,6 +211,36 @@ pub(crate) struct Gate {
     pub(crate) open: bool,
     /// Where its relay counts what it does: the program's ([`Expanded::counting_in`]).
     traffic: Arc<Traffic>,
+    /// Its far end, where it crosses from a far machine ([`crate::far`]): it reads nothing here.
+    far: Option<FarEnd>,
+}
+
+/// The connection to a far machine, shared by the gates reading from it; none until the first
+/// is made.
+type Shared = Arc<Mutex<Option<Arc<crate::far::Session>>>>;
+
+/// A gate's far end: the far machine its value comes from, the output there giving it, and the
+/// connection to it the program's gates from that machine share, opened by the first made.
+#[derive(Clone)]
+struct FarEnd {
+    machine: String,
+    output: String,
+    identity: Arc<str>,
+    session: Shared,
+}
+
+/// A far machine's nodes' outputs, as a gate's far end reads them.
+struct FarCrossing {
+    stored: Stored,
+    output: String,
+    session: Arc<crate::far::Session>,
+}
+
+impl DynNode for FarCrossing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words = waiting(|| self.session.value(&self.output)).unwrap_or_else(|e| panic!("{e}"));
+        io.outputs[0] = Some((self.stored.download)(&words, None));
+    }
 }
 
 /// The id of node `id` made again on the far side of gate `gate`, over the state words that
@@ -238,6 +268,22 @@ impl Gate {
             ..self.port.clone()
         };
         let apis: Vec<&'static str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        if self.far.is_some() {
+            // Its far end gives the value: it reads nothing here.
+            let port = Port { within: vec![], offers: vec![], uses: vec![], ..self.port.clone() };
+            return Component {
+                outputs: vec![port],
+                functions: vec![FnDecl {
+                    writes: vec![Write::Output { port: 0, how: self.how }],
+                    apis,
+                    ..FnDecl::new("cross", Domain::Once)
+                }],
+                ..Component::new(
+                    "Carries a value across a gate from a far machine.",
+                    crate::node_maker(made_by_the_system),
+                )
+            };
+        }
         if self.open {
             // Open functions: `cross` carries the words of the nodes they are made over (the
             // program gives and takes them, see `Program::cross_closure`) and holds what
@@ -286,6 +332,15 @@ impl Gate {
 
     /// Its node: the connections opened, the relay running.
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
+        if let Some(far) = &self.far {
+            let mut session = far.session.lock().unwrap_or_else(|e| e.into_inner());
+            let session = match &*session {
+                Some(s) => s.clone(),
+                None => session.insert(Arc::new(crate::far::Session::open(&far.machine, &far.identity)?)).clone(),
+            };
+            let stored = self.port.stored.expect("checked: stored");
+            return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), session }));
+        }
         let link = Link::open(self.setting, &self.traffic)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
         if self.open {
@@ -303,10 +358,13 @@ impl Gate {
 pub(crate) struct Expanded {
     pub(crate) graph: Graph,
     pub(crate) gates: Vec<Gate>,
-    /// Per edge of the graph given, the edge into its input here (an index).
-    last: Vec<usize>,
+    /// Per edge of the graph given, the edge into its input here (an index); `Err`: the far
+    /// machine running it, both its ends there.
+    last: Vec<Result<usize, String>>,
     /// The gated ones.
     edges: Vec<Gated>,
+    /// Per edge of the graph given, as written.
+    given: Vec<String>,
 }
 
 /// A gated edge: its index in the graph given, as written, its gates as shown, whether it was
@@ -327,7 +385,18 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 /// `force`, a gated plain edge into an input taking asynchronous edges becomes one. And what is
 /// refused, the checks after it going on: an edge refused, here or before
 /// ([`Graph::refused`](field@Graph::refused)), stays without its gates.
-pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate::input::Input]) -> (Expanded, Vec<Invalid>) {
+///
+/// An edge from a node of a far machine to one here is gated by a gate whose far end is that
+/// machine ([`crate::far`]), before the gates it states; one between two nodes of the same far
+/// machine is run there; the far machines' nodes are left out. `identity`: what the program is
+/// built from ([`crate::far::identity`]), given where it names a far machine.
+pub(crate) fn expand(
+    graph: &Graph,
+    lib: &Library,
+    force: bool,
+    inputs: &[crate::input::Input],
+    identity: Option<&str>,
+) -> (Expanded, Vec<Invalid>) {
     let mut out = Expanded {
         graph: Graph {
             edges: vec![],
@@ -336,8 +405,16 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         gates: vec![],
         last: vec![],
         edges: vec![],
+        given: graph.edges.iter().map(|e| format!("{} -> {}", e.from, e.to)).collect(),
     };
     let mut errors = vec![];
+    // The connection to each far machine, shared by its gates.
+    let mut sessions: Vec<(String, Shared)> = vec![];
+    for (name, end) in &graph.outputs {
+        if let Some(m) = crate::far::machine_of(graph, &end.node).far() {
+            errors.push(invalid(name, format!("an output of a node on machine `{m}`: an output is shown here, so it reads a node of this machine, which reads that one")));
+        }
+    }
     let component = |end: &End| {
         let spec = graph.nodes.iter().find(|n| n.id == end.node)?;
         match inputs.iter().find(|i| i.node == spec.id) {
@@ -346,20 +423,41 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         }
     };
     for (of, e) in graph.edges.iter().enumerate() {
+        let machines = (crate::far::machine_of(graph, &e.from.node), crate::far::machine_of(graph, &e.to.node));
+        let far = match machines {
+            (from, to) if from == to => match from.far() {
+                Some(m) => {
+                    out.last.push(Err(m.to_string()));
+                    continue;
+                }
+                None => None,
+            },
+            (crate::Machine::Far(m), crate::Machine::This) => Some(m.clone()),
+            (from, to) => {
+                errors.push(invalid(
+                    format!("{} -> {}", e.from, e.to),
+                    format!("an edge from {from} to {to}: a far machine's nodes read only nodes of their own machine"),
+                ));
+                out.graph.refused.push(e.to.clone());
+                out.last.push(Ok(out.graph.edges.len()));
+                out.graph.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
+                continue;
+            }
+        };
         if graph.refused.contains(&e.to) {
-            out.last.push(out.graph.edges.len());
+            out.last.push(Ok(out.graph.edges.len()));
             out.graph.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
             continue;
         }
         // An edge whose ends are not known is refused when the graph compiles.
         let ends = (component(&e.from), component(&e.to));
-        let (false, (Some(fc), Some(tc))) = (e.gates.is_empty(), ends) else {
-            out.last.push(out.graph.edges.len());
+        let (false, (Some(fc), Some(tc))) = (e.gates.is_empty() && far.is_none(), ends) else {
+            out.last.push(Ok(out.graph.edges.len()));
             out.graph.edges.push(e.clone());
             continue;
         };
         let Some(o) = fc.outputs.iter().position(|p| p.name == e.from.port) else {
-            out.last.push(out.graph.edges.len());
+            out.last.push(Ok(out.graph.edges.len()));
             out.graph.edges.push(e.clone());
             continue;
         };
@@ -372,20 +470,24 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             })
         });
         let settings: Result<Vec<Setting>, String> = e.gates.iter().map(Setting::of).collect();
+        // Between two machines, said where it is refused.
+        let between = far.as_ref().map(|m| format!(" (it goes from machine `{m}` to this machine)")).unwrap_or_default();
         let refused = if e.fuse == Some(true) {
-            Some("a gated edge is never fused: its gates stand on it in the compiled program".into())
-        } else if how != Some(Out::Callable) && port.stored.is_none() {
+            Some(format!("a gated edge is never fused: its gates stand on it in the compiled program{between}"))
+        } else if (how != Some(Out::Callable) || far.is_some()) && port.stored.is_none() {
             Some(format!(
-                "mismatched types: a gate on an edge carrying {}, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form",
+                "mismatched types: a gate on an edge carrying {}, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form{between}",
                 port.category_name()
             ))
+        } else if far.is_some() && how == Some(Out::Callable) {
+            Some(format!("open functions do not cross to another machine: what they run over would have to{between}"))
         } else {
             settings.as_ref().err().cloned()
         };
         if let Some(reason) = refused {
             errors.push(invalid(&shown, reason));
             out.graph.refused.push(e.to.clone());
-            out.last.push(out.graph.edges.len());
+            out.last.push(Ok(out.graph.edges.len()));
             out.graph.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
             continue;
         }
@@ -413,10 +515,55 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
         // once, in order.
         let caller = last.asynchronous;
         let mut from = e.from.clone();
+        let same = out.edges.iter().filter(|g| g.shown == shown).count();
+        let mut shown_gates = vec![];
+        if let Some(machine) = &far {
+            // Its far end first: the value comes from the far machine.
+            let mut node = format!("far end of {shown}");
+            if same > 0 {
+                node += &format!(" ({})", same + 1);
+            }
+            let session = match sessions.iter().find(|(m, _)| m == machine) {
+                Some((_, s)) => s.clone(),
+                None => {
+                    let s = Shared::default();
+                    sessions.push((machine.clone(), s.clone()));
+                    s
+                }
+            };
+            out.graph.nodes.push(NodeSpec {
+                id: node.clone(),
+                component: String::new(),
+                knobs: vec![],
+                unit: None,
+                api: None,
+                on: vec![],
+                places: e.places.clone(),
+            });
+            out.gates.push(Gate {
+                node: node.clone(),
+                port: port.clone(),
+                how: match how {
+                    Some(o) if o.emits() => o,
+                    _ => Out::One,
+                },
+                setting: Setting::of(&GateSpec::default()).expect("the defaults are valid"),
+                open: false,
+                traffic: Arc::default(),
+                far: Some(FarEnd {
+                    machine: machine.clone(),
+                    output: crate::far::output_name(graph, of),
+                    identity: identity.expect("given where a far machine is named").into(),
+                    session,
+                }),
+            });
+            out.graph.gated.push((node.clone(), Through { edge: shown.clone(), source: e.from.clone(), gate: 0 }));
+            from = End { node, port: port.name.into() };
+            shown_gates.push(format!("far end on machine `{machine}`"));
+        }
         for (i, setting) in settings.iter().enumerate() {
             let mut node = format!("gate {} of {shown}", i + 1);
             // Of another edge between the same ports: told apart.
-            let same = out.edges.iter().filter(|g| g.shown == shown).count();
             if same > 0 {
                 node += &format!(" ({})", same + 1);
             }
@@ -439,6 +586,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 setting: *setting,
                 open: how == Some(Out::Callable),
                 traffic: Arc::default(),
+                far: None,
             });
             let through = Through { edge: shown.clone(), source: e.from.clone(), gate: i + 1 };
             out.graph.gated.push((node.clone(), through));
@@ -452,8 +600,8 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
                 fuse: None,
                 iterated: false,
                 late: false,
-                asynchronous: caller && i == 0,
-                knobs: if caller && i == 0 { e.knobs.clone() } else { vec![] },
+                asynchronous: caller && i == 0 && far.is_none(),
+                knobs: if caller && i == 0 && far.is_none() { e.knobs.clone() } else { vec![] },
                 gates: vec![],
                 observe: None,
                 places: e.places.clone(),
@@ -461,15 +609,17 @@ pub(crate) fn expand(graph: &Graph, lib: &Library, force: bool, inputs: &[crate:
             from = to;
         }
         last.from = from;
-        out.last.push(out.graph.edges.len());
+        out.last.push(Ok(out.graph.edges.len()));
         out.graph.edges.push(last);
         out.edges.push(Gated {
             of,
             shown,
-            gates: settings.iter().map(Setting::to_string).collect(),
+            gates: shown_gates.into_iter().chain(settings.iter().map(Setting::to_string)).collect(),
             forced,
         });
     }
+    // The far machines' nodes run there.
+    out.graph.nodes.retain(|n| crate::far::machine_of(graph, &n.id).far().is_none());
     (out, errors)
 }
 
@@ -490,7 +640,8 @@ impl Expanded {
                 let gates = self.edges.iter().filter(|g| read.contains(&g.of));
                 let edge = |of: usize| {
                     let nodes = &self.graph.gated;
-                    let mut at = &self.graph.edges[self.last[of]].from.node;
+                    let Ok(last) = self.last[of] else { return vec![] };
+                    let mut at = &self.graph.edges[last].from.node;
                     let mut own = vec![];
                     // Back from the edge's last piece, gate by gate.
                     while nodes.iter().any(|(n, _)| n == at) {
@@ -509,7 +660,23 @@ impl Expanded {
     /// by index): a gated edge as one, how its last part came out (its own timing), with its
     /// gates.
     pub(crate) fn show(&self, mut shown: Vec<Option<EdgeShown>>) -> Vec<EdgeShown> {
-        let mut edges: Vec<EdgeShown> = self.last.iter().map(|&k| shown[k].take().expect("in one part")).collect();
+        let mut edges: Vec<EdgeShown> = (self.last.iter().zip(&self.given))
+            .map(|(k, edge)| match k {
+                Ok(k) => shown[*k].take().expect("in one part"),
+                Err(machine) => EdgeShown {
+                    edge: edge.clone(),
+                    how: crate::compile::EdgeHow::Stored(format!("it is run on machine `{machine}`, both its ends there")),
+                    gates: vec![],
+                    forced: None,
+                    replaces: false,
+                    lockstep: None,
+                    observed: None,
+                    functions: vec![],
+                    parts: vec![],
+                    joined: None,
+                },
+            })
+            .collect();
         for g in &self.edges {
             let e = &mut edges[g.of];
             e.gates = g.gates.clone();

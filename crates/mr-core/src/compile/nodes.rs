@@ -146,7 +146,9 @@ fn units<'a>(graph: &'a Graph, devices: &Devices) -> (Units<'a>, Vec<Invalid>) {
     let mut by_name: HashMap<Option<&str>, Vec<Vec<usize>>> = HashMap::new();
     // Work groups last: made of the others.
     let (groups, single): (Vec<_>, Vec<_>) = graph.topology.units.iter().partition(|u| u.is_group());
-    for UnitSpec { name, devices: list, members, .. } in single.into_iter().chain(groups) {
+    // A far machine's units are its run's: checked there.
+    let single = single.into_iter().filter(|u| u.machine.far().is_none());
+    for UnitSpec { name, devices: list, members, .. } in single.chain(groups) {
         let mut ds = vec![];
         for d in list {
             match devices.slots.iter().position(|s| s.name == d) {
