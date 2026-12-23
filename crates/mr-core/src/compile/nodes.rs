@@ -100,6 +100,19 @@ impl Making<'_> {
         self.nodes.len() - 1
     }
 
+    /// Binds every input bound to slot `from` to `to` instead; returns their nodes, one per
+    /// input.
+    pub(super) fn rebind(&mut self, from: usize, to: Option<usize>) -> Vec<usize> {
+        let mut bound = vec![];
+        for (n, node) in self.nodes.iter_mut().enumerate() {
+            for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
+                *b = to;
+                bound.push(n);
+            }
+        }
+        bound
+    }
+
     /// The engine of API `api` on device `device` (indices), opened if it is not yet.
     fn engine(&mut self, devices: &Devices, device: usize, api: usize) -> Result<usize, Invalid> {
         let (device, (name, api)) = (devices.slots[device].name, &self.lib.apis()[api]);

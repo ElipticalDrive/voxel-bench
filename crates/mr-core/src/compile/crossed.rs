@@ -2,14 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{asynchronous::Arrival, backend::Plan, gate::{self, Gate}, model::{Access, Read}};
+use crate::{asynchronous::{Arrival, stored_beside}, backend::Plan, gate::{self, Gate}, model::{Access, Read}};
 use super::{
     Call,
+    arrived::{Again, empties_again, remake},
     bind::output_of,
     failure::{Invalid, invalid},
     late::{LATE, Late, called_inputs},
-    nodes::{Making, Object, open_functions},
-    system::{carried_node, empty_for},
+    nodes::{Making, open_functions},
 };
 
 /// Open functions carried across a gate, as the program holds them.
@@ -50,9 +50,12 @@ pub(super) struct Crossings {
 struct Closure {
     /// Their node, then every node they call, at any depth.
     nodes: Vec<usize>,
-    /// The stored values those read (node, input).
+    /// Each as it is made again past the gate.
+    again: Vec<Again>,
+    /// The stored values those read, each once (per value, the place of the node reading it
+    /// first, and its input).
     values: Vec<(usize, usize)>,
-    /// The outputs among them that may hold their type's empty value (node, output).
+    /// The outputs among them that may hold their type's empty value (place, output).
     empties: Vec<(usize, usize)>,
 }
 
@@ -143,13 +146,8 @@ impl Crossing<'_, '_> {
     /// The open functions of pending gate `k` do not cross: what calls them is bound to nothing.
     fn lose(&mut self, k: usize) {
         let g = self.pending.remove(k);
-        let from = self.m.nodes[g].slots[0];
-        for (n, node) in self.m.nodes.iter_mut().enumerate() {
-            for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
-                *b = None;
-                self.done.lost.push(n);
-            }
-        }
+        let lost = self.m.rebind(self.m.nodes[g].slots[0], None);
+        self.done.lost.extend(lost);
         for (l, &((n, i), source)) in self.late.open.iter().enumerate() {
             if source == (g, 0) && !self.late.done[l] {
                 self.late.done[l] = true;
@@ -181,9 +179,10 @@ impl Crossing<'_, '_> {
     fn walk(&self, source: usize) -> Result<Walk, String> {
         let (nodes, empty) = (&self.m.nodes, &self.m.empty);
         let (first, port) = output_of(nodes, source).expect("an output's slot");
-        let mut c = Closure { nodes: vec![first], values: vec![], empties: vec![] };
+        let mut c = Closure { nodes: vec![], again: vec![], values: vec![], empties: vec![] };
+        self.take(&mut c, first);
         if empty.contains_key(&source) {
-            c.empties.push((first, port));
+            c.empties.push((0, port));
         }
         let mut i = 0;
         while i < c.nodes.len() {
@@ -193,15 +192,15 @@ impl Crossing<'_, '_> {
                 let Read::Input { input, how } = *r else { continue };
                 let Some(slot) = nodes[n].bound[input] else { continue };
                 if how != Access::Calls {
-                    let port = &decl.inputs[input];
-                    if port.stored.is_none() {
-                        return Err(format!(
-                            "mismatched types: open functions carried across a gate read {}, which has no stored form to cross beside their state ({}.{})",
-                            port.category_name(), nodes[n].id, port.name
-                        ));
-                    }
-                    if !c.values.contains(&(n, input)) {
-                        c.values.push((n, input));
+                    stored_beside(&decl.inputs[input], &nodes[n].id, ("carried across a gate", "cross"))?;
+                    if !c.again[i].reads.iter().any(|r| r.0 == input) {
+                        // Once however many inputs read its slot.
+                        let same = |&(k, b): &(usize, usize)| slot != LATE && nodes[c.nodes[k]].bound[b] == Some(slot);
+                        let v = c.values.iter().position(same).unwrap_or_else(|| {
+                            c.values.push((i, input));
+                            c.values.len() - 1
+                        });
+                        c.again[i].reads.push((input, v));
                     }
                     continue;
                 }
@@ -215,16 +214,25 @@ impl Crossing<'_, '_> {
                 if self.pending.contains(&p) {
                     return Ok(Walk::Wait);
                 }
-                if empty.contains_key(&slot) && !c.empties.contains(&(p, port)) {
-                    c.empties.push((p, port));
+                let k = c.nodes.iter().position(|&x| x == p).unwrap_or_else(|| self.take(&mut c, p));
+                if empty.contains_key(&slot) && !c.empties.contains(&(k, port)) {
+                    c.empties.push((k, port));
                 }
-                if !c.nodes.contains(&p) {
-                    c.nodes.push(p);
-                }
+                c.again[i].calls.push((input, k, port));
             }
             i += 1;
         }
         Ok(Walk::Ready(c))
+    }
+
+    /// Adds node `n` to closure `c` as it is made again; returns its place there.
+    fn take(&self, c: &mut Closure, n: usize) -> usize {
+        let node = &self.m.nodes[n];
+        let own = open_functions(&node.decl).into_iter().map(|f| self.own_index(n, f)).collect();
+        let (id, decl, knobs) = (node.id.clone(), node.decl.clone(), node.knobs.clone());
+        c.again.push(Again { id, decl, knobs, own, calls: vec![], reads: vec![] });
+        c.nodes.push(n);
+        c.nodes.len() - 1
     }
 
     /// The index among its component's own of function `f` of node `c` (a node made again as
@@ -246,78 +254,25 @@ impl Crossing<'_, '_> {
     /// Makes what the open functions gate `g` carries (in slot `source`) are made over again
     /// past it.
     fn cross(&mut self, g: usize, source: usize, closure: Closure) {
-        let first = self.m.nodes.len();
-        let list = &closure.nodes;
-        for &c in list {
-            self.make_again(c, g);
-        }
-        for (i, &c) in list.iter().enumerate() {
-            for input in called_inputs(self.m, first + i) {
-                let Some(slot) = self.m.nodes[c].bound[input] else { continue };
-                let (p, port) = output_of(&self.m.nodes, slot).expect("an output's slot");
-                let k = list.iter().position(|&x| x == p).expect("in the closure");
-                self.m.nodes[first + i].bound[input] = Some(self.m.nodes[first + k].slots[port]);
-            }
-        }
-        let (values, carried) = self.carry_values(g, first, &closure);
+        let Closure { nodes: list, again, values, empties } = closure;
+        let gate = self.m.nodes[g].id.clone();
+        let (first, own, carried) = remake(self.m, again, &values, g, &|id| gate::across(id, &gate));
+        self.done.own.extend(own);
         let port = self.m.nodes[list[0]].slots.iter().position(|&x| x == source).expect("its output");
-        let (from, root) = (self.m.nodes[g].slots[0], self.m.nodes[first].slots[port]);
-        for node in self.m.nodes.iter_mut() {
-            for b in node.bound.iter_mut().filter(|b| **b == Some(from)) {
-                *b = Some(root);
-            }
-        }
+        let root = self.m.nodes[first].slots[port];
+        self.m.rebind(self.m.nodes[g].slots[0], Some(root));
         for l in self.late.open.iter_mut().filter(|l| l.1 == (g, 0)) {
             l.1 = (first, port);
         }
         self.done.root.insert(g, (first, port));
         // Each output that may hold its type's empty value holds it past the gate where it
         // held it on the near side.
-        let mut empties = vec![];
-        for &(p, o) in &closure.empties {
-            let far = first + list.iter().position(|&x| x == p).expect("in the closure");
-            let (slot, out) = (self.m.nodes[far].slots[o], self.m.nodes[far].decl.outputs[o].clone());
-            empty_for(self.m, slot, &out, g);
-            empties.push((self.m.nodes[p].slots[o], slot));
-        }
+        let slots = empties_again(self.m, empties.iter().map(|&(k, o)| (first + k, o)).collect(), g);
+        let near = empties.iter().map(|&(k, o)| self.m.nodes[list[k]].slots[o]);
+        let empties = near.zip(slots).collect();
+        let values = values.into_iter().map(|(k, i)| (list[k], i)).collect();
         let shadows = (first..first + list.len()).collect();
-        self.done.crossed.push(Crossed { gate: g, source, closure: closure.nodes, shadows, values, carried, empties });
-    }
-
-    /// Makes node `c` again past gate `g`, its open functions only.
-    fn make_again(&mut self, c: usize, g: usize) {
-        let mut decl = self.m.nodes[c].decl.clone();
-        let open = open_functions(&decl);
-        let own: Vec<usize> = open.iter().map(|&f| self.own_index(c, f)).collect();
-        decl.functions = open.iter().map(|&f| decl.functions[f].clone()).collect();
-        let knobs = self.m.nodes[c].knobs.clone();
-        let id = gate::across(&self.m.nodes[c].id, &self.m.nodes[g].id);
-        let s = self.m.add(id, decl, knobs, Object::Component, self.m.exec[c].clone());
-        self.done.own.extend(own.into_iter().enumerate().map(|(h, t)| ((s, h), t)));
-    }
-
-    /// Makes the nodes giving, past gate `g`, the stored values the nodes of `closure` (made
-    /// again from node `first` on) read, each value once (the same slot read by several inputs),
-    /// to every input reading it there; returns the values and their nodes.
-    fn carry_values(&mut self, g: usize, first: usize, closure: &Closure) -> (Vec<(usize, usize)>, Vec<usize>) {
-        let (mut values, mut carried): (Vec<(usize, usize)>, Vec<usize>) = (vec![], vec![]);
-        for &(n, input) in &closure.values {
-            let nodes = &self.m.nodes;
-            let bound = nodes[n].bound[input];
-            let k = match values.iter().position(|&(a, b)| bound != Some(LATE) && nodes[a].bound[b] == bound) {
-                Some(k) => k,
-                None => {
-                    let port = nodes[n].decl.inputs[input].clone();
-                    let id = gate::across(&format!("{}.{}", nodes[n].id, port.name), &nodes[g].id);
-                    carried.push(carried_node(self.m, id, port, g));
-                    values.push((n, input));
-                    values.len() - 1
-                }
-            };
-            let i = closure.nodes.iter().position(|&x| x == n).expect("in the closure");
-            self.m.nodes[first + i].bound[input] = Some(self.m.nodes[carried[k]].slots[0]);
-        }
-        (values, carried)
+        self.done.crossed.push(Crossed { gate: g, source, closure: list, shadows, values, carried, empties });
     }
 }
 

@@ -1127,6 +1127,15 @@ pub(crate) struct Called {
     pub(crate) held: crate::parts::Held,
 }
 
+/// Why open functions (`how`: carried or handed so, `to`: crossing or handed so) cannot read
+/// input `port` of node `id`, whose words cross beside their state: it has no stored form.
+pub(crate) fn stored_beside(port: &Port, id: &str, (how, to): (&str, &str)) -> Result<(), String> {
+    port.stored.map(|_| ()).ok_or_else(|| format!(
+        "mismatched types: open functions {how} read {}, which has no stored form to {to} beside their state ({id}.{})",
+        port.category_name(), port.name
+    ))
+}
+
 /// The outputs of the nodes made over `called` that may hold their type's empty value (node
 /// id, output): whether each does crosses after the stored values' words.
 pub(crate) fn empties(called: &[Called]) -> Vec<(String, usize)> {
@@ -1342,13 +1351,7 @@ fn visit(
             let Some((j, e)) = graph.edges.iter().enumerate().find(|(_, e)| into(e)) else { continue };
             if how != crate::Access::Calls {
                 // A stored value: its words cross beside the nodes', once however many read it.
-                let port = &decl.inputs[input];
-                if port.stored.is_none() {
-                    return Err(format!(
-                        "mismatched types: open functions handed between programs read {}, which has no stored form to hand beside their state ({}.{name})",
-                        port.category_name(), spec.id
-                    ));
-                }
+                stored_beside(&decl.inputs[input], &spec.id, ("handed between programs", "hand"))?;
                 if !reads.iter().any(|r| r.0 == input) {
                     let v = read.iter().position(|r| r.as_ref() == Some(&e.from)).unwrap_or_else(|| {
                         read.push(Some(e.from.clone()));
