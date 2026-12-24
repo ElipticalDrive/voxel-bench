@@ -54,7 +54,7 @@ pub use model::{
     Field, Follows, Keeps, KnobDecl, Knobs, Library, Loss, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, OutPort, in_steps, Parts, Port, ChangesJoin, PILE_FLOOR, end_to_end, Rank, Read, Region, InputKnob, Samplings, Shape, Spacing, Stored, Takes, Tested, TypeFn, TypePart, Use, Value, Within, Write,
     Variant, chosen, chosen_code, code_item, component_maker, known_maker, measure_of, Combining, CombineCode, NativeCombine, Form, FormCode, NativeForm, node_maker, variant,
 };
-pub use model::{AtRun, Choices, No, Off, On, Pick, Typed, is_on, offers_chosen, pick};
+pub use model::{AtRun, Choices, No, Off, On, offers_chosen};
 pub use model::{Chosen, ElementPart, Has, Laid, Members, Nil, Not, PickParts, Set, made_with, named, pick_parts};
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;

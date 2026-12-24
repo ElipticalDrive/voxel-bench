@@ -27,8 +27,8 @@
 //! - a component: per function it names, `fn NAME(node, INDEX, ARGS, WRITES) -> E`, one rule
 //!   per fact it states:
 //!   - where its code chooses by what its inputs offer, its choices first: a value of the
-//!     `mr_core::Choices` type of them (in the order of `mr_core::offers_chosen`), so its code is
-//!     built once per combination;
+//!     `mr_core::Choices` type of them (in the order of `mr_core::offers_chosen`), so each is a
+//!     constant in the code built;
 //!   - its node's Rust object next, `&Node`, or `&mut Node` if it writes state;
 //!   - INDEX by its domain: over a grid `px: [u32; 2], extent: [u32; 2]` (its index, column and
 //!     row, and the grid's width and height); over items `i: u32, count: u32, area: [u32; 2]`
@@ -139,10 +139,10 @@ fn choices(plan: &Plan, n: usize) -> String {
     if on.is_empty() {
         return String::new();
     }
-    let ty = on.iter().rev().fold("::mr_core::No".to_string(), |inner, &on| {
-        format!("::mr_core::{}<{inner}>", if on { "On" } else { "Off" })
+    let made = on.iter().rev().fold("::mr_core::No".to_string(), |inner, &on| {
+        format!("::mr_core::{}({inner})", if on { "On" } else { "Off" })
     });
-    format!("<{ty} as ::mr_core::Typed>::VALUE, ")
+    made + ", "
 }
 
 /// Edge type function `name` (`at` or `collect`) of the type in `slot`.

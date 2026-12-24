@@ -1,5 +1,6 @@
-//! A reader's choices of code by what its inputs offer ([`Use::Chooses`]) as a type, so native
-//! code generic over it is built once per combination, every choice a constant in it.
+//! A reader's choices of code by what its inputs offer ([`Use::Chooses`]): built code is made
+//! per combination asked for, every choice a constant in it (a type of them); native code once,
+//! reading them at run time ([`AtRun`]).
 use super::{Knobs, Port, Use};
 
 /// Choices made: as a type ([`No`] for none, [`On`] and [`Off`] around the choices after the
@@ -31,19 +32,6 @@ impl Choices for AtRun {
     }
 }
 
-/// Choices made as a type; [`pick`] makes the one type of given choices.
-pub trait Typed: Choices {
-    /// How many choices it holds.
-    const COUNT: u32;
-    /// Bit `i` set where choice `i` (the first, outermost, at bit 0) is on.
-    const BITS: u64;
-    /// Its value, for code taking the choices as an argument to be told its type.
-    const VALUE: Self;
-    /// `make` made with the choices `on` as a type of this one's shape (its own choices
-    /// unread), the first of `on` the outermost.
-    fn pick_from<M: Pick>(on: &[bool], make: M) -> M::Out;
-}
-
 /// No choice.
 #[derive(Clone, Copy)]
 pub struct No;
@@ -55,31 +43,6 @@ pub struct On<C>(pub C);
 /// Choice off, the choices after it `C`.
 #[derive(Clone, Copy)]
 pub struct Off<C>(pub C);
-
-/// What is made of a type of choices ([`pick`]): code generic over it.
-pub trait Pick {
-    /// What it makes.
-    type Out;
-    /// It, made with the choices `C`.
-    fn make<C: Typed>(self) -> Self::Out;
-}
-
-/// `M`, made with a choice `ON` before the choices it is given.
-struct Before<M, const ON: bool>(M);
-
-impl<M: Pick> Pick for Before<M, true> {
-    type Out = M::Out;
-    fn make<C: Typed>(self) -> M::Out {
-        self.0.make::<On<C>>()
-    }
-}
-
-impl<M: Pick> Pick for Before<M, false> {
-    type Out = M::Out;
-    fn make<C: Typed>(self) -> M::Out {
-        self.0.make::<Off<C>>()
-    }
-}
 
 impl Choices for No {
     #[inline]
@@ -102,63 +65,6 @@ impl<C: Choices> Choices for Off<C> {
     }
 }
 
-impl Typed for No {
-    const COUNT: u32 = 0;
-    const BITS: u64 = 0;
-    const VALUE: Self = No;
-    fn pick_from<M: Pick>(on: &[bool], make: M) -> M::Out {
-        assert!(on.is_empty(), "more choices than the shape holds");
-        make.make::<No>()
-    }
-}
-
-/// The choice before `C`, on or off, given `on` and the choices of `C`.
-fn pick_before<C: Typed, M: Pick>(on: &[bool], make: M) -> M::Out {
-    let (&first, rest) = on.split_first().expect("fewer choices than the shape holds");
-    if first {
-        C::pick_from(rest, Before::<M, true>(make))
-    } else {
-        C::pick_from(rest, Before::<M, false>(make))
-    }
-}
-
-impl<C: Typed> Typed for On<C> {
-    const COUNT: u32 = C::COUNT + 1;
-    const BITS: u64 = {
-        assert!(C::COUNT < u64::BITS, "more choices than a type of them holds");
-        C::BITS << 1 | 1
-    };
-    const VALUE: Self = On(C::VALUE);
-    fn pick_from<M: Pick>(on: &[bool], make: M) -> M::Out {
-        pick_before::<C, M>(on, make)
-    }
-}
-
-impl<C: Typed> Typed for Off<C> {
-    const COUNT: u32 = C::COUNT + 1;
-    const BITS: u64 = {
-        assert!(C::COUNT < u64::BITS, "more choices than a type of them holds");
-        C::BITS << 1
-    };
-    const VALUE: Self = Off(C::VALUE);
-    fn pick_from<M: Pick>(on: &[bool], make: M) -> M::Out {
-        pick_before::<C, M>(on, make)
-    }
-}
-
-/// Whether choice `i` of `C` is on: a constant of `C` (read it in `const { }`).
-pub const fn is_on<C: Typed>(i: u32) -> bool {
-    C::BITS >> i & 1 == 1
-}
-
-/// `make` made with the choices `on` as a type of the shape `S` (as many choices as `on`; its
-/// own choices unread), the first of `on` the outermost: one instance of `make`'s code per
-/// combination, chosen once here.
-pub fn pick<S: Typed, M: Pick, const N: usize>(on: [bool; N], make: M) -> M::Out {
-    const { assert!(S::COUNT as usize == N, "as many choices as the shape holds") };
-    S::pick_from(&on, make)
-}
-
 /// The choices of a node's code by what its inputs offer: per input in order, per optional
 /// function it chooses by ([`Use::Chooses`]) in the order its port states them, whether the
 /// node bound to it offers it ([`Knobs::offered`]). The order of a component's [`Choices`].
@@ -173,31 +79,30 @@ pub fn offers_chosen(inputs: &[Port], knobs: &Knobs) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::any::TypeId;
 
-    /// Its choices' bits and its type.
-    struct Seen;
-
-    impl Pick for Seen {
-        type Out = (u64, TypeId);
-        fn make<C: Typed>(self) -> (u64, TypeId) {
-            (C::BITS, TypeId::of::<C>())
-        }
+    /// What `c` answers, asked past the last of three too.
+    fn asked(c: impl Choices) -> [bool; 4] {
+        [0, 1, 2, 3].map(|i| c.on(i))
     }
 
-    /// Every combination of three choices is its own type, its bits the choices given.
+    /// Choices known at run time and the type of the same choices answer alike: each choice
+    /// what was given, off past the last.
     #[test]
-    fn each_combination_is_a_type_of_its_own() {
-        let mut types = vec![];
-        for bits in 0..8u64 {
+    fn choices_at_run_time_answer_as_their_type() {
+        let typed = [
+            asked(Off(Off(Off(No)))),
+            asked(On(Off(Off(No)))),
+            asked(Off(On(Off(No)))),
+            asked(On(On(Off(No)))),
+            asked(Off(Off(On(No)))),
+            asked(On(Off(On(No)))),
+            asked(Off(On(On(No)))),
+            asked(On(On(On(No)))),
+        ];
+        for (bits, typed) in typed.into_iter().enumerate() {
             let on = [0, 1, 2].map(|i| bits >> i & 1 == 1);
-            let (got, ty) = pick::<Off<Off<Off<No>>>, _, 3>(on, Seen);
-            assert_eq!(got, bits);
-            types.push(ty);
+            assert_eq!(typed[..3], on);
+            assert_eq!(asked(on.into_iter().collect::<AtRun>()), typed);
         }
-        types.sort();
-        types.dedup();
-        assert_eq!(types.len(), 8);
-        assert!(is_on::<On<Off<No>>>(0) && !is_on::<On<Off<No>>>(1));
     }
 }
