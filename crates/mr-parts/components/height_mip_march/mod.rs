@@ -196,13 +196,8 @@ mod tests {
     /// what the references' stepping hits, bit for bit, and the march skips boxes.
     #[test]
     fn it_hits_what_the_stepping_hits() {
-        let mut s = 0x1234_5679_u32;
-        let mut next = |n: u32| {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            s % n
-        };
+        let mut s = 0x1234_5679;
+        let mut next = |n: u32| mr_seeded::below(&mut s, n);
         let mut skipped = 0;
         for _ in 0..30 {
             let mut cells = vec![];
