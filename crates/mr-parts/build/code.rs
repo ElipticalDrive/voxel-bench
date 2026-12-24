@@ -198,7 +198,7 @@ impl Parts {
             let part = relative(&dir, root);
             // One of a kind (`KIND/NAME`) is a part already.
             if part.matches('/').count() > 1 {
-                one(part.clone(), &[dir.clone()], &[], root);
+                one(part.clone(), std::slice::from_ref(&dir), &[], root);
             }
             let name = dir.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
             owned.insert(name, part);
