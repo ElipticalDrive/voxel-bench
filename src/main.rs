@@ -1007,9 +1007,15 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         // This program run as a worker process: serves the renderer of the shipped program whose
-        // name it is handed (by the editor; by `run` and `fly`, the one named on its line too).
+        // name it is handed (by the editor; by `run` and `fly`, the one named on its line too),
+        // or a graph handed with it (a reference), compiled with the library that program
+        // assembles and the options given.
         Some("worker") if args.len() <= 2 && worker::asked_to_serve() => {
-            worker::serve(|name| compile(name).map(|(_, program)| program))?;
+            let given = |name: &str, graph: &Graph| -> Result<Program, Unmade> {
+                let made = shipped(name)?.assembled().map_err(|e| format!("{name}: {e}"))?;
+                Ok(Program::compile_with(graph, &made.library, options()?)?)
+            };
+            worker::serve_given(|name| compile(name).map(|(_, program)| program), given)?;
         }
         Some("program") if args.len() >= 2 => {
             // A directory given last takes the programs.

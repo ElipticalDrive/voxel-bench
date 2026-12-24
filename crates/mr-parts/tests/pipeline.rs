@@ -14,7 +14,7 @@ use std::{env, process::Command, process::Stdio};
 
 use mr_core::{Component, Graph, InputValue, Isolated, Keeps, Library, Options, Program, Renderer, Worker, worker};
 use mr_parts::{
-    pipeline::{Check, Checked, side_by_side, side_by_side_each},
+    pipeline::{Check, Checked, Place, side_by_side, side_by_side_each},
     planted::Dropping,
 };
 
@@ -59,7 +59,7 @@ fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Opt
     // Checked beside (as an isolated renderer is): the same verdict.
     let ours = c.pipeline.program.next_values();
     if let Ok(ours) = &ours {
-        let beside = Check::beside(g, &c.pipeline.program.stated(), reference).and_then(|mut b| b.compare(sized(g), ours));
+        let beside = Check::start(g, &c.pipeline.program.stated(), reference, &mr_parts::library(), Place::Here).and_then(|mut b| b.compare(sized(g), ours));
         assert!(beside.is_ok(), "{name}: checked, but not beside: {beside:?}");
     }
     let Some(check) = c.check() else { panic!("{name}: neither checked nor said why not") };

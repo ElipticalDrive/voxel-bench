@@ -845,7 +845,8 @@ fn a_value_the_reference_refuses_ends_the_check_saying_why() {
     let (_, world) = inputs.iter().find(|(n, _)| p.feeder.feeds(n)).unwrap();
     let (name, ty) = inputs.iter().find(|(n, _)| !p.feeder.feeds(n)).unwrap();
     let ours = p.frame().unwrap();
-    let mut check = mr_parts::pipeline::Check::beside(&g, &p.stated(), &g).unwrap();
+    let (lib, here) = (mr_parts::library(), mr_parts::pipeline::Place::Here);
+    let mut check = mr_parts::pipeline::Check::start(&g, &p.stated(), &g, &lib, here).unwrap();
     check.compare(mr_testing::feeder(&p.program.inputs()).values(), &ours).unwrap();
     assert_eq!(check.frames, 1);
     let other = mr_testing::feeder(&[(name.clone(), world.clone())]).values();

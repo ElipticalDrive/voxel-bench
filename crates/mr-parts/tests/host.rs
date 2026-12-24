@@ -4,7 +4,9 @@
 //! source defines (`sources/own.rs`) runs among the library's, built through its host and in
 //! this process alike, giving what its code computes, and meets the library's checks there
 //! (the host's check request) and here; a wrong one fails them, and one no reference judges
-//! declaring a feature never on. The hosts are built once and
+//! declaring a feature never on. A pipeline holding a source of the program's own
+//! (`sources/own_sky.rs`) is checked against its reference, which runs in a worker of the
+//! program's host, where that source is. The hosts are built once and
 //! kept (under `target/hosts/`): a run after the first builds nothing.
 use std::path::{Path, PathBuf};
 
@@ -19,8 +21,10 @@ use mr_testing::{outputs_at, sized};
 
 #[path = "sources/small.rs"]
 mod small;
-#[path = "sources/own.rs"]
-mod own;
+#[path = "sources/own_sky.rs"]
+mod own_sky;
+
+use own_sky::own;
 
 const SIZE: [u32; 2] = [64, 48];
 
@@ -159,4 +163,58 @@ fn a_component_of_the_program_is_defined_once_under_a_name_the_library_lacks() {
     s.own_node(mr_parts::library().components()[0].0, own::component);
     let taken = s.assembled(mr_parts::library()).err().unwrap();
     assert!(taken.contains("one of the library's"), "{taken}");
+}
+
+/// A pipeline holding a source of the program's own is checked end to end: its derived
+/// reference keeps that source (given, judged by nothing) and swaps every technique, its own
+/// among them, for the reference of its type; it runs in a worker of the program's host, handed
+/// that graph, as here it cannot (the source's code is there only). The pipeline its host runs
+/// is the reference's in every element; one whose own technique keeps a level more, run here,
+/// scores below in what that technique gives.
+#[test]
+fn a_pipeline_with_a_source_of_the_program_s_own_is_checked_where_that_source_is() {
+    use mr_parts::pipeline::{Check, Place};
+    let host = mr_parts::host::build(&source("own_sky.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    let worker = mr_parts::host::start(&host, &Options::default());
+    let reported = worker.structure().wait().unwrap().unwrap();
+    let (lib, graph) = (mr_parts::host::library(&reported), reported.graph.clone());
+    assert_eq!(mr_parts::assembled(|s| own_sky::Renderer.build(s)).unwrap().graph, graph);
+    let reference = mr_parts::pipeline::reference_of(&lib, &graph).unwrap_or_else(|e| panic!("{e}"));
+    let component = |id: &str| reference.nodes.iter().find(|n| n.id == id).map(|n| n.component.clone());
+    assert_eq!(component("sky").as_deref(), Some("own_sky"));
+    assert_ne!(component("levels").as_deref(), Some("own_levels"));
+    let inputs = sized(&graph, SIZE);
+    let shot = worker.shoot_with(vec![], inputs.clone(), true).wait().unwrap();
+    let stated = worker.status().wait().unwrap().stated;
+    let program = host.program.clone();
+    let there = || {
+        let program = program.clone();
+        Place::Worker { command: Box::new(move |o| Ok(mr_parts::host::command(&program, o))), source: String::new() }
+    };
+    let checked = |ours: &[Output]| {
+        let mut c = Check::start(&graph, &stated, &reference, &lib, there()).unwrap_or_else(|e| panic!("{e}"));
+        c.compare(inputs.clone(), ours).unwrap_or_else(|e| panic!("{e}"));
+        assert!(c.failed.is_none(), "{}", c.said());
+        c
+    };
+    let scores = |c: &Check| c.compared.iter().map(|o| (o.output.clone(), o.equal == o.total && o.total > 0)).collect::<Vec<_>>();
+    let right = checked(&shot.outputs.unwrap());
+    assert_eq!(scores(&right), [("image".into(), true), ("posterized".into(), true)], "{}", right.said());
+    assert_eq!(right.given, ["sky"]);
+    assert!(right.said().contains("judged by nothing: sky"), "{}", right.said());
+
+    let here = Check::start(&graph, &stated, &reference, &lib, Place::Here).err().unwrap_or_default();
+    assert!(here.starts_with("the reference graph is invalid") && here.contains("own_sky"), "{here}");
+
+    let wrong = || Component { new: mr_core::node_maker(|k| own::node(k.get("levels") as u32 + 1)), ..own::component() };
+    let s = Structure::default();
+    own_sky::built(&s, wrong);
+    let wrong = s.assembled(mr_parts::library()).unwrap();
+    assert_eq!(wrong.graph, graph);
+    let mut program = Program::compile_with(&wrong.graph, &wrong.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    for (name, element, words) in inputs.clone() {
+        program.set_input(&name, &element, words).unwrap();
+    }
+    let wrong = checked(&program.next_values().unwrap());
+    assert_eq!(scores(&wrong), [("image".into(), true), ("posterized".into(), false)], "{}", wrong.said());
 }

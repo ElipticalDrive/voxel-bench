@@ -37,6 +37,7 @@ use mr_parts::{
     chain::Chain,
     flown::Pose,
     host::{self, Diagnostic, Host},
+    pipeline::Place,
     paced::Live,
     sink::{self, Sink},
 };
@@ -765,6 +766,8 @@ pub struct Session {
     hosted: Option<Hosted>,
     /// Of a shipped program: its name, all a worker process started by [`Launch`] is handed.
     shipped: Option<String>,
+    /// How its renderers are started: its reference's too, where the code of its components is.
+    launch: Launch,
     /// The structure a source built anew gave, once its program is shown ([`Session::rebuilt`]).
     rebuilt: Option<Rebuilt>,
 }
@@ -981,6 +984,7 @@ impl Session {
             leaving,
             hosted: None,
             shipped: None,
+            launch: drive.launch,
             rebuilt: None,
         }
     }
@@ -1162,13 +1166,26 @@ impl Session {
         // The worlds it was given are those it was started with, the reference the one named now.
         let around = Arc::new(Around { reference: around.reference.clone(), ..(*run.around).clone() });
         let stated = run.status.as_ref().map_or(vec![], |s| s.stated.clone());
-        let of = ToCheck { graph: run.graph.clone(), lib: run.lib.clone(), stated, around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
+        let of = ToCheck { graph: run.graph.clone(), lib: run.lib.clone(), stated, place: self.place(), around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, answer) = channel();
         self.checking = Some(Checking { stop: stop.clone(), answer });
         self.checked = Some(Checked::Asked);
-        self.leaving.spawn(move || drop(tell.send(boundary::check(&of, &stop))));
+        self.leaving.spawn(move || drop(tell.send(boundary::check(of, &stop))));
         Ok(())
+    }
+
+    /// Where its reference renderer runs: as its renderer does, in its host's worker or the
+    /// program's own, handed the reference; on a test harness's thread, here.
+    fn place(&self) -> Place {
+        match (&self.hosted, self.launch, &self.shipped) {
+            (Some(Hosted { host: Some(host), .. }), ..) => {
+                let program = host.program.clone();
+                Place::Worker { command: Box::new(move |o| Ok(host::command(&program, o))), source: String::new() }
+            }
+            (None, Launch::Process(command), Some(program)) => Place::Worker { command: Box::new(command), source: program.clone() },
+            _ => Place::Here,
+        }
     }
 
     /// Takes a check's outcome.

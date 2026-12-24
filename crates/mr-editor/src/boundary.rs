@@ -816,6 +816,8 @@ pub struct ToCheck {
     pub lib: Library,
     /// The corner-case modes its nodes state, as compiled.
     pub stated: Vec<mr_core::check::Stated>,
+    /// Where its reference renderer runs.
+    pub place: pipeline::Place,
     pub around: Arc<Around>,
     pub outputs: Arc<Vec<Output>>,
     pub driven: Vec<InputValue>,
@@ -826,14 +828,14 @@ pub struct ToCheck {
 /// Compares a frame with the reference renderer's, given the same: the worlds' values one by one
 /// in frames of its own, as small as can be (a value that is the last again in none), then the
 /// frame. `None`: told to stop.
-pub fn check(of: &ToCheck, stop: &AtomicBool) -> Option<Checked> {
+pub fn check(of: ToCheck, stop: &AtomicBool) -> Option<Checked> {
     let checked = || -> Result<Option<Checked>, String> {
         let path = of.around.reference();
         let reference = match &of.around.reference {
             Some(path) => crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.0.graph,
             None => pipeline::reference_of(&of.lib, &of.graph)?,
         };
-        let mut check = Check::beside(&of.graph, &of.stated, &reference)?;
+        let mut check = Check::start(&of.graph, &of.stated, &reference, &of.lib, of.place)?;
         let mut before = Boundary::of(&of.graph, &of.lib, &Around { typed: vec![], ..(*of.around).clone() })?;
         let mut last = vec![];
         for n in 1..=of.fed {
