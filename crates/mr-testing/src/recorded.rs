@@ -1,6 +1,7 @@
 //! A library whose back ends record the sources they build: to show what a graph builds, and
 //! what it does not.
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use mr_core::{ApiDecl, Backend, Bind, Buf, Built, Calls, DynNode, Group, Invalid, Io, Library, Plan};
 
@@ -49,8 +50,8 @@ impl Backend for Recording {
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.0.copy(buf, words, into)
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.0.read(bufs, into)
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+        self.0.read(bufs, into, limit)
     }
 }
 

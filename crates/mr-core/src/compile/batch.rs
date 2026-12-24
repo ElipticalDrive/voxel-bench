@@ -85,10 +85,8 @@ impl Program {
             let mut got: Vec<Vec<u32>> = (0..checks).map(|_| vec![]).collect();
             got.extend(reads.hosts.iter().map(|&s| std::mem::take(&mut self.scratch[s])));
             if !reads.buffers.is_empty() {
-                self.waits += 1;
-                self.downloaded += reads.buffers.iter().map(|(_, w)| 4 * w).sum::<usize>();
                 let refs: Vec<(&Buf, usize)> = reads.buffers.iter().map(|(b, w)| (b, *w)).collect();
-                waiting(|| self.engines[e].backend.read(&refs, &mut got));
+                self.read_back(e, &refs, &mut got);
             }
             let host_words = got.split_off(checks);
             let mut outgrown = false;
@@ -212,20 +210,19 @@ impl Program {
         for &n in refusers {
             let mut waited = 0;
             let mut bytes = 0;
-            let backend = &self.engines[e].backend;
+            let (backend, limit) = (&self.engines[e].backend, self.options.wait_limit());
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.get(&(n, k)).cloned().unwrap_or_else(|| {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     bytes += 4 * words;
-                    waiting(|| backend.download(buf, *words))
+                    waiting(|| backend.download(buf, *words, limit))
                 })
             };
             self.inside = Some(n);
             let refused = self.dynamic[n].refused(&mut words);
-            self.waits += waited;
-            self.downloaded += bytes;
+            self.has_read(e, waited, bytes);
             if let Some(reason) = refused {
                 refuse(reason);
             }
@@ -242,21 +239,20 @@ impl Program {
             self.states[n].changes += 1;
             let mut waited = 0;
             let mut bytes = 0;
-            let backend = &self.engines[e].backend;
+            let (backend, limit) = (&self.engines[e].backend, self.options.wait_limit());
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.remove(&(n, k)).unwrap_or_else(|| {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     bytes += 4 * words;
-                    waiting(|| backend.download(buf, *words))
+                    waiting(|| backend.download(buf, *words, limit))
                 })
             };
             self.inside = Some(n);
             let more = self.dynamic[n].grow(&mut words);
             self.inside = None;
-            self.waits += waited;
-            self.downloaded += bytes;
+            self.has_read(e, waited, bytes);
             if let Some(more) = more {
                 let buffers = self.upload_all(e, &more);
                 self.states[n].copies.get_mut(&e).expect("made current").buffers = buffers;
@@ -326,6 +322,9 @@ impl Program {
             (None, Domain::Grid(_)) => Calls::Grid { extent, cells },
             (None, _) => Calls::Once,
         };
+        if !self.submitted.contains(&(e, (n, f))) {
+            self.submitted.push((e, (n, f)));
+        }
         self.engines[e]
             .backend
             .run(&self.built[&(n, f, e)].0, &refs, calls, extent);

@@ -10,6 +10,7 @@
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::{
     Component, DynNode, Group, Io, Knobs, Port,
@@ -468,9 +469,12 @@ pub trait Backend: Send + Sync {
     }
     /// Replaces each `into[i]` by the first `bufs[i].1` words of `bufs[i].0`, after the work
     /// writing them, in one wait for the device; `into`'s memory is kept, so reading into the
-    /// same vectors again allocates nothing.
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        let _ = (bufs, into);
+    /// same vectors again allocates nothing. It waits no longer than `limit`, if one is given
+    /// ([`crate::Options::device_wait`]): a device that has not finished then, or is lost, is
+    /// said by [`crate::unfinished`], and the API opened anew opens another. A back end
+    /// computing on the processor may leave the limit out.
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+        let _ = (bufs, into, limit);
         unreachable!("only a back end of an API that is not native holds words")
     }
     /// Whether it joins a value's rounds on its device ([`Backend::join`]); otherwise they are
@@ -485,9 +489,9 @@ pub trait Backend: Send + Sync {
         unreachable!("only a back end that joins rounds joins them")
     }
     /// The first `words` words of `buf`, as [`Backend::read`] gives them, in new memory.
-    fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
+    fn download(&self, buf: &Buf, words: usize, limit: Option<Duration>) -> Vec<u32> {
         let mut out = [vec![]];
-        self.read(&[(buf, words)], &mut out);
+        self.read(&[(buf, words)], &mut out, limit);
         let [out] = out;
         out
     }

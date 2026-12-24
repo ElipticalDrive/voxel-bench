@@ -250,8 +250,8 @@ fn every_api_holding_words_writes_in_place() {
             new[63] = 102;
             let wrote = backend.write(&buf, 3, &new[3..5]) && backend.write(&buf, 63, &new[63..]);
             assert!(wrote, "{name} on {}: cannot write in place", reach.device);
-            assert_eq!(backend.download(&before, old.len()), old, "{name}: a copy made before the write changed");
-            assert_eq!(backend.download(&buf, new.len()), new, "{name}: the words written are not there");
+            assert_eq!(backend.download(&before, old.len(), None), old, "{name}: a copy made before the write changed");
+            assert_eq!(backend.download(&buf, new.len(), None), new, "{name}: the words written are not there");
             written += 1;
         }
     }

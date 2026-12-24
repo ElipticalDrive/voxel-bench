@@ -1,7 +1,9 @@
 //! The GPU's machinery: a device the process opens once for all who use it, compute and render
 //! pipelines built from WGSL, dispatches, draws, and transfers.
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 /// An opened GPU: one at a time per process, shared by every program placed on it. What is made
 /// on it (buffers, built functions) holds it, so it closes with the last of them: the driver
@@ -20,6 +22,11 @@ pub(crate) struct Gpu {
     pub ray_query: bool,
     /// The adapter's name.
     pub name: String,
+    /// Whether the adapter computes on the processor: slow without being stuck, so it is waited
+    /// for without a limit.
+    software: bool,
+    /// Why nothing more is read from the device, once it did not finish in time or was lost.
+    gone: Arc<OnceLock<String>>,
     /// Every pipeline built on the device, by what it is built from (shader text, bindings,
     /// raster or not): one asked for again is the same, its handles shared. Each has its own
     /// lock, held while it is built: a second thread asking for it waits for the first's.
@@ -143,13 +150,18 @@ pub(crate) enum Groups<'a> {
 }
 
 impl Gpu {
-    /// The process's GPU, opened where it is not open: the adapter whose name contains `MR_GPU`
-    /// (case-insensitive) if set, else a discrete one, else the best other. Vulkan unless
+    /// The process's GPU, opened where it is not open or is gone: the adapter whose name
+    /// contains `MR_GPU` (case-insensitive) if set, else a discrete one, else the best other. Vulkan unless
     /// `WGPU_BACKEND` says otherwise.
     pub fn get() -> Result<Arc<Gpu>, String> {
         static GPU: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
-        let mut gpu = GPU.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(open) = gpu.upgrade() {
+        Gpu::shared(&GPU)
+    }
+
+    /// The GPU `gpu` holds, unless it is gone; else one opened and held there.
+    fn shared(gpu: &Mutex<Weak<Gpu>>) -> Result<Arc<Gpu>, String> {
+        let mut gpu = gpu.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = gpu.upgrade().filter(|g| g.gone.get().is_none()) {
             return Ok(open);
         }
         let open = Arc::new(mr_core::tally::time("gpu.open", None, Gpu::open)?);
@@ -194,7 +206,7 @@ impl Gpu {
             .filter(|a| rank(a) < 9)
             .min_by_key(rank)
             .ok_or("no GPU adapter found")?;
-        let name = adapter.get_info().name;
+        let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("multirenderer"),
@@ -210,7 +222,23 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Gpu { device, queue, counts: OnceLock::new(), joins: OnceLock::new(), target: Mutex::new(None), ray_query, name, built: Mutex::default() })
+        let gone = Arc::new(OnceLock::new());
+        let lost = gone.clone();
+        device.set_device_lost_callback(move |_, why| {
+            let _ = lost.set(format!("the device was lost ({why})"));
+        });
+        Ok(Gpu {
+            device,
+            queue,
+            counts: OnceLock::new(),
+            joins: OnceLock::new(),
+            target: Mutex::new(None),
+            ray_query,
+            name,
+            software: device_type == wgpu::DeviceType::Cpu,
+            gone,
+            built: Mutex::default(),
+        })
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).
@@ -314,8 +342,9 @@ impl Gpu {
     }
 
     /// Replaces each `into[i]` by the first words of `bufs[i]` (keeping its memory), waiting
-    /// for the work writing them, in one wait.
-    pub fn read(&self, bufs: &[(&Held, usize)], into: &mut [Vec<u32>]) {
+    /// for the work writing them, in one wait, no longer than `limit` ([`Gpu::wait`]).
+    pub fn read(&self, bufs: &[(&Held, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+        self.there();
         let mut enc = self.device.create_command_encoder(&Default::default());
         let mut staging: Vec<std::sync::MutexGuard<Option<wgpu::Buffer>>> = vec![];
         for &(held, words) in bufs {
@@ -335,11 +364,9 @@ impl Gpu {
         self.queue.submit([enc.finish()]);
         for (s, &(_, words)) in staging.iter().zip(bufs) {
             let range = 0..4 * words.max(1) as u64;
-            s.as_ref().unwrap().map_async(wgpu::MapMode::Read, range, |r| r.expect("mapping a download"));
+            s.as_ref().unwrap().map_async(wgpu::MapMode::Read, range, |_| {});
         }
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("waiting for the GPU");
+        self.wait(limit);
         for ((s, &(_, words)), out) in staging.iter().zip(bufs).zip(into) {
             let s = s.as_ref().unwrap();
             {
@@ -348,6 +375,34 @@ impl Gpu {
                 out.extend(view.as_chunks::<4>().0.iter().take(words).map(|c| u32::from_le_bytes(*c)));
             }
             s.unmap();
+        }
+    }
+
+    /// Waits until the device finished all submitted to it, no longer than `limit` if one is
+    /// given and the device is not a software one; one that did not, or was lost, is gone.
+    fn wait(&self, limit: Option<Duration>) {
+        let timeout = limit.filter(|_| !self.software);
+        // wgpu panics where the device is lost while it waits, having said why (`gone`).
+        let waited = catch_unwind(AssertUnwindSafe(|| self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout })));
+        match waited {
+            Ok(Err(wgpu::PollError::Timeout)) => {
+                let limit = timeout.expect("only a wait with a limit times out").as_secs_f64();
+                if self.gone.set(format!("the device did not finish within {limit} s")).is_ok() {
+                    // Never closed: wgpu waits without end for a queue's work as it drops it.
+                    std::mem::forget((self.device.clone(), self.queue.clone()));
+                }
+            }
+            Ok(done) => drop(done.expect("waiting for the GPU")),
+            Err(panic) if self.gone.get().is_none() => resume_unwind(panic),
+            Err(_) => {}
+        }
+        self.there();
+    }
+
+    /// Fails the run where the device is gone, saying why.
+    fn there(&self) {
+        if let Some(why) = self.gone.get() {
+            mr_core::unfinished(why);
         }
     }
 
@@ -831,7 +886,7 @@ pub(crate) fn rewrite(
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite;
+    use super::*;
 
     #[test]
     fn names_are_rewritten() {
@@ -845,5 +900,28 @@ mod tests {
         assert!(rewrite("$self f", &[], |_, _, _| Ok((String::new(), false))).is_err());
         let r = rewrite("$self.o.a.h(); $o.a.h(); $o.ab; $o.a_b.h", &["o.a", "o.a.b"], |h, n, s| Ok((format!("<{h}:{n}:{s:?}>"), s.is_some())));
         assert_eq!(r.unwrap(), "<self:o.a:Some(\"h\")>(); <o.a:h:None>(); <o:ab:None>; <o:a_b:Some(\"h\")>", "a dotted name is one word, as a whole word only");
+    }
+
+    /// A device that is gone (said so here: no work that does not end is made) gives no words,
+    /// though it would have; asked for again, another is opened, which does.
+    #[test]
+    fn a_device_that_is_gone_is_read_no_more_and_another_is_opened() {
+        let slot = Mutex::new(Weak::new());
+        let first = match Gpu::shared(&slot) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("SKIPPED: {e}"),
+        };
+        let read = |gpu: &Arc<Gpu>| {
+            let held = Held::new(gpu, gpu.upload(&[7]), 1);
+            let mut words = [vec![]];
+            catch_unwind(AssertUnwindSafe(|| gpu.read(&[(&held, 1)], &mut words, None))).map(|()| words[0].clone())
+        };
+        assert!(Arc::ptr_eq(&first, &Gpu::shared(&slot).unwrap()));
+        assert_eq!(read(&first).unwrap(), [7]);
+        first.gone.set("gone".into()).unwrap();
+        assert!(read(&first).is_err());
+        let second = Gpu::shared(&slot).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(read(&second).unwrap(), [7]);
     }
 }

@@ -117,7 +117,7 @@ fn the_folded_shader_gives_the_words_of_the_shader_as_made() {
         let out = Held::new(&gpu, gpu.output(OUT * xs.len()), OUT * xs.len());
         gpu.dispatch(&p, &[&ins, &out.buf], &[None, None], Groups::Fixed([1, 1]));
         let mut words = [vec![]];
-        gpu.read(&[(&out, OUT * xs.len())], &mut words);
+        gpu.read(&[(&out, OUT * xs.len())], &mut words, None);
         words[0].clone()
     };
     let (made, folded) = (run(false), run(true));

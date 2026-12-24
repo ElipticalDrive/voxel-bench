@@ -134,6 +134,7 @@ pub mod extension;
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpu::{Binding, Geometry, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
@@ -511,9 +512,9 @@ impl Backend for Wgsl {
             Join::Stated { from, into, count, combine } => self.0.join_stated(buffer(from), buffer(into), count, words, combine),
         }
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
         let bufs: Vec<(&Held, usize)> = bufs.iter().map(|(b, w)| (held(b), *w)).collect();
-        self.0.read(&bufs, into)
+        self.0.read(&bufs, into, limit)
     }
 }
 

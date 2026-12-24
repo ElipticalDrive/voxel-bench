@@ -195,6 +195,13 @@ options! {
         /// An output asked for that the program does not compute is compiled for at once.
         narrow_after: u32 = 30.0, words "narrow after runs", says ["", ""],
             doc "over how many runs fewer outputs must be asked for before a program computing only those is compiled; 0: at once";
+        /// How many seconds a read waits for a device to finish what was submitted to it before
+        /// the program fails, naming the calls it submitted ([`crate::unfinished`]); 0: without
+        /// end. Set per program, since how long its work may take is the program's to say, not
+        /// the device's. The default is far beyond any one run and short enough to wait out. A
+        /// device computed on the processor, slow without being stuck, has no limit.
+        device_wait: u32 = 30.0, words "device wait (s)", says ["", ""],
+            doc "how many seconds a device may take to finish what was submitted to it before the program fails, naming the calls; 0: no limit; a software device has none";
     }
 }
 
@@ -215,6 +222,11 @@ pub struct OptionDecl {
 }
 
 impl Options {
+    /// The longest a read waits for its device, if it has a limit ([`Options::device_wait`]).
+    pub(crate) fn wait_limit(&self) -> Option<std::time::Duration> {
+        (self.device_wait > 0).then(|| std::time::Duration::from_secs(self.device_wait.into()))
+    }
+
     /// The option named `name` ([`Options::KNOBS`]).
     pub fn get(&self, name: &str) -> Option<f64> {
         Options::KNOBS.iter().find(|d| d.knob.name == name).map(|d| (d.get)(self))

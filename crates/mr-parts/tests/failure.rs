@@ -6,13 +6,15 @@
 //! compilation, or, built in the background for the fused form, shown while the dynamic form
 //! runs on. Through a wrapped API: a fused build that fails or panics, a crash in the
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
-//! change whose code does not build (refused) or that crashes (the program failed). Names no
+//! change whose code does not build (refused) or that crashes (the program failed), a device
+//! that does not finish. Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
 use mr_testing::{frame, frame_stored, graph, unopened};
 use mr_parts::Fed;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
 use mr_testing::built;
@@ -40,6 +42,15 @@ struct Inject {
     /// How [`Misputting`] puts its value of another type: 0 not, 1 by `Io::put`, 2 by
     /// `Io::put_value`.
     misputting: AtomicU8,
+    /// The function each build of the wrapped API is of, by the build's address.
+    built: Mutex<HashMap<usize, String>>,
+    /// The functions run since the last read.
+    unread: Mutex<BTreeSet<String>>,
+}
+
+/// Where `built` is, which stays while it is held.
+fn address(built: &Built) -> usize {
+    std::ptr::from_ref(&**built).addr()
 }
 
 impl Inject {
@@ -54,7 +65,7 @@ impl Inject {
     }
 
     fn mode(&self) -> Mode {
-        const ALL: [Mode; 10] = [
+        const ALL: [Mode; 11] = [
             Mode::Nothing,
             Mode::FusedBuildFails,
             Mode::FusedBuildPanics,
@@ -65,6 +76,7 @@ impl Inject {
             Mode::BeyondDispatch,
             Mode::FusedBuildDiffers,
             Mode::BuiltPutsAnother,
+            Mode::Stalls,
         ];
         ALL[self.mode.load(Ordering::SeqCst) as usize]
     }
@@ -307,6 +319,8 @@ enum Mode {
     FusedBuildDiffers,
     /// What built native code puts, put again as a value of another type.
     BuiltPutsAnother,
+    /// A read finds that the device did not finish.
+    Stalls,
 }
 
 /// A build that differs (see [`Mode::FusedBuildDiffers`]): the wrapped API's own.
@@ -361,7 +375,11 @@ impl Backend for Injecting {
                     None => Ok((built, binds)),
                 }
             }
-            _ => self.0.build(plan, n, f),
+            _ => {
+                let (built, binds) = self.0.build(plan, n, f)?;
+                self.1.built.lock().unwrap().insert(address(&built), plan.name(n, f));
+                Ok((built, binds))
+            }
         }
     }
     fn build_note(&self, built: &Built) -> String {
@@ -392,6 +410,8 @@ impl Backend for Injecting {
         self.0.call_built(built, group)
     }
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: [u32; 2]) {
+        let name = self.1.built.lock().unwrap().get(&address(built)).cloned();
+        self.1.unread.lock().unwrap().extend(name);
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
             let calls = match calls {
                 Calls::Grid { extent, cells } => Calls::Grid { extent: turned(extent), cells },
@@ -420,8 +440,12 @@ impl Backend for Injecting {
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.0.copy(buf, words, into)
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.0.read(bufs, into)
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+        if self.1.mode() == Mode::Stalls {
+            mr_core::unfinished("injected stall");
+        }
+        self.0.read(bufs, into, limit);
+        self.1.unread.lock().unwrap().clear();
     }
 }
 
@@ -540,6 +564,40 @@ fn injected_failures_leave_the_program_running() {
             assert!(caught.contains(&m), "{m:?} never injected");
         }
     }
+}
+
+/// A device that does not finish (a read of the wrapped API says so: no such work is made)
+/// fails the frame, naming exactly the functions run on it since it was last read; the program
+/// stays failed and the graph compiled again runs.
+#[test]
+fn a_device_that_does_not_finish_fails_the_frame_naming_what_was_submitted() {
+    let _keep = mr_core::Keep::new();
+    let inj = Arc::<Inject>::default();
+    let mut stalled = 0;
+    for name in GRAPH_NAMES {
+        let g = graph(name);
+        for a in 0..mr_parts::library().apis().len() {
+            let lib = with_api_wrapped(a, &inj);
+            inj.unread.lock().unwrap().clear();
+            let Some(mut p) = compile(&g, &lib) else { continue };
+            let first = frame(&mut p, SCREEN).unwrap();
+            inj.set_mode(Mode::Stalls);
+            let got = frame(&mut p, SCREEN);
+            inj.set_mode(Mode::Nothing);
+            // An API whose values are the host's own reads nothing back.
+            let Err(failure) = got else { continue };
+            println!("{name}, {}: {failure}", lib.apis()[a].0);
+            let named: BTreeSet<String> = failure.at.split(", ").map(String::from).collect();
+            let unread = std::mem::take(&mut *inj.unread.lock().unwrap());
+            assert!(!unread.is_empty() && named == unread, "{failure}: run since the last read: {unread:?}");
+            assert!(failure.reason.starts_with("unfinished: injected stall"), "{failure}");
+            assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
+            assert_eq!(frame(&mut compile(&g, &lib).unwrap(), SCREEN).unwrap(), first, "{name}: compiled again");
+            stalled += 1;
+        }
+    }
+    // Where a device holding words was opened (`compile` skips without one).
+    assert!(stalled > 0 || Program::compile(&graph(GRAPH_NAMES[1]), &mr_parts::library()).is_err());
 }
 
 /// A node passing every call through to its component's own, then putting [`Another`] on every

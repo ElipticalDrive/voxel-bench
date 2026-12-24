@@ -76,7 +76,7 @@ fn the_wgsl_gives_the_rust_words() {
     let out = Held::new(&gpu, gpu.output(OUT * n), OUT * n);
     gpu.dispatch(&p, &[&ins, &ls, &out.buf], &[None, None, None], Groups::Fixed([(n as u32).div_ceil(64), 1]));
     let mut words = [vec![]];
-    gpu.read(&[(&out, OUT * n)], &mut words);
+    gpu.read(&[(&out, OUT * n)], &mut words, None);
     let got: Vec<f32> = words[0].iter().map(|&w| f32::from_bits(w)).collect();
     let at = |i: usize, k: usize| Double { hi: got[OUT * i + k], lo: got[OUT * i + k + 1] };
     let same = |g: Double, w: Double, what: &str, a: f32, b: f32| {

@@ -137,7 +137,7 @@ use self::{
 pub use asked::Asking;
 pub use builds::{BuildCost, BuildWhen};
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
-pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unreachable};
+pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unfinished, unreachable};
 pub use keep::Keep;
 pub use options::{Builds, Merge, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
@@ -401,6 +401,9 @@ pub struct Program {
     starts: HashMap<usize, Result<Vec<Vec<u32>>, String>>,
     /// The calls running now (node, function), so a crash names them.
     running: Vec<(usize, usize)>,
+    /// Per engine holding words, the calls submitted to its device since the last read of it,
+    /// each once: what a device that does not finish is said not to have finished.
+    submitted: Vec<(usize, Call)>,
     /// The node the system is calling into now outside its functions (its words, growth),
     /// so a crash there names it.
     inside: Option<usize>,

@@ -139,13 +139,10 @@ impl Program {
     }
 
     /// The words `lives` holds, an output of this program handed out where it lives: read back
-    /// to the host now (counted in [`Program::downloaded`]), for a reader not sharing its device.
-    pub fn read_lives(&mut self, lives: &Lives) -> Vec<u32> {
-        let mut words = vec![];
-        self.downloaded += 4 * lives.words;
-        let bufs = [(&lives.buffer, lives.words)];
-        self.engines[lives.engine].backend.read(&bufs, std::slice::from_mut(&mut words));
-        words
+    /// to the host now (counted in [`Program::downloaded`]), for a reader not sharing its device;
+    /// or why the program failed.
+    pub fn read_lives(&mut self, lives: &Lives) -> Result<Vec<u32>, Failure> {
+        self.contained(|p| p.download(lives.engine, &lives.buffer, lives.words))
     }
 
     /// Slot `slot`'s value in its stored form for an output or a producer: the words last read

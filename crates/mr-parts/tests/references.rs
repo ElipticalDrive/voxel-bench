@@ -8,6 +8,7 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use mr_core::check::{Sampling, Score, check, has_reference, policies, policy};
 use mr_core::known::{Known, trust};
@@ -1707,7 +1708,7 @@ impl Reading {
     fn state(&self, r: &Watching, binds: &[Option<&Buf>]) -> Vec<Vec<u32>> {
         let sizes = self.sizes.lock().unwrap();
         let of = |b: &Buf| sizes.iter().find(|(w, _)| Weak::as_ptr(w).addr() == Arc::as_ptr(b).addr()).expect("made here").1;
-        r.kept.iter().map(|(i, _)| binds[*i].expect("state is bound")).map(|b| self.inner.download(b, of(b))).collect()
+        r.kept.iter().map(|(i, _)| binds[*i].expect("state is bound")).map(|b| self.inner.download(b, of(b), None)).collect()
     }
 }
 
@@ -1777,8 +1778,8 @@ impl Backend for Reading {
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.sized(self.inner.copy(buf, words, into), words)
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        self.inner.read(bufs, into)
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+        self.inner.read(bufs, into, limit)
     }
 }
 

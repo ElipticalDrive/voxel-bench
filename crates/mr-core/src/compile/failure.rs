@@ -1,6 +1,6 @@
 //! Why a graph cannot run and why a run failed; crashes contained.
 
-use super::Program;
+use super::{Call, Program};
 
 crate::wire::wired! {
     /// Why a graph cannot run, attached to the node or edge at fault.
@@ -118,9 +118,10 @@ crate::wire::wired! {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Failure {
         /// Where it failed: the node the system was calling into, the calls running
-        /// (`node.function`), or "the system".
+        /// (`node.function`), or "the system"; of a device that did not finish, every call this
+        /// part submitted to it since it last read it.
         pub at: String,
-        /// `panicked: ...` or `refused: ...`, with the text given.
+        /// `panicked: ...`, `refused: ...` or `unfinished: ...`, with the text given.
         pub reason: String,
     }
 }
@@ -145,12 +146,25 @@ pub fn refuse(reason: impl Into<String>) -> ! {
     std::panic::resume_unwind(Box::new(Refusal(reason.into())))
 }
 
+/// A device that did not finish, carried out of the run as a contained crash is (by
+/// [`unfinished`]), read there as `unfinished: WHY`.
+struct Unfinished(String);
+
+/// For a back end whose device did not finish what was submitted to it (it took longer than the
+/// limit [`crate::Backend::read`] was given, or was lost), with `why`: never returns. The run
+/// fails naming every call its part submitted since it last read the device, since which of
+/// them did not finish is not known. Nothing is printed: the panic hook is not run.
+pub fn unfinished(why: impl Into<String>) -> ! {
+    std::panic::resume_unwind(Box::new(Unfinished(why.into())))
+}
+
 /// The message a panic carried.
 pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<String>()
         .cloned()
         .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+        .or_else(|| panic.downcast_ref::<Unfinished>().map(|u| u.0.clone()))
         .unwrap_or_default()
 }
 
@@ -175,26 +189,31 @@ impl Program {
         self.inside = None;
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut *self)));
         out.map_err(|panic| {
-            let running = self
-                .running
-                .iter()
-                .map(|&(n, f)| {
-                    let node = &self.plan.nodes[n];
-                    format!("{}.{}", node.id, node.decl.functions[f].name)
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            let named = |calls: Vec<Call>| {
+                calls.iter().map(|&(n, f)| self.plan.name(n, f)).collect::<Vec<_>>().join(", ")
+            };
+            let running = named(self.running.clone());
+            let submitted = named(super::each_once(self.submitted.iter().map(|s| s.1)));
             let at = match (self.inside, running.is_empty()) {
                 (Some(m), true) => self.plan.nodes[m].id.clone(),
                 (Some(m), false) => format!("{} (during {running})", self.plan.nodes[m].id),
                 (None, false) => running,
                 (None, true) => "the system".to_string(),
             };
-            let reason = match panic.downcast_ref::<Refusal>() {
-                Some(Refusal(why)) => format!("refused: {why}"),
-                None => format!("panicked: {}", panic_text(&*panic)),
+            let failure = if let Some(Unfinished(why)) = panic.downcast_ref() {
+                // The device is shared: another part's work may be what it did not finish.
+                if submitted.is_empty() {
+                    let none = "this part submitted no call since it last read it";
+                    Failure { at, reason: format!("unfinished: {why}; {none}") }
+                } else {
+                    let named = "named is what this part submitted since it last read it";
+                    Failure { at: submitted, reason: format!("unfinished: {why}; {named}") }
+                }
+            } else if let Some(Refusal(why)) = panic.downcast_ref() {
+                Failure { at, reason: format!("refused: {why}") }
+            } else {
+                Failure { at, reason: format!("panicked: {}", panic_text(&*panic)) }
             };
-            let failure = Failure { at, reason };
             self.failed = Some(failure.clone());
             failure
         })

@@ -150,7 +150,7 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
         let view = output(&b, VIEW);
         assert!(view.lives.is_none() && !view.words.is_empty(), "{s:?}: on the host: words");
         assert_eq!(view.words, output(&a, VIEW).words, "{s:?}: the view's words");
-        let held = lives.program().read_lives(&place);
+        let held = lives.program().read_lives(&place).unwrap();
         assert_eq!(held, &shown.words[..], "{s:?}: its buffer holds the words of the other run");
     }
     // The hits not asked for either: neither they nor the shaded output downloaded.
@@ -160,7 +160,7 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
     let bytes = |name: &str| 4 * output(&a, name).words.len();
     assert_eq!(b.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), [SHOWN, VIEW]);
     assert_eq!(b_bytes + bytes(SHOWN) + bytes(SECOND), a_bytes, "neither the hits nor the shaded");
-    let held = lives.program().read_lives(output(&b, SHOWN).lives.as_ref().unwrap());
+    let held = lives.program().read_lives(output(&b, SHOWN).lives.as_ref().unwrap()).unwrap();
     assert_eq!(held, &output(&a, SHOWN).words[..]);
 }
 

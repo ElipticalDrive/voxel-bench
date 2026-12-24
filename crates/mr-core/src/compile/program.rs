@@ -705,6 +705,7 @@ impl Program {
                 checks: vec![],
                 starts: HashMap::new(),
                 running: vec![],
+                submitted: vec![],
                 inside: None,
                 failed: None,
                 producers: vec![],
