@@ -80,5 +80,5 @@ fn follows_edits() {
 /// The same of blocks: the world's solid cells merged into blocks, one box per block.
 #[test]
 fn blocks_follow_edits() {
-    assert_matches("blocks-hardware", &[("world", "edits", 32.0)], [160, 100], 6, "blocks, edits");
+    assert_matches("blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu", &[("world", "edits", 32.0)], [160, 100], 6, "blocks, edits");
 }

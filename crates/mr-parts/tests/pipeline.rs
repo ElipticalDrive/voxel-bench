@@ -85,6 +85,7 @@ const SET: &[&str] = &[
     "spine walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine walk=brute_walk",
+    "blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu",
     "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu",
     "textured walk.place=gpu prim.place=gpu shade.place=gpu",
     "heights walk.place=gpu prim.place=gpu shade.place=gpu",

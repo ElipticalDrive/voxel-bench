@@ -1,7 +1,7 @@
 # The largest difference of each shipped graph's outputs from its derived reference, in rounding
 # steps, as the pipeline check shows it (crates/mr-parts/tests/pipeline.rs): GRAPH STEPS a line (GRAPH: NAME SETTING...).
 # At most the bound the graph's components state; what holds, so a graph equal stays equal.
-blocks-hardware 0
+blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu 0
 blocks 0
 cells-hardware 0
 columns-filled-gpu 0
