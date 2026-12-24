@@ -351,6 +351,7 @@ G11z p  is     "the interruption is cooperative: the part asks at points of its 
 G11f o:12-21 must "readers wait as little as possible; several parts may share a process, where one has execution at a time"
 G11g p  must  "the runtime schedules: a part runs when the inputs it needs are there, on its unit's cores; async serves the waiting kinds of work"
 G11h p  must  "a chain whose parts provably run in lockstep is collapsed into one synchronous block, fused by the rules of fusion"   -- agreed by the owner 2026-12-21
+G11l o:12-23 may  "parts are merged wherever one compiled output can hold them and stays correct; a merge that can lose something is a compile-time option"
 G11i p  may   "a deterministic schedule as a run option; checks compare values matched by what they were made from, shown empirically"
 G12 o:12-21 never "a default timing of in this frame"         -- InFrame was the default before 2026-12-21
 G13 o  is     timing(e) = Iterated => [N9]

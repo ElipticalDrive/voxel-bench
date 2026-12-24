@@ -40,7 +40,9 @@ Edges may run in both directions and form cycles.
 - A chain whose parts provably run in lockstep (each reader waiting for exactly the value its
   writer makes from the same inputs) is collapsed by the compiler into one synchronous block,
   fused by the rules of fusion, so asynchrony in the description costs nothing where it is
-  not used (◇, agreed by the owner 2026-12-21).
+  not used (◇, agreed by the owner 2026-12-21). Parts may be merged wherever one compiled
+  output can hold them and stays correct; a merge that can lose something is a compile-time
+  option (owner, 2026-12-23).
 - **◇** A deterministic schedule is a run option: the same inputs give the same order, for
   tests and for finding faults. Checks compare values matched by what they were made from;
   that they hold may be shown empirically (owner, 2026-12-21).

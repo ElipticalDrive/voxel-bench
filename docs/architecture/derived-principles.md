@@ -26,7 +26,10 @@ brief and verdict against it. The owner corrects it by saying so.
    2026-11-29). A concept that serves only an old special case is removed, not renamed.
    Names too: a name narrower than the thing (sun, for any light) suggests a difference that
    does not exist; only distinctions that should exist are made (2026-12-23).
-6. **Correctness is tested, never guessed** (2026-11-24); full sweeps at scale are
+6. **Correctness is measured, never guessed** (2026-11-24). Tests measure how far a result is
+   from ideal; they do not demand bit equality, and no technique is made exact for a test's
+   sake. A GPU version is an implementation of its own, scored by its closeness to the
+   reference like any other (2026-12-13, 2026-12-23). Full sweeps at scale are
    impossible by nature, not a defect to fix.
 7. **Foundation before scale.** Scaling waits until the ground it stands on is verified,
    checked more than once (2026-12-22).
