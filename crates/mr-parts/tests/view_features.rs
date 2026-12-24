@@ -354,12 +354,13 @@ fn a_view_requests_the_features_its_reader_is_made_with() {
             held.extend((shine == 1).then_some("shine"));
             held.extend((gleam == 1).then_some("gleam"));
             assert_eq!(holds(&b, "view.value -> n.view"), held, "{said}");
-            let on = |f: u32| if f == 1 { "on" } else { "off" };
+            let made = |f: u32, name: &str| format!("{}<::mr_parts::planted::glint::holds::features::{name},", if f == 1 { "Has" } else { "Not" });
             match how {
                 How::CpuApart => {}
                 How::CpuFused => {
-                    let module = format!("glint::holds::shine::{}::gleam::{}::", on(shine), on(gleam));
-                    assert!(sources.contains(&module), "{said}: not of `{module}`:\n{sources}");
+                    for set in [made(shine, "shine"), made(gleam, "gleam")] {
+                        assert!(sources.contains(&set), "{said}: not made with `{set}`:\n{sources}");
+                    }
                 }
                 How::GpuApart | How::GpuFused => {
                     assert_eq!(sources.contains("glow"), shine == 1, "{said}:\n{sources}");

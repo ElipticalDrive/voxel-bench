@@ -117,9 +117,11 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(unlit_p.inputs().iter().all(|(n, _)| !n.starts_with("world.lighting")), "{:?}", unlit_p.inputs());
     assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
     assert_eq!((lit_p.features()[0].left_out.clone(), unlit_p.features()[0].left_out.clone()), (vec!["footprint"], vec!["footprint", "lighting"]));
-    assert!(lit_src.iter().any(|s| s.contains("::lighting::on::")), "the lit code built: {lit_src:?}");
-    // Beside the module of the code made without lighting, nothing names the lights.
-    let unlit_only = |s: &String| !s.contains("::lighting::on::") && !s.replace("::lighting::off::", "").contains("ights");
+    // The code built names the set of features it is made with, `Has` lighting where lit.
+    let named = |s: &String, how: &str| s.split(how).skip(1).any(|t| t.split(['>', ',']).next().is_some_and(|p| p.ends_with("::features::lighting")));
+    assert!(lit_src.iter().any(|s| named(s, "Has<")), "the lit code built: {lit_src:?}");
+    // Beside the set naming lighting not held, nothing names the lights.
+    let unlit_only = |s: &String| !named(s, "Has<") && !s.split("::features::lighting").collect::<String>().contains("ights");
     assert!(!unlit_src.is_empty() && unlit_src.iter().all(unlit_only), "{unlit_src:?}");
     let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine-gpu", None) else { return };
     let (gpu_unlit, gpu_unlit_src, _) = rendered("spine-gpu", Some(0.0)).unwrap();

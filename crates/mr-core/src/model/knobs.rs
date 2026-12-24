@@ -72,6 +72,10 @@ pub struct Knobs {
     /// ([`crate::features`]); every other is with it. A node object chooses its code by them
     /// when it is made, never while running.
     pub without: Vec<&'static str>,
+    /// The reads its declaration lost to the features it is made without, each its function's
+    /// name and the input ([`crate::features::strip`]): a back end whose element functions take
+    /// every read their code states passes each such input as not given.
+    pub left_out: Vec<(&'static str, usize)>,
     /// The parts of their types ([`Parts`]) its inputs' values hold (per input index) and its
     /// outputs' values hold (per output index), as traced from the graph ([`crate::parts`]).
     /// A node object chooses its code by them when it is made, never while running.

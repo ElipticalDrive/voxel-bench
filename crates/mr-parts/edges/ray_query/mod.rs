@@ -1000,8 +1000,8 @@ pub fn put<Q: Finds + Send + Sync + 'static>(io: &mut Io, port: usize, q: Q) {
 /// (ARGS, R and the bounds of GENERICS name them; each generic may be unsized): one function
 /// however many parts are declared. [`holdings_code`] names the one its ports' holdings choose.
 /// `holdings!(NAME<GENERICS>(ARGS) -> R; [FEATURES])`: the features it supports inside itself
-/// stated as `featured!` states them (`crate::featured`), a `Holds` per set of them in their
-/// modules, `F` fixed too, the generic `NAME` given the set of features last.
+/// stated as `featured!` states them (`crate::featured`), and `Holds<I, O, F>` the set `F` of
+/// them fixed too, the generic `NAME` given the set of features last.
 /// `holdings!(NAME<GENERICS>(ARGS) -> R; sets)`: of a function making hits, the generic `NAME`
 /// given the sets as values last (`(I::NONE, O::NONE)`; a node's own `call` gives the sets its
 /// knobs hold, [`Held`]), so its code is one instance for every set where the set is known at
@@ -1025,13 +1025,11 @@ macro_rules! holdings {
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]
         $(; const [$($k:ident),*])?) => {
         pub mod holds {
-            #[allow(unused_imports)]
-            use super::*;
             /// The features stated, every one held.
             pub(crate) type Features = $crate::featured::features!([$($feat)*]);
             $crate::edges::ray_query::declared!(holdings_names);
-            $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
-                [$crate::edges::ray_query::holdings_parts] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; [$($($k),*)?] });
+            $crate::featured::featured_set!(@level [$($feat)*] [] [] [] [] [$crate::edges::ray_query::holdings_parts]
+                { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)?; [$($($k),*)?] });
         }
     };
 }
@@ -1079,10 +1077,10 @@ macro_rules! before {
 pub(crate) use before;
 declared!(before);
 
-/// The innermost module of [`holdings`] inside its feature levels.
+/// The `Holds` of [`holdings`] stating features, after them.
 macro_rules! holdings_parts {
-    (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] $sig:tt) => {
-        $crate::edges::ray_query::holdings_leaf!([$($up)*] $sig { [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*] });
+    (@features [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] $sig:tt) => {
+        $crate::edges::ray_query::holdings_leaf!([super::] $sig { [$($fargs)*] [$($v)*] [$($rf)*] });
     };
 }
 pub(crate) use holdings_parts;
@@ -1107,16 +1105,14 @@ macro_rules! holdings_leaf {
     };
     // With features: `F` fixed too, the generic given the set of features last.
     ([$($up:tt)*] { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?; [$($k:ident),*] }
-        { [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] }) => {
+        { [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] }) => {
         #[allow(unused_imports)]
         pub use $($up)* *;
-        #[allow(dead_code)]
-        type F = $crate::featured::set_of!([$($s)*]);
-        /// The element function with the query's hits holding `I` and its own `O`.
+        /// The element function with the query's hits holding `I`, its own `O` and the features `F`.
         #[allow(dead_code, non_upper_case_globals)]
-        pub struct Holds<I, O $(, const $k: u32)*>(std::marker::PhantomData<(I, O)>);
+        pub struct Holds<I, O, F $(, const $k: u32)*>(std::marker::PhantomData<(I, O, F)>);
         #[allow(non_upper_case_globals)]
-        impl<I: mr_core::Set, O: mr_core::Set $(, const $k: u32)*> Holds<I, O $(, $k)*> {
+        impl<I: mr_core::Set, O: mr_core::Set, F: mr_core::Set $(, const $k: u32)*> Holds<I, O, F $(, $k)*> {
             #[inline]
             #[allow(clippy::too_many_arguments)]
             pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
@@ -1146,17 +1142,16 @@ pub(crate) use holdings_leaf;
 /// `holdings_code!("NAME", "hits")` or `holdings_code!("NAME", ["OTHER", ..], "hits")` (the
 /// component's other functions it names), `NAME` of the `Holds` the holdings of output `hits`
 /// and of input `query` (if it calls one: `.., "hits", "query"`) choose, its `I` and `O` chosen
-/// part by part. `holdings_code!(..; [FEATURE NAMES])`: of [`holdings`] stating features, in the
-/// module the node's features choose too (`featured_code!` alike). `..; const [KNOBS]` last: of
+/// part by part. `holdings_code!(..; [FEATURE NAMES])`: of [`holdings`] stating features, `F`
+/// the set the node's features choose (`featured_code!` alike). `..; const [KNOBS]` last: of
 /// [`holdings`] stating them, each constant of `Holds` the value of the knob needing
 /// recompilation of its name reaching the node (`$knob.NAME`, as WGSL splices it).
 macro_rules! holdings_code {
     ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)? $(; const [$($k:ident),*])?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [, "::holds"], [[$f $(, $m)*] [$($($k),*)?]], $hits $(, $q)?)
+        $crate::edges::ray_query::declared!(holdings_lines, [[$f $(, $m)*] [$($($k),*)?] []], $hits $(, $q)?)
     };
     ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?; [$($n:ident),*] $(; const [$($k:ident),*])?) => {
-        $crate::featured::featured_lines!([$($n),*] [$crate::edges::ray_query::holdings_after]
-            [[$f $(, $m)*] [$($($k),*)?]], $hits $(, $q)?)
+        $crate::edges::ray_query::declared!(holdings_lines, [[$f $(, $m)*] [$($($k),*)?] [$($n),*]], $hits $(, $q)?)
     };
     ($f:literal, $hits:literal $(, $q:literal)?; const $knobs:tt) => {
         $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)?; const $knobs)
@@ -1167,30 +1162,23 @@ macro_rules! holdings_code {
 }
 pub(crate) use holdings_code;
 
-/// The part lines of [`holdings_code`] inside its feature lines.
-macro_rules! holdings_after {
-    (@segments [$($seg:tt)*] $names:tt, $hits:literal $(, $q:literal)?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [$($seg)*], $names, $hits $(, $q)?)
-    };
-}
-pub(crate) use holdings_after;
-
-/// The lines of [`holdings_code`] (the segments of the module's path each after a comma): `I`
-/// and `O` of the `Holds` named each a choice per part, by input `query` and output `hits`, or
-/// both by `hits` where it calls no query.
+/// The lines of [`holdings_code`]: `I` and `O` of the `Holds` named each a choice per part, by
+/// input `query` and output `hits`, or both by `hits` where it calls no query; `F`, where it
+/// states features, a choice per feature.
 macro_rules! holdings_lines {
-    ([$(($x:ty, $n:literal, $id:ident)),*], [$($seg:tt)*], $names:tt, $hits:literal) => {
-        $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] [$($seg)*] $names $hits, $hits)
+    ([$(($x:ty, $n:literal, $id:ident)),*], $names:tt, $hits:literal) => {
+        $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] $names $hits, $hits)
     };
-    ([$(($x:ty, $n:literal, $id:ident)),*], [$($seg:tt)*], $names:tt, $hits:literal, $q:literal) => {
-        $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] [$($seg)*] $names $q, $hits)
+    ([$(($x:ty, $n:literal, $id:ident)),*], $names:tt, $hits:literal, $q:literal) => {
+        $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] $names $q, $hits)
     };
-    (@lines [$(($n:literal, $id:ident)),*] [$($seg:tt)*] [[$f:literal $(, $m:literal)*] [$($k:ident),*]]
+    (@lines [$(($n:literal, $id:ident)),*] [[$f:literal $(, $m:literal)*] [$($k:ident),*] [$($feat:ident),*]]
         $i:literal, $o:literal) => {
         concat!(
-            module_path!() $($seg)*, "::{Holds::<\n",
+            module_path!(), "::holds::{Holds::<\n",
             $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $i), ",\n",
             $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $o), "\n",
+            $crate::edges::ray_query::holdings_lines!(@features [$($feat),*]),
             $(", $knob.", stringify!($k), "\n",)*
             ">::", $f, $(", ", $m,)* "}\n"
         )
@@ -1204,6 +1192,8 @@ macro_rules! holdings_lines {
         )
     };
     (@close $id:ident) => { ">" };
+    (@features []) => { "" };
+    (@features [$($feat:ident),+]) => { concat!(",\n", $crate::featured::featured_lines!([$($feat),+])) };
 }
 pub(crate) use holdings_lines;
 

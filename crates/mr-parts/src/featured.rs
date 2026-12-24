@@ -108,15 +108,6 @@ pub const fn part(f: Feature) -> TypePart {
     TypePart { name: f.name, doc: f.doc, needs: &[] }
 }
 
-/// The set of shape `[(TYPE, Has|Not) ...]`, the first outermost.
-macro_rules! set_of {
-    ([]) => { mr_core::Nil };
-    ([($x:ty, $w:ident) $($r:tt)*]) => {
-        mr_core::$w<$x, $crate::featured::set_of!([$($r)*])>
-    };
-}
-pub(crate) use set_of;
-
 /// The set of every feature of a statement held: its shape, for [`mr_core::made_with`].
 macro_rules! features {
     ([]) => { mr_core::Nil };
@@ -133,150 +124,121 @@ macro_rules! features {
 pub(crate) use features;
 
 /// `featured!(NAME<GENERICS>(ARGS) -> R; [FEATURES])` makes a module `holds` holding the shape
-/// of the features (`Features`) and per feature, in order, a module of its name holding modules
-/// `on` (made with it) and `off`, the innermost each with a `NAME` taking ARGS and the arguments
-/// of the features on and calling the component's generic `NAME` with ARGS and the set `F` of
-/// the features on, each at its value (ARGS, R and the bounds of GENERICS may name `F`), and the
-/// component's other public functions. [`featured_code`] names the one the node's features
-/// choose.
+/// of the features (`Features`), a module `features` naming each feature's type by the
+/// feature's name, the component's other public functions and a type `Featured<F>` whose
+/// `NAME` takes ARGS and per feature with an argument that argument (`Option` of it, given where
+/// the node is made with the feature; a group's members as they are stated) and calls the
+/// component's generic `NAME` with ARGS and the set `F` of the features held, each at its value
+/// (ARGS, R and the bounds of GENERICS may name `F`): one function however many features are
+/// stated. [`featured_code`] names the one the node's features choose.
 macro_rules! featured {
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]) => {
         pub mod holds {
             #[allow(unused_imports)]
-            use super::*;
+            pub use super::*;
             /// The features stated, every one held.
             pub(crate) type Features = $crate::featured::features!([$($feat)*]);
-            $crate::featured::featured_tree!(@level [$($feat)*] [] [] [] [] [super::]
-                [$crate::featured::featured_leaf] { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
+            $crate::featured::featured_set!(@level [$($feat)*] [] [] [] [] [$crate::featured::featured_leaf]
+                { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
         }
     };
 }
 pub(crate) use featured;
 
-/// The modules of [`featured`], two levels per feature; at the end `CONT!(@features [SET]
-/// [ARGS] [VALUE] [REFS] [UP] SIG)`: the set's shape, the features' arguments, the calls giving
-/// the set its values, the arguments passed by reference after the set, the path up to the
-/// component's module.
+/// The features of [`featured`] in turn; at the end `CONT!(@features [ARGS] [VALUE] [REFS] SIG)`:
+/// the features' arguments, the calls giving the set its values, the arguments passed after the
+/// set; and the module `features`, naming each feature's type by the feature's name.
 ///
-/// A group `group CTOR { NAME: TYPE => ARG: T, .. }` is its features' levels in turn, each
-/// argument given where its feature is on, and passes the component's generic one value in
-/// their place, `CTOR(ARG or None, ..)`: a statement shared by components gives them a group,
-/// so a feature added to it changes none of them.
-macro_rules! featured_tree {
-    (@level [group $c:path { $($g:tt)* } $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
-        [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        $crate::featured::featured_tree!(@group [$($g)*] [] [$c] [$($($rest)*)?] [$($s)*] [$($fargs)*]
-            [$($v)*] [$($rf)*] [$($up)*] [$($cont)*] $sig);
+/// A group `group CTOR { NAME: TYPE => ARG: T, .. }` is its features in turn, each argument
+/// taken as stated, and passes the component's generic one value in their place, `CTOR(ARG, ..)`
+/// (each `None` where the node is made without its feature: the input it reads is then not
+/// given): a statement shared by components gives them a group, so a feature added to it
+/// changes none of them.
+macro_rules! featured_set {
+    (@level [group $c:path { $($g:tt)* } $(, $($rest:tt)*)?] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
+        [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@group [$($g)*] [] [$c] [$($($rest)*)?] [$($fargs)*] [$($v)*] [$($rf)*]
+            [$($nm)*] [$($cont)*] $sig);
     };
     (@group [$n:ident: $x:ty => $fa:ident: $ft:ty $(, $($more:tt)*)?] [$($ga:tt)*] [$c:path] [$($rest:tt)*]
-        [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        pub mod $n {
+        [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@group [$($($more)*)?] [$($ga)* $fa,] [$c] [$($rest)*] [$($fargs)*, $fa: $ft]
+            [$($v)*] [$($rf)*] [$($nm)* ($n, $x)] [$($cont)*] $sig);
+    };
+    (@group [] [$($ga:tt)*] [$c:path] [$($rest:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*]
+        [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@level [$($rest)*] [$($fargs)*] [$($v)*] [$($rf)*, $c($($ga)*)] [$($nm)*]
+            [$($cont)*] $sig);
+    };
+    (@level [$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
+        [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@level [$($($rest)*)?] [$($fargs)*, $fa: Option<$ft>] [$($v)*] [$($rf)*, $fa]
+            [$($nm)* ($n, $x)] [$($cont)*] $sig);
+    };
+    (@level [$n:ident: $x:ty $(=> $fa:ident: $ft:ty)? $(, $($rest:tt)*)?] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
+        [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@level [$($($rest)*)?] [$($fargs)* $(, $fa: Option<$ft>)?]
+            [$($v)* $(.with::<$x>(|| *$fa.expect("given with its feature")))?] [$($rf)*] [$($nm)* ($n, $x)]
+            [$($cont)*] $sig);
+    };
+    (@level [] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$(($n:ident, $x:ty))*] [$($cont:tt)*] $sig:tt) => {
+        /// Each feature's type by the feature's name, as the code choosing the set names it.
+        pub mod features {
             #[allow(unused_imports)]
-            use super::$($up)* *;
-            const _: () = assert!(mr_core::named(stringify!($n), <$x as mr_core::ElementPart>::PART.name),
-                "a feature's module and member are named alike");
-            pub mod on {
-                $crate::featured::featured_tree!(@group [$($($more)*)?] [$($ga)* $fa,] [$c] [$($rest)*]
-                    [$($s)* ($x, Has)] [$($fargs)*, $fa: $ft] [$($v)*] [$($rf)*] [$($up)* super::super::]
-                    [$($cont)*] $sig);
-            }
-            pub mod off {
-                $crate::featured::featured_tree!(@group [$($($more)*)?] [$($ga)* None,] [$c] [$($rest)*]
-                    [$($s)* ($x, Not)] [$($fargs)*] [$($v)*] [$($rf)*] [$($up)* super::super::]
-                    [$($cont)*] $sig);
-            }
+            use super::super::*;
+            $(
+                const _: () = assert!(mr_core::named(stringify!($n), <$x as mr_core::ElementPart>::PART.name),
+                    "a feature and its member are named alike");
+                #[allow(non_camel_case_types)]
+                pub type $n = $x;
+            )*
         }
-    };
-    (@group [] [$($ga:tt)*] [$c:path] [$($rest:tt)*] [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
-        [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        $crate::featured::featured_tree!(@level [$($rest)*] [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*, $c($($ga)*)]
-            [$($up)*] [$($cont)*] $sig);
-    };
-    (@level [$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
-        [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        pub mod $n {
-            #[allow(unused_imports)]
-            use super::$($up)* *;
-            const _: () = assert!(mr_core::named(stringify!($n), <$x as mr_core::ElementPart>::PART.name),
-                "a feature's module and member are named alike");
-            pub mod on {
-                $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Has)] [$($fargs)*, $fa: $ft]
-                    [$($v)*] [$($rf)*, ($fa).into()] [$($up)* super::super::] [$($cont)*] $sig);
-            }
-            pub mod off {
-                $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Not)] [$($fargs)*]
-                    [$($v)*] [$($rf)*, None] [$($up)* super::super::] [$($cont)*] $sig);
-            }
-        }
-    };
-    (@level [$n:ident: $x:ty $(=> $fa:ident: $ft:ty)? $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
-        [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        pub mod $n {
-            #[allow(unused_imports)]
-            use super::$($up)* *;
-            const _: () = assert!(mr_core::named(stringify!($n), <$x as mr_core::ElementPart>::PART.name),
-                "a feature's module and member are named alike");
-            pub mod on {
-                $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Has)] [$($fargs)* $(, $fa: $ft)?]
-                    [$($v)* $(.with::<$x>(|| *$fa))?] [$($rf)*] [$($up)* super::super::] [$($cont)*] $sig);
-            }
-            pub mod off {
-                $crate::featured::featured_tree!(@level [$($($rest)*)?] [$($s)* ($x, Not)] [$($fargs)*]
-                    [$($v)*] [$($rf)*] [$($up)* super::super::] [$($cont)*] $sig);
-            }
-        }
-    };
-    (@level [] [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
-        $($cont)*!(@features [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*] [$($up)*] $sig);
+        $($cont)*!(@features [$($fargs)*] [$($v)*] [$($rf)*] $sig);
     };
 }
-pub(crate) use featured_tree;
+pub(crate) use featured_set;
 
-/// The innermost module of [`featured`].
+/// The type `Featured<F>` of [`featured`].
 macro_rules! featured_leaf {
-    (@features [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*]
+    (@features [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
         { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
-        #[allow(unused_imports)]
-        pub use $($up)* *;
+        /// The element function made with the features `F`.
         #[allow(dead_code)]
-        type F = $crate::featured::set_of!([$($s)*]);
-        #[inline]
-        #[allow(clippy::too_many_arguments)]
-        pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
-            $($up)* $f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
+        pub struct Featured<F>(std::marker::PhantomData<F>);
+        impl<F: mr_core::Set> Featured<F> {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn $f<$($g: $b + ?Sized),*>($($a: $t),* $($fargs)*) $(-> $r)? {
+                super::$f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
+            }
         }
     };
 }
 pub(crate) use featured_leaf;
 
-/// The scalar code naming element functions `f` (`"NAME"` or `"NAME, OTHER"`) of the modules
-/// [`featured`] makes, the one the node's features choose: `featured_code!("NAME"; [FEATURE
-/// NAMES])`, in the order stated.
+/// The scalar code naming element functions `f` (`"NAME"` or `"NAME, OTHER"`) of the module
+/// [`featured`] makes, `NAME` of the `Featured` the node's features choose: `featured_code!("NAME";
+/// [FEATURE NAMES])`, in the order stated.
 macro_rules! featured_code {
     ($f:literal; [$($n:ident),*]) => {
-        $crate::featured::featured_lines!([$($n),*] [$crate::featured::featured_end] $f)
+        concat!(module_path!(), "::holds::{Featured::<\n", $crate::featured::featured_lines!([$($n),*]), ">::", $f, "}\n")
     };
 }
 pub(crate) use featured_code;
 
-/// The lines choosing per feature in turn, `$with NAME` its module `on`, else `off`: each
-/// feature's segment of the path once, however many features stand before it; at the end
-/// `CONT!(@segments [SEGMENTS] ARGS)`, the segments of the path each after a comma.
+/// The lines choosing the set of the features named, in order: each `Has` its type where the
+/// node is made with it (`$with NAME`), else `Not`; each feature once.
 macro_rules! featured_lines {
-    ([$($n:ident),*] [$($cont:tt)*] $($a:tt)*) => {
-        $($cont)*!(@segments [, "::holds\n" $(, "$with ", stringify!($n), "\n::", stringify!($n), "::on\n$else\n::",
-            stringify!($n), "::off\n$end\n")*] $($a)*)
+    (@close $n:ident) => { ">" };
+    ([$($n:ident),*]) => {
+        concat!(
+            $("$with ", stringify!($n), "\n::mr_core::Has<::", module_path!(), "::holds::features::", stringify!($n),
+                ",\n$else\n::mr_core::Not<::", module_path!(), "::holds::features::", stringify!($n), ",\n$end\n",)*
+            "::mr_core::Nil", $($crate::featured::featured_lines!(@close $n),)* "\n"
+        )
     };
 }
 pub(crate) use featured_lines;
-
-/// The line naming the innermost module of [`featured_code`].
-macro_rules! featured_end {
-    (@segments [$($seg:tt)*] $f:literal) => {
-        concat!(module_path!() $($seg)*, "::{", $f, "}\n")
-    };
-}
-pub(crate) use featured_end;
 
 /// `c` taking its features from its view: each input of a type whose input nodes state
 /// features ([`mr_core::Parts::stated`](field@mr_core::Parts::stated), the view's) reads every

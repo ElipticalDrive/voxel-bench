@@ -1451,7 +1451,7 @@ fn visit(
         return Ok(first);
     }
     let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
-    let (decl, _) = crate::features::strip(decl, &graph.without(&spec.id));
+    let (decl, ..) = crate::features::strip(decl, &graph.without(&spec.id));
     let k = called.len();
     index.insert((n, how), k);
     called.push(Called {

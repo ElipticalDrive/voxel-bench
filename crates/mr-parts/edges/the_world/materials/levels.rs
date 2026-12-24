@@ -35,7 +35,7 @@ pub use crate::featured::MIP_LEVELS;
 
 /// [`MIP_LEVELS`] as a member of the set of features a node is made with (`crate::featured`):
 /// the levels are passed beside the set, by reference.
-pub(crate) struct Mipped;
+pub struct Mipped;
 
 impl ElementPart for Mipped {
     const PART: TypePart = crate::featured::part(MIP_LEVELS);

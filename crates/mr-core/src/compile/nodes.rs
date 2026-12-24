@@ -233,8 +233,8 @@ pub(crate) fn plan_nodes(
             continue;
         }
         match checked(graph, lib, given, &units, &devices, spec, &mut errors) {
-            Ok((decl, own, chosen)) => {
-                let knobs = knobs_of(lib, graph, spec, &decl, &mut errors);
+            Ok((decl, own, left_out, chosen)) => {
+                let knobs = Knobs { left_out, ..knobs_of(lib, graph, spec, &decl, &mut errors) };
                 planned.push(Some(Planned { decl, own, chosen, knobs }));
             }
             Err(e) => {
@@ -288,8 +288,9 @@ pub(super) fn make_nodes<'a>(
     (m, errors)
 }
 
-/// What a node is made of but its knobs ([`Planned`]).
-type Checked = (Component, Vec<usize>, Vec<(usize, usize)>);
+/// What a node is made of but its knobs ([`Planned`]), and the reads its features left out
+/// ([`Knobs::left_out`]).
+type Checked = (Component, Vec<usize>, Vec<(&'static str, usize)>, Vec<(usize, usize)>);
 
 /// What node `spec` is made of, or why that is not known; what else is refused of it in `errors`.
 fn checked(
@@ -313,7 +314,7 @@ fn checked(
         .or_else(|| crate::parts::component(lib, graph, spec))
         .ok_or_else(|| wrong(format!("no component `{}` in the library", spec.component)))?;
     check_declaration(&decl, lib).map_err(|e| wrong(format!("component `{}` declares itself wrongly: {e}", spec.component)))?;
-    let (decl, own) = crate::features::strip(decl, &graph.without(id));
+    let (decl, own, left_out) = crate::features::strip(decl, &graph.without(id));
     let unit = if given.systems(id) { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
     if unit.is_none() {
         errors.push(wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())));
@@ -351,7 +352,7 @@ fn checked(
     if errors.len() > before {
         chosen.truncate(1);
     }
-    Ok((decl, own, chosen))
+    Ok((decl, own, left_out, chosen))
 }
 
 /// The knobs of node `spec`, declared as `decl`: each it sets checked, and the forms of the

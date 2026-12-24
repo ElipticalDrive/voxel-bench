@@ -379,19 +379,27 @@ fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Inv
 /// `decl` as a node made without the features `without` declares it: its inputs existing only
 /// with one of them (alone or with others) optional and read by nothing, its outputs so written by
 /// nothing, and the functions writing only those left out; with each remaining function's
-/// index among the component's own (by which its node object is called).
-pub fn strip(mut decl: Component, without: &[&'static str]) -> (Component, Vec<usize>) {
+/// index among the component's own (by which its node object is called), and the reads it took
+/// out, each its function's name and the input ([`Knobs::left_out`](crate::Knobs::left_out)).
+pub fn strip(mut decl: Component, without: &[&'static str]) -> (Component, Vec<usize>, Vec<(&'static str, usize)>) {
     let gone = |p: &Port| !p.exists(|f| !without.contains(&f));
     let inputs: Vec<usize> = (0..decl.inputs.len()).filter(|&i| gone(&decl.inputs[i])).collect();
     let outputs: Vec<usize> = (0..decl.outputs.len()).filter(|&p| gone(&decl.outputs[p])).collect();
     for &i in &inputs {
         decl.inputs[i].need = Need::Optional;
     }
-    let mut own = vec![];
+    let (mut own, mut left) = (vec![], vec![]);
     let functions = std::mem::take(&mut decl.functions);
     for (k, mut f) in functions.into_iter().enumerate() {
         let wrote = f.writes.iter().any(|w| matches!(w, Write::Output { .. }));
-        f.reads.retain(|r| !matches!(r, Read::Input { input, .. } if inputs.contains(input)));
+        let name = f.name;
+        f.reads.retain(|r| match r {
+            Read::Input { input, .. } if inputs.contains(input) => {
+                left.push((name, *input));
+                false
+            }
+            _ => true,
+        });
         f.writes.retain(|w| !matches!(w, Write::Output { port, .. } if outputs.contains(port)));
         if wrote && f.writes.is_empty() {
             continue;
@@ -399,5 +407,5 @@ pub fn strip(mut decl: Component, without: &[&'static str]) -> (Component, Vec<u
         own.push(k);
         decl.functions.push(f);
     }
-    (decl, own)
+    (decl, own, left)
 }

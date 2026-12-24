@@ -37,7 +37,8 @@
 //!     wide and high);
 //!   - ARGS one per input it reads, in input order: `&E` (the value at its own index) for a
 //!     read at its own index, the carried value `&V` otherwise; `Option` of either for an
-//!     input that need not be connected;
+//!     input that need not be connected or exists only with a feature, `None` where the
+//!     node is made without it (the read its declaration lost, `mr_core::Knobs::left_out`);
 //!   - its first write of one value at its own index is the value returned (`()` if none);
 //!     WRITES one per other output write, in write order: `&mut Vec<E>` it pushes onto (one
 //!     value at its own index: exactly one per call; emitted items: any number), `&mut
@@ -344,6 +345,11 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 }
                 let input = standing.iter().find(|s| s.0 == input).map_or(input, |s| s.1);
                 let port = &node.decl.inputs[input];
+                // A read its features left out: not given.
+                if node.knobs.left_out.contains(&(decl.name, input)) {
+                    args.push("None".into());
+                    continue;
+                }
                 let Some(how) = decl.reads.iter().find_map(|r| match *r {
                     Read::Input { input: i, how } if i == input => Some(how),
                     _ => None,
@@ -357,7 +363,9 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 };
                 let get = if optional { "input_if" } else { "input" };
                 let (held, took) = taken(node, input);
-                args.push(if plan.inline.contains(&(n, f, input)) {
+                // An input existing only with a feature is given as one that may be left out.
+                let feature = !optional && !port.only_with.is_empty();
+                let arg = if plan.inline.contains(&(n, f, input)) {
                     let (p, g) = plan.writer[&slot];
                     let value = self.value(p, g, body)?;
                     // Open functions are made whole before the loop, an element in it.
@@ -384,7 +392,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     }
                 } else {
                     self.taken(slot, get, (held, took), optional, None)?
-                });
+                };
+                args.push(if feature { format!("Some({arg})") } else { arg });
             }
             Ok(args)
         }

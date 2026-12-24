@@ -202,7 +202,7 @@ fn lit_it_is_held_and_built_only_where_read() {
         let all = sources.join("\n");
         match how {
             How::CpuApart => {}
-            How::CpuFused => assert!(all.contains("parts::Orientation") && all.contains("lighting::on::"), "{how:?}:\n{all}"),
+            How::CpuFused => assert!(all.contains("parts::Orientation") && all.split("Has<").any(|t| t.split(',').next().is_some_and(|p| p.ends_with("::features::lighting"))), "{how:?}:\n{all}"),
             How::GpuApart | How::GpuFused => assert!(all.contains("Hit_orientation"), "{how:?}:\n{all}"),
         }
         images.push((how, output(&f, "image")));

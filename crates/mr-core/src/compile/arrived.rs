@@ -91,8 +91,8 @@ fn called_again(m: &Making, called: &[Called], errors: &mut Vec<Invalid>) -> Vec
             errors.push(invalid(&c.id, format!("no component `{}` in the library", c.component)));
             continue;
         };
-        let (decl, all) = crate::features::strip(decl, &c.without);
-        let mut knobs = crate::parts::knobs(Knobs { without: c.without.clone(), ..default_knobs(&decl) }, &decl, &c.held);
+        let (decl, all, left_out) = crate::features::strip(decl, &c.without);
+        let mut knobs = crate::parts::knobs(Knobs { without: c.without.clone(), left_out, ..default_knobs(&decl) }, &decl, &c.held);
         for (name, value) in &c.knobs {
             if let Some(k) = knobs.values.iter_mut().find(|(k, _)| k == name) {
                 k.1 = *value;

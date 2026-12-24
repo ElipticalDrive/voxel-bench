@@ -761,7 +761,7 @@ pub mod parts {
 
         /// `v` (+ `twice` where held).
         #[inline]
-        pub fn lit<T: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<T>) -> u32 {
+        pub fn lit<T: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], x: &One<T>, _: Option<&Vec<u32>>) -> u32 {
             x.v + x.twice.word()
         }
     }
