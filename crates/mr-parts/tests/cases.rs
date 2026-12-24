@@ -7,9 +7,10 @@
 //! the region `ties`, which the generator `values` can stay inside. Stated right scores 100 %,
 //! stated wrong lower on the made inputs only, unstated is checked under the default; stated
 //! free scores 100 % whichever it keeps (of three tied the first, the middle or the last: the
-//! reference gives each by its rank) and the score names the case. A second reference of the
-//! type, `pick_ref_empty`, decides case `empty`; a technique stating it is checked against it,
-//! one stating a mode no reference decides is flagged, not failed. `land` scatters item indices,
+//! reference gives each by its rank) and the score names the case. With a second reference of the
+//! type, `pick_ref_empty`, deciding case `empty`, a technique stating it is checked against it, and
+//! one stating a case neither decides is refused, nothing saying which judges it; one stating a mode
+//! its one reference does not decide is flagged, not failed. `land` scatters item indices,
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
 //! GPU), read from the API it is placed on, and scores 100 % on made ties either way.
 //!
@@ -468,7 +469,6 @@ fn library() -> mr_core::Library {
     lib.components_mut().extend([
         ("values", mr_core::component_maker(values)),
         ("pick_ref", mr_core::component_maker(pick_ref)),
-        ("pick_ref_empty", mr_core::component_maker(pick_ref_empty)),
         ("pick_first", mr_core::component_maker(pick_first)),
         ("pick_last", mr_core::component_maker(pick_last)),
         ("pick_wrong", mr_core::component_maker(pick_wrong)),
@@ -479,7 +479,6 @@ fn library() -> mr_core::Library {
         ("pick_free_middle", mr_core::component_maker(pick_free_middle)),
         ("pick_free_off", mr_core::component_maker(pick_free_off)),
         ("pick_middle", mr_core::component_maker(pick_middle)),
-        ("pick_nothing", mr_core::component_maker(pick_nothing)),
         ("land", mr_core::component_maker(land)),
         ("land_ref", mr_core::component_maker(land_ref)),
         ("total_exact", mr_core::component_maker(|| total(&[("role", "exact"), ("carry", "wide")], |_| Box::new(Sum(0))))),
@@ -487,6 +486,13 @@ fn library() -> mr_core::Library {
         ("total_right", mr_core::component_maker(|| total(&[("carry", "dropped"), ("role", "candidate")], |_| Box::new(Sum(0))))),
         ("total_off", mr_core::component_maker(|| total(&[("role", "candidate"), ("carry", "wide")], |_| Box::new(Sum(1))))),
     ]);
+    lib
+}
+
+/// [`library`] with a second reference of pick's type and a technique keeping the case it decides.
+fn two_references() -> mr_core::Library {
+    let mut lib = library();
+    lib.components_mut().extend([("pick_ref_empty", mr_core::component_maker(pick_ref_empty)), ("pick_nothing", mr_core::component_maker(pick_nothing))]);
     lib
 }
 
@@ -622,11 +628,23 @@ fn a_reference_giving_no_rank_or_answers_without_end_is_refused() {
 
 #[test]
 fn a_type_with_two_references_checks_each_technique_against_the_one_deciding_its_cases() {
-    let lib = library();
+    let lib = two_references();
     let c = |n: &str| lib.component(n).unwrap();
     assert_eq!(policy(&lib, &c("pick_first"), None).map(|q| q.reference), Some("pick_ref"));
     assert_eq!(policy(&lib, &c("pick_nothing"), None).map(|q| q.reference), Some("pick_ref_empty"));
-    assert_eq!(policy(&lib, &c("pick_unstated_first"), None).map(|q| q.reference), Some("pick_ref"), "the first of the library's order when nothing decides");
+    // Where both decide as many, nothing says which judges: refused by name, whatever the order.
+    let mut turned = lib.clone();
+    turned.components_mut().reverse();
+    for lib in [&lib, &turned] {
+        for name in ["pick_unstated_first", "pick_middle"] {
+            let why = mr_core::meta::refusal(lib, name, &c(name)).expect("refused");
+            assert!([name, "pick_ref", "pick_ref_empty"].iter().all(|n| why.contains(&format!("`{n}`"))) && why.contains("nothing says which judges it"), "{why}");
+            assert!(mr_core::meta::refused(lib).contains(&why));
+            let s = scores(lib, name);
+            assert!(s.len() == 1 && s[0].outcome.as_ref().err().map(|e| &e.why) == Some(&why), "{s:?}");
+        }
+        assert_eq!(mr_core::meta::refusal(lib, "pick_first", &c("pick_first")), None);
+    }
     let s = scores(&lib, "pick_nothing");
     assert!(!s.is_empty() && s.iter().all(|s| s.reference == "pick_ref_empty" && s.cases == vec![("empty", "nothing")] && fraction(s) == 1.0));
 }
@@ -749,7 +767,8 @@ fn a_source_is_checked_by_what_its_type_declares() {
     let lib = with("planted_values", values_checked_by::<Vec<u32>, Near>);
     assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
     assert_eq!(found(&lib), vec!["land_ref"]);
-    let lib = with("planted_values", values_checked_by::<Vec<u32>, Vec<u32>>);
+    let mut lib = with("planted_values", values_checked_by::<Vec<u32>, Vec<u32>>);
+    lib.components_mut().push(("pick_ref_empty", mr_core::component_maker(pick_ref_empty)));
     assert_eq!(found(&lib), vec!["pick_ref", "pick_ref_empty"]);
     // None declared: no reference of its type, as any other part.
     let lib = with("planted_values", || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]));

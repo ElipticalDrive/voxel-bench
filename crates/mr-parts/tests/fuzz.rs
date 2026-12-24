@@ -5,8 +5,8 @@
 //! worse is found by the rank test; a single score below everything recorded and a new kind of
 //! difference at one seed are reported, the kind at many seeds is a finding; a seed counts once;
 //! a run started again continues. Records, findings and distributions here are made in the test's
-//! own directory, never the repository's. Names no component: the technique is found by its type
-//! and functions.
+//! own directory, never the repository's. The technique is a planted one
+//! ([`mr_parts::planted::changing`]): no part of the library changes what is fuzzed here, or its cost.
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -14,9 +14,8 @@ use mr_core::check::{Sampling, check};
 use mr_core::fuzz::scores::{Distributions, histogram, quantile, ranges, seeds};
 use mr_core::fuzz::{self, Fuzz, Fuzzed, LEVEL, Limit, Replayed, Set, first_seed};
 use mr_core::guard::{Checked, Kind, Output, Records, failures};
-use mr_core::{Component, KnobDecl, Library};
-use mr_parts::planted::Dropping;
-use mr_testing::plantable;
+use mr_core::Library;
+use mr_parts::planted::changing::{self, KEPT, losing};
 
 /// Whether the call of the state update is dropped: the check's seed, and how many calls came
 /// before it.
@@ -25,41 +24,6 @@ type Drops = fn(u32, usize) -> bool;
 /// The seed the planted technique is wrong at: the second a fuzz run reaches.
 fn wrong() -> u32 {
     first_seed() + 1
-}
-
-/// The library with technique `name` replaced, under its own name, by one taking the check's
-/// seed (a knob `seed`, which every check sets) and dropping the state updates `drops` says.
-fn planted(name: &'static str, function: usize, drops: Drops) -> Library {
-    let mut lib = mr_parts::library();
-    for (n, make) in lib.components_mut().iter_mut() {
-        if *n == name {
-            let original = make.clone();
-            *make = mr_core::component_maker(move || {
-                let c = original();
-                let new = c.new.clone();
-                let mut knobs = c.knobs.clone();
-                if !knobs.iter().any(|k| k.name == "seed") {
-                    knobs.push(KnobDecl { name: "seed", doc: "the check's seed", ..Default::default() });
-                }
-                Component {
-                    knobs,
-                    new: mr_core::node_maker(move |k| {
-                        let seed = k.get("seed") as u32;
-                        let mut calls = 0;
-                        Box::new(Dropping {
-                            inner: new(k),
-                            drop: Box::new(move |f| {
-                                calls += (f == function) as usize;
-                                f == function && drops(seed, calls - 1)
-                            }),
-                        })
-                    }),
-                    ..c
-                }
-            });
-        }
-    }
-    lib
 }
 
 /// A fresh directory of the test's own.
@@ -105,10 +69,10 @@ fn rounds(n: u64) -> Limit {
 /// unbroken technique fuzzed over the same seeds yields no finding and is counted.
 #[test]
 fn an_exact_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
-    let lib = mr_parts::library();
-    let (name, function) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let records = records(&lib, name);
-    let bad = planted(name, function, |seed, before| seed == wrong() && before >= 1);
+    let bad = losing(|seed, before| seed == wrong() && before >= 1);
     let ordinary = records.judge(&lib, &check(&bad, name, &Sampling::default()));
     assert!(failures(&ordinary).is_empty(), "the planted technique fails the ordinary check: {:?}", failures(&ordinary));
 
@@ -143,11 +107,10 @@ fn an_exact_technique_wrong_beyond_the_fixed_seeds_is_found_and_replays() {
 /// the finding replaying (not worse once mended); the seeds fuzzed again count once.
 #[test]
 fn a_lossy_technique_is_judged_by_its_distribution() {
-    let lib = mr_parts::library();
-    let (name, function) = plantable(&lib);
+    let name = KEPT;
     // Lossy at some seeds more than at others (a fixed mix of the seed's bits).
     let lossy: Drops = |seed, before| before > (seed.wrapping_mul(0x9e37_79b1) >> 30) as usize;
-    let bad = planted(name, function, lossy);
+    let bad = losing(lossy);
     let records = records(&bad, name);
     let d = dir("lossy");
     for _ in 0..4 {
@@ -166,7 +129,7 @@ fn a_lossy_technique_is_judged_by_its_distribution() {
     assert!(ran.findings.is_empty() && ran.reported.iter().any(|r| r.ends_with("no new scores")), "{:?}", ran.reported);
     assert_eq!(Distributions::load(&path).unwrap(), record);
 
-    let worse = planted(name, function, |_, before| before >= 1);
+    let worse = losing(|_, before| before >= 1);
     let ran = fuzz::run(&fuzz_of(&worse, &records, name, &d), rounds(16), &mut say).unwrap();
     assert!(ran.findings.iter().any(|f| f.why.contains("lower scores than recorded")), "made worse and not found: {:?}", ran.findings);
     assert!(ran.findings.iter().all(|f| f.seeds.len() == 16));
@@ -175,7 +138,7 @@ fn a_lossy_technique_is_judged_by_its_distribution() {
     let kept = fuzz::findings(&d.join("findings")).unwrap();
     let replayed = fuzz::replay(&worse, &after, &records, &kept, LEVEL);
     assert!(replayed.iter().all(|r| matches!(r, Replayed::Worse(_))), "{replayed:?}");
-    let mended = planted(name, function, lossy);
+    let mended = losing(lossy);
     let replayed = fuzz::replay(&mended, &after, &records, &kept, LEVEL);
     assert!(replayed.iter().all(|r| matches!(r, Replayed::NotWorse(_))), "{replayed:?}");
 }
@@ -185,10 +148,9 @@ fn a_lossy_technique_is_judged_by_its_distribution() {
 /// a finding, where against the record as it was they are none.
 #[test]
 fn a_better_technique_replaces_the_recorded_distribution() {
-    let lib = mr_parts::library();
-    let (name, function) = plantable(&lib);
+    let name = KEPT;
     let lossy: Drops = |seed, before| before > (seed.wrapping_mul(0x9e37_79b1) >> 30) as usize;
-    let bad = planted(name, function, lossy);
+    let bad = losing(lossy);
     let records = records(&bad, name);
     let d = dir("better");
     let path = d.join("scores");
@@ -199,7 +161,7 @@ fn a_better_technique_replaces_the_recorded_distribution() {
     let control = dir("better-control");
     old.save(&control.join("scores"), None).unwrap();
 
-    let mended = planted(name, function, |_, _| false);
+    let mended = losing(|_, _| false);
     let ran = fuzz::run(&fuzz_of(&mended, &records, name, &d), rounds(64), &mut say).unwrap();
     assert!(ran.findings.is_empty(), "{:?}", ran.findings);
     assert!(!ran.replaced.is_empty(), "made better and not found: {:?}", ran.reported);
@@ -216,8 +178,6 @@ fn a_better_technique_replaces_the_recorded_distribution() {
 
     // The first technique's scores again, at seeds beyond: worse than what replaced the old ones,
     // none against the record as it was.
-    // (The planted technique is one global: plant the first again.)
-    let bad = planted(name, function, lossy);
     let again = |scores: &PathBuf, findings: &str| {
         let f = Fuzz { findings: scores.with_file_name(findings), seed: Some(first_seed() + 200), ..fuzz_of(&bad, &records, name, scores.parent().unwrap()) };
         fuzz::run(&f, rounds(64), &mut say).unwrap()
@@ -365,8 +325,8 @@ fn the_record_round_trips_and_counts_a_seed_once() {
 /// a seed given starts there.
 #[test]
 fn a_run_started_again_continues() {
-    let lib = mr_parts::library();
-    let (name, _) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let records = records(&lib, name);
     let d = dir("continues");
     let two = Limit { rounds: Some(2), seconds: None };
@@ -391,7 +351,7 @@ fn a_run_started_again_continues() {
 /// at a placement the open function has none for.
 #[test]
 fn a_component_is_tried_only_where_its_open_functions_have_code() {
-    let lib = mr_parts::library();
+    let lib = changing::library();
     let mixed: Vec<&'static str> = fuzz::checked(&lib)
         .into_iter()
         .filter(|n| {
@@ -416,8 +376,9 @@ fn a_component_is_tried_only_where_its_open_functions_have_code() {
 /// Where that API's device cannot be opened its scores there are not checked, said so.
 #[test]
 fn a_technique_whose_code_does_not_build_is_a_finding() {
-    let lib = mr_parts::library();
-    let (name, api, broken, mended) = mr_testing::unbuildable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
+    let (api, broken, mended) = mr_testing::unbuildable(&lib, name);
     let records = records(&lib, name);
     let there = format!("({api} on ");
     let ran = fuzz::run(&fuzz_of(&broken, &records, name, &dir("unbuildable")), rounds(1), &mut say).unwrap();
@@ -436,8 +397,9 @@ fn a_technique_whose_code_does_not_build_is_a_finding() {
 /// of one round has a finding of its check, failed saying why, and no key unchecked.
 #[test]
 fn a_technique_offering_no_placement_is_a_finding() {
-    let lib = mr_parts::library();
-    let (name, planted) = mr_testing::unplaceable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
+    let planted = mr_testing::unplaceable(&lib, name);
     let records = records(&lib, name);
     let ran = fuzz::run(&fuzz_of(&planted, &records, name, &dir("unplaceable")), rounds(1), &mut say).unwrap();
     assert!(ran.unchecked.is_empty(), "{:?}", ran.unchecked);

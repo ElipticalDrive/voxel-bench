@@ -23,6 +23,11 @@
 //! therefore *joined*: its nodes mostly share input nodes and the place of the node they are
 //! wired to, its edges are seldom late, and a node reading a value at its own index is mostly
 //! chosen where one can be, and wired to a writer over a grid. The graph of an odd seed is not.
+//!
+//! Of the components that could be taken, the one whose name hashes highest with a number drawn
+//! for the choice is, and what else is drawn is drawn whatever there is to take: a component
+//! more in the library changes the graphs it is drawn into and no other ([`draws`]). An input
+//! node is one of them, however many generators its type lists.
 
 use std::any::TypeId;
 
@@ -56,6 +61,17 @@ impl Rng {
     }
     fn pick<'a, T>(&mut self, of: &'a [T]) -> Option<&'a T> {
         (!of.is_empty()).then(|| &of[self.below(of.len())])
+    }
+    /// The one of `of` whose name and number, as `named` gives them, hash highest with a number
+    /// drawn (one is, whatever `of` holds): one more in `of` is taken itself or changes nothing.
+    fn choose<'a, T: Copy>(&mut self, of: &[T], named: impl Fn(T) -> (&'a str, usize)) -> Option<T> {
+        let key = self.next();
+        let hash = |t: &T| {
+            let (name, n) = named(*t);
+            let h = name.bytes().fold(key, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+            Rng(h.wrapping_add(n as u64)).next()
+        };
+        of.iter().copied().max_by_key(hash)
     }
 }
 
@@ -154,13 +170,19 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
 /// the attempt, up to [`REDRAWS`] times: the graph stays a function of the seed alone.
 pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     let mut g = Graph::default();
-    for attempt in 0..=REDRAWS {
-        g = draw(lib, seed, nodes, attempt, None);
+    for drawn in draws(lib, seed, nodes) {
+        g = drawn;
         if !parts_not_given(&g, lib) {
             break;
         }
     }
     g
+}
+
+/// The attempts at the graph of `seed`, in order, of which [`sample_of`] is the first not
+/// refused: each the same over a library with a component more unless it holds that component.
+pub fn draws(lib: &Library, seed: u64, nodes: usize) -> impl Iterator<Item = Graph> + '_ {
+    (0..=REDRAWS).map(move |attempt| draw(lib, seed, nodes, attempt, None))
 }
 
 /// The graph of `seed` grown from component `name` of `lib`, its first node, whatever else the
@@ -189,11 +211,14 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
     let generator = |p: usize| meanings[p] == Some(Meaning::Generator);
-    // A generator an input node of type `ty` stands for (module doc).
-    let feeds = |p: usize, ty: TypeId| {
-        let c = &parts[p].1;
-        generator(p) && c.inputs.is_empty() && c.outputs.iter().any(|o| o.ty == ty && carried(o))
+    // What an input node standing for a generator that `input` lists carries, if one can
+    // (module doc).
+    let fed = |input: &crate::Port| {
+        let listed = input.generators.iter().filter_map(|g| parts.iter().position(|(n, _)| n == g));
+        let free = listed.filter(|&p| generator(p) && parts[p].1.inputs.is_empty());
+        free.flat_map(|p| &parts[p].1.outputs).find(|o| o.ty == input.ty && carried(o))
     };
+    let name = |p: usize| parts[p].0;
     let mut rng = Rng(seed ^ attempt.wrapping_mul(0xd1b5_4a32_d192_ed03));
     // Module doc.
     let joined = seed.is_multiple_of(2);
@@ -260,8 +285,8 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     // The first node: the one given, else one with a stored output.
     let starts: Vec<usize> = (0..parts.len()).filter(|&p| !generator(p) && parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
     let reading: Vec<usize> = starts.iter().copied().filter(|&p| (0..parts[p].1.inputs.len()).any(|i| at_own(lib, &parts[p].1, i))).collect();
-    let starts = if joined && !reading.is_empty() && !rng.one_in(4) { reading } else { starts };
-    let Some(first) = from.or_else(|| rng.pick(&starts).copied()) else { return g };
+    let starts = if joined && !rng.one_in(4) && !reading.is_empty() { reading } else { starts };
+    let Some(first) = from.or_else(|| rng.choose(&starts, |p| (name(p), 0))) else { return g };
     place_node(&mut g, &mut made, &mut pending, &mut rng, first, None);
 
     // Grown upstream (inputs bound) and downstream (a node reading an output added) in turns.
@@ -277,11 +302,13 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
                 .enumerate()
                 .flat_map(|(n, m)| parts[m.part].1.outputs.iter().enumerate().filter(|(_, o)| o.ty == ty).map(move |(o, _)| (n, o)))
                 .collect();
-            let new: Vec<usize> = (0..parts.len())
-                .filter(|&p| (!generator(p) || feeds(p, ty)) && parts[p].1.outputs.iter().any(|o| o.ty == ty))
-                .collect();
-            let grids: Vec<usize> = new.iter().copied().filter(|&p| parts[p].1.outputs.iter().enumerate().any(|(o, out)| out.ty == ty && over_grid(lib, &parts[p].1, o))).collect();
-            let new = if joined && at_own(lib, &parts[made[k].part].1, i) && !grids.is_empty() && !rng.one_in(4) { grids } else { new };
+            // A new node's component, or none: an input node.
+            let fed = fed(&parts[made[k].part].1.inputs[i]);
+            let new: Vec<Option<usize>> =
+                (0..parts.len()).filter(|&p| !generator(p) && parts[p].1.outputs.iter().any(|o| o.ty == ty)).map(Some).chain(fed.map(|_| None)).collect();
+            let grid = |p: usize| parts[p].1.outputs.iter().enumerate().any(|(o, out)| out.ty == ty && over_grid(lib, &parts[p].1, o));
+            let grids: Vec<Option<usize>> = new.iter().copied().filter(|p| p.is_some_and(grid)).collect();
+            let new = if joined && at_own(lib, &parts[made[k].part].1, i) && !rng.one_in(4) && !grids.is_empty() { grids } else { new };
             // A needed input gets a new node past the size, up to twice it.
             let needed = parts[made[k].part].1.inputs[i].need == Need::Always;
             let room = made.len() < size || (needed && existing.is_empty() && made.len() < 2 * size);
@@ -298,21 +325,20 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
             }
             let from = if let Some(from) = given {
                 from
-            } else if !existing.is_empty() && (new.is_empty() || !room || rng.one_in(3)) {
+            } else if !existing.is_empty() && (rng.one_in(3) || new.is_empty() || !room) {
                 *rng.pick(&existing).unwrap()
             } else if room && !new.is_empty() {
-                let part = *rng.pick(&new).unwrap();
-                let c = &parts[part].1;
-                let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
-                // A generator: an input node instead, which the caller feeds such values
-                // ([`Feeds`]).
-                if let Some(out) = c.outputs.iter().find(|o| o.ty == ty && carried(o)).filter(|_| generator(part)) {
+                // An input node the caller feeds such values ([`Feeds`]).
+                let Some(part) = rng.choose(&new, |p| (p.map_or("", name), 0)).unwrap() else {
+                    let out = fed.unwrap();
                     let name = format!("i{}", g.inputs.len());
                     g.inputs.push(InputSpec { name: name.clone(), ty: out.category_name(), fields: vec![], knobs: vec![], places: Default::default() });
                     input_types.push(ty);
                     g.edges.push(from_input(&mut rng, &name, &format!("n{k}"), parts[made[k].part].1.inputs[i].name, takes_async, late));
                     continue;
-                }
+                };
+                let c = &parts[part].1;
+                let o = c.outputs.iter().position(|o| o.ty == ty).unwrap();
                 let n = place_node(&mut g, &mut made, &mut pending, &mut rng, part, Some(k));
                 // Mostly stay inside the regions the input accepts, where the provider says how.
                 if !inside.is_empty()
@@ -348,8 +374,8 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
         let ty = parts[made[n].part].1.outputs[o].ty;
         let readers: Vec<(usize, usize)> = (0..parts.len()).filter(|&p| !generator(p)).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty).map(move |(i, _)| (p, i))).collect();
         let own: Vec<(usize, usize)> = readers.iter().copied().filter(|&(p, i)| at_own(lib, &parts[p].1, i)).collect();
-        let readers = if joined && over_grid(lib, &parts[made[n].part].1, o) && !own.is_empty() && !rng.one_in(4) { own } else { readers };
-        let Some(&(part, i)) = rng.pick(&readers) else { continue };
+        let readers = if joined && over_grid(lib, &parts[made[n].part].1, o) && !rng.one_in(4) && !own.is_empty() { own } else { readers };
+        let Some((part, i)) = rng.choose(&readers, |(p, i)| (name(p), i)) else { continue };
         let k = place_node(&mut g, &mut made, &mut pending, &mut rng, part, Some(n));
         pending.retain(|&(m, j, _)| (m, j) != (k, i));
         pending.insert(0, (k, i, Some((n, o))));
@@ -434,7 +460,8 @@ pub fn sizes(seed: u64, steps: usize, inputs: usize, most: u32) -> Vec<Vec<[u32;
 }
 
 /// Values for the input nodes of a graph, run by run, as the generators of the library make
-/// them: each input fed by the first generator with nothing to read giving its type, seeded,
+/// them: each input fed by the first generator its type lists
+/// ([`Port::generators`](field@crate::Port::generators)) giving it with nothing to read, seeded,
 /// run as a program of its own whose value holds exactly the parts the input holds
 /// ([`Program::input_element`]).
 pub struct Feeds {
@@ -445,27 +472,25 @@ impl Feeds {
     /// For the input nodes of `program`, of the parts of `lib`, the generators' knob `seed` set
     /// from `seed`.
     pub fn new(lib: &Library, program: &Program, seed: u64) -> Result<Feeds, String> {
-        let parts = crate::meta::meanings(lib);
+        let made = lib.made();
         let mut runs = vec![];
         for (input, ty) in program.inputs() {
             let element = program.input_element(&input)?.clone();
             let port = crate::input::stored_type(lib, &ty)?;
             // A generator giving one member of a type of members gives that member's type.
             let gives = |c: &Component| c.outputs.iter().find(|o| o.typed() == port.ty).cloned();
-            let (name, c, out) = parts
-                .iter()
-                .find_map(|(n, c, m)| (*m == Some(Meaning::Generator) && c.inputs.is_empty()).then(|| gives(c).map(|o| (n, c, o))).flatten())
-                .ok_or(format!("no generator gives `{ty}`"))?;
-            let mut made = crate::feed::Generated::new(Graph::default());
-            made.node(node("g", name, c, None, None, seed as u32), true);
-            made.output(lib, "value".into(), End { node: "g".into(), port: out.name.into() });
+            let free = port.generators.iter().filter_map(|g| made.part(g)).filter(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty());
+            let (part, out) = free.filter_map(|p| Some((p, gives(&p.component)?))).next().ok_or(format!("`{ty}` lists no generator giving it"))?;
+            let mut fed = crate::feed::Generated::new(Graph::default());
+            fed.node(node("g", part.name, &part.component, None, None, seed as u32), true);
+            fed.output(lib, "value".into(), End { node: "g".into(), port: out.name.into() });
             // Of a member it gives, that member is asked holding the input's parts.
             let asked = match out.standing().and(out.gives.first()) {
                 Some(path) => std::iter::once(path.to_string()).chain(element.parts.iter().map(|p| format!("{path}.{p}"))).collect(),
                 None => element.parts.clone(),
             };
-            made.graph.asked.push(("value".into(), asked));
-            let run = Program::compile_fed(&made, lib, crate::Options::default()).map_err(|e| format!("{input}: {e:?}"))?;
+            fed.graph.asked.push(("value".into(), asked));
+            let run = Program::compile_fed(&fed, lib, crate::Options::default()).map_err(|e| format!("{input}: {e:?}"))?;
             runs.push((input, element, run));
         }
         Ok(Feeds { runs })

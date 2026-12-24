@@ -769,9 +769,9 @@ fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Case, Mode)>
 
 /// The reference `c` is checked against when it runs on `api` (`None`: what it states for every
 /// API), and how it is set: of `c`'s type's references of its subtype ([`references_of`]), the
-/// one deciding the most of the cases `c` keeps there (the first in the library's order among
-/// equals); what it does not decide is flagged. A source checked by several node types: the
-/// first of [`policies`].
+/// one deciding the most of the cases `c` keeps there (a component two of them judge equally is
+/// refused: [`crate::meta::refused`]); what it does not decide is flagged. A source checked by
+/// several node types: the first of [`policies`].
 pub fn policy(lib: &Library, c: &Component, api: Option<&str>) -> Option<Policy> {
     policies(lib, c, api).into_iter().next()
 }
@@ -792,18 +792,36 @@ pub fn policies(lib: &Library, c: &Component, api: Option<&str>) -> Vec<Policy> 
     out
 }
 
-/// [`policy`] among the references `among`, in the library's order.
+/// How many of the cases `kept` each of the references `among` decides.
+fn deciding(made: &crate::meta::Made, kept: &[(&'static str, &'static str)], among: &[&'static str]) -> Vec<usize> {
+    let decides = |r: &Component| kept.iter().filter(|(k, m)| decided(r, k, m).is_some()).count();
+    among.iter().map(|name| decides(&made.part(name).expect("listed").component)).collect()
+}
+
+/// Why nothing says which reference judges component `name` (`c`), if so: two of one type decide
+/// equally many of the cases it keeps where it runs, and none decides more ([`policy`]).
+pub(crate) fn tied(lib: &Library, name: &str, c: &Component) -> Option<String> {
+    let made = lib.made();
+    let mut apis: Vec<&'static str> = c.functions.iter().flat_map(|f| f.apis.iter().copied()).collect();
+    apis.sort();
+    apis.dedup();
+    judges(&made, c).iter().filter(|g| g.len() > 1).find_map(|among| {
+        std::iter::once(None).chain(apis.iter().map(|a| Some(*a))).find_map(|api| {
+            let counts = deciding(&made, &stated(lib, c, api), among);
+            let most = counts.iter().max()?;
+            let mut best = among.iter().zip(&counts).filter(|(_, n)| *n == most).map(|(r, _)| r);
+            let (a, b) = (best.next()?, best.next()?);
+            Some(format!("component `{name}`: references `{a}` and `{b}` each decide {most} of the cases it keeps: nothing says which judges it"))
+        })
+    })
+}
+
+/// [`policy`] among the references `among`.
 fn pick(lib: &Library, c: &Component, api: Option<&str>, among: Vec<&'static str>) -> Option<Policy> {
     let kept = stated(lib, c, api);
-    let mut best: Option<(&'static str, Component, usize)> = None;
-    for name in among {
-        let r = decl(lib, name).expect("listed");
-        let n = kept.iter().filter(|(k, m)| decided(&r, k, m).is_some()).count();
-        if best.as_ref().is_none_or(|(_, _, b)| n > *b) {
-            best = Some((name, r, n));
-        }
-    }
-    let (reference, r, _) = best?;
+    let counts = deciding(&lib.made(), &kept, &among);
+    let reference = *among.iter().zip(&counts).rev().max_by_key(|(_, n)| **n)?.0;
+    let r = decl(lib, reference).expect("listed");
     let mut setting = vec![];
     let mut free = vec![];
     let mut uncovered = vec![];
@@ -1071,8 +1089,9 @@ fn generated(made: &crate::meta::Made, port: &crate::Port) -> Option<Value> {
     give(made, port, &[])
 }
 
-/// The probe of edge type `ty` and the input it probes: the first probe stating
-/// ([`Component::probes`](field@Component::probes)) an input of that type.
+/// The probe of edge type `ty` and the input it probes: the one probe stating
+/// ([`Component::probes`](field@Component::probes)) an input of that type (a second is
+/// refused: [`crate::meta::refused`]).
 pub fn probe_of(made: &crate::meta::Made, ty: TypeId) -> Option<(&crate::meta::Part, usize)> {
     let mut probes = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Probe));
     probes.find_map(|p| p.component.probes.filter(|&i| p.component.inputs.get(i).is_some_and(|i| i.typed() == ty)).map(|i| (p, i)))

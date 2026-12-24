@@ -39,7 +39,7 @@ use mr_testing::{built, end, link, node_of};
 use mr_core::check::Compared;
 use mr_core::feed::Generated;
 use mr_core::guard::Records;
-use mr_core::sample::{Feeds, sample, sample_from, sizes};
+use mr_core::sample::{Feeds, NODES, draws, sample, sample_from, sizes};
 use mr_core::structure::{Structure, written};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Library, Meaning, Merge,
@@ -84,6 +84,34 @@ impl Held {
 /// Graphs whose seeds are left out of the default set, each with what it found (never
 /// silently); an entry whose seed no longer draws its graph is a finding.
 const LEFT_OUT: &[Held] = &[
+    Held {
+        found: "Split: frame 4: output n0_colour differs at word 0 (Some(1061855318), was Some(1061664081))",
+        seed: 200,
+        sizes: "i0 12x9; i0 9x30; i0 25x21",
+        program: |s| {
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("world").named("i1");
+            let n0 = s.node("corner_ao").named("n0").api("scalar");
+            let n1 = s.node("query_probe").named("n1").api("scalar").knob("seed", 21860);
+            let n2 = s.node("orthographic_reference").named("n2").api("scalar");
+            let n3 = s.node("height_mip_march").named("n3").api("scalar");
+            let n4 = s.node("top_surface").named("n4").api("scalar").knob("update", 1);
+            n0.read("hits", n1.out("hits"));
+            n0.read("view", i0);
+            n0.read("materials", i1);
+            n0.read("sky", i1);
+            n0.read("lights", i1);
+            n0.read("camera", n2.out("camera"));
+            n0.read("query", n3.out("query"));
+            n1.read("query", n3.out("query"));
+            n1.read("view", i0).late();
+            n2.read("view", i0);
+            n3.read("volume", n4.out("filled"));
+            n4.read("changes", i1).asynchronous();
+            s.output(n0.out("colour")).named("n0_colour");
+            s.output(n1.out("hits")).named("n1_hits");
+        },
+    },
 ];
 
 /// Graphs that once found something: they stay tests.
@@ -840,6 +868,29 @@ fn reader<const HELD: u32>() -> Component {
     hands(vec![input], Port { name: "out", parts: None, ..port.holding(HELD) }, |_| Box::new(Hands { held: HELD, reads: true }))
 }
 
+/// What makes a planted component.
+type Makes = fn() -> Component;
+
+/// The library with [`generator`] (named `gives`) and `parts`, every port of [`parted`]'s type
+/// listing that generator alone.
+fn giving(parts: &[(&'static str, Makes)]) -> Library {
+    let mut lib = mr_parts::library();
+    lib.components_mut().push(("gives", mr_core::component_maker(generator)));
+    lib.components_mut().extend(parts.iter().map(|(n, c)| (*n, mr_core::component_maker(*c))));
+    lib.types_mut().push(("planted_source", source));
+    for (_, make) in lib.components_mut() {
+        let own = make.clone();
+        *make = mr_core::component_maker(move || {
+            let mut c = own();
+            for p in c.inputs.iter_mut().chain(&mut c.outputs).filter(|p| p.typed() == parted().1.typed()) {
+                p.generators = &["gives"];
+            }
+            c
+        });
+    }
+    lib
+}
+
 /// How long a run of [`slow`] takes.
 const SLOW: Duration = Duration::from_millis(100);
 
@@ -861,9 +912,7 @@ fn slow() -> Component {
 /// the caller waits between them, the slow part finishing meanwhile, or not.
 #[test]
 fn outputs_made_apart_compare_whatever_their_pace() {
-    let mut lib = mr_parts::library();
-    lib.components_mut().extend([("gives", mr_core::component_maker(generator)), ("every", mr_core::component_maker(reader::<{ u32::MAX }>)), ("slow", mr_core::component_maker(slow))]);
-    lib.types_mut().push(("planted_source", source));
+    let lib = giving(&[("every", reader::<{ u32::MAX }>), ("slow", slow)]);
     let g = built(|s| {
         let i = s.input(&parted().0).named("i");
         let (r, w) = (s.node("every").named("r"), s.node("slow").named("w"));
@@ -896,10 +945,8 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
     let (name, port) = parted();
     let parts = port.parts.clone().unwrap();
     let all = (1 << parts.parts.len()) - 1;
+    let lib = giving(&[("none", reader::<0>), ("every", reader::<ALL>)]);
     for held in [0, all] {
-        let mut lib = mr_parts::library();
-        lib.components_mut().extend([("gives", mr_core::component_maker(generator)), ("none", mr_core::component_maker(reader::<0>)), ("every", mr_core::component_maker(reader::<ALL>))]);
-        lib.types_mut().push(("planted_source", source));
         let node = if held == 0 { "none" } else { "every" };
         let g = built(|s| {
             let i = s.input(name).named("i");
@@ -1003,17 +1050,7 @@ fn marks() -> Component {
 /// under a change it is no fault of.
 #[test]
 fn a_fault_planted_for_each_change_is_caught() {
-    let mut lib = mr_parts::library();
-    let sound = mr_core::component_maker(reader::<{ u32::MAX }>);
-    let made = [
-        ("gives", mr_core::component_maker(generator)),
-        ("every", sound),
-        ("counts", mr_core::component_maker(counts)),
-        ("skewed", mr_core::component_maker(skewed)),
-        ("marks", mr_core::component_maker(marks)),
-    ];
-    lib.components_mut().extend(made);
-    lib.types_mut().push(("planted_source", source));
+    let lib = giving(&[("every", reader::<{ u32::MAX }>), ("counts", counts), ("skewed", skewed), ("marks", marks)]);
     let two = |node: &str| built(|s| {
         let i = s.input(&parted().0).named("i");
         for (n, c) in [("a", node), ("b", "every")] {
@@ -1331,19 +1368,79 @@ fn a_seed_left_out_for_a_graph_it_no_longer_draws_is_a_finding() {
     assert!(t.findings[0].starts_with("seed 1 no longer draws the graph this entry is about"), "{}", t.findings[0]);
 }
 
-/// Seeds that once drew a graph refused for a provider not giving the parts its readers read
-/// (seed 156: a query probe carrying hits' direction to a walk whose query port does not give
-/// it; seed 111: the same through a box grid query) draw another, which the part rule accepts.
+/// A graph refused for a provider not giving the parts its readers read is drawn again, and the
+/// one kept is a graph the part rule accepts: planted, no output of the library giving a part on
+/// demand, the first [`REFUSED`] seeds whose first attempt is so refused (how many of
+/// the library's own are, printed).
 #[test]
-fn seeds_once_refused_for_parts_not_given_draw_graphs_that_are_not() {
-    let lib = mr_parts::library();
-    for seed in [111, 156] {
+fn a_graph_refused_for_parts_not_given_is_drawn_again() {
+    const REFUSED: usize = 4;
+    let refused = |g: &Graph, lib: &Library| mr_core::members::as_compiled(g, lib).is_err_and(|e| e.iter().any(|e| e.parts_not_given));
+    let once = |seed: &u64, lib: &Library| draws(lib, *seed, NODES).next().is_some_and(|g| refused(&g, lib));
+    let mut lib = mr_parts::library();
+    println!("of the library itself: {} of {SEEDS} seeds", (0..SEEDS).filter(|s| once(s, &lib)).count());
+    for (_, make) in lib.components_mut() {
+        let own = make.clone();
+        *make = mr_core::component_maker(move || {
+            let mut c = own();
+            c.outputs.iter_mut().for_each(|o| o.gives.clear());
+            c
+        });
+    }
+    let seeds: Vec<u64> = (0..SEEDS).filter(|s| once(s, &lib)).take(REFUSED).collect();
+    println!("planted: seeds {seeds:?} refused at first");
+    assert_eq!(seeds.len(), REFUSED);
+    for seed in seeds {
         let g = sample(&lib, seed);
         assert_eq!(g, sample(&lib, seed), "seed {seed} draws the same graph twice");
-        if let Err(invalid) = Program::compile_with(&g, &lib, Options { fuse: false, ..Options::default() }) {
-            for i in invalid {
-                assert!(!i.reason.contains("does not give on demand"), "seed {seed}: {i}\n{g}");
-            }
-        }
+        assert!(!refused(&g, &lib), "seed {seed}: kept, and refused\n{g}");
     }
+}
+
+/// A component more changes the graphs it is drawn into and no other: planted, copies of a
+/// technique (as many as its type has components, so that some are drawn) and of a
+/// generator its type then lists too. Every attempt at a graph not holding a copy is the one drawn
+/// without them, and no graph changes for a generator more, which is an input node as those
+/// before it.
+#[test]
+fn a_component_more_changes_only_the_graphs_it_is_drawn_into() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let of = |m: Meaning| made.parts.iter().find(|p| p.meaning == Some(m) && p.component.outputs[0].stored.is_some()).expect("such a part");
+    let changed = |more: &Library| {
+        let holds = |g: &Graph| g.nodes.iter().any(|n| n.component.starts_with("planted_more"));
+        let mut changed = 0;
+        for seed in 0..SEEDS {
+            for (now, was) in draws(more, seed, NODES).zip(draws(&lib, seed, NODES)).take(2) {
+                assert!(now == was || holds(&now), "seed {seed}: changed, and holds no copy\n{was}\n{now}");
+            }
+            changed += usize::from(sample(more, seed) != sample(&lib, seed));
+        }
+        changed
+    };
+    let technique = of(Meaning::Compared);
+    let copies = made.of_type(made.type_name(technique).unwrap()).count();
+    let mut more = lib.clone();
+    let make = lib.listed(technique.name).unwrap().1.clone();
+    more.components_mut().extend((0..copies).map(|i| (&*format!("planted_more_{i}").leak(), make.clone())));
+    let n = changed(&more);
+    println!("{copies} copies of `{}` more: {n} of {SEEDS} graphs changed, each holding one", technique.name);
+    assert!(n > 0, "no copy drawn");
+
+    let generator = of(Meaning::Generator);
+    let ty = generator.component.outputs[0].typed();
+    let mut more = lib.clone();
+    let make = lib.listed(generator.name).unwrap().1.clone();
+    more.components_mut().insert(0, ("planted_more", make));
+    for (_, make) in more.components_mut() {
+        let own = make.clone();
+        *make = mr_core::component_maker(move || {
+            let mut c = own();
+            for p in c.inputs.iter_mut().filter(|p| p.typed() == ty) {
+                p.generators = Box::leak([&["planted_more"], p.generators].concat().into_boxed_slice());
+            }
+            c
+        });
+    }
+    assert_eq!(changed(&more), 0, "a generator more");
 }

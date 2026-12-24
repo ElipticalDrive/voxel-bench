@@ -10,6 +10,7 @@
 use mr_core::known::StateReads;
 use mr_core::{Component, Domain, DynNode, FnDecl, Graph, Io, Library, Out, Port, Read, Stored, Write, check, known};
 use mr_parts::image::Image;
+use mr_parts::planted::changing;
 
 /// Gives how many times it ran (its state), or the same every run.
 struct Counter {
@@ -82,14 +83,12 @@ fn with_input(generator: &Component) -> Component {
     c
 }
 
-/// Planted: a component with inputs and no known answers is run on what a generator of the
-/// library gives and caught; one whose input no generator gives is named not covered.
+/// Planted: a component with inputs and no known answers is run on what the generator its type
+/// lists gives and caught; one whose input no generator gives is named not covered.
 #[test]
 fn a_component_without_known_answers_is_run_on_generated_inputs() {
-    let lib = mr_parts::library();
-    let made = lib.made();
-    let generator = made.parts.iter().find(|p| p.meaning == Some(mr_core::Meaning::Generator)).expect("a generator");
-    let c = with_input(&generator.component);
+    let lib = changing::library();
+    let c = with_input(&changing::source());
     assert_eq!(on_known(&c), Ok(StateReads::NotCovered("`tick` declare no read of its state, and no reads are given to run them on".into())));
     let why = check::state_reads(&lib, &c).expect_err("caught on generated inputs");
     assert!(why.contains("`tick`"), "{why}");

@@ -32,11 +32,10 @@ fn frame(g: &Graph, on: bool) -> Option<(Vec<StoredOutput>, Removed)> {
     Some((out, removed))
 }
 
-/// The library's sharpening technique, by what it states.
-fn sharpening() -> String {
-    let lib = mr_parts::library();
+/// The library's sharpening technique with a knob for its strength, by what it states.
+fn sharpening(lib: &mr_core::Library) -> String {
     let stated = |c: &mr_core::Component| {
-        c.meta.contains(&("effect", "sharpening")) && c.meta.contains(&("is", "technique"))
+        c.meta.contains(&("effect", "sharpening")) && c.meta.contains(&("is", "technique")) && c.knobs.iter().any(|k| k.name == "strength")
     };
     let found = lib.components().iter().map(|(n, _)| *n).find(|n| lib.component(n).is_some_and(|c| stated(&c)));
     found.expect("a sharpening technique").to_string()
@@ -50,7 +49,8 @@ fn on_the_device(mut g: Graph) -> Graph {
 
 #[test]
 fn three_graphs_give_the_same_words_folded_and_not() {
-    let mut off = behind_the_output(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &sharpening());
+    let lib = mr_parts::library();
+    let mut off = behind_the_output(&lib, &graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &sharpening(&lib));
     let post = off.nodes.iter_mut().find(|n| n.id == "post").expect("the post effect");
     post.unit = Some("gpu".into());
     post.knobs.push(("strength".into(), 0.0));

@@ -2164,16 +2164,12 @@ fn a_feature_read_with_is_supported_only_where_what_exists_with_it_is_fed() {
 fn hits_and_their_node_objects_are_one_type_for_every_set_of_parts() {
     use mr_core::AsAny;
     let lib = mr_parts::library();
-    // The field of hits: the port of a type stating parts on demand (not members) and a stored
-    // form, found in the library, so this file names no part.
-    let field = lib
-        .components()
-        .iter()
-        .map(|(_, make)| make())
-        .flat_map(|c| c.inputs.into_iter().chain(c.outputs))
-        .find(|p| p.stored.is_some() && p.parts.as_ref().is_some_and(|ps| !ps.members))
-        .expect("a field of hits");
-    let parts = field.parts.clone().expect("found by them");
+    // The field of hits: what the shipped spine's walk of rays gives, so this file names no part.
+    let spine = mr_testing::graph("spine");
+    let end = &spine.edges.iter().find(|e| e.from.port == "hits").expect("hits in the spine").from;
+    let giver = lib.component(&spine.nodes.iter().find(|n| n.id == end.node).expect("a node").component).expect("listed");
+    let field = giver.outputs.into_iter().find(|p| p.name == end.port).expect("its output");
+    let parts = field.parts.clone().expect("a type stating parts");
     let names: Vec<&'static str> = parts.parts.iter().map(|p| p.name).collect();
     let n = names.len() as u32;
     let sets: Vec<u32> = [0, (1 << n) - 1].into_iter().chain((0..n).map(|k| 1 << k)).collect();

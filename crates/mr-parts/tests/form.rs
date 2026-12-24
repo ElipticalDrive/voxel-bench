@@ -103,7 +103,7 @@ fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let spine = mr_testing::graph("spine");
     let rewriter = formless_rewriter(&spine, "headroom");
     eprintln!("the rewriter behind the output: {rewriter}");
-    let g = mr_testing::behind_the_output(&spine, rewriter);
+    let g = mr_testing::behind_the_output(&mr_parts::library(), &spine, rewriter);
     let sharpened = match mr_testing::compiled(&g, &mr_parts::library(), Options::default()).expect("the CPU") {
         Ok(p) => p,
         Err(e) => panic!("{e:?}"),

@@ -278,16 +278,11 @@ fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): Hold
     }
 }
 
-/// The swaps of node `at` of `g` by every component of its type with `lib`.
-fn swaps_of_node(lib: &Library, records: &Records, (file, g, at): Holder) -> Tally {
+/// The swaps of component `name` of `lib` alone at node `at` of `g`, of its type.
+fn swaps_at(lib: &Library, records: &Records, held: Holder, name: &str) -> Tally {
     let _keep = mr_core::Keep::new();
     let made = lib.made();
-    let mut t = Tally::default();
-    let ty = made.part(&g.nodes[at].component).and_then(|p| made.type_name(p)).expect("of a node type");
-    for q in standing(&made, ty) {
-        node_swaps(lib, &made, records, (file, g, at), q, &mut t);
-    }
-    t
+    component_swaps(lib, &made, records, &[held], made.part(name).expect("listed")).0
 }
 
 /// One swap at the placement `g` gives node `at`, unless it ran there already (`seen`, the
@@ -571,7 +566,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
             })
         })
         .expect("a native technique of a shipped graph, exact by its records");
-    let (t, _) = swaps(&planted(&lib, &name), &[(file.clone(), g.clone())], &records);
+    let t = swaps_at(&planted(&lib, &name), &records, (file, g, at), &name);
     println!("{name} planted wrong at node `{}` of {file}: {:#?}", g.nodes[at].id, t.failed);
     assert!(t.failed.iter().any(|f| f.contains(&format!("as `{name}`"))), "{t:?}");
 }
@@ -585,7 +580,7 @@ fn planted(lib: &Library, name: &str) -> Library {
 }
 
 /// A technique of a shipped graph's node exact by its records at some placements and not at
-/// others (their native and their GPU placements), compared there exactly by the swaps of its
+/// others (their native and their GPU placements), compared there exactly by its swaps at the
 /// node: its graph's name, graph, node, name and the placements it is exact at.
 fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph, usize, String, Vec<String>) {
     let made = lib.made();
@@ -596,7 +591,7 @@ fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph,
             let p = made.part(&g.nodes[at].component).filter(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty())?;
             let r = mr_core::check::policy(lib, &p.component, None)?.reference;
             let (exact_at, not): (Vec<Place>, Vec<Place>) = mr_core::check::placements(lib, &p.component).into_iter().partition(|pl| exact(records, p.name, r, &pl.shown));
-            let t = (!exact_at.is_empty() && !not.is_empty()).then(|| swaps_of_node(lib, records, (&f, &g, at)))?;
+            let t = (!exact_at.is_empty() && !not.is_empty()).then(|| swaps_at(lib, records, (&f, &g, at), p.name))?;
             (t.exact > 0 && t.failed.is_empty()).then(|| (f, g, at, p.name.to_string(), exact_at.into_iter().map(|pl| pl.shown).collect()))
         })
         .expect("a technique of a shipped graph, exact by its records at some placements, compared there")
@@ -616,7 +611,7 @@ fn a_technique_exact_at_one_placement_is_demanded_equal_there() {
     let lib = mr_parts::library();
     let records = records();
     let (file, g, at, name, places) = exact_at_some_placements(&lib, &records);
-    let t = swaps_of_node(&planted(&lib, &name), &records, (&file, &g, at));
+    let t = swaps_at(&planted(&lib, &name), &records, (&file, &g, at), &name);
     println!("{name} planted wrong at node `{}` of {file}, exact on {places:?}: {:#?}", g.nodes[at].id, t.failed);
     assert!(caught(&t, &name, &places), "{t:?}");
 }
@@ -632,7 +627,7 @@ fn a_technique_planted_wrong_is_found_at_a_placement_its_graph_does_not_give() {
     let elsewhere: Vec<Place> = mr_core::check::placements(&lib, &lib.component(&name).unwrap()).into_iter().filter(|p| !places.contains(&p.shown)).collect();
     assert!(!elsewhere.is_empty(), "{name} has another placement");
     for other in elsewhere {
-        let t = swaps_of_node(&planted(&lib, &name), &records, (&file, &placed(&g, at, &other), at));
+        let t = swaps_at(&planted(&lib, &name), &records, (&file, &placed(&g, at, &other), at), &name);
         println!("{name} planted wrong at node `{}` of {file} placed on {}: {:#?}", g.nodes[at].id, other.shown, t.failed);
         assert!(t.lacking > 0, "its own placement lacks code: {t:?}");
         assert!(caught(&t, &name, &places), "{t:?}");

@@ -539,7 +539,7 @@ fn a_split_graph_as_compiled_holds_its_inputs_as_written() {
     let reads = |c: &str| lib.listed(c).is_some_and(|(_, make)| make().inputs.iter().any(|p| p.reads.iter().any(|(r, _)| is_the_number(r))));
     let refines = |c: &str| lib.component(c).is_some_and(|c| c.outputs.len() == 1 && !c.outputs[0].carries.is_empty());
     let reader = lib.components().iter().map(|(c, _)| *c).find(|c| reads(c) && refines(c)).expect("a reader of the number");
-    let g = mr_testing::behind_the_output(&graph("spine"), reader);
+    let g = mr_testing::behind_the_output(&lib, &graph("spine"), reader);
     let g = split(&g, "shade", "hits", "colour", 2);
     let traced = mr_core::members::as_compiled(&g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let mut held = 0;

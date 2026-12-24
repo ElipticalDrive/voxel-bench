@@ -1,6 +1,6 @@
 //! An area light in the list of lights: every technique of soft light (declaring `extent`, and
 //! not lossy by design)
-//! casts its rays across the light's square (`lights::Shape`) as the reference of soft light
+//! casts its rays across the light's square (`lights::Shape`) as the reference judging it
 //! does, on the world of textured blocks (blocks at x = 0, 2, 4) under one area light built here
 //! (no world ships one): each technique within the rounding it states of the reference on CPU
 //! and GPU, and the light's extent showing (the same light as a point at its centre differs).
@@ -76,23 +76,20 @@ fn steps(a: &[[f32; 3]], b: &[[f32; 3]]) -> u64 {
 type Bounds = &'static [(&'static str, u64)];
 
 /// The techniques of soft light (those declaring the feature `extent`), each with the rounding steps it states per API (but those
-/// lossy by design, which state none), and the reference of soft light (declaring it).
-fn soft() -> (Vec<(&'static str, Bounds)>, &'static str) {
+/// lossy by design, which state none) and the reference judging it.
+fn soft() -> Vec<(&'static str, Bounds, &'static str)> {
     let lib = mr_parts::library();
-    let all: Vec<(&'static str, mr_core::Component)> = lib.components().iter().map(|(n, make)| (*n, make())).collect();
-    let meta = |c: &mr_core::Component, k: &str| c.meta.iter().find(|m| m.0 == k).map(|m| m.1);
     let extent = |c: &mr_core::Component| c.inputs.iter().flat_map(|p| p.features()).any(|f| f.name == "extent");
-    let of = |is: &'static str| all.iter().filter(move |(_, c)| extent(c) && meta(c, "is") == Some(is));
-    let techniques = of("technique")
-        .filter_map(|(n, c)| match c.loss {
-            mr_core::Loss::Rounding(bounds) => Some((*n, bounds)),
+    let judge = |n: &str, c: &mr_core::Component| mr_core::check::policy(&lib, c, None).unwrap_or_else(|| panic!("{n}: no reference")).reference;
+    let made = lib.made();
+    let techniques = made.parts.iter().filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && extent(&p.component));
+    techniques
+        .filter_map(|p| match p.component.loss {
+            mr_core::Loss::Rounding(bounds) => Some((p.name, bounds, judge(p.name, &p.component))),
             mr_core::Loss::Design => None,
-            _ => panic!("{n}: no rounding stated"),
+            _ => panic!("{}: no rounding stated", p.name),
         })
-        .collect();
-    let references: Vec<&str> = of("reference").map(|(n, _)| *n).collect();
-    assert_eq!(references.len(), 1, "one reference of soft light: {references:?}");
-    (techniques, references[0])
+        .collect()
 }
 
 /// Each technique of soft light within the rounding steps it states of the reference on CPU and
@@ -100,23 +97,30 @@ fn soft() -> (Vec<(&'static str, Bounds)>, &'static str) {
 #[test]
 fn an_area_light_is_shaded_across_its_square_as_the_reference() {
     let _keep = mr_core::Keep::new();
-    let (techniques, reference) = soft();
+    let techniques = soft();
     assert!(!techniques.is_empty(), "no technique of soft light");
-    let truth = image(&graph(reference, false), 2).expect("the reference runs on the CPU");
-    let point = image(&graph(reference, false), 0).expect("the reference runs on the CPU");
     let differ = |a: &[[f32; 3]], b: &[[f32; 3]]| a.iter().zip(b).filter(|(a, b)| a != b).count();
-    let extent = differ(&truth, &point);
-    let sky = truth.iter().filter(|c| **c == truth[0]).count();
-    eprintln!("area against point: {extent} of {} pixels differ ({sky} as the corner)", truth.len());
-    assert!(extent > 0, "the area shades as a point at its centre");
-    for (name, bounds) in techniques {
+    let mut references: Vec<&str> = techniques.iter().map(|t| t.2).collect();
+    references.sort_unstable();
+    references.dedup();
+    let truths = references.into_iter().map(|reference| {
+        let [truth, point] = [2, 0].map(|kind| image(&graph(reference, false), kind).expect("the reference runs on the CPU"));
+        let extent = differ(&truth, &point);
+        let sky = truth.iter().filter(|c| **c == truth[0]).count();
+        eprintln!("{reference}: area against point: {extent} of {} pixels differ ({sky} as the corner)", truth.len());
+        assert!(extent > 0, "{reference}: the area shades as a point at its centre");
+        (reference, truth)
+    });
+    let truths: std::collections::BTreeMap<&str, Vec<[f32; 3]>> = truths.collect();
+    for (name, bounds, reference) in techniques {
+        let truth = &truths[reference];
         for (api, gpu) in [("cpu", false), ("gpu", true)] {
             let Some(got) = image(&graph(name, gpu), 2) else {
                 eprintln!("{name} {api}: no device, skipped");
                 continue;
             };
             let bound = bounds.iter().find(|b| b.0 == api).map_or(0, |b| b.1);
-            let (n, s) = (differ(&got, &truth), steps(&got, &truth));
+            let (n, s) = (differ(&got, truth), steps(&got, truth));
             eprintln!("{name} {api}: {n} pixels differ, {s} steps (stated {bound})");
             assert!(s <= bound, "{name} {api} differs from {reference} by {s} steps, {bound} stated");
         }

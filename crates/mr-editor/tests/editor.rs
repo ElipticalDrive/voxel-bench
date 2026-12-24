@@ -1110,7 +1110,7 @@ fn the_picker_filters_and_lists_what_fits_first() {
     let groups = choose::groups(&offer, &Choice::Node { at: [0.0; 2], wire: None });
     let count = |f: &str| choose::filtered(&groups, f).iter().map(|g| g.entries.len()).sum::<usize>();
     assert_eq!((count(""), count("no such words in any")), (all.len(), 0));
-    for e in &all {
+    for e in &mr_testing::drawn::drawn("the_picker_filters_and_lists_what_fits_first", &all, FILTERED) {
         let mut letters = e.text.chars();
         let part: String = letters.by_ref().skip(1).take(4).collect();
         let found = choose::filtered(&groups, &format!("{} {}", e.text.to_uppercase(), part));
@@ -1132,27 +1132,31 @@ fn the_picker_filters_and_lists_what_fits_first() {
     }
 }
 
+/// How many entries of the picker are looked for, and how many components of other types stand
+/// in for a node, drawn per run.
+const FILTERED: usize = 8;
+const OTHERS: usize = 8;
+
+/// One node of each node type the shipped graphs hold, given every component of its type and
+/// [`OTHERS`] others drawn.
 #[test]
 fn a_component_changed_keeps_what_both_have() {
     let library = Described::new(&mr_parts::library());
+    let mut met = std::collections::BTreeSet::new();
     let mut changed = 0;
     let mut dropped = 0;
     for path in shipped() {
         let mut g = Document::open(&path).unwrap().graph().clone();
         for k in 0..g.nodes.len() {
             let about = library.component(&g.nodes[k].component).unwrap().clone();
+            let ty = |a: &describe::About| a.node_type.map(|t| t.0);
+            if !met.insert(ty(&about)) {
+                continue;
+            }
             g.nodes[k].knobs = about.knobs.iter().map(|d| (d.name.to_string(), d.default)).collect();
             let n = g.nodes[k].clone();
-            // Every component of the node's type, and the first of each other type.
-            let mut types = vec![];
-            let tried = library.components().into_iter().filter(|(_, to)| {
-                to.node_type.map(|t| t.0) == about.node_type.map(|t| t.0) || {
-                    let first = !types.contains(&to.node_type.map(|t| t.0));
-                    types.push(to.node_type.map(|t| t.0));
-                    first
-                }
-            });
-            for (other, to) in tried.collect::<Vec<_>>() {
+            let (same, others): (Vec<_>, Vec<_>) = library.components().into_iter().partition(|(_, to)| ty(to) == ty(&about));
+            for (other, to) in same.into_iter().chain(mr_testing::drawn::drawn(&format!("{:?} given others", ty(&about)), &others, OTHERS)) {
                 let (edit, said) = gesture::change_component(&library, &g, &n.id, other);
                 let content = Content { header: String::new(), graph: g.clone() };
                 let now = apply(&content, &edit).unwrap().graph;

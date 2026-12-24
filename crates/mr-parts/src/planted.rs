@@ -414,6 +414,31 @@ impl DynNode for Dropping {
     }
 }
 
+/// `lib` with component `name` replaced, under its own name, by one taking the check's seed (a knob
+/// `seed`, which every check sets) and dropping the calls of its function `function` that `drops`
+/// says: given that seed and how many calls of it came before.
+pub fn dropping(mut lib: mr_core::Library, name: &str, function: usize, drops: fn(u32, usize) -> bool) -> mr_core::Library {
+    let make = &mut lib.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1;
+    let original = make.clone();
+    *make = mr_core::component_maker(move || {
+        let mut c = original();
+        if !c.knobs.iter().any(|k| k.name == "seed") {
+            c.knobs.push(mr_core::KnobDecl { name: "seed", doc: "the check's seed", ..Default::default() });
+        }
+        let new = c.new.clone();
+        c.new = mr_core::node_maker(move |k| {
+            let (seed, mut calls) = (k.get("seed") as u32, 0);
+            let drop = move |f| {
+                calls += (f == function) as usize;
+                f == function && drops(seed, calls - 1)
+            };
+            Box::new(Dropping { inner: new(k), drop: Box::new(drop) })
+        });
+        c
+    });
+    lib
+}
+
 /// Planted types stating parts given on demand, and the node objects and scalar code of the
 /// components using them (`tests/parts.rs`). `One<T>`: a word `v` and the part `twice` (2 v + 1)
 /// held where `T` is [`W`]; `Two<A, B>`: `v` and the parts `a` (3 v) and `b` (v + 100). The
@@ -1614,15 +1639,21 @@ pub struct Ordered(pub u32);
 /// What a planted element of one word is.
 const PLANTED: mr_core::Category = mr_core::Category::new("planted", "A planted element of one word.");
 
-/// The [`Element`](mr_core::Element) of a planted type of one word, combined by `$combine`.
+/// A combine named `name` whose empty element is zero.
+const fn combined(name: &'static str, ordered: bool) -> Option<mr_core::Combining> {
+    Some(mr_core::Combining { name, ordered, empty: &[0] })
+}
+
+/// The [`Element`](mr_core::Element) of a planted type of one word, combined as `$combine` says;
+/// `$stated` what else it states.
 macro_rules! one_word {
-    ($t:ident, $combine:literal, $ordered:literal, $to:expr, $from:expr) => {
+    ($t:ident, $combine:expr, $to:expr, $from:expr $(, $stated:item)*) => {
         impl mr_core::Element for $t {
             const WORDS: usize = 1;
             const TYPES: &'static [ApiType] = &[];
             const CATEGORY: mr_core::Category = PLANTED;
-            const COMBINE: Option<mr_core::Combining> =
-                Some(mr_core::Combining { name: $combine, ordered: $ordered, empty: &[0] });
+            const COMBINE: Option<mr_core::Combining> = $combine;
+            $($stated)*
             #[inline]
             fn write(&self, out: &mut Vec<u32>) {
                 out.push($to(self.0));
@@ -1634,10 +1665,10 @@ macro_rules! one_word {
         }
     };
 }
-one_word!(Count, "u32 sum", false, |v: u32| v, |w: u32| w);
-one_word!(Weight, "f32 sum", false, f32::to_bits, f32::from_bits);
-one_word!(Stray, "nowhere", false, |v: u32| v, |w: u32| w);
-one_word!(Ordered, "u32 sum", true, |v: u32| v, |w: u32| w);
+one_word!(Count, combined("u32 sum", false), |v: u32| v, |w: u32| w);
+one_word!(Weight, combined("f32 sum", false), f32::to_bits, f32::from_bits);
+one_word!(Stray, combined("nowhere", false), |v: u32| v, |w: u32| w);
+one_word!(Ordered, combined("u32 sum", true), |v: u32| v, |w: u32| w);
 
 /// Scalar code of a list of planted elements over a grid or of items (`Vec<T>`).
 pub mod elements {
@@ -1658,7 +1689,7 @@ pub mod elements {
     }
 }
 
-/// A port of a list of planted elements `T` (stating `T`'s combine), in the API `native`, its
+/// A port of a list of planted elements `T` (stating `T`'s measure, combine and generators), in the API `native`, its
 /// scalar code [`elements`]', and in `device`, its type there named `named`.
 pub fn elements<T: mr_core::Element>(name: &'static str, (native, device): (&'static str, &'static str), named: &'static str) -> Port {
     fn upload<T: mr_core::Element>(v: &Value) -> Vec<u32> {
@@ -1670,8 +1701,14 @@ pub fn elements<T: mr_core::Element>(name: &'static str, (native, device): (&'st
         Box::new(w.chunks(T::WORDS).map(T::read).collect::<Vec<T>>())
     }
     Port::of::<Vec<T>>(name)
-        .stored(Stored { types: types(device, named), combine: T::COMBINE, ..Stored::new(T::WORDS, upload::<T>, download::<T>) })
+        .stored(Stored {
+            types: types(device, named),
+            measure: mr_core::measure_of::<T>(),
+            combine: T::COMBINE,
+            ..Stored::new(T::WORDS, upload::<T>, download::<T>)
+        })
         .code(native, elements::CODE)
+        .generators(T::GENERATORS)
 }
 
 /// Where `sum` puts `v`: index v % 8, as a count v and a weight v / 4.
@@ -1717,4 +1754,334 @@ fn types(api: &'static str, name: &'static str) -> &'static [ApiType] {
     let t: &'static [ApiType] = Box::leak(Box::new([ApiType { api, name, decls: "" }]));
     made.push(t);
     t
+}
+
+/// Node types with all a check needs of one, so that a test of the checks has the same subject,
+/// at the same cost, however the library grows ([`library`](changing::library)): a generator of
+/// readings ([`SOURCE`](changing::SOURCE): [`MANY`](changing::MANY) numbers, about half of them
+/// changed each frame), the reference giving each as a level ([`WHOLE`](changing::WHOLE): a quarter
+/// of it, of the frame's readings alone), a technique giving them from its state, set once a
+/// frame by its function [`TAKE`](changing::TAKE) ([`KEPT`](changing::KEPT): exact; the more
+/// frames' readings it misses, natively, the lower it scores), and the same giving each level
+/// [`OFF`](changing::OFF) rounding steps up, as it states ([`ROUNDED`](changing::ROUNDED)).
+pub mod changing {
+    use mr_core::known::{Expect, Frame, Known, given};
+    use mr_core::{
+        Access, Component, Difference, Domain, DynNode, EdgeOf, Extent, FnDecl, Io, KnobDecl, Library, Loss, MetaField, NodeType, Out, Port, Read,
+        Shape, Write,
+    };
+
+    use super::{ApiType, PLANTED, apis, dropping, elements};
+
+    pub const SOURCE: &str = "planted_source";
+    pub const WHOLE: &str = "planted_whole";
+    pub const KEPT: &str = "planted_kept";
+    pub const ROUNDED: &str = "planted_rounded";
+
+    /// The function of [`KEPT`] writing its state.
+    pub const TAKE: usize = 0;
+    /// How many readings a frame has (the code in text says the number too).
+    pub const MANY: usize = 64;
+    /// How many rounding steps a level of [`ROUNDED`] is off (its code says the number too).
+    pub const OFF: u64 = 3;
+
+    /// A reading: a whole number a quarter of which is exact.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Reading(pub u32);
+
+    /// A level, told from another by rounding steps.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Level(pub f32);
+
+    one_word!(Reading, None, |v: u32| v, |w: u32| w, const GENERATORS: &'static [&'static str] = &[SOURCE];);
+    one_word!(Level, None, f32::to_bits, f32::from_bits,
+        const MEASURE: Option<fn(&Level, &Level) -> Vec<Difference>> = Some(|a, b| {
+            let steps = mr_core::math::rounding_steps(a.0, b.0);
+            if a.0.to_bits() == b.0.to_bits() { vec![] } else { vec![Difference { kind: "level", steps: Some(steps) }] }
+        }););
+
+    /// The level of reading `r`, `off` rounding steps up.
+    fn level(r: u32, off: u32) -> Level {
+        Level(f32::from_bits((r as f32 * 0.25).to_bits() + off))
+    }
+
+    struct Source {
+        seed: u32,
+        frame: i32,
+        readings: Vec<u32>,
+    }
+
+    impl DynNode for Source {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            for (i, r) in self.readings.iter_mut().enumerate() {
+                let drawn = crate::random::hash3(self.seed, i as i32, self.frame, 0);
+                if self.frame == 0 || drawn & 1 == 0 {
+                    *r = 1 + (drawn >> 1) % (1 << 20);
+                }
+            }
+            self.frame += 1;
+            io.put(0, self.readings.iter().map(|r| Reading(*r)).collect::<Vec<_>>());
+        }
+    }
+
+    struct Whole;
+
+    impl DynNode for Whole {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let levels: Vec<Level> = io.input::<Vec<Reading>>(0).iter().map(|r| level(r.0, 0)).collect();
+            io.put(0, levels);
+        }
+    }
+
+    struct Kept {
+        kept: Vec<u32>,
+        version: u64,
+        off: u32,
+    }
+
+    impl DynNode for Kept {
+        fn call(&mut self, f: usize, io: &mut Io) {
+            if f == TAKE {
+                self.kept = io.input::<Vec<Reading>>(0).iter().map(|r| r.0).collect();
+                self.version += 1;
+                return;
+            }
+            let rows = io.rows[0] * io.extent[0]..io.rows[1] * io.extent[0];
+            io.put(0, rows.map(|i| level(self.kept[i as usize], self.off)).collect::<Vec<_>>());
+        }
+        fn words_version(&self) -> u64 {
+            self.version
+        }
+        fn words(&self) -> Vec<Vec<u32>> {
+            vec![self.kept.clone()]
+        }
+    }
+
+    /// The code giving each level `$off` rounding steps up.
+    macro_rules! give {
+        ($off:literal) => {
+            concat!(
+                "
+@group(0) @binding($bind.0) var<storage, read_write> $self.kept: array<u32>;
+fn $self.take() {
+    for (var i = 0u; i < 64u; i++) { $self.kept[i] = $any.readings(i); }
+}
+fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
+    return bitcast<f32>(bitcast<u32>(f32($self.kept[px.x]) * 0.25) + ",
+                $off,
+                ");
+}
+"
+            )
+        };
+    }
+
+    /// One row, an index per reading.
+    static EACH: Shape = Shape::new(|words| [words.len() as u32, 1]);
+
+    fn readings() -> Port {
+        elements::<Reading>("readings", apis(&crate::library()), "u32")
+    }
+
+    fn levels() -> Port {
+        elements::<Level>("levels", apis(&crate::library()), "f32")
+    }
+
+    fn once(name: &'static str, reads: Vec<Read>, writes: Vec<Write>) -> FnDecl {
+        FnDecl { reads, writes, apis: vec![apis(&crate::library()).0], ..FnDecl::new(name, Domain::Once) }
+    }
+
+    const ALL: Read = Read::Input { input: 0, how: Access::AtAny };
+    const ONE: Write = Write::Output { port: 0, how: Out::One };
+
+    /// The generator [`SOURCE`].
+    pub fn source() -> Component {
+        Component {
+            outputs: vec![readings()],
+            knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which readings", ..Default::default() }],
+            functions: vec![once("read", vec![Read::State], vec![Write::State, ONE])],
+            meta: &[("is", "generator")],
+            ..Component::new(
+                "Planted: readings, about half of them changed each frame.",
+                mr_core::node_maker(|k| Box::new(Source { seed: k.get("seed") as u32, frame: 0, readings: vec![0; MANY] })),
+            )
+        }
+    }
+
+    fn whole() -> Component {
+        let known = || {
+            let frame = |r: [u32; 3], l: [f32; 3]| Frame {
+                inputs: vec![given(r.map(Reading).to_vec())],
+                expect: vec![Some(Expect::stored(l.map(Level).to_vec()))],
+            };
+            let three = |name, r, l| Known { name, frames: vec![frame(r, l)] };
+            vec![three("quarters", [4, 6, 1], [1.0, 1.5, 0.25]), three("others", [2, 8, 3], [0.5, 2.0, 0.75])]
+        };
+        Component {
+            inputs: vec![readings()],
+            outputs: vec![levels()],
+            functions: vec![once("give", vec![ALL], vec![ONE])],
+            meta: &[("is", "reference")],
+            known: mr_core::known_maker(known),
+            ..Component::new("Planted: each reading's level.", mr_core::node_maker(|_| Box::new(Whole)))
+        }
+    }
+
+    /// The technique [`KEPT`], or with levels `off` by its `code`, stated as `loss`, [`ROUNDED`].
+    fn kept(off: u64, code: &'static str, loss: Loss) -> Component {
+        let (native, device) = apis(&crate::library());
+        let take = FnDecl { apis: vec![native, device], ..once("take", vec![ALL], vec![Write::State]) };
+        let give = FnDecl {
+            reads: vec![Read::State],
+            writes: vec![ONE],
+            apis: vec![native, device],
+            ..FnDecl::new("give", Domain::Grid(Extent { input: 0, shape: &EACH }))
+        };
+        Component {
+            inputs: vec![readings()],
+            outputs: vec![levels()],
+            functions: vec![take, give],
+            code: vec![(device, code)],
+            meta: &[("is", "technique")],
+            loss,
+            ..Component::new(
+                "Planted: the levels of the readings it took last.",
+                mr_core::node_maker(move |_| Box::new(Kept { kept: vec![0; MANY], version: 0, off: off as u32 })),
+            )
+        }
+    }
+
+    /// This crate's library with these node types and components, last.
+    pub fn library() -> Library {
+        let mut lib = crate::library();
+        lib.types_mut().extend([
+            ("planted_readings", (|| NodeType {
+                doc: "Gives readings.",
+                outputs: vec![EdgeOf::of::<Vec<Reading>>()],
+                form: &[MetaField::IS_SOURCE],
+                ..Default::default()
+            }) as mr_core::MakeNodeType),
+            ("planted_levels", || NodeType {
+                doc: "Gives readings as levels.",
+                inputs: vec![EdgeOf::of::<Vec<Reading>>()],
+                outputs: vec![EdgeOf::of::<Vec<Level>>()],
+                form: &[MetaField::IS_COMPARED],
+                ..Default::default()
+            }),
+        ]);
+        lib.components_mut().extend([
+            (SOURCE, mr_core::component_maker(source)),
+            (WHOLE, mr_core::component_maker(whole)),
+            (KEPT, mr_core::component_maker(|| kept(0, give!("0u"), Loss::None))),
+            (ROUNDED, mr_core::component_maker(|| kept(OFF, give!("3u"), Loss::Rounding(&[("cpu", OFF), ("gpu", OFF)])))),
+        ]);
+        lib
+    }
+
+    /// [`library`], [`KEPT`] missing the frames' readings `drops` says ([`dropping`]).
+    pub fn losing(drops: fn(u32, usize) -> bool) -> Library {
+        dropping(library(), KEPT, TAKE, drops)
+    }
+}
+
+/// Planted writers of bare colour over the frame, forming nothing of what they write: every value
+/// [`struct@Bright`]'s ([`bright`](bare::bright)), and an effect halving each colour it reads
+/// at its own index ([`half`](bare::half)). The colour, the frame's port and the APIs are found
+/// by what they are: a writer over the frame of a type stating a form in the library, the native
+/// API and the API of text.
+pub mod bare {
+    use mr_core::{Access, Component, Domain, FnDecl, Library, Out, Port, Read, Write};
+
+    use super::{BRIGHT_CODE, Bright, HALF_CODE, Half, Words, apis};
+
+    /// The names [`bright`] and [`half`] have in [`library`].
+    pub const ABOVE: &str = "bright";
+    pub const HALVED: &str = "half";
+
+    /// What the library has: the colour port, the frame's port and its domain, the frame's
+    /// input type, the form's knob, the native API and the API of text.
+    pub struct Found {
+        pub colour: Port,
+        pub view: Port,
+        pub domain: Domain,
+        pub input: String,
+        pub knob: &'static str,
+        pub apis: (&'static str, &'static str),
+    }
+
+    pub fn found() -> &'static Found {
+        static FOUND: std::sync::OnceLock<Found> = std::sync::OnceLock::new();
+        FOUND.get_or_init(|| {
+            let lib = crate::library();
+            let made = lib.made();
+            let types = mr_core::input::stored_types(&lib);
+            let writer = |c: &Component| {
+                let Domain::Grid(extent) = c.functions.first()?.domain else { return None };
+                let colour = c.outputs.first().filter(|p| p.stored.as_ref().is_some_and(|s| s.form.is_some()))?;
+                let knob = colour.stored.as_ref()?.form?.knobs.first()?.0;
+                let view = c.inputs[extent.input].clone();
+                let input = types.iter().find(|(_, p)| p.ty == view.ty)?.0.clone();
+                Some(Found {
+                    colour: Port { name: "colour", carries: vec![], ..colour.clone() },
+                    view: Port { name: "view", ..view },
+                    domain: Domain::Grid(mr_core::Extent { input: 0, ..extent }),
+                    input,
+                    knob,
+                    apis: apis(&lib),
+                })
+            };
+            made.parts.iter().find_map(|p| writer(&p.component)).expect("a writer over the frame of a type stating a form")
+        })
+    }
+
+    fn words() -> Words {
+        let s = found().colour.stored.as_ref().expect("stored");
+        Words { upload: s.upload, download: s.download }
+    }
+
+    fn over_frame(name: &'static str, reads: Vec<Read>) -> FnDecl {
+        let (native, text) = found().apis;
+        FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], apis: vec![native, text], ..FnDecl::new(name, found().domain) }
+    }
+
+    pub fn bright() -> Component {
+        let f = found();
+        Component {
+            inputs: vec![f.view.clone()],
+            outputs: vec![f.colour.clone()],
+            functions: vec![over_frame("bright", vec![])],
+            code: vec![(f.apis.0, BRIGHT_CODE), (f.apis.1, BRIGHT_TEXT)],
+            ..Component::new("A planted writer of a bare colour.", mr_core::node_maker(|_| Box::new(Bright(words()))))
+        }
+    }
+
+    const BRIGHT_TEXT: &str = "
+fn $self.bright(px: vec2<u32>, extent: vec2<u32>) -> Rgb {
+    return Rgb(-1.0, 0.5, 40.0);
+}
+";
+
+    pub fn half() -> Component {
+        let f = found();
+        Component {
+            inputs: vec![f.view.clone(), f.colour.clone()],
+            outputs: vec![f.colour.clone().carries("colour")],
+            functions: vec![over_frame("half", vec![Read::Input { input: 1, how: Access::AtOwn }])],
+            code: vec![(f.apis.0, HALF_CODE), (f.apis.1, HALF_TEXT)],
+            ..Component::new("A planted reader halving a colour, bare.", mr_core::node_maker(|_| Box::new(Half(words()))))
+        }
+    }
+
+    const HALF_TEXT: &str = "
+fn $self.half(px: vec2<u32>, extent: vec2<u32>, c: Rgb) -> Rgb {
+    return Rgb(0.5 * c.x, 0.5 * c.y, 0.5 * c.z);
+}
+";
+
+    /// This crate's library with [`bright`] and [`half`], last.
+    pub fn library() -> Library {
+        let mut lib = crate::library();
+        lib.components_mut().extend([(ABOVE, mr_core::component_maker(bright)), (HALVED, mr_core::component_maker(half))]);
+        lib
+    }
 }

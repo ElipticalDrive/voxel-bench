@@ -397,37 +397,24 @@ pub fn hits8(words: &[u32], count: usize) -> Vec<[u32; 8]> {
     words.chunks(stride).map(hit).collect()
 }
 
-/// Planted: the library's first technique (compared with a reference) with code for an API that
-/// is not native and placements in a native one too, that code made not to build (its native
-/// form sound): its name, that API, the library planted and the library with it mended.
-pub fn unbuildable(lib: &Library) -> (&'static str, &'static str, Library, Library) {
-    unbuildable_where(lib, |_| true)
-}
-
-/// [`unbuildable`] of the first such technique `fits` takes.
-pub fn unbuildable_where(lib: &Library, fits: impl Fn(&mr_core::Component) -> bool) -> (&'static str, &'static str, Library, Library) {
-    let made = lib.made();
+/// Planted: technique `name` of `lib`, with code for an API that is not native, that code made not to
+/// build (its native form sound): that API, the library planted and the library with it mended.
+pub fn unbuildable(lib: &Library, name: &str) -> (&'static str, Library, Library) {
     let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
-    let (name, c, api) = made
-        .parts
-        .iter()
-        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && fits(&p.component))
-        .find_map(|p| {
-            let api = p.component.code.iter().map(|(a, _)| *a).find(|a| !native(a))?;
-            let places = mr_core::check::placements(lib, &p.component);
-            (places.iter().any(|q| native(q.api)) && places.iter().any(|q| q.api == api)).then(|| (p.name, p.component.clone(), api))
-        })
-        .expect("a technique with code for an API not native and a native form");
+    let c = lib.component(name).expect("listed");
+    let api = c.code.iter().map(|(a, _)| *a).find(|a| !native(a)).expect("code for an API not native");
     let mut broken = c.clone();
     for (a, code) in broken.code.iter_mut().filter(|(a, _)| *a == api) {
         *code = Box::leak(format!("{code}\nthis is not {a} code;\n").into_boxed_str());
     }
-    let with = |c: mr_core::Component| {
-        let mut l = lib.clone();
-        l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
-        l
-    };
-    (name, api, with(broken), with(c))
+    (api, with(lib, name, broken), with(lib, name, c))
+}
+
+/// `lib` with component `name` replaced by `c`.
+fn with(lib: &Library, name: &str, c: mr_core::Component) -> Library {
+    let mut l = lib.clone();
+    l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
+    l
 }
 
 /// Planted: the library's first technique (compared with a reference) whose code for an API that
@@ -667,17 +654,13 @@ impl Unheld {
     }
 }
 
-/// Planted: the library's first technique (compared with a reference) given one open function
-/// more, listing no API to run in, so its code offers no placement (an open function runs
-/// where its callers do: no API has code for all of them): its name and the library planted.
-pub fn unplaceable(lib: &Library) -> (&'static str, Library) {
-    let made = lib.made();
-    let p = made.parts.iter().find(|p| p.meaning == Some(mr_core::Meaning::Compared)).expect("a technique");
-    let (name, mut c) = (p.name, p.component.clone());
+/// `lib` with technique `name` given one open function more, listing no API to run in, so its code
+/// offers no placement (an open function runs where its callers do: no API has code for all of
+/// them).
+pub fn unplaceable(lib: &Library, name: &str) -> Library {
+    let mut c = lib.component(name).expect("listed");
     c.functions.push(mr_core::FnDecl { pure: false, ..mr_core::FnDecl::new("planted_nowhere", mr_core::Domain::Open) });
-    let mut l = lib.clone();
-    l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
-    (name, l)
+    with(lib, name, c)
 }
 
 /// Planted: an API `unopenable` with the facts and device slots of the library's first native
@@ -818,11 +801,11 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
     ("planted_formless", "planted_unformed", with(ty, component(&[])), with(stated, component(&[("is", "unchecked")])))
 }
 
-/// The graph `g` with a node `post` of `component` behind its first output: its carried
+/// The graph `g` with a node `post` of `component` of `lib` behind its first output: its carried
 /// input from that output, each other input from the graph's input of its type; its output the
 /// graph's, under the same name.
-pub fn behind_the_output(g: &Graph, component: &str) -> Graph {
-    let c = mr_parts::library().component(component).unwrap();
+pub fn behind_the_output(lib: &Library, g: &Graph, component: &str) -> Graph {
+    let c = lib.component(component).unwrap();
     let out = &c.outputs[0];
     let mut made = g.clone();
     let (name, shown) = g.outputs[0].clone();
@@ -899,24 +882,6 @@ pub fn fusing_backend(lib: &mr_core::Library) -> Result<Box<dyn mr_core::Backend
     let (_, decl) = lib.apis().iter().find(|(_, d)| d.facts.native && d.facts.fuses).ok_or("no native API that fuses")?;
     let reach = (decl.reaches)().into_iter().find(|r| r.host).ok_or("it reaches no host")?;
     (decl.open)(reach.device)
-}
-
-/// A technique with a reference of its type, code in a native API for every function (so it
-/// is checked on the host), and a once-a-frame function writing only state (a frame's
-/// changes), with that function.
-pub fn plantable(lib: &Library) -> (&'static str, usize) {
-    lib.components()
-        .iter()
-        .find_map(|(name, make)| {
-            let c = make();
-            let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
-            if mr_core::meta::meaning(lib, &c) != Some(mr_core::Meaning::Compared) || !mr_core::check::has_reference(lib, &c) || !c.functions.iter().all(native) {
-                return None;
-            }
-            let f = c.functions.iter().position(|f| matches!(f.domain, mr_core::Domain::Once) && f.writes_state() && f.writes.len() == 1 && f.chooses.is_none())?;
-            Some((*name, f))
-        })
-        .expect("a technique with a state update to plant something in")
 }
 
 /// `g` with each `(node, knob, value)` set: a knob of the node of that id, else a field of the

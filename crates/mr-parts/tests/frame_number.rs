@@ -1,8 +1,8 @@
 //! The frame's number belongs to the view and is fed with it from outside, held only where a
-//! reader reads it. A graph with a reader of it (spine with one refining its output, swapped
-//! for every component whose input reads the number, on each API its function offers) gives
-//! another image on frames 1 and 2 and the same image when the same number is fed again, every
-//! component and API the same words at one number; a graph with none (spine) holds the
+//! reader reads it. A graph with a reader of it (spine with one refining its output, each
+//! component that does and whose input reads the number, on each API its function offers) gives
+//! another image on frames 1 and 2 and the same image when the same number is fed again, on
+//! every API of a component the same words at one number; a graph with none (spine) holds the
 //! part on no edge and hands out the same words on a still view while the number advances.
 use std::sync::Arc;
 
@@ -64,19 +64,23 @@ fn numbered(p: &mut Program, n: u32) -> Vec<Arc<[u32]>> {
 fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let first = lib.components().iter().map(|(c, _)| *c).find(|c| reads_the_number(&lib, c) && refines(&lib, c)).expect("a reader of the number");
-    let mut base = mr_testing::behind_the_output(&graph("spine"), first);
-    base.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-    let at = base.nodes.iter().position(|n| reads_the_number(&lib, &n.component)).unwrap();
+    let spine = graph("spine");
     let readers: Vec<&str> = lib.components().iter().map(|(c, _)| *c).filter(|c| reads_the_number(&lib, c)).collect();
-    let mut seen: Option<(String, Frames)> = None;
+    let mut ran = 0;
     for c in readers {
+        if !refines(&lib, c) {
+            println!("{c}: reads the number, refines no input: not shown here");
+            continue;
+        }
+        let mut base = mr_testing::behind_the_output(&lib, &spine, c);
+        base.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
         let made = lib.listed(c).unwrap().1();
+        let mut seen: Option<(String, Frames)> = None;
         for &api in &made.functions[0].apis {
             let native = lib.apis().iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
             let mut g = base.clone();
-            let node = &mut g.nodes[at];
-            (node.component, node.api, node.unit) = (c.to_string(), Some(api.into()), (!native).then(|| "gpu".into()));
+            let node = g.nodes.iter_mut().find(|n| n.component == c).unwrap();
+            (node.api, node.unit) = (Some(api.into()), (!native).then(|| "gpu".into()));
             let what = format!("{c} on {api}");
             assert!(!holding_the_number(&g, &lib).is_empty(), "{what}: the number held");
             let mut p = match Program::compile(&g, &lib) {
@@ -95,9 +99,10 @@ fn a_reader_of_the_frame_s_number_varies_by_it_and_repeats_with_it() {
                 None => seen = Some((what.clone(), got)),
             }
             println!("{what}: varies by the number");
+            ran += 1;
         }
     }
-    assert!(seen.is_some(), "no reader of the number ran");
+    assert!(ran > 0, "no reader of the number ran");
 }
 
 #[test]

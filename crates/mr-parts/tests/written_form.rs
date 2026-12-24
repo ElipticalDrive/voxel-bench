@@ -2,107 +2,11 @@
 //! planted writer of a bare colour above any top (`bright`) and a planted reader halving it
 //! (`half`), neither forming what it writes, give their colours saturated at 2^headroom, below
 //! zero kept: in the dynamic form, built, fused and on the GPU, alike.
-//! The ports, the APIs and the input's type are found by what they are, not named: a writer
-//! over the frame of a type stating a form in the library, the native API and the API of text.
-use std::sync::OnceLock;
-
-use mr_core::{Access, Builds, Component, Domain, FnDecl, Graph, Options, Out, Port, Program, Read, Write};
+//! Both are of [`mr_parts::planted::bare`], their ports found by what they are.
+use mr_core::{Builds, Component, Graph, Options, Program};
 use mr_parts::planted;
+use mr_parts::planted::bare::{bright, found, half, library};
 use mr_testing::{built, placed};
-
-/// What the test finds in the library: the colour port, the frame's port and its domain, the
-/// frame's input type, the form's knob, the native API and the API of text.
-struct Found {
-    colour: Port,
-    view: Port,
-    domain: Domain,
-    input: String,
-    knob: &'static str,
-    apis: (&'static str, &'static str),
-}
-
-fn found() -> &'static Found {
-    static FOUND: OnceLock<Found> = OnceLock::new();
-    FOUND.get_or_init(|| {
-        let lib = mr_parts::library();
-        let made = lib.made();
-        let types = mr_core::input::stored_types(&lib);
-        made.parts
-            .iter()
-            .map(|p| &p.component)
-            .find_map(|c| {
-                let f = c.functions.first()?;
-                let Domain::Grid(extent) = f.domain else { return None };
-                let colour = c.outputs.first().filter(|p| p.stored.as_ref().is_some_and(|s| s.form.is_some()))?;
-                let knob = colour.stored.as_ref()?.form?.knobs.first()?.0;
-                let view = c.inputs[extent.input].clone();
-                let input = types.iter().find(|(_, p)| p.ty == view.ty)?.0.clone();
-                Some(Found {
-                    colour: Port { name: "colour", ..colour.clone() },
-                    view: Port { name: "view", ..view },
-                    domain: Domain::Grid(mr_core::Extent { input: 0, ..extent }),
-                    input,
-                    knob,
-                    apis: planted::apis(&lib),
-                })
-            })
-            .expect("a writer over the frame of a type stating a form")
-    })
-}
-
-fn words() -> planted::Words {
-    let s = found().colour.stored.as_ref().expect("stored");
-    planted::Words { upload: s.upload, download: s.download }
-}
-
-fn bright() -> Component {
-    let f = found();
-    Component {
-        inputs: vec![f.view.clone()],
-        outputs: vec![f.colour.clone()],
-        functions: vec![FnDecl {
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec![f.apis.0, f.apis.1],
-            ..FnDecl::new("bright", f.domain)
-        }],
-        code: vec![(f.apis.0, planted::BRIGHT_CODE), (f.apis.1, BRIGHT)],
-        ..Component::new("A planted writer of a bare colour.", mr_core::node_maker(|_| Box::new(planted::Bright(words()))))
-    }
-}
-
-const BRIGHT: &str = "
-fn $self.bright(px: vec2<u32>, extent: vec2<u32>) -> Rgb {
-    return Rgb(-1.0, 0.5, 40.0);
-}
-";
-
-fn half() -> Component {
-    let f = found();
-    Component {
-        inputs: vec![f.view.clone(), f.colour.clone()],
-        outputs: vec![f.colour.clone()],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 1, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec![f.apis.0, f.apis.1],
-            ..FnDecl::new("half", f.domain)
-        }],
-        code: vec![(f.apis.0, planted::HALF_CODE), (f.apis.1, HALF)],
-        ..Component::new("A planted reader halving a colour, bare.", mr_core::node_maker(|_| Box::new(planted::Half(words()))))
-    }
-}
-
-const HALF: &str = "
-fn $self.half(px: vec2<u32>, extent: vec2<u32>, c: Rgb) -> Rgb {
-    return Rgb(0.5 * c.x, 0.5 * c.y, 0.5 * c.z);
-}
-";
-
-fn library() -> mr_core::Library {
-    let mut lib = mr_parts::library();
-    lib.components_mut().extend([("bright", mr_core::component_maker(bright)), ("half", mr_core::component_maker(half))]);
-    lib
-}
 
 /// The graph at `headroom`, its outputs `half` and, if `both`, `bright` (an edge observed is not
 /// fused), its nodes on the GPU if `gpu`.

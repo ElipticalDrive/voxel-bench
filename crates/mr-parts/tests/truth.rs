@@ -4,13 +4,14 @@
 //! a reference whose truth is its own output with every word two up, and a copy of that reference
 //! compared with it, exact on the contract and as far from the truth everywhere as the type's own
 //! measure says those words are apart (two float steps are up to four of a colour's). A
-//! reference giving no truth leaves the scores of its techniques without the kind. Names no
-//! component: the technique is found by its meaning, its reference and its one stored output.
+//! reference giving no truth leaves the scores of its techniques without the kind. The technique
+//! and its reference are planted ones ([`mr_parts::planted::changing`]).
 
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
-use mr_core::check::{Sampling, TRUTH, Score, check, references_of};
-use mr_core::{Component, DynNode, Io, Library, Meaning, Out, Stored, Write};
+use mr_core::check::{Sampling, TRUTH, Score, check};
+use mr_core::{Component, DynNode, Io, Library, Out, Stored, Write};
+use mr_parts::planted::changing::{self, KEPT, WHOLE};
 
 /// A node whose output `truth` is its output 0 with every word `by` up, through its stored form;
 /// `far` keeps the largest steps the type's measure finds between an element and the one so made.
@@ -38,32 +39,12 @@ impl DynNode for Shifted {
     }
 }
 
-/// A technique checked on the host with one reference, both with one stored output, the
-/// reference's functions writing only that output.
-fn chosen(lib: &Library) -> (&'static str, &'static str) {
-    let native = |c: &Component| c.functions.iter().all(|f| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native)));
-    let one = |c: &Component| c.outputs.len() == 1 && c.outputs[0].stored.is_some();
-    lib.components()
-        .iter()
-        .find_map(|(name, make)| {
-            let c = make();
-            if mr_core::meta::meaning(lib, &c) != Some(Meaning::Compared) || !native(&c) || !one(&c) {
-                return None;
-            }
-            let [r] = references_of(lib, &c)[..] else { return None };
-            let rc = lib.component(r)?;
-            let writes = |f: &mr_core::FnDecl| f.writes.iter().all(|w| matches!(w, Write::Output { port: 0, how: Out::One }));
-            (one(&rc) && native(&rc) && rc.functions.iter().all(writes)).then_some((*name, r))
-        })
-        .expect("a technique with one reference, both of one stored output")
-}
-
 /// The library with reference `r` giving a truth every word two above its output's, and a copy of
 /// `r` (its own truth not stated) compared with it, named `copy`, stating technique `t`'s
 /// metadata; and the largest distance of the truths given so far, in the type's own steps.
 fn planted(t: &'static str, r: &'static str, copy: &'static str) -> (Library, Arc<AtomicU64>) {
     let far = Arc::<AtomicU64>::default();
-    let mut lib = mr_parts::library();
+    let mut lib = changing::library();
     let meta = lib.component(t).unwrap().meta;
     let original = lib.components().iter().find(|(n, _)| *n == r).unwrap().1.clone();
     let plain = original.clone();
@@ -107,7 +88,7 @@ fn seen(scores: &[Score]) -> Seen {
 
 #[test]
 fn a_technique_is_held_to_the_contract_and_scored_against_the_truth() {
-    let (t, r) = chosen(&mr_parts::library());
+    let (t, r) = (KEPT, WHOLE);
     let (lib, far) = planted(t, r, "a_planted_copy");
     let copy = seen(&check(&lib, "a_planted_copy", &Sampling::default()));
     assert!(!copy.is_empty(), "the copy gave no score");
@@ -119,7 +100,7 @@ fn a_technique_is_held_to_the_contract_and_scored_against_the_truth() {
     }
     let largest = copy.iter().map(|o| o.3.and_then(|t| t.1)).max().flatten();
     assert_eq!(largest, Some(far), "the largest distance is the one the type's measure finds");
-    let before = seen(&check(&mr_parts::library(), t, &Sampling::default()));
+    let before = seen(&check(&changing::library(), t, &Sampling::default()));
     let after = seen(&check(&lib, t, &Sampling::default()));
     assert!(before.iter().all(|o| o.3.is_none()), "no truth stated, no kind truth: {before:?}");
     let contract = |s: &Seen| s.iter().map(|o| (o.0, o.1, o.2.clone())).collect::<Vec<_>>();

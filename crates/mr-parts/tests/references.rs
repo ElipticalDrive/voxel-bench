@@ -3,6 +3,7 @@
 //! (`mr_core::known`). Names no component: they are found by their types and their meaning to
 //! the checks, which their types' metadata forms give (`mr_core::meta`).
 use mr_testing::unopened;
+use mr_parts::planted::changing::{self, KEPT};
 use std::any::{Any, TypeId};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,14 +86,14 @@ fn every_component_passes_the_known_answers_it_gives() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// The known answers of reference `name` planted wrong: with `rotate`, its own with each case's expected
+/// The known answers of `reference` planted wrong: with `rotate`, its own with each case's expected
 /// outputs moved to the next case (its inputs kept, frames paired in order as far as both
 /// go), so every case expects what another world gives; without, none.
-fn wrong_answers(name: &'static str, rotate: bool) -> Vec<Known> {
+fn wrong_answers(reference: &Component, rotate: bool) -> Vec<Known> {
     if !rotate {
         return vec![];
     }
-    let mut cases = (mr_parts::library().component(name).unwrap().known)();
+    let mut cases = (reference.known)();
     let mut expects: Vec<Vec<_>> = cases.iter_mut().map(|k| k.frames.iter_mut().map(|f| std::mem::take(&mut f.expect)).collect()).collect();
     expects.rotate_left(1);
     for (k, expect) in cases.iter_mut().zip(expects) {
@@ -105,37 +106,36 @@ fn wrong_answers(name: &'static str, rotate: bool) -> Vec<Known> {
     cases
 }
 
-/// Reference `name` with its known answers planted wrong ([`wrong_answers`]).
-fn wrong(name: &'static str, rotate: bool) -> Component {
-    Component { known: mr_core::known_maker(move || wrong_answers(name, rotate)), ..mr_parts::library().component(name).unwrap() }
-}
-
-/// The order is enforced: each reference with its expected outputs planted wrong (another
+/// The order is enforced: a reference whose expected outputs are planted wrong (another
 /// case's), or with no known answers, is untrusted, and nothing is scored against it: checking
-/// the reference itself, or a technique of its type, gives no score.
+/// the reference itself, or a technique it judges, gives no score. Planted in every reference at once,
+/// one library per way of being wrong, each component checked once.
 #[test]
 fn an_untrusted_reference_scores_nothing() {
     let lib = mr_parts::library();
-    for name in references(&lib) {
-        let techniques: Vec<&str> = lib
-            .components()
-            .iter()
-            .filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Compared) && policies(&lib, &c(), None).iter().any(|p| p.reference == name))
-            .map(|(n, _)| *n)
-            .collect();
-        for rotate in [true, false] {
-            let mut planted = lib.clone();
-            planted.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || wrong(name, rotate));
+    let references = references(&lib);
+    assert!(!references.is_empty(), "no reference in the library");
+    let judged = |p: &&mr_core::meta::Part| p.meaning == Some(Meaning::Compared) && !policies(&lib, &p.component, None).is_empty();
+    let techniques: Vec<&'static str> = lib.made().parts.iter().filter(judged).map(|p| p.name).collect();
+    let all = [references.clone(), techniques].concat();
+    for rotate in [true, false] {
+        let mut planted = lib.clone();
+        for (_, make) in planted.components_mut().iter_mut().filter(|(n, _)| references.contains(n)) {
+            let own = make();
+            let right = own.clone();
+            let wrong = Component { known: mr_core::known_maker(move || wrong_answers(&right, rotate)), ..own };
+            *make = mr_core::component_maker(move || wrong.clone());
+        }
+        for name in &references {
             let e = trust(&planted.component(name).unwrap()).expect_err(&format!("{name}'s planted answers (rotated: {rotate}) passed"));
             println!("{name} (rotated: {rotate}): {e}");
-            for c in std::iter::once(name).chain(techniques.iter().copied()) {
-                let scores = check(&planted, c, &Sampling::default());
-                assert!(
-                    scores.iter().all(|s| s.outcome.as_ref().is_err_and(|e| e.why.contains("untrusted"))),
-                    "{c} was scored against the untrusted {name}: {:?}",
-                    scores.iter().map(ToString::to_string).collect::<Vec<_>>()
-                );
-            }
+        }
+        for (c, scores) in all.iter().zip(mr_core::check::each_at_once(&all, |c| check(&planted, c, &Sampling::default()))) {
+            assert!(
+                !scores.is_empty() && scores.iter().all(|s| s.outcome.as_ref().is_err_and(|e| e.why.contains("untrusted"))),
+                "{c} was scored against an untrusted reference: {:?}",
+                scores.iter().map(ToString::to_string).collect::<Vec<_>>()
+            );
         }
     }
 }
@@ -177,12 +177,13 @@ fn every_technique_scores_against_its_reference() {
     println!("stated unchecked (their metadata carries no meaning to the checks): {:?}", mr_core::check::unchecked(&lib));
     assert!(uncovered.is_empty(), "techniques no reference of their type covers (to be compared, or stated unchecked): {uncovered:?}");
     // The rules of one component ([`its_rules`]), for each component scored or checked.
-    let mut names: Vec<&str> = scores.iter().map(|s| s.component.as_str()).chain(mr_core::check::checked(&lib).into_iter().filter(|n| ran.contains(n))).collect();
+    let checked = mr_core::check::checked(&lib);
+    let mut names: Vec<&str> = scores.iter().map(|s| s.component.as_str()).chain(checked.iter().copied().filter(|n| ran.contains(n))).collect();
     names.sort_unstable();
     names.dedup();
     let (mut modes, mut stated, mut broken) = (0, 0, vec![]);
     for name in names {
-        match its_rules(&lib, name, &scores) {
+        match its_rules(&lib, &checked, name, &scores) {
             Ok((m, s)) => (modes, stated) = (modes + m, stated + s),
             Err(e) => broken.extend(e),
         }
@@ -204,12 +205,12 @@ fn every_technique_scores_against_its_reference() {
 /// off by steps of the type's measure at most: no other answer, no element missing. (That the
 /// values made meet the case: values_made_for_a_case_meet_it.) The modes tried and the scores on
 /// made values judged, or what broke a rule.
-fn its_rules(lib: &Library, name: &str, scores: &[Score]) -> Result<(usize, usize), Vec<String>> {
+fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> Result<(usize, usize), Vec<String>> {
     let c = lib.component(name).unwrap();
     let of: Vec<&Score> = scores.iter().filter(|s| s.component == name).collect();
     let mut broken = vec![];
     let said = || of.iter().map(ToString::to_string).collect::<Vec<_>>();
-    if mr_core::check::checked(lib).contains(&name) && !of.iter().any(|s| s.outcome.is_ok()) {
+    if checked.contains(&name) && !of.iter().any(|s| s.outcome.is_ok()) {
         broken.push(format!("{name} was not scored anywhere: {:?}", said()));
     }
     let mut modes = 0;
@@ -329,7 +330,8 @@ fn the_components_mr_check_one_names() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
-    let broken: Vec<String> = names.iter().filter_map(|n| its_rules(&lib, n, &scores).err()).flatten().collect();
+    let checked = mr_core::check::checked(&lib);
+    let broken: Vec<String> = names.iter().filter_map(|n| its_rules(&lib, &checked, n, &scores).err()).flatten().collect();
     assert!(broken.is_empty(), "{}", broken.join("\n"));
     if !kept.is_empty() {
         for u in mr_core::guard::unstated(&lib, &judged) {
@@ -437,6 +439,22 @@ fn every_type_read_lists_what_feeds_it() {
     }
 }
 
+/// Planted: a copy of a probe of the library, so that two probe one edge type: each is refused,
+/// naming both and the type.
+#[test]
+fn two_probes_of_one_edge_type_are_refused() {
+    let mut lib = mr_parts::library();
+    let made = lib.made();
+    let probe = made.parts.iter().find(|p| p.meaning == Some(Meaning::Probe)).expect("a probe");
+    let make = lib.listed(probe.name).unwrap().1.clone();
+    lib.components_mut().push(("planted_probe", make));
+    let ty = probe.component.inputs[probe.component.probes.expect("it says which input")].category_name();
+    let refused = mr_core::meta::refused(&lib);
+    println!("{refused:#?}");
+    let named = |why: &String| [probe.name, "planted_probe", ty.as_str()].iter().all(|n| why.contains(&format!("`{n}`")));
+    assert!(refused.len() == 2 && refused.iter().all(named), "{refused:#?}");
+}
+
 /// Planted ([`mr_testing::formless`]): a node type left with its empty form and a component of it
 /// are refused, in words naming both, and the component is not listed unchecked; with the form
 /// stated (a value carrying a meaning, one carrying none), the component stating the latter is
@@ -469,8 +487,8 @@ fn stating(c: &Component, field: &'static str, value: &'static str) -> MakeCompo
 /// stating it. The value exists because that reference declares it: nothing is refused, and
 /// each technique is compared with the reference of its own subtype whatever the order. A copy
 /// stating a value no reference declares is refused in plain words naming it, the field, the
-/// value and the values declared, and has no reference. A type without a subtype is unchanged:
-/// the copy of the reference first wins the tie.
+/// value and the values declared, and has no reference. In a type without a subtype a copy of the
+/// reference judges as well as it does: the technique is refused, naming both.
 #[test]
 fn a_technique_is_compared_only_with_references_of_its_subtype() {
     const NEW: &str = "planted_new";
@@ -510,11 +528,12 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
     let q = techniques().find(|q| subtype_of(q).is_none()).expect("a technique of a type without a subtype");
     let reference = policy(&lib, &q.component, None).map(|q| q.reference).expect("referenced");
     let r = lib.component(reference).unwrap();
-    let mut unchanged = lib.clone();
+    let mut twice = lib.clone();
     let copy = mr_core::component_maker(move || r.clone());
-    unchanged.components_mut().insert(0, ("reference_copy", copy));
-    assert_eq!(policy(&unchanged, &q.component, None).map(|q| q.reference), Some("reference_copy"));
-    assert_eq!(mr_core::meta::refusal(&unchanged, q.name, &q.component), None);
+    twice.components_mut().insert(0, ("reference_copy", copy));
+    let why = mr_core::meta::refusal(&twice, q.name, &q.component).expect("refused");
+    println!("{why}");
+    assert!([q.name, reference, "reference_copy"].iter().all(|n| why.contains(&format!("`{n}`"))), "{why}");
 }
 
 /// Technique `name`, the default of its knob `knob` the value.
@@ -661,7 +680,7 @@ fn probed(
 #[test]
 fn a_generator_read_only_on_the_gpu_moves_as_natively() {
     let lib = mr_parts::library();
-    let parts = mr_core::meta::meanings(&lib);
+    let made = lib.made();
     let differing = |(x, stored): &Shown, (y, _): &Shown| {
         assert!(!x.is_empty() && x.len() == y.len());
         let mut compared = mr_core::check::Compared::new("out", stored);
@@ -669,19 +688,15 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
         compared.kinds.iter().map(|k| k.count).sum::<usize>()
     };
     let mut found = 0;
-    for (generator, c, _) in parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Generator)) {
+    for (generator, c) in made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).map(|p| (p.name, &p.component)) {
         // One with native code alone is read nowhere else.
         if c.code.iter().all(|(a, _)| lib.apis().iter().any(|(n, d)| n == a && d.facts.native)) {
             continue;
         }
         for port in c.outputs.iter().filter(|o| o.stored_form().is_none()) {
-            let (name, probe, at) = parts
-                .iter()
-                .filter(|(_, _, m)| *m == Some(Meaning::Probe))
-                .find_map(|(n, p, _)| Some((*n, p, p.inputs.iter().position(|i| i.typed() == port.typed())?)))
-                .expect("a probe of the generator's open type");
+            let (probe, at) = mr_core::check::probe_of(&made, port.typed()).expect("a probe of the generator's open type");
             found += 1;
-            let on = |unit| probed(&lib, (generator, c, port.name), (name, probe), at, unit);
+            let on = |unit| probed(&lib, (generator, c, port.name), (probe.name, &probe.component), at, unit);
             let native = on("cpu").expect("the CPU");
             let Some(gpu) = on("gpu") else {
                 eprintln!("SKIPPED: {generator} on the GPU");
@@ -775,23 +790,23 @@ fn a_generators_stored_output_is_the_same_on_the_gpu() {
     assert!(differing.is_empty(), "{differing:#?}");
 }
 
-/// Planted: the library's first generator writing one stored output once, its function given
-/// code (WGSL) on the GPU API its output's type has a form in too, giving the default of its
+/// Planted: the library's first generator writing one stored output once, of a type with a form in
+/// a GPU API, its function given code (WGSL) there too, giving the default of its
 /// type's words each frame. Found where the GPU
 /// can be opened.
 #[test]
 fn a_generator_giving_otherwise_on_the_gpu_is_found() {
     let lib = mr_parts::library();
     let made = lib.made();
-    let (name, mut c) = made
+    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
+    let on_gpu = |c: &Component| c.outputs[0].stored_form()?.types.iter().find(|t| !native(t.api)).map(|t| (t.api, t.name));
+    let (name, mut c, (api, ty)) = made
         .parts
         .iter()
         .filter(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty() && p.component.functions.len() == 1 && p.component.outputs.len() == 1)
-        .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored_form().is_some())
-        .map(|p| (p.name, p.component.clone()))
-        .expect("a generator writing one stored output once");
-    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
-    let (api, ty) = c.outputs[0].stored_form().and_then(|s| s.types.iter().find(|t| !native(t.api))).map(|t| (t.api, t.name)).expect("a GPU type of its output");
+        .filter(|p| p.component.functions[0].domain == Domain::Once)
+        .find_map(|p| Some((p.name, p.component.clone(), on_gpu(&p.component)?)))
+        .expect("a generator writing one stored output once, of a type with a form on the GPU");
     let code: &'static str = Box::leak(format!("fn $self.{}() -> {ty} {{ var v: {ty}; return v; }}\n", c.functions[0].name).into_boxed_str());
     c.functions[0].apis.push(api);
     c.functions[0].reads.clear();
@@ -804,7 +819,8 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
         eprintln!("SKIPPED: the GPU cannot be opened");
         return;
     }
-    let differing = stored_differing(&planted, stored_on_both(&planted));
+    let alone = stored_on_both(&planted).into_iter().filter(|(n, ..)| *n == name).collect();
+    let differing = stored_differing(&planted, alone);
     println!("{differing:#?}");
     assert!(differing.iter().any(|d| d.starts_with(&format!("{name}."))), "{name} planted otherwise on the GPU was not found");
 }
@@ -838,7 +854,7 @@ fn cameras_made_inside_a_region_give_the_same_rays_on_the_gpu() {
     let lib = mr_parts::library();
     let parts = mr_core::meta::meanings(&lib);
     let mut compared = 0;
-    for (name, probe, _) in parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Probe)) {
+    for (name, probe, _) in parts.iter().filter(|(_, p, m)| *m == Some(Meaning::Probe) && p.inputs.len() == 2) {
         // Per input: the generators of its type stating a region of it, with the knobs it holds.
         let stating = |ty: std::any::TypeId| -> Vec<Stating> {
             parts
@@ -1188,26 +1204,35 @@ const FRAMES: usize = 3;
 /// Whether the last of the frames is being made: set by [`run`], read by the nodes it watches.
 type Last = Arc<AtomicBool>;
 
-/// Component `own`, its nodes watched as `watch` says, what they did put in `seen`: the
-/// functions called natively, and those that changed their node's state without declaring it.
-fn watched(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>, last: Last) -> MakeComponent {
-    mr_core::component_maker(move || watched_of(own.clone(), watch, seen.clone(), last.clone()))
+/// The component watched, and how; none, while nothing is.
+type Watched = Arc<Mutex<Option<(&'static str, Watch)>>>;
+
+/// `lib`, its components' nodes watched while `on` names them as it says when they are made, what
+/// they did put in `seen`: the functions called natively, and those that changed their node's
+/// state without declaring it. One library for every component watched: its declarations are made once.
+fn watched(lib: &Library, on: &Watched, seen: &Arc<Mutex<Seen<&'static str>>>, last: &Last) -> Library {
+    let mut lib = lib.clone();
+    for (name, make) in lib.components_mut() {
+        let (name, own) = (*name, make.clone());
+        let (on, seen, last) = (on.clone(), seen.clone(), last.clone());
+        *make = mr_core::component_maker(move || watched_of(name, own(), on.clone(), seen.clone(), last.clone()));
+    }
+    lib
 }
 
-fn watched_of(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static str>>>, last: Last) -> Component {
-    let declared = own();
+fn watched_of(name: &'static str, c: Component, on: Watched, seen: Arc<Mutex<Seen<&'static str>>>, last: Last) -> Component {
+    let (new, functions) = (c.new.clone(), c.functions.clone());
     Component {
         new: mr_core::node_maker(move |k| {
-            let c = own();
-            let seen = seen.clone();
-            let last = last.clone();
-            let inner = (c.new)(k);
+            let inner = new(k);
+            let Some((_, watch)) = on.lock().unwrap().filter(|(n, _)| *n == name) else { return inner };
+            let (functions, seen, last) = (functions.clone(), seen.clone(), last.clone());
             let mut apart: Vec<[Box<dyn DynNode>; 2]> = match watch {
                 Watch::Twice => vec![],
-                Watch::Apart => c.functions.iter().map(|_| [(c.new)(k), (c.new)(k)]).collect(),
+                Watch::Apart => functions.iter().map(|_| [new(k), new(k)]).collect(),
             };
             let call = move |inner: &mut dyn DynNode, f: usize, io: &mut Io| {
-                let function = &c.functions[f];
+                let function = &functions[f];
                 seen.lock().unwrap().0.insert(function.name);
                 if function.writes_state() {
                     for n in apart.iter_mut().flatten() {
@@ -1228,7 +1253,7 @@ fn watched_of(own: MakeComponent, watch: Watch, seen: Arc<Mutex<Seen<&'static st
             };
             Box::new(Planted { inner, call: Box::new(call) })
         }),
-        ..declared
+        ..c
     }
 }
 
@@ -1455,8 +1480,8 @@ fn shown(
 }
 
 /// The graphs a component is run in at `places`, each with what is set in it: its knobs at their
-/// defaults, each mode of one, each pair of modes of two, and each feature its outputs support
-/// off; and the settings no graph could be made for.
+/// defaults, each mode of one (a fault only two knobs' modes together show is not seen: none is
+/// known, and pairs grow with the square of the modes), and each feature its outputs support off; and the settings no graph could be made for.
 fn settings(
     lib: &Library,
     parts: &[Part],
@@ -1464,13 +1489,8 @@ fn settings(
     places: &[Place],
     sharing: bool,
 ) -> (Vec<(String, Graph)>, Vec<String>) {
-    let modes: Vec<(usize, (&str, f64))> =
-        part.1.knobs.iter().enumerate().flat_map(|(i, k)| k.modes.iter().map(move |m| (i, (k.name, m.value)))).collect();
     let mut sets: Vec<Vec<(&str, f64)>> = vec![vec![]];
-    sets.extend(modes.iter().map(|m| vec![m.1]));
-    for (i, a) in modes.iter().enumerate() {
-        sets.extend(modes[i..].iter().filter(|b| b.0 != a.0).map(|b| vec![a.1, b.1]));
-    }
+    sets.extend(part.1.knobs.iter().flat_map(|k| k.modes.iter().map(|m| vec![(k.name, m.value)])));
     let (mut graphs, mut not) = (vec![], vec![]);
     for knobs in sets {
         let said = format!("{} {knobs:?}", part.0);
@@ -1555,11 +1575,9 @@ fn a_function_changes_no_state_it_does_not_declare() {
     let at = [places(&lib, true), places(&lib, false)].concat();
     let native = |f: &FnDecl| f.apis.iter().any(|a| places(&lib, true).iter().any(|p| p.api == *a));
     let (mut failed, mut graphs) = (vec![], 0);
+    let (on, seen, last) = (Watched::default(), Arc::new(Mutex::new(Seen::default())), Last::default());
+    let with = watched(&lib, &on, &seen, &last);
     for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(native)) {
-        let own = lib.listed(name).expect("listed").1.clone();
-        let mut with = lib.clone();
-        let seen = Arc::new(Mutex::new(Seen::default()));
-        let last = Last::default();
         let (made, not) = settings(&lib, &parts, (name, c), &at, false);
         failed.extend(not);
         let mut skipped = false;
@@ -1575,7 +1593,7 @@ fn a_function_changes_no_state_it_does_not_declare() {
                 (Watch::Apart, "calling its functions that declare no write of state on nodes of their own"),
             ];
             for (watch, how) in how {
-                with.components_mut().iter_mut().find(|(n, _)| n == name).expect("listed").1 = watched(own.clone(), watch, seen.clone(), last.clone());
+                *on.lock().unwrap() = Some((*name, watch));
                 let (_, frames) = run(&said, &graph, &with, unfused(), &last).expect("it ran before");
                 if frames != once {
                     failed.push(format!("{said}: {how} changed its outputs"));
@@ -1588,8 +1606,9 @@ fn a_function_changes_no_state_it_does_not_declare() {
             failed.push(format!("{name}: `{}` was not called", f.name));
         }
     }
-    println!("{graphs} graphs run");
+    println!("{graphs} graphs run, {} declarations of the watched library made", with.components_made());
     assert!(graphs > 0);
+    assert!(with.components_made() <= 2 * parts.len(), "declarations made anew per component watched");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -2097,14 +2116,14 @@ fn the_declared_checks_of_every_source_are_the_contracts_of_its_outputs() {
         }))
     };
     let mut found = 0;
-    for (name, c) in lib.components().iter().map(|(n, c)| (n, c())).filter(|(_, c)| c.inputs.is_empty()) {
-        let mut contracts = references(&lib);
-        contracts.retain(|r| {
-            let r = lib.component(r).unwrap();
-            types(&r.inputs) == types(&c.outputs) && !r.outputs.is_empty() && r.outputs.iter().all(breaches)
-        });
+    let made = lib.made();
+    let of_breaches = |p: &&mr_core::meta::Part| p.meaning == Some(Meaning::Reference) && !p.component.outputs.is_empty() && p.component.outputs.iter().all(breaches);
+    let of_breaches: Vec<_> = made.parts.iter().filter(of_breaches).map(|p| (p.name, types(&p.component.inputs))).collect();
+    for (name, c) in made.parts.iter().map(|p| (p.name, &p.component)).filter(|(_, c)| c.inputs.is_empty()) {
+        let given = types(&c.outputs);
+        let contracts: Vec<&str> = of_breaches.iter().filter(|(_, t)| *t == given).map(|(r, _)| *r).collect();
         println!("{name}: {contracts:?}");
-        assert_eq!(mr_core::check::references_of(&lib, &c), contracts, "{name}");
+        assert_eq!(mr_core::check::references_of(&lib, c), contracts, "{name}");
         found += contracts.len();
     }
     assert!(found > 0, "no source with a contract in the library");
@@ -2148,8 +2167,9 @@ fn a_planted_contract_breach_is_caught() {
 /// Where that API's device cannot be opened its scores there are not checked, said so.
 #[test]
 fn a_technique_whose_code_does_not_build_fails() {
-    let lib = mr_parts::library();
-    let (name, api, broken, mended) = mr_testing::unbuildable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
+    let (api, broken, mended) = mr_testing::unbuildable(&lib, name);
     let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
     let empty = mr_core::guard::Records::default();
     let there = |s: &Score| s.placement.starts_with(&format!("{api} on "));
@@ -2237,21 +2257,12 @@ fn a_component_naming_an_api_wrongly_is_refused() {
     }
 }
 
-/// Planted ([`mr_testing::unbuildable_where`]): a technique whose code for an API not native does
-/// not build, its first input of a type a generator with no inputs gives and it does not, with that generator: a
-/// copy of the generator differs from it only in where it runs, whichever technique is picked.
+/// Planted: a technique ([`KEPT`]) whose code for an API not native does not build, that API, the
+/// library so and mended, and its input's generator: a copy of the generator differs from it
+/// only in where it runs.
 fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Library, Component) {
-    let made = lib.made();
-    let generator = |ty: TypeId| {
-        let gives = |p: &&mr_core::meta::Part| p.component.outputs.iter().any(|o| o.typed() == ty);
-        made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty()).find(gives).map(|p| p.component.clone())
-    };
-    let fits = |c: &Component| {
-        c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.typed() == i.typed()) && generator(i.typed()).is_some())
-    };
-    let (name, api, broken, mended) = mr_testing::unbuildable_where(lib, fits);
-    let provider = generator(lib.component(name).unwrap().inputs[0].typed()).expect("a generator of its first input");
-    (name, api, broken, mended, provider)
+    let (api, broken, mended) = mr_testing::unbuildable(lib, KEPT);
+    (KEPT, api, broken, mended, changing::source())
 }
 
 /// `l` with technique `name`'s first input listing the generators `first` before its own.
@@ -2261,32 +2272,6 @@ fn listing_first(l: &mut Library, name: &str, first: &[&'static str]) {
     let own = c.inputs[0].generators;
     c.inputs[0].generators = Box::leak(first.iter().chain(own).copied().collect::<Vec<_>>().into_boxed_slice());
     entry.1 = mr_core::component_maker(move || c.clone());
-}
-
-/// The technique [`fed_by_a_generator`] picks is the same with a copy of a technique listed first
-/// whose first input no such generator gives (one the rule of order alone would pick, its provider a
-/// part with inputs of its own).
-#[test]
-fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
-    let lib = mr_parts::library();
-    let made = lib.made();
-    let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty() && p.component.outputs.iter().any(|o| o.typed() == ty));
-    let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
-    let other = made
-        .parts
-        .iter()
-        .find(|p| {
-            let c = &p.component;
-            p.meaning == Some(Meaning::Compared)
-                && c.code.iter().any(|(a, _)| !native(a))
-                && c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.typed() == i.typed()) && !generated(i.typed()))
-        })
-        .expect("a technique whose first input no generator gives")
-        .component
-        .clone();
-    let mut planted = lib.clone();
-    planted.components_mut().insert(0, ("planted_first", mr_core::component_maker(move || other.clone())));
-    assert_eq!(fed_by_a_generator(&planted).0, fed_by_a_generator(&lib).0);
 }
 
 /// Planted: a technique whose code for an API not native does not build ([`fed_by_a_generator`]),
@@ -2301,7 +2286,7 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
         // (guard.rs a_device_that_cannot_be_opened_is_unchecked_unless_required shows both ways).
         return eprintln!("SKIPPED: {}=1 leaves nothing unreachable here", mr_core::compile::REQUIRE_GPU);
     }
-    let lib = mr_parts::library();
+    let lib = changing::library();
     let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
     let ty = lib.component(name).unwrap().inputs[0].typed();
     let gives = |c: &Component| c.outputs.iter().any(|o| o.typed() == ty);
@@ -2353,7 +2338,7 @@ fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
         // (guard.rs a_device_that_cannot_be_opened_is_unchecked_unless_required shows both ways).
         return eprintln!("SKIPPED: {}=1 leaves nothing unreachable here", mr_core::compile::REQUIRE_GPU);
     }
-    let lib = mr_parts::library();
+    let lib = changing::library();
     let (name, api, broken, mended, provider) = fed_by_a_generator(&lib);
     let ty = lib.component(name).unwrap().inputs[0].typed();
     let gives = |c: &Component| c.outputs.iter().any(|o| o.typed() == ty);

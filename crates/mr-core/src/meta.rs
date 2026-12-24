@@ -242,7 +242,8 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// feature that is none of its own, a technique whose subtype no reference of its type states
 /// ([`subtype`]), two node types declaring the
 /// same edge types (a type is declared in one place), a declared check of a source's type that
-/// is none ([`checks`]).
+/// is none ([`checks`]), a component compared that two references judge equally, two probes of
+/// one edge type ([`undecided`]).
 pub fn refused(lib: &Library) -> Vec<String> {
     let made = lib.made();
     let types = &made.types;
@@ -256,8 +257,25 @@ pub fn refused(lib: &Library) -> Vec<String> {
         }
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
-    out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component)));
+    out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
     out
+}
+
+/// Why nothing says which part of the library checks component `name` (`c`), or what `c`
+/// checks, if so: two references judge it equally ([`crate::check::policy`]), or it is a probe
+/// of an edge type another probes too ([`crate::check::probe_of`]).
+fn undecided(lib: &Library, made: &Made, name: &str, c: &Component) -> Option<String> {
+    let means = fit(&made.types[made.type_at(c)?].1, c.meta).ok().flatten();
+    let probed = |c: &Component| c.probes.and_then(|i| c.inputs.get(i)).map(|i| i.typed());
+    match means {
+        Some(Meaning::Probe) => {
+            let other = made.parts.iter().find(|p| p.meaning == means && p.name != name && probed(&p.component).is_some() && probed(&p.component) == probed(c))?;
+            let port = &c.inputs[c.probes?];
+            Some(format!("component `{name}`: it and `{}` both probe edge type `{}`: nothing says which shows a value of it", other.name, port.category_name()))
+        }
+        Some(Meaning::Reference) => None,
+        _ => crate::check::tied(lib, name, c),
+    }
 }
 
 /// What of `lib` no check could feed, or would be fed otherwise than its type says, each in
@@ -291,13 +309,14 @@ pub fn unfed(lib: &Library) -> Vec<String> {
 /// type, its metadata does not fit its type's form, its type's form offers no value carrying a
 /// meaning ([`offers_meaning`]), it reads a part only with a feature none of its ports declares
 /// ([`Port::features`](crate::Port::features)), no reference of its type states its subtype
-/// ([`subtype`]), it names an API wrongly ([`api_misfit`]), or its type declares a check that is none.
+/// ([`subtype`]), it names an API wrongly ([`api_misfit`]), its type declares a check that is
+/// none, or nothing says which part checks it ([`undecided`]).
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
     misfit(&made, lib.apis(), name, c).or_else(|| {
         let (t, ty) = &made.types[made.type_at(c)?];
-        let why = checks(&made, t, ty).1.into_iter().next()?;
-        Some(format!("component `{name}`: {why}"))
+        let why = checks(&made, t, ty).1.into_iter().next();
+        why.map(|why| format!("component `{name}`: {why}")).or_else(|| undecided(lib, &made, name, c))
     })
 }
 

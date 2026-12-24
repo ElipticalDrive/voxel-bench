@@ -9,42 +9,13 @@
 //! was withheld fails, recorded or not; a library gaining a provider renames no key and adds none
 //! (a key names no provider), and a key recorded that a component checked no longer gives fails
 //! until recorded anew. Records here are made in the test, never written to the
-//! repository's. Names no component: the technique is found by its type and functions.
+//! repository's. The techniques are planted ones ([`mr_parts::planted::changing`]): no part of the
+//! library changes what is checked here, or its cost.
 
 use mr_core::check::{Sampling, check};
 use mr_core::guard::{Judged, Records, Verdict, beyond, failures, key, unstated, within};
 use mr_core::{Component, Library, Loss};
-use mr_parts::planted::Dropping;
-use mr_testing::plantable;
-
-/// The library with technique `name` replaced, under its own name, by one whose nodes drop the
-/// calls of `function` that `dropped` picks.
-fn planted(name: &'static str, function: usize, dropped: fn(usize) -> bool) -> Library {
-    let mut lib = mr_parts::library();
-    for (n, make) in lib.components_mut().iter_mut() {
-        if *n == name {
-            let original = make.clone();
-            *make = mr_core::component_maker(move || {
-                let c = original();
-                let new = c.new.clone();
-                Component {
-                    new: mr_core::node_maker(move |k| {
-                        let mut calls = 0;
-                        Box::new(Dropping {
-                            inner: new(k),
-                            drop: Box::new(move |f| {
-                                calls += (f == function) as usize;
-                                f == function && dropped(calls)
-                            }),
-                        })
-                    }),
-                    ..c
-                }
-            });
-        }
-    }
-    lib
-}
+use mr_parts::planted::changing::{self, KEPT, ROUNDED, losing};
 
 /// `lib` with component `name` stating `loss` ([`Component::loss`]).
 fn stating(mut lib: Library, name: &str, loss: Loss) -> Library {
@@ -63,8 +34,8 @@ fn sampling() -> Sampling {
 /// caught against the technique's record; the technique itself passes against it.
 #[test]
 fn a_planted_wrong_component_is_caught() {
-    let lib = mr_parts::library();
-    let (name, function) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let good = check(&lib, name, &sampling());
     assert!(good.iter().any(|s| s.outcome.is_ok()), "{name} was checked nowhere");
     let mut records = Records::default();
@@ -81,7 +52,7 @@ fn a_planted_wrong_component_is_caught() {
     assert!(failures(&again).is_empty());
     assert!(again.iter().any(|j| j.verdict == Verdict::Equal));
     // Broken.
-    let bad = planted(name, function, |calls| calls >= 2);
+    let bad = losing(|_, before| before >= 1);
     let judged = records.judge(&lib, &check(&bad, name, &sampling()));
     for j in &judged {
         println!("broken: {j}");
@@ -95,28 +66,17 @@ fn a_planted_wrong_component_is_caught() {
     }
 }
 
-/// The component stating rounding with the smallest bound above 0 whose own scores show a
-/// difference in steps (of equal ones the first; one may have stated its bound where another
-/// graph's inputs showed it, its own showing none): its scores pass at the bounds it states;
-/// stating one step less on a device a score of its largest difference ran on, or no bound for
-/// the device, that score is said beyond it, the message saying the bound and the largest, and
-/// fails nothing: a test measures.
+/// A component stating rounding, its levels as many steps off as it states: its scores pass at the
+/// bounds it states; stating one step less on a device a score of its largest difference ran
+/// on, or no bound for the device, that score is said beyond it, the message saying the bound
+/// and the largest, and fails nothing: a test measures.
 #[test]
 fn rounding_beyond_its_stated_bound_is_said_and_fails_nothing() {
-    let lib = mr_parts::library();
-    let rounding = |c: &Component| match c.loss {
-        Loss::Rounding(b) => b.iter().map(|(_, n)| *n).filter(|n| *n > 0).min(),
-        _ => None,
-    };
-    let mut stating_rounding: Vec<(&str, u64)> = lib.components().iter().filter_map(|(name, make)| Some((*name, rounding(&make())?))).collect();
-    stating_rounding.sort_by_key(|(_, b)| *b);
+    let lib = changing::library();
     let largest = |s: &mr_core::check::Score| s.outcome.as_ref().ok()?.outputs.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
-    let differs = |scores: &[mr_core::check::Score]| scores.iter().any(|s| largest(s).is_some_and(|l| l > 0));
-    let (name, scores) = stating_rounding
-        .iter()
-        .map(|(name, _)| (*name, check(&lib, name, &sampling())))
-        .find(|(_, scores)| differs(scores))
-        .expect("a component stating rounding with a bound above 0 and a difference in steps");
+    let name = ROUNDED;
+    let scores = check(&lib, name, &sampling());
+    assert!(scores.iter().filter(|s| s.outcome.is_ok()).all(|s| largest(s) == Some(changing::OFF)), "{scores:?}");
     let judged = Records::default().judge(&lib, &scores);
     assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
     let far = scores.iter().filter(|s| largest(s).is_some_and(|l| l > 0)).max_by_key(|s| largest(s)).expect("a difference in steps");
@@ -128,7 +88,7 @@ fn rounding_beyond_its_stated_bound_is_said_and_fails_nothing() {
         (Loss::Rounding(&[]), format!("no bound stated on {device}")),
     ];
     for (loss, said) in tighter {
-        let tight = stating(mr_parts::library(), name, loss);
+        let tight = stating(changing::library(), name, loss);
         let why = beyond(&tight, far).expect("the excess was not told");
         println!("{name}: {why}");
         assert!(why.contains(&said) && why.contains(&format!("largest {l} steps")), "{why}");
@@ -143,10 +103,10 @@ fn rounding_beyond_its_stated_bound_is_said_and_fails_nothing() {
 /// second frame's changes it is worse and fails; missing none it is better and passes.
 #[test]
 fn a_lossy_component_fails_only_when_worse_than_recorded() {
-    let lib = mr_parts::library();
-    let (name, function) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let exact = check(&lib, name, &sampling());
-    let lossy = check(&planted(name, function, |calls| calls % 4 == 0), name, &sampling());
+    let lossy = check(&losing(|_, before| before % 4 == 3), name, &sampling());
     let lower = exact.iter().zip(&lossy).any(|(e, l)| matches!((&e.outcome, &l.outcome), (Ok(e), Ok(l)) if l.fraction() < e.fraction()));
     assert!(lower, "the lossy component does not score lower");
     let mut records = Records::default();
@@ -154,25 +114,25 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
     assert!(failures(&judged).is_empty() && judged.iter().any(|j| j.verdict == Verdict::New));
     // Its keys below 100 % shown while its declaration states no loss; none once it states
     // a loss (by design or by rounding).
-    let said = unstated(&stating(mr_parts::library(), name, Loss::None), &judged);
+    let said = unstated(&stating(changing::library(), name, Loss::None), &judged);
     assert!(!said.is_empty() && said.iter().all(|s| s.starts_with("unstated loss: ") && s.contains(name)), "{said:?}");
     for loss in [Loss::Design, Loss::Rounding(&[])] {
-        assert!(unstated(&stating(mr_parts::library(), name, loss), &judged).is_empty(), "{loss:?}");
+        assert!(unstated(&stating(changing::library(), name, loss), &judged).is_empty(), "{loss:?}");
     }
     // Recorded, its keys below 100 % are shown still: a record does not make a loss stated.
     records.take(&judged);
     let again = records.judge(&lib, &lossy);
     assert!(again.iter().any(|j| j.verdict == Verdict::Equal), "{again:?}");
-    let said = unstated(&stating(mr_parts::library(), name, Loss::None), &again);
+    let said = unstated(&stating(changing::library(), name, Loss::None), &again);
     assert!(!said.is_empty() && said.iter().all(|s| s.contains(name)), "a recorded key below 100 % not shown");
-    let same = records.judge(&lib, &check(&planted(name, function, |calls| calls % 4 == 0), name, &sampling()));
+    let same = records.judge(&lib, &check(&losing(|_, before| before % 4 == 3), name, &sampling()));
     assert!(failures(&same).is_empty(), "{:?}", failures(&same));
-    let lossier = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
+    let lossier = records.judge(&lib, &check(&losing(|_, before| before % 2 == 1), name, &sampling()));
     for j in &lossier {
         println!("lossier: {j}");
     }
     assert!(!failures(&lossier).is_empty(), "the lossier component was not caught");
-    let better = records.judge(&lib, &check(&planted(name, function, |_| false), name, &sampling()));
+    let better = records.judge(&lib, &check(&losing(|_, _| false), name, &sampling()));
     for j in &better {
         println!("lossless: {j}");
     }
@@ -197,8 +157,8 @@ fn a_record_reads_back() {
 /// equal to its record, none added and none gone.
 #[test]
 fn a_provider_planted_first_changes_no_check() {
-    let lib = mr_parts::library();
-    let (name, _) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
     let judged = records.judge(&lib, &good);
@@ -207,7 +167,7 @@ fn a_provider_planted_first_changes_no_check() {
 
     let first = good.iter().find_map(|s| s.outcome.as_ref().ok()?.fed.first()?.first().cloned()).expect("a check fed by a provider");
     let provider = first.split(" (").next().unwrap().to_string();
-    let mut gained = mr_parts::library();
+    let mut gained = changing::library();
     let make = gained.components().iter().find(|(n, _)| *n == provider).expect("the provider is a component").1.clone();
     gained.components_mut().insert(0, ("a_planted_provider", make));
     let scores = check(&gained, name, &sampling());
@@ -229,8 +189,8 @@ fn a_provider_planted_first_changes_no_check() {
 /// not run on, nor when it names a part the library's types do not state.
 #[test]
 fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
-    let lib = mr_parts::library();
-    let (name, _) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
     let judged = records.judge(&lib, &good);
@@ -339,8 +299,9 @@ fn a_record_is_a_file_per_component() {
 /// recorded of it unplanted is gone besides.
 #[test]
 fn a_technique_offering_no_placement_fails() {
-    let lib = mr_parts::library();
-    let (name, planted) = mr_testing::unplaceable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
+    let planted = mr_testing::unplaceable(&lib, name);
     let mut records = Records::default();
     let judged = records.judge(&lib, &check(&lib, name, &sampling()));
     records.take(&judged);
@@ -360,8 +321,8 @@ fn a_technique_offering_no_placement_fails() {
 /// of its keys is gone; judged as a run of what gave scores, it is not judged.
 #[test]
 fn a_recorded_component_giving_no_score_fails() {
-    let lib = mr_parts::library();
-    let (name, _) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
     let judged = records.judge(&lib, &good);
@@ -383,8 +344,8 @@ fn a_recorded_component_giving_no_score_fails() {
 /// nothing.
 #[test]
 fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
-    let lib = mr_parts::library();
-    let (name, function) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let good = check(&lib, name, &sampling());
     let mut records = Records::default();
     let judged = records.judge(&lib, &good);
@@ -397,7 +358,7 @@ fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
     failed[0].outcome = Err(mr_core::check::Unscored::failed("planted: a refusal"));
     let refused = mr_core::guard::unrecordable(&records.judge(&lib, &failed));
     assert!(refused.len() == 1 && refused[0].starts_with(&key(&failed[0])) && refused[0].contains("planted: a refusal"), "{refused:?}");
-    let worse = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
+    let worse = records.judge(&lib, &check(&losing(|_, before| before % 2 == 1), name, &sampling()));
     let refused = mr_core::guard::unrecordable(&worse);
     assert!(!refused.is_empty() && refused.len() == worse.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).count(), "{refused:?}");
     // Asked to record it, the one way there is writes nothing and keeps the record; the good
@@ -417,8 +378,8 @@ fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
 /// run checks is recorded.
 #[test]
 fn a_reference_asked_to_be_recorded_gets_no_record() {
-    let lib = mr_parts::library();
-    let (technique, _) = plantable(&lib);
+    let lib = changing::library();
+    let technique = KEPT;
     let reference = mr_core::meta::meanings(&lib).into_iter().find(|(_, _, m)| *m == Some(mr_core::Meaning::Reference)).expect("a reference").0;
     let (kept, said) = mr_core::guard::recordable(&lib, &[technique, reference]);
     assert_eq!(kept, [technique]);
@@ -453,16 +414,9 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
         }
         return;
     };
-    let mut lib = mr_parts::library();
-    let made = lib.made();
+    let mut lib = changing::library();
     let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
-    let (name, mut c) = made
-        .parts
-        .iter()
-        .filter(|p| p.meaning == Some(mr_core::Meaning::Compared))
-        .find(|p| p.component.functions.iter().all(|f| f.apis.iter().any(|a| native(a))))
-        .map(|p| (p.name, p.component.clone()))
-        .expect("a technique running natively");
+    let (name, mut c) = (KEPT, lib.component(KEPT).unwrap());
     let (facts, forms, combines) = lib.apis().iter().find(|(n, _)| native(n)).map(|(_, d)| (d.facts, d.forms, d.combines)).expect("a native API");
     lib.apis_mut().push((
         "unopenable",
@@ -534,8 +488,8 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
 /// there, and stands for a reference against itself: the ideal of its type may be its input.
 #[test]
 fn only_a_reference_against_itself_may_give_its_input_back() {
-    let lib = mr_parts::library();
-    let (name, _) = plantable(&lib);
+    let lib = changing::library();
+    let name = KEPT;
     let mut s = made(name, 10, "", None, false);
     let same = mr_core::check::Changed { input: "in".into(), count: 0, total: 10 };
     s.outcome.as_mut().unwrap().outputs[0].changed.push(same);
@@ -551,8 +505,8 @@ fn only_a_reference_against_itself_may_give_its_input_back() {
 /// and recording drops a record of its key rather than keeping one.
 #[test]
 fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
-    let (name, _) = plantable(&mr_parts::library());
-    let judged = |loss: Loss, s: &mr_core::check::Score| within(&stating(mr_parts::library(), name, loss), s).1;
+    let name = KEPT;
+    let judged = |loss: Loss, s: &mr_core::check::Score| within(&stating(changing::library(), name, loss), s).1;
     let within_ = |v: &Verdict| matches!(v, Verdict::Within(_));
     let failed = |v: &Verdict| matches!(v, Verdict::Failed(_));
     let exact = made(name, 10, "", None, true);
@@ -570,7 +524,7 @@ fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
         assert!(if ok { within_(&v) } else { failed(&v) }, "{loss:?} {s}: {v:?}");
     }
     // Against a record of its key, worse than it, still by its loss alone; recording drops it.
-    let lib = stating(mr_parts::library(), name, Loss::Design);
+    let lib = stating(changing::library(), name, Loss::Design);
     let mut records = Records::default();
     records.scores.insert(key(&wrong), mr_core::guard::recorded(exact.outcome.as_ref().unwrap()));
     let j = records.judge(&lib, std::slice::from_ref(&wrong));
@@ -585,8 +539,8 @@ fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
 /// What remains changed where a part was withheld fails, against a record equal to it or none.
 #[test]
 fn what_remains_changed_where_a_part_was_withheld_fails() {
-    let (name, _) = plantable(&mr_parts::library());
-    let lib = mr_parts::library();
+    let name = KEPT;
+    let lib = changing::library();
     let mut s = made(name, 10, "", None, false);
     let mut records = Records::default();
     records.scores.insert(key(&s), mr_core::guard::recorded(s.outcome.as_ref().unwrap()));
@@ -606,7 +560,7 @@ fn what_remains_changed_where_a_part_was_withheld_fails() {
 /// for want of a provider (before, every one did: no way of feeding its inputs met).
 #[test]
 fn an_open_type_read_on_the_gpu_is_fed_by_its_generator() {
-    let lib = mr_parts::library();
+    let lib = changing::library();
     let scores = check(&lib, "dda", &sampling());
     let on_gpu: Vec<_> = scores.iter().filter(|s| s.placement.starts_with("wgsl")).collect();
     assert!(!on_gpu.is_empty(), "dda has a WGSL placement");
@@ -625,7 +579,7 @@ fn an_open_type_read_on_the_gpu_is_fed_by_its_generator() {
 /// provider offering none happened to feed it.
 #[test]
 fn an_input_choosing_by_optional_functions_is_also_fed_offering_none() {
-    let lib = mr_parts::library();
+    let lib = changing::library();
     let scores = check(&lib, "dda", &sampling());
     let on_gpu: Vec<_> = scores.iter().filter(|s| s.placement.starts_with("wgsl") && s.outcome.is_ok()).collect();
     if on_gpu.is_empty() {
@@ -643,7 +597,7 @@ fn an_input_choosing_by_optional_functions_is_also_fed_offering_none() {
 /// beside the scores without it, and no key inside it is made. Before, that key failed.
 #[test]
 fn an_input_made_inside_a_region_only_by_ways_without_code_is_said_unfed() {
-    let lib = mr_parts::library();
+    let lib = changing::library();
     let scores = check(&lib, "query_join", &sampling());
     let on_gpu: Vec<_> = scores.iter().filter(|s| s.placement.starts_with("wgsl")).collect();
     assert!(on_gpu.iter().all(|s| s.regions.is_empty()), "{:?}", on_gpu.iter().map(|s| key(s)).collect::<Vec<_>>());

@@ -46,7 +46,12 @@ fn options(fuse: bool) -> Options {
 
 /// `g` compiled; `None` where its devices cannot be opened here.
 fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
-    compiled(g, &mr_parts::library(), options(fuse)).map(|made| made.map(mr_testing::fed).map(|p| edited(p, mr_testing::world(g))))
+    compile_of(&mr_parts::library(), g, fuse)
+}
+
+/// [`compile`] with the parts of `lib`.
+fn compile_of(lib: &mr_core::Library, g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
+    compiled(g, lib, options(fuse)).map(|made| made.map(mr_testing::fed).map(|p| edited(p, mr_testing::world(g))))
 }
 
 fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
@@ -237,21 +242,14 @@ fn late_edges_from_one_output_each_carry_its_value() {
     }
 }
 
-/// spine with the library's grading technique behind its output.
-fn spine_graded() -> Graph {
-    let lib = mr_parts::library();
-    let graded = |c: &mr_core::Component| c.meta.contains(&("is", "technique")) && c.meta.contains(&("effect", "grading"));
-    let name = lib.components().iter().map(|(n, _)| *n).find(|n| lib.component(n).is_some_and(|c| graded(&c))).unwrap();
-    mr_testing::behind_the_output(&graph("spine"), name)
-}
-
-/// A value carried late into a writer compiled into its reader (the spine with a grading node
-/// shown and a second of its component behind it, reading it fused): frame by frame, as the size changes (to no pixels and
+/// A value carried late into a writer compiled into its reader (the spine with a planted
+/// effect, halving each colour, shown and a second behind it, reading it fused): frame by frame, as the size changes (to no pixels and
 /// back), what the graph shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot be
 /// opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
-    let one = spine_graded();
+    let lib = mr_parts::planted::bare::library();
+    let one = mr_testing::behind_the_output(&lib, &graph("spine"), mr_parts::planted::bare::HALVED);
     let (post_id, component) = (mr_testing::shown(&one).id.as_str(), mr_testing::shown(&one).component.as_str());
     let out = one.outputs[0].1.to_string();
     // The edges into the shown node, again into the second; the one from a node, from the first.
@@ -271,7 +269,6 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let port = out.rsplit('.').next().unwrap();
     g.outputs = vec![("image".into(), mr_testing::end(&format!("again.{port}")))];
     g.edges.iter_mut().find(|e| e.to.to_string() == colour_in).unwrap().late = true;
-    let lib = mr_parts::library();
     let made = lib.listed(component).unwrap().1();
     for &api in &made.functions[0].apis {
         let native = lib.apis().iter().find(|(n, _)| *n == api).unwrap().1.facts.native;
@@ -279,7 +276,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
             n.api = Some(api.into());
             n.unit = (!native).then(|| "gpu".into());
         }
-        let (Some(fused), Some(apart)) = (compile(&g, true), compile(&g, false)) else {
+        let (Some(fused), Some(apart)) = (compile_of(&lib, &g, true), compile_of(&lib, &g, false)) else {
             eprintln!("SKIPPED: {api}");
             continue;
         };
