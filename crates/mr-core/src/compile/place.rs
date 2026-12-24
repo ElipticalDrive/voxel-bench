@@ -52,6 +52,7 @@ pub(super) fn place(
         native_open: HashMap::new(),
         shadow_engines: HashMap::new(),
         errors: vec![],
+        lacking: HashSet::new(),
     };
     for (n, node) in plan.nodes.iter().enumerate().filter(|(n, _)| !unsure.contains(n)) {
         for (f, decl) in node.decl.functions.iter().enumerate() {
@@ -88,6 +89,8 @@ struct Placing<'a> {
     native_open: HashMap<Call, usize>,
     shadow_engines: HashMap<usize, HashSet<usize>>,
     errors: Vec<(usize, Invalid)>,
+    /// (node, engine) refused for features its code there lacks: refused once, not per function.
+    lacking: HashSet<(usize, usize)>,
 }
 
 impl Placing<'_> {
@@ -138,6 +141,22 @@ impl Placing<'_> {
         let (api, native) = (engine.api, engine.facts.native);
         if !node.decl.runs_in(f, api, native) {
             self.errors.push((n, Invalid::unfit(plan.name(n, f), format!("runs on `{}` and has no `{api}` code", engine.device))));
+            return false;
+        }
+        let lacks: Vec<&str> = node.decl.lacks(api).into_iter().filter(|f| !node.knobs.without.contains(f)).collect();
+        if !lacks.is_empty() && self.lacking.insert((n, e)) {
+            self.errors.push((n, Invalid::unfit(
+                plan.name(n, f),
+                format!(
+                    "runs on `{}`, and its component's `{api}` code lacks {} that `{}` is made with: it would run as if without it",
+                    engine.device,
+                    match lacks.len() {
+                        1 => format!("the feature {}", crate::features::named(lacks)),
+                        _ => format!("the features {}", crate::features::named(lacks)),
+                    },
+                    node.id,
+                ),
+            )));
             return false;
         }
         if decl.domain == Domain::Open {

@@ -1365,3 +1365,94 @@ fn every_feature_declared_can_be_on() {
     let never: Vec<String> = lib.components().iter().filter_map(|(n, c)| mr_core::check::never_on(n, &c()).err()).collect();
     assert!(never.is_empty(), "{never:#?}");
 }
+
+/// `glimmers` reduced to `x` and `glow`, whose code holding words forgot `shine`: it reads `x`
+/// alone, where its native object adds `glow` with `shine`.
+fn dim() -> Component {
+    let lib = mr_parts::library();
+    let mut functions = vec![once("paint", &[0, 1], &[0])];
+    functions.iter_mut().for_each(|f| f.apis.push(holding(&lib)));
+    let inputs = vec![held("x", ""), held("glow", "").only_with(SHINE), view(&[SHINE])];
+    let mut c = planted(inputs, vec![held("out", "")], functions, |k| Box::new(Shiny(k.with(SHINE.name))));
+    c.code = vec![(holding(&lib), "fn $self.paint() -> u32 {\n    return $any.x(0u);\n}\n")];
+    c
+}
+
+/// A component whose code for an API lacks a feature its ports declare says so
+/// ([`Component::lacks`]), and placed there with the feature requested it is refused before any
+/// code is made, naming the feature, the function, the API and the node, beside the graph's
+/// other refusals; without the feature, or natively, it runs.
+#[test]
+fn a_feature_the_code_of_an_api_lacks_is_refused_there() {
+    let mut lib = planted_library(&Arc::default());
+    lib.components_mut().push(("dim", mr_core::component_maker(dim)));
+    let api = holding(&lib);
+    assert_eq!(dim().lacks(api), ["shine"]);
+    assert!(dim().lacks(native(&lib)).is_empty() && glimmers().lacks(api).is_empty());
+    let graph = |shine: i32, gpu: bool, fault: bool| {
+        built(|s| {
+            let unit = gpu.then(|| s.unit(&["gpu"]).named("words"));
+            let v = requesting(s, &[("shine", shine)]);
+            let g = s.input("Words").named("g");
+            let base = s.node("base").named("base");
+            // A second fault, refused beside it.
+            let base = if fault { base.knob("zz", 1) } else { base };
+            let e = placed(s.node("dim").named("e"), unit);
+            e.read("view", v);
+            e.read("x", base.out("out"));
+            e.read("glow", g);
+            s.output(e.out("out")).named("o");
+        })
+    };
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    let gathered = Program::refused(&graph(1, true, true), &lib, options);
+    if mr_core::compile::unreachable(&gathered) {
+        eprintln!("SKIPPED dim on the GPU: {gathered:?}");
+        return;
+    }
+    let said: Vec<String> = gathered.iter().map(|e| e.to_string()).collect();
+    let lacking = said.iter().find(|e| e.contains("lacks")).unwrap_or_else(|| panic!("{said:?}"));
+    for part in ["e.paint", "`gpu`", &format!("`{api}`"), "the feature `shine`", "`e` is made with"] {
+        assert!(lacking.contains(part), "{part}: {lacking}");
+    }
+    assert!(said.iter().any(|e| e.contains("has no knob `zz`")), "{said:?}");
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(refused(&graph(1, true, false), &lib).contains("lacks the feature `shine`"));
+    for (shine, gpu) in [(0, true), (1, false)] {
+        let at = format!("shine {shine}, gpu {gpu}");
+        let mut p = match reached(&graph(shine, gpu, false), &lib, &at) {
+            Ok(p) => p,
+            Err(None) => continue,
+            Err(Some(e)) => panic!("{at}: {e}"),
+        };
+        // Without `shine` the input existing only with it is not bound, its input node dropped.
+        if shine == 1 {
+            p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
+        }
+        assert_eq!(first_words(&mut p), [("o".to_string(), 1 + 10 * shine as u32)], "{at}");
+    }
+}
+
+/// Every library component's code for an API that lacks a feature its ports declare, from
+/// [`Component::lacks`], said; each such feature is had by its code for another API (else no
+/// placement of it would have it).
+#[test]
+fn the_library_says_which_features_each_apis_code_lacks() {
+    let lib = mr_parts::library();
+    let (mut said, mut judged) = (vec![], 0);
+    for &(name, _) in lib.components() {
+        let c = lib.component(name).expect("listed");
+        let apis: Vec<&str> = lib.apis().iter().map(|(a, _)| *a).filter(|a| c.code(a).is_some()).collect();
+        let declares = c.inputs.iter().chain(&c.outputs).any(|p| !p.features().is_empty());
+        judged += apis.len() * usize::from(declares);
+        for &api in &apis {
+            for f in c.lacks(api) {
+                let elsewhere = apis.iter().any(|&b| b != api && !c.lacks(b).contains(&f));
+                assert!(elsewhere, "`{name}`: no API's code has the feature `{f}` it declares");
+                said.push(format!("{name} {api} {f}"));
+            }
+        }
+    }
+    println!("lacking, of {judged} codes for an API of components declaring features: {said:?}");
+    assert!(judged > 0, "no component's code for an API was judged");
+}

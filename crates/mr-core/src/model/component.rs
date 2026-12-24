@@ -169,6 +169,34 @@ impl Component {
         self.code.iter().find(|(a, _)| *a == api).map(|(_, c)| *c)
     }
 
+    /// The features its ports declare ([`Port::features`]) that its code for API `api` does not
+    /// have, by name, in their declared order: read from its code text there, which has a
+    /// feature where a line chooses by it (`$with FEATURE`) or by a part read only with it
+    /// (`$holds PORT.PART`, the port reading the part only with the feature). Code choosing by
+    /// neither is the same with the feature on and off. None where it gives no text there: a
+    /// native API's code is then the node's object, which chooses by [`Knobs::with`].
+    pub fn lacks(&self, api: &str) -> Vec<&'static str> {
+        let Some(text) = self.code(api) else { return vec![] };
+        let port = |name: &str| self.inputs.iter().chain(&self.outputs).find(|p| p.name == name);
+        let mut had: Vec<&str> = vec![];
+        for line in text.lines().map(str::trim) {
+            if let Some(f) = line.strip_prefix("$with ") {
+                had.push(f.trim());
+            } else if let Some((p, part)) = line.strip_prefix("$holds ").and_then(|c| c.trim().split_once('.')) {
+                let Some(p) = port(p) else { continue };
+                had.extend(p.reads.iter().filter(|(r, _)| *r == part).filter_map(|(_, f)| f.map(|f| f.name)));
+                had.extend(p.members_with(part).iter().map(|f| f.name));
+            }
+        }
+        let mut out: Vec<&'static str> = vec![];
+        for f in self.inputs.iter().chain(&self.outputs).flat_map(Port::features).map(|f| f.name) {
+            if !had.contains(&f) && !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
     /// Whether function `f` can run in API `api` (`native`: an API of the host's own code): it
     /// lists the API and, unless native, the component gives code text for it. The compiler
     /// refuses a function running anywhere else; a called function runs where its node is put,

@@ -328,7 +328,7 @@ impl Port {
     /// The features the members on the way to `part` (`PART.SUB`: the member `PART`, then its
     /// member `SUB`, to any depth) exist only with, as their type states them; none for a part
     /// that is no member.
-    fn members_with(&self, part: &str) -> Vec<Feature> {
+    pub(crate) fn members_with(&self, part: &str) -> Vec<Feature> {
         let Some(parts) = self.parts.as_ref().filter(|p| p.members) else { return vec![] };
         let (head, sub) = part.split_once('.').map_or((part, None), |(h, s)| (h, Some(s)));
         let Some(k) = parts.parts.iter().position(|p| p.name == head) else { return vec![] };

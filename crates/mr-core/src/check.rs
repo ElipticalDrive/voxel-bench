@@ -34,7 +34,7 @@
 //! (`lowest`, `highest`), and it is judged by the loss the component states against its
 //! reference alone ([`Score::extreme`]), never recorded.
 use std::any::TypeId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::feed::Generated;
 
@@ -1963,8 +1963,15 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     // then made at once (each modes, placement and policy a piece of work), kept in order.
     let mut trusted: Vec<(&'static str, bool)> = vec![];
     let mut work: Vec<Result<Score, Judged>> = vec![];
+    // A set a placement's code lacks features of runs there with them left out: once.
+    let mut placed: HashSet<(String, Vec<(&'static str, &'static str)>)> = HashSet::new();
     for modes in mode_sets(&c) {
         for (place, policy) in places.iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
+            let modes = lacking_left_out(&c, &modes, place.api);
+            let key = (format!("{} {}", place.shown, policy.reference), modes.iter().map(|(k, m)| (*k, m.name)).collect());
+            if !placed.insert(key) {
+                continue;
+            }
             let r = decl(lib, policy.reference).expect("listed");
             let ok = match trusted.iter().find(|(n, _)| *n == policy.reference) {
                 Some((_, ok)) => *ok,
@@ -1992,7 +1999,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         if trusted.iter().any(|(n, ok)| *n == policy.reference && *ok) {
             let r = decl(lib, policy.reference).expect("listed");
             for set in ends(&c, &r) {
-                work.push(Err((set, place.clone(), policy.clone())));
+                work.push(Err((lacking_left_out(&c, &set, place.api), place.clone(), policy.clone())));
             }
         }
     }
@@ -2105,10 +2112,24 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     features.sort();
     features.dedup();
     for f in features {
-        const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
         sets.push(base.iter().copied().chain([(f, WITHOUT)]).collect());
     }
     sets
+}
+
+/// The mode of a feature left out.
+const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
+
+/// `modes` with every feature `c`'s code for `api` lacks ([`Component::lacks`]) left out beside
+/// them (mode `without`), where not already: compiled with it, a node there is refused.
+fn lacking_left_out(c: &Component, modes: &[(&'static str, Mode)], api: &str) -> Vec<(&'static str, Mode)> {
+    let mut out = modes.to_vec();
+    for f in c.lacks(api) {
+        if !out.iter().any(|(k, _)| *k == f) {
+            out.push((f, WITHOUT));
+        }
+    }
+    out
 }
 
 /// Each knob of `c` declaring modes but a corner case's (set as a technique keeps it, not
