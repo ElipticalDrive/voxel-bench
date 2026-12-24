@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
-use super::{Crossing, Held, Program, Slot, bind::written, failure::refuse, rounds::Keys};
+use super::{Held, HostWords, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
 /// A count of items a batch's call wrote on the device, for the batch's later calls: the counter
 /// (one word), the room it may not exceed, and which of the batch's emissions it is.
@@ -405,7 +405,7 @@ impl Program {
                 Some(c) => Some(c.counter.clone()),
                 None => {
                     let len = self.put_on(e, slot);
-                    Some(self.cross(e, Crossing::Length(slot), vec![len as u32]))
+                    Some(self.cross(e, HostWords::Length(slot), vec![len as u32]))
                 }
             },
             Bind::Keys(slot) if self.keyed(slot) => {
@@ -417,7 +417,7 @@ impl Program {
             Bind::Keys(_) => None,
             Bind::Empty(slot) => {
                 let empty = self.empty_now.contains(&slot) as u32;
-                Some(self.cross(e, Crossing::Empty(slot), vec![empty]))
+                Some(self.cross(e, HostWords::Empty(slot), vec![empty]))
             }
             Bind::Count(slot) => {
                 let buf = self.engines[e].backend.alloc(1);

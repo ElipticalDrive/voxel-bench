@@ -107,7 +107,7 @@ mod queue;
 mod run;
 mod whole;
 
-pub(crate) use open::{Called, Gift, HandedClosure as Closure, empties, stored_beside, values};
+pub(crate) use open::{Called, Gift, HandedClosure, empties, stored_beside, values};
 pub(crate) use parts::{AsyncEdge, Split, Together, split};
 pub use producer::AskedInRuns;
 pub(crate) use producer::{Lines, Producer, asked_in_runs, round, settled};

@@ -11,7 +11,7 @@ use super::{Program, each_once, engines::Engine, failure::{Invalid, invalid, pan
 /// device's driver is torn down under it.
 impl Drop for Program {
     fn drop(&mut self) {
-        if let Some(p) = self.pending.take() {
+        if let Some(p) = self.fused_build.take() {
             let _ = p.thread.join();
         }
     }
@@ -169,7 +169,7 @@ pub(super) fn unfit<'a>(
 pub(super) type Made = Vec<((usize, usize, usize), (Built, Vec<Bind>))>;
 
 /// The fused form and the builds it waits for, made on a thread of their own.
-pub(super) struct Pending {
+pub(super) struct FusedBuild {
     form: Form,
     keys: Vec<(usize, usize, usize)>,
     knob_changes: u64,
@@ -205,7 +205,7 @@ impl Program {
     /// The plan of the fused form: its fused reads in place, also while its builds are made
     /// apart (as the plan, once the fused form runs).
     pub fn fused_plan(&self) -> Plan {
-        match &self.pending {
+        match &self.fused_build {
             Some(p) => Plan { inline: p.form.inline.clone(), ..self.plan.clone() },
             None => self.plan.clone(),
         }
@@ -216,7 +216,7 @@ impl Program {
         let plan = Plan { inline: form.inline.clone(), ..self.plan.clone() };
         let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
         let thread = build_apart(plan, backends, keys.clone());
-        self.pending = Some(Pending {
+        self.fused_build = Some(FusedBuild {
             form,
             keys,
             knob_changes: self.knob_changes,
@@ -229,7 +229,7 @@ impl Program {
     /// `wait`, at once): whether it is done by then does not depend on how fast it builds.
     pub(super) fn take_builds(&mut self, wait: bool) {
         let mut begun_again = false;
-        while let Some(p) = self.pending.take_if(|p| wait || (!begun_again && p.thread.is_finished())) {
+        while let Some(p) = self.fused_build.take_if(|p| wait || (!begun_again && p.thread.is_finished())) {
             let (made, costs) = p.thread.join().unwrap_or_else(|panic| {
                 let why = format!("panicked: {}", panic_text(&*panic));
                 (Err(vec![invalid("the fused build", why)]), vec![])
@@ -274,7 +274,7 @@ impl Program {
     /// The functions (`node.function`) whose fused form is still being built, or checked
     /// before it replaces the dynamic form (which runs meanwhile); none: no build is under way.
     pub fn building(&self) -> Vec<String> {
-        let functions: Vec<(usize, usize)> = match (&self.pending, &self.checking) {
+        let functions: Vec<(usize, usize)> = match (&self.fused_build, &self.checking) {
             (Some(p), _) => p.keys.iter().map(|&(n, f, _)| (n, f)).collect(),
             (None, Some(Checking { functions, shown: Shown::Dynamic { .. }, .. })) => functions.clone(),
             _ => vec![],

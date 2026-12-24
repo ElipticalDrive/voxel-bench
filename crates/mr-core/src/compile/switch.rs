@@ -439,8 +439,8 @@ impl Program {
         let map = self.mapping(old)?;
         self.make_ready(old, &map)?;
         let sets = old.inputs_set.clone();
-        let pending = self.taking_over.take().expect("compiled beside");
-        self.finish(*pending, Some((old, &map))).map_err(|e| super::said(&e))?;
+        let unstarted = self.unstarted.take().expect("compiled beside");
+        self.finish(*unstarted, Some((old, &map))).map_err(|e| super::said(&e))?;
         // Inputs set that the new program lacks are kept; those it has but the old one lacked
         // are given again.
         for set in sets {

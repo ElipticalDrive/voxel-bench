@@ -185,7 +185,7 @@ impl Program {
         self.empty_now.extend(outputs.filter(|&&s| self.plan.ports[s].stored.is_none() && map.slots[s].is_none()));
         self.given = std::mem::take(&mut old.given).into_iter().filter_map(|(m, w)| Some((*back.get(&m)?, w))).collect();
         self.given_knobs = std::mem::take(&mut old.given_knobs).into_iter().filter_map(|(m, k)| Some((*back.get(&m)?, k))).collect();
-        self.kept = old.kept.iter().filter_map(|m| back.get(m).copied()).collect();
+        self.kept_nodes = old.kept_nodes.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
         self.gives = old.gives.take();
         self.knobs_set = std::mem::take(&mut old.knobs_set);

@@ -349,7 +349,7 @@ impl Program {
         self.downloaded = 0;
         self.rounds_run = 0;
         self.unchanged.ran.clear();
-        self.unchanged.kept.clear();
+        self.unchanged.kept_slots.clear();
         self.outputs_read = 0;
         self.words_copied = 0;
         self.batches_run = 0;
@@ -431,7 +431,7 @@ impl Program {
                 self.keep_starts(&[(n, f)]);
                 self.running = vec![(n, f)];
                 let native = self.engines[e].facts.native;
-                self.placed(n, 1, |p| p.timed((n, f), native, |p| match p.crossings.iter().position(|c| c.gate == n) {
+                self.placed(n, 1, |p| p.timed((n, f), native, |p| match p.over_gates.iter().position(|c| c.gate == n) {
                     Some(k) => p.cross_closure(k, f, e),
                     None => {
                         // What it gave last is let go first: a node keeping it may patch it in place.

@@ -43,7 +43,7 @@ pub(super) struct Unchanged {
     /// The functions this run called, in order.
     pub(super) ran: Vec<(usize, usize)>,
     /// The slots given the last run's values again this run, their writer not run.
-    pub(super) kept: Vec<usize>,
+    pub(super) kept_slots: Vec<usize>,
 }
 
 /// How deep marks follow writers compiled into their callers before taking a slot as changed.
@@ -60,7 +60,7 @@ impl Program {
             && !self.unchanged.all
             && self.checking.is_none()
             && self.exec[n].len() == 1
-            && !self.crossings.iter().any(|c| c.gate == n)
+            && !self.over_gates.iter().any(|c| c.gate == n)
             && self.made_by_its_own_runs(n)
             && !self.read_in_rounds(n, f);
         if free && let Domain::Items { input } = decl.domain
@@ -77,7 +77,7 @@ impl Program {
         if free && kept && self.unchanged.marks.get(&(n, f)) == Some(&mark) {
             for s in written {
                 self.slots[s] = std::mem::take(&mut self.last[s]);
-                self.unchanged.kept.push(s);
+                self.unchanged.kept_slots.push(s);
             }
             return false;
         }
@@ -95,7 +95,7 @@ impl Program {
     /// Slot `s`'s writer's runs, if this run gave it the last run's value again (its writer
     /// not run): equal counts at two runs say no run wrote it between them.
     pub(super) fn unwritten(&self, s: usize) -> Option<u64> {
-        self.unchanged.kept.contains(&s).then(|| self.unchanged.slot.get(&s).copied().unwrap_or(0))
+        self.unchanged.kept_slots.contains(&s).then(|| self.unchanged.slot.get(&s).copied().unwrap_or(0))
     }
 
     /// Slot `s`'s writer's runs so far.
@@ -163,7 +163,7 @@ impl Program {
     /// with another's state).
     fn made_by_its_own_runs(&self, n: usize) -> bool {
         !self.plan.shadow.contains_key(&n)
-            && !self.kept.contains(&n)
+            && !self.kept_nodes.contains(&n)
             && !self.given.contains_key(&n)
             && !self.arrived_root.contains_key(&n)
     }

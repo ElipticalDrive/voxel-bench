@@ -232,7 +232,7 @@ pub(crate) fn plan_nodes(
             planned.push(None);
             continue;
         }
-        match checked(graph, lib, given, &units, &devices, spec, &mut errors) {
+        match made_of(graph, lib, given, &units, &devices, spec, &mut errors) {
             Ok((decl, own, left_out, chosen)) => {
                 let knobs = Knobs { left_out, ..knobs_of(lib, graph, spec, &decl, &mut errors) };
                 planned.push(Some(Planned { decl, own, chosen, knobs }));
@@ -290,10 +290,10 @@ pub(super) fn make_nodes<'a>(
 
 /// What a node is made of but its knobs ([`Planned`]), and the reads its features left out
 /// ([`Knobs::left_out`]).
-type Checked = (Component, Vec<usize>, Vec<(&'static str, usize)>, Vec<(usize, usize)>);
+type MadeOf = (Component, Vec<usize>, Vec<(&'static str, usize)>, Vec<(usize, usize)>);
 
 /// What node `spec` is made of, or why that is not known; what else is refused of it in `errors`.
-fn checked(
+fn made_of(
     graph: &Graph,
     lib: &Library,
     given: Given,
@@ -301,7 +301,7 @@ fn checked(
     devices: &Devices,
     spec: &NodeSpec,
     errors: &mut Vec<Invalid>,
-) -> Result<Checked, Invalid> {
+) -> Result<MadeOf, Invalid> {
     let wrong = |e: String| invalid(&spec.id, e);
     let id = &spec.id;
     let decl = given

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{ALL, Program, Slot, over_gates::Crossed, failure::Failure};
+use super::{ALL, Program, Slot, failure::Failure, over_gates::OverGate};
 
 /// The state words of several nodes ([`Program::closure_of`]) as their layout (per entry its
 /// count of bindings and each one's length) and all their words after each other.
@@ -98,7 +98,7 @@ impl Program {
         for (s, o) in late {
             self.give_knobs(s, self.words_knobs(o));
         }
-        let mut kept: Vec<usize> = self.kept.iter().copied().collect();
+        let mut kept: Vec<usize> = self.kept_nodes.iter().copied().collect();
         kept.sort_by(|a, b| b.cmp(a));
         for s in kept {
             let words = self.words_now(self.plan.shadow[&s]);
@@ -214,11 +214,11 @@ impl Program {
         }
     }
 
-    /// Runs function `f` of gate `crossings[k]` on engine `e`: the state words of the nodes the
+    /// Runs function `f` of gate `over_gates[k]` on engine `e`: the state words of the nodes the
     /// open functions it carries are made over, as they stand now, cross it, and the nodes made
     /// again past it take what arrived.
     pub(super) fn cross_closure(&mut self, k: usize, f: usize, e: usize) {
-        let Crossed { gate, closure, shadows, values, carried, empties, .. } = self.crossings[k].clone();
+        let OverGate { gate, closure, shadows, values, carried, empties, .. } = self.over_gates[k].clone();
         let (near, far): (Vec<usize>, Vec<usize>) = empties.into_iter().unzip();
         let (layout, words) = laid_out(&self.closure_of(&closure, &values, &near));
         self.with_node(gate, |d| d.take_words(vec![layout, words]));
@@ -288,7 +288,7 @@ impl Program {
             // made so itself is kept too, its words of the run before taken from there.
             let mut s = m;
             while let Some(&o) = self.plan.shadow.get(&s).filter(|&&o| o != s) {
-                self.kept.insert(s);
+                self.kept_nodes.insert(s);
                 s = o;
             }
             out.push(self.words_now(m));

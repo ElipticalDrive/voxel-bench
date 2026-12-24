@@ -128,8 +128,8 @@ use crate::{
 };
 use self::{
     arrived::Arriving,
-    builds::Pending,
-    over_gates::Crossed,
+    builds::FusedBuild,
+    over_gates::OverGate,
     rounds::{Keys, Rounds},
     swap_checks::Checking,
 };
@@ -167,7 +167,7 @@ type Held = (usize, Buf, usize);
 /// Words the host puts on a device for a slot: its value's stored form, its number of elements,
 /// or whether it holds the empty value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Crossing {
+enum HostWords {
     Value(usize),
     Length(usize),
     Empty(usize),
@@ -273,7 +273,7 @@ pub struct Program {
     /// What each output node supports and leaves out ([`crate::features`]).
     features: Vec<crate::features::Supported>,
     /// Open functions carried across gates (`crossed_shadows`).
-    crossings: Vec<Crossed>,
+    over_gates: Vec<OverGate>,
     /// Per node made again for open functions that crossed (a gate, or from another program),
     /// the state words it was last given.
     given: HashMap<usize, Vec<Vec<u32>>>,
@@ -283,7 +283,7 @@ pub struct Program {
     /// Nodes made as their original ended the run before whose words cross (a gate's, or
     /// handed to another program), and those whose words of the run before these are: given
     /// their original's words at each run's start.
-    kept: HashSet<usize>,
+    kept_nodes: HashSet<usize>,
     slots: Vec<Slot>,
     /// The last run's slots: memory a value of the same size may take again this run when
     /// nothing else holds it (buffers, Rust values).
@@ -345,9 +345,9 @@ pub struct Program {
     parts: Vec<(&'static str, std::time::Duration)>,
     /// The wall time of the last shot asking for values; kept only with `Options::time_functions`.
     shot: Option<std::time::Duration>,
-    /// Per crossing and engine, the buffer last written from the host and the words sent into
-    /// it, kept across runs: the next crossing writes only the words differing from them.
-    crossed: HashMap<(Crossing, usize), (Buf, Vec<u32>)>,
+    /// Per words the host puts on a device and engine, the buffer last written and the words sent
+    /// into it, kept across runs: the next write sends only the words differing from them.
+    host_words: HashMap<(HostWords, usize), (Buf, Vec<u32>)>,
     /// Every edge of the graph, in its order, and how it came out.
     edges: Vec<EdgeShown>,
     /// Per shown edge, the index of the edge of the graph given it comes from (each edge of the
@@ -356,7 +356,7 @@ pub struct Program {
     /// Its joining parts ([`crate::groups`]).
     joins: Vec<crate::groups::Join>,
     /// The fused form being built in the background, while the dynamic form runs.
-    pending: Option<Pending>,
+    fused_build: Option<FusedBuild>,
     /// Why the fused form could not be built (the dynamic form runs on).
     build_failures: Vec<Invalid>,
     /// Every build made for the program, in order, and what it cost.
@@ -406,8 +406,8 @@ pub struct Program {
     /// where it states none.
     switch: Option<Box<switch::Switches>>,
     /// Compiled beside a running program: what it still does once it is to run, taking over from
-    /// that one ([`program::Pending`]).
-    taking_over: Option<Box<program::Pending>>,
+    /// that one ([`program::Unstarted`]).
+    unstarted: Option<Box<program::Unstarted>>,
     /// The outputs it computes, by name: all where none are named ([`asked`]).
     computes: asked::Asked,
     /// The programs compiled for other outputs asked for ([`asked`]).

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{DynNode, Value, backend::Buf, scheduler::waiting};
-use super::{Crossing, Program, Slot};
+use super::{HostWords, Program, Slot};
 
 impl Program {
     /// Node `n`'s state as words: its owner's copy, or its node object's words when it takes
@@ -190,7 +190,7 @@ impl Program {
         // No elements: one of zeros put there all the same (the count says none), since code
         // holding words may bind no less than one element.
         let words = if count == 0 { vec![0; stored.words.max(1)] } else { words };
-        let buf = self.cross(e, Crossing::Value(slot), words);
+        let buf = self.cross(e, HostWords::Value(slot), words);
         self.slots[slot].held.push((e, buf, count));
         count
     }
@@ -261,14 +261,14 @@ impl Program {
 
     /// Puts `words` on engine `e` as `what` (see [`Program::send`]), over the buffer and words
     /// it last sent there; returns the buffer.
-    pub(super) fn cross(&mut self, e: usize, what: Crossing, words: Vec<u32>) -> Buf {
-        let kept = self.crossed.remove(&(what, e));
-        if let (Some((buf, _)), Crossing::Value(slot)) = (&kept, what) {
+    pub(super) fn cross(&mut self, e: usize, what: HostWords, words: Vec<u32>) -> Buf {
+        let kept = self.host_words.remove(&(what, e));
+        if let (Some((buf, _)), HostWords::Value(slot)) = (&kept, what) {
             // The last run's value no longer holds it: nothing reads that value.
             self.last[slot].held.retain(|h| !Arc::ptr_eq(&h.1, buf));
         }
         let (buf, words) = self.send(e, kept, words);
-        self.crossed.insert((what, e), (buf.clone(), words));
+        self.host_words.insert((what, e), (buf.clone(), words));
         buf
     }
 

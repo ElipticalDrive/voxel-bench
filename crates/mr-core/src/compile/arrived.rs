@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Component, Knobs, asynchronous::{self, Arrival, Called, Closure}};
+use crate::{Component, Knobs, asynchronous::{self, Arrival, Called, HandedClosure}};
 use super::{
     Call,
     failure::{Invalid, invalid},
@@ -56,7 +56,7 @@ pub(super) fn arrived_shadows(
     let mut arriving = vec![];
     for a in arrivals {
         let Some(n) = m.nodes.iter().position(|x| x.id == a.node) else { continue };
-        for (port, Closure { nodes: called, output }, tap) in a.opened() {
+        for (port, HandedClosure { nodes: called, output }, tap) in a.opened() {
             let again = called_again(m, &called, &mut errors);
             if !errors.is_empty() {
                 continue;

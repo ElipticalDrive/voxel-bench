@@ -25,7 +25,7 @@ use super::{
     nodes::{Given, Making, Planned, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
     order::order,
-    over_gates::{Crossings, crossed_shadows, given_after},
+    over_gates::{OverGates, crossed_shadows, given_after},
     place::{handles, host_reads, place, words_refused},
     rounds::rounds_of,
 };
@@ -33,7 +33,7 @@ use super::{
 /// The nodes made again for what arrives, late or across a gate.
 struct MadeAgain {
     arriving: Vec<Arriving>,
-    crossings: Crossings,
+    over_gates: OverGates,
     /// Per node made again, its original (itself where it is given words).
     shadow: HashMap<usize, usize>,
 }
@@ -49,16 +49,16 @@ fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<In
         vec![]
     });
     let arrived_own: HashMap<Call, usize> = arriving.iter().flat_map(|a| a.own.iter().copied()).collect();
-    let (crossings, refused) = crossed_shadows(m, given.gates, given.arrivals, late, &arrived_own);
+    let (over_gates, refused) = crossed_shadows(m, given.gates, given.arrivals, late, &arrived_own);
     errors.extend(refused);
     if let Err(e) = late.make(m, &late.rest()) {
         errors.extend(e);
     }
     shadow.extend(late.of.iter().map(|(&o, &s)| (s, o)));
-    for c in &crossings.crossed {
+    for c in &over_gates.all {
         shadow.extend(c.shadows.iter().map(|&s| (s, s)));
     }
-    MadeAgain { arriving, crossings, shadow }
+    MadeAgain { arriving, over_gates, shadow }
 }
 
 /// A generator ([`crate::Meaning::Generator`]) is no node of a graph: it feeds an input node from
@@ -144,7 +144,7 @@ pub(super) enum Base<'a> {
 
 /// What a program made still does once it is to run: its producers started, or taken over from
 /// the program it takes over from and compiled anew as a recompile does, and its edges shown.
-pub(super) struct Pending {
+pub(super) struct Unstarted {
     split: asynchronous::Split,
     gated: gate::Expanded,
     inputs: Vec<crate::input::Input>,
@@ -320,18 +320,18 @@ impl Program {
             if let Some(o) = &old {
                 program.open_calls = o.open_calls.clone();
             }
-            let pending = Pending { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined };
+            let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined };
             match old {
                 Some(old) => {
                     let refused = |e| vec![invalid("the program", e)];
                     let map = program.mapping(old).map_err(refused)?;
                     program.make_ready(old, &map).map_err(refused)?;
-                    program.finish(pending, Some((old, &map)))?;
+                    program.finish(unstarted, Some((old, &map)))?;
                 }
                 // Started where it is to run: in its place, taking over from the one it was
                 // compiled beside.
-                None if is_beside => program.taking_over = Some(Box::new(pending)),
-                None => program.finish(pending, None)?,
+                None if is_beside => program.unstarted = Some(Box::new(unstarted)),
+                None => program.finish(unstarted, None)?,
             }
             program.edge_of = origins;
             program.source = Some((given_graph.clone(), options));
@@ -343,14 +343,14 @@ impl Program {
         }))
     }
 
-    /// Does what `pending` says is still to do ([`Pending`]): over `over` (the running program
+    /// Does what `unstarted` says is still to do ([`Unstarted`]): over `over` (the running program
     /// it takes over from, and how their nodes and slots map), each producer there compiled anew
     /// from its part here where that differs, with the queues an observation adds, taking over
     /// what it runs, and the queues no longer needed removed (nothing changed where any part
     /// cannot take over); with none, its producers started. A recompile and a switch both
     /// take over so.
-    pub(super) fn finish(&mut self, pending: Pending, over: Option<(&mut Program, &super::take_over::Mapping)>) -> Result<(), Vec<Invalid>> {
-        let Pending { mut split, gated, inputs, lib, joined } = pending;
+    pub(super) fn finish(&mut self, unstarted: Unstarted, over: Option<(&mut Program, &super::take_over::Mapping)>) -> Result<(), Vec<Invalid>> {
+        let Unstarted { mut split, gated, inputs, lib, joined } = unstarted;
         let (lib, inputs) = (&lib, &inputs[..]);
         let gives = split.gives.take();
         let split_lockstep = std::mem::take(&mut split.lockstep);
@@ -445,8 +445,8 @@ impl Program {
         let given = Given { arrivals, gates, inputs };
         let (mut m, mut errors) = make_nodes(graph, lib, given, reuse, planned);
         let mut edges = bind_edges(&mut m, graph, arrivals, &mut errors);
-        let MadeAgain { arriving, crossings, shadow } = made_again(&mut m, given, &mut edges.late, &mut errors);
-        let Crossings { crossed: crossings, own: crossed_own, root: crossed_root, lost } = crossings;
+        let MadeAgain { arriving, over_gates, shadow } = made_again(&mut m, given, &mut edges.late, &mut errors);
+        let OverGates { all: over_gates, own: crossed_own, root: crossed_root, lost } = over_gates;
         let Slots { late, copies, ports, writer } = slots(&mut m, &edges.late.stored, &edges.iterated);
         // The nodes of which it is not known what they do or where they run, refused already: an
         // input bound to what is refused, or left without what it needs, or no engine.
@@ -513,7 +513,7 @@ impl Program {
             .collect();
         let (first, refused) = pieces_first(&plan, graph);
         errors.extend(refused);
-        let after = [given_after(&plan, &crossings), first].concat();
+        let after = [given_after(&plan, &over_gates), first].concat();
         let ((full, blocks), refused) = order(&plan, &iterated, &after, &unsure);
         errors.extend(refused);
         let (rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
@@ -633,10 +633,10 @@ impl Program {
                 runs_begun: 0,
                 empty_now: HashSet::new(),
                 own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
-                crossings,
+                over_gates,
                 given: HashMap::new(),
                 given_knobs: HashMap::new(),
-                kept: HashSet::new(),
+                kept_nodes: HashSet::new(),
                 arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
                 arriving,
                 slots: (0..slot_count).map(|_| Slot::default()).collect(),
@@ -668,9 +668,9 @@ impl Program {
                 times: vec![],
                 parts: vec![],
                 shot: None,
-                crossed: HashMap::new(),
+                host_words: HashMap::new(),
                 edges,
-                pending: None,
+                fused_build: None,
                 build_failures: vec![],
                 build_costs,
                 knob_changes: 0,
@@ -693,7 +693,7 @@ impl Program {
                 lib: lib.clone(),
                 unchanged: Default::default(),
                 switch: None,
-                taking_over: None,
+                unstarted: None,
                 computes,
                 asking: Default::default(),
             };

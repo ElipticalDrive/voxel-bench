@@ -289,7 +289,7 @@ impl Program {
     fn made_again_for(&self, n: usize) -> Option<&str> {
         let again = |m: usize| {
             let late = self.plan.shadow.get(&m).copied().filter(|&o| o != m);
-            let crossed = || self.crossings.iter().find_map(|c| Some(c.closure[c.shadows.iter().position(|&s| s == m)?]));
+            let crossed = || self.over_gates.iter().find_map(|c| Some(c.closure[c.shadows.iter().position(|&s| s == m)?]));
             late.or_else(crossed)
         };
         let mut at = n;
@@ -449,7 +449,7 @@ impl Program {
 
     /// The nodes made again for node `n` past the gates its state crosses.
     fn past_gates(&self, n: usize) -> impl Iterator<Item = usize> {
-        self.crossings.iter().flat_map(move |c| c.closure.iter().zip(&c.shadows).filter(move |(x, _)| **x == n).map(|(_, &s)| s))
+        self.over_gates.iter().flat_map(move |c| c.closure.iter().zip(&c.shadows).filter(move |(x, _)| **x == n).map(|(_, &s)| s))
     }
 
     /// The knobs the state node `m` holds was made with: its own, or, of a node made again,

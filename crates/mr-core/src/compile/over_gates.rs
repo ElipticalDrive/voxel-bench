@@ -14,7 +14,7 @@ use super::{
 
 /// Open functions carried across a gate, as the program holds them.
 #[derive(Clone)]
-pub(super) struct Crossed {
+pub(super) struct OverGate {
     /// The gate's node.
     pub(super) gate: usize,
     /// The slot it is bound to: the open functions on the near side.
@@ -36,8 +36,8 @@ pub(super) struct Crossed {
 
 /// The open functions carried across gates, and what was made for them.
 #[derive(Default)]
-pub(super) struct Crossings {
-    pub(super) crossed: Vec<Crossed>,
+pub(super) struct OverGates {
+    pub(super) all: Vec<OverGate>,
     /// The functions of the nodes made again with their index among their component's own.
     pub(super) own: HashMap<Call, usize>,
     /// Per gate, the node and output its readers call now.
@@ -47,7 +47,7 @@ pub(super) struct Crossings {
 }
 
 /// What open functions carried across a gate are made over.
-struct Closure {
+struct GateClosure {
     /// Their node, then every node they call, at any depth.
     nodes: Vec<usize>,
     /// Each as it is made again past the gate.
@@ -61,7 +61,7 @@ struct Closure {
 
 /// How far the walk over the nodes open functions carried across a gate are made over came.
 enum Walk {
-    Ready(Closure),
+    Ready(GateClosure),
     /// They call open functions carried across a gate not crossed yet.
     Wait,
     /// They call the open functions of the late edge of this index ([`Late::open`]), not made
@@ -77,7 +77,7 @@ enum Walk {
 /// the next as there), their state given whenever the gate has carried their words
 /// (`Program::cross_closure`); a stored value they read crosses beside those words, each once,
 /// and is given on the far side by a node of its own (`Carried`); an output that may hold its
-/// type's empty value is made so past the gate where it held it ([`Crossed::empties`]); every
+/// type's empty value is made so past the gate where it held it ([`OverGate::empties`]); every
 /// input bound to the gate, in this run or late, bound to the first one's output instead.
 /// `arrived_own`: the functions of the nodes made for what arrived with their index among their
 /// component's own. With them, what is refused.
@@ -87,62 +87,62 @@ pub(super) fn crossed_shadows(
     arrivals: &[Arrival],
     late: &mut Late,
     arrived_own: &HashMap<Call, usize>,
-) -> (Crossings, Vec<Invalid>) {
+) -> (OverGates, Vec<Invalid>) {
     let is = |id: &String| gates.iter().any(|g| g.open && g.node == *id) && !arrivals.iter().any(|a| a.node == *id);
     let pending = (0..m.nodes.len()).filter(|&n| is(&m.nodes[n].id)).collect();
-    let mut crossing = Crossing { m, late, arrived_own, pending, done: Crossings::default() };
+    let mut walker = Walker { m, late, arrived_own, pending, done: OverGates::default() };
     let mut errors = vec![];
     // A gate whose open functions call ones carried across another gate waits for that one.
-    while !crossing.pending.is_empty() {
-        let before = crossing.pending.len();
+    while !walker.pending.is_empty() {
+        let before = walker.pending.len();
         let mut k = 0;
-        while k < crossing.pending.len() {
-            let g = crossing.pending[k];
-            let Some(source) = crossing.m.nodes[g].bound[0].filter(|&s| s != LATE) else {
-                crossing.lose(k);
+        while k < walker.pending.len() {
+            let g = walker.pending[k];
+            let Some(source) = walker.m.nodes[g].bound[0].filter(|&s| s != LATE) else {
+                walker.lose(k);
                 continue;
             };
-            match crossing.walk(source) {
+            match walker.walk(source) {
                 Ok(Walk::Ready(closure)) => {
-                    crossing.pending.remove(k);
-                    crossing.cross(g, source, closure);
+                    walker.pending.remove(k);
+                    walker.cross(g, source, closure);
                 }
                 Ok(Walk::Wait) => k += 1,
                 // Refused already as it was made.
-                Ok(Walk::Late(l)) if crossing.late.done[l] => crossing.lose(k),
+                Ok(Walk::Late(l)) if walker.late.done[l] => walker.lose(k),
                 Ok(Walk::Late(l)) => {
-                    if let Err(e) = crossing.late.make(crossing.m, &[l]) {
+                    if let Err(e) = walker.late.make(walker.m, &[l]) {
                         errors.extend(e);
-                        crossing.lose(k);
+                        walker.lose(k);
                     }
                 }
                 Err(reason) => {
-                    errors.push(invalid(&crossing.m.nodes[g].id, reason));
-                    crossing.lose(k);
+                    errors.push(invalid(&walker.m.nodes[g].id, reason));
+                    walker.lose(k);
                 }
             }
         }
-        if crossing.pending.len() == before {
-            while let Some(&g) = crossing.pending.first() {
-                errors.push(invalid(&crossing.m.nodes[g].id, "its open functions call themselves across gates"));
-                crossing.lose(0);
+        if walker.pending.len() == before {
+            while let Some(&g) = walker.pending.first() {
+                errors.push(invalid(&walker.m.nodes[g].id, "its open functions call themselves across gates"));
+                walker.lose(0);
             }
         }
     }
-    (crossing.done, errors)
+    (walker.done, errors)
 }
 
 /// [`crossed_shadows`] under way.
-struct Crossing<'a, 'l> {
+struct Walker<'a, 'l> {
     m: &'a mut Making<'l>,
     late: &'a mut Late,
     arrived_own: &'a HashMap<Call, usize>,
     /// The gates not crossed yet.
     pending: Vec<usize>,
-    done: Crossings,
+    done: OverGates,
 }
 
-impl Crossing<'_, '_> {
+impl Walker<'_, '_> {
     /// The open functions of pending gate `k` do not cross: what calls them is bound to nothing.
     fn lose(&mut self, k: usize) {
         let g = self.pending.remove(k);
@@ -179,7 +179,7 @@ impl Crossing<'_, '_> {
     fn walk(&self, source: usize) -> Result<Walk, String> {
         let (nodes, empty) = (&self.m.nodes, &self.m.empty);
         let (first, port) = output_of(nodes, source).expect("an output's slot");
-        let mut c = Closure { nodes: vec![], again: vec![], values: vec![], empties: vec![] };
+        let mut c = GateClosure { nodes: vec![], again: vec![], values: vec![], empties: vec![] };
         self.take(&mut c, first);
         if empty.contains_key(&source) {
             c.empties.push((0, port));
@@ -226,7 +226,7 @@ impl Crossing<'_, '_> {
     }
 
     /// Adds node `n` to closure `c` as it is made again; returns its place there.
-    fn take(&self, c: &mut Closure, n: usize) -> usize {
+    fn take(&self, c: &mut GateClosure, n: usize) -> usize {
         let node = &self.m.nodes[n];
         let own = open_functions(&node.decl).into_iter().map(|f| self.own_index(n, f)).collect();
         let (id, decl, knobs) = (node.id.clone(), node.decl.clone(), node.knobs.clone());
@@ -253,8 +253,8 @@ impl Crossing<'_, '_> {
 
     /// Makes what the open functions gate `g` carries (in slot `source`) are made over again
     /// past it.
-    fn cross(&mut self, g: usize, source: usize, closure: Closure) {
-        let Closure { nodes: list, again, values, empties } = closure;
+    fn cross(&mut self, g: usize, source: usize, closure: GateClosure) {
+        let GateClosure { nodes: list, again, values, empties } = closure;
         let gate = self.m.nodes[g].id.clone();
         let (first, own, carried) = remake(self.m, again, &values, g, &|id| gate::across(id, &gate));
         self.done.own.extend(own);
@@ -272,16 +272,16 @@ impl Crossing<'_, '_> {
         let empties = near.zip(slots).collect();
         let values = values.into_iter().map(|(k, i)| (list[k], i)).collect();
         let shadows = (first..first + list.len()).collect();
-        self.done.crossed.push(Crossed { gate: g, source, closure: list, shadows, values, carried, empties });
+        self.done.all.push(OverGate { gate: g, source, closure: list, shadows, values, carried, empties });
     }
 }
 
 /// What must run before what for the gates open functions cross: a gate after the nodes they
 /// are made over are written, and before the nodes made again past it are called. Each pair:
 /// the later call, the earlier.
-pub(super) fn given_after(plan: &Plan, crossings: &[Crossed]) -> Vec<(Call, Call)> {
+pub(super) fn given_after(plan: &Plan, over_gates: &[OverGate]) -> Vec<(Call, Call)> {
     let mut given_after: Vec<(Call, Call)> = vec![];
-    for c in crossings {
+    for c in over_gates {
         given_after.push(((c.gate, 0), plan.writer[&c.source]));
         for &s in c.shadows.iter().chain(&c.carried) {
             given_after.extend((0..plan.nodes[s].decl.functions.len()).map(|f| ((s, f), (c.gate, 0))));
