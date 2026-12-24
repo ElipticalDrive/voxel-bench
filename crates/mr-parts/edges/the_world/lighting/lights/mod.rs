@@ -19,9 +19,9 @@
 //! [`toward`].
 pub mod day;
 
-use std::sync::Arc;
+use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Number, Port, TypePart, Vec3};
 
-use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Number, Port, Stored, TypePart, Vec3, measure_of};
+use crate::list;
 
 pub use crate::featured::EXTENT;
 
@@ -78,7 +78,7 @@ impl Light {
 }
 
 /// What a lights edge carries.
-pub type Value = Arc<Vec<Light>>;
+pub type Value = list::Value<Light>;
 
 /// `d` scaled to length 1 (each step an f32 one: the root of the sum of squares, then a
 /// quotient per component).
@@ -440,17 +440,6 @@ impl Element for Light {
     });
 }
 
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let mut out = vec![];
-    v.downcast_ref::<Value>().expect("lights").iter().for_each(|l| l.write(&mut out));
-    out
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let list = words.as_chunks::<{ Light::WORDS }>().0.iter().map(|w| Light::read(w)).collect();
-    Box::new(Arc::new(list) as Value)
-}
-
 /// A world's lights each value: the sun of its day ([`day::feed`]) and then the lights it states
 /// beside it ([`super::super::Own::beside`]), the list as long as they make it.
 pub fn feed<W: crate::edges::the_world::Own>(values: &[f64]) -> crate::Feed {
@@ -476,9 +465,8 @@ pub(crate) fn uses() -> crate::Uses {
 
 /// A port carrying lights; stored, one `Light` per item, declaring [`WGSL`].
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name)
+    list::port::<Light>(name)
         .category(Category::new("light list", "A world's lights: points, directions and areas."))
-        .stored(Stored { types: Light::TYPES, measure: measure_of::<Light>(), fields: Light::FIELDS, ..Stored::new(Light::WORDS, upload, download) })
         .code("wgsl", WGSL)
 }
 

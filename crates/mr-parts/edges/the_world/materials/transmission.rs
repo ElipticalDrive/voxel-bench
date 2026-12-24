@@ -7,12 +7,11 @@
 //!
 //! Read only with the feature [`TRANSPARENCY`], on a port of its own ([`reading`]); it needs no
 //! textures.
-use std::sync::Arc;
-
-use mr_core::{ApiType, Category, Element, Field, Number, Port, Stored, measure_of};
+use mr_core::{ApiType, Category, Element, Field, Number, Port};
 
 use super::pictures::{TRANSMISSION, Textures};
 use crate::featured::TRANSPARENCY;
+use crate::list;
 
 /// The share of light one material lets through, before any texture refines it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,7 +35,7 @@ impl Element for Transmission {
 }
 
 /// What a transmission edge carries.
-pub type Value = Arc<Vec<Transmission>>;
+pub type Value = list::Value<Transmission>;
 
 /// The share of light, per colour, `material` (not 0) lets through: its number in `list`, times
 /// the texel of [`TRANSMISSION`] at the place on the side `at` gives (asked only with textures)
@@ -53,29 +52,13 @@ pub fn share(list: &[Transmission], pics: Option<&Textures>, material: u16, at: 
 
 /// A port carrying the list; stored, one number per material.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).category(Category::new("transmission list", "The share of light each of a world's materials lets through.")).stored(Stored {
-        types: Transmission::TYPES,
-        measure: measure_of::<Transmission>(),
-        fields: Transmission::FIELDS,
-        ..Stored::new(Transmission::WORDS, upload, download)
-    })
+    list::port::<Transmission>(name).category(Category::new("transmission list", "The share of light each of a world's materials lets through."))
 }
 
 /// A port reading the list (`materials.transmission`), existing only with [`TRANSPARENCY`];
 /// left unconnected, its node does not support the feature.
 pub(crate) fn reading(name: &'static str) -> Port {
     super::super::port(name).reads("materials.transmission").only_with(TRANSPARENCY).optional()
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let mut out = vec![];
-    v.downcast_ref::<Value>().expect("transmission").iter().for_each(|t| t.write(&mut out));
-    out
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let list = words.iter().map(|&w| Transmission::read(&[w])).collect();
-    Box::new(Arc::new(list) as Value)
 }
 
 /// A material letting light through uses transparency.

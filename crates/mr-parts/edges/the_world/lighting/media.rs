@@ -13,11 +13,10 @@
 //! met in turn. What a ray meets of one, its optical depth over a stretch, is written here once
 //! for every reader ([`Medium::depth`], in WGSL [`depth_wgsl!`], in f64 [`Medium::depth_exact`]),
 //! so a new shape is one more field and one more factor here, never a component of its own.
-use std::sync::Arc;
-
-use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, Vec3, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Vec3};
 
 use crate::double::{self, Double};
+use crate::list;
 use super::sky::seen_through::share;
 
 pub use crate::featured::MEDIA;
@@ -262,27 +261,14 @@ impl Element for Medium {
 }
 
 /// What a media edge carries.
-pub type Value = Arc<Vec<Medium>>;
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let mut out = vec![];
-    v.downcast_ref::<Value>().expect("media").iter().for_each(|m| m.write(&mut out));
-    out
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let list = words.as_chunks::<{ Medium::WORDS }>().0.iter().map(|w| Medium::read(w)).collect();
-    Box::new(Arc::new(list) as Value)
-}
+pub type Value = list::Value<Medium>;
 
 /// What a media edge is called and is.
 pub const CATEGORY: Category = Category::new("media list", "A world's media: boxes of space filled with matter taking light away, scattering it and giving its own.");
 
 /// A port carrying media; stored, one `Medium` per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name)
-        .category(CATEGORY)
-        .stored(Stored { types: Medium::TYPES, measure: measure_of::<Medium>(), fields: Medium::FIELDS, ..Stored::new(Medium::WORDS, upload, download) })
+    list::port::<Medium>(name).category(CATEGORY)
 }
 
 /// A list of media holding one uses media.

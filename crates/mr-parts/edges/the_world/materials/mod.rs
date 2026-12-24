@@ -11,9 +11,9 @@ pub(crate) use seen::{level_texel_wgsl, seen_code, seen_holdings, seen_ports, se
 pub(crate) mod sheet;
 pub mod transmission;
 
-use std::sync::Arc;
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Parts, Port, TypePart, Vec3};
 
-use mr_core::{ApiType, Category, Difference, Element, Field, Number, Parts, Port, Stored, TypePart, Vec3, measure_of};
+use crate::list;
 
 /// The materials as a whole; never a value of its own (its members are).
 pub(crate) struct Materials;
@@ -97,7 +97,7 @@ impl Element for Material {
 }
 
 /// What a materials edge carries.
-pub type Value = Arc<Vec<Material>>;
+pub type Value = list::Value<Material>;
 
 /// The colour of `material` (not 0) by the list `list`, as the type states it.
 pub fn colour(list: &[Material], material: u16) -> Vec3 {
@@ -107,28 +107,10 @@ pub fn colour(list: &[Material], material: u16) -> Vec3 {
 
 /// A port carrying materials; stored, one `Material` per item.
 pub fn port(name: &'static str) -> Port {
-    Port::of::<Value>(name).category(Category::new(
+    list::port::<Material>(name).category(Category::new(
         "materials",
         "The colour of each of a world's materials.",
-    )).stored(Stored {
-        types: Material::TYPES,
-        measure: measure_of::<Material>(),
-        fields: Material::FIELDS,
-        ..Stored::new(Material::WORDS, upload, download)
-    })
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let mut out = vec![];
-    for m in v.downcast_ref::<Value>().expect("materials").iter() {
-        m.write(&mut out);
-    }
-    out
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let list = words.as_chunks::<3>().0.iter().map(|w| Material::read(w)).collect();
-    Box::new(Arc::new(list) as Value)
+    ))
 }
 
 /// Textures are shown as a sheet of the materials' faces ([`sheet`]).

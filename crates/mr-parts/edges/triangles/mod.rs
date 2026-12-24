@@ -11,7 +11,11 @@ pub mod trees;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Has, Nil, Not, Number, Parts, PickParts, Port, Set, Stored, TypePart, math::rounding_steps, measure_of};
+use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Has, Nil, Not, Number, Parts, PickParts, Port, Set, Stored, TypePart, math::rounding_steps};
+
+use crate::list;
+/// Of a list of triangles, for built code.
+pub use crate::list::{at, len};
 
 /// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
 /// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
@@ -576,7 +580,7 @@ impl<S: Set> Element for Triangle<S> {
 }
 
 /// What a triangles edge carries: this frame's mesh.
-pub type Value<S = Plain> = Arc<Vec<Triangle<S>>>;
+pub type Value<S = Plain> = list::Value<Triangle<S>>;
 
 /// Meshes that exercise how a ray meets triangles where they touch: right triangles in axis
 /// planes with their corners on the cell grid, in pairs sharing an edge and folded at edges, some
@@ -649,9 +653,8 @@ impl PickParts for TrianglesPort {
         let w = words::<S>();
         Port::of::<Value<S>>("").code("wgsl", WGSL).code("scalar", concat!(module_path!(), "::{narrow, to, at, len}")).stored(Stored {
             types: w.types,
-            measure: measure_of::<Triangle<S>>(),
             fields: w.fields,
-            ..Stored::new(Triangle::<S>::WORDS, upload::<S>, download::<S>)
+            ..list::stored::<Triangle<S>>()
         })
     }
 }
@@ -675,19 +678,6 @@ pub(crate) fn held_out(k: &mr_core::Knobs, output: usize) -> u32 {
 /// A port carrying triangles (as declared: holding no part); stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
     Port { name, ..variant(0) }.generators(&["random_triangles"])
-}
-
-fn upload<S: Set>(v: &mr_core::Value) -> Vec<u32> {
-    let mut out = vec![];
-    for t in v.downcast_ref::<Value<S>>().expect("triangles").iter() {
-        t.write(&mut out);
-    }
-    out
-}
-
-fn download<S: Set>(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let tris = words.chunks_exact(Triangle::<S>::WORDS).map(Triangle::<S>::read).collect();
-    Box::new(Arc::new(tris) as Value<S>)
 }
 
 /// Writes `plain` to output `output` of `io` holding the parts set in `held`: with the
@@ -731,18 +721,6 @@ pub fn input(io: &mr_core::Io, i: usize) -> Value {
         return t.clone();
     }
     pick((1 << PARTS.len()) - 1, Narrow(&**v)).unwrap_or_else(|| panic!("input {i} is no triangles"))
-}
-
-/// Triangle `i` of `v`, for built code reading triangles at their own index.
-#[inline]
-pub fn at<S: Set>(v: &Value<S>, i: usize) -> &Triangle<S> {
-    &v[i]
-}
-
-/// How many triangles `v` holds, for built code running over them.
-#[inline]
-pub fn len<S: Set>(v: &Value<S>) -> usize {
-    v.len()
 }
 
 /// Triangle `e` as one holding the parts of `B`, the parts both hold kept, for built code whose

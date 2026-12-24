@@ -3,12 +3,12 @@
 //! in one frame's set, so the items may be applied in any order, or all at once. Its values are
 //! changes ([`mr_core::Port::changes`]): those made since a reader's last run join into one, each
 //! cell's last change kept, so a cell appears at most once in the joined set too.
-use std::sync::Arc;
-
 use mr_core::{
-    Access, ApiType, Category, Domain, Field, FnDecl, Number, Out, Port, Read, Region, Stored, Takes,
+    Access, ApiType, Category, Domain, Element, Field, FnDecl, Number, Out, Port, Read, Region, Takes,
     Write,
 };
+
+use crate::list;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -67,7 +67,7 @@ cells!(HashMap BTreeMap);
 #[cfg(test)]
 pub(crate) fn of_cells(cells: &[[i32; 3]]) -> mr_core::Value {
     let changes: Vec<_> = cells.iter().map(|&cell| Change { cell, material: 1 }).collect();
-    Box::new(Arc::new(changes) as Value)
+    Box::new(list::collect(changes))
 }
 
 #[cfg(test)]
@@ -142,35 +142,46 @@ pub fn feed<B: Built>(values: &[f64]) -> crate::Feed {
             }
         };
         f += 1;
-        changes
-            .iter()
-            .flat_map(|c| [c.cell.map(|a| a as u32).as_slice(), &[c.material as u32]].concat())
-            .collect()
+        let mut words = vec![];
+        changes.iter().for_each(|c| c.write(&mut words));
+        words
     })
 }
 
 /// What a world-changes edge carries: this frame's items, each cell at most once.
-pub type Value = Arc<Vec<Change>>;
+pub type Value = list::Value<Change>;
 
 /// What WGSL code sees of a change.
 const WGSL: &str = "struct Change { cx: i32, cy: i32, cz: i32, material: u32 }\n";
 
-/// A change: the `cx cy cz` cell and the `material` it is set to.
-const FIELDS: &[Field] = &[
-    Field { name: "cx", word: 0, number: Number::I32 },
-    Field { name: "cy", word: 1, number: Number::I32 },
-    Field { name: "cz", word: 2, number: Number::I32 },
-    Field { name: "material", word: 3, number: Number::U32 },
-];
+impl Element for Change {
+    const CATEGORY: Category = Category::new(
+        "world changes",
+        "This frame's changes to the world, each one cell set to a material.",
+    );
+    const WORDS: usize = 4;
+    /// A change: the `cx cy cz` cell and the `material` it is set to.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "cx", word: 0, number: Number::I32 },
+        Field { name: "cy", word: 1, number: Number::I32 },
+        Field { name: "cz", word: 2, number: Number::I32 },
+        Field { name: "material", word: 3, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        let [x, y, z] = self.cell.map(|c| c as u32);
+        out.extend([x, y, z, self.material as u32]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Change { cell: [w[0] as i32, w[1] as i32, w[2] as i32], material: w[3] as u16 }
+    }
+}
 
 /// A port carrying world changes; stored, one `Change` per item.
 pub fn port(name: &'static str) -> Port {
-    const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Change", decls: WGSL }];
-    Port::of::<Value>(name).category(Category::new(
-        "world changes",
-        "This frame's changes to the world, each one cell set to a material.",
-    )).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
-    .changes(joined)
+    list::port::<Change>(name).changes(joined)
 }
 
 /// Changes made one after another as one: each cell's last change, where the cell first
@@ -186,21 +197,6 @@ fn joined(values: &[&[u32]], into: &mut Vec<u32>) {
             }
         }
     }
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let changes = v.downcast_ref::<Value>().expect("world changes");
-    changes.iter().flat_map(|c| [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.material as u32]).collect()
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let changes = words
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|w| Change { cell: [w[0] as i32, w[1] as i32, w[2] as i32], material: w[3] as u16 })
-        .collect();
-    Box::new(Arc::new(changes) as Value)
 }
 
 /// A region of world changes: every cell changed lies within 2^20 cells of the origin along
@@ -227,4 +223,3 @@ pub fn breaches(changes: &[Change]) -> Vec<u32> {
     let mut seen = std::collections::HashSet::new();
     changes.iter().map(|c| u32::from(!seen.insert(c.cell))).collect()
 }
-
