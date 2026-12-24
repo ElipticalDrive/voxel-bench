@@ -2249,9 +2249,10 @@ struct Walked<P> {
 /// and the (input, way) pairs it holds. A refusal concerns the ways its errors name
 /// ([`ways_named`]); every later candidate of the same base holding the ways one error names is
 /// refused alike and skipped unbuilt, so the walk costs about the sum of the inputs' ways, not
-/// their product; an error naming none concerns them all, skipping nothing. Where nothing was
-/// made, every refusal traced and none a fault: the failure, naming what was not given and the
-/// ways' inputs ([`without_ways`]).
+/// their product; an error naming none concerns them all, every later one of its base skipped
+/// (a device that cannot be opened is tried once per base, not once per candidate). Where
+/// nothing was made, every refusal traced and none a fault: the failure, naming what was not
+/// given and the ways' inputs ([`without_ways`]).
 fn walk<P>(
     len: usize, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<String>>,
 ) -> Walked<P> {
@@ -2281,7 +2282,9 @@ fn walk<P>(
         }
         let sets: Vec<Vec<(usize, usize)>> = text.split("; ").map(ways_named).collect();
         if text.is_empty() || sets.iter().any(Vec::is_empty) {
+            // Naming no way, it holds for every candidate of the base: each is skipped.
             traced = false;
+            lacks.push((s, vec![]));
         } else {
             lacks.extend(sets.into_iter().map(|set| (s, set)));
         }
@@ -2458,7 +2461,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // A refusal concerns the ways of the inputs its errors name (the nodes of a way are named
     // `iINPUTwWAY_...`); every candidate holding the ways one error names is refused alike and
     // is skipped unbuilt, so the walk costs about the sum of the inputs' ways, not their product.
-    // An error naming no way concerns them all: nothing is skipped for it.
+    // An error naming no way concerns them all: every later candidate of its base is skipped.
     let walked = walk(
         candidates.len(),
         |k| {
@@ -2914,7 +2917,10 @@ mod tests {
         let why = never.failure.expect("a failure");
         assert!(why.contains("planted_part") && why.contains("`i0w*_p`") && why.contains("`i6w*_p`"), "{why}");
         let untraced = walk(4, |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some("c: runs nowhere".into())));
-        assert!(untraced.failure.is_none() && untraced.built == 4);
+        assert!(untraced.failure.is_none() && untraced.built == 1 && untraced.skipped == 3);
+        // Of two bases, each refused naming no way: one built of each, the product never walked.
+        let bases = walk(ways * ways, |k| (k / (ways * ways / 2), vec![(0, k / ways), (6, k % ways)]), |_| Err::<usize, _>(Some("device: cannot be opened".into())));
+        assert!(bases.first.is_none() && bases.built == 2, "built {}", bases.built);
     }
 
     /// A refusal's errors name the ways they concern by the leading prefix of each node name
