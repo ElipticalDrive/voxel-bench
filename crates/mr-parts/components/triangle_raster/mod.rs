@@ -15,6 +15,7 @@ use crate::edges::{
     ray_query::{self, Held, Hit, Members, laid},
     triangles::{self, Triangle, meet},
 };
+use crate::nodes::triangles_hits::pixel_hit_wgsl;
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
 pub struct Node {
@@ -24,7 +25,7 @@ pub struct Node {
 }
 
 /// The same in WGSL, one call per triangle.
-const WGSL: &str = concat!("
+const WGSL: &str = concat!(pixel_hit_wgsl!(), "
 fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
     let a = vec3<f32>(tri.ax, tri.ay, tri.az);
     let b = vec3<f32>(tri.bx, tri.by, tri.bz);
@@ -34,25 +35,9 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, tri: Triangle) {
     let prepared = triangle_prepare(a, b, c);
     for (var y = r.y; y < r.w; y++) {
         for (var x = r.x; x < r.z; x++) {
-            let ray = $camera.ray(vec2<u32>(x, y), screen);
-            let o = ray.origin;
-            let d = ray.dir;
-            let met = triangle_meet_prepared(prepared, o, d, tmax);
-            if (met.x < 0.0) { continue; }
-            let t = met.x;
-            // The edge type's cell of a hit: the point 1/1024 past it.
-            let behind = (1.0 / 1024.0) / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-            let cell = vec3<i32>(floor(o + d * t + d * behind));
-            var h: $type.hits;
-            h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = tri.material;
-$holds hits.orientation
-            let n = triangle_cross(prepared.e1, prepared.e2);
-            let l = sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-            let m = n / select(-l, l, met.y > 0.0);
-            h.nx = m.x; h.ny = m.y; h.nz = m.z;
-$end
-", ray_query::placed_wgsl!("h"), "
-            $scatter.hits(y * screen.x + x, t, h);
+            let h = $self.pixel_hit(i, tri, prepared, vec2<u32>(x, y), screen, tmax);
+            if (h.material == 0u) { continue; }
+            $scatter.hits(y * screen.x + x, h.t, h);
         }
     }
 }
@@ -65,7 +50,7 @@ $end
 #[allow(clippy::too_many_arguments)]
 pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     node: &Node,
-    _: u32,
+    i: u32,
     _: u32,
     screen: [u32; 2],
     tri: &Triangle,
@@ -82,7 +67,10 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
             if let Some((t, facing)) = met {
                 let cell = ray_query::cell_behind(&ray, t, ray_query::BEHIND);
                 let hit = Hit::of(gives, t, cell, tri.material).orientation(|| tri.orientation(facing))
-                .placed(&ray);
+                .placed(&ray)
+                .with::<ray_query::Weights>(|| {
+                    (triangles::weights(tri.corners, ray.origin, ray.dir), i + 1).into()
+                });
                 hits.push((y * screen[0] + x, t, hit));
             }
         }
@@ -109,7 +97,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
+        outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)).gives(ray_query::WEIGHTS)],
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::Calls }],
