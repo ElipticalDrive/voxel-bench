@@ -3,118 +3,16 @@
 //! meets while over it. One ray per call, any camera. It hits what a walk stepping cell by cell
 //! would: the faces of columns and the ends of their spans are crossed in the order met, of
 //! those met at once the lower axis first, and each column and span holds `[lo, hi)` per axis.
-use crate::edges::{
-    heightfield::{self, Heightfield},
-    ray_query::{self, Finds, Hit, Members, Rules},
-    voxel_volume::stepping,
+use crate::{
+    edges::{
+        heightfield::{self, Heightfield},
+        ray_query::{self, Rules},
+    },
+    nodes::height_query::march::{March, Unknown},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// The plane's axes in a ray's coordinates.
-const AXES: [usize; 2] = [0, 2];
-
-/// The march over heightfield `H`, with its bounds asked once when it is made (once a frame),
-/// not per ray.
-pub struct March<H>(H, ([i32; 2], [i32; 2]));
-
-impl<H: Heightfield> Finds for March<H> {
-    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
-        let (lo, hi) = self.1;
-        if (0..2).any(|i| hi[i] <= lo[i]) {
-            return None;
-        }
-        let (o, d) = (ray.origin, ray.dir);
-        // Where the ray enters the plane's box within [0, tmax] (a box unbounded in height), and
-        // the axis entered (of the plane's, by its index there).
-        let low = [lo[0] as f32, f32::NEG_INFINITY, lo[1] as f32];
-        let high = [hi[0] as f32, f32::INFINITY, hi[1] as f32];
-        let (mut t, t_out, axis) = stepping::enter(ray, low, high, tmax)?;
-        let axis = axis.and_then(|a| AXES.iter().position(|&x| x == a));
-        let step = AXES.map(|a| if d[a] > 0.0 { 1 } else { -1 });
-        // The distance to face `f` of axis `a` (where a cell index changes).
-        let face = |a: usize, f: i32| (f as f32 - o[a]) / d[a];
-        // The cell on axis `a` once the faces crossed before the crossing of axis `by` at `t`
-        // (nearer, or as near and the axis lower) are, found from the point there; `none` by: at
-        // the start.
-        let reached = |a: usize, t: f32, by: Option<usize>| {
-            let first = o[a].floor() as i32;
-            let Some(by) = by.filter(|_| d[a] != 0.0) else { return first };
-            let up = d[a] > 0.0;
-            let step = if up { 1 } else { -1 };
-            let crossed = |f: i32| face(a, f) < t || (face(a, f) == t && a < by);
-            let mut c = (o[a] + d[a] * t).floor() as i32;
-            while (c - first) * step > 0 && !crossed(c + !up as i32) {
-                c -= step;
-            }
-            if (c - first) * step < 0 {
-                c = first;
-            }
-            while crossed(c + up as i32) {
-                c += step;
-            }
-            c
-        };
-        let mut cell = [0; 2];
-        for (i, a) in AXES.into_iter().enumerate() {
-            cell[i] = if axis == Some(i) {
-                if step[i] > 0 { lo[i] } else { hi[i] - 1 }
-            } else {
-                reached(a, t, axis.map(|i| AXES[i]))
-            };
-            if cell[i] < lo[i] || cell[i] >= hi[i] {
-                return None;
-            }
-        }
-        let mut normal = [0i8; 3];
-        if let Some(i) = axis {
-            normal[AXES[i]] = -step[i] as i8;
-        }
-        // What the ray crossed into this column: the axis (before all at the start).
-        let mut by = axis.map(|i| AXES[i]);
-        // The distance to each side this column is left through, computed afresh (no drift).
-        let next = |cell: [i32; 2], i: usize| {
-            let a = AXES[i];
-            if d[a] == 0.0 { f32::INFINITY } else { ((cell[i] + (step[i] > 0) as i32) as f32 - o[a]) / d[a] }
-        };
-        let limit = (0..2).map(|i| (hi[i] - lo[i]) as usize).sum::<usize>() + 1;
-        for _ in 0..limit {
-            let i = if next(cell, 0) <= next(cell, 1) { 0 } else { 1 };
-            if let Some(c) = self.0.column(cell[0], cell[1]) {
-                // Where the ray enters and leaves the column's heights, [bottom, top + 1).
-                let (b, top) = (c.bottom, c.top + 1);
-                let inside = o[1] >= b as f32 && o[1] < top as f32;
-                let (near, far) = if d[1] > 0.0 { (b, top) } else { (top, b) };
-                let ahead = inside || (d[1] != 0.0 && (o[1] < b as f32) == (d[1] > 0.0));
-                let y1 = if d[1] == 0.0 { f32::INFINITY } else { face(1, far) };
-                // Whether crossing (t, axis) comes before another.
-                let before = |x: (f32, usize), y: (f32, usize)| x.0 < y.0 || (x.0 == y.0 && x.1 < y.1);
-                let left = (next(cell, i), AXES[i]);
-                // Entered within the heights, or the heights entered within the column.
-                let entered = by.is_none() && inside || by.is_some_and(|x| before((t, x), (y1, 1)) && (inside || !before((t, x), (face(1, near), 1))));
-                if ahead && entered {
-                    let y = reached(1, t, by).clamp(c.bottom, c.top);
-                    return Some(Hit::of(none, t, [cell[0], y, cell[1]], c.material).orientation(|| normal.map(f32::from)));
-                }
-                let y0 = (face(1, near), 1);
-                if ahead && !inside && y0.0 <= t_out && before(y0, left) && by.is_none_or(|x| before((t, x), y0)) {
-                    let y = if d[1] > 0.0 { c.bottom } else { c.top };
-                    return Some(Hit::of(none, y0.0, [cell[0], y, cell[1]], c.material).orientation(|| [0.0, -d[1].signum(), 0.0]));
-                }
-            }
-            t = next(cell, i);
-            cell[i] += step[i];
-            if t > t_out || cell[i] < lo[i] || cell[i] >= hi[i] {
-                return None;
-            }
-            normal = [0; 3];
-            normal[AXES[i]] = -step[i] as i8;
-            by = Some(AXES[i]);
-        }
-        None
-    }
-}
-
-/// The same march in WGSL.
+/// The march ([`March`], nothing known of what lies ahead) in WGSL.
 const WGSL: &str = "
 // The cell on an axis (origin `o`, direction `d`, its number `a`) once the faces crossed before
 // the crossing of axis `by` at `t` are; by < 0: at the start.
@@ -251,9 +149,8 @@ pub struct Node;
 /// Its query, for scalar code built together (the heightfield compiled in where the build gives
 /// it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn cast<H: Heightfield>(_: &Node, heightfield: H) -> March<H> {
-    let bounds = heightfield.bounds();
-    March(heightfield, bounds)
+pub fn cast<H: Heightfield>(_: &Node, heightfield: H) -> March<H, Unknown> {
+    March::over(heightfield, Unknown)
 }
 
 impl DynNode for Node {

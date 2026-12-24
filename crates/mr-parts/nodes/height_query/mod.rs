@@ -1,4 +1,6 @@
 //! A ray query over a heightfield.
+pub mod march;
+
 use crate::edges::{heightfield, ray_query};
 use mr_core::{EdgeOf, MetaField, NodeType};
 
