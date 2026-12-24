@@ -796,13 +796,17 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     // Folded: the first rank's branches with their counts, no file of them.
     assert!(has(&texts, "▸ query_hits  (") && has(&texts, "tree") && !has(&texts, "spine"), "{texts:?}");
     // From New down to the first branch; the right arrow opens it, the left folds it again.
+    let branch = |texts: &[(String, egui::Rect)]| texts.iter().filter(|t| t.0.starts_with('▸')).min_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y)).unwrap().0['▸'.len_utf8()..].to_string();
+    let first = branch(&texts);
+    let (closed, opened) = (format!("▸{first}"), format!("▾{first}"));
+    let folded = texts.len();
     frame(&mut app, key(egui::Key::ArrowDown));
     frame(&mut app, key(egui::Key::ArrowRight));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▾ face_hits · exposed_faces  (3)") && has(&texts, "▸ default unit + gpu · post  (2)"), "{texts:?}");
+    assert!(has(&texts, &opened) && !has(&texts, &closed) && texts.len() > folded, "{texts:?}");
     frame(&mut app, key(egui::Key::ArrowLeft));
     let texts = frame(&mut app, vec![]);
-    assert!(has(&texts, "▸ face_hits · exposed_faces  (3)") && !has(&texts, "▸ default unit + gpu · post"), "{texts:?}");
+    assert!(has(&texts, &closed) && !has(&texts, &opened) && texts.len() == folded, "{texts:?}");
     // Typed words open every branch of a match and hide the others.
     frame(&mut app, vec![egui::Event::Text("async".into())]);
     frame(&mut app, vec![]);

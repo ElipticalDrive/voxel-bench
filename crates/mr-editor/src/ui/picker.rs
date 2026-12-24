@@ -283,9 +283,12 @@ impl Picker {
                 count += 1;
             }
         }
-        // Typed in the tree, the keys are at the first file that fits, not at its branch, until moved.
+        // Typed in the tree, the keys are at the file of that very name, else at the first that
+        // fits, not at its branch, until moved.
         if tree && self.first && !self.filter.trim().is_empty() {
-            self.at = rows.iter().find_map(|r| if let Row::Entry(k, ..) = r { Some(*k) } else { None }).unwrap_or(0);
+            let files = || rows.iter().filter_map(|r| if let Row::Entry(k, _, e) = r { Some((*k, e)) } else { None });
+            let named = files().find(|(_, e)| std::path::Path::new(&e.text).file_stem().is_some_and(|n| n.eq_ignore_ascii_case(self.filter.trim())));
+            self.at = named.or_else(|| files().next()).map_or(0, |(k, _)| k);
         }
         if tree && count > 0 {
             let at = self.at.min(count - 1);
