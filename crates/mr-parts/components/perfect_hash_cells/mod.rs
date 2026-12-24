@@ -5,12 +5,12 @@
 //! taken, its group of Phi is placed again at a new offset (its old slots freed). Made afresh,
 //! with room for half as many cells again, only where H has no room left or no offset fits the
 //! group.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -211,7 +211,7 @@ impl VoxelVolume for Cells {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size,
 /// m and r; Phi (an entry: the three offsets, 10 bits each); H (a slot: x, y, z, material).
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
@@ -281,28 +281,20 @@ impl Layout for Cells {
     }
 }
 
-/// The tables and a count of the updates that changed it.
-pub type Node = Kept<Cells>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Cells> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Cells>(
         "The non-empty cells in a perfect spatial hash: a lookup reads one offset and one slot.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use crate::same_bits::Made;
     use geometry::Change;
 

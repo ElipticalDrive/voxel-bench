@@ -9,12 +9,11 @@
 //! its spans stay below 2^30.
 //!
 //! It is kept by the changes alone ([`PointerTree`]).
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
         pointer_tree::{PointerTree, octant, within},
     },
     the_world::geometry,
@@ -122,7 +121,7 @@ impl VoxelVolume for Octree {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size,
 /// the root's lowest cell and level (and two spare words); the nodes.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 12>;
@@ -225,15 +224,6 @@ impl Layout for Octree {
     }
 }
 
-/// The nodes and a count of the updates that changed them.
-pub type Node = Kept<Octree>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Octree> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Octree>(
@@ -241,7 +231,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

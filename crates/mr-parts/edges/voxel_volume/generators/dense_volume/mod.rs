@@ -2,7 +2,6 @@
 //! brick (an aligned cube, its side the knob `brick`) the number of its non-empty cells, by
 //! which it offers its type's `empty` (is this whole box empty?) and states the side it
 //! answers best at (`empty_side`).
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
@@ -145,7 +144,7 @@ impl VoxelVolume for Grid {
 
 /// The volume's functions and the update in WGSL. Bindings: min and size, the lowest brick
 /// and the bricks a side, the bricks' shift; one material per cell (as `u32`); the box the update needs beyond
-/// the grid's (min, max; empty when nothing fell outside), which [`Node::grow`] reads; per
+/// the grid's (min, max; empty when nothing fell outside), which [`Layout::grow`] reads; per
 /// brick its non-empty cells.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 13>;
@@ -265,15 +264,6 @@ impl Layout for Grid {
     }
 }
 
-/// The grid and a count of the updates that changed it.
-pub type Node = Kept<Grid>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Grid> {
-    node.volume()
-}
-
 /// The declaration of the technique `dense_grid` (a component of its own, in `components/`), made here
 /// once for it and for this type's generator [`component`].
 pub fn technique() -> Component {
@@ -282,7 +272,7 @@ pub fn technique() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("empty_side"),
         Update::PerChange,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     );
     Component {
         knobs: vec![KnobDecl {

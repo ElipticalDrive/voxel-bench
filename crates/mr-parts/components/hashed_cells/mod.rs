@@ -8,13 +8,13 @@
 //! taken out by shifting its followers back, a changed one rewritten in place. It is made
 //! afresh only when its room changes: grown when more than a quarter full, shrunk when at
 //! most a sixteenth.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -297,15 +297,6 @@ impl Layout for Cells {
     }
 }
 
-/// The cells and a count of the updates that changed them.
-pub type Node = Kept<Cells>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Cells> {
-    node.volume()
-}
-
 /// The non-empty cells a table holds, from its slot states and slots.
 fn held(state: &[u32], words: &[u32]) -> Vec<([i32; 3], u16)> {
     (0..state.len())
@@ -320,13 +311,14 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::PerChange,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use mr_seeded::next;
 
     /// The table made afresh with `room` slots from `cells` taken in the order given.

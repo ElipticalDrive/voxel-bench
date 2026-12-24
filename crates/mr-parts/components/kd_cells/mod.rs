@@ -11,12 +11,12 @@
 //! full or fewer than half the cells it was made from are left. It offers `empty`, exact, by
 //! box query (descending only into nodes whose box meets the asked box; on the GPU, a query
 //! deeper than its stack of 64 says "cannot say").
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -192,7 +192,7 @@ impl VoxelVolume for Tree {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: the number
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: the number
 /// of nodes; per node 8 words: its box (min, max), then the axis it splits (3: a leaf) in the
 /// low 2 bits and the right child (a leaf: its first cell) above, then the split coordinate (a
 /// leaf: its number of cells); per cell of the list its coordinates and material.
@@ -307,15 +307,6 @@ impl Layout for Tree {
     }
 }
 
-/// The tree and a count of the updates that changed it.
-pub type Node = Kept<Tree>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Tree> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Tree>(
         "A k-d tree over the non-empty cells, split at the median of the longest axis, leaves \
@@ -324,13 +315,14 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     /// Random worlds (dense and sparse, flat ones with many ties on an axis among them) agree
     /// with a map of the cells: every material, the bounds the cells' box, and `empty` exact.

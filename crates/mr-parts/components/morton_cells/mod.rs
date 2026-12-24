@@ -5,13 +5,12 @@
 //! gaps, each a copy of the next entry (or past the last, a code no cell has), so a search finds
 //! an entry's code and material at its first copy; it is kept by the changes alone, a
 //! [`Gapped`] array.
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
         gapped::{Gapped, Slot},
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -58,7 +57,7 @@ impl VoxelVolume for Cells {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size and
 /// the number of slots; per slot its code (high word, low word) and material.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
@@ -127,15 +126,6 @@ impl Layout for Cells {
     }
 }
 
-/// The array and a count of the updates that changed it.
-pub type Node = Kept<Cells>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Cells> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Cells>(
@@ -143,7 +133,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_20, &[]),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
@@ -151,6 +141,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
+    use std::sync::Arc;
     use crate::edges::{voxel_volume::gapped::REACH, the_world::geometry::Change};
 
     /// At the bound of the region its input states: cells at both ends of it are held (the

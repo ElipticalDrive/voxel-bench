@@ -5,12 +5,12 @@
 //! region; the memory is the padded box (2^(bits of x + y + z) words), so a sparse far-spread
 //! world costs much. A batch whose non-empty changes are all inside the bounds writes each its
 //! cell's word; else (or where no cell is left) all is made afresh.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -83,7 +83,7 @@ impl VoxelVolume for Grid {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size,
 /// the bits per axis packed (x | y << 8 | z << 16); the array.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
@@ -145,28 +145,20 @@ impl Layout for Grid {
     }
 }
 
-/// The array and a count of the updates that changed it.
-pub type Node = Kept<Grid>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Grid> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Grid>(
         "A dense grid in Morton (Z-order) layout: every cell of the bounds, neighbours near.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use geometry::Change;
 
     fn made(cells: &[([i32; 3], u16)]) -> Grid {

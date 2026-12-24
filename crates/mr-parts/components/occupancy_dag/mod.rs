@@ -10,12 +10,11 @@
 //! a cell filled is inserted at its rank, one cleared removed, one recoloured written in place
 //! (the materials after an inserted or removed one move by one). The array is made afresh from
 //! the cells when the graph is.
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume, dag,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -97,15 +96,6 @@ impl Layout for Ranked {
     }
 }
 
-/// The volume and a count of the updates that changed it.
-pub type Node = Kept<Ranked>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Ranked> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Ranked>(
@@ -113,7 +103,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("scalar", concat!(module_path!(), "::{volume}"))],
+        None,
     )
 }
 
@@ -122,6 +112,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use std::sync::Arc;
     use crate::same_bits::Made;
     use geometry::{Cells as _, Change};
 

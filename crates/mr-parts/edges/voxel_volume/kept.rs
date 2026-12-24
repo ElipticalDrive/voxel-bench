@@ -179,15 +179,19 @@ pub enum Update {
 
 /// A storage's component: input `changes` (`changes`, a port of [`Layout::By`]), output
 /// `volume` (`volume`, a port of this type with what it offers), functions `update` (where
-/// [`Update`] says) and `volume`; `code` its WGSL and scalar code, which names a `volume` of
-/// its node as [`Kept::volume`].
+/// [`Update`] says) and `volume`, in scalar code ([`Kept::volume`]) and in `wgsl` where it has
+/// that.
 pub fn component<T: Layout>(
     doc: &'static str,
     changes: Port,
     volume: Port,
     update: Update,
-    code: Vec<(&'static str, &'static str)>,
+    wgsl: Option<&'static str>,
 ) -> Component {
+    // The layout by its path, which a build names the function through.
+    let layout = std::any::type_name::<T>();
+    let scalar = format!("{}::{{Kept::<{layout}>::volume}}", module_path!()).leak();
+    let code = wgsl.map(|w| ("wgsl", w)).into_iter().chain([("scalar", &*scalar)]).collect();
     component_of::<T>(doc, changes, vec![volume], update, code)
 }
 

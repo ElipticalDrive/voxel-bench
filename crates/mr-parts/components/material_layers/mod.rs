@@ -8,13 +8,13 @@
 //! layer), then edits two layers, so an update costs the changes alone, times the layers; the
 //! GPU's tables are laid out anew after each update. It offers no `empty` (nothing in it knows
 //! a box empty but by asking every cell of every layer).
-use std::{collections::HashSet, sync::Arc};
+use std::collections::HashSet;
 
 use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -127,22 +127,13 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ",
 );
 
-/// The layers and a count of the updates that changed them.
-pub type Node = Kept<Layers>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Layers> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Layers>(
         "One hash set of cells per material in use, asked material by material: the worst case for many materials.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

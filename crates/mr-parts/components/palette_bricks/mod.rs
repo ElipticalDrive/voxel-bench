@@ -3,12 +3,12 @@
 //! cell (x fastest, then y, then z), the index into it in the fewest bits the palette needs
 //! (none for a palette of one), packed across words. Per brick the bricks array holds where
 //! its words start in `data` and the palette's length; the palette comes first, then the indices.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -220,28 +220,20 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
     return $self.data[start + (v & ((1u << w) - 1u))];
 }
 ";
-/// The bricks and a count of the updates that changed them.
-pub type Node = Kept<Bricks>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Bricks> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "Bricks of 4x4x4 cells, each a palette of its distinct values and per-cell indices of the fewest bits.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use geometry::Change;
 
 

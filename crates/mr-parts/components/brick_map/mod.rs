@@ -3,12 +3,11 @@
 //! both levels; with its type's cursor it remembers the brick it went down to last, so lookups
 //! along a ray inside one brick skip the top level. It offers `empty` (brick by brick) and the
 //! cursor.
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -200,7 +199,7 @@ impl VoxelVolume for Bricks {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min and
 /// size, lowest brick and bricks a side; the top level; the pool.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 12>;
@@ -278,22 +277,13 @@ impl Layout for Bricks {
     }
 }
 
-/// The levels and a count of the updates that changed them.
-pub type Node = Kept<Bricks>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Bricks> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "Two levels: a top grid of 4x4x4 bricks, each empty or one of a pool; lookups resume from a cursor.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
@@ -301,6 +291,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
+    use std::sync::Arc;
     use std::collections::HashMap;
 
     /// The levels made afresh from every non-empty cell, in one batch in the cells' order:
@@ -309,7 +300,7 @@ mod tests {
         let change = |(&cell, &material): (&[i32; 3], &u16)| geometry::Change { cell, material };
         let mut sorted: Vec<_> = cells.iter().map(change).collect();
         sorted.sort_unstable_by_key(|c| c.cell);
-        let mut node = Node::default();
+        let mut node = kept::Kept::<Bricks>::default();
         node.update(&Arc::new(sorted));
         node.volume()
     }
@@ -324,7 +315,7 @@ mod tests {
         let mut s = 11u64;
         for round in 0..20 {
             let mut r = |m: i32| (next(&mut s) % m as u32) as i32;
-            let mut node = Node::default();
+            let mut node = kept::Kept::<Bricks>::default();
             let mut cells: HashMap<[i32; 3], u16> = HashMap::new();
             let span = 4 + r(20);
             let mut most = 0;

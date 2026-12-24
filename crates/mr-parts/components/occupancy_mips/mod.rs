@@ -4,12 +4,12 @@
 //! most 2 cubes a side (a box across zero is never one cube). It offers its type's `empty` from the pyramid: from the top level
 //! down, the cubes the box meets are all clear at some level, or the box is too wide to ask
 //! (more than 64 cubes) and the answer is "cannot say".
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -221,28 +221,20 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-/// The grid and pyramid and a count of the updates that changed them.
-pub type Node = Kept<Mips>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Mips> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Mips>(
         "A dense grid of materials under a pyramid of occupancy bits that answers `empty`.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use geometry::Change;
 
 

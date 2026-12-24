@@ -1,12 +1,12 @@
 //! A storage: per (x, z) column of the bounds, a sorted list of runs, each from a y to the next
 //! run's y with one material (0: a gap; a column's last run is a gap that ends it). A lookup
 //! finds its column and binary-searches the runs for the last starting at or below its y.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -190,28 +190,20 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 }
 ";
 
-/// The runs and a count of the updates that changed them.
-pub type Node = Kept<Runs>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Runs> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Runs>(
         "Per column, sorted runs of equal cells, found by bisection.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use geometry::Change;
 
 

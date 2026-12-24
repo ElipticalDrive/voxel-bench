@@ -3,12 +3,12 @@
 //! non-empty), with the materials of the span's cells held beside it, one per cell, from the
 //! span's first. A lookup finds its column, binary-searches the spans for the last starting at
 //! or below its y and reads the material if y is below its end.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -215,28 +215,20 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
     return $self.mats[u32(i32($self.spans[s + 2u]) + r.y - i32($self.spans[s]))];
 }
 ";
-/// The spans and a count of the updates that changed them.
-pub type Node = Kept<Spans>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Spans> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Spans>(
         "Per column, sorted solid spans with the cells' materials beside them, found by bisection.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use geometry::Change;
 
 

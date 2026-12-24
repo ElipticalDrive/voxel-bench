@@ -15,12 +15,11 @@
 //! outside the root grows it a level at a time towards the cell. All is made afresh (the
 //! origin the bounds' lowest cell, the root the smallest cube holding them) when the root
 //! would pass 2^30 cells a side, when no cell is left, or when unused nodes reach half of all.
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, dag,
-        kept::{self, Kept, Update},
+        kept::{self, Update},
     },
     the_world::geometry,
 };
@@ -40,17 +39,8 @@ impl dag::Sharing for Equal {
 
 pub type Dag = dag::Dag<Equal>;
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives.
+/// The volume's functions in WGSL from the words [`kept::Layout::words`] gives.
 const WGSL: &str = dag::dag_wgsl!("0");
-
-/// The nodes and a count of the updates that changed them.
-pub type Node = Kept<Dag>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Dag> {
-    node.volume()
-}
 
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
@@ -59,7 +49,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

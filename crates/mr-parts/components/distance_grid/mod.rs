@@ -3,16 +3,12 @@
 //! non-empty cell of the box (high 16 bits, held at 65535 beyond; an occupied cell: 0). It
 //! offers `empty` from the distance of the box's middle cell: if the cube of that radius around
 //! it holds the box, the box is empty; otherwise it answers non-empty (a bound, not exact).
-use std::{
-    cmp::Reverse,
-    collections::{BinaryHeap, HashMap, VecDeque},
-    sync::Arc,
-};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, VecDeque}};
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -195,7 +191,7 @@ impl VoxelVolume for Grid {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min and
 /// size; the cells' words.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 6>;
@@ -259,22 +255,13 @@ impl Layout for Grid {
     }
 }
 
-/// The grid and a count of the updates that changed it.
-pub type Node = Kept<Grid>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Grid> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Grid>(
         "A dense grid keeping per empty cell its Chebyshev distance to the nearest non-empty cell.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
@@ -282,6 +269,7 @@ pub fn component() -> Component {
 mod tests {
     use mr_seeded::next;
     use super::*;
+    use std::sync::Arc;
     use crate::edges::the_world::geometry::Change;
 
     /// The grid made afresh from its cells: the distances by a breadth-first sweep outwards
@@ -314,7 +302,7 @@ mod tests {
         g.words()
     }
 
-    fn update(kept: &mut Node, changes: Vec<Change>) {
+    fn update(kept: &mut kept::Kept<Grid>, changes: Vec<Change>) {
         kept.update(&(Arc::new(changes) as geometry::Value));
     }
 
@@ -325,7 +313,7 @@ mod tests {
     fn kept_by_the_waves_as_made_afresh() {
         let mut s = 31u64;
         for round in 0..16 {
-            let mut kept = Node::default();
+            let mut kept = kept::Kept::<Grid>::default();
             for batch in 0..60 {
                 let mut r = |m: i32| (next(&mut s) % (2 * m as u32 + 1)) as i32 - m;
                 let reach = 2 + batch / 8 + round / 4;
@@ -353,7 +341,7 @@ mod tests {
     /// the 7 x 7 x 7 cells nearer to it than to the others (made afresh: 274625 cells).
     #[test]
     fn a_change_far_from_the_bounds_writes_only_the_cells_it_is_nearest_to() {
-        let mut kept = Node::default();
+        let mut kept = kept::Kept::<Grid>::default();
         let lattice = (0..9 * 9 * 9).map(|k| [k % 9, k / 9 % 9, k / 81].map(|v| v * 8));
         update(&mut kept, lattice.map(|cell| Change { cell, material: 1 }).collect());
         for at in [[4, 4, 4], [28, 36, 52], [60, 4, 30]] {

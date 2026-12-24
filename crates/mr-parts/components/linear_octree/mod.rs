@@ -11,13 +11,12 @@
 //! not held, so it states that it accepts only changes within 2^20 of the origin
 //! (`geometry::NEAR_2_20`). It offers `empty` for aligned cubes up to 2^20 a side (one
 //! range of codes: no leaf meets it); of any other box it cannot say.
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
         gapped::{Gapped, Slot},
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -144,7 +143,7 @@ impl VoxelVolume for Octree {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, max and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, max and
 /// the number of leaves; per leaf its code (high word, low word) and its level (high half) and
 /// material (low half).
 const WGSL: &str = "
@@ -250,15 +249,6 @@ impl Layout for Octree {
     }
 }
 
-/// The leaves and a count of the updates that changed them.
-pub type Node = Kept<Octree>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Octree> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     // It accepts only worlds inside the cube it holds.
     kept::component::<Octree>(
@@ -266,7 +256,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_20, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
@@ -275,6 +265,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use std::sync::Arc;
     use crate::edges::the_world::geometry::Change;
 
     /// The leaves made afresh from `cells`: sorted by code, eight siblings of one material at

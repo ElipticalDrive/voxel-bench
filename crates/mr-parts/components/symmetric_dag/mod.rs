@@ -11,12 +11,11 @@
 //! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30; the pool stays below 2^29 nodes (a reference holds the node plus
 //! one in 29 bits).
-use std::sync::Arc;
 
 use crate::edges::{
     voxel_volume::{
         self, dag,
-        kept::{self, Kept, Update},
+        kept::{self, Update},
     },
     the_world::geometry,
 };
@@ -42,17 +41,8 @@ impl dag::Sharing for Mirrors {
 
 pub type Dag = dag::Dag<Mirrors>;
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives.
+/// The volume's functions in WGSL from the words [`kept::Layout::words`] gives.
 const WGSL: &str = dag::dag_wgsl!("3");
-
-/// The nodes and a count of the updates that changed them.
-pub type Node = Kept<Dag>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Dag> {
-    node.volume()
-}
 
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
@@ -61,7 +51,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

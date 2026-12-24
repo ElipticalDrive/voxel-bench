@@ -5,12 +5,12 @@
 //! non-empty children. It offers `empty`, holds full cells, and accepts only changes within
 //! 2^29 cells of the origin (`geometry::NEAR_2_29`), so its spans stay below 2^30.
 use crate::edges::voxel_volume::octants::digit;
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -237,7 +237,7 @@ impl VoxelVolume for Octree {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size,
 /// the root's level and the slot mask; the table, five words a slot.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
@@ -345,15 +345,6 @@ impl Layout for Octree {
     }
 }
 
-/// The tree and a count of the updates that changed it.
-pub type Node = Kept<Octree>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Octree> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Octree>(
@@ -361,13 +352,14 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn made(cells: &[([i32; 3], u16)]) -> Octree {
         let mut t = Octree::default();

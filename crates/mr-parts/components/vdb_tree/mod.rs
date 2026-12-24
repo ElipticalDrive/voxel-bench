@@ -12,12 +12,12 @@
 //! unused words reach half.
 //! It offers `empty` (walking the leaf-sized blocks the box meets, skipping the absent
 //! regions of a row at once).
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -382,7 +382,7 @@ impl VoxelVolume for Vdb {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size and
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size and
 /// the table's slots; the table; the nodes; the blocks.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
@@ -498,22 +498,13 @@ impl Layout for Vdb {
     }
 }
 
-/// The nodes and a count of the updates that changed them.
-pub type Node = Kept<Vdb>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Vdb> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Vdb>(
         "A hashed root over inner nodes of 32^3 and 16^3 and leaves of 8^3, with occupancy masks.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

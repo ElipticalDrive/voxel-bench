@@ -7,13 +7,13 @@
 //! found last, so lookups along a ray inside one chunk skip the hashing. It offers `empty`
 //! (every chunk the box meets is absent; a box meeting a present chunk is "cannot say") and
 //! the cursor.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -235,22 +235,13 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ",
 );
 
-/// The chunks and a count of the updates that changed them.
-pub type Node = Kept<Chunks>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Chunks> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Chunks>(
         "Dense 16x16x16 chunks in a hash map by chunk, empty chunks absent; lookups resume from a cursor.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("cursor"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

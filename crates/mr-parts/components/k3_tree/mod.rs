@@ -11,12 +11,12 @@
 //! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so
 //! its spans stay below 2^30.
 use crate::edges::voxel_volume::octants::digit;
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -127,7 +127,7 @@ impl VoxelVolume for Tree {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size, the
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size, the
 /// root's level and R; the bit words; the cumulative counts; the materials, two to a word.
 const WGSL: &str = concat!(
     "
@@ -212,15 +212,6 @@ impl Layout for Tree {
     }
 }
 
-/// The nodes and a count of the updates that changed them.
-pub type Node = Kept<Tree>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Tree> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Tree>(
@@ -228,7 +219,7 @@ pub fn component() -> Component {
         crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[]),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

@@ -7,12 +7,12 @@
 //! changes alone; the top grid and pool (the GPU's copy) are laid out anew after each update,
 //! the top grid growing with the bounds' volume / 512. It offers `empty`, exact, from the
 //! masks (the bits of the box's rows in each brick it meets).
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Kept, Layout, Update},
+        kept::{self, Layout, Update},
     },
     the_world::geometry,
 };
@@ -212,22 +212,13 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-/// The bricks and a count of the updates that changed them.
-pub type Node = Kept<Bricks>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Bricks> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "A top grid of 8x8x8 bricks, each a 512-bit occupancy mask and the materials of its set cells, found by rank.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 

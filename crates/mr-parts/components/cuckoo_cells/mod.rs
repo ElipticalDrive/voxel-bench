@@ -5,12 +5,12 @@
 //! It is kept by the changes alone: a cleared or changed cell rewrites its slot, a new one is
 //! placed by a cuckoo walk. All is made afresh when no cell is left, when a walk finds no
 //! place in time or when a new cell would fill the tables past half.
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Extent, Kept, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -175,7 +175,7 @@ impl VoxelVolume for Cells {
     }
 }
 
-/// The volume's functions in WGSL from the words [`Node::words`] gives. Bindings: min, size,
+/// The volume's functions in WGSL from the words [`Layout::words`] gives. Bindings: min, size,
 /// slots per table and the seed; the two tables, a slot being x, y, z and the material.
 const WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.box: array<i32, 8>;
@@ -248,22 +248,13 @@ impl Layout for Cells {
     }
 }
 
-/// The array and a count of the updates that changed it.
-pub type Node = Kept<Cells>;
-
-/// Its volume, for scalar code built together and its node's own `call` alike.
-#[inline]
-pub fn volume(node: &Node) -> Arc<Cells> {
-    node.volume()
-}
-
 pub fn component() -> Component {
     kept::component::<Cells>(
         "The non-empty cells in two cuckoo hash tables: a lookup reads at most two slots.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume"),
         Update::Once,
-        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{volume}"))],
+        Some(WGSL),
     )
 }
 
