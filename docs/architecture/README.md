@@ -51,7 +51,7 @@ Files, in the document's order (`scripts/spec.py` reads this list):
 - [Node types and references](node-references.md): what a node type is and what its nodes are held against
 - [Checking a component](component-checks.md): generators, rounding bounds, regions and settings
 - [Corner cases](corner-cases.md): a technique's policy, and how the reference follows it
-- [Checking a pipeline](pipeline-checks.md): a compiled pipeline against the reference renderer
+- [Checking a pipeline](pipeline-checks.md): what holds a pipeline, no pipeline being judged by another
 - [Validity and failure](validity-and-failure.md): refusals before code is made, failures while running
 - [Gates and isolation](gates-and-isolation.md): gates, what they connect and what stays isolated
 - [Features](features.md): optional capabilities: supported, requested, never paid for unused

@@ -11,14 +11,14 @@ brief and verdict against it. The owner corrects it by saying so.
    references, review. A hard requirement: what grows per combination is removed, not weighed
    (2026-12-22).
 2. **Test the pieces, not the structures.** If every piece is right and every joint between
-   pieces is right, the structure is taken as right: a weak guarantee in practice, kept
-   because it keeps testing linear (2026-12-23). What a structure adds beyond its pieces (a crossing between
-   devices) is a piece of its own, tested once per kind.
+   pieces is right, the structure is taken as right: a weak guarantee in practice, kept because
+   it keeps testing linear (2026-12-23). What a structure adds beyond its pieces (a crossing
+   between devices) is a piece of its own, tested once per kind. No pipeline is a test of
+   another (2026-12-23).
 3. **Derive, don't hand-write.** What can be computed from what is already stated is computed
-   (a pipeline's reference from its nodes; a check's inputs from its name), so nothing has to
-   be kept in step by hand. A node states its own test
-   sequence, or the sequence is derived from it deterministically, so that no test needs
-   knowledge from elsewhere (2026-12-23).
+   (a check's inputs from its name), so nothing has to be kept in step by hand. A node states
+   its own test sequence, or the sequence is derived from it deterministically, so that no test
+   needs knowledge from elsewhere (2026-12-23).
 4. **A name means one thing, everywhere.** A test, a record or a component is identified by
    what it is, not by the incidental means used to produce it; changing a means renames
    nothing (2026-12-23, on record keys).

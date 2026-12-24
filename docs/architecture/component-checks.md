@@ -27,12 +27,10 @@
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).
 - A component's rounding bound is its own loss given equal inputs, as its component check
-  measures it. A graph compared with its reference graph is fed the same camera (the
-  reference's) and may differ by at most the largest bound its components state for the
-  devices they run on; none stated, it is exact (owner, 2026-12-10, 2026-12-13). **◇** No rule
-  says how bounds combine: a component may enlarge what it is fed (a point light's
-  inverse-square term enlarges the hit point's rounding without limit at grazing incidence),
-  so no stated number bounds a whole graph's distance from the f64 truth.
+  measures it (owner, 2026-12-10, 2026-12-13). **◇** No rule says how bounds combine: a
+  component may enlarge what it is fed (a point light's inverse-square term enlarges the hit
+  point's rounding without limit at grazing incidence), so no stated number bounds a whole
+  graph's distance from the f64 truth.
 - A check is its name: the component, its reference, the API and device it runs on, and its
   setting; what fed it is not recorded. Its inputs are a sequence derived deterministically
   from that name and the node type's declared inputs (or stated by the type), so the

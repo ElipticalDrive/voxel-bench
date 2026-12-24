@@ -37,4 +37,5 @@ In files of their own: [Node types and references](node-references.md) ·
 - Testing measures exist to catch compiler bugs that a continuous score could otherwise hide.
 
 **Two levels** (owner, 2026-11-30): nodes are checked during development; a compiled pipeline
-is checked at compile time.
+is checked at compile time, for following the rules: its results are scored against nothing
+(owner, 2026-12-23).

@@ -785,8 +785,8 @@ rel pass_fail(Any), fixed_tolerance(Any), fixed_floor(Any), trade(Any)
 rel hand_checked(Reference), scored_against(Any, Reference), lossy_by_design(Component)
 rel freedom(Any, Any), alias(Component, Component), same_result(Component, Component)
 rel source(Component), probes_contract(Reference), reaches_into(Any, Graph)
-rel checked_against_known_form(Graph), sampled(Any), guaranteed_correct(Any)
-rel judged_per_circumstance(Any), made_of(Any, Any)
+rel checked_against_known_form(Graph), sampled(Any)
+rel judged_per_circumstance(Any)
 fn score : Any -> Score
 fn equal_fraction : Score -> Percent
 fn distances : Score -> Any                -- how far off the others are, in the type's own measure
@@ -798,7 +798,6 @@ fn modes : Knob -> {Any}
 fn range : Knob -> Any                     -- the lowest and highest value worth setting
 fn policy : Any -> Policy                  -- corner cases: a ray starting on a shared face, a graze, a tie
 fn wanted : Any -> Any                     -- the speed, timing and consistency the user asks at run time
-const ReferenceRenderer : Graph
 
 # The scale
 Q1  o  never  some x: Result | pass_fail(x)
@@ -818,7 +817,7 @@ Q4d o:12-01 must "a new set of scores that is better than the recorded distribut
 Q5  o  must   "testing measures exist to catch compiler bugs that a continuous score could hide"
 
 # Two levels
-Q6  o:11-30 must "nodes are checked during development" and "a compiled pipeline is checked at compile time"
+Q6  o:11-30 must "nodes are checked during development" and "a compiled pipeline is checked at compile time, for following the rules"   -- its results are scored against nothing [Q18]
 
 # Node types and references
 Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))   -- by a fuzzer or generator; per node, not per graph
@@ -885,26 +884,23 @@ Q15f o:12-02 must "the reference gives the answers of free cases [Q15c] by a ran
 Q15d o:12-01 must "how a scatter's combine decides a tie is a fact of the API implementing the combine, stated by the API; a component scattering through it inherits it, and the check reads it from the API the component is placed on"
 
 # Checking a pipeline
-Q16 o:11-30 must all p: Program | "p is checked as a black box, by its ends only"
+Q18 o:12-23 never "a pipeline is judged by another pipeline, one written by hand or one derived from its nodes"   -- structures grow exponentially: no test pipeline for each
+Q18a o:12-23 accept "losses, each within its own part's bound, add up to a poor picture; correct parts validly wired are something their author did not mean"
+Q18b o:12-23 never "a check, score, warning or workaround is made for an outcome of [Q18a]"
+Q18c p  must   "a pipeline is held by its parts: each component against its node type's reference on the same inputs"   -- [Q7]
+Q18d p  must   "a pipeline is held by its joints: each edge type once for each way it can travel (into a device and out of one, between two engines each way, late, asynchronous), held to the same graph with that edge travelling plainly"
+Q18e p  must   "a pipeline is held by the compiler's checks: each transformation (fusion, splitting, placement, rounds) on and off for one and the same graph, on a fixed number of graphs drawn by seed; equal wherever equality is guaranteed, else measured"
+Q18f p  must   "a shipped pipeline compiles, runs and breaks no rule; its picture is given no score"
 Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
 Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
-Q17b o:12-09 must "a pipeline is checked at its graph's output nodes; the post effects the program runs after it [G7c] are no part of that check, each being checked against its own reference"
-Q17d o:12-01 must "the reference renderer stays the plain one; a pipeline differing from it everywhere scores low, as measured"
-Q17e o:12-09 never "checking a graph includes post effects, states a bound for a chain of them, or names a reference graph for a pipeline for their sake"
+Q17b o:12-09 must "the post effects a program runs after its graph's output nodes [G7c] are no part of holding the graph, each being checked against its own reference"
+Q17e o:12-09 never "checking a graph includes post effects or states a bound for a chain of them"
 Q17f o:12-09 accept "a post effect may enlarge what the graph's stated loss allows; it is left to be judged"
 Q17g o:12-09 may "the user describes a test of a whole system, a graph with post effects run on its outputs, as a kind of its own that is not the checking of a graph"
-Q17i o:12-22 must "a pipeline's reference graph is derived from the pipeline itself: each of its nodes replaced by a reference of its node type, on the same ends and edges, by declared facts, never by name; one per pipeline, none written per combination of techniques" [Q9e]
-Q17j o:12-22 accept "the derived reference checks the combination and does not guarantee it; each node stays held to its own reference [Q9]"
 Q17k o:12-22 never "correctness is tested where the work would grow beyond linear in the techniques"
 Q17l o:12-23 never "a test enumerates placements"   -- the pieces are tested, not the structures: each component on each device by its own checks, each edge type crossing once each way, of the rest a fixed seeded number per run
-Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
-Q17z o:12-23 must "in a reference derived from the pipeline node by node, each node is set to the corner-case policy of the technique it stands in for; techniques that disagree are each judged by their own [Q15b]; Q17c holds for a reference graph named by hand"
-Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
-Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
-                and guaranteed_correct(ReferenceRenderer) and "trusted through tests on small worlds with known answers"
-Q18x o:11-30 is "the same inputs are the pipeline's input nodes: the check feeds the pipeline and the reference renderer through them"   -- [Q16]
-Q18y o:11-30 may "the pipeline check is turned off"             -- the slow reference renderer slows a switch of pipelines
+Q18g o  must   "a pipeline's speed, timing and consistency are judged against" wanted(User)
 Q19 o  must   decides(User, wanted(User))                  -- at run time: "60 fps" = one frame exactly every 16.666.. ms
 Q20 o  must   judged_per_circumstance(Renderer)              -- judging one once is not a fair test
 Q21 o  must   sampled(Graph)                                  -- not every graph can be verified by enumeration
