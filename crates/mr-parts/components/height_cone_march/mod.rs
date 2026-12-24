@@ -159,7 +159,7 @@ pub fn component() -> Component {
         code: vec![("scalar", concat!(module_path!(), "::{clear, cast}"))],
         meta: &[("is", "technique")],
         // It hits what a walk stepping face by face through the columns' cells does.
-        cases: Rules::stepping(&["scalar"], &[]),
+        cases: Rules::stepping(),
         ..Component::new(
             "Steps through the heightfield to the first solid span the ray meets, crossing the free space over the columns by how steeply each lets a ray fall.",
             mr_core::node_maker(|k| Box::new(Node { reach: k.get("reach").clamp(1.0, 1024.0) as u16, clear: Arc::default() })),

@@ -174,7 +174,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         // It hits what a walk stepping face by face through the columns' cells does; in wgsl, of
         // faces met at once, by the one the device's division rounds nearer.
-        cases: Rules::stepping(&["scalar"], &["wgsl"]),
+        cases: Rules::stepping(),
         ..Component::new(
             "Steps column by column through the heightfield to the first solid span the ray meets.",
             mr_core::node_maker(|_| Box::new(Node)),

@@ -1528,13 +1528,13 @@ impl Rules {
         mr_core::Cases { decides: vec![case("contact", any(2.0), &[CONTACTS]), case("crossing", any(6.0), &[]), case("tie", any(2.0), &[])], rank: Some(RANK), ..Default::default() }
     }
 
-    /// For a technique whose walk steps ([`Contact::Step`]): crossing in the axes' order where
-    /// its distances round as the reference's (`exact`), in any where they do not (`rounded`:
-    /// WGSL's division is exact to a few rounding steps, so which of two faces met at once is
-    /// nearer is the device's rounding).
-    pub(crate) fn stepping(exact: &'static [&'static str], rounded: &'static [&'static str]) -> mr_core::Cases {
+    /// For a technique whose walk steps ([`Contact::Step`]): crossing in the axes' order in
+    /// scalar, where its distances round as the reference's, in any in WGSL (whose division is
+    /// exact to a few rounding steps, so which of two faces met at once is nearer is the
+    /// device's rounding).
+    pub(crate) fn stepping() -> mr_core::Cases {
         let keeps = |case, mode, apis| mr_core::Keeps { case, mode, apis };
-        mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", exact), keeps("crossing", "any", rounded)], ..Default::default() }
+        mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", &["scalar"]), keeps("crossing", "any", &["wgsl"])], ..Default::default() }
     }
 }
 

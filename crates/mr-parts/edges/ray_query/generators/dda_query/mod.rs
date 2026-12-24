@@ -164,7 +164,7 @@ pub fn technique() -> Component {
         meta: &[("is", "technique")],
         // It visits exactly the cells of a walk stepping face by face, from outside the bounds
         // too; in wgsl, of faces met at once, the one the device's division rounds nearer.
-        cases: Rules::stepping(&["scalar"], &["wgsl"]),
+        cases: Rules::stepping(),
         ..Component::new(
             "Steps cell by cell through the volume's bounds to the first non-empty cell.",
             mr_core::node_maker(|k| {

@@ -7,43 +7,24 @@
 //! 4 and 2 cells along it, jumping over the empty ones; else its plain code is built, which asks
 //! the cells one by one. The cell hit, its distance and its face are those of a walk stepping
 //! face by face. Where its volume offers a cursor, the walk keeps it from one lookup to the next.
-use crate::edges::{
-    ray_query::{self, Finds, Hit, Members, Rules},
-    voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
-};
-use mr_core::{
-    Access, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, No, Off, Out, Pick, Ray, Read,
-    Write, is_on,
-};
-use std::marker::PhantomData;
+use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
+use crate::nodes::volume_query::walks::{self, Stepping, Walk};
+use mr_core::{Choices, Component, Cursor, No, Off, Ray};
 
-/// The optional functions of its volume its code chooses by, in the order of its choices
-/// ([`Choices`]): choice [`EMPTY`] the code asking `empty`, [`CURSOR`] the code keeping a cursor.
-const CHOICES: [&str; 2] = ["empty", "cursor"];
-const EMPTY: u32 = 0;
-const CURSOR: u32 = 1;
+/// How it steps.
+#[derive(Clone, Copy)]
+pub struct Steps;
 
-/// Whether the box `lo..hi` is empty, asked with the cursor where the walk keeps one.
-#[inline]
-fn is_empty<V: VoxelVolume>(v: &V, cursor: bool, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
-    if cursor { v.empty_at(lo, hi, at) } else { v.empty(lo, hi) }
-}
-
-/// The walk over volume `V`, its code chosen by `C` (when its node is made), with the volume's
-/// bounds asked once when it is made (once a frame), not per ray.
-pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), PhantomData<C>);
-
-impl<V: VoxelVolume, C> Walk<V, C> {
-    fn over(volume: V) -> Walk<V, C> {
-        let bounds = volume.bounds();
-        Walk(volume, bounds, PhantomData)
-    }
-}
-
-impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
-    fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
-        let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
-        let (lo, hi) = self.1;
+impl Stepping for Steps {
+    const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
+    type Shape = Off<Off<No>>;
+    fn find<V: VoxelVolume, C: Choices, O: Members>(
+        walk: &Walk<V, Self, C>,
+        ray: &Ray,
+        tmax: f32,
+        none: O,
+    ) -> Option<Hit<O>> {
+        let (lo, hi) = walk.bounds;
         let w = Dda::enter(ray, lo, hi, tmax)?;
         let (t, t_out, mut cell, axis) = (w.t, w.t_out, w.cell, w.axis);
         let (step, face) = (w.step, |a: usize, f: i32| w.face(a, f));
@@ -68,26 +49,26 @@ impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
             let column = |a: i32, b: i32| ([cell[0], a, cell[2]], [cell[0] + 1, b, cell[2] + 1]);
             let mut found = None;
             let mut y = first;
-            if skip {
+            if walk.skips() {
                 let (clo, chi) = column(y_lo, y_hi);
-                if is_empty(&self.0, cursor, clo, chi, &mut at) {
+                if walk.empty(clo, chi, &mut at) {
                     y = y_hi;
                 }
             }
             'ask: while y >= y_lo && y < y_hi {
-                if skip {
+                if walk.skips() {
                     for shift in [4u32, 3, 2, 1] {
                         let start = lo[1] + (((y - lo[1]) >> shift) << shift);
                         let (s0, s1) = (start.max(y_lo), (start + (1 << shift)).min(y_hi));
                         let (clo, chi) = column(s0, s1);
-                        if is_empty(&self.0, cursor, clo, chi, &mut at) {
+                        if walk.empty(clo, chi, &mut at) {
                             y = if step[1] > 0 { s1 } else { s0 - 1 };
                             continue 'ask;
                         }
                     }
                 }
                 let at_cell = [cell[0], y, cell[2]];
-                let material = if cursor { self.0.material_at(at_cell, &mut at) } else { self.0.material(at_cell) };
+                let material = walk.material(at_cell, &mut at);
                 if material != 0 {
                     found = Some((y, material));
                     break;
@@ -222,66 +203,20 @@ $end
 }
 ";
 
-/// The node, of the choices `C`.
-pub struct Node<C>(PhantomData<C>);
-
-/// Its query, for scalar code built together (the volume compiled in where the build gives it
-/// as its provider's own value, the choices its volume's offers make given first) and its
-/// node's own `call` alike: the walk over the volume.
-#[inline]
-pub fn cast<C: Choices, V: VoxelVolume>(_: C, node: &Node<C>, volume: V) -> Walk<V, C> {
-    let _ = node;
-    Walk::over(volume)
-}
-
-/// Its scalar code: its element function.
-const SCALAR: &str = concat!(module_path!(), "::{cast}");
-
-impl<C: Choices> DynNode for Node<C> {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, cast(C::VALUE, self, volume.clone()));
-    }
-}
-
-/// Makes its node with the choices it is given.
-struct Make;
-
-impl Pick for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<C: Choices>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<C>(PhantomData))
-    }
-}
+/// Its node, of the choices `C`.
+pub type Node<C> = walks::Node<Steps, C>;
 
 pub fn component() -> Component {
-    Component {
-        inputs: vec![CHOICES.iter().fold(stepping::port("volume"), |p, c| p.chooses(c))],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::Calls }],
-            writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("cast", Domain::Open)
-        }],
-        code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
-        meta: &[("is", "technique")],
-        // It visits exactly the cells of a walk stepping face by face, from outside the bounds
-        // too; in wgsl, of faces met at once, the one the device's division rounds nearer.
-        cases: Rules::stepping(&["scalar"], &["wgsl"]),
-        ..Component::new(
-            "Steps through the volume's bounds by (x, z) columns to the first non-empty cell, asking the volume along y over the interval the ray covers in each column.",
-            mr_core::node_maker(|k| {
-                let made = Make;
-                mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
-            }),
-        )
-    }
+    walks::component(
+        "Steps through the volume's bounds by (x, z) columns to the first non-empty cell, asking the volume along y over the interval the ray covers in each column.",
+        vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::cast}"))],
+        |_| Steps,
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::edges::ray_query::RayQuery;
+    use crate::edges::{ray_query::{self, RayQuery}, voxel_volume};
     use super::*;
     use std::sync::Arc;
 
@@ -292,8 +227,8 @@ mod tests {
             Arc::new(voxel_volume::Given { bounds: ([-1; 3], [5; 3]), cells: cells.to_vec() })
         };
         ray_query::hits_what_the_references_stepping_hits([
-            &|cells, ray| Walk::<_, Off<Off<No>>>::over(of(cells)).cast(ray, 1000.0),
-            &|cells, ray| Walk::<_, mr_core::On<Off<No>>>::over(of(cells)).cast(ray, 1000.0),
+            &|cells, ray| Walk::<_, _, Off<Off<No>>>::over(of(cells), Steps).cast(ray, 1000.0),
+            &|cells, ray| Walk::<_, _, mr_core::On<Off<No>>>::over(of(cells), Steps).cast(ray, 1000.0),
         ]);
     }
 }

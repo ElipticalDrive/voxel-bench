@@ -1,6 +1,9 @@
-//! A ray query over a volume.
+//! A ray query over a volume. Its components stepping cell by cell share all but how they step
+//! ([`walks`]).
 use crate::edges::{ray_query, voxel_volume};
 use mr_core::{EdgeOf, MetaField, NodeType};
+
+pub mod walks;
 
 pub fn node_type() -> NodeType {
     NodeType {
