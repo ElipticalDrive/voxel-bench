@@ -8,9 +8,13 @@ self-contained: its `mod.rs` exists, and no file outside its own paths says its 
 (a graph, test, script or other part naming it depends on it, so a change to it can break what
 `component NAME` does not run; documentation, `docs/` and markdown, runs nothing and is not
 read). Anything else takes the fallback, with `references` (every score) where a path lies under
-`SCORED`, code every score hangs on. Where every path is components' own but some are named
-elsewhere, the fallback also runs `component N` for each touched component, and the test files
-that name them (found by the same search), so it checks no less than the shortcut would.
+`SCORED`, code every score hangs on. Beside the fallback too, `component N` runs for each
+component touched or added (a path of its directory changed, its mod.rs there; where every path
+is components' own, a record alone counts), so it checks no less than the shortcut would; and
+where every path is components' own but some are named elsewhere, the test files that name
+them (found by the same search) are run.
+A component so gated that has no record (`unrecorded`) fails the gate: nothing would be there to
+compare with next time.
 The components a changed one judges, whose recorded scores (`records/node-scores/N.txt`) hold a
 key ` vs NAME (`, hang on it by those scores alone: whatever the gate, each not gated itself is
 scored against its record, all in one run, unless `references` is run, which scores every one
@@ -38,8 +42,7 @@ def owner(path):
 def choose(paths, exists, named_by, judged_by, fallback=FALLBACK, there=lambda path: True):
     """(kind, check.py arguments, components to gate, components to score, reason) for the changed
     `paths`: kind `component` (no arguments), `fallback` (its arguments `fallback` and the test
-    files the change asks for; with components to gate when the change is only components' own,
-    some of them named elsewhere), or `none`. To score: those a changed one judges, neither gated
+    files the change asks for), or `none`. To score: those a changed one judges, neither gated
     nor scored by the arguments. `exists(name)`: its mod.rs is there; `named_by(name)`: the files
     outside its own paths saying its name (empty if none); `judged_by(name)`: the components whose
     recorded scores are against it; `there(path)`: the file is there (a test file removed is not
@@ -52,7 +55,7 @@ def choose(paths, exists, named_by, judged_by, fallback=FALLBACK, there=lambda p
     judged = {j for n in names if any(p.startswith(f"{COMPONENTS}{n}/") for p in paths) for j in judged_by(n)}
     # One in no directory of components (a generator of an edge type) has no `component NAME`.
     apart = sorted(j for j in judged if not exists(j))
-    why, gated, naming = None, [], set()
+    why, naming = None, set()
     if outside:
         why = f"{outside[0]} lies in no component" + (f" ({len(outside) - 1} more)" if len(outside) > 1 else "")
     else:
@@ -67,7 +70,9 @@ def choose(paths, exists, named_by, judged_by, fallback=FALLBACK, there=lambda p
             why = f"{', '.join(names)} judging {', '.join(apart)}, no component's directory"
         if why is None:
             return "component", [], names, sorted(judged - set(names)), f"every path is own to {', '.join(names)}, named nowhere else"
-        gated = names if all(map(exists, names)) else []
+    # A record alone beside other paths touches no component (re-recording is no change to one).
+    gated = [n for n in names if exists(n)
+             and (not outside or any(p.startswith(f"{COMPONENTS}{n}/") for p in paths))]
     touched = sorted({m[1] for p in paths if (m := TEST_FILE.match(p)) and there(p)} | naming
                      | ({"references"} if apart or any(p.startswith(SCORED) for p in paths) else set()))
     more = [t for t in touched if t not in FALLBACK and t not in fallback] if "test" in fallback else []
@@ -102,6 +107,13 @@ def judged_by(root, name):
     return sorted({owner(f) for f in r.stdout.split()} - {name, None})
 
 
+def unrecorded(name, said):
+    """Whether the lines `said` of `name`'s run hold a score of it against another with no record
+    yet (a reference against itself and a probe, scored through a technique, are recorded none;
+    asked only where `name` has no record at all)."""
+    return bool(re.search(rf"^guard: {name} vs (?!{name} )\S+ .*: no record yet;", said, re.M))
+
+
 def self_check():
     """The choice over made path lists; 0 when each gives what it should."""
     d = COMPONENTS
@@ -112,7 +124,11 @@ def self_check():
         ([f"{d}alpha/mod.rs", "records/node-scores/alpha.txt", "records/fuzz-scores/alpha.txt"],
          ("component", [], ["alpha"], [])),
         ([f"{d}alpha/tests.rs", f"{d}beta/mod.rs"], ("component", [], ["alpha", "beta"], [])),
-        ([f"{d}alpha/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", references, [], [])),
+        ([f"{d}alpha/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", references, ["alpha"], [])),
+        # A type arriving with its reference and a technique of it: both are gated by themselves.
+        ([f"{d}alpha/mod.rs", f"{d}beta/mod.rs", "crates/mr-parts/nodes/new.rs"],
+         ("fallback", references, ["alpha", "beta"], [])),
+        (["records/node-scores/alpha.txt", "crates/mr-core/src/check.rs"], ("fallback", references, [], [])),
         # A judge: what it judges is scored with it, not when its record alone changed; one both
         # touched and judged is gated whole.
         ([f"{d}judge/mod.rs"], ("component", [], ["judge"], ["alpha", "named"])),
@@ -122,8 +138,8 @@ def self_check():
         ([f"{d}judge/mod.rs", f"{d}named/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["judge", "named"], ["alpha"])),
         ([f"{d}judge/mod.rs", f"{d}named/mod.rs"],
          ("fallback", ["clippy", "test", "references", "spine"], ["judge", "named"], []), ["clippy", "test", "references"]),
-        ([f"{d}judge/mod.rs", f"{d}alpha/mod.rs", "crates/mr-parts/programs/x.rs"], ("fallback", FALLBACK, [], ["alpha", "named"])),
-        ([f"{d}judge/mod.rs", "crates/mr-core/src/check.rs"], ("fallback", references, [], [])),
+        ([f"{d}judge/mod.rs", f"{d}alpha/mod.rs", "crates/mr-parts/programs/x.rs"], ("fallback", FALLBACK, ["alpha", "judge"], ["named"])),
+        ([f"{d}judge/mod.rs", "crates/mr-core/src/check.rs"], ("fallback", references, ["judge"], [])),
         ([f"{d}apart/mod.rs"], ("fallback", references, ["apart"], [])),
         ([f"{d}apart/mod.rs"], ("fallback", ["clippy"], ["apart"], ["alpha", "gone"]), ["clippy"]),
         # What every score hangs on.
@@ -141,7 +157,7 @@ def self_check():
         (["records/node-scores/README.txt"], ("fallback", FALLBACK, [], [])),
         ([f"{d}named/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["named"], [])),
         ([f"{d}named/mod.rs", f"{d}alpha/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["alpha", "named"], [])),
-        ([f"{d}named/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", references, [], [])),
+        ([f"{d}named/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", references, ["named"], [])),
         ([f"{d}gone/mod.rs"], ("fallback", FALLBACK, [], [])),
         ([], ("none", [], [], [])),
     ]
@@ -153,7 +169,12 @@ def self_check():
                      there=lambda p: "removed" not in p)
         if got[:4] != want:
             bad.append(f"{ps}: {got[:4]}, not {want}")
-    print(f"changed --self-check: {'ok' if not bad else 'FAILED'} ({len(cases)} cases)")
+    lines = [("guard: alpha vs ref (cpu): no record yet; now 1/1", True),
+             ("guard: alpha vs alpha (cpu): no record yet; now 1/1", False),
+             ("guard: beta vs ref (cpu): no record yet; now 1/1", False),
+             ("guard: alpha vs ref (cpu): within its stated loss (rounding); now 1/1", False)]
+    bad += [f"unrecorded {line!r}: not {want}" for line, want in lines if unrecorded("alpha", line) != want]
+    print(f"changed --self-check: {'ok' if not bad else 'FAILED'} ({len(cases) + len(lines)} cases)")
     for b in bad:
         print(f"  {b}")
     return 1 if bad else 0

@@ -62,9 +62,10 @@ origin/main; `git diff --name-only BASE` and the untracked files), one line sayi
 why: `component NAME` for each component when every path is a component's own and each is
 named nowhere outside its own paths (the rule: scripts/changed.py), else the fallback, the
 arguments after `--else` (default: `clippy test units binding`, the test files the change
-touches, and `references` where it touches code every score hangs on); when every path is
-components' own but some are named elsewhere, the fallback also runs `component NAME` for each
-and the test files naming them. Those a changed component judges (their recorded scores are
+touches, and `references` where it touches code every score hangs on), and beside it `component
+NAME` for each component touched or added, whatever else changed; when every path is
+components' own but some are named elsewhere, the fallback also runs the test files naming
+them. A component so gated that has no record fails, told the command that makes it. Those a changed component judges (their recorded scores are
 against it) and that are not gated themselves are scored against their records in one run of
 the test of `one`, nothing recorded: one comparing less than recorded fails, as does one not scored, by
 name; not run where `references` is among the fallback's tests, which scores every one. `--self-check`: the choice over made path lists, alone.
@@ -857,8 +858,9 @@ def records_scan():
     return int(failing or r.returncode != 0)
 
 
-def component(name, record):
-    """`component NAME` (see the doc); the exit status."""
+def component(name, record, gate=False):
+    """`component NAME` (see the doc); the exit status. `gate` (from `changed`): one without a
+    record gets none from this run and fails it."""
     flags = ["--workspace", "--profile", "verify"]
     if not (ROOT / "crates/mr-parts/components" / name / "mod.rs").is_file():
         sys.exit(f"component {name}: no crates/mr-parts/components/{name}/mod.rs")
@@ -919,6 +921,7 @@ def component(name, record):
     begin("(d) one")
     path = ROOT / "records/node-scores" / f"{name}.txt"
     before = recorded(path)
+    record = record and not (gate and not before)
     failed, said = one([name], alone=False, record=record)
     stage(failed)
     if record:
@@ -944,6 +947,10 @@ def component(name, record):
     if unstated := [l.removeprefix("unstated loss: ") for l in said.splitlines() if l.startswith("unstated loss: ")]:
         print(f"!!! {name}: {len(unstated)} NEW KEYS BELOW 100 % and its declaration states no loss (`loss`):")
         print("!!! " + "\n!!! ".join(unstated))
+    if gate and not before and changed.unrecorded(name, said):
+        print(f" FAIL component {name} has no record ({path.relative_to(ROOT)}): make it with"
+              f" `scripts/check.py component {name}` and commit it")
+        return 1
     return 0
 
 
@@ -984,7 +991,7 @@ if what[0] == "changed":
     gates = [" ".join(chosen), f"component {' '.join(names)}" if names else "",
              f"the scores of {' '.join(judged)}, judged by what changed" if judged else ""]
     print(f"changed: {' and '.join(filter(None, gates))} ({why})")
-    if names and max(component(n, record) for n in names):
+    if names and max(component(n, record, gate=True) for n in names):
         sys.exit(1)
     if judged and waited(f"scores of {len(judged)} judged", lambda: judged_scored(judged)):
         sys.exit(1)
