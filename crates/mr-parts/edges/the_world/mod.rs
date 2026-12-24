@@ -48,6 +48,9 @@ pub trait Own: materials::Coloured + lighting::sky::Lighting + Sized + 'static {
     const PICTURES: crate::NewFeed = materials::patterned::feed::<Self>;
     /// Its media ([`lighting::media`]): by default none.
     const MEDIA: &'static [lighting::media::Medium] = &[];
+    /// Its settings for a test running it whole at a small size ([`crate::World::small`]): by
+    /// default none, its defaults small already.
+    const SMALL: &'static [(&'static str, f64)] = &[];
 
     /// The lights it states beside the day's sun at its value number `value` (0 the first
     /// value it is fed): by default none.
@@ -65,7 +68,13 @@ pub fn feed<W: Own>(path: &str) -> Option<crate::NewFeed> {
 /// The world stating `W` of its own, the settings `settings` and the doc `doc`: its settings
 /// followed by its sun's size ([`lighting::lights::day::size_knob`]), its value of this type.
 pub fn world<W: Own>(doc: &'static str, settings: &'static [(&'static str, f64, &'static str)]) -> crate::World {
-    crate::World { doc, settings: lighting::lights::day::with_day(settings), port, feed: feed::<W> }
+    crate::World { doc, settings: lighting::lights::day::with_day(settings), port, feed: feed::<W>, small: W::SMALL }
+}
+
+/// What its members' values use: the sky lighting, lights of a size their extent, pictures
+/// textures (and transparency where one names the share of light let through), media media.
+pub fn uses() -> Vec<crate::Uses> {
+    vec![lighting::sky::uses(), lighting::lights::uses(), materials::pictures::uses(), lighting::media::uses()]
 }
 
 /// Textures are shown as a sheet of the materials' faces ([`materials::sheet`]).

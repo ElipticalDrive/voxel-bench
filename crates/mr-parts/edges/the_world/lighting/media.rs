@@ -285,6 +285,11 @@ pub fn port(name: &'static str) -> Port {
         .stored(Stored { types: Medium::TYPES, measure: measure_of::<Medium>(), fields: Medium::FIELDS, ..Stored::new(Medium::WORDS, upload, download) })
 }
 
+/// A list of media holding one uses media.
+pub(crate) fn uses() -> crate::Uses {
+    crate::Uses { ty: port("").ty, features: |words| (!words.is_empty()).then_some(MEDIA.name).into_iter().collect() }
+}
+
 /// A port reading the world's media (`lighting.media`).
 pub fn reading(name: &'static str) -> Port {
     crate::edges::the_world::port(name).reads("lighting.media")

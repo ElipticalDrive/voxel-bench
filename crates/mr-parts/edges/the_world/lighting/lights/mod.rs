@@ -373,6 +373,16 @@ pub fn feed<W: crate::edges::the_world::Own>(values: &[f64]) -> crate::Feed {
     })
 }
 
+/// Lights use their extent where one has a size: a direction light's disc, an area light.
+pub(crate) fn uses() -> crate::Uses {
+    let features = |words: &[u32]| -> Vec<&'static str> {
+        let mut all = words.as_chunks::<{ Light::WORDS }>().0.iter().map(|w| Light::read(w));
+        let sized = all.any(|l| l.size > 0.0 || l.kind == Kind::Area);
+        sized.then_some(EXTENT.name).into_iter().collect()
+    };
+    crate::Uses { ty: port("").ty, features }
+}
+
 /// A port carrying lights; stored, one `Light` per item, declaring [`WGSL`].
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name)

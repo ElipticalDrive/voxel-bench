@@ -174,6 +174,9 @@ pub struct World {
     /// Its value as its members' values: the feed of the member at path `PART.PART` (as
     /// [`mr_core::members`] names a member of a member), `None` where it holds none.
     pub feed: feed::Member,
+    /// Its settings for a test running it whole at a small size (name, value; the others at
+    /// their defaults): stated by the world, empty where its defaults are small already.
+    pub small: &'static [(&'static str, f64)],
 }
 
 impl World {
@@ -190,6 +193,27 @@ impl World {
                 }
                 None => out.extend((self.feed)(&path).map(|new| (path, port, new))),
             }
+        }
+        out
+    }
+
+    /// The features its value uses at the settings `set` (name, value; the others at their
+    /// defaults, a name it has not ignored), derived from what its first value holds: each
+    /// member's, by the type's own say ([`uses`]). The view's request defaults to them.
+    pub fn features(&self, set: &[(&str, f64)]) -> std::collections::BTreeSet<&'static str> {
+        let mut values: Vec<f64> = self.settings.iter().map(|s| s.1).collect();
+        for (name, value) in set {
+            self.settings.iter().position(|s| s.0 == *name).into_iter().for_each(|i| values[i] = *value);
+        }
+        let all = uses();
+        let mut out = std::collections::BTreeSet::new();
+        for (_, port, new) in self.members() {
+            let says: Vec<&Uses> = all.iter().filter(|u| u.ty == port.ty).collect();
+            if says.is_empty() {
+                continue;
+            }
+            let words = new(&values)();
+            says.iter().for_each(|u| out.extend((u.features)(&words)));
         }
         out
     }
@@ -318,6 +342,15 @@ pub mod sink;
 pub(crate) mod sphere;
 
 pub use feed::{Fed, Feeder};
+
+/// A way a stored type says which features a value of it uses, given in its stored form (a
+/// list of media holding one: media); edge types offer them (`uses()` in their `mod.rs`),
+/// found by type. What a world uses follows from its members' values ([`World::features`]).
+#[derive(Clone, Copy)]
+pub struct Uses {
+    pub ty: std::any::TypeId,
+    pub features: fn(words: &[u32]) -> Vec<&'static str>,
+}
 
 /// A way to show values of one stored type as an image, given in their stored form with the
 /// extent of the grid they were written over; edge types offer them (`observers()` in their

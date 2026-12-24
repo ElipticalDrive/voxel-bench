@@ -106,6 +106,11 @@ fn measure(a: &[u32], b: &[u32], _: u32) -> Vec<Difference> {
         .collect()
 }
 
+/// A sky uses lighting: its light on faces, and itself where a ray meets nothing.
+pub(crate) fn uses() -> crate::Uses {
+    crate::Uses { ty: port("").ty, features: |_| vec![LIGHTING.name] }
+}
+
 /// A port carrying lights and sky: one element of nine words; in WGSL a `Lights`.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Lights>(name).category(Category::new(

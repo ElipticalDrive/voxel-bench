@@ -349,6 +349,19 @@ const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "
 /// The one word of an item (what it means is stated by its place in the list).
 const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
 
+/// Textures use textures where a face is mapped, and transparency where a face is mapped the
+/// share of light it lets through ([`TRANSMISSION`]).
+pub(crate) fn uses() -> crate::Uses {
+    let features = |words: &[u32]| -> Vec<&'static str> {
+        let t = Textures::of(words);
+        let mapped = |faces: &[[Option<Face>; 6]]| faces.iter().flatten().any(Option::is_some);
+        let through = t.data.iter().any(|d| d.key == key(TRANSMISSION) && mapped(&d.faces));
+        let pictured = mapped(&t.faces).then_some(TEXTURES.name);
+        pictured.into_iter().chain(through.then_some(crate::featured::TRANSPARENCY.name)).collect()
+    };
+    crate::Uses { ty: port("").ty, features }
+}
+
 /// A port carrying a world's textures, whatever the features (a reader taking them only with
 /// [`TEXTURES`] states so on its own port, optional: left unconnected, the graph does not use
 /// textures); stored, one word per item; its WGSL readers given `ray_query_side`.

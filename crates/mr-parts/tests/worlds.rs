@@ -1,8 +1,24 @@
 //! There is no default world: where several worlds feed an input's type and none is chosen, the
 //! feeder refuses, naming the input and the worlds; with one, it is taken. The tests choose
 //! their world by its settings (`mr_testing::tests_world`), so a world added, here one planted
-//! that sorts before every other, changes no test's world.
+//! that sorts before every other, changes no test's world. Every world of the library (each
+//! directory under `worlds/`, gathered by the build script: a world added is shown with no edit
+//! here) is shown by the one general program as its derived reference shows it, on the CPU and
+//! on the GPU, with the features its value uses requested and those the program lacks left out,
+//! said by name; transparency, which the general program lacks, by the program shading through
+//! surfaces letting light through, on every world using it.
+use std::collections::BTreeSet;
+use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
+
+use mr_core::Graph;
 use mr_parts::{Feeder, World};
+
+/// The general program every world is shown by.
+const PROGRAM: &str = "spine";
+
+/// The frame size every world is shown at, and the frames.
+const SIZE: [u32; 2] = [64, 40];
+const FRAMES: usize = 3;
 
 /// The planted world's settings: the tests' world's and one more, so it is not taken for it.
 const PLANTED: &[(&str, f64, &str)] = &[("size", 32.0, ""), ("edits", 0.0, ""), ("seed", 0.0, ""), ("planted", 0.0, "")];
@@ -76,5 +92,89 @@ fn every_world_feeds_the_same_values_twice_and_something_first() {
             }
         }
         assert!(something, "{name}: its feeds give nothing first");
+    }
+}
+
+/// `g` requesting at its views each feature it supports that `uses` holds and none other it
+/// supports; and the features `uses` holds that it does not support, left out.
+fn requesting(g: &Graph, uses: &BTreeSet<&'static str>) -> (Graph, Vec<&'static str>) {
+    let lib = mr_parts::library();
+    let (_, outputs) = mr_core::features::apply(g, &lib).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+    let supported: BTreeSet<&str> = outputs.iter().flat_map(|o| o.supported.iter().copied()).collect();
+    let mut made = g.clone();
+    for view in outputs.iter().flat_map(|o| &o.views) {
+        for f in &supported {
+            mr_testing::set_field(&mut made, view, f, Some(f64::from(u8::from(uses.contains(f)))));
+        }
+    }
+    (made, uses.iter().copied().filter(|f| !supported.contains(f)).collect())
+}
+
+/// World `name` at its small settings shown by `g`, on the CPU and on the GPU, against the
+/// reference derived from it: what failed, each saying where.
+fn shown(name: &str, world: &World, g: &Graph) -> Vec<String> {
+    let (g, left) = requesting(g, &world.features(world.small));
+    if !left.is_empty() {
+        println!("{name}: {} left out, {PROGRAM} lacks it", left.join(", "));
+    }
+    let (_, r) = mr_testing::reference_of(PROGRAM, &g).unwrap_or_else(|e| panic!("{e}"));
+    let mut gpu = g.clone();
+    mr_testing::on_gpu(&mut gpu, |_| true);
+    let mut failed = vec![];
+    for (on, g) in [("CPU", g), ("GPU", gpu)] {
+        let steps = mr_testing::rounding_bound(&mr_parts::library(), &g);
+        match mr_testing::as_reference_at(&g, &r, name, world.small, SIZE, FRAMES, steps) {
+            None => println!("{name} on the {on}: its devices cannot be opened here"),
+            Some(Err(e)) => failed.push(format!("{name} on the {on}: {e}")),
+            Some(Ok(())) => {}
+        }
+    }
+    failed
+}
+
+#[test]
+fn every_world_is_shown_by_the_general_program_as_its_reference_shows_it() {
+    let _keep = mr_core::Keep::new();
+    let (g, all) = (mr_testing::graph(PROGRAM), mr_parts::worlds());
+    let (next, failed) = (AtomicUsize::new(0), Mutex::new(vec![]));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(all.len());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                while let Some((name, world)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let said = shown(name, world, &g);
+                    failed.lock().unwrap_or_else(|e| e.into_inner()).extend(said);
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap_or_else(|e| e.into_inner());
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The program showing transparency, which [`PROGRAM`] lacks: shaded front to back through
+/// surfaces letting light through.
+const THROUGH: &str = "spine-transparency";
+
+/// Every world using transparency is shown by [`THROUGH`] as the reference derived from it
+/// shows it ([`mr_testing::reference_of`]), every frame, at its small settings and at its
+/// defaults with cells edited: every pixel's colour within the rounding bound its components
+/// state ([`mr_testing::rounding_bound`]; the front-to-back sums in f32 against the
+/// back-to-front ones in f64).
+#[test]
+fn transparency_is_shown_as_its_reference_on_every_world_using_it() {
+    let _keep = mr_core::Keep::new();
+    let (name, r) = mr_testing::reference_of(THROUGH, &mr_testing::graph(THROUGH)).unwrap_or_else(|e| panic!("{e}"));
+    let using: Vec<_> = mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")).collect();
+    assert!(!using.is_empty(), "no world uses transparency");
+    for (world, w) in using {
+        let mut edited = vec![("edits", 3.0), ("seed", 5.0)];
+        edited.retain(|e| w.settings.iter().any(|s| s.0 == e.0));
+        for settings in [w.small, &edited] {
+            match mr_testing::as_reference(THROUGH, &r, world, settings, SIZE, FRAMES) {
+                None => println!("{world}: its devices cannot be opened here"),
+                Some(r) => r.unwrap_or_else(|e| panic!("{world} against {name} at {settings:?}: {e}")),
+            }
+        }
     }
 }

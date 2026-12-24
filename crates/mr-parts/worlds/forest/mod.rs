@@ -198,5 +198,7 @@ pub fn world() -> crate::World {
 }
 
 impl crate::edges::the_world::Own for Shape {
+    const SMALL: &'static [(&'static str, f64)] =
+        &[("extent", 24.0), ("trees", 4.0), ("high", 12.0), ("canopy", 2.0)];
     const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
 }
