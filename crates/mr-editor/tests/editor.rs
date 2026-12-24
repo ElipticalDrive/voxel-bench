@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, Need, Program, graph::{EdgeSpec, End}};
+use mr_core::{Graph, Need, Program, graph::{EdgeSpec, End}, structure::Settings};
 use mr_editor::{command::Ask, editor::Editor};
 use mr_editor::session::Launch;
 use mr_editor::{
@@ -1464,6 +1464,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     assert_eq!(around.lines(), changes);
     let was = Was {
         path: Some("/some where/a.graph".into()),
+        settings: Settings::parse(["n=c", "n.place=gpu", "i.w=2.5"]).unwrap(),
         shown: true,
         layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folds: vec![(Item::Output("o".into()), true), (Item::Input("j".into()), false)] },
         around: around.clone(),

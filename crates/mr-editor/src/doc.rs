@@ -698,6 +698,8 @@ pub struct Document {
     /// takes it.
     hosted: Option<PathBuf>,
     source: Option<Source>,
+    /// Of a program: the settings its structure was given when it was opened.
+    settings: Settings,
     /// Of a program: its source's text.
     code: Option<Code>,
     /// Of a program run by its host: the canvas edited its structure since it was built.
@@ -957,9 +959,14 @@ impl Document {
         let (path, from) = if is_program(&path) && hosted.is_none() { (None, Some(path)) } else { (Some(path), None) };
         let stamp = hosted.as_deref().and_then(stamp);
         let code = code.map(|text| Code { saved: text.clone(), built: text.clone(), text, shipped: hosted.is_none(), stamp, ..Code::default() });
-        let mut doc = Document { path, from, content, hosted, source, code, ..Document::default() };
+        let mut doc = Document { path, from, content, hosted, source, settings: settings.clone(), code, ..Document::default() };
         doc.reshow();
         Ok(doc)
+    }
+
+    /// The settings it was opened with ([`Document::open_with`]).
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     /// Of a program, its source's text.
@@ -1118,9 +1125,9 @@ impl Document {
         Ok(doc)
     }
 
-    /// Of the program's source `path`, with `text` in place of its own, typed.
-    pub(crate) fn draft(path: &Path, text: &str) -> Result<Document, String> {
-        let mut doc = Document::open(path)?;
+    /// Of the program's source `path`, given `settings`, with `text` in place of its own, typed.
+    pub(crate) fn draft(path: &Path, settings: &Settings, text: &str) -> Result<Document, String> {
+        let mut doc = Document::open_with(path, settings)?;
         doc.type_code(&Typing::Text(text.into()))?;
         Ok(doc)
     }

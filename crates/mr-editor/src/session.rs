@@ -73,7 +73,7 @@ pub enum Launch {
 
 impl Default for Launch {
     /// This program as its subcommand `worker`, naming no renderer: it is handed the name of
-    /// the shipped program it runs.
+    /// the shipped program it runs and the structure to compile.
     fn default() -> Launch {
         Launch::Process(|options| {
             let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
@@ -805,7 +805,8 @@ pub struct Session {
     /// Of a source, whether the program compiled last was not handed the graph shown (it could
     /// not be: [`Worker::start_graph`]), its knobs set on its own structure.
     unhanded: bool,
-    /// Of a shipped program: its name, all a worker process started by [`Launch`] is handed.
+    /// Of a shipped program: its name, handed a worker process started by [`Launch`] with the
+    /// structure shown.
     shipped: Option<String>,
     /// How its renderers are started: its reference's too, where the code of its components is.
     launch: Launch,
@@ -987,7 +988,7 @@ impl Session {
     }
 
     /// Starts the shipped program `program`, whose structure is `graph`, running: in a worker
-    /// process ([`Launch::Process`]) by its name.
+    /// process ([`Launch::Process`]) handed its name and that structure.
     pub fn shipped(name: &str, program: &str, graph: &Graph, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         let mut s = Session::new(name, graph, mr_parts::library(), around, drive, leaving);
         s.shipped = Some(program.into());
@@ -1076,7 +1077,13 @@ impl Session {
                 (Box::new(Renderer::start(name, move || Program::compile_with(&graph, &lib, options))), vec![])
             }
             (None, Launch::Process(command)) => match (command(&options), &self.shipped) {
-                (Ok(command), Some(program)) => (Box::new(Worker::start(name, command, program)), vec![]),
+                // The structure shown, as opened with its settings and set live since, compiled
+                // with the library the program of that name assembles. A shipped program's graph
+                // holds nothing only the system sets.
+                (Ok(command), Some(program)) => match Worker::start_graph(name, command, program, &self.graph) {
+                    Ok(worker) => (Box::new(worker), vec![]),
+                    Err(e) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
+                },
                 // No worker started: the renderer's failure, said as any other is.
                 (Err(e), _) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
                 (_, None) => {

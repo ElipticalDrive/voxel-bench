@@ -840,8 +840,8 @@ impl Editor {
     /// Opens a graph as it was; its number.
     pub(crate) fn reopen(&mut self, was: &Was) -> Result<u64, String> {
         let mut doc = match (&was.text, &was.path) {
-            (Some(text), Some(path)) => Document::draft(path, text)?,
-            (None, Some(path)) => Document::open(path)?,
+            (Some(text), Some(path)) => Document::draft(path, &was.settings, text)?,
+            (None, Some(path)) => Document::open_with(path, &was.settings)?,
             (_, None) => return Err("it had no file".into()),
         };
         doc.layout = was.layout.clone();

@@ -184,6 +184,23 @@ fn a_source_opened_with_settings_keeps_them_in_every_worker_started_for_it() {
     leaving.wait();
 }
 
+/// A program opened with settings is there again the next time with them.
+#[test]
+fn what_is_kept_of_a_program_holds_its_settings() {
+    let ctx = egui::Context::default();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-kept");
+    let _ = fs::remove_dir_all(&dir);
+    let start = || App::kept(&[], None, dir.clone(), Launch::TestThread);
+    let mut app = start();
+    common::make(&mut app.editor, &["open spine walk=brute_walk"]);
+    let was = app.editor.shown().unwrap().doc.graph().clone();
+    assert!(was.nodes.iter().any(|n| n.component == "brute_walk"));
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    drop(app);
+    assert_eq!(*start().editor.shown().unwrap().doc.graph(), was);
+}
+
 /// The line (from 1) of `text` holding `what`.
 fn line(text: &str, what: &str) -> u32 {
     text.lines().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no line holds {what}")) as u32 + 1

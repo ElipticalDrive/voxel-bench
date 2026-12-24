@@ -44,11 +44,13 @@ fn child() {
     if env::var(CHILD).is_err() || !worker::asked_to_serve() {
         return;
     }
-    worker::serve(|name| {
-        let made = mr_parts::program(name).ok_or(format!("no shipped program {name}"))?.assembled()?;
+    let assembled = |name: &str| mr_parts::program(name).ok_or(format!("no shipped program {name}"))?.assembled();
+    let by_name = move |name: &str| {
+        let made = assembled(name)?;
         Program::compile_with(&made.graph, &made.library, Options::default()).map_err(Unmade::from)
-    })
-    .unwrap();
+    };
+    let handed = move |name: &str, graph: &Graph| Program::compile_with(graph, &assembled(name)?.library, Options::default()).map_err(Unmade::from);
+    worker::serve_given(by_name, handed).unwrap();
 }
 
 /// This test binary started as a worker process ([`child`]).
@@ -605,8 +607,13 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
     e.push(row(&lines(&e, mr_testing::world(&g)), "paused").set(Some(1.0)));
     assert!(e.frame().is_empty() && e.held);
     tried(&mut e, &here, "the world held");
-    // The shipped program run in a worker process by its name gives the same frame.
+    // The shipped program run in a worker process gives the same frame, and opened with
+    // settings the frame of the structure they give, not the program's own.
     assert!(settled(&mut shipped_by("spine", IN_PROCESS), SIZE) == here, "in a process");
+    let set = "spine shade=sky_shade";
+    let there = settled(&mut shipped_by(set, IN_PROCESS), SIZE);
+    assert!(there == settled(&mut shipped_by(set, Launch::TestThread), SIZE), "{set} in a process");
+    assert!(there != here, "{set} shows what the spine does");
 }
 
 #[test]
@@ -642,7 +649,7 @@ fn options_compile_anew_and_a_worker_process_runs_alike() {
     make(&mut e, &["option fuse -"]);
     done(&mut e);
     let thread = alike(open(&e).session.status().unwrap());
-    // The shipped program in a worker process, handed its name: the same frames, the same
+    // The shipped program in a worker process, handed its structure: the same frames, the same
     // report.
     let mut t = shipped_by("spine", IN_PROCESS);
     done(&mut t);

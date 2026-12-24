@@ -20,6 +20,8 @@ use std::{
 
 use mr_parts::flown::Pose;
 
+use mr_core::structure::Settings;
+
 use crate::{
     boundary::{Around, Change},
     command,
@@ -120,6 +122,8 @@ pub fn read_sections(text: &str) -> Result<BTreeMap<String, bool>, String> {
 pub struct Was {
     /// Its file, if it has one.
     pub path: Option<PathBuf>,
+    /// The settings its program was opened with.
+    pub settings: Settings,
     /// It was the one shown.
     pub shown: bool,
     pub layout: Layout,
@@ -134,7 +138,8 @@ impl Was {
         // A copy of a Rust program is opened from it again.
         let from = o.doc.from.as_ref().filter(|f| is_program(f));
         let path = o.doc.path.as_ref().or(from).map(|p| kept_as(p));
-        Was { path, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
+        let settings = o.doc.settings().clone();
+        Was { path, settings, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
     }
 
     /// Its lines, without its text.
@@ -143,6 +148,9 @@ impl Was {
             Some(p) => format!("graph {}\n", p.display()),
             None => "graph\n".into(),
         };
+        if !self.settings.is_empty() {
+            out += &format!("given {}\n", self.settings.words().join(" "));
+        }
         if self.shown {
             out += "shown\n";
         }
@@ -166,6 +174,7 @@ impl Was {
     fn line(&mut self, line: &str) -> Result<(), String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words.as_slice() {
+            ["given", set @ ..] => self.settings = Settings::parse(set.iter().copied())?,
             ["shown"] => self.shown = true,
             ["at", i @ .., x, y] => self.layout.place(command::item(i)?, command::place(x, y)?),
             [on @ ("folded" | "opened"), i @ ..] => self.layout.fold(command::item(i)?, *on == "folded"),
