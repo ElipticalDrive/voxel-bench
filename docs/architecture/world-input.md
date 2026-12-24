@@ -35,9 +35,13 @@
   take into account.
   What arrives at a point of a surface is no light of the world but a result a node computes,
   as hits and colours are, and may travel on an edge (owner, 2026-12-24). So a shading takes
-  from other nodes how much of a light is seen from a point (a share, one number from 0 to 1)
-  and the light arriving there from other surfaces, so that any shadow technique goes with any
-  bounce technique: N + M techniques, not N x M.
+  from other nodes how much of a light is seen from a point (a share, from 0 to 1) and the
+  light arriving there from other surfaces, so that any shadow technique goes with any bounce
+  technique: N + M techniques, not N x M.
+  Coloured shadows are a feature (owner, 2026-12-24): a share is one number, and one per colour
+  where the feature is requested, so both exist and what is not requested costs nothing.
+  **◇** The feature concerns the share, not the shading's colour, and a share technique that
+  does not support it is refused where it is requested, as with any feature.
   The part holds a list of lights; a sun is a direction light with an angular size in it, and
   sunlight is no concept within the graph.
   A light's size is one feature, extent, stated by the view beside lighting and read only by
@@ -46,8 +50,11 @@
   point. A view asking it is refused for a graph holding any reader that sees lights only at
   their centre, a medium included.
   Bounced light and ambient occlusion are features of the one shading by the world's lights,
-  as a light's size is, not meanings of their own; where both are asked, only the bounces are
-  rendered (owner, 2026-12-23).
+  as a light's size is, with no shading type of their own; where both are asked, only the
+  bounces are rendered (owner, 2026-12-23).
+  Ambient occlusion is a share of its own (owner, 2026-12-24): how open the sky is at a point,
+  from 0 to 1, with its own node type and reference. It is no part of the light arriving from
+  other surfaces.
   The picture always follows the threshold of faint lights, the reference too, with no toggle
   for whether it does; the view requests the threshold, a tunable number on a logarithmic knob
   (owner, 2026-12-23). **◇** Its unit is stops below the view's white.

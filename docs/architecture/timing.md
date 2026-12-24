@@ -86,8 +86,13 @@ Edges may run in both directions and form cycles.
     one value ahead and nothing queues. How many values may wait is a knob of the edge: the
     use of memory is the user's to control (owner, 2026-11-30).
   - When a switch of a feature (see [Features](features.md)) changes which nodes a section
-    holds, it is another section: it starts fresh, and its finished values still waiting to be
-    read are lost (owner, 2026-12-24).
+    other than the main one holds, it is another section: it starts fresh, and its finished
+    values still waiting to be read are lost (owner, 2026-12-24).
+  - The main section, the one the program itself runs, keeps its state when a switch changes
+    its nodes, except state that must be reset because it is related to what the switch
+    changed (owner, 2026-12-24). **◇** State is reset where the node holding it now takes a
+    value from other nodes than before (a history of a colour now made otherwise); a loaded
+    world stays.
   - Where the source of an asynchronous edge is joined to the graph's outputs, the frame
     itself is the producer: each value it finishes reaches the input in the next frame (as
     over a late edge, without the reset on a change of size) (owner, 2026-11-30).

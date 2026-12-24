@@ -38,7 +38,8 @@
   transparency needs no textures (owner, 2026-12-23).
   **◇** What passes is the number times the texture's share, per colour, so a coloured pane
   colours the light; where no texture is mapped it is the number. A ray towards a light is
-  reduced by what each surface it meets lets through, as the eye's is.
+  reduced by what each surface it meets lets through, as the eye's is; whether the light's share
+  keeps that per colour is the feature of coloured shadows ([The world's input](world-input.md)).
   Every mesh states coordinates into the same map for each corner of its triangles, never
   optional (owner, 2026-12-08). Textures on meshes are a feature of their own (owner,
   2026-12-07): the coordinates are a part of the triangles type held only with that feature;
@@ -66,7 +67,7 @@
   its own combination of the set: the present one and those a single switch away, never every
   combination. **◇** A switch chooses between compiled paths, so no hot path carries a flag for
   it (see [Speed](speed.md)): the program compiled for the combination switched to takes over
-  what runs (a section whose nodes change starts fresh: [Timing](timing.md)). A switchable feature
+  what runs (what becomes of a section's state: [Timing](timing.md)). A switchable feature
   may be built in as long as it costs nothing while the program runs; a reasonable growth of the
   build is not counted as a cost (owner, 2026-12-23).
 - A renderer supports as many features as fit within a reasonable size, not every feature there

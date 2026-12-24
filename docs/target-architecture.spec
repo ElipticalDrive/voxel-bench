@@ -331,11 +331,14 @@ G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it sto
 G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no lighting part"
 G8k o:12-08 never "an edge type for lights"   -- lights (what shines) reach a node only as the world edge's lighting part
 G8u o:12-24 may "what arrives at a point of a surface is a result a node computes, as hits and colours are, and travels on an edge; lights do not [G8q]"
-G8v o:12-24 must "a shading takes from other nodes the share of a light seen from a point (one number from 0 to 1) and the light arriving from other surfaces, so any shadow technique goes with any bounce technique: N + M, not N x M"
+G8v o:12-24 must "a shading takes from other nodes the share of a light seen from a point (from 0 to 1) and the light arriving from other surfaces, so any shadow technique goes with any bounce technique: N + M, not N x M"
+G20 o:12-24 must "coloured shadows are a feature: a light's share is one number, and one per colour where the feature is requested; what is not requested costs nothing [F4]"
+G20a p must   "a share technique not supporting coloured shadows is refused where they are requested, as with any feature; the feature concerns the share, not the shading's colour"
+G20b o:12-24 must "ambient occlusion is a share of its own, how open the sky is at a point, from 0 to 1, with its own node type and reference; it is no part of the light arriving from other surfaces"
 G8q o:12-23 must "the world is the only distributor of lights; a node may stand as a filter taking the lights and giving a new, pruned version of them, or the list of the ids of the lights taken into account"
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
 G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
-G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, not meanings of their own; where both are asked only the bounces are rendered"
+G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, with no shading type of their own; where both are asked only the bounces are rendered"
 G8r o:12-23 must "the picture, the reference too, always follows the threshold of faint lights, with no toggle for it; the view requests the threshold, a tunable number on a logarithmic knob"
 G8s p is  "the threshold's unit is stops below the view's white"
 G8t p is  "a light counts at a point where its strength there reaches the threshold; leaving out lights that nowhere reach it changes nothing in the picture"
@@ -398,7 +401,9 @@ G17d o:11-30 must all e: Edge | fails(producer(e)) => fails(compiled(g))   -- wi
 G18 o:11-30 must all e: Edge | "the producer starts its next value only once the frame took the last"
 G18a o:11-30 default all e: Edge | queue(e) = 0               -- one value ahead, nothing queues
 G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the edge: memory is the user's to control
-G17e o:12-24 must "a feature switch changing which nodes a section holds makes another section: it starts fresh, and finished values still waiting to be read are lost"
+G17e o:12-24 must "a feature switch changing which nodes a section other than the main one holds makes another section: it starts fresh, and finished values still waiting to be read are lost"
+G17f o:12-24 must "the main section, the one the program itself runs, keeps its state when a switch changes its nodes, except state that must be reset as related to what the switch changed"
+G17g p  must   "state is reset where the node holding it now takes a value from other nodes than before (a history of a colour now made otherwise); a loaded world stays"
 
 G18c o:11-30 is "where the source of an asynchronous edge is joined to the graph's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
 G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
@@ -1005,7 +1010,7 @@ F2o o:12-22 is  "texture read footprints are a feature; a footprint of zero widt
 F2k o:12-08 is  "textures are data as well as images: a texture of the map may describe a property of a material (the share of light it lets through) as well as an image mapped on a block's face"
 F2r p  must "the most samples along a footprint's long axis (anisotropic filtering) is a knob of the view, 1 being one sample; no shader names a filter; the one read of materials holds it, references read through the same filter, and a test of its own checks the filter against the exact mean over the footprint"
 F2q o:12-23 must "the share of light a material lets through is a plain number of the material, which a texture may refine; transparency needs no textures"
-F2s p  must "what passes a surface is its material's number [F2q] times its texture's share, per colour, the number alone where no texture is mapped; a ray towards a light is reduced by it at each surface met, as the eye's ray is"
+F2s p  must "what passes a surface is its material's number [F2q] times its texture's share, per colour, the number alone where no texture is mapped; a ray towards a light is reduced by it at each surface met, as the eye's ray is"   -- per colour in a share: [G20]
 F2j o:12-07 is  "textures on meshes are a feature of their own: the corners' coordinates into the texture map [F2m] are a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F2m o:12-08 must "every mesh states coordinates into the texture map for each corner of its triangles, never optional; so a hit, on a block or a mesh, always has a place in the texture map"
 F2n o:12-08 must "textures requested are met wherever the graph can do them: a world stating no textures counts as one whose every texture is its material's plain colour and is rendered with plain colours; only a graph that cannot do textures makes the request invalid"
@@ -1017,7 +1022,7 @@ F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bou
 F4a o:12-22 must "a pipeline supporting a set of features has a way to switch some or all of them on and off without recompiling, so they can be tried out"   -- stated as probable
 F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as long as they are bounded"
 F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline, by knobs of the view; its paths are kept compiled as programs each folded for its combination: the present one and those a single switch away, never every combination"
-F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]; a section whose nodes change starts fresh [G17e]
+F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]; what becomes of a section's state [G17e, G17f]
 F4e o:12-23 may "a switchable feature is built in as long as it costs nothing while the program runs; a reasonable growth of the build is no cost"
 F4f o:12-23 is   "a renderer supports as many features as fit a reasonable size; a shader may serve several purposes as long as a feature that is off costs nothing"
 F4g p  must "that a feature that is off costs nothing is measured, not assumed"
