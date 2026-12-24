@@ -131,7 +131,7 @@ P9a o:11-29 may  "compilation bends the rules" only when "correctness is guarant
 # confirms is written into Philosophy (and its rules here).
 
 ## Vocabulary
-sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Role, Frame, Batch
+sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Frame, Batch
 sort Input < Port, Output < Port, InputNode < Node, OutputNode < Node
 fn component : Node -> Component
 fn nodes : Structure -> {Node}
@@ -148,10 +148,8 @@ fn type : Any -> EdgeType                 -- of a port or of an edge
 fn timing : Edge -> Timing
 fn devices : Any -> {Device}              -- of a kernel, of a node
 fn apis : Device -> {Api}
-fn role : Any -> Role                     -- of a node type
 fn idealness : (Any, Any) -> Percent      -- of a result against a reference's result
 rel has_control(Any)                      -- decides itself when it runs
-rel behaviour(Role)
 rel requested(Frame)
 enum Hardware = Rasteriser | RayQueries
 
@@ -177,8 +175,6 @@ O12 o  is     all k: Kernel | k = "a region of separate executive control" and c
 O12a p is     all b: Batch | b = "consecutive calls on one engine holding words, driven from its device; its checks are made once at its end"  -- not a unit of the topology
 O13 o  is     all g: Gate | g = "a simulated gap between domains, placed on an edge"
 O13a o must   "a kernel places control; a gate simulates a gap for data; either exists without the other"
-O14 o:12-01 is all r: Role | r = "a group of node types for people (menus, documents, the editor)" and not behaviour(r)
-O14a o:12-01 is all c: Component | role(c) = role(node_type(c))  -- storage, shading, walk, ..; of the type, shared by its components
 O15 o:12-21 never knows(System, Frame)                      -- no system-wide frame; before: "one output set of data"
 O15b p is     "an older line's frame is one value of the group its outputs travel in; the previous frame that group's value before it"
 O18 o:12-21 is "a program: Rust code building a structure of parts, values and units through the library's API, by hand or generated"
@@ -841,7 +837,7 @@ Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)         
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
 Q9k o:12-23 never some t: NodeType | "an existing node type covers the job of t"   -- no two types are redundant
-Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): its reference, or one compared with it") and "the checks act on the stated value, never on the name of c, and it is not a role"
+Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): its reference, or one compared with it") and "the checks act on the stated value, never on the name of c"
 Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
 Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
 Q9h o:12-01 must "a node type is declared as a library part in one place: its named inputs and outputs with their edge types and the form of its nodes' metadata (fields, each with allowed values); a component states its type and takes its ports from it; a component whose code does not fit that type or whose metadata does not fit the form is refused with a plain message"

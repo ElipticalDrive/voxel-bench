@@ -69,5 +69,4 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 | **Reference** | A guaranteed-correct technique a result is compared with. |
 | **Ideal-ness** | The degree, as a percentage, to which a result matches what a guaranteed-correct reference gives. |
 | **Record** | Stored results that tests compare against. |
-| **Role** | A group of node types (storage, shading, walk, ...) for people: menus, documents, the editor. It belongs to the node type, so every component of that type shares it (owner, 2026-12-01). Roles have no behaviour in the system. |
 | **Frame** | Retired: no concept of the system (owner, 2026-12-21; see [Timing](timing.md)). Before 2026-12-21: one output set of data, a new one requested when the previous one finished. |

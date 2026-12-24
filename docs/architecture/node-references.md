@@ -15,7 +15,7 @@
   where no existing one covers the job: no two types are redundant (owner, 2026-12-23).
 - What a component is within its node type (the type's reference, or one compared with it)
   is a value the component itself states. The checks act on that value, never on the
-  component's name, and it is not a role (owner, 2026-12-01).
+  component's name (owner, 2026-12-01).
 - A node type defines a set of metadata present in every node of that type, describing
   what each one is; whether a node is a reference lives there. The node type describes the
   form of that metadata, and each node has its own value of it (owner, 2026-12-01).
