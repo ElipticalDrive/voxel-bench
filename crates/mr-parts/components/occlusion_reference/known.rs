@@ -43,7 +43,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb
     let hits = crate::edges::ray_query::laid::of(&hits);
     let list: materials::Value = Arc::new(vec![Material { colour: *ONE }]);
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
-    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![SUN]) as lights::Value), given(cam), given(query), given(Arc::new(Textures::default()) as pictures::Value)];
+    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![SUN]) as lights::Value), given(cam), given(query), given(Arc::new(Textures::default()) as pictures::Value), None];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
 

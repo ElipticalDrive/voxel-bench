@@ -53,6 +53,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb
             given(cam.clone()),
             given(query.clone()),
             given(Arc::new(Textures::default()) as pictures::Value),
+            None,
         ],
         expect: vec![Some(Expect::stored(want.clone()))],
     };
