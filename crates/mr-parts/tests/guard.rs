@@ -12,7 +12,7 @@
 //! repository's. Names no component: the technique is found by its type and functions.
 
 use mr_core::check::{Sampling, check};
-use mr_core::guard::{Records, Verdict, beyond, failures, key, unstated, within};
+use mr_core::guard::{Judged, Records, Verdict, beyond, failures, key, unstated, within};
 use mr_core::{Component, Library, Loss};
 use mr_parts::planted::Dropping;
 use mr_testing::plantable;
@@ -289,8 +289,9 @@ fn a_recorded_key_no_longer_given_fails_until_recorded_anew() {
 }
 
 /// The record is a file per component: the repository's reads back file by file as written,
-/// and one written into a directory holds each component's keys in its own file, rewrites
-/// only what changed and removes the file of a component left with no key.
+/// holding no key below 100 % of a component stating no loss, and one written into a directory
+/// holds each component's keys in its own file, rewrites only what changed and removes the file
+/// of a component left with no key.
 #[test]
 fn a_record_is_a_file_per_component() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
@@ -303,6 +304,9 @@ fn a_record_is_a_file_per_component() {
         files += 1;
     }
     assert!(files > 1 && all.scores.len() >= files);
+    let kept = all.scores.iter().map(|(key, was)| Judged { key: key.clone(), now: Some(was.clone()), was: None, verdict: Verdict::Equal, beyond: None, unfed: None });
+    let unsaid = unstated(&mr_parts::library(), &kept.collect::<Vec<_>>());
+    assert!(unsaid.is_empty(), "{}", unsaid.join("\n"));
     let text = "a vs b (x)\thits\t3/4\na vs c (x)\thits\t4/4\nb vs c (y)\thits\t1/4\n";
     let r = Records::parse(text).unwrap();
     let out = std::env::temp_dir().join(format!("mr-records-{}", std::process::id()));
