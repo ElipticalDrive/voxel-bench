@@ -550,6 +550,22 @@ fn fed(g: &mut Graph, lib: &Library, into: &str, c: &Component, but: Option<usiz
     }
 }
 
+/// Every input of node `into` of `c` fed by the first generator the library has giving its
+/// type, node `INTO_i{K}` for input K, and so on, each generator's inputs fed alike.
+fn fed_whole(g: &mut Graph, lib: &Library, into: &str, c: &Component) {
+    for (i, input) in c.inputs.iter().enumerate() {
+        let (from, made, port) = mr_core::meta::meanings(lib)
+            .into_iter()
+            .filter(|(_, _, m)| *m == Some(Meaning::Generator))
+            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.typed() == input.typed()).map(|o| (n, c.clone(), o.name)))
+            .unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
+        let id = format!("{into}_i{i}");
+        g.nodes.push(node_of(&id, from));
+        g.edges.push(link(&format!("{id}.{port}"), &format!("{into}.{}", input.name)));
+        fed_whole(g, lib, &id, &made);
+    }
+}
+
 /// A graph of the one unit `k`, on the device `device`.
 fn on_device(device: &str) -> Graph {
     Graph { topology: Topology { units: vec![UnitSpec::on("k", &[device])], default: None }, ..Graph::default() }
@@ -573,7 +589,7 @@ fn three_frames(lib: &Library, g: &Graph) -> Option<Vec<Shown>> {
 
 fn probed(
     lib: &Library,
-    (generator, port): (&str, &str),
+    (generator, made, port): (&str, &Component, &str),
     (name, probe): (&str, &Component),
     at: usize,
     unit: &str,
@@ -581,6 +597,8 @@ fn probed(
     let mut g = on_device(unit);
     g.nodes.extend([node_of("g", generator), in_k("p", name)]);
     g.edges.push(link(&format!("g.{port}"), &format!("p.{}", probe.inputs[at].name)));
+    // A generator made from other types' values (a ray query of a volume) is fed by theirs.
+    fed_whole(&mut g, lib, "g", made);
     fed(&mut g, lib, "p", probe, Some(at));
     show(&mut g, "out", &format!("p.{}", probe.outputs[0].name));
     three_frames(lib, &g)
@@ -609,7 +627,7 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
                 .find_map(|(n, p, _)| Some((*n, p, p.inputs.iter().position(|i| i.typed() == port.typed())?)))
                 .expect("a probe of the generator's open type");
             found += 1;
-            let on = |unit| probed(&lib, (generator, port.name), (name, probe), at, unit);
+            let on = |unit| probed(&lib, (generator, c, port.name), (name, probe), at, unit);
             let native = on("cpu").expect("the CPU");
             let Some(gpu) = on("gpu") else {
                 eprintln!("SKIPPED: {generator} on the GPU");
@@ -2151,6 +2169,15 @@ fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Li
     (name, api, broken, mended, provider)
 }
 
+/// `l` with technique `name`'s first input listing the generators `first` before its own.
+fn listing_first(l: &mut Library, name: &str, first: &[&'static str]) {
+    let entry = l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed");
+    let mut c = (entry.1)();
+    let own = c.inputs[0].generators;
+    c.inputs[0].generators = Box::leak(first.iter().chain(own).copied().collect::<Vec<_>>().into_boxed_slice());
+    entry.1 = mr_core::component_maker(move || c.clone());
+}
+
 /// The technique [`fed_by_a_generator`] picks is the same with a copy of a technique listed first
 /// whose first input no generator gives (one the rule of order alone would pick, its provider a
 /// part with inputs of its own).
@@ -2205,6 +2232,7 @@ fn a_fault_found_one_way_is_not_hidden_by_a_way_not_reachable_here() {
         }
         let c = planted.clone();
         l.components_mut().insert(0, ("planted_unreachable", mr_core::component_maker(move || c.clone())));
+        listing_first(&mut l, name, &["planted_unreachable"]);
         l
     };
     let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
@@ -2262,9 +2290,11 @@ fn a_way_that_does_not_fit_is_set_aside_only_beside_one_not_reachable_here() {
             l.components_mut().retain(|(_, m)| !gives(&m()));
         }
         let planted = [("planted_codeless", codeless.clone())].into_iter().chain(unreachable.then(|| ("planted_unreachable", unopened.clone())));
+        let names: Vec<&'static str> = planted.clone().map(|(n, _)| n).rev().collect();
         for (n, c) in planted {
             l.components_mut().insert(0, (n, mr_core::component_maker(move || c.clone())));
         }
+        listing_first(&mut l, name, &names);
         l
     };
     let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };

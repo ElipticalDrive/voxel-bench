@@ -540,23 +540,20 @@ pub struct Branch {
 
 impl Branch {
     /// `lib` with the technique broken or mended, and of the parts giving the type only the
-    /// two, first in the library, the one offering first or second.
+    /// two, made generators its input lists, the one offering first or second.
     pub fn library(&self, lib: &Library, broken: bool, offering_first: bool) -> Library {
         let mut l = lib.clone();
-        let c = if broken { self.broken.clone() } else { self.mended.clone() };
+        let mut c = if broken { self.broken.clone() } else { self.mended.clone() };
+        let order = if offering_first { [self.offering, self.plain] } else { [self.plain, self.offering] };
+        for input in c.inputs.iter_mut().filter(|i| i.name == self.input) {
+            input.generators = Box::leak(Box::new(order));
+        }
         l.components_mut().iter_mut().find(|(n, _)| *n == self.name).expect("listed").1 = mr_core::component_maker(move || c.clone());
         let ty = self.ty;
-        let mut kept = vec![];
-        l.components_mut().retain(|(n, m)| {
-            let keep = *n == self.offering || *n == self.plain;
-            if keep {
-                kept.push((*n, m.clone()));
-            }
-            keep || *n == self.name || !m().outputs.iter().any(|o| o.ty == ty)
-        });
-        kept.sort_by_key(|(n, _)| (*n == self.offering) != offering_first);
-        for (k, part) in kept.into_iter().enumerate() {
-            l.components_mut().insert(k, part);
+        l.components_mut().retain(|(n, m)| *n == self.offering || *n == self.plain || *n == self.name || !m().outputs.iter().any(|o| o.ty == ty));
+        for (_, m) in l.components_mut().iter_mut().filter(|(n, _)| order.contains(n)) {
+            let made = mr_core::Component { meta: &[("is", "generator")], ..m() };
+            *m = mr_core::component_maker(move || made.clone());
         }
         l
     }

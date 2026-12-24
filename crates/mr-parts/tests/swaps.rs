@@ -6,8 +6,8 @@
 //! where its type's reference stands, set as its policy for the API it runs in says
 //! (`mr_core::check::policy`); where every node score recorded of it against that reference at
 //! the placement it ran at is exact (`records/node-scores/`), the graph's outputs must be equal.
-//! A reference, generator, probe or a technique of a source (whose reference checks a contract)
-//! only compiles and runs. One context per type, not every node of every graph: a component's
+//! A reference, probe or a technique of a source (whose reference checks a contract) only
+//! compiles and runs; a generator, feeding graphs from outside, never stands in one. One context per type, not every node of every graph: a component's
 //! swaps are its own, a new graph adds none unless it holds a type no other does. (A technique
 //! against its reference on sampled inputs at every placement: references.rs; every shipped
 //! graph run as a whole: pipeline.rs.) Names no component and no node: they are found by their
@@ -153,7 +153,7 @@ struct Tally {
     compared: usize,
     /// Of those, exact by their records, so their outputs had to be equal.
     exact: usize,
-    /// Swaps that only ran (references, generators, probes, techniques of sources).
+    /// Swaps that only ran (references, probes, techniques of sources).
     ran: usize,
     /// Swaps that lack only code for their place.
     lacking: usize,
@@ -197,7 +197,8 @@ fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally 
 fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&str, &Graph, usize), only: Option<&str>, t: &mut Tally) {
     let Some(was) = made.part(&g.nodes[at].component) else { return };
     let Some(ty) = made.type_name(was) else { return };
-    for q in made.of_type(ty).filter(|q| only.is_none_or(|o| o == q.name)) {
+    // A generator sharing a technique's declaration has its type, but stands outside graphs.
+    for q in made.of_type(ty).filter(|q| q.meaning != Some(Meaning::Generator) && only.is_none_or(|o| o == q.name)) {
         let mut seen = vec![];
         one(lib, made, records, (file, g, at, &was.component), q, t, &mut seen);
         for place in mr_core::check::placements(lib, &q.component) {
