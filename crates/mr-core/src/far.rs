@@ -17,7 +17,9 @@
 //! number of bytes and nothing else. The caller names the machine it is to be (a name of the
 //! program) and, per edge leaving it, the parts of its type the value holds here (what the
 //! readers here read, [`crate::parts`]); the far side runs the nodes of that machine's units
-//! only, each edge leaving them an output of its own asking those parts ([`cut`]), and states
+//! only, each edge leaving them an output of its own asking those parts ([`cut`]; one of a type
+//! of members an output per member held, `NAME.PART`, both ends naming it by one rule,
+//! [`output_names`]), and states
 //! what it runs (its cut and the library as far as the cut uses it, the code of its components
 //! too as the build derived it, [`identity`]): a caller whose program puts other nodes there, or
 //! whose components there run other code, is refused before the first value, naming the machine
@@ -229,6 +231,33 @@ pub(crate) fn output_name(graph: &Graph, k: usize) -> String {
     let shown = format!("{} -> {}", e.from, e.to);
     if same == 0 { shown } else { format!("{shown} ({})", same + 1) }
 }
+
+/// Per edge of `traced` (a graph with its members traced, [`crate::members`]; `split_of`, per
+/// edge, the edge of `featured` it is made from), the name of the output a far side gives for
+/// it where it leaves the far side's nodes, and the member it is: by one rule for both ends, the
+/// name of the edge it is made from ([`output_name`] in `featured`, as the far side's graph has
+/// it), and where it is the member `PART` of a type of members (its reader's port `PORT.PART`
+/// where that edge's is `PORT`), `NAME.PART`, as the far side's output of that type stands as its
+/// members held. A member's: (that name, (the whole's name, the member)).
+pub(crate) fn output_names(featured: &Graph, traced: &Graph, split_of: &[usize]) -> Vec<OutputName> {
+    let mut names = vec![];
+    for (k, e) in traced.edges.iter().enumerate() {
+        let Some(given) = split_of.get(k).and_then(|&j| Some((j, featured.edges.get(j)?))) else {
+            names.push((output_name(traced, k), None));
+            continue;
+        };
+        let whole = output_name(featured, given.0);
+        match e.to.port.strip_prefix(given.1.to.port.as_str()).and_then(|p| p.strip_prefix('.')) {
+            Some(part) => names.push((format!("{whole}.{part}"), Some((whole, part.to_string())))),
+            None => names.push((whole, None)),
+        }
+    }
+    names
+}
+
+/// The name of a far side's output, and where it is a member, the whole's and the member's
+/// ([`output_names`]).
+pub(crate) type OutputName = (String, Option<(String, String)>);
 
 /// The machine of node `node` of `graph` (an input node's is this one).
 pub(crate) fn machine_of<'g>(graph: &'g Graph, node: &str) -> &'g crate::Machine {

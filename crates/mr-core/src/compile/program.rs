@@ -277,10 +277,12 @@ impl Program {
             refused.add(wrong);
             let lib = &*made_with;
             let joined = crate::groups::joins(&featured, &traced, &split_of);
+            // The name each edge leaving a far machine has there.
+            let far_names = if far.is_empty() { vec![] } else { crate::far::output_names(&featured, &traced, &split_of) };
             let featured = traced;
             let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
             let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
-            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, &far));
+            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&far, &far_names)));
             let together = gated.together(&joined);
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());

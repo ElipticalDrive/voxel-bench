@@ -408,13 +408,14 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 /// machine ([`crate::far`]), before the gates it states; one between two nodes of the same far
 /// machine is run there; the far machines' nodes are left out. `identities`: per far machine,
 /// what this program puts there ([`crate::far::identity`]); the edge's value is asked there
-/// holding the parts it holds here.
+/// holding the parts it holds here, by the name `names` gives it, per edge
+/// ([`crate::far::output_names`]; a member's asked of the whole as the member and its parts).
 pub(crate) fn expand(
     graph: &Graph,
     lib: &Library,
     force: bool,
     inputs: &[crate::input::Input],
-    identities: &[(String, String)],
+    (identities, names): (&[(String, String)], &[crate::far::OutputName]),
 ) -> (Expanded, Vec<Invalid>) {
     let mut out = Expanded {
         graph: Graph {
@@ -550,8 +551,21 @@ pub(crate) fn expand(
                     s
                 }
             };
-            let output = crate::far::output_name(graph, of);
-            session.lock().unwrap_or_else(|e| e.into_inner()).0.push((output.clone(), held_parts(&port)));
+            let (output, member) = names.get(of).cloned().unwrap_or_else(|| (crate::far::output_name(graph, of), None));
+            let mut shared = session.lock().unwrap_or_else(|e| e.into_inner());
+            let asked = &mut shared.0;
+            match member {
+                None => asked.push((output.clone(), held_parts(&port))),
+                // The whole asked to hold the member, and in it what the member holds.
+                Some((whole, part)) => {
+                    let held = std::iter::once(part.clone()).chain(held_parts(&port).into_iter().map(|p| format!("{part}.{p}")));
+                    match asked.iter_mut().find(|(o, _)| *o == whole) {
+                        Some((_, parts)) => parts.extend(held),
+                        None => asked.push((whole, held.collect())),
+                    }
+                }
+            }
+            drop(shared);
             let identity = identities.iter().find(|(m, _)| m == machine).map(|(_, i)| i.as_str());
             out.graph.nodes.push(NodeSpec {
                 id: node.clone(),

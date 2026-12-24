@@ -9,8 +9,9 @@
 //! are on the far machine runs there, its split and join with it. A far side whose components
 //! run other code (as a build of an older source would) is refused before the first value,
 //! naming the part of code that differs; other code of a component it does not run refuses
-//! nothing. (What an input node holds, as the editor asks it, is held beside a work group to
-//! what the compiled program holds.)
+//! nothing. An edge of a type of members leaving the far machine crosses member by member, each
+//! named alike at both ends. (What an input node holds, as the editor asks it, is held beside a
+//! work group to what the compiled program holds.)
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -20,7 +21,7 @@ use std::{
 };
 
 use mr_core::structure::Structure;
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
+use mr_core::{Category, Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
 use mr_core::far::{self, Key};
 
 /// What a far side started by this test serves: the machine its program names.
@@ -129,6 +130,54 @@ fn apis() -> (&'static str, &'static str) {
     (api(true), api(false))
 }
 
+/// Two members: `a` numbers, `b` those numbers doubled.
+struct Duo;
+
+const DUO: &[TypePart] = &[
+    TypePart { name: "a", doc: "numbers", needs: &[] },
+    TypePart { name: "b", doc: "the numbers doubled", needs: &[] },
+];
+
+fn duo_variant(held: u32) -> Port {
+    match held {
+        1 => numbers("").category(Category::new("duo a", "numbers")),
+        2 => numbers("").category(Category::new("duo b", "the numbers doubled")),
+        _ => Port::of::<Duo>("").category(Category::new("duo", "two members")),
+    }
+}
+
+fn duo(name: &'static str) -> Port {
+    Port { name, ..duo_variant(0) }.parts(Parts { parts: DUO, variant: mr_core::variant(duo_variant), stated: &[], members: true, input_knobs: &[] })
+}
+
+/// Gives a duo each run, each member where it is held: the counter's numbers, and doubled.
+#[derive(Default)]
+struct Dueted(u32, Option<usize>, Option<usize>);
+
+impl DynNode for Dueted {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        let a = vec![self.0, 2 * self.0, 7];
+        if let Some(b) = self.2 {
+            io.put_value(b, Box::new(Arc::new(a.iter().map(|n| 2 * n).collect::<Vec<u32>>()) as Numbers));
+        }
+        if let Some(at) = self.1 {
+            io.put_value(at, Box::new(Arc::new(a) as Numbers));
+        }
+    }
+}
+
+/// Per number of its duo's `a`, it plus its `b` plus 1000.
+struct Duet(Option<usize>, Option<usize>);
+
+impl DynNode for Duet {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let member = |at: Option<usize>| io.value(at.expect("held")).expect("given").downcast_ref::<Numbers>().expect("numbers").clone();
+        let (a, b) = (member(self.0), member(self.1));
+        io.put_value(0, Box::new(Arc::new(a.iter().zip(b.iter()).map(|(a, b)| a + b + 1000).collect::<Vec<u32>>()) as Numbers));
+    }
+}
+
 /// Each number plus 1000.
 struct Plus;
 
@@ -188,7 +237,20 @@ fn library() -> Library {
         functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
         ..plus.clone()
     };
+    let dueted = Component {
+        outputs: vec![duo("duo").gives("a").gives("b")],
+        ..Component::new("A duo, other each run.", mr_core::node_maker(|k| Box::new(Dueted(0, k.member_out(0, "a"), k.member_out(0, "b")))))
+    };
+    let dueted = Component { functions: counter.functions.clone(), ..dueted };
+    let duet = Component {
+        inputs: vec![duo("duo").reads("a").reads("b")],
+        outputs: plus.outputs.clone(),
+        functions: plus.functions.clone(),
+        ..Component::new("Its duo's members added, plus 1000.", mr_core::node_maker(|k| Box::new(Duet(k.member_in(0, "a"), k.member_in(0, "b")))))
+    };
     lib.components_mut().extend([
+        ("dueted", mr_core::component_maker(move || dueted.clone())),
+        ("duet", mr_core::component_maker(move || duet.clone())),
         ("framed", mr_core::component_maker(move || framed.clone())),
         ("piecewise", mr_core::component_maker(move || piecewise.clone())),
         ("shining", mr_core::component_maker(move || shining.clone())),
@@ -215,6 +277,7 @@ fn program(machine: Option<&str>, source: &str, reader: &str) -> mr_core::struct
     let port = match source {
         "loose" => "loose",
         "paired" => "pairs",
+        "dueted" => "duo",
         _ => "numbers",
     };
     let more = s.node(reader).named("more");
@@ -618,5 +681,18 @@ fn a_far_side_running_other_code_is_refused_naming_the_part_that_differs() {
                 assert!(refused.contains(&format!("machine `{machine}`")) && refused.contains(&said), "{refused}");
             }
         }
+    }
+}
+
+#[test]
+fn an_edge_of_a_type_of_members_leaving_a_far_machine_crosses_member_by_member() {
+    let mut one = compile(&program(None, "dueted", "duet")).unwrap();
+    let side = start_built("far-duo", "k", "dueted duet");
+    far::reach("far-duo", side.1, key("k"));
+    let mut two = compile(&program(Some("far-duo"), "dueted", "duet")).unwrap();
+    for run in 1..=3 {
+        let (a, b) = (values(&mut one).unwrap(), values(&mut two));
+        assert_eq!(a, [1000 + 3 * run, 1000 + 6 * run, 1021]);
+        assert_eq!(Ok(a), b, "run {run}");
     }
 }
