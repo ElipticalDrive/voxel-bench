@@ -34,7 +34,11 @@
 //! in the place of one, a node on it run by each of them. What such a node reads at its own index
 //! it reads in pieces, one per member: a node `split` ([`GENERIC`]) makes them of a value, and
 //! what the node writes is in pieces too, until a node `join` makes one value of them. Both are
-//! generic: made for the type bound to them ([`typed`]), whatever it is, by what it states.
+//! generic: made for the type bound to them ([`typed`]), whatever it is, by what it states. A
+//! grid it scatters into is the exception: each member writes it whole, and the members' grids
+//! join by the scatter's own combine through the stored form, as the rounds join theirs, so it
+//! leaves the group one value; a combine depending on the order values land in is refused, and
+//! so is a grid whose extent is read in pieces (each member sizes the same grid).
 //! A node over a grid reading nothing in pieces (rays starting at each cell of a view) is given
 //! its pieces by its own grid's size, as each output's type divides it, the same rule; one
 //! writing a type stating no split is refused, naming it.
@@ -154,7 +158,7 @@ impl Divides for Unsplit {
 }
 
 /// Shares as equal as whole lines are.
-fn equal(lines: u32, members: usize) -> Vec<[u32; 2]> {
+pub(crate) fn equal(lines: u32, members: usize) -> Vec<[u32; 2]> {
     let at = |k: usize| (lines as usize * k / members) as u32;
     (0..members).map(|k| [at(k), at(k + 1)]).collect()
 }
@@ -573,13 +577,24 @@ impl<'a> Pieces<'a> {
         group_of(self.graph, node)
     }
 
-    /// What output `end` (of a node or an input node) is in.
+    /// What output `end` (of a node or an input node) is in: a grid a work group's node scatters
+    /// into is one value, its members' grids joined by the scatter's combine.
     fn is_in(&self, end: &End) -> In<'a> {
         match (self.sides.get(end.node.as_str()), self.group(&end.node)) {
             (Some(Side::Split), _) => In::Split,
             (Some(Side::Join), _) | (None, None) => In::One,
+            (None, Some(_)) if self.scattered(end) => In::One,
             (None, Some(group)) => In::Group(group),
         }
+    }
+
+    /// Whether output `end` is of a node scattering into it.
+    fn scattered(&self, end: &End) -> bool {
+        let Some(n) = self.graph.nodes.iter().find(|n| n.id == end.node) else { return false };
+        let Some(decl) = self.lib.component(&n.component) else { return false };
+        let Some(port) = decl.outputs.iter().position(|p| p.name == end.port) else { return false };
+        let into = |w: &Write| matches!(*w, Write::Output { port: p, how: Out::Scatter(..) } if p == port);
+        decl.functions.iter().any(|f| f.writes.iter().any(into))
     }
 
     fn alike(&self, a: &str, b: &str) -> bool {
@@ -631,8 +646,10 @@ impl<'a> Pieces<'a> {
         errors
     }
 
-    /// Why node `n`, declared as `decl`, cannot run in pieces, by what it reads (by what it
-    /// writes: refused as a node over several devices is, where it is placed).
+    /// Why node `n`, declared as `decl`, cannot run in pieces, by what it reads: an input read at
+    /// its own index whole, or at any index where pieces cannot answer, or giving the extent of a
+    /// grid it scatters into in pieces (by what it writes: refused as a node over several devices
+    /// is, where it is placed, [`crate::Combine::join_words`] joining its scatters).
     fn on_group(&self, n: &NodeSpec, decl: &Component) -> Vec<String> {
         let bound = |port: &Port| self.graph.edges.iter().find(|e| e.to.node == n.id && e.to.port == port.name);
         let read: Vec<Option<In>> = decl.inputs.iter().map(|p| bound(p).map(|e| self.read(&e.from))).collect();
@@ -642,11 +659,12 @@ impl<'a> Pieces<'a> {
             let mut written: Vec<usize> = decl.functions.iter()
                 .filter(|f| matches!(f.domain, Domain::Grid(_)))
                 .flat_map(|f| &f.writes)
-                .filter_map(|w| match *w { Write::Output { port, .. } => Some(port), _ => None })
+                .filter_map(|w| match *w { Write::Output { port, how: Out::One } => Some(port), _ => None })
                 .collect();
             written.sort_unstable();
             written.dedup();
-            if written.is_empty() {
+            // A grid it only scatters over divides in equal lines.
+            if !decl.functions.iter().any(|f| matches!(f.domain, Domain::Grid(_))) {
                 out.push("no input of it is in pieces, and no grid of its own gives them: put a `split` before one".into());
             }
             for port in written {
@@ -659,6 +677,15 @@ impl<'a> Pieces<'a> {
         // What is bound, as its writer declares it.
         let given: Vec<Option<Port>> = decl.inputs.iter().map(|p| crate::groups::output(self.graph, self.lib, &bound(p)?.from).ok()).collect();
         for f in &decl.functions {
+            for w in &f.writes {
+                let &Write::Output { port, how: Out::Scatter(_, extent) } = w else { continue };
+                if read[extent.input].is_some_and(|r| r != In::One) {
+                    out.push(format!(
+                        "`{}` gives the extent of the grid `{}` scatters into, and is in pieces: each member writes the same whole grid",
+                        decl.inputs[extent.input].name, decl.outputs[port].name
+                    ));
+                }
+            }
             let items = matches!(f.domain, Domain::Items { .. });
             for r in &f.reads {
                 let Read::Input { input, how } = *r else { continue };

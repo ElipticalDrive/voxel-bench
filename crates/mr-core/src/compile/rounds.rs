@@ -303,7 +303,7 @@ impl Program {
 
     /// The native code of the combine `slot`'s type states, which its scatter is joined by on
     /// the host: what an engine's extension holds of it ([`crate::ApiDecl::combines`]).
-    fn native_combine(&self, slot: usize) -> crate::NativeCombine {
+    pub(super) fn native_combine(&self, slot: usize) -> crate::NativeCombine {
         let c = self.plan.ports[slot].stored.and_then(|s| s.combine).expect("refused when the node was made: a stated scatter's type states a combine");
         let code = self.engines.iter().find_map(|e| match c.in_api(e.combines) {
             Some(crate::CombineCode::Native(f)) => Some(f),

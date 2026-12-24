@@ -7,8 +7,13 @@
 //! split, and what mixes pieces and whole values, is refused, saying why. A node over a grid
 //! reading nothing in pieces stands on a group as well, its own grid giving the pieces. (A batch
 //! of rays, the other type splitting, is held to the same beside its type.)
+//!
+//! A node over items scattering on a work group of two and of three (planted sums of whole
+//! numbers and of floats, and a unique scatter) gives the grid it gives on one unit: each member
+//! writes the grid whole and the grids join by the scatter's combine. An ordered combine there
+//! is refused by name, and so is a grid whose extent is read in pieces.
 use mr_core::structure::{Node, Structure, Unit};
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, Write};
+use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, Write};
 use mr_testing::{built, end, frame_stored, graph, link, node_of};
 
 /// The device slot the system itself runs on.
@@ -289,6 +294,10 @@ fn library() -> Library {
         mr_core::component_maker(move || declared.clone())
     };
     let made = [
+        ("seeds", mr_core::component_maker(seeds)),
+        ("items_sum", mr_core::component_maker(items_sum)),
+        ("items_ordered", mr_core::component_maker(items_ordered)),
+        ("items_mark", mr_core::component_maker(items_mark)),
         ("crashing", planted(&colour, Access::AtOwn, view.1)),
         ("unsplit", planted(&tiles, Access::AtOwn, Domain::Items { input: 0 })),
         ("once", planted(&colour, Access::AtAny, Domain::Once)),
@@ -368,7 +377,7 @@ fn what_is_not_split_is_refused_saying_why() {
         ),
         (
             &|s| joined(s, on(s, "once", "in", given(s)[1].out("blurred")), "out"),
-            "n: is put on a work group, and `f` is not a function over a grid or a set writing one value per index and no state",
+            "n: is put on a work group, and `f` is not a function over a grid or a set writing one value per index or scattering, and no state",
         ),
         (&|s| { s.output(on(s, "fxaa", "colour", given(s)[1].out("blurred")).out("smoothed")).named("o"); }, "o: `n.smoothed` is in pieces, and only"),
         (
@@ -501,4 +510,158 @@ fn a_split_graph_as_compiled_holds_its_inputs_as_written() {
         assert_eq!(traced.input_held(&i.name).unwrap().0, written.0, "{}", i.name);
     }
     assert!(held > 0, "no input holds a part");
+}
+
+/// The items [`Seeds`] gives, each below [`GRID`].
+const ITEMS: u32 = 200;
+/// The size of the grid the items scatter into: one row.
+const GRID: [u32; 2] = [256, 1];
+
+/// The library's native API and the API holding words, by their facts.
+fn apis() -> (&'static str, &'static str) {
+    let lib = mr_parts::library();
+    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
+    (api(true), api(false))
+}
+
+/// A list of words; `items`: one that splits, as its stored form, into runs of items.
+fn words(name: &'static str, items: bool) -> mr_core::Port {
+    let p = mr_parts::planted::list(name, apis());
+    if items { p.splits_as_stored(mr_core::Across::Never) } else { p }
+}
+
+/// Once: `out` the items 0..ITEMS shuffled, `size` the grid's.
+struct Seeds;
+
+impl DynNode for Seeds {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, (0..ITEMS).map(|v| (v * 37) % ITEMS).collect::<Vec<u32>>());
+        io.put(1, GRID.to_vec());
+    }
+}
+
+fn seeds() -> Component {
+    let writes = vec![Write::Output { port: 0, how: Out::One }, Write::Output { port: 1, how: Out::One }];
+    Component {
+        outputs: vec![words("out", true), words("size", false)],
+        functions: vec![FnDecl { writes, apis: vec![apis().0], ..FnDecl::new("seeds", Domain::Once) }],
+        ..Component::new("Planted seeds.", mr_core::node_maker(|_| Box::new(Seeds)))
+    }
+}
+
+/// Over the items `in`, scattering into the grid `size` gives, as `how` into `outputs`.
+fn over_items(outputs: Vec<mr_core::Port>, how: Combine, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
+    let extent = mr_core::Extent { input: 1, shape: mr_parts::planted::flat };
+    let writes = (0..outputs.len()).map(|port| Write::Output { port, how: Out::Scatter(how, extent) }).collect();
+    let reads = vec![Read::Input { input: 0, how: Access::AtOwn }];
+    let f = FnDecl { reads, writes, pure: true, apis: vec![apis().0], ..FnDecl::new("scatter", Domain::Items { input: 0 }) };
+    Component {
+        inputs: vec![words("in", true), words("size", false)],
+        outputs,
+        functions: vec![f],
+        ..Component::new("A planted scatter over items.", mr_core::node_maker(new))
+    }
+}
+
+/// Each item summed into `count` and `weight` as their types state ([`mr_parts::planted::sum`]).
+fn items_sum() -> Component {
+    use mr_parts::planted::{Count, Weight, elements};
+    let outputs = vec![elements::<Count>("count", apis(), "u32"), elements::<Weight>("weight", apis(), "f32")];
+    over_items(outputs, Combine::Stated, |_| Box::new(SumItems))
+}
+
+/// Each item into `count` and `weight` at [`mr_parts::planted::sum_of`].
+struct SumItems;
+
+impl DynNode for SumItems {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        use mr_parts::planted::{Count, Weight};
+        let n = (io.extent[0] * io.extent[1]) as usize;
+        let (mut counts, mut weights) = (vec![Count(0); n], vec![Weight(0.0); n]);
+        for &v in io.input::<Vec<u32>>(0) {
+            let (i, c, w) = mr_parts::planted::sum_of(v);
+            counts[i as usize].0 += c.0;
+            weights[i as usize].0 += w.0;
+        }
+        io.put(0, counts);
+        io.put(1, weights);
+    }
+}
+
+/// `items_sum` whose count's type states its sum ordered.
+fn items_ordered() -> Component {
+    let mut c = items_sum();
+    c.outputs[0] = mr_parts::planted::elements::<mr_parts::planted::Ordered>("count", apis(), "u32");
+    c
+}
+
+/// Each item v at index v of `mark`, as 7 v + 1, uniquely.
+struct Mark;
+
+impl DynNode for Mark {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let mut mark = vec![0u32; (io.extent[0] * io.extent[1]) as usize];
+        for &v in io.input::<Vec<u32>>(0) {
+            mark[v as usize] = 7 * v + 1;
+        }
+        io.put(0, mark);
+    }
+}
+
+fn items_mark() -> Component {
+    over_items(vec![words("mark", false)], Combine::Unique, |_| Box::new(Mark))
+}
+
+/// The seeds' items scattered by `component`, its outputs `shown`: on one unit (`members` 0)
+/// or on a work group of `members`, the items split going in and the size, where `cut_size`, too.
+fn scattering(component: &str, shown: &[&str], members: usize, cut_size: bool) -> Graph {
+    built(|s| {
+        let seed = s.node("seeds").named("s");
+        let mut p = s.node(component).named("p");
+        if members > 0 {
+            p = p.within(all(s, members));
+            let cut = s.node("split").named("cut");
+            cut.read("whole", seed.out("out"));
+            p.read("in", cut.out("pieces"));
+        } else {
+            p.read("in", seed.out("out"));
+        }
+        if cut_size {
+            let cut = s.node("split").named("cut_size");
+            cut.read("whole", seed.out("size"));
+            p.read("size", cut.out("pieces"));
+        } else {
+            p.read("size", seed.out("size"));
+        }
+        for &out in shown {
+            s.output(p.out(out)).named(out);
+        }
+    })
+}
+
+#[test]
+fn a_scatter_on_a_work_group_joins_the_members_grids_by_its_combine() {
+    let lib = library();
+    let outputs = |g: &Graph, deterministic: bool| -> Vec<(String, Vec<u32>)> {
+        let mut p = made(g, &lib, deterministic);
+        let mut got: Vec<_> = (0..2).flat_map(|_| p.next_stored().unwrap_or_else(|f| panic!("{f}"))).map(|(n, w, _)| (n, w.to_vec())).collect();
+        got.sort();
+        got
+    };
+    for (component, shown) in [("items_sum", &["count", "weight"][..]), ("items_mark", &["mark"][..])] {
+        let one = outputs(&scattering(component, shown, 0, false), false);
+        assert!(one.iter().all(|(_, w)| w.iter().any(|&x| x != w[0])), "{component}: nothing to see");
+        for members in [2, 3] {
+            for deterministic in [false, true] {
+                let got = outputs(&scattering(component, shown, members, false), deterministic);
+                assert_eq!(got, one, "{component} on {members} members, deterministic {deterministic}");
+            }
+        }
+    }
+    // An ordered combine, and an extent read in pieces, refused by name.
+    let ordered = said(&scattering("items_ordered", &["count"], 2, false), &lib);
+    assert!(ordered.iter().any(|r| r.contains("is put on a work group, and `scatter` scatters into `count` by `u32 sum`, which depends on the order values land in")), "{ordered:?}");
+    let cut = said(&scattering("items_sum", &["count"], 2, true), &lib);
+    let why = "`size` gives the extent of the grid `count` scatters into, and is in pieces: each member writes the same whole grid";
+    assert!(cut.iter().any(|r| r.contains(why)), "{cut:?}");
 }

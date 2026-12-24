@@ -622,7 +622,7 @@ fn devices_apis_and_units_are_chosen_or_refused_generically() {
     assert_eq!(
         reasons(both(&["host", "dev"])),
         [
-            "a: is split across devices, and `f` is not a function over a grid writing one value per index and no state"
+            "a: is split across devices, and `f` is not a function over a grid writing one value per index or scattering, and no state"
         ]
     );
     assert_eq!(

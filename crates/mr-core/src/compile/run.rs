@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Domain, Read}, scheduler::{self, Placed}};
+use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
 use super::{ALL, Program, Slot, bind::written, failure::Failure, native::{called, io_of}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
@@ -551,8 +551,10 @@ impl Program {
 
     /// Runs function `f` of node `n` split across its engines, one per device it names or per
     /// member of its work group: each runs its share, as the type written divides
-    /// ([`crate::Splitting`]), and the shares are joined into the whole value as each output's type joins them. The
-    /// members of a work group run theirs at once, each on its own cores, where all are native.
+    /// ([`crate::Splitting`]), and the shares are joined into the whole value as each output's
+    /// type joins them; a grid each share scatters into whole, by the scatter's combine
+    /// ([`Program::joined_by_combine`]). The members of a work group run theirs at once, each on
+    /// its own cores, where all are native.
     fn split_call(&mut self, n: usize, f: usize) {
         let (engines, members) = (self.exec[n].clone(), self.members[n].clone());
         let outs = written(&self.plan.nodes[n], f);
@@ -561,12 +563,16 @@ impl Program {
             Domain::Items { input } => Some(input),
             _ => None,
         };
-        // Over a set, as its own type divides; over the pieces its members wrote, those.
-        let by = match (items, outs.first()) {
+        // Over a set, as its own type divides; over the pieces its members wrote, those; over a
+        // grid, as the first value it writes at its own index divides, else in equal lines.
+        let scattered = self.scatters(n, f);
+        let own = outs.iter().find(|s| !scattered.iter().any(|(t, _)| t == *s));
+        let by = match (items, own) {
             (Some(input), _) if self.given_pieces(n, input).is_some() => None,
             (Some(input), _) => Some(self.splitting(n, input).clone()),
             (None, Some(&slot)) => Some(self.joined_by(slot).expect("checked: what is split says how")),
-            (None, None) => return,
+            (None, None) if outs.is_empty() => return,
+            (None, None) => None,
         };
         let lines = match items {
             Some(input) => {
@@ -576,7 +582,11 @@ impl Program {
             None => self.known_extent(n, f)[1],
         };
         // Pieces given whole share no lines.
-        let shares = by.map_or_else(|| vec![[0, 0]; engines.len()], |by| by.shares(lines, engines.len()));
+        let shares = match by {
+            Some(by) => by.shares(lines, engines.len()),
+            None if items.is_none() => crate::split::equal(lines, engines.len()),
+            None => vec![[0, 0]; engines.len()],
+        };
         let mut pieces: Vec<Vec<Value>> = vec![];
         if !members.is_empty() && engines.iter().all(|&e| self.engines[e].facts.native) {
             pieces = self.at_once(n, f, &shares, &members);
@@ -597,14 +607,41 @@ impl Program {
         for slot in outs {
             let own = pieces.iter_mut().map(|p| p.next().expect("a piece of every output")).collect();
             self.slots[slot] = Slot::default();
-            // Of a type stating no split, nothing but the join the bundle carries joins them.
-            if self.joined_by_a_part(slot) || self.plan.ports[slot].splitting.is_none() {
+            // Each share's grid whole, joined by the scatter's combine; of a type stating no
+            // split, nothing but the join the bundle carries joins them.
+            if let Some(&(_, combine)) = scattered.iter().find(|(s, _)| *s == slot) {
+                self.joined_by_combine(slot, combine, own);
+            } else if self.joined_by_a_part(slot) || self.plan.ports[slot].splitting.is_none() {
                 self.pieces.insert(slot, own);
             } else {
                 self.slots[slot].native = Some(self.joined(slot, own));
             }
         }
         self.mark_extents(n, f);
+    }
+
+    /// The slots function `f` of node `n` scatters into, each with its combine.
+    fn scatters(&self, n: usize, f: usize) -> Vec<(usize, Combine)> {
+        let node = &self.plan.nodes[n];
+        let into = |w: &Write| match *w {
+            Write::Output { port, how: Out::Scatter(c, _) } => Some((node.slots[port], c)),
+            _ => None,
+        };
+        node.decl.functions[f].writes.iter().filter_map(into).collect()
+    }
+
+    /// `slot` the join of `grids`, the whole grids the shares of its writer scattered into, in
+    /// order, by their `combine` through the slot's stored form: the one join of a scatter's
+    /// grids ([`Combine::join_words`]), the rounds' too.
+    fn joined_by_combine(&mut self, slot: usize, combine: Combine, grids: Vec<Value>) {
+        let stored = self.plan.ports[slot].stored.expect("checked: a scatter in shares has a stored form");
+        let stated = (combine == Combine::Stated).then(|| self.native_combine(slot));
+        let mut grids = grids.iter().map(|g| (stored.upload)(g));
+        let mut joined = grids.next().expect("a share at least");
+        for words in grids {
+            combine.join_words(stored.words, &mut joined, &words, None, stated);
+        }
+        self.host_value(slot, joined);
     }
 
     /// The value of `slot` whose pieces, in order, are `pieces`.

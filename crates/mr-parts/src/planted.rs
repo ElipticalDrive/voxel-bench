@@ -1625,8 +1625,8 @@ pub fn sum_of(v: u32) -> (u32, Count, Weight) {
     (v % 8, Count(v), Weight(v as f32 / 4.0))
 }
 
-/// Over a grid, `v` read at its own index: each v into `count` and `weight` at [`sum_of`],
-/// summed as their types state.
+/// Over a grid, `v` read at its own index: each v of the rows it covers into `count` and
+/// `weight` at [`sum_of`], summed as their types state.
 pub struct Sum;
 
 pub const SUM: &str = concat!(module_path!(), "::{sum}");
@@ -1640,10 +1640,10 @@ pub fn sum(_: &Sum, _: [u32; 2], _: [u32; 2], v: &u32, count: &mut Vec<(u32, f32
 
 impl DynNode for Sum {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let v: &Vec<u32> = io.input(0);
+        let (v, [w, _], rows): (&Vec<u32>, _, _) = (io.input(0), io.extent, io.rows);
         let count = count(io.extent);
         let (mut counts, mut weights) = (vec![Count(0); count], vec![Weight(0.0); count]);
-        for &v in v.iter().take(count) {
+        for &v in &v[(rows[0] * w) as usize..(rows[1] * w) as usize] {
             let (i, c, w) = sum_of(v);
             counts[i as usize].0 += c.0;
             weights[i as usize].0 += w.0;

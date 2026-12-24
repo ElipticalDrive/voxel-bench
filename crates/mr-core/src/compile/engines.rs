@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Invalid, Library, backend::{ApiFacts, Backend}, model::{Domain, Out, Write}};
+use crate::{Invalid, Library, backend::{ApiFacts, Backend}, model::{Combine, Domain, Out, Write}};
 
 /// A slot of the run's device configuration and the APIs (indices into the library's) that
 /// can run on it.
@@ -160,7 +160,11 @@ fn choose_among(
 /// rows can run anywhere) and writes no state, and the type of each output states its split
 /// ([`crate::Splitting`]). On a work group (`group`), per item of a set too: a piece of one is a
 /// set; and an output may be of a split type, its join the one its bundle carries, refused where
-/// it carries none ([`crate::split`]).
+/// it carries none ([`crate::split`]). On a work group and across devices alike, a function may
+/// scatter: each share writes the whole grid, and the shares join by the scatter's combine
+/// through the stored form ([`crate::Combine::join_words`]); refused, by name, where that
+/// combine depends on the order values land in, or needs keys the shares do not hand (nearest
+/// wins), or the output has no stored form.
 pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
     let how = if group { "is put on a work group" } else { "is split across devices" };
     let over = if group { "a grid or a set" } else { "a grid" };
@@ -169,12 +173,25 @@ pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
             && !f.writes_state()
             && f.writes
                 .iter()
-                .all(|w| matches!(w, Write::Output { how: Out::One, .. }));
+                .all(|w| matches!(w, Write::Output { how: Out::One | Out::Scatter(..), .. }));
         if f.domain != Domain::Open && !per_index {
             return Err(format!(
-                "{how}, and `{}` is not a function over {over} writing one value per index and no state",
+                "{how}, and `{}` is not a function over {over} writing one value per index or scattering, and no state",
                 f.name
             ));
+        }
+        for w in &f.writes {
+            let &Write::Output { port, how: Out::Scatter(combine, _) } = w else { continue };
+            let (into, stored) = (c.outputs[port].name, c.outputs[port].stored);
+            let why = match (combine, stored.and_then(|s| s.combine)) {
+                _ if stored.is_none() => format!("its output `{into}` has no stored form, through which the shares of a scatter join"),
+                (Combine::Nearest, _) => format!("`{}` scatters into `{into}` nearest-wins, whose keys its shares do not hand", f.name),
+                (Combine::Stated, Some(s)) if s.ordered => {
+                    format!("`{}` scatters into `{into}` by `{}`, which depends on the order values land in", f.name, s.name)
+                }
+                (Combine::Unique | Combine::Stated, _) => continue,
+            };
+            return Err(format!("{how}, and {why}"));
         }
         for w in &f.writes {
             if let Write::Output {

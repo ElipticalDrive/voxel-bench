@@ -13,7 +13,9 @@
 //! as `f32`), alone and read after the rounds, unfused and built by the scalar API, equals a
 //! plain loop; a type stating a combine the scalar API's extension lacks is refused, naming the
 //! type and the API. In wgsl, the rounds joined on the device, it equals the CPU's within the
-//! rounding of sums in any order; an ordered combine is refused there by name.
+//! rounding of sums in any order; an ordered combine is refused there by name. Split across
+//! the CPU and the GPU, each share scattering into the whole grid, the shares' grids join by the
+//! same combine into the grid of one unit.
 //!
 //! Cycles sharing functions run as one block until none of their iterated edges carries
 //! items (`step`: an item v emits v / 2 and v / 3, so every cycle shrinks to nothing): two
@@ -294,7 +296,7 @@ fn ramp() -> Component {
 
 const RAMP: &str = "
 fn $self.ramp_grid(px: vec2<u32>, extent: vec2<u32>) -> u32 {
-    return (px.x * 5u + 2u) % 53u;
+    return ((px.y * extent.x + px.x) * 5u + 2u) % 53u;
 }
 ";
 
@@ -315,6 +317,30 @@ fn $self.sum(px: vec2<u32>, extent: vec2<u32>, v: u32) {
     $scatter.weight(v % 8u, 0.0, f32(v) / 4.0);
 }
 ";
+
+/// The size of the frame `square` gives.
+const SQUARE: [u32; 2] = [8, 8];
+
+/// Once: `size` [`SQUARE`].
+struct Square;
+
+impl DynNode for Square {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, SQUARE.to_vec());
+    }
+}
+
+fn square() -> Component {
+    let mut f = decl("square", Domain::Once, vec![], vec![out(0, Out::One)]);
+    f.apis = vec![apis().0];
+    component(vec![], vec![list("size")], vec![f], |_| Box::new(Square), "")
+}
+
+/// `c` over the frame its input `input` sizes, row by row, where it was over the flat grid.
+fn over_frame(mut c: Component, input: usize) -> Component {
+    c.functions[0].domain = Domain::Grid(Extent { input, shape: planted::frame });
+    c
+}
 
 /// `sum` whose `count` is of a type stating a combine no API's extension holds.
 fn stray() -> Component {
@@ -422,7 +448,7 @@ fn ask() -> Component {
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.components_mut().extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("filter", mr_core::component_maker(filter)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
-    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("pass_counts", mr_core::component_maker(pass_counts))]);
+    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("square", mr_core::component_maker(square)), ("ramp_frame", mr_core::component_maker(|| over_frame(ramp(), 0))), ("sum_frame", mr_core::component_maker(|| over_frame(sum(), 1))), ("pass_counts", mr_core::component_maker(pass_counts))]);
     lib
 }
 
@@ -713,6 +739,42 @@ fn a_scatter_combined_as_its_type_states_on_the_device_is_the_cpu_sum_within_its
     // An ordered combine is refused by wgsl, which lands values in any order, by name.
     let refused = format!("{:?}", Program::compile(&graph(&ramped("ordered_sum", false), true), &lib).map(|_| ()).expect_err("refused"));
     assert!(refused.contains("the combine `u32 sum` is ordered, and wgsl lands values in any order"), "{refused}");
+}
+
+#[test]
+fn a_scatter_split_across_devices_joins_the_shares_grids_by_its_combine() {
+    let _keep = mr_core::Keep::new();
+    let lib = library();
+    // A ramp over a frame of several rows, summed by `sum` over the same frame, on one unit and
+    // split across the CPU and the GPU (each a share of the rows).
+    let frame = |split: bool| {
+        built(|s| {
+            let (seed, r) = (named(s, "s", "square"), named(s, "r", "ramp_frame"));
+            let mut p = s.node("sum_frame").named("p");
+            if split {
+                p = p.within(s.unit(&["cpu", "gpu"]).named("k")).on(&["cpu", "gpu"]);
+            }
+            r.read("size", seed.out("size"));
+            p.read("size", seed.out("size"));
+            p.read("v", r.out("v")).apart();
+            shows(s, "count", p, "count");
+            shows(s, "weight", p, "weight");
+        })
+    };
+    let one = next_words(&mut Program::compile(&frame(false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let n = SQUARE.iter().product::<u32>() as usize;
+    let mut p = match Program::compile(&frame(true), &lib) {
+        Err(e) if unopened(&e) => return eprintln!("no GPU: wgsl skipped"),
+        made => made.unwrap_or_else(|e| panic!("{e:?}")),
+    };
+    for _ in 0..2 {
+        let got = next_words(&mut p);
+        assert_eq!(got["count"], one["count"], "the counts of both shares");
+        for (k, (g, c)) in got["weight"].iter().zip(&one["weight"]).enumerate() {
+            let (g, c) = (f32::from_bits(*g), f32::from_bits(*c));
+            assert!((g - c).abs() <= (n - 1) as f32 * f32::EPSILON * c.abs(), "weight {k}: {g} split, {c} on one unit");
+        }
+    }
 }
 
 /// Where an input of the rule's loop comes from: the seed's items or a node's output (node,

@@ -122,6 +122,13 @@ needed so far.
   work group too: its own grid's size gives the pieces, by the split its output's type states,
   the same rule as for a node with an input in pieces. Where that type states no split, it is
   refused, naming the type (owner, 2026-12-23).
+- A grid written by a scatter on a work group is written whole by each member and joined by
+  the scatter's own combine, where that combine does not depend on the order of what lands; an
+  ordered one is refused, naming it (owner, 2026-12-23).
+- **◇** Rounds, the members of a work group and the devices a node is split across share that
+  join: one join per combine, through the stored form, whatever the grids come from. A grid
+  whose extent is read in pieces is refused by name (each member must size the same grid),
+  and so is a nearest-wins scatter in pieces until the members hand their keys.
 - **◇** Splitting and joining are generic parts over any type that states its split; the
   automatic split of work that depends on its own index alone (Kernels of several devices,
   below) stays as a compile option.
