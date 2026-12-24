@@ -35,14 +35,15 @@ def owner(path):
     return m and (m[1] or m[2])
 
 
-def choose(paths, exists, named_by, judged_by, fallback=FALLBACK):
+def choose(paths, exists, named_by, judged_by, fallback=FALLBACK, there=lambda path: True):
     """(kind, check.py arguments, components to gate, components to score, reason) for the changed
     `paths`: kind `component` (no arguments), `fallback` (its arguments `fallback` and the test
     files the change asks for; with components to gate when the change is only components' own,
     some of them named elsewhere), or `none`. To score: those a changed one judges, neither gated
     nor scored by the arguments. `exists(name)`: its mod.rs is there; `named_by(name)`: the files
     outside its own paths saying its name (empty if none); `judged_by(name)`: the components whose
-    recorded scores are against it."""
+    recorded scores are against it; `there(path)`: the file is there (a test file removed is not
+    asked for)."""
     if not paths:
         return "none", [], [], [], "nothing changed"
     names = sorted({owner(p) for p in paths if owner(p)})
@@ -67,7 +68,7 @@ def choose(paths, exists, named_by, judged_by, fallback=FALLBACK):
         if why is None:
             return "component", [], names, sorted(judged - set(names)), f"every path is own to {', '.join(names)}, named nowhere else"
         gated = names if all(map(exists, names)) else []
-    touched = sorted({m[1] for p in paths if (m := TEST_FILE.match(p))} | naming
+    touched = sorted({m[1] for p in paths if (m := TEST_FILE.match(p)) and there(p)} | naming
                      | ({"references"} if apart or any(p.startswith(SCORED) for p in paths) else set()))
     more = [t for t in touched if t not in FALLBACK and t not in fallback] if "test" in fallback else []
     args = [*fallback, *more]
@@ -134,6 +135,8 @@ def self_check():
         (["crates/mr-parts/programs/spine.rs"], ("fallback", FALLBACK, [], [])),
         (["crates/mr-editor/src/doc.rs"], ("fallback", FALLBACK, [], [])),
         (["crates/mr-parts/tests/spine.rs"], ("fallback", [*FALLBACK, "spine"], [], [])),
+        # A test file removed: none to run.
+        (["crates/mr-parts/tests/removed.rs", "crates/mr-parts/tests/spine.rs"], ("fallback", [*FALLBACK, "spine"], [], [])),
         ([f"{d}README.md"], ("fallback", FALLBACK, [], [])),
         (["records/node-scores/README.txt"], ("fallback", FALLBACK, [], [])),
         ([f"{d}named/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["named"], [])),
@@ -146,7 +149,8 @@ def self_check():
     for ps, want, *other in cases:
         got = choose(ps, lambda n: n != "gone",
                      lambda n: ["crates/mr-parts/tests/spine.rs", "programs/x.rs"] if n == "named" else [],
-                     lambda n: {"judge": ["alpha", "named"], "apart": ["alpha", "gone"]}.get(n, []), *other)
+                     lambda n: {"judge": ["alpha", "named"], "apart": ["alpha", "gone"]}.get(n, []), *other,
+                     there=lambda p: "removed" not in p)
         if got[:4] != want:
             bad.append(f"{ps}: {got[:4]}, not {want}")
     print(f"changed --self-check: {'ok' if not bad else 'FAILED'} ({len(cases)} cases)")

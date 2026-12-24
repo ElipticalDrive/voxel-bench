@@ -913,7 +913,7 @@ if what[0] == "changed":
         changed.paths(ROOT, a[0] if a else None),
         lambda n: (ROOT / changed.COMPONENTS / n / "mod.rs").is_file(),
         lambda n: changed.named_by(ROOT, n), lambda n: changed.judged_by(ROOT, n),
-        *([fallback] if fallback else []))
+        *([fallback] if fallback else []), there=lambda p: (ROOT / p).is_file())
     if kind == "none":
         sys.exit(print(f"changed: nothing to gate ({why})"))
     gates = [" ".join(chosen), f"component {' '.join(names)}" if names else "",
