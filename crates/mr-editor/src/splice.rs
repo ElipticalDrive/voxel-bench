@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 use proc_macro2::{LineColumn, Span};
+use mr_core::source::Call as Api;
 use syn::{Expr, Lit, Pat, Stmt as SynStmt, UnOp, spanned::Spanned, visit::Visit};
 
 /// Text put in place of a range of a text (bytes), all else kept.
@@ -58,11 +59,13 @@ pub fn made(text: &str, mut splices: Vec<Splice>) -> (String, Vec<Splice>) {
     (text, splices)
 }
 
-/// A value written to a knob: a number, or one of its modes by name.
+/// A value written into a call: a number, one of a knob's modes by name, or the object made
+/// by the call at a byte (by the name it is bound to).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Number(f64),
     Word(String),
+    Bound(usize),
 }
 
 /// A literal the source states.
@@ -105,7 +108,6 @@ struct Stmt {
     /// The name a `let` binds, where it binds one plain name, and where it is.
     binds: Option<String>,
     bound: Option<Range<usize>>,
-    block: usize,
     looped: bool,
 }
 
@@ -145,7 +147,7 @@ impl<'t> Source<'t> {
         let file = syn::parse_file(text).map_err(|e| format!("line {}: it does not read as Rust: {e}", e.span().start().line))?;
         let lines = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
         let mut s = Source { text, lines, calls: vec![], stmts: vec![], names: vec![], bodies: vec![], items: vec![], structures: vec![] };
-        let mut walk = Walk { s: &mut s, looped: 0, blocks: 0 };
+        let mut walk = Walk { s: &mut s, looped: 0 };
         walk.visit_file(&file);
         Ok(s)
     }
@@ -198,44 +200,54 @@ impl<'t> Source<'t> {
         }
     }
 
-    /// The splices setting knob `knob` of the node made at `made` to `value` (`None`: its
-    /// default, the call setting it taken out), where `said` is the call that sets it now (else
-    /// the last of the calls on the node there setting it, if any).
-    pub fn set_knob(&self, made: usize, said: Option<usize>, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
-        let sets = |c: &&Call| c.method == "knob" && c.args.first().and_then(|a| a.words.as_deref()) == Some(knob);
+    /// The splices setting what the API's call `call` states on the object made at `made` (of
+    /// `key`, its first argument, where it has one: a knob's or a field's name) to `value`
+    /// (`None`: the call taken out, its default), where `said` is the call that states it now
+    /// (else the last of the calls on the object there stating it, if any; else one is added
+    /// after them).
+    pub fn set(&self, made: usize, said: Option<usize>, call: Api, key: Option<&str>, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
+        let method = method(call);
+        let method = method.as_str();
+        let what = key.map_or(method.to_string(), |k| format!("{method} {k}"));
+        let sets = |c: &&Call| c.method == method && key.is_none_or(|k| c.args.first().and_then(|a| a.words.as_deref()) == Some(k));
         let on = || self.call(made).ok().and_then(|c| self.chain(c, gives_back).into_iter().rev().find(sets).map(|c| c.name));
+        let text = |v: &Value, was: Option<&Literal>| match v {
+            Value::Bound(at) => self.binding(*at).map(|b| b.0.to_string()),
+            v => written(v, was),
+        };
         if let Some(said) = said.or_else(on) {
             let call = self.call(said)?;
             let line = self.line(said);
             if call.looped {
-                return Err((line, format!("knob {knob} is set in a loop or a closure: set live, not written")));
+                return Err((line, format!("{what} is stated in a loop or a closure: not written")));
             }
-            let arg = call.args.get(1).filter(|a| call.method == "knob" && a.literal.is_some());
+            let Some(value) = value else { return Ok(vec![Splice { at: call.receiver.end..call.at.end, with: String::new() }]) };
+            let arg = call.args.get(usize::from(key.is_some())).filter(|_| call.method == method);
+            let arg = arg.filter(|a| a.literal.is_some() || matches!(value, Value::Bound(_)));
             let Some(arg) = arg else {
-                return Err((line, format!("knob {knob} is computed there, no literal: set live, not written")));
+                return Err((line, format!("{what} is computed there, no literal: not written")));
             };
-            return Ok(vec![match value {
-                Some(v) => Splice { at: arg.at.clone(), with: written(v, arg.literal.as_ref())? },
-                None => Splice { at: call.receiver.end..call.at.end, with: String::new() },
-            }]);
+            return Ok(vec![Splice { at: arg.at.clone(), with: text(value, arg.literal.as_ref())? }]);
         }
         let Some(value) = value else { return Ok(vec![]) };
         let call = self.call(made)?;
         if call.looped {
-            return Err((self.line(made), "made in a loop or a closure: knobs set live, not written".into()));
+            return Err((self.line(made), format!("made in a loop or a closure: its {what} is not written")));
         }
         let last = self.chain(call, gives_back).last().unwrap().at.end;
-        Ok(vec![Splice { at: last..last, with: format!(".knob({knob:?}, {})", written(value, None)?) }])
+        let value = text(value, None)?;
+        Ok(vec![Splice { at: last..last, with: format!(".{method}({})", key.map_or(value.clone(), |k| format!("{k:?}, {value}"))) }])
     }
 
     /// The splices naming the object made at `made` `to`, where `said` is the call that names
-    /// it now.
+    /// it now (else the one on it there, if any).
     pub fn rename(&self, made: usize, said: Option<usize>, to: &str) -> Result<Vec<Splice>, Refused> {
         let call = self.call(made)?;
         if call.looped {
             return Err((self.line(made), "made in a loop or a closure: renamed in the source".into()));
         }
-        if let Some(said) = said {
+        let on = || self.chain(call, gives_back).into_iter().rev().find(|c| c.method == "named").map(|c| c.name);
+        if let Some(said) = said.or_else(on) {
             let named = self.call(said)?;
             let arg = named.args.first().filter(|a| named.method == "named" && a.literal == Some(Literal::Str));
             let Some(arg) = arg.filter(|_| !named.looped) else {
@@ -246,44 +258,50 @@ impl<'t> Source<'t> {
         Ok(vec![Splice { at: call.at.end..call.at.end, with: format!(".named({to:?})") }])
     }
 
-    /// The splices adding a node of `component` named `name`, bound to a name of its own, on
-    /// the line after the statement that made the last of `after` (the calls that made the
-    /// nodes there are: it goes beside them).
-    pub fn add_node(&self, after: &[usize], component: &str, name: &str) -> Result<Vec<Splice>, Refused> {
-        let last = after.iter().filter_map(|&a| self.binding(a).ok().map(|b| (a, b.1))).max_by_key(|(_, s)| s.at.end);
-        let Some((made, stmt)) = last else { return Err((1, "the source binds no node to a name: nodes are added in the source".into())) };
-        let call = self.call(made)?;
-        let Some(structure) = call.receiver_name.as_deref() else {
-            return Err((self.line(made), "the structure is no plain name there: nodes are added in the source".into()));
-        };
-        let var = self.free_name(name, stmt);
-        Ok(vec![self.after(stmt, &format!("let {var} = {structure}.node({component:?}).named({name:?});"))])
+    /// The splice adding `line`, one statement calling on the structure (`s`) as a program
+    /// written by hand states it, by the rule of [`Source::paste`].
+    fn add(&self, line: &str) -> Result<Vec<Splice>, Refused> {
+        self.paste(line, |_| false).map(|s| vec![s])
+    }
+
+    /// The splices adding a node of `component` named `name`, bound to a name of its own.
+    pub fn add_node(&self, component: &str, name: &str) -> Result<Vec<Splice>, Refused> {
+        self.add(&format!("let {} = s.node({component:?}).named({name:?});", ident(name)))
+    }
+
+    /// The splices adding an input node of the type `ty` named `name`, given `fields`.
+    pub fn add_input(&self, ty: &str, name: &str, fields: &[(String, f64)]) -> Result<Vec<Splice>, Refused> {
+        let fields: String = fields.iter().map(|(f, v)| Ok(format!(".field({f:?}, {})", written(&Value::Number(*v), None)?))).collect::<Result<_, Refused>>()?;
+        self.add(&format!("let {} = s.input({ty:?}).named({name:?}){fields};", ident(name)))
+    }
+
+    /// The splices adding a unit of `devices` named `name`, bound to a name of its own.
+    pub fn add_unit(&self, devices: &[String], name: &str) -> Result<Vec<Splice>, Refused> {
+        let devices = devices.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>().join(", ");
+        self.add(&format!("let {} = s.unit(&[{devices}]).named({name:?});", ident(name)))
+    }
+
+    /// The splices adding an output named `name` of what the call at `from` made (a node's
+    /// output `out`, or an input's value where `out` is `None`).
+    pub fn add_output(&self, from: usize, out: Option<&str>, name: &str) -> Result<Vec<Splice>, Refused> {
+        self.add(&format!("s.output({}).named({name:?});", self.value(from, out)?))
     }
 
     /// The splices binding port `port` of the node made at `to` to what the call at `from`
-    /// made (a node's output `out`, or an input's value where `out` is `None`), on the line
-    /// after the last statement of those that made either end and the edges `beside` (the
-    /// node's other edges).
-    pub fn bind(&self, to: usize, port: &str, from: usize, out: Option<&str>, beside: &[usize]) -> Result<Vec<Splice>, Refused> {
-        let (target, to_stmt) = self.binding(to)?;
-        let (source, from_stmt) = self.binding(from)?;
-        let mut last = [to_stmt, from_stmt].into_iter().max_by_key(|s| s.at.end).unwrap();
-        for &e in beside {
-            if let Ok((stmt, _)) = self.edge_stmt(e)
-                && stmt.block == last.block
-                && stmt.at.end > last.at.end
-            {
-                last = stmt;
-            }
-        }
-        if to_stmt.block != from_stmt.block {
-            return Err((self.line(from), "its ends are made in different blocks: bound in the source".into()));
-        }
-        let value = match out {
+    /// made (a node's output `out`, or an input's value where `out` is `None`).
+    pub fn bind(&self, to: usize, port: &str, from: usize, out: Option<&str>) -> Result<Vec<Splice>, Refused> {
+        let (target, _) = self.binding(to)?;
+        self.add(&format!("{target}.read({port:?}, {});", self.value(from, out)?))
+    }
+
+    /// What the call at `made` made, as a value read: a node's output `out`, or an input's
+    /// value where `out` is `None`.
+    fn value(&self, made: usize, out: Option<&str>) -> Result<String, Refused> {
+        let (source, _) = self.binding(made)?;
+        Ok(match out {
             Some(out) => format!("{source}.out({out:?})"),
             None => source.to_string(),
-        };
-        Ok(vec![self.after(last, &format!("{target}.read({port:?}, {value});"))])
+        })
     }
 
     /// The statement of the edge made by the call at `made`: one of its own, whose expression
@@ -332,16 +350,6 @@ impl<'t> Source<'t> {
         let rest = self.text[at.end..end].trim();
         let alone = self.text[start..at.start].trim().is_empty() && (rest.is_empty() || rest.starts_with("//"));
         Splice { at: if alone { start..end } else { at }, with: String::new() }
-    }
-
-    /// The splice putting `code` on a line of its own after `stmt`, indented as it is.
-    fn after(&self, stmt: &Stmt, code: &str) -> Splice {
-        let start = self.text[..stmt.at.start].rfind('\n').map_or(0, |i| i + 1);
-        let indent: String = self.text[start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
-        match self.text[stmt.at.end..].find('\n') {
-            Some(i) => Splice { at: stmt.at.end + i + 1..stmt.at.end + i + 1, with: format!("{indent}{code}\n") },
-            None => Splice { at: self.text.len()..self.text.len(), with: format!("\n{indent}{code}") },
-        }
     }
 
     /// The splice pasting `lines` (statements calling on a structure, as copied from a
@@ -420,16 +428,26 @@ impl<'t> Source<'t> {
             false => Splice { at: close..close, with: format!("\n{put}{brace}") },
         })
     }
+}
 
-    /// `name` as a Rust name not used in the function holding `stmt`.
-    fn free_name(&self, name: &str, stmt: &Stmt) -> String {
-        let mut base: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
-        if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) || syn::parse_str::<syn::Ident>(&base).is_err() {
-            base = format!("n_{base}");
+/// The name of the API's method making `call`, as the API writes it (`DrivenBy`: `driven_by`).
+fn method(call: Api) -> String {
+    let mut m = String::new();
+    for (i, c) in format!("{call:?}").chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            m.push('_');
         }
-        let body = self.bodies.iter().filter(|b| b.contains(&stmt.at.start)).min_by_key(|b| b.len()).cloned().unwrap_or(0..self.text.len());
-        let taken = |n: &str| self.stmts.iter().any(|s| s.binds.as_deref() == Some(n) && body.contains(&s.at.start)) || self.names.iter().any(|(m, at)| m == n && body.contains(&at.start));
-        (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}{i}") }).find(|n| !taken(n)).unwrap()
+        m.extend(c.to_lowercase());
+    }
+    m
+}
+
+/// `name` as a Rust name of a binding.
+fn ident(name: &str) -> String {
+    let base: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+    match base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) || syn::parse_str::<syn::Ident>(&base).is_err() {
+        true => format!("n_{base}"),
+        false => base,
     }
 }
 
@@ -437,7 +455,8 @@ impl<'t> Source<'t> {
 fn written(value: &Value, was: Option<&Literal>) -> Result<String, Refused> {
     match value {
         Value::Word(w) => Ok(format!("{w:?}")),
-        Value::Number(v) if !v.is_finite() => Err((0, format!("{v} is written as no literal: set live, not written"))),
+        Value::Bound(_) => Err((0, "a binding is written by its name".into())),
+        Value::Number(v) if !v.is_finite() => Err((0, format!("{v} is written as no literal: not written"))),
         Value::Number(v) if v.fract() == 0.0 && v.abs() < 2f64.powi(31) && was != Some(&Literal::Float) => Ok(format!("{}", *v as i64)),
         Value::Number(v) => Ok(format!("{v:?}")),
     }
@@ -476,7 +495,6 @@ fn literal(e: &Expr) -> Option<Literal> {
 struct Walk<'a, 't> {
     s: &'a mut Source<'t>,
     looped: usize,
-    blocks: usize,
 }
 
 impl Walk<'_, '_> {
@@ -496,8 +514,6 @@ impl Walk<'_, '_> {
 
 impl<'ast> Visit<'ast> for Walk<'_, '_> {
     fn visit_block(&mut self, b: &'ast syn::Block) {
-        self.blocks += 1;
-        let block = self.blocks;
         for stmt in &b.stmts {
             let (expr, binds) = match stmt {
                 SynStmt::Local(l) => {
@@ -513,7 +529,7 @@ impl<'ast> Visit<'ast> for Walk<'_, '_> {
             if let Some(expr) = expr {
                 let at = self.s.range(stmt.span());
                 let (binds, bound) = binds.unzip();
-                self.s.stmts.push(Stmt { at, expr, binds, bound, block, looped: self.looped > 0 });
+                self.s.stmts.push(Stmt { at, expr, binds, bound, looped: self.looped > 0 });
             }
         }
         syn::visit::visit_block(self, b);
@@ -649,12 +665,12 @@ mod tests {
     fn a_literal_knob_is_replaced_in_place() {
         let s = Source::read(PROGRAM).unwrap();
         let (made, said) = (at(PROGRAM, "node(\"ray_maker", 0), at(PROGRAM, "knob(\"tmax", 0));
-        let text = after(s.set_knob(made, Some(said), "tmax", Some(&Value::Number(250.0))).unwrap());
+        let text = after(s.set(made, Some(said), Api::Knob, Some("tmax"), Some(&Value::Number(250.0))).unwrap());
         assert_eq!(text, PROGRAM.replacen("500.0", "250.0", 1));
-        let text = after(s.set_knob(made, Some(said), "tmax", Some(&Value::Number(-0.5))).unwrap());
+        let text = after(s.set(made, Some(said), Api::Knob, Some("tmax"), Some(&Value::Number(-0.5))).unwrap());
         assert_eq!(text, PROGRAM.replacen("500.0", "-0.5", 1));
         // Taken out: its default.
-        let text = after(s.set_knob(made, Some(said), "tmax", None).unwrap());
+        let text = after(s.set(made, Some(said), Api::Knob, Some("tmax"), None).unwrap());
         assert_eq!(text, PROGRAM.replacen("\n            .knob(\"tmax\", 500.0)", "", 1));
     }
 
@@ -662,16 +678,16 @@ mod tests {
     fn a_knob_not_stated_is_added_after_the_calls_on_its_node_the_comment_beside_kept() {
         let s = Source::read(PROGRAM).unwrap();
         let made = at(PROGRAM, "node(\"eye_maker", 0);
-        let text = after(s.set_knob(made, None, "fov", Some(&Value::Number(70.0))).unwrap());
+        let text = after(s.set(made, None, Api::Knob, Some("fov"), Some(&Value::Number(70.0))).unwrap());
         assert_eq!(text, PROGRAM.replacen(".named(\"cam\");", ".named(\"cam\").knob(\"fov\", 70);", 1));
         assert!(text.contains("// the eye\n"));
-        let text = after(s.set_knob(made, None, "mode", Some(&Value::Word("wide".into()))).unwrap());
+        let text = after(s.set(made, None, Api::Knob, Some("mode"), Some(&Value::Word("wide".into()))).unwrap());
         assert!(text.contains(".named(\"cam\").knob(\"mode\", \"wide\"); // the eye\n"), "{text}");
-        assert_eq!(s.set_knob(made, None, "fov", None).unwrap(), vec![]);
+        assert_eq!(s.set(made, None, Api::Knob, Some("fov"), None).unwrap(), vec![]);
         // Added, it is the one set from then on.
-        let text = after(s.set_knob(made, None, "fov", Some(&Value::Number(70.0))).unwrap());
+        let text = after(s.set(made, None, Api::Knob, Some("fov"), Some(&Value::Number(70.0))).unwrap());
         let s = Source::read(&text).unwrap();
-        let text = super::made(&text, s.set_knob(made, None, "fov", Some(&Value::Number(60.5))).unwrap()).0;
+        let text = super::made(&text, s.set(made, None, Api::Knob, Some("fov"), Some(&Value::Number(60.5))).unwrap()).0;
         assert_eq!(text, PROGRAM.replacen(".named(\"cam\");", ".named(\"cam\").knob(\"fov\", 60.5);", 1));
     }
 
@@ -680,39 +696,57 @@ mod tests {
         let s = Source::read(PROGRAM).unwrap();
         let value = Some(Value::Number(3.0));
         let (made, said) = (at(PROGRAM, "node(\"step_maker", 0), at(PROGRAM, "knob(\"levels", 0));
-        let (line, why) = s.set_knob(made, Some(said), "levels", value.as_ref()).unwrap_err();
+        let (line, why) = s.set(made, Some(said), Api::Knob, Some("levels"), value.as_ref()).unwrap_err();
         assert_eq!((line, why.contains("computed there")), (8, true), "{why}");
         // By a helper.
         let (made, said) = (at(PROGRAM, "node(\"soft_maker", 0), at(PROGRAM, "knob(\"radius", 0));
-        assert_eq!(s.set_knob(made, Some(said), "radius", value.as_ref()).unwrap_err().0, 9);
+        assert_eq!(s.set(made, Some(said), Api::Knob, Some("radius"), value.as_ref()).unwrap_err().0, 9);
         // In a loop, stated or not.
         let (made, said) = (at(PROGRAM, "node(\"tint_maker", 0), at(PROGRAM, "knob(\"gain", 0));
-        assert!(s.set_knob(made, Some(said), "gain", value.as_ref()).unwrap_err().1.contains("loop"));
-        assert_eq!(s.set_knob(made, None, "other", value.as_ref()).unwrap_err().0, 13);
+        assert!(s.set(made, Some(said), Api::Knob, Some("gain"), value.as_ref()).unwrap_err().1.contains("loop"));
+        assert_eq!(s.set(made, None, Api::Knob, Some("other"), value.as_ref()).unwrap_err().0, 13);
     }
 
     #[test]
     fn a_node_is_added_renamed_bound_unbound_and_removed() {
         let s = Source::read(PROGRAM).unwrap();
         let nodes = ["node(\"eye_maker", "node(\"ray_maker", "node(\"step_maker", "node(\"soft_maker"].map(|n| at(PROGRAM, n, 0));
-        let text = after(s.add_node(&nodes, "tint_maker", "shade").unwrap());
-        let added = "        let soft = s.node(\"soft_maker\").knob(\"radius\", radius(2));\n        let shade = s.node(\"tint_maker\").named(\"shade\");\n";
-        assert!(text.contains(added), "{text}");
+        // Each at the end of the function taking the structure, by the rule of a paste.
+        let last = |line: &str| PROGRAM.replacen("    }\n}\n", &format!("        {line}\n    }}\n}}\n"), 1);
+        let text = after(s.add_node("tint_maker", "shade").unwrap());
+        assert_eq!(text, last("let shade = s.node(\"tint_maker\").named(\"shade\");"));
         // A name taken is not taken again.
-        let text = after(s.add_node(&nodes, "tint_maker", "cam").unwrap());
-        assert!(text.contains("let cam2 = s.node(\"tint_maker\").named(\"cam\");"), "{text}");
+        let text = after(s.add_node("tint_maker", "cam").unwrap());
+        assert_eq!(text, last("let cam2 = s.node(\"tint_maker\").named(\"cam\");"));
+        let text = after(s.add_input("world", "my world", &[("w".into(), 2.0), ("t".into(), 0.5)]).unwrap());
+        assert_eq!(text, last("let my_world = s.input(\"world\").named(\"my world\").field(\"w\", 2).field(\"t\", 0.5);"));
+        let text = after(s.add_unit(&["gpu".into()], "gpu").unwrap());
+        assert_eq!(text, last("let gpu = s.unit(&[\"gpu\"]).named(\"gpu\");"));
+        let text = after(s.add_output(nodes[0], Some("lens"), "lens").unwrap());
+        assert_eq!(text, last("s.output(cam.out(\"lens\")).named(\"lens\");"));
 
         let text = after(s.rename(nodes[0], Some(at(PROGRAM, "named(\"cam", 0)), "eye").unwrap());
         assert_eq!(text, PROGRAM.replacen("named(\"cam\")", "named(\"eye\")", 1));
+        // Its call naming it found where none is said.
+        assert_eq!(after(s.rename(nodes[0], None, "eye").unwrap()), text);
         let text = after(s.rename(nodes[2], None, "steps").unwrap());
         assert_eq!(text, PROGRAM.replacen("s.node(\"step_maker\")", "s.node(\"step_maker\").named(\"steps\")", 1));
+        // A field and a unit set: replaced where stated, else added; taken out.
+        assert_eq!([Api::Within, Api::DrivenBy].map(method), ["within", "driven_by"]);
+        let view = at(PROGRAM, "input(", 0);
+        let text = after(s.set(view, None, Api::Field, Some("w"), Some(&Value::Number(640.0))).unwrap());
+        assert_eq!(text, PROGRAM.replacen("320", "640", 1));
+        let text = after(s.set(view, None, Api::Field, Some("h"), Some(&Value::Number(200.0))).unwrap());
+        assert_eq!(text, PROGRAM.replacen(".field(\"w\", 320)", ".field(\"w\", 320).field(\"h\", 200)", 1));
+        let text = after(s.set(nodes[0], None, Api::Within, None, Some(&Value::Bound(view))).unwrap());
+        assert_eq!(text, PROGRAM.replacen(".named(\"cam\")", ".named(\"cam\").within(view)", 1));
+        assert_eq!(after(s.set(view, None, Api::Field, Some("w"), None).unwrap()), PROGRAM.replacen(".field(\"w\", 320)", "", 1));
 
-        // Bound after the edges of its node there are, else after its ends.
-        let (view, edges) = (at(PROGRAM, "input(", 0), [at(PROGRAM, "read(\"lens", 0)]);
-        let text = after(s.bind(nodes[1], "view", view, None, &edges).unwrap());
-        assert!(text.contains("cam.out(\"lens\"));\n        raster.read(\"view\", view);\n        for"), "{text}");
-        let text = after(s.bind(nodes[2], "colour", nodes[0], Some("lens"), &[]).unwrap());
-        assert!(text.contains("as f64);\n        levels.read(\"colour\", cam.out(\"lens\"));\n        let soft"), "{text}");
+        let edges = [at(PROGRAM, "read(\"lens", 0)];
+        let text = after(s.bind(nodes[1], "view", view, None).unwrap());
+        assert_eq!(text, last("raster.read(\"view\", view);"));
+        let text = after(s.bind(nodes[2], "colour", nodes[0], Some("lens")).unwrap());
+        assert_eq!(text, last("levels.read(\"colour\", cam.out(\"lens\"));"));
         let text = after(s.unbind(edges[0]).unwrap());
         assert_eq!(text, PROGRAM.replacen("        raster.read(\"lens\", cam.out(\"lens\"));\n", "", 1));
 

@@ -96,8 +96,7 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let used = text.lines().position(|l| l.contains("s.output(levels")).unwrap() + 1;
     let refused = doc.edit(&Edit::RemoveNode { id: "levels".into() }).unwrap_err();
     assert!(refused.contains(&format!("posterized.rs:{used}: `levels` is used there")), "{refused}");
-    let from = mr_core::graph::End { node: "shade".into(), port: "colour".into() };
-    let refused = doc.edit(&Edit::AddOutput { name: "more".into(), from }).unwrap_err();
+    let refused = doc.edit(&Edit::RemoveOutput { name: "image".into() }).unwrap_err();
     assert!(refused.starts_with(&file.canonicalize().unwrap().display().to_string()), "{refused}");
 
     // Run in its host's worker, it shows what the same structure shows run here.
@@ -466,13 +465,17 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     let values = [("raster", "tmax"), ("exposed", "update"), ("levels", "levels")].map(|(n, k)| shown_knob(&app, &file, n, k));
     assert_eq!(values, [Some(250.5), Some(0.0), Some(own::LEVELS as f64)]);
 
-    // A node added after the last node made, bound (each edge after the last of its ends and its
-    // node's other edges), renamed; an edge rebound, taken out and bound again where one would
-    // write it.
+    // A node added, bound, renamed; an edge rebound, taken out and bound again: each statement
+    // added at the end of the function building the structure, as a paste puts it.
+    let posterized = "        s.output(levels.out(\"posterized\")).named(\"posterized\");\n";
+    let last = |t: &str, line: &str| {
+        let close = t.find(posterized).unwrap() + posterized.len();
+        let close = close + t[close..].find("    }\n").unwrap();
+        format!("{}        {line}\n{}", &t[..close], &t[close..])
+    };
     edit(&mut app, Edit::AddNode { id: "more".into(), component: "face_shade".into() });
-    let last = written.lines().find(|l| l.contains("let levels = s.own_node")).unwrap();
-    let more = "        let more = s.node(\"face_shade\").named(\"more\");";
-    let added = written.replacen(last, &format!("{last}\n{more}"), 1);
+    let more = "let more = s.node(\"face_shade\").named(\"more\");";
+    let added = last(&written, more);
     assert_eq!(text(&app), added, "{:?}", app.editor.refused);
     assert!(of(&app, &file).doc.graph().nodes.iter().all(|n| n.id != "more"), "shown as built until built");
     assert_eq!(of(&app, &file).running(), Some(Running::Unsaved));
@@ -483,24 +486,25 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
         edit(&mut app, Edit::Bind(EdgeId { from: from.clone(), to: end("more", port) }));
     }
     let reads = ["more.read(\"hits\", raster.out(\"hits\"));", "more.read(\"materials\", world);", "more.read(\"lights\", world);", "more.read(\"view\", view);"];
-    let bound = added.replacen(more, &[more.to_string()].into_iter().chain(reads.map(|r| format!("        {r}"))).collect::<Vec<_>>().join("\n"), 1);
+    let bound = reads.iter().fold(added.clone(), |t, r| last(&t, r));
     assert_eq!(text(&app), bound, "{:?}", app.editor.refused);
     edit(&mut app, Edit::RenameNode { id: "cam".into(), to: "eye".into() });
     let renamed = bound.replacen(".named(\"cam\")", ".named(\"eye\")", 1);
     assert_eq!(text(&app), renamed);
-    // Rebound: taken out where it was, bound where its node's other edges are; taken back.
+    // Rebound: taken out where it was, bound at the end; taken back.
     let view = EdgeId { from: input("view"), to: end("levels", "view") };
     let colour = EdgeId { from: end("shade", "colour"), to: end("levels", "colour") };
     edit(&mut app, Edit::Rebind { edge: colour.clone(), to: EdgeId { from: end("raster", "hits"), to: end("levels", "colour") } });
-    let rebound = renamed.replacen("        levels.read(\"colour\", shade.out(\"colour\"));\n        levels.read(\"view\", view);\n", "        levels.read(\"view\", view);\n        levels.read(\"colour\", raster.out(\"hits\"));\n", 1);
+    let rebound = last(&renamed.replacen("        levels.read(\"colour\", shade.out(\"colour\"));\n", "", 1), "levels.read(\"colour\", raster.out(\"hits\"));");
     assert_eq!(text(&app), rebound, "{:?}", app.editor.refused);
     app.editor.push(Command::Undo);
     app.logic(&ctx);
     assert_eq!(text(&app), renamed);
+    let unbound = |t: &str| t.replacen("        levels.read(\"view\", view);\n", "", 1);
     edit(&mut app, Edit::Unbind(view.clone()));
-    assert_eq!(text(&app), renamed.replacen("        levels.read(\"view\", view);\n", "", 1));
+    assert_eq!(text(&app), unbound(&renamed));
     edit(&mut app, Edit::Bind(view));
-    assert_eq!(text(&app), renamed, "{:?}", app.editor.refused);
+    assert_eq!(text(&app), last(&unbound(&renamed), "levels.read(\"view\", view);"), "{:?}", app.editor.refused);
 
     // Saved and built: the node added is there; removed, its edges with it, the text is as
     // before it was added.
@@ -508,16 +512,15 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     settle(&mut app, &ctx, "built anew", |a| of(a, &file).running() == Some(Running::AsShown) && of(a, &file).doc.graph().nodes.iter().any(|n| n.id == "more"));
     assert!(of(&app, &file).doc.graph().nodes.iter().any(|n| n.id == "eye"));
     edit(&mut app, Edit::RemoveNode { id: "more".into() });
-    let removed = written.replacen(".named(\"cam\")", ".named(\"eye\")", 1);
+    let removed = last(&unbound(&written).replacen(".named(\"cam\")", ".named(\"eye\")", 1), "levels.read(\"view\", view);");
     assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
 
     // Source lines pasted at the end of the function building the structure, on its
     // structure, a name bound and a name given there already made free; taken back; a line
     // using a name bound nowhere refused at its line.
     edit(&mut app, Edit::Paste("let cam = t.node(\"pinhole_camera\").named(\"eye\");\ncam.read(\"view\", view);".into()));
-    let put = "        let cam2 = s.node(\"pinhole_camera\").named(\"eye2\");\n        cam2.read(\"view\", view);\n    }\n";
-    let posterized = "        s.output(levels.out(\"posterized\")).named(\"posterized\");\n";
-    assert_eq!(text(&app), removed.replacen(&format!("{posterized}    }}\n"), &format!("{posterized}{put}"), 1), "{:?}", app.editor.refused);
+    let put = last(&last(&removed, "let cam2 = s.node(\"pinhole_camera\").named(\"eye2\");"), "cam2.read(\"view\", view);");
+    assert_eq!(text(&app), put, "{:?}", app.editor.refused);
     app.editor.push(Command::Undo);
     app.logic(&ctx);
     assert_eq!(text(&app), removed);

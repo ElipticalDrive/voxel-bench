@@ -6,9 +6,10 @@
 //! only where there is nothing to make it on (no such node or edge), where a name it gives is
 //! taken (two things of one name could not be told apart), or where the text form could not
 //! say the result. A document of a program's Rust source not built in, run by its host
-//! ([`crate::session::Source`]), takes the node knobs alone, which its program takes live; any
-//! other edit is refused, naming the line of the source that made what it edits (or the file):
-//! its structure is edited in the source, and comes from it ([`Document::rebuilt`]). Such a
+//! ([`crate::session::Source`]), takes the node knobs live and writes them into its source; a
+//! structural edit is written into the source alone, where its calls are plain, else refused
+//! naming the line of the source that made what it edits (or the file): its structure comes
+//! from the source ([`Document::rebuilt`]). Such a
 //! document is its source's text ([`Code`]): saved, drafted and copied as that text, opened
 //! where it does not build (its structure empty until it does); a shipped program's source is
 //! shown, never edited: an edit of it is refused ([`READ_ONLY`]), the user's own copy is.
@@ -728,9 +729,32 @@ pub struct Document {
 /// Why a shipped program's document takes no edit, and what the user does instead.
 pub const READ_ONLY: &str = "a shipped program's source is read only: open it as your own copy to edit it";
 
-/// What an edit added to a program's source: the item, the splice adding it, and where its
+/// What an edit added to a program's source: what it made, the splice adding it, and where its
 /// call is in that splice's text.
-type Added = (Item, Splice, usize);
+type Added = (Made, Splice, usize);
+
+/// What the canvas made in a program's source: an item, or a unit.
+#[derive(Clone, Debug, PartialEq)]
+enum Made {
+    Item(Item),
+    Unit(String),
+}
+
+impl Made {
+    /// It with the node or input `from` named `to` (of an edge, at its ends).
+    fn renamed(self, from: &Item, to: &Item) -> Made {
+        let end = |e: &mut End, f: &str, t: &str| if e.node == f { e.node = t.into() };
+        match (self, from, to) {
+            (Made::Item(i), _, _) if i == *from => Made::Item(to.clone()),
+            (Made::Item(Item::Edge(mut e)), Item::Node(f) | Item::Input(f), Item::Node(t) | Item::Input(t)) => {
+                end(&mut e.from, f, t);
+                end(&mut e.to, f, t);
+                Made::Item(Item::Edge(e))
+            }
+            (m, _, _) => m,
+        }
+    }
+}
 
 /// A state of a document, to go back to: its graph, of the structure built `build`th, and its
 /// program's source.
@@ -763,7 +787,7 @@ pub struct Code {
     moved: Vec<Splice>,
     /// What the canvas added to the text since it was built, and where its call is now (the
     /// method's name): they are edited as those the structure recorded are.
-    added: Vec<(Item, usize)>,
+    added: Vec<(Made, usize)>,
     /// The text what runs is the same as, its knobs set live and written into it.
     pub(crate) live: Option<String>,
     /// What the last edit on the canvas could not write into the text, at which line.
@@ -1103,10 +1127,10 @@ impl Document {
     /// `edit` made in its source's text, and in its graph where the program takes it live: a
     /// node's knob is set live and written into the literal of the call setting it (a call
     /// added where none does); where it can be set alone (a value computed, a call in a loop) it
-    /// is set live alone and [`Code::said`] says at which line. A node added, removed or
-    /// renamed, an edge bound or unbound, is written into the text alone, the structure shown
-    /// until the text is saved and built ([`Document::structure_splices`]). Anything else is
-    /// refused at its line.
+    /// is set live alone and [`Code::said`] says at which line. A structural edit (and a knob of
+    /// a node not built yet) is written into the text alone, the structure shown until the text
+    /// is saved and built ([`Document::structure_splices`]). Anything else is refused at its
+    /// line.
     fn edit_source(&self, file: &Path, edit: &Edit) -> Result<(Content, Option<Code>), String> {
         let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
         let mut content = self.content.clone();
@@ -1118,7 +1142,8 @@ impl Document {
                 Edit::SetKnobMode { id, knob, mode } => Some((id, knob, Some(Value::Word(mode.clone())))),
                 _ => None,
             };
-            let Some((id, knob, value)) = knob else {
+            // A node's knob is set live where the node runs (it is built); else written alone.
+            let Some((id, knob, value)) = knob.filter(|k| self.graph().nodes.iter().any(|n| n.id == *k.0)) else {
                 let (splices, new) = self.structure_splices(&code, file, e, &mut cut)?;
                 let (text, made) = splice::made(&code.text, splices);
                 // Where what it adds is in the text made.
@@ -1127,6 +1152,9 @@ impl Document {
                     made[k + 1..].iter().try_fold(by.at.start + within, |a, s| s.moved(a)).map(|a| (item, a))
                 });
                 code.spliced(text, made);
+                if let Some((from, to)) = e.renames() {
+                    code.added = std::mem::take(&mut code.added).into_iter().map(|(m, at)| (m.renamed(&from, &to), at)).collect();
+                }
                 code.added.extend(new);
                 code.live = None;
                 continue;
@@ -1159,25 +1187,28 @@ impl Document {
         let moved = |p: Place| code.here(p, file).ok_or(format!("line {}: the text changed there since it was built", p.line));
         let source = Text::read(&code.text)?;
         let at = |(line, why): splice::Refused| format!("line {}: {why}", if line == 0 { made.line } else { line });
-        source.set_knob(moved(made)?, said.map(moved).transpose()?, knob, value).map_err(at)
+        source.set(moved(made)?, said.map(moved).transpose()?, Call::Knob, Some(knob), value).map_err(at)
     }
 
     /// The splices making the structural edit `edit` in `code`, where the calls concerned are
     /// plain: each made once (no loop), by a call in `file` the structure recorded or by an
     /// edit made here since it was built ([`Code::added`]); `cut`: the edges taken out by the
-    /// edit so far. A new node goes after the last node bound to a name, an edge after the last
-    /// of its ends and the edges into its node. With them what it adds: the item, the splice
-    /// adding it and where its call is in that splice's text. Refused at its line.
+    /// edit so far. What is added goes at the end of the function building the structure, by the
+    /// rule of a paste ([`splice::Source::paste`]). With them what it adds: what it made, the
+    /// splice adding it and where its call is in that splice's text. Refused at its line.
     fn structure_splices(&self, code: &Code, file: &Path, edit: &Edit, cut: &mut Vec<EdgeId>) -> Result<(Vec<Splice>, Option<Added>), String> {
+        use mr_core::source::Places;
         let (g, name) = (self.graph(), file.display().to_string());
         let source = Text::read(&code.text).map_err(|e| format!("{name}: {e}"))?;
         let at = |(line, why): splice::Refused| format!("{name}:{line}: {why}");
         let all = || g.nodes.iter().map(|n| &n.places).chain(g.inputs.iter().map(|i| &i.places)).chain(g.edges.iter().map(|e| &e.places));
         let moved = |p: Place| code.here(p, file).ok_or(format!("{name}:{}: the text changed there since it was built: save it to build it", p.line));
-        let added = |item: &Item| code.added.iter().find(|a| a.0 == *item).map(|a| a.1);
-        let plain = |item: &Item, p: Option<&mr_core::source::Places>| -> Result<usize, String> {
-            let Some(made) = p.and_then(|p| p.made) else {
-                return added(item).ok_or(format!("{name}: made by no call the source recorded: edited in the source"));
+        let added = |m: &Made| code.added.iter().find(|a| a.0 == *m).map(|a| a.1);
+        let item = |i: Item| Made::Item(i);
+        // Where the call that made it is now: one the structure recorded, or one added since.
+        let plain = |m: Made, made: Option<Place>| -> Result<usize, String> {
+            let Some(made) = made else {
+                return added(&m).ok_or(format!("{name}: made by no call the source recorded: edited in the source"));
             };
             if !in_file(made.file, file) {
                 return Err(format!("{made}: made in another file: edited there"));
@@ -1187,67 +1218,107 @@ impl Document {
             }
             moved(made)
         };
-        let named = |p: Option<&mr_core::source::Places>| p.and_then(|p| p.said(Call::Named, "")).map(moved).transpose();
+        let said = |p: Option<&Places>, call: Call, of: &str| p.and_then(|p| p.said(call, of)).map(moved).transpose();
         let places = |id: &str| g.nodes.iter().find(|n| n.id == id).map(|n| &n.places);
-        let node = |id: &str| plain(&Item::Node(id.into()), places(id));
+        let node = |id: &str| plain(item(Item::Node(id.into())), places(id).and_then(|p| p.made));
+        let inputs = |n: &str| g.inputs.iter().find(|i| i.name == n).map(|i| &i.places);
+        let input = |n: &str| plain(item(Item::Input(n.into())), inputs(n).and_then(|p| p.made));
+        let output = |n: &str| plain(item(Item::Output(n.into())), g.places.said(Call::Output, n));
+        let unit = |n: &str| plain(Made::Unit(n.into()), g.topology.units.iter().find(|u| u.name == n).and_then(|u| u.places.made));
+        // What an end is made by: an input's value, or a node's output.
+        let from = |e: &End| match g.inputs.iter().any(|i| i.name == e.node) || added(&item(Item::Input(e.node.clone()))).is_some() {
+            true => Ok((input(&e.node)?, None)),
+            false => Ok::<_, String>((node(&e.node)?, Some(e.port.clone()))),
+        };
+        let taken = |n: &str| free(g, n).is_err() || [Item::Node(n.into()), Item::Input(n.into())].into_iter().any(|i| added(&item(i)).is_some());
+        let unused = |n: &str| match taken(n) {
+            true => Err(format!("`{n}` is the name of a node or an input already")),
+            false => Ok(()),
+        };
         let bare = |e: &EdgeSpec| e.fuse.is_none() && !(e.iterated || e.late || e.asynchronous) && e.knobs.is_empty() && e.gates.is_empty() && e.observe.is_none();
         // The edges there are now: built and not taken out since, or added since.
         let kept = g.edges.iter().filter(|e| e.places.made.is_none_or(|m| code.here(m, file).is_some()));
-        let mut edges: Vec<(EdgeId, Option<&mr_core::source::Places>)> = kept.map(|e| (EdgeId::of(e), Some(&e.places))).collect();
+        let mut edges: Vec<(EdgeId, Option<Place>)> = kept.map(|e| (EdgeId::of(e), e.places.made)).collect();
         let since: Vec<_> = code.added.iter().filter_map(|a| match &a.0 {
-            Item::Edge(e) if !edges.iter().any(|x| x.0 == *e) => Some((e.clone(), None)),
+            Made::Item(Item::Edge(e)) if !edges.iter().any(|x| x.0 == *e) => Some((e.clone(), None)),
             _ => None,
         }).collect();
         edges.extend(since);
         edges.retain(|e| !cut.contains(&e.0));
-        let made_by = |splices: &[Splice], item: Item, call: &str| {
-            splices.iter().find_map(|s| s.with.find(call).map(|i| (item.clone(), s.clone(), i + 1)))
+        // The splices, and what they made by the call `call` in their text.
+        let making = |splices: Vec<Splice>, m: Made, call: &str| {
+            let new = splices.iter().find_map(|s| s.with.find(call).map(|i| (m.clone(), s.clone(), i + 1)));
+            Ok((splices, new))
         };
         match edit {
             Edit::AddNode { id, component } => {
-                free(g, id)?;
-                if added(&Item::Node(id.clone())).is_some() {
-                    return Err(format!("`{id}` is the name of a node already"));
+                unused(id)?;
+                making(source.add_node(component, id).map_err(at)?, item(Item::Node(id.clone())), ".node(")
+            }
+            Edit::AddInput { name: n, ty } => {
+                unused(n)?;
+                making(source.add_input(ty, n, &[]).map_err(at)?, item(Item::Input(n.clone())), ".input(")
+            }
+            Edit::AddUnit { name: n, devices } => {
+                if g.topology.units.iter().any(|u| u.name == *n) || added(&Made::Unit(n.clone())).is_some() {
+                    return Err(format!("`{n}` is the name of a unit already"));
                 }
-                let mut after: Vec<usize> = g.nodes.iter().filter_map(|n| node(&n.id).ok()).collect();
-                after.extend(code.added.iter().filter(|a| matches!(a.0, Item::Node(_))).map(|a| a.1));
-                let splices = source.add_node(&after, component, id).map_err(at)?;
-                let new = made_by(&splices, Item::Node(id.clone()), ".node(");
-                Ok((splices, new))
+                making(source.add_unit(devices, n).map_err(at)?, Made::Unit(n.clone()), ".unit(")
+            }
+            Edit::AddOutput { name: n, from: end } => {
+                if g.outputs.iter().any(|o| o.0 == *n) || added(&item(Item::Output(n.clone()))).is_some() {
+                    return Err(format!("`{n}` is the name of an output already"));
+                }
+                let (made, out) = from(end)?;
+                making(source.add_output(made, out.as_deref(), n).map_err(at)?, item(Item::Output(n.clone())), ".output(")
+            }
+            Edit::SetField { name: n, field, value } => {
+                let value = value.map(Value::Number);
+                Ok((source.set(input(n)?, said(inputs(n), Call::Field, field)?, Call::Field, Some(field), value.as_ref()).map_err(at)?, None))
+            }
+            Edit::SetUnit { id, unit: u } => {
+                let value = u.as_deref().map(unit).transpose()?.map(Value::Bound);
+                Ok((source.set(node(id)?, said(places(id), Call::Within, "")?, Call::Within, None, value.as_ref()).map_err(at)?, None))
+            }
+            // Of a node added since it was built (one built is set live).
+            Edit::SetKnob { id, knob, value } => {
+                let value = value.map(Value::Number);
+                Ok((source.set(node(id)?, None, Call::Knob, Some(knob), value.as_ref()).map_err(at)?, None))
+            }
+            Edit::SetKnobMode { id, knob, mode } => {
+                Ok((source.set(node(id)?, None, Call::Knob, Some(knob), Some(&Value::Word(mode.clone()))).map_err(at)?, None))
             }
             Edit::RemoveNode { id } => {
                 let made = node(id)?;
                 let touching: Vec<_> = edges.iter().filter(|e| e.0.from.node == *id || e.0.to.node == *id).cloned().collect();
-                let at_it = touching.iter().map(|e| plain(&Item::Edge(e.0.clone()), e.1)).collect::<Result<Vec<_>, _>>()?;
+                let at_it = touching.iter().map(|e| plain(item(Item::Edge(e.0.clone())), e.1)).collect::<Result<Vec<_>, _>>()?;
                 cut.extend(touching.into_iter().map(|e| e.0));
                 Ok((source.remove(made, &at_it).map_err(at)?, None))
             }
             Edit::RenameNode { id, to } => {
-                free(g, to)?;
-                Ok((source.rename(node(id)?, named(places(id))?, to).map_err(at)?, None))
+                unused(to)?;
+                Ok((source.rename(node(id)?, said(places(id), Call::Named, "")?, to).map_err(at)?, None))
             }
-            Edit::RenameInput { name: input, to } => {
-                free(g, to)?;
-                let i = g.inputs.iter().find(|i| i.name == *input).ok_or(format!("no input `{input}`"))?;
-                let made = plain(&Item::Input(input.clone()), Some(&i.places))?;
-                Ok((source.rename(made, named(Some(&i.places))?, to).map_err(at)?, None))
+            Edit::RenameInput { name: n, to } => {
+                unused(to)?;
+                Ok((source.rename(input(n)?, said(inputs(n), Call::Named, "")?, to).map_err(at)?, None))
+            }
+            Edit::RenameOutput { name: n, to } => {
+                if g.outputs.iter().any(|o| o.0 == *to) || added(&item(Item::Output(to.clone()))).is_some() {
+                    return Err(format!("`{to}` is the name of an output already"));
+                }
+                let named = g.places.said(Call::Named, n).map(moved).transpose()?;
+                Ok((source.rename(output(n)?, named, to).map_err(at)?, None))
             }
             Edit::Paste(lines) => {
-                let given = |n: &str| free(g, n).is_err() || g.outputs.iter().any(|o| o.0 == n) || added(&Item::Node(n.into())).is_some();
+                let given = |n: &str| taken(n) || g.outputs.iter().any(|o| o.0 == n);
                 let splice = source.paste(lines, given).map_err(|(line, why)| format!("line {line} of what is pasted: {why}"))?;
                 Ok((vec![splice], None))
             }
             Edit::Bind(id) => {
                 let to = node(&id.to.node)?;
-                let (from, out) = match g.inputs.iter().find(|i| i.name == id.from.node) {
-                    Some(i) => (plain(&Item::Input(i.name.clone()), Some(&i.places))?, None),
-                    None => (node(&id.from.node)?, Some(id.from.port.as_str())),
-                };
-                let into = edges.iter().filter(|e| e.0.to.node == id.to.node);
-                let beside: Vec<usize> = into.filter_map(|e| plain(&Item::Edge(e.0.clone()), e.1).ok()).collect();
-                let splices = source.bind(to, &id.to.port, from, out, &beside).map_err(at)?;
-                let new = made_by(&splices, Item::Edge(id.clone()), ".read(");
-                Ok((splices, new))
+                let (made, out) = from(&id.from)?;
+                making(source.bind(to, &id.to.port, made, out.as_deref()).map_err(at)?, item(Item::Edge(id.clone())), ".read(")
             }
             Edit::Unbind(id) | Edit::Rebind { edge: id, .. } => {
                 let e = edges.iter().find(|e| e.0 == *id).ok_or(format!("no edge {id}"))?;
@@ -1255,7 +1326,7 @@ impl Document {
                 if matches!(edit, Edit::Rebind { .. }) && spec.is_some_and(|x| !bare(x)) {
                     return Err(format!("{}: its marks, knobs or gates are stated there: it is bound anew in the source", spec.and_then(|x| x.places.made).map_or(name.clone(), |p| p.to_string())));
                 }
-                let mut splices = source.unbind(plain(&Item::Edge(id.clone()), e.1)?).map_err(at)?;
+                let mut splices = source.unbind(plain(item(Item::Edge(id.clone())), e.1)?).map_err(at)?;
                 cut.push(id.clone());
                 let mut new = None;
                 if let Edit::Rebind { to, .. } = edit {
@@ -1268,7 +1339,7 @@ impl Document {
             }
             _ => {
                 let at = made_at(g, edit).map_or(name, |p| p.to_string());
-                Err(format!("{at}: made by the program's source; this is edited there (the canvas adds, removes, renames and binds nodes and sets their knobs)"))
+                Err(format!("{at}: made by the program's source; this is edited there (the canvas adds, removes, renames and binds nodes, inputs, outputs and units, and sets knobs, fields and units)"))
             }
         }
     }

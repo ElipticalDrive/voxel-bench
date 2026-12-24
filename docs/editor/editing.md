@@ -26,11 +26,17 @@ the call is in a loop, the knob is set live alone and the pane says at which lin
 computed. The text is edited where the structure recorded its calls (the places the program's
 calls gave), every other byte kept, comments and formatting with them. A plain structural edit
 is written into the text, not saved, the canvas showing the structure built until the text is
-saved and built: a node added (`let name = s.node("component").named("name");` after the last
-node bound to a name), removed (its `let` and the statements of its edges; refused where its
-name is used elsewhere, at that line), renamed (its `.named` literal, or one added), an edge
-bound (`to.read("port", from.out("port"));` after the last of its ends and its node's other
-edges), unbound (its statement) or rebound (both). Plain means made once (no loop, no closure),
+saved and built. What is added is one call as a program written by hand states it, put where a
+paste puts lines (at the end of the function taking the structure, a name it binds made free
+there): a node (`let name = s.node("component").named("name");`), an input
+(`s.input("type").named("name")`), a unit (`s.unit(&["gpu"]).named("name")`), an output
+(`s.output(from.out("port")).named("name");`), an edge (`to.read("port", from.out("port"));`).
+A field, a unit of a node and a knob of a node not built yet are set in the call stating it
+(`.field`, `.within`, `.knob`), or one added after the calls on the object. A node is removed
+(its `let` and the statements of its edges; refused where its name is used elsewhere, at that
+line), renamed (its `.named` literal, or one added), an input and an output renamed so, an edge
+unbound (its statement) or rebound (both). The canvas edits what it added before a build as
+what the structure recorded. Plain means made once (no loop, no closure),
 by a call the structure recorded in the document's own file (or by an edit on the canvas since
 it was built, whose place the editor keeps), bound to a name of its own. Any other edit is refused, naming the source line that
 made the node, edge or input it touches (or the file): its structure is edited in the source.
