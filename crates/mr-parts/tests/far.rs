@@ -396,7 +396,10 @@ fn listening(mut child: Child) -> FarSide {
 }
 
 fn key(text: &str) -> Key {
-    let path = env::temp_dir().join(format!("mr-far-key-{}-{text}", std::process::id()));
+    // A file of its own per call: tests running at once each write, read and remove theirs.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = env::temp_dir().join(format!("mr-far-key-{}-{call}-{text}", std::process::id()));
     std::fs::write(&path, format!("{text}\n")).unwrap();
     let key = Key::from_file(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
