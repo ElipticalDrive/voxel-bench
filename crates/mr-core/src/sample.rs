@@ -155,12 +155,22 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
 pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
     let mut g = Graph::default();
     for attempt in 0..=REDRAWS {
-        g = draw(lib, seed, nodes, attempt);
+        g = draw(lib, seed, nodes, attempt, None);
         if !parts_not_given(&g, lib) {
             break;
         }
     }
     g
+}
+
+/// The graph of `seed` grown from component `name` of `lib`, its first node, whatever else the
+/// library holds: as [`sample`] draws one otherwise, one giving no stored output drawn again
+/// too. `None` where no node is drawn of it (it is no component, or a generator) or every
+/// attempt was refused.
+pub fn sample_from(lib: &Library, name: &str, seed: u64) -> Option<Graph> {
+    let made = lib.made();
+    let first = made.parts.iter().position(|p| p.name == name && p.meaning != Some(Meaning::Generator))?;
+    (0..=REDRAWS).map(|attempt| draw(lib, seed, NODES, attempt, Some(first))).find(|g| !g.outputs.is_empty() && !parts_not_given(g, lib))
 }
 
 /// How many times a graph refused for parts not given is drawn again.
@@ -173,7 +183,8 @@ fn parts_not_given(g: &Graph, lib: &Library) -> bool {
     errors.iter().any(|e| e.parts_not_given)
 }
 
-fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
+/// One attempt at the graph of `seed`, grown from the component of index `from` where given.
+fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize>) -> Graph {
     let nodes = nodes.max(2);
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
@@ -246,11 +257,11 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
         k
     };
 
-    // The first node: one with a stored output.
+    // The first node: the one given, else one with a stored output.
     let starts: Vec<usize> = (0..parts.len()).filter(|&p| !generator(p) && parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
     let reading: Vec<usize> = starts.iter().copied().filter(|&p| (0..parts[p].1.inputs.len()).any(|i| at_own(lib, &parts[p].1, i))).collect();
     let starts = if joined && !reading.is_empty() && !rng.one_in(4) { reading } else { starts };
-    let Some(&first) = rng.pick(&starts) else { return g };
+    let Some(first) = from.or_else(|| rng.pick(&starts).copied()) else { return g };
     place_node(&mut g, &mut made, &mut pending, &mut rng, first, None);
 
     // Grown upstream (inputs bound) and downstream (a node reading an output added) in turns.
@@ -326,7 +337,9 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64) -> Graph {
             }
             g.edges.push(e);
         }
-        if made.len() >= size || rng.one_in(4) {
+        // Grown from a given node, on until something stored can be shown.
+        let shown = from.is_none() || made.iter().any(|m| parts[m.part].1.outputs.iter().any(|o| o.stored.is_some()));
+        if made.len() >= if shown { size } else { 2 * nodes } || (shown && rng.one_in(4)) {
             break;
         }
         // Downstream: a new node with an input taking an existing output, bound to it.

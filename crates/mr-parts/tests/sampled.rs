@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use mr_testing::built;
 use mr_core::check::Compared;
 use mr_core::feed::Generated;
-use mr_core::sample::{Feeds, sample, sizes};
+use mr_core::sample::{Feeds, sample, sample_from, sizes};
 use mr_core::structure::{Structure, written};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Meaning, MetaField,
@@ -776,39 +776,74 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
     assert!(!full || fusing >= FUSING, "{fusing} of {} graphs run fused an edge, seeds to {FURTHEST}", t.ran);
 }
 
-/// Sampled graphs drawing one component a check of it alone runs: at most so many.
+/// Valid sampled graphs grown from one component a check of it alone runs.
 const DRAWING: usize = 4;
 
-/// The sampled graphs drawing the component `MR_CHECK_COMPONENT` names, the first [`DRAWING`]
-/// among seeds up to [`FURTHEST`], run as the whole run's test runs its seeds
-/// (`scripts/check.py component NAME`).
+/// Graphs grown from the component `MR_CHECK_COMPONENT` names ([`sample_from`]: each holds it,
+/// however large the library), of the first seeds until [`DRAWING`] were valid, at most
+/// [`SEEDS`], run as the whole run's test runs its seeds (`scripts/check.py component NAME`).
+/// None valid fails: it ran in no sampled graph. A generator, which feeds graphs from outside,
+/// is in none.
 #[test]
 #[ignore = "run by `scripts/check.py component NAME`"]
 fn sampled_graphs_drawing_one_component() {
     let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a component");
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
+    let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is no component"));
+    if mr_core::meta::meaning(&lib, &c) == Some(Meaning::Generator) {
+        println!("one component: a generator, no node of a graph: none drawn");
+        return;
+    }
     let mut t = Tally::default();
     let mut seeds = vec![];
-    for seed in 0..FURTHEST {
-        let g = sample(&lib, seed);
-        if g.nodes.iter().any(|n| n.component == name) {
+    for seed in 0..SEEDS {
+        if t.valid == DRAWING {
+            break;
+        }
+        if let Some(g) = sample_from(&lib, &name, seed) {
             let sizes = sized(&g, seed);
             one_graph(&mut t, seed, g, sizes);
             seeds.push(seed);
-            if seeds.len() == DRAWING {
-                break;
-            }
         }
     }
     println!(
-        "one component: drawn by seeds {seeds:?} (the first {DRAWING} below {FURTHEST}), valid {}, ran {}, \
-         {} findings",
+        "one component: {} graphs grown from it, valid {}, ran {}, {} findings",
+        seeds.len(),
         t.valid,
         t.ran,
         t.findings.len()
     );
+    assert!(t.valid > 0, "{name}: no valid graph of {} grown from it by {SEEDS} seeds: it ran in no sampled graph", seeds.len());
     assert!(t.findings.is_empty(), "{name}: {} findings:\n{}", t.findings.len(), t.findings.join("\n"));
+}
+
+/// However many components its type has, a named one is in every graph grown from it: planted
+/// beside 200 copies of itself, with a stored output of its own or (one giving none) shown
+/// through what reads it; the graph is the seed's own. A generator is drawn as no node.
+#[test]
+fn a_named_component_is_drawn_however_large_the_library() {
+    let mut lib = mr_parts::library();
+    let made = lib.made();
+    let stored = |stored: bool| {
+        let gives = |p: &&mr_core::meta::Part| p.meaning == Some(Meaning::Compared) && p.component.outputs.iter().any(|o| o.stored.is_some()) == stored;
+        made.parts.iter().find(gives).expect("such a technique").name
+    };
+    let names = [stored(true), stored(false)];
+    let generator = made.parts.iter().find(|p| p.meaning == Some(Meaning::Generator)).expect("a generator").name;
+    for name in names {
+        let make = lib.listed(name).unwrap().1.clone();
+        lib.components_mut().extend((0..200).map(|i| (&*format!("planted_{name}_{i}").leak(), make.clone())));
+    }
+    for name in names {
+        for seed in 0..4 {
+            let g = sample_from(&lib, name, seed).unwrap_or_else(|| panic!("{name}: no graph of seed {seed}"));
+            assert_eq!(g.nodes[0].component, name);
+            assert!(!g.outputs.is_empty(), "{name}, seed {seed}: shows nothing");
+            assert_eq!(Some(g), sample_from(&lib, name, seed), "{name}, seed {seed}");
+        }
+    }
+    assert_eq!(sample_from(&lib, generator, 0), None);
 }
 
 /// Each graph [`REPLAY`] holds runs, at its sizes and fed values of its seed, with no finding.
