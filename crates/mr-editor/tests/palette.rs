@@ -108,7 +108,7 @@ const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB"), 
 
 #[test]
 fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_graph() {
-    let mut app = App::new(&["faces-gpu".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&["faces raster.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     for (name, spec, _) in COMMANDS {
         make(e, &[&format!("palette {name}")]);
@@ -160,7 +160,7 @@ fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
 #[test]
 fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command() {
     use mr_editor::command::{ASKS, DRAGS, MENUS};
-    let mut app = App::new(&["faces-gpu".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&["faces raster.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     for (name, table, after) in [("ask", ASKS, ""), ("menu", MENUS, ""), ("drag", DRAGS, " 10 20")] {
         make(e, &[&format!("palette {name}")]);

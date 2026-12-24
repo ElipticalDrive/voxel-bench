@@ -85,6 +85,8 @@ const SET: &[&str] = &[
     "spine walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine walk=brute_walk",
+    "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu",
+    "faces raster.place=gpu shade.place=gpu",
     "columns march.place=gpu shade.place=gpu",
 ];
 
@@ -534,7 +536,7 @@ fn a_scatters_tie_is_adopted_by_the_reference() {
     }
     let c = odd(&in_a_plane(&first), &lib);
     assert!(!clean(c.check().unwrap()), "the pose meets no tie");
-    let c = odd(&graph("faces-gpu"), &lib);
+    let c = odd(&graph("faces raster.place=gpu shade.place=gpu"), &lib);
     assert!(c.check().unwrap().said().contains("tie = any: free"), "{}", c.check().unwrap().said());
 }
 

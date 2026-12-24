@@ -167,7 +167,7 @@ fn scattered_faces_match_reference() {
 fn scattered_faces_on_the_gpu_match_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    for name in ["faces-gpu", "faces-hardware"] {
+    for name in ["faces raster.place=gpu shade.place=gpu", "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu"] {
         let g = graph(name);
         if !opens(&g, &mr_parts::library()) {
             return;

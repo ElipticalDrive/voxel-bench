@@ -62,7 +62,7 @@ fn spines_follow_edits() {
 #[test]
 fn faces_follow_edits() {
     let reference = graph("spine walk=brute_walk");
-    for name in ["faces.rs", "faces-gpu", "faces-hardware"] {
+    for name in ["faces.rs", "faces raster.place=gpu shade.place=gpu", "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu"] {
         assert_matches(&graph(name), &reference, name);
     }
     let mut rebuilt = graph("faces.rs");

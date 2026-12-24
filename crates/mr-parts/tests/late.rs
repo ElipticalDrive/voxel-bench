@@ -27,7 +27,7 @@ const NAMES: [&str; 5] = [
     "spine walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "faces.rs",
-    "faces-gpu",
+    "faces raster.place=gpu shade.place=gpu",
 ];
 
 /// `p` fed the test world with 24 edits a frame.

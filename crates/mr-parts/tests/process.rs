@@ -152,7 +152,7 @@ fn on_threads(names: &[&'static str]) -> Vec<(&'static str, Vec<Shot>)> {
 
 #[test]
 fn a_worker_gives_what_a_thread_gives() {
-    let expected = on_threads(&["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces-gpu"]);
+    let expected = on_threads(&["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces raster.place=gpu shade.place=gpu"]);
     let workers: Vec<Worker> = expected.iter().map(|(name, _)| start(name)).collect();
     // Every shot asked before any is waited for: the workers run side by side.
     let asked: Vec<Vec<_>> = workers
@@ -431,7 +431,7 @@ fn statuses(name: &'static str, what: &str, crash: Option<&'static str>) -> (Sta
 #[test]
 fn a_worker_reports_what_a_thread_reports() {
     let mut listed_builds = false;
-    for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces-gpu"] {
+    for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces raster.place=gpu shade.place=gpu"] {
         if compiled(&graph(name), &mr_parts::library(), Options::default()).is_none() {
             continue;
         }

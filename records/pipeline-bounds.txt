@@ -11,8 +11,8 @@ discover-gpu 0
 discover-incremental-gpu 0
 discover-incremental 0
 discover 0
-faces-gpu 0
-faces-hardware 0
+faces raster.place=gpu shade.place=gpu 0
+faces raster=hardware_face_raster raster.place=gpu shade.place=gpu 0
 faces 0
 heights-gpu 0
 heights 0

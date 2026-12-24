@@ -80,7 +80,7 @@ const NAMES: [&str; 7] = [
     "spine walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "faces.rs",
-    "faces-gpu",
+    "faces raster.place=gpu shade.place=gpu",
     "heights",
     "heights-gpu",
 ];
