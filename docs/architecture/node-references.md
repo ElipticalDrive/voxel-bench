@@ -7,7 +7,8 @@
   port names or its functions' facts, which say how and not what (owner, 2026-11-30).
 - Every node type gets a reference, trivial ones too: it states the type's contract,
   symbolically and functionally (owner, 2026-11-30). A component whose type differs from
-  every existing one comes with that type's reference node.
+  every existing one comes with that type's reference node. A new node type is made only
+  where no existing one covers the job: no two types are redundant (owner, 2026-12-23).
 - What a component is within its node type (the type's reference, or one compared with it)
   is a value the component itself states. The checks act on that value, never on the
   component's name, and it is not a role (owner, 2026-12-01).

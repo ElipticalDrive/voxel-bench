@@ -48,6 +48,10 @@
   declare its distinct modes, and the check tries each (owner, 2026-11-30), or the reference
   follows the technique's mode: it declares a knob of the same name with those modes and
   computes each (owner, 2026-12-08).
+  - A node type, or one value of its subtype, may state a relation between its inputs' sizes
+    that its techniques accept (a field at an integer multiple n of the view in each axis, n
+    up to a bound it states); the check feeds each multiple by providers sized from one shared
+    view, and the score names the multiple (owner, 2026-12-10).
   - **◇** A knob may declare its meaningful range, the lowest and highest value worth
     setting; it is not a clamp: a value outside it is still accepted and nothing is clamped.
   - Every setting of a technique is compared with its reference at the same setting, within
@@ -60,7 +64,11 @@
     such knob, one per other mode, one per feature. **◇** Each end is judged against the loss the
     component states alone (exact where it states none; no wrong element and no rounding
     beyond its bound where it states rounding; any score where it is lossy by design), its
-    reference at that value, and is never recorded (owner, 2026-12-22). No value inside a range is special (owner, 2026-12-13): a knob has no on/off
+    reference at that value (owner, 2026-12-22). The records
+    are a measured mapping from the accuracy demanded of a component to the error it gives,
+    so that choosing an accuracy picks by itself the setting giving that error margin; the
+    settings showing how the error depends on a knob are recorded, its range's ends at least
+    (owner, 2026-12-23). No value inside a range is special (owner, 2026-12-13): a knob has no on/off
     value of its own, and a setting at which a technique does nothing (`grow` 0) is a value
     like any other, the compiler taking the settings as they are and removing whatever they
     leave without effect. On/off exists only as a truly boolean knob, where it is the knob's

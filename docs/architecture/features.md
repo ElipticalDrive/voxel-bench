@@ -29,8 +29,9 @@
   footprint covers, and a footprint of zero width, its value without the feature, is a sample
   at a point.
   Textures are data as well as images (owner, 2026-12-08): a texture of the map may describe a
-  property of a material (the share of light it lets through) as well as an image mapped on a
-  block's face, and no separate list per material holds such a property.
+  property of a material as well as an image mapped on a block's face. The share of light a
+  material lets through is a plain number of the material, which a texture may refine, so
+  transparency needs no textures (owner, 2026-12-23).
   Every mesh states coordinates into the same map for each corner of its triangles, never
   optional (owner, 2026-12-08). Textures on meshes are a feature of their own (owner,
   2026-12-07): the coordinates are a part of the triangles type held only with that feature;

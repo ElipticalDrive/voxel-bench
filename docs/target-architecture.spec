@@ -157,6 +157,8 @@ enum Hardware = Rasteriser | RayQueries
 
 O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs(c), knobs(c))   -- a reusable unit
 O1z o:12-23 must all c: Component | "c states the default value of each of its knobs; it may be any value, not necessarily off"
+O1y o:12-23 never some x | builtin(x) and "x could be tuned"   -- it is a knob or is derived, in components too; a component's own layout may keep fixed numbers, each named with why
+O1x o:12-23 must all k: Knob | "the nature of k is logarithmic" => "k is logarithmic"
 O2  o  is     all n: Node | "n is an instance, like an instance of a struct, of" component(n) and not has_control(n)
 O3  o  is     all e: Edge | e = (src(e), dst(e), timing(e))   -- a binding of an output to an input, with a timing
 O4  o  is     all t: EdgeType | t = "a contract of what an edge carries: an interface, not one piece of data"
@@ -323,6 +325,9 @@ G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no l
 G8k o:12-08 never "an edge type for lights or lighting of any kind"   -- light reaches a node only as the world edge's lighting part
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
 G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
+G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, not meanings of their own; where both are asked only the bounces are rendered"
+G8o o:12-23 is  "the medium type is one meaning, what a medium between the eye and a surface does to the light; the light it scatters in (the sky's, the lights') are features that may be left out"
+G8p p  is  "the sky's light is scattered evenly and unshadowed (closed form), a light's by a shadow ray from each part of the ray (a march)"
 
 # Colour
 G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"
@@ -778,6 +783,7 @@ Q3a o:11-30 never some x | fixed_tolerance(x)
 Q4  o:11-30 must all x | score(x) >= last_recorded(x) unless trade(x)
               -- trade: a technique or knob lowers quality in exchange for something else; tolerated
 Q4a o:11-30 never some x | fixed_floor(x)
+Q4e o:12-23 must "a score worse than its record fails nothing: it is reported as an output of the test, so whoever runs it gets the feedback"
 Q4b o:12-01 must "over random inputs a score is a distribution (of the inputs fuzzed, how often each score occurred), recorded and shown for every technique; where one number is needed it is taken from the distribution by standard statistical practice"
 Q4c p  is     "the one number is the median with the range from the 5th to the 95th percentile; a new set of scores is judged against the recorded distribution by a two-sample rank test (Mann-Whitney), worse being a finding; a technique recorded exact fails on any score below 100 %; a single score below everything recorded is reported with its seed, no failure by itself"
 Q4d o:12-01 must "a new set of scores that is better than the recorded distribution by the same rank test at the same level replaces it (a later fall back to the old scores is then worse); the replacement is shown when it happens"
@@ -794,6 +800,7 @@ Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
+Q9k o:12-23 never some t: NodeType | "an existing node type covers the job of t"   -- no two types are redundant
 Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): its reference, or one compared with it") and "the checks act on the stated value, never on the name of c, and it is not a role"
 Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
 Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
@@ -829,8 +836,10 @@ Q13a o:11-30 may  all k: Knob | declares(k, modes(k))
 Q13b o:11-30 must all k: Knob, m | m in modes(k) => "the check tries m"
 Q13g p  must  all k: Knob | "the modes of k and the features left out vary one at a time, never as a product"
 Q13d o:12-08 may  all k: Knob | "the reference follows the technique's mode of k: it declares a knob of the same name with modes(k) and computes each"
+Q13s o:12-10 may "a node type, or one value of its subtype, states a relation between its inputs' sizes its techniques accept (a field at an integer multiple n of the view per axis, n up to a stated bound); the check feeds each multiple by providers sized from one shared view; the score names the multiple"
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
-Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none), and never recorded"
+Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none)"
+Q13h o:12-23 must "the records are a measured mapping from the accuracy demanded of a component to the error it gives, so choosing an accuracy picks the setting giving that error margin; the settings showing how the error depends on a knob are recorded, its range's ends at least"
 Q13f p  must  "each part of an output its code tests is withheld alone, with the parts needing it [T14f]; all that remains equals bit for bit the same way with every part asked; no score or record per part withheld; the reference's ranked answers past rank 0 [Q15f] are excepted"
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 
@@ -958,7 +967,8 @@ F2l o:12-08 must "a block face stating no texture coordinates is the unit square
 F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
 F2o o:12-22 is  "texture read footprints are a feature; a footprint of zero width, its value without the feature, is a sample at a point"
-F2k o:12-08 is  "textures are data as well as images: a texture of the map may describe a property of a material (the share of light it lets through) as well as an image mapped on a block's face; no separate list per material holds such a property"
+F2k o:12-08 is  "textures are data as well as images: a texture of the map may describe a property of a material (the share of light it lets through) as well as an image mapped on a block's face"
+F2q o:12-23 must "the share of light a material lets through is a plain number of the material, which a texture may refine; transparency needs no textures"
 F2j o:12-07 is  "textures on meshes are a feature of their own: the corners' coordinates into the texture map [F2m] are a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F2m o:12-08 must "every mesh states coordinates into the texture map for each corner of its triangles, never optional; so a hit, on a block or a mesh, always has a place in the texture map"
 F2n o:12-08 must "textures requested are met wherever the graph can do them: a world stating no textures counts as one whose every texture is its material's plain colour and is rendered with plain colours; only a graph that cannot do textures makes the request invalid"

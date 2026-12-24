@@ -30,6 +30,9 @@
   it every light is seen at its centre, one ray along the one reduction of a light to a
   point. A view asking it is refused for a graph holding any reader that sees lights only at
   their centre, a medium included.
+  Bounced light and ambient occlusion are features of the one shading by the world's lights,
+  as a light's size is, not meanings of their own; where both are asked, only the bounces are
+  rendered (owner, 2026-12-23).
   Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
   world's media, as data of the world beside its lights: each a participating medium fully
   described, where it lies (a box), what it takes away of the light per unit of distance and
@@ -56,7 +59,7 @@
   references), and every reader of media takes it, so a new shape is a field of the
   description and a factor of that depth: never a technique, a reference, a program or a
   generator of its own.
-  **◇** The techniques of the medium type differ by the light they scatter in, not by the
-  medium's shape: fog scatters in the sky's light, evenly and unshadowed (the sky times the
-  scattering share, in closed form); light shafts the lights', each part of the ray seeing a
-  light by a shadow ray (a march).
+  The medium type is one meaning, what a medium between the eye and a surface does to the
+  light; the light it scatters in, the sky's and the lights', are features that may be left
+  out (owner, 2026-12-23). **◇** The sky's light is scattered evenly and unshadowed (in closed
+  form), a light's by a shadow ray from each part of the ray (a march).
