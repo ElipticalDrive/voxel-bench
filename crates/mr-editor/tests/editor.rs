@@ -376,7 +376,10 @@ fn setting_the_camera_restarts_the_chains_histories() {
         let c = lib.component(n).unwrap();
         let out = &c.outputs[0];
         let numbered = mr_parts::frame_numbers().iter().any(|f| c.inputs.iter().any(|p| p.ty == f.ty && p.reads.iter().any(|r| r.0 == f.part)));
-        t == &ty && !numbered && c.inputs.iter().any(|i| i.ty == out.ty && i.name != out.carries[0])
+        // Of the type that blends with its own last output: another effect taking a second field
+        // (last colours moved to this frame's pixels) need not show a history of its own.
+        let blends = mr_core::meta::type_of(&lib, &c).is_some_and(|(n, _)| n == "colour_history");
+        t == &ty && blends && !numbered && c.inputs.iter().any(|i| i.ty == out.ty && i.name != out.carries[0])
     };
     let (effect, _) = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history");
     let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
