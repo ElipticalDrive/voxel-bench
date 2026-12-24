@@ -1,4 +1,4 @@
-# date	commit	parts	added	in_per	out_per	rec_lines_per	rec_bytes_per	tests_per	lib_lines	rec_lines	gen_bytes	build_s	rss_mb	check_s	other_out_per
+# date	commit	parts	added	in_per	out_per	rec_lines_per	rec_bytes_per	tests_per	lib_lines	rec_lines	gen_bytes	build_s	rss_mb	check_s	other_out_per	other_lines_per	keys_per	rec_other	tests_added_per	w_min_per	w_in_per	w_cached_per	w_out_per	usd_per	quiet
 2026-11-29	bacb3c47	12	12	78.1	2.0	0.0	0	0.0	675	0	-	-	-	-	1.2
 2026-11-30	aaa5b5be	56	6	125.4	1.0	0.0	0	0.0	8874	40	-	-	-	-	7.0
 2026-12-07	0c262975	296	4	146.5	1.5	2.5	425	0.5	59892	7139	-	-	-	-	0.0
