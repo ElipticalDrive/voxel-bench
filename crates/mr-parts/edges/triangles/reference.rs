@@ -46,7 +46,8 @@ pub fn rectangle(cell: [i32; 3], normal: [i8; 3], extent: [u32; 2], material: u1
 }
 
 /// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
-/// inside decided exactly ([`super::sides`]), the distance in `f64`.
+/// inside decided exactly ([`super::sides`]), the distance in `f64`, held to `tmax` as the hit
+/// gives it, an `f32` (so a ray asked up to a hit's own `t` reaches it).
 pub(crate) fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
     let sign = super::within(super::sides(ray.origin, ray.dir, tri.corners), closed)?;
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
@@ -57,7 +58,7 @@ pub(crate) fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option
         return None;
     }
     let t = dot(n, sub(a, o)) / towards;
-    (0.0..=tmax).contains(&t).then_some((t, n, sign > 0))
+    (t >= 0.0 && f64::from(t as f32) <= tmax).then_some((t, n, sign > 0))
 }
 
 /// Which of equally near triangles is hit.

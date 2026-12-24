@@ -23,7 +23,7 @@ impl Edges {
             let n = cross(sub(b, a), sub(c, a));
             let towards = dot(n, d);
             let t = dot(n, sub(a, o)) / towards;
-            if towards == 0.0 || !(0.0..=f64::from(tmax)).contains(&t) || best.is_some_and(|b| b.0 <= t) {
+            if towards == 0.0 || t < 0.0 || t as f32 > tmax || best.is_some_and(|b| b.0 <= t) {
                 continue;
             }
             let p = [0, 1, 2].map(|k| o[k] + t * d[k]);

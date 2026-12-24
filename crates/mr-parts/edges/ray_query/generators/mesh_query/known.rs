@@ -73,6 +73,10 @@ pub fn answers() -> Vec<Known> {
                         // tmax 4.5 stops short of t = 5; tmax 5 reaches it (included).
                         (up(1.0, 1.0), 4.5, None),
                         (up(1.0, 1.0), 5.0, hit(5.0, [1, 1, 5], DOWN, 2, on_t(1.0, 1.0), 1)),
+                        // A direction of length 3: t = 5 / 3 = 1.10101...b, rounded to an f32 (its last
+                        // bit the 23rd after the point, a 1, the next a 0) down; asked up to that f32,
+                        // the t of the hit, it is reached.
+                        (ray([1.0, 1.0, 0.0], [0.0, 0.0, 3.0]), 5.0 / 3.0, hit(5.0 / 3.0, [1, 1, 5], DOWN, 2, on_t(1.0, 1.0), 1)),
                         // From z = 6 along +z: the plane is behind (t = -1).
                         (ray([1.0, 1.0, 6.0], [0.0, 0.0, 1.0]), 100.0, None),
                         // A direction of length 2: t = 16 * 5 / 32 = 2.5; the point behind 1/1024 past
