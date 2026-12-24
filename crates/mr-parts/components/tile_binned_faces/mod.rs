@@ -160,7 +160,6 @@ mod tests {
     use super::*;
     use crate::edges::ray_query::{Plain, Set};
     use camera::Pinhole;
-    use mr_core::math;
 
     /// Tiled faces equal the brute-force nearest by the shared order, over random faces,
     /// cameras and tile sizes (ties among coplanar faces' edges included).
@@ -178,10 +177,7 @@ mod tests {
                 .collect();
             let set: faces::Value = Arc::new(set);
             let eye = [r(21) as f32 * 0.5 - 5.0, r(21) as f32 * 0.5 - 5.0, r(21) as f32 * 0.5 - 5.0];
-            let forward = math::normalize(math::sub([0.5, 0.25, 0.0], eye));
-            let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-            let up = math::cross(right, forward);
-            let cam = Pinhole { eye, forward, right, up, half: 0.6, shift: 0.0 };
+            let cam = Pinhole::looking(eye, [0.5, 0.25, 0.0], 62.0, 0.0);
             let view = View { w: 37, h: 23, ..View::EMPTY };
             let mut node = Node { tmax: 1000.0, size: 1 + (round % 9) as u32 * 3, held: 0, across: 0, bins: vec![] };
             bin(&mut node, &cam, &set, &view);

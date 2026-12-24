@@ -137,7 +137,6 @@ mod tests {
     use crate::edges::ray_query::{Plain, Set};
     use camera::Pinhole;
     use camera_data::View;
-    use mr_core::math;
 
     /// Through the tree each pixel holds what trying every point gives, over random points
     /// (sizes 1 and 2, cells shared) and cameras.
@@ -160,10 +159,7 @@ mod tests {
             set.dedup_by_key(|p| p.cell());
             let set: points::Value = Arc::new(set);
             let eye = [r(21) as f32 * 0.5 - 5.0, r(21) as f32 * 0.5 - 5.0, r(21) as f32 * 0.5 - 5.0];
-            let forward = math::normalize(math::sub([0.5, 0.25, 0.0], eye));
-            let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-            let up = math::cross(right, forward);
-            let cam = Pinhole { eye, forward, right, up, half: 0.6, shift: 0.0 };
+            let cam = Pinhole::looking(eye, [0.5, 0.25, 0.0], 62.0, 0.0);
             let view = View { w: 37, h: 23, ..View::EMPTY };
             let mut node = Node { tmax: 1000.0, held: 0, points: None, tree: tree::Tree::default() };
             build(&mut node, &set);

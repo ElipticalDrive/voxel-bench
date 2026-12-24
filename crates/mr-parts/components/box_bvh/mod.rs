@@ -123,7 +123,6 @@ mod tests {
     use crate::edges::ray_query::{Plain, Set};
     use camera::Pinhole;
     use camera_data::View;
-    use mr_core::math;
 
     /// Through the tree each pixel holds the brute-force nearest entry by the shared order,
     /// over random blocks (touching ones included) and cameras.
@@ -148,10 +147,7 @@ mod tests {
             }
             let set: blocks::Value = Arc::new(set);
             let eye = [r(31) as f32 * 0.5 - 7.5, r(31) as f32 * 0.5 - 7.5, r(31) as f32 * 0.5 - 7.5];
-            let forward = math::normalize(math::sub([0.5, 0.25, 0.0], eye));
-            let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-            let up = math::cross(right, forward);
-            let cam = Pinhole { eye, forward, right, up, half: 0.6, shift: 0.0 };
+            let cam = Pinhole::looking(eye, [0.5, 0.25, 0.0], 62.0, 0.0);
             let view = View { w: 37, h: 23, ..View::EMPTY };
             let mut node = Node { tmax: 1000.0, held: 0, blocks: None, tree: tree::Tree::default() };
             build(&mut node, &set);
