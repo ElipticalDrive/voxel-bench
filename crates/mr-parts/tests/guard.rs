@@ -508,6 +508,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
         cases: vec![],
         free: vec![],
         uncovered: vec![],
+        unfed: vec![],
         variant: vec![],
         end: extreme,
         extreme,
@@ -605,4 +606,22 @@ fn an_input_choosing_by_optional_functions_is_also_fed_offering_none() {
     let hidden = |s: &&&mr_core::check::Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().flatten().any(|p| p == "volume: offering none"));
     assert!(on_gpu.iter().all(|s| hidden(&s)), "{:#?}", on_gpu.iter().map(|s| (key(s), s.outcome.as_ref().map(|i| i.fed.clone()))).collect::<Vec<_>>());
     assert!(on_gpu.iter().all(|s| s.variant.iter().all(|v| !v.contains("offers no"))), "a key of its own");
+}
+
+/// An input whose reference's corner case is exercised by values made inside a region, where
+/// every way making them has a node without code at the placement (a join's two queries over
+/// crowded meshes in WGSL: the meshes' references have none), is said not fed inside it there,
+/// beside the scores without it, and no key inside it is made. Before, that key failed.
+#[test]
+fn an_input_made_inside_a_region_only_by_ways_without_code_is_said_unfed() {
+    let lib = mr_parts::library();
+    let scores = check(&lib, "query_join", &sampling());
+    let on_gpu: Vec<_> = scores.iter().filter(|s| s.placement.starts_with("wgsl")).collect();
+    assert!(on_gpu.iter().all(|s| s.regions.is_empty()), "{:?}", on_gpu.iter().map(|s| key(s)).collect::<Vec<_>>());
+    for s in on_gpu.iter().filter(|s| s.outcome.is_ok()) {
+        assert_eq!(s.unfed, [("first", "crowded"), ("second", "crowded")], "{}", key(s));
+    }
+    let on_cpu: Vec<_> = scores.iter().filter(|s| s.placement.starts_with("scalar")).collect();
+    assert!(on_cpu.iter().any(|s| !s.regions.is_empty()) && on_cpu.iter().all(|s| s.unfed.is_empty()), "on the CPU fed inside it");
+    assert!(scores.iter().all(|s| s.outcome.as_ref().is_ok() || s.outcome.as_ref().is_err_and(|e| e.unreachable)), "none fails");
 }

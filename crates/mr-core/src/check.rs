@@ -126,6 +126,10 @@ pub struct Score {
     /// What the component keeps (case, mode) that no reference of its type decides: flagged,
     /// neither scored nor failed.
     pub uncovered: Vec<(&'static str, &'static str)>,
+    /// The inputs not fed inside a region (input, region) where a reference's corner case is
+    /// exercised by values made inside it: every way making them has a node without code at its
+    /// placement, so no score inside it is made there; said, neither scored nor failed.
+    pub unfed: Vec<(&'static str, &'static str)>,
     /// The variant of its code it ran in, in words: what the way it was fed and read lacks of
     /// the choices its code tests that another variant checked with it has (a function an
     /// input's provider does not offer, a part an input does not hold or an output does not
@@ -530,6 +534,10 @@ impl std::fmt::Display for Score {
         if !self.uncovered.is_empty() {
             let u: Vec<String> = self.uncovered.iter().map(|(c, m)| format!("{c} {m}")).collect();
             write!(f, "[flagged: no reference of its type decides {}] ", u.join(", "))?;
+        }
+        if !self.unfed.is_empty() {
+            let u: Vec<String> = self.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect();
+            write!(f, "[not fed here, no way making it having code here: {}] ", u.join(", "))?;
         }
         match &self.outcome {
             Ok(i) => {
@@ -1507,6 +1515,12 @@ fn deep(c: &Component, made: &[Region]) -> Vec<Region> {
     made.iter().filter(|m| !c.inputs.iter().chain(&c.outputs).any(|p| p.typed() == (m.ty)())).copied().collect()
 }
 
+/// Whether every node of the way that is not a generator has code at `place`.
+fn runs_at(lib: &Library, way: &Way, place: &Place) -> bool {
+    let code = |n: &str| generator(lib, n) || lib.made().part(n).is_some_and(|p| lib.has_code(&p.component, place.api));
+    way.0.joined().nodes.iter().all(|n| code(&n.component))
+}
+
 /// Whether the way holds a value of each type `made` has regions of: then they lie inside.
 fn makes(lib: &Library, way: &Way, made: &[Region]) -> bool {
     made.iter().all(|m| way.0.joined().nodes.iter().any(|n| lib.made().part(&n.component).is_some_and(|p| p.component.outputs.iter().any(|o| o.typed() == (m.ty)()))))
@@ -1925,7 +1939,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -1991,7 +2005,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         // may rightly give its input back, its reference at the same setting judging that.
         let at_end = as_an_end(&c, modes, *i >= ended);
         let r = decl(lib, policy.reference).expect("listed");
-        let mut scores = vec![];
+        let mut scores: Vec<Score> = vec![];
         {
             let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, modes, i).into_iter().map(|r| (p.name, r.name))).collect();
             // The regions of its made values, their numbers the reference's own.
@@ -2008,12 +2022,24 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                     }
                 }
                 // Those of what an input is made from, at each input made from it.
+                // Where every way making them has a node without code at the place, the input is
+                // not fed inside them there: said beside the scores without them, no key made.
                 let deep = deep(&c, &made);
+                let mut unfed = vec![];
                 for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
                     let ways = providers(lib, p, &[], &deep, place, 3, 0, sampling.ways, generator(lib, name));
-                    if ways.iter().any(|(w, _)| makes(lib, w, &deep)) {
+                    let making: Vec<&Way> = ways.iter().map(|(w, _)| w).filter(|w| makes(lib, w, &deep)).collect();
+                    if making.iter().any(|w| runs_at(lib, w, place)) {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
+                    } else if !making.is_empty() {
+                        unfed.extend(deep.iter().map(|m| (p.name, m.name)));
                     }
+                }
+                if !unfed.is_empty() {
+                    for s in &mut scores {
+                        s.unfed.extend(unfed.iter().copied());
+                    }
+                    continue;
                 }
                 let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &made };
                 for (variant, outcome) in check_at(lib, name, &c, policy.reference, &r, place, sampling, modes, &setup) {
@@ -2026,6 +2052,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         cases: policy.kept.clone(),
                         free: policy.free.clone(),
                         uncovered: policy.uncovered.clone(),
+                        unfed: vec![],
                         variant,
                         end: at_end,
                         extreme: *i >= ended,

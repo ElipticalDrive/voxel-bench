@@ -149,6 +149,9 @@ pub struct Judged {
     /// Where it differs by more rounding steps than its component states, that difference,
     /// said with the verdict and never failing it: a test measures ([`beyond`]).
     pub beyond: Option<String>,
+    /// The inputs not fed inside a region at its placement ([`Score::unfed`]), in words: said
+    /// with the verdict, no key of their own.
+    pub unfed: Option<String>,
 }
 
 impl std::fmt::Display for Judged {
@@ -164,9 +167,13 @@ impl std::fmt::Display for Judged {
             Verdict::Gone => format!("{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
             Verdict::Within(why) => format!("{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
         };
-        match &self.beyond {
-            Some(why) => write!(f, "{said}; measured, not failed: {why}"),
-            None => write!(f, "{said}"),
+        write!(f, "{said}")?;
+        if let Some(why) = &self.beyond {
+            write!(f, "; measured, not failed: {why}")?;
+        }
+        match &self.unfed {
+            Some(which) => write!(f, "; not fed here, no way making it having code here: {which}"),
+            None => Ok(()),
         }
     }
 }
@@ -605,7 +612,8 @@ impl Records {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
                 let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end) };
-                Judged { key, now, was, verdict, beyond: beyond(lib, s) }
+                let unfed = s.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect::<Vec<_>>();
+                Judged { key, now, was, verdict, beyond: beyond(lib, s), unfed: (!unfed.is_empty()).then(|| unfed.join(", ")) }
             })
             .collect();
         let mut checked = Checked::of(scores).knowing(lib);
@@ -614,7 +622,7 @@ impl Records {
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None });
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, unfed: None });
         }
         judged
     }
