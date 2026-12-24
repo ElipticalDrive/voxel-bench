@@ -116,7 +116,7 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(lit_p.edges().iter().any(|e| e.edge.contains(".lights")));
     assert!(unlit_p.inputs().iter().all(|(n, _)| !n.starts_with("world.lighting")), "{:?}", unlit_p.inputs());
     assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
-    assert_eq!((lit_p.features()[0].left_out.clone(), unlit_p.features()[0].left_out.clone()), (vec![], vec!["lighting"]));
+    assert_eq!((lit_p.features()[0].left_out.clone(), unlit_p.features()[0].left_out.clone()), (vec!["footprint"], vec!["footprint", "lighting"]));
     assert!(lit_src.iter().any(|s| s.contains("::lighting::on::")), "the lit code built: {lit_src:?}");
     // Beside the module of the code made without lighting, nothing names the lights.
     let unlit_only = |s: &String| !s.contains("::lighting::on::") && !s.replace("::lighting::off::", "").contains("ights");
@@ -139,16 +139,17 @@ fn show_lists_each_outputs_features() {
         said
     };
     let said = show(None);
-    assert!(said.contains("// output node image features: supported lighting; left out none; does not apply none; not supported extent, footprint, media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("// output node image features: supported footprint, lighting; left out footprint; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
     // The view not requesting lighting: left out.
     let said = show(Some("view.lighting=0"));
-    assert!(said.contains("// output node image features: supported lighting; left out lighting; does not apply none; not supported extent, footprint, media, mip_levels, textures, transparency\n"), "{said}");
+    assert!(said.contains("// output node image features: supported footprint, lighting; left out footprint, lighting; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
 }
 
 /// An output beside the picture supporting no feature the picture leaves out: support holds per
 /// output. Of the library's features, each output's supported, unsupported and not applying
-/// partition them, its left-out among its supported: the picture supports lighting alone and
-/// leaves it out, lacking every other feature concerning what lighting concerns; the hits, a
+/// partition them, its left-out among its supported: the picture supports lighting and the
+/// footprint (its shader can read pictures) and leaves both out, lacking every other feature
+/// concerning what lighting concerns; the hits, a
 /// type carrying no kind of information, are asked none.
 #[test]
 fn each_output_says_its_own_features() {
@@ -166,9 +167,9 @@ fn each_output_says_its_own_features() {
         assert!(f.left_out.iter().all(|l| f.supported.contains(l)), "output `{}`: left out {:?}", f.output, f.left_out);
     }
     let lit = declared["lighting"].concerns;
-    let alike: Vec<&str> = declared.values().filter(|f| f.name != "lighting" && f.concerns.iter().any(|k| lit.contains(k))).map(|f| f.name).collect();
+    let alike: Vec<&str> = declared.values().filter(|f| !["lighting", "footprint"].contains(&f.name) && f.concerns.iter().any(|k| lit.contains(k))).map(|f| f.name).collect();
     let said: Vec<_> = p.features().iter().map(|f| (f.output.as_str(), f.supported.clone(), f.left_out.clone(), f.unsupported.clone())).collect();
-    assert_eq!(said, [("image", vec!["lighting"], vec!["lighting"], alike), ("hits", vec![], vec![], vec![])]);
+    assert_eq!(said, [("image", vec!["footprint", "lighting"], vec!["footprint", "lighting"], alike), ("hits", vec![], vec![], vec![])]);
     assert_eq!(p.features()[1].does_not_apply, all);
 }
 
@@ -202,7 +203,7 @@ fn a_lit_graph_shows_hits_as_a_second_output() {
     let (_, supported, _, lacking) = mr_core::features::apply_with_origins(&g, &lib).expect("applied");
     assert!(lacking.is_empty(), "{lacking:?}");
     let image = supported.iter().find(|s| s.output == "image").expect("the picture");
-    assert!(image.supported.contains(&"lighting") && image.left_out.is_empty(), "{supported:?}");
+    assert!(image.supported.contains(&"lighting") && image.left_out == ["footprint"], "{supported:?}");
 }
 
 /// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each checked
