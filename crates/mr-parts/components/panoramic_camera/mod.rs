@@ -26,6 +26,24 @@ impl Camera for Panoramic {
         let cone = Cone { width: 0.0, spread: std::f32::consts::PI / screen[1].max(1) as f32 };
         Cast { ray: self.through(px, screen), cone }
     }
+    /// The inverse of `ray`, across the frame within [-0.5, width - 0.5); nothing at the eye.
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
+        let pi = std::f32::consts::PI;
+        let d = math::sub(p, self.eye);
+        if d == [0.0; 3] {
+            return None;
+        }
+        let (ahead, right) = (math::dot(d, self.forward), math::dot(d, self.right));
+        let lon = right.atan2(ahead);
+        let lat = math::dot(d, self.up).atan2(ahead.hypot(right));
+        let mut x = (lon / pi + 1.0) / 2.0 * w - 0.5;
+        // Behind the eye, the right edge is the left one.
+        if x >= w - 0.5 {
+            x -= w;
+        }
+        Some([x, (0.5 - lat / pi) * h - 0.5])
+    }
 }
 
 impl Panoramic {
@@ -156,6 +174,13 @@ mod tests {
     #[test]
     fn its_footprint_is_its_rays_width() {
         camera::footprint_holds(&aimed(&View { eye: [-30.0, 12.0, -40.0], target: [2.5, 0.5, 0.5], ..View::EMPTY }), 100.0);
+    }
+
+    #[test]
+    fn a_point_of_a_pixel_s_ray_is_seen_at_that_pixel() {
+        let cam = aimed(&View { eye: [-30.0, 12.0, -40.0], target: [2.5, 0.5, 0.5], ..View::EMPTY });
+        camera::pixel_holds(&cam);
+        assert_eq!(cam.pixel([-30.0, 12.0, -40.0], [33, 33]), None);
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {

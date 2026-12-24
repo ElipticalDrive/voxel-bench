@@ -11,9 +11,9 @@ use crate::edges::{
     camera::{self, Camera, Cast, Cone},
     camera_data::{self, View},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Vec3, Write};
 
-use crate::edges::camera::exact::{Axes, V, aimed};
+use crate::edges::camera::exact::{Axes, V, aimed, dot, sub};
 
 /// The camera: eye, the three axes of its view, half the view's height and the shift.
 pub struct Orthographic {
@@ -34,6 +34,17 @@ impl Camera for Orthographic {
         let origin = [0, 1, 2].map(|i| self.eye[i] + u * self.right[i] + v * self.up[i]);
         let ray = Ray { origin: origin.map(|x| x as f32), dir: self.forward.map(|x| x as f32) };
         Cast { ray, cone: Cone { width: (2.0 * self.half / h.max(1.0)) as f32, spread: 0.0 } }
+    }
+    /// The inverse of `ray`; nothing behind the plane through the eye.
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        let (w, h) = (screen[0] as f64, screen[1] as f64);
+        let d = sub(p.map(f64::from), self.eye);
+        if dot(d, self.forward) < 0.0 {
+            return None;
+        }
+        let x = (dot(d, self.right) / (self.half * w / h) + 1.0) / 2.0 * w - 0.5;
+        let y = (1.0 + self.shift - dot(d, self.up) / self.half) / 2.0 * h - 0.5;
+        Some([x as f32, y as f32])
     }
 }
 
@@ -95,5 +106,18 @@ pub fn component() -> Component {
                 Box::new(n)
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_of_a_pixel_s_ray_is_seen_at_that_pixel() {
+        let view = View { eye: [-30.0, 12.0, -40.0], target: [2.5, 0.5, 0.5], shift: 0.25, ..View::EMPTY };
+        let cam = Node { extent: 20.0, camera: Arc::new(Orthographic { eye: [0.0; 3], forward: [0.0; 3], right: [0.0; 3], up: [0.0; 3], half: 0.0, shift: 0.0 }) }.aimed(&view);
+        camera::pixel_holds(&cam);
+        assert_eq!(cam.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
     }
 }

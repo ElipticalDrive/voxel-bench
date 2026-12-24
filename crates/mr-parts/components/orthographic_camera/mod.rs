@@ -31,6 +31,18 @@ impl Camera for Orthographic {
         let ray = Ray { origin: math::add(self.eye, math::add(math::scale(self.right, u), math::scale(self.up, v))), dir: self.forward };
         Cast { ray, cone: Cone { width: 2.0 * self.half / screen[1].max(1) as f32, spread: 0.0 } }
     }
+    /// The inverse of `ray`; nothing behind the plane through the eye.
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
+        let aspect = w / h;
+        let d = math::sub(p, self.eye);
+        if math::dot(d, self.forward) < 0.0 {
+            return None;
+        }
+        let x = (math::dot(d, self.right) / (self.half * aspect) + 1.0) / 2.0 * w - 0.5;
+        let y = (1.0 + self.shift - math::dot(d, self.up) / self.half) / 2.0 * h - 0.5;
+        Some([x, y])
+    }
 }
 
 impl Orthographic {
@@ -155,6 +167,13 @@ mod tests {
     #[test]
     fn its_footprint_is_its_rays_width() {
         camera::footprint_holds(&Orthographic::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 20.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn a_point_of_a_pixel_s_ray_is_seen_at_that_pixel() {
+        let cam = Orthographic::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 20.0, 0.25);
+        camera::pixel_holds(&cam);
+        assert_eq!(cam.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
     }
 
     #[test]
