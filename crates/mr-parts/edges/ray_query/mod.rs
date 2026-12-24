@@ -698,10 +698,16 @@ fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
     return vec3<i32>(floor(ray.origin + d * t + d * s));
 }
 
+// A little past limit, for a search of boxes whose distances round, so that an item met at
+// exactly limit is not passed by; what is met there is held to limit itself (box_tree::box_enter).
+fn ray_query_past(limit: f32) -> f32 {
+    return limit * (1.0 + 1.0 / 65536.0) + 1.1754944e-38;
+}
+
 // Where the ray enters the box lo .. hi within [0, limit], or -1 (box_tree::box_enter).
 fn ray_query_box_enter(lo: vec3<f32>, hi: vec3<f32>, o: vec3<f32>, d: vec3<f32>, limit: f32) -> f32 {
     var near = 0.0;
-    var far = limit * (1.0 + 1.0 / 65536.0) + 1.1754944e-38;
+    var far = ray_query_past(limit);
     for (var a = 0u; a < 3u; a++) {
         if (d[a] == 0.0) {
             if (o[a] < lo[a] || o[a] > hi[a]) { return -1.0; }

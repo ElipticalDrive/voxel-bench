@@ -35,7 +35,9 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var bt = tmax;
     var baxis = -1;
     var bcell = vec3<i32>(0);
-    rayQueryInitialize(&q, $self.scene, RayDesc(0u, 0xFFu, 0.0, tmax, ray.origin, ray.dir));
+    // The device finds the boxes by distances of its own rounding, and may leave out one met at
+    // exactly the end; which are within tmax is decided here.
+    rayQueryInitialize(&q, $self.scene, RayDesc(0u, 0xFFu, 0.0, ray_query_past(tmax), ray.origin, ray.dir));
     while (rayQueryProceed(&q)) {
         let c = rayQueryGetCandidateIntersection(&q);
         if (c.kind == RAY_QUERY_INTERSECTION_AABB) {
