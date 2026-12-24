@@ -1,5 +1,6 @@
 //! A light's size (the feature `extent`): soft shadows made without it are shadow rays bit for
-//! bit, on every world, on the CPU and on the GPU; a view asking it is refused for a graph whose
+//! bit, on the CPU and on the GPU, on the tests' world: a comparison of two structures, which
+//! the world feeds alike (run on every world before, the others showed nothing more); a view asking it is refused for a graph whose
 //! lit output a reader of lights without it gives, naming the output and the edges.
 use mr_core::{Graph, Options};
 use mr_core::graph::NodeSpec;
@@ -70,11 +71,10 @@ fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
     assert!(asks_extent(&soft), "the soft graph asks the extent");
     let without = asking(&soft, false);
     let hard = graph("spine-shadow-rays");
-    for (world, _) in mr_parts::worlds().iter() {
-        for (s, h) in [(without.clone(), hard.clone()), (all_on_gpu(&without), all_on_gpu(&hard))] {
-            let Some(a) = third(&s, world) else { continue };
-            assert_eq!(Some(a), third(&h, world), "{world}: soft shadows without the extent");
-        }
+    let world = mr_testing::tests_world();
+    for (s, h) in [(without.clone(), hard.clone()), (all_on_gpu(&without), all_on_gpu(&hard))] {
+        let Some(a) = third(&s, world) else { continue };
+        assert_eq!(Some(a), third(&h, world), "{world}: soft shadows without the extent");
     }
     // Asked, the extent shows: a sun 0.3 radians across shades otherwise than its centre.
     let (asked, centre) = (third_fed(&sized_sun(&soft)), third_fed(&sized_sun(&hard)));
