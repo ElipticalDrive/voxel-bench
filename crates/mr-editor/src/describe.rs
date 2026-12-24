@@ -306,7 +306,7 @@ fn function(f: &TypeFn) -> String {
 
 /// What an API states of itself.
 fn api(name: &'static str, decl: &ApiDecl) -> ApiAbout {
-    let ApiFacts { native, allocates, fuses, ties, repeats } = decl.facts;
+    let ApiFacts { native, allocates, fuses, ties, repeats, band } = decl.facts;
     let either = |is, yes: &str, no: &str| if is { yes.to_string() } else { no.to_string() };
     let mut facts = vec![
         either(native, "native: runs components' own Rust code on values of the process", "runs code as text, on words in buffers of its device"),
@@ -317,6 +317,11 @@ fn api(name: &'static str, decl: &ApiDecl) -> ApiAbout {
     if !repeats.is_empty() {
         facts.push(format!("runs functions scattering by {} several times per call", repeats.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", ")));
     }
+    facts.push(match band {
+        1 => "runs each call of a function alone".into(),
+        u32::MAX => "runs any number of a function's calls as one band, sharing room".into(),
+        n => format!("runs up to {n} calls of a function as one band, sharing room"),
+    });
     facts.push(match decl.cache {
         Cache::None(why) => format!("keeps no builds on disk: {why}"),
         Cache::Kept { .. } => "keeps builds on disk".into(),

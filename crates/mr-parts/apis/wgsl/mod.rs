@@ -101,7 +101,16 @@
 //! index covered (`px` its column and row), for every item in parallel (arguments as for `NAME`, then the pixel; it
 //! returns nothing). The covers are computed first, then the items drawn over them. A function
 //! in this form writes no value at its own index (an item has none or many such calls): the
-//! API implements none that does. An open function has the name and
+//! API implements none that does. A function over items or a grid running its calls in bands of
+//! `N` (`mr_core::FnDecl::band`, at most 256) has each band run as one workgroup of `N`
+//! invocations, each a call with the arguments above, the band's calls consecutive in the
+//! domain's order (over a grid, the rows covered row by row). Its code declares the room a band
+//! shares, `var<workgroup> $self.NAME: array<T, N>;`, and waits for the band's other calls with
+//! `workgroupBarrier()`. Every call of a band runs to its end, those past the domain's end too
+//! (an index at or past `count`, a pixel past the grid's last row), so the entry never returns
+//! early; the value a call returns is stored only where it lies in the domain, and the function
+//! writes nothing else. It is never in the raster form.
+//! An open function has the name and
 //! signature its edge type states. Every shader starts with [`PRELUDE`] and the declarations of
 //! the types its nodes' ports carry.
 mod fold;
@@ -189,6 +198,8 @@ struct Shader {
     /// The binding of the words counts are read from (`sys_lens`), which the back end fills,
     /// and per word the binding whose elements it counts and their words each.
     lens: Option<(usize, Vec<(usize, usize)>)>,
+    /// The calls of its band ([`mr_core::FnDecl::band`]; 1: each alone).
+    band: u32,
     /// The bytes of its WGSL source.
     bytes: u64,
     /// Where its pipeline is, open while it is held.
@@ -229,6 +240,14 @@ impl Backend for Wgsl {
         let one = |w: &Write| matches!(w, Write::Output { how: Out::One, .. });
         if drawn(plan, n, f) && decl.writes.iter().any(one) {
             return Err("no implementation in wgsl: its code is in the raster form, which runs once per pixel an item covers (none or many for an item) and returns nothing, so it cannot write one value at its own index".into());
+        }
+        // A band is one workgroup, all of whose calls run to its end, those past the domain's
+        // too (they wait for each other): of its writes only the value returned is guarded.
+        if decl.band > 1 && drawn(plan, n, f) {
+            return Err("no implementation in wgsl: its code is in the raster form, which runs once per pixel an item covers, and it runs its calls in bands".into());
+        }
+        if decl.band > 1 && (decl.writes.len() > 1 || decl.writes.iter().any(|w| !one(w))) {
+            return Err("no implementation in wgsl: it runs its calls in bands, whose calls past the end run too, and the API guards only the one value at its own index a band's call returns".into());
         }
         // Nearest wins runs the function three times per call (module doc): it must be pure
         // (that it writes nothing but scatters the declaration check holds, from the facts).
@@ -284,7 +303,9 @@ impl Backend for Wgsl {
             invalid(plan.name(n, f), format!("its WGSL does not build: {e}\n{src}"))
         })?;
         let bytes = src.len() as u64;
-        Ok((Box::new(Shader { pipeline, scatters, pass, raster, lens, bytes, _gpu: self.0.clone() }), binds))
+        let band = plan.nodes[n].decl.functions[f].band;
+        let shader = Shader { pipeline, scatters, pass, raster, lens, band, bytes, _gpu: self.0.clone() };
+        Ok((Box::new(shader), binds))
     }
 
     fn source(&self, plan: &Plan, n: usize, f: usize) -> Option<String> {
@@ -310,25 +331,33 @@ impl Backend for Wgsl {
 
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
         let shader: &Shader = built.downcast_ref().expect("built by this back end");
+        // The calls per workgroup over items or a grid.
+        let group = grouped(shader.band);
         let (sys, run_groups) = match calls {
             // The count stays on the device: it turns into the system words and workgroups
             // there, with no wait.
             Calls::Counted(count, room) => {
-                let (sys, groups) = self.0.counted(buffer(count), room, extent);
+                let (sys, groups) = self.0.counted(buffer(count), room, extent, group);
                 (sys, Err(groups))
             }
             Calls::Items(count) => {
-                // Workgroups of 64 in rows of at most 65535 groups; the system words hold the
-                // number of items, the calls per row and the grid it knows. No items: no groups.
-                let gx = count.div_ceil(64).clamp(1, 65535) as u32;
-                let gy = count.div_ceil(64 * gx as usize) as u32;
-                (self.0.upload(&[count as u32, gx * 64, extent[0], extent[1]]), Ok([gx, gy]))
+                // Workgroups of `group` calls in rows of at most 65535 groups; the system words
+                // hold the number of items, the calls per row and the grid it knows. No items:
+                // no groups.
+                let [gx, gy] = rows_of(count, group);
+                (self.0.upload(&[count as u32, gx * group, extent[0], extent[1]]), Ok([gx, gy]))
             }
             Calls::Once => (self.0.upload(&[1, 1, extent[0], extent[1]]), Ok([1, 1])),
             // The grid's width and height and the rows covered: tiles of 8 by 8, or runs of 64
-            // along a single row.
+            // along a single row; in bands, the rows' calls in order, `group` per workgroup.
             Calls::Grid { extent: [w, _], rows: [a, b] } => {
-                let groups = if b - a > 1 { [w.div_ceil(8), (b - a).div_ceil(8)] } else { [w.div_ceil(64), b - a] };
+                let groups = if shader.band > 1 {
+                    rows_of(w as usize * (b - a) as usize, group)
+                } else if b - a > 1 {
+                    [w.div_ceil(8), (b - a).div_ceil(8)]
+                } else {
+                    [w.div_ceil(64), b - a]
+                };
                 (self.0.upload(&[extent[0], extent[1], a, b]), Ok(groups))
             }
         };
@@ -474,6 +503,8 @@ pub fn api() -> ApiDecl {
             ties: &[Tie { combine: Combine::Nearest, case: "tie", mode: "any" }],
             // Nearest wins runs in three passes (module doc).
             repeats: &[Combine::Nearest],
+            // A band is one workgroup, of at most the invocations every device offers.
+            band: 256,
         },
         reaches: || {
             vec![Reach {
@@ -486,6 +517,19 @@ pub fn api() -> ApiDecl {
         forms: extension::FORMS,
         combines: extension::COMBINES,
     }
+}
+
+/// The calls per workgroup of a function over items or a grid running its calls in bands of
+/// `band`: the band, or 64 where each call runs alone.
+fn grouped(band: u32) -> u32 {
+    if band > 1 { band } else { 64 }
+}
+
+/// The workgroups of `group` calls running `calls` calls in order, in rows of at most 65535
+/// groups (one group for none).
+fn rows_of(calls: usize, group: u32) -> [u32; 2] {
+    let gx = calls.div_ceil(group as usize).clamp(1, 65535) as u32;
+    [gx, calls.div_ceil(group as usize * gx as usize) as u32]
 }
 
 /// Whether the code of function `f` of node `n` is in the raster form.
@@ -1146,9 +1190,52 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             None => format!("{call};"),
         }
     };
+    // In bands: every call of a workgroup runs to its end (they wait for each other), its value
+    // stored only where the call is in the domain (`live`).
+    let banded = |head: &str, live: &str| {
+        let call = format!("n{n}_{name}({head}{args})");
+        match returned {
+            Some(p) => {
+                let e = form.replace("$e", "sys_e");
+                format!("let sys_e = {call};\n    if ({live}) {{ sys_out{p}[sys_at] = {e}; }}")
+            }
+            None => format!("{call};"),
+        }
+    };
+    let band = decl.band;
     let items = matches!(decl.domain, Domain::Items { .. });
     let mut covers = None;
-    if drawn(plan, n, f) {
+    if band > 1 && items {
+        // A band is a workgroup of `band` consecutive items; `sys_grid` as below.
+        entry += &format!(
+            "@compute @workgroup_size({band})\n\
+             fn main(@builtin(global_invocation_id) g: vec3<u32>) {{\n\
+             \x20   let count = sys_grid.x;\n\
+             \x20   let i = g.y * sys_grid.y + g.x;\n\
+             \x20   sys_item = i;\n\
+             \x20   sys_at = i;\n\
+             \x20   {}\n\
+             }}\n",
+            banded("i, count, sys_grid.zw", "i < count")
+        );
+    } else if band > 1 {
+        // Over a grid in bands: a workgroup of `band` consecutive calls of the rows covered,
+        // row by row; `sys_grid` as below.
+        entry += &format!(
+            "@compute @workgroup_size({band})\n\
+             fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, \
+             @builtin(local_invocation_index) l: u32) {{\n\
+             \x20   let extent = sys_grid.xy;\n\
+             \x20   let k = (wg.y * nw.x + wg.x) * {band}u + l;\n\
+             \x20   let i = sys_grid.z * extent.x + k;\n\
+             \x20   let px = vec2<u32>(i % max(extent.x, 1u), i / max(extent.x, 1u));\n\
+             \x20   sys_item = i;\n\
+             \x20   sys_at = k;\n\
+             \x20   {}\n\
+             }}\n",
+            banded("px, extent", "k < (sys_grid.w - sys_grid.z) * extent.x")
+        );
+    } else if drawn(plan, n, f) {
         // The covers computed by a compute entry (one call per item, workgroups as below),
         // then one instance of two triangles per item over its cover; each fragment is a call
         // at its index. `sys_grid` as below.

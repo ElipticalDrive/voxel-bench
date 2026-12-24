@@ -502,6 +502,7 @@ fn need : Input -> Need
 fn group : Input -> {Input}
 fn backends : Function -> {BackEnd}
 fn combine : Function -> Combine
+fn band : Function -> Nat                -- how many consecutive calls run as one band; 1: each alone
 rel state_from_declared_reads(Function)  -- the state it writes is set from its declared reads alone
 fn grid_size : (Function, Frame) -> Nat   -- the grid a scatter writes into, from a value it reads
 fn cycle : Edge -> {Function}            -- functions on a path from the input's readers to the value's writer
@@ -525,9 +526,14 @@ N5b p  never  some c: Component, x | names(x, c) and not x in files(c)
 # What a function states
 N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it reads each input: Access")
                 and declares(f, "what it writes: Write") and declares(f, pure(f)) and declares(f, backends(f))
-                and (writes(f, Scatter) => declares(f, combine(f)))
+                and (writes(f, Scatter) => declares(f, combine(f))) and declares(f, band(f))
               -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
               -- own index, a scatter with a combine (unique, nearest wins, as its element's type states), items emitted
+N6f o:12-23 may "a function states that its calls run in bands: consecutive calls in the domain's order (items in order, a grid row by row) sharing room its code declares and waiting for each other, as the threads of one group on a GPU"
+N6g p  must   all f: Function | band(f) > 1 => (domain(f) = Items or domain(f) = Grid)
+                and (no i: Input | reads(f, i, OwnIndex)) and "its dynamic form is its node's own code"
+              -- a band of no call is a mismatch of facts; each refusal names the function
+N6h p  must   all f: Function | band(f) > 1 => "at most the largest band each API it has code for runs (scalar any, WGSL 256); a wider one is refused, naming both"
 N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)
               -- a function states what it reads, its own state included; the checker runs it twice on equal
               -- reads from different starting states and shows a differing one
@@ -582,6 +588,7 @@ fn checks : Any -> Nat                     -- waits for the device made by a uni
 D20 o:12-21 is "a topology states the machines and devices used, how they connect and what data is transferred, described through the API"
 D21 o:12-21 is "a unit is a CPU, a group of CPUs standing in its place, or a GPU"
 D21a o:12-23 may "units together own more cores than the machine has; it is said where it happens (probably more processes than cores, balanced by the operating system)"
+D21b o:12-23 is "in the topology's eyes a whole GPU is one unit, which describes inside it how its work is divided; calls in bands are supported there"
 D22 o:12-21 may "GPU code invoked through draw calls"
 D22a o:12-21 must "GPU code with a domain of control of its own runs as a specialised unit, its data bridge optimised in compilation"
 D22b o:12-21 never "persistent GPU kernels relied on everywhere"
@@ -633,7 +640,7 @@ D11e p must   all n: Node | declares(n, "the bindings its growth decides on")   
 D12 o  may    all n: Node | count(devices(n)) = 1 or split(n)  -- screen tiles, ray batches
 D13 p  must   all n: Node | split(n) => "a share of its calls runs on each of devices(n); a grid function covers the part given and writes one value per index of it"
 D13a p must   all n: Node | split(n) => "the system joins the shares through each output's stored form"
-D13b p is     splittable(f) <=> "every call depends on its own index alone" and not writes(f, OwnState)
+D13b p is     splittable(f) <=> "every call depends on its own index alone" and not writes(f, OwnState) and band(f) = 1
 D13c p must   all n: Node, f: Function | split(n) and f in functions(n) => splittable(f) or open_fn(f)
               -- open functions run where their callers run, so a node of only those splits trivially
 
@@ -698,7 +705,7 @@ C5a p  must   all e: Edge | (no r: Rule | applies(r, e)) => "the boundary stays"
 C6  p  is     all f: Function, i: Input, w: Function | w = writer(f, i) =>
                 (outcome("f reading i") = Fused <=>
                   domain(f) = Grid and reads(f, i, OwnIndex)
-                  and pure(w) and same_grid(f, w) and "w writes only that one value: OneAtOwnIndex"
+                  and pure(w) and same_grid(f, w) and "w writes only that one value: OneAtOwnIndex" and band(w) = 1
                   and "w reads nothing but at OwnIndex or ByCall"
                   and same_backend(f, w) and fuses_code(api(node_of(f))))
               -- the first rule: f computes the value in place, calling its writer compiled in

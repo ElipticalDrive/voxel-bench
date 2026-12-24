@@ -155,20 +155,27 @@ fn choose_among(
     }
 }
 
-/// Whether a node of component `c` can be split across devices: every function it runs is
-/// per index of a grid (each call's result depends on its own index only, so shares of the
-/// rows can run anywhere) and writes no state, and the type of each output states its split
-/// ([`crate::Splitting`]). On a work group (`group`), per item of a set too: a piece of one is a
-/// set; and an output may be of a split type, its join the one its bundle carries, refused where
-/// it carries none ([`crate::split`]). On a work group and across devices alike, a function may
-/// scatter: each share writes the whole grid, and the shares join by the scatter's combine
-/// through the stored form ([`crate::Combine::join_words`]); refused, by name, where that
-/// combine depends on the order values land in, or needs keys the shares do not hand (nearest
-/// wins), or the output has no stored form.
+/// Whether a node of component `c` can be split across devices: every function it runs is per index
+/// of a grid (each call's result depends on its own index only, so shares of the rows can run
+/// anywhere) and writes no state, and the type of each output states its split
+/// ([`crate::Splitting`]); none runs its calls in bands ([`crate::FnDecl::band`]). On a work group
+/// (`group`), per item of a set too: a piece of one is a set; and an output may be of a split type,
+/// its join the one its bundle carries, refused where it carries none ([`crate::split`]). On a work
+/// group and across devices alike, a function may scatter: each share writes the whole grid, and
+/// the shares join by the scatter's combine through the stored form
+/// ([`crate::Combine::join_words`]); refused, by name, where that combine depends on the order
+/// values land in, or needs keys the shares do not hand (nearest wins), or the output has no stored
+/// form.
 pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
     let how = if group { "is put on a work group" } else { "is split across devices" };
     let over = if group { "a grid or a set" } else { "a grid" };
     for f in &c.functions {
+        if f.band > 1 {
+            return Err(format!(
+                "{how}, and `{}` runs its calls in bands of {}, which share room and wait for each other on one unit",
+                f.name, f.band
+            ));
+        }
         let per_index = (matches!(f.domain, Domain::Grid(_)) || group && matches!(f.domain, Domain::Items { .. }))
             && !f.writes_state()
             && f.writes

@@ -96,8 +96,9 @@ $land
 
 /// The run of an items function over a count the device holds (first word of binding 0, at
 /// most binding 3's first word): its system words (binding 1: the number of items, calls per
-/// row of workgroups, and the frame size, binding 3's other words) and workgroups (binding 2,
-/// for an indirect dispatch), as the host computes them for a count it knows.
+/// row of workgroups, and the frame size, binding 3's second and third words) and workgroups
+/// (binding 2, for an indirect dispatch) of binding 3's fourth word of calls each, as the host
+/// computes them for a count it knows.
 const COUNTS: &str = "
 @group(0) @binding(0) var<storage, read> count: array<u32>;
 @group(0) @binding(1) var<storage, read_write> sys: array<u32, 4>;
@@ -106,10 +107,11 @@ const COUNTS: &str = "
 @compute @workgroup_size(1)
 fn main() {
     let n = min(count[0], room[0]);
-    let gx = min((n + 63u) / 64u, 65535u);
+    let per = room[3];
+    let gx = min((n + per - 1u) / per, 65535u);
     var gy = 0u;
-    if (gx > 0u) { gy = (n + 64u * gx - 1u) / (64u * gx); }
-    sys[0] = n; sys[1] = gx * 64u; sys[2] = room[1]; sys[3] = room[2];
+    if (gx > 0u) { gy = (n + per * gx - 1u) / (per * gx); }
+    sys[0] = n; sys[1] = gx * per; sys[2] = room[1]; sys[3] = room[2];
     groups[0] = gx; groups[1] = gy; groups[2] = 1u;
 }
 ";
@@ -460,8 +462,8 @@ impl Gpu {
 
     /// The system words and workgroups (buffers of 4 and 3 words) of an items run over as many
     /// items as the first word of `count` says, at most `room`, scattering into a grid `area` wide and high,
-    /// written on the device.
-    pub fn counted(&self, count: &wgpu::Buffer, room: usize, area: [u32; 2]) -> (wgpu::Buffer, wgpu::Buffer) {
+    /// in workgroups of `group` calls, written on the device.
+    pub fn counted(&self, count: &wgpu::Buffer, room: usize, area: [u32; 2], group: u32) -> (wgpu::Buffer, wgpu::Buffer) {
         let p = self
             .counts
             .get_or_init(|| {
@@ -469,7 +471,7 @@ impl Gpu {
                 self.pipeline(COUNTS, &[Read, Write, Write, Read]).expect("COUNTS builds")
             });
         let (sys, groups) = (self.output(4), self.output(3));
-        let room = self.upload(&[room.min(u32::MAX as usize) as u32, area[0], area[1]]);
+        let room = self.upload(&[room.min(u32::MAX as usize) as u32, area[0], area[1], group]);
         self.dispatch(p, &[count, &sys, &groups, &room], &[], Groups::Fixed([1, 1]));
         (sys, groups)
     }

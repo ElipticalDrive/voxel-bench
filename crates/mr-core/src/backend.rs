@@ -50,6 +50,9 @@ pub struct ApiFacts {
     /// landing the same values); such a function writes nothing but scatters, which the
     /// declaration check holds every component to.
     pub repeats: &'static [Combine],
+    /// The most calls it runs as one band ([`crate::FnDecl::band`]): a function stating more
+    /// for it is refused, naming both.
+    pub band: u32,
 }
 
 /// How an API's code of a scatter's combine decides values tied at one index: the mode `mode`

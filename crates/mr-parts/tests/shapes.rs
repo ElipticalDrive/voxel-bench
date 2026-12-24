@@ -24,6 +24,10 @@
 //!
 //! A once function stating it reads an input at its own index has no index to read at: refused
 //! as a mismatch of facts, alike on the CPU and the GPU.
+//!
+//! Calls in bands of 64 (a planted items function and a planted grid function, each a running
+//! sum within its band, the room shared and waited for) give in wgsl what their node's own code
+//! gives on the CPU, word for word; what a band cannot be is refused by name.
 use mr_testing::unopened;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -35,6 +39,7 @@ use mr_testing::{built, placed};
 const SCREEN: [u32; 2] = [16, 12];
 const A: usize = 50;
 const B: usize = 23;
+const C: usize = 150;
 
 /// The library's native API and its API holding words (whose code the shapes give), by their
 fn apis() -> (&'static str, &'static str) {
@@ -109,14 +114,17 @@ impl DynNode for Seed {
         io.put(0, (0..A as u32).map(|i| (i * 37 + 11) % 97).collect::<Vec<u32>>());
         io.put(1, (0..B as u32).map(|i| (i * 53 + 5) % 89).collect::<Vec<u32>>());
         io.put(2, SCREEN.to_vec());
+        io.put(3, (0..C as u32).map(|i| (i * 29 + 3) % 83).collect::<Vec<u32>>());
     }
 }
 
-/// The lists every shape reads and the frame's size (width, height) every grid is stated from.
+/// The lists every shape reads, the frame's size (width, height) every grid is stated from,
+/// and a list longer than two bands.
 fn seed() -> Component {
-    let mut f = decl("seed", Domain::Once, vec![], vec![out(0, Out::One), out(1, Out::One), out(2, Out::One)]);
+    let writes = (0..4).map(|p| out(p, Out::One)).collect();
+    let mut f = decl("seed", Domain::Once, vec![], writes);
     f.apis = vec![apis().0];
-    component(vec![], vec![list("a"), list("b"), list("size")], vec![f], |_| Box::new(Seed), "")
+    component(vec![], vec![list("a"), list("b"), list("size"), list("c")], vec![f], |_| Box::new(Seed), "")
 }
 
 /// Items over `a`, `b` read at any index (optional): `out` = a + b[a % |b|], `twice` = 2 out,
@@ -641,6 +649,118 @@ fn once_own() -> Component {
     component(vec![list("v")], vec![list("total")], vec![f], |_| Box::new(Hand), "fn $self.total() {}\n")
 }
 
+/// In bands of 64 calls: over the items of `c` (read at any index) `sums[i]` = the sum of
+/// `c` over the items of its band up to `i`; over a grid (`grid`), `b` read at any index, of
+/// b[i % |b|] + i over the band's indices up to `i` (row by row). The band's running sum.
+struct Bands {
+    grid: bool,
+}
+
+impl DynNode for Bands {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: Vec<u32> = if self.grid {
+            assert_eq!(io.rows, [0, io.extent[1]], "a band is never split");
+            let b: &Vec<u32> = io.input(0);
+            (0..io.extent[0] * io.extent[1]).map(|i| b[i as usize % b.len()] + i).collect()
+        } else {
+            io.input::<Vec<u32>>(0).clone()
+        };
+        let sums = v.chunks(64).flat_map(|band| band.iter().scan(0, |s, &x| {
+            *s += x;
+            Some(*s)
+        }));
+        io.put(0, sums.collect::<Vec<u32>>());
+    }
+}
+
+/// The wgsl of the bands: each call puts its value in the band's room, waits for the band, and
+/// sums the room up to its own place.
+const BANDS: &str = "
+var<workgroup> $self.room: array<u32, 64>;
+fn $self.summed(l: u32) -> u32 {
+    workgroupBarrier();
+    var s = 0u;
+    for (var k = 0u; k <= l; k++) { s += $self.room[k]; }
+    return s;
+}
+fn $self.sums(i: u32, count: u32, area: vec2<u32>) -> u32 {
+    $self.room[i % 64u] = $any.c(i);
+    return $self.summed(i % 64u);
+}
+";
+
+const BANDS_GRID: &str = "
+var<workgroup> $self.room: array<u32, 64>;
+fn $self.sums(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    let i = px.y * extent.x + px.x;
+    $self.room[i % 64u] = $any.b(i % $count.b) + i;
+    workgroupBarrier();
+    var s = 0u;
+    for (var k = 0u; k <= i % 64u; k++) { s += $self.room[k]; }
+    return s;
+}
+";
+
+/// The function `sums` in bands of `band` over `domain`, reading input 0 as `how`.
+fn banded(domain: Domain, how: Access, band: u32) -> FnDecl {
+    FnDecl { band, ..decl("sums", domain, vec![at(0, how)], vec![out(0, Out::One)]) }
+}
+
+/// [`Bands`] over the items of `c`, in bands of `band`, `c` read as `how`.
+fn bands_with(how: Access, band: u32) -> Component {
+    let f = banded(Domain::Items { input: 0 }, how, band);
+    component(vec![list("c")], vec![list("sums")], vec![f], |_| Box::new(Bands { grid: false }), BANDS)
+}
+
+fn bands() -> Component {
+    bands_with(Access::AtAny, 64)
+}
+
+/// [`Bands`] over a grid of `extent`, the frame or the flat one.
+fn bands_over(extent: Extent) -> Component {
+    let f = banded(Domain::Grid(extent), Access::AtAny, 64);
+    component(vec![list("b"), list("size")], vec![list("sums")], vec![f], |_| Box::new(Bands { grid: true }), BANDS_GRID)
+}
+
+/// Facts a band cannot have, each refused by name: no call, a once function, a read at its own
+/// index, more calls than wgsl's band, a dynamic form made by the system.
+fn bands_none() -> Component {
+    bands_with(Access::AtAny, 0)
+}
+
+fn bands_once() -> Component {
+    let mut c = bands();
+    c.functions[0].domain = Domain::Once;
+    c
+}
+
+fn bands_own() -> Component {
+    bands_with(Access::AtOwn, 64)
+}
+
+fn bands_wide() -> Component {
+    bands_with(Access::AtAny, 512)
+}
+
+fn bands_made() -> Component {
+    fn made(_: &mut dyn DynNode, _: &mut Io<'_>) -> bool {
+        unreachable!("refused before it runs")
+    }
+    let mut c = bands();
+    c.functions[0].dynamic = Some(made);
+    c
+}
+
+/// Bands drawn in the raster form, which runs per pixel an item covers.
+fn bands_drawn() -> Component {
+    let f = FnDecl {
+        band: 64,
+        ..decl("draw", Domain::Items { input: 0 }, vec![at(0, Access::AtAny)], vec![out(0, Out::Scatter(Combine::Unique, frame_of(1)))])
+    };
+    let at = "fn $self.draw_at(i: u32, count: u32, area: vec2<u32>, px: vec2<u32>) {}\n";
+    component(vec![list("v"), list("size")], vec![list("u")], vec![f], |_| Box::new(Hand), raster(at))
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.components_mut().extend([
@@ -668,6 +788,15 @@ fn library() -> mr_core::Library {
         ("drawn_one", mr_core::component_maker(drawn_one)),
         ("drawn_two", mr_core::component_maker(drawn_two)),
         ("once_own", mr_core::component_maker(once_own)),
+        ("bands", mr_core::component_maker(bands)),
+        ("bands_grid", mr_core::component_maker(|| bands_over(frame_of(1)))),
+        ("bands_flat", mr_core::component_maker(|| bands_over(flat_of(1)))),
+        ("bands_none", mr_core::component_maker(bands_none)),
+        ("bands_once", mr_core::component_maker(bands_once)),
+        ("bands_own", mr_core::component_maker(bands_own)),
+        ("bands_wide", mr_core::component_maker(bands_wide)),
+        ("bands_made", mr_core::component_maker(bands_made)),
+        ("bands_drawn", mr_core::component_maker(bands_drawn)),
     ]);
     lib
 }
@@ -1069,4 +1198,107 @@ fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
     };
     assert_eq!(checked("relay"), Vec::<String>::new());
     assert_eq!(checked("relay_swapped"), ["a.ask"]);
+}
+
+/// The bands over items and over the frame, on the CPU or the GPU.
+fn bands_graph(gpu: bool) -> Graph {
+    built(|s| {
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
+        let seed = s.node("seed").named("s");
+        let (i, g) = (placed(s.node("bands").named("i"), gpu), placed(s.node("bands_grid").named("g"), gpu));
+        i.read("c", seed.out("c"));
+        g.read("b", seed.out("b"));
+        g.read("size", seed.out("size"));
+        s.output(i.out("sums")).named("items");
+        s.output(g.out("sums")).named("grid");
+    })
+}
+
+/// Calls in bands of 64 sharing room and waiting for each other (a running sum within each
+/// band: over 150 items, two whole bands and a part; over the frame of 16 by 12, three bands of
+/// four rows each) give in wgsl, one workgroup a band, what their node's own code gives on the
+/// CPU, word for word.
+#[test]
+fn calls_in_bands_run_in_wgsl_as_on_the_cpu() {
+    let lib = library();
+    let cpu = outputs(&mut Program::compile(&bands_graph(false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let items = &cpu.iter().find(|(n, _)| n == "items").expect("items").1;
+    assert_eq!(items.len(), C);
+    assert!(items[64] < items[63] && items[128] < items[127], "each band sums its own: {items:?}");
+    assert_eq!(cpu.iter().find(|(n, _)| n == "grid").expect("grid").1.len(), (SCREEN[0] * SCREEN[1]) as usize);
+    let made = Program::compile_with(&bands_graph(true), &lib, Options::default());
+    let mut gpu = match made {
+        Err(e) if unopened(&e) => {
+            eprintln!("no GPU: skipped");
+            return;
+        }
+        made => made.unwrap_or_else(|e| panic!("{e:?}")),
+    };
+    assert_eq!(cpu, outputs(&mut gpu));
+}
+
+/// What a band cannot be is refused before code, naming why: a band of no call, one over a
+/// function run once, one reading at its own index, one wider than wgsl's, one whose dynamic
+/// form the system would make call by call; a writer in bands fused into its reader, a node in
+/// bands put on a work group, and in wgsl a band in the raster form.
+#[test]
+fn what_a_band_cannot_be_is_refused_by_name() {
+    let lib = library();
+    let wgsl = apis().1;
+    let wide = format!("`sums` runs its calls in bands of 512, and API `{wgsl}` runs bands of at most 256");
+    for (component, says) in [
+        ("bands_none", "mismatch of facts: `sums` runs its calls in bands of 0 calls"),
+        ("bands_once", "mismatch of facts: `sums` runs its calls in bands of 64, and is over Once"),
+        ("bands_own", "mismatch of facts: `sums` runs its calls in bands of 64 and reads input `c` at its own index"),
+        ("bands_wide", wide.as_str()),
+        ("bands_made", "mismatch of facts: `sums` runs its calls in bands of 64, and its dynamic form is made by the system"),
+    ] {
+        let g = built(|s| {
+            let seed = s.node("seed").named("s");
+            s.node(component).named("d").read("c", seed.out("c"));
+        });
+        let e = Program::compile(&g, &lib).err().unwrap_or_else(|| panic!("{component} compiled"));
+        println!("{component}: {}", e[0]);
+        assert!(e.iter().any(|e| e.at == "d" && e.reason.contains(says)), "{component}: {e:?}");
+    }
+    let fused = built(|s| {
+        let seed = s.node("seed").named("s");
+        let (w, d) = (s.node("bands_flat").named("w"), s.node("spread").named("d"));
+        w.read("b", seed.out("b"));
+        w.read("size", seed.out("size"));
+        d.read("v", w.out("sums")).fuse();
+        d.read("b", seed.out("b"));
+        d.read("size", seed.out("size"));
+        s.output(d.out("u1")).named("u1");
+    });
+    let e = Program::compile(&fused, &lib).err().expect("a band fused into its reader");
+    println!("fused: {}", e[0]);
+    let why = "the writer `w.sums` runs its calls in bands of 64, which wait for each other";
+    assert!(e.iter().any(|e| e.reason.contains(why)), "{e:?}");
+    let grouped = built(|s| {
+        let seed = s.node("seed").named("s");
+        let group = s.work_group(&[s.unit(&["cpu"]), s.unit(&["cpu"])]);
+        let d = s.node("bands").named("d").within(group);
+        d.read("c", seed.out("c"));
+        s.output(d.out("sums")).named("o");
+    });
+    let said: Vec<String> = Program::refused(&grouped, &lib, Options::default()).iter().map(|e| e.to_string()).collect();
+    let why = "is put on a work group, and `sums` runs its calls in bands of 64, which share room";
+    assert!(said.iter().any(|r| r.contains(why)), "{said:?}");
+    let drawn = built(|s| {
+        let gpu = s.unit(&["gpu"]);
+        let (seed, d) = (s.node("seed").named("s"), s.node("bands_drawn").named("d").within(gpu));
+        d.read("v", seed.out("c"));
+        d.read("size", seed.out("size"));
+    });
+    let e = match Program::compile(&drawn, &lib) {
+        Err(e) if unopened(&e) => {
+            eprintln!("no GPU: skipped");
+            return;
+        }
+        made => made.err().expect("a band in the raster form compiled"),
+    };
+    println!("drawn: {}", e[0]);
+    let why = "no implementation in wgsl: its code is in the raster form, which runs once per pixel an item covers, and it runs its calls in bands";
+    assert!(e.iter().any(|e| e.reason.starts_with(why)), "{e:?}");
 }

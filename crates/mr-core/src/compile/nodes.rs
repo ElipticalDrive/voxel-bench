@@ -421,6 +421,51 @@ fn add_node(m: &mut Making, given: Given, spec: &NodeSpec, decl: Component, knob
     m.add(spec.id.clone(), decl, knobs, object, engines);
 }
 
+/// Whether the band `f` states fits its other facts and the APIs it has code for: at least one
+/// call; above one, over items or a grid (a band is consecutive calls of a domain's order),
+/// reading nothing at its own index (a band's calls wait for each other, so none is computed in
+/// place of a read), its dynamic form its node's own `call`, and at most each API's band.
+fn band(c: &crate::Component, f: &crate::FnDecl, lib: &Library) -> Result<(), String> {
+    let name = f.name;
+    if f.band == 0 {
+        return Err(format!("mismatch of facts: `{name}` runs its calls in bands of 0 calls"));
+    }
+    if f.band == 1 {
+        return Ok(());
+    }
+    let band = f.band;
+    if matches!(f.domain, Domain::Once | Domain::Open) {
+        return Err(format!(
+            "mismatch of facts: `{name}` runs its calls in bands of {band}, and is over {:?}, which has no order of calls to band (a band is over items or a grid)",
+            f.domain
+        ));
+    }
+    if let Some(input) = f.reads.iter().find_map(|r| match *r {
+        Read::Input { input, how: Access::AtOwn } => Some(input),
+        _ => None,
+    }) {
+        return Err(format!(
+            "mismatch of facts: `{name}` runs its calls in bands of {band} and reads input `{}` at its own index (a band reads its inputs at any index)",
+            c.inputs[input].name
+        ));
+    }
+    if f.dynamic.is_some() {
+        return Err(format!(
+            "mismatch of facts: `{name}` runs its calls in bands of {band}, and its dynamic form is made by the system call by call; its node's own `call` runs the bands"
+        ));
+    }
+    for api in &f.apis {
+        let Some((_, decl)) = lib.apis().iter().find(|(n, _)| n == api) else { continue };
+        if band > decl.facts.band {
+            return Err(format!(
+                "`{name}` runs its calls in bands of {band}, and API `{api}` runs bands of at most {}",
+                decl.facts.band
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What a component must say of itself for the system to drive it (in `lib`'s APIs).
 pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(), String> {
     for (p, port) in c.outputs.iter().enumerate() {
@@ -473,6 +518,7 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
                 f.name, c.inputs[input].name
             ));
         }
+        band(c, f, lib)?;
         if let Some(chooses) = f.chooses
             && (f.domain != Domain::Once || f.writes != [Write::State] || !(0.0..=1.0).contains(&chooses.spread))
         {

@@ -14,6 +14,9 @@
   domain of control of its own, it runs as a different, very specialised unit of the
   topology, the data bridge to it optimised in compilation. Persistent GPU kernels are not
   relied on everywhere (owner, 2026-12-21).
+- In the topology's eyes a whole GPU is one unit, which describes inside it how its work is
+  divided: calls in bands (sharing room, waiting for each other) are supported inside it
+  (owner, 2026-12-23).
 - **◇** Units on one machine share its memory; units on different machines are linked by the
   network, an edge between them a gate with a real far end. The purposes a machine serves
   (server, client, a farm) are no concepts of the system: they are programs and where their

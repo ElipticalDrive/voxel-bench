@@ -71,6 +71,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
             apis: vec![],
             chooses: None,
             dynamic: None,
+            band: 1,
         }],
         new,
         code: vec![],
@@ -82,7 +83,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     assert!(same(&short, &full));
     let read = Read::Input { input: 0, how: Access::AtOwn };
     let f = FnDecl { reads: vec![read], ..FnDecl::new("f", Domain::Once) };
-    let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, dynamic: None };
+    let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, dynamic: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
     let u = NodeType { doc: "A type.", inputs: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
@@ -179,7 +180,7 @@ impl mr_core::Backend for Idle {}
 
 /// An API that fuses, as the scalar one does.
 fn fusing() -> Vec<(&'static str, mr_core::ApiDecl)> {
-    let facts = mr_core::ApiFacts { native: true, allocates: true, fuses: true, ties: &[], repeats: &[] };
+    let facts = mr_core::ApiFacts { native: true, allocates: true, fuses: true, ties: &[], repeats: &[], band: u32::MAX };
     let decl = mr_core::ApiDecl {
         facts,
         reaches: || vec![mr_core::Reach { device: "host", host: true }],

@@ -24,9 +24,10 @@
   without anyone writing code for it. Where no rule applies, the boundary stays.
 - **◇** The first rule: a function over a grid reading an input at its own index computes that
   value in place, calling its writer compiled in, when the writer is pure, over the same grid,
-  writes only that one value and reads nothing but at its own index or by calling, both run on
-  the same one back end, and its API states that its code can be compiled together. The value
-  is still stored for any other reader; a writer whose every read is fused is not run.
+  runs each call alone (not in bands), writes only that one value and reads nothing but at its
+  own index or by calling, both run on the same one back end, and its API states that its code
+  can be compiled together. The value is still stored for any other reader; a writer whose
+  every read is fused is not run.
 - An output read by a part that is fused and by one that is not stays fused where it is fused
   and is also written to a buffer for the other reader.
 - Whether two parts are fused may make no difference to the result's speed, because the

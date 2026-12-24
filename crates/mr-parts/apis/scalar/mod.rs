@@ -46,6 +46,9 @@
 //!     equally near ones the first pushed, the first call first; where the system asks, the
 //!     built code hands it the distance that won at each index, `mr_core::Group::put_keys`;
 //!     a node's own `call` does so through `mr_core::Io::put_keys`);
+//! - a function running its calls in bands (`mr_core::FnDecl::band` above 1): none; its
+//!   node's own `call` runs the bands in order, each as a loop over its calls (it reads nothing
+//!   at its own index, so nothing is built for it);
 //! - an edge type: `at(&V, usize) -> &E`, the value at an index of a grid (row by row);
 //!   `collect([w, h], [first, end], impl FnMut([u32; 2]) -> E) -> V`, a value written over those
 //!   rows of a grid `w` wide (items emitted: `[n, 1]`, `[0, 1]`), `f` called once per index in
@@ -185,6 +188,11 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
     if decl.domain == Domain::Open && reader {
         let name = plan.name(n, f);
         return Err(format!("`{name}` gives open functions, made only inside its callers"));
+    }
+    // Never asked: a band reads nothing at its own index, so it has no fused read.
+    if decl.band > 1 {
+        let name = plan.name(n, f);
+        return Err(format!("`{name}` runs its calls in bands, which its node's own `call` runs"));
     }
     // What each use takes of its port's type is stated: the declaration check.
     let stated = |slot: usize, item: &str| {
@@ -1053,6 +1061,8 @@ pub fn api() -> ApiDecl {
             ties: &[Tie { combine: Combine::Nearest, case: "tie", mode: "first" }],
             // Each function runs once per call, whatever it scatters.
             repeats: &[],
+            // A band is its node's own code over the band's calls, a loop of any length.
+            band: u32::MAX,
         },
         reaches: || {
             vec![Reach {

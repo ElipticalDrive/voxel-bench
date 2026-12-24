@@ -21,7 +21,8 @@
 its domain (what one call covers); how it reads each input (at its own index, at any index, or
 by calling); what it writes (its own state, one value at its own index, a scatter with a
 combine such as unique, nearest-wins or the one its element's type states, or items emitted);
-whether it is pure; and its device and API pairs. The list may grow when a technique needs more.
+whether it is pure; its device and API pairs; and how many of its calls run as one band. The
+list may grow when a technique needs more.
 **◇** A function is pure unless it states otherwise.
 
 A function states what it reads, its own state included. One that writes its state without
@@ -29,6 +30,15 @@ declaring that it reads it sets it from its declared reads alone, and the system
 it does not run such a function again while those reads are unchanged. The checker shows one
 that does read it undeclared.
 
+- A function may state that its calls run in bands: one band is a whole group of a GPU's
+  threads, sharing room and waiting for each other (owner, 2026-12-23). The name "work group"
+  stays the group of CPU units.
+- **◇** A band is consecutive calls in the domain's order (items in order, a grid row by row),
+  sharing room its component's code declares; one call alone by default. A band is over items
+  or a grid and reads nothing at its own index; it is at most the largest band each API it has
+  code for runs, and its node's own code runs it, never a form the system makes call by call.
+  A writer in bands is never fused into its reader, and a node in bands is never split or put
+  on a work group. Each refusal names the function and why.
 - **◇** A scatter writes into a grid whose size it states for the frame from a value it reads
   (the output's size the camera data carries: one element per pixel); the API gives every
   index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing

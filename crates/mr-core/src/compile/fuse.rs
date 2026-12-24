@@ -202,6 +202,8 @@ fn refused(
         Some(format!("the writer `{}` is not over the same grid", plan.name(p, g)))
     } else if !w.pure {
         Some(format!("the writer `{}` is not pure", plan.name(p, g)))
+    } else if w.band > 1 {
+        Some(format!("the writer `{}` runs its calls in bands of {}, which wait for each other", plan.name(p, g), w.band))
     } else if !pointwise {
         Some(format!("the writer `{}` reads other than at its own index", plan.name(p, g)))
     } else if w.writes != [Write::Output { port: plan.writer_port(slot), how: Out::One }] {

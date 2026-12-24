@@ -26,6 +26,7 @@ fn apis() -> Vec<(&'static str, ApiDecl)> {
                     fuses: false,
                     ties: &[],
                     repeats: &[],
+                    band: u32::MAX,
                 },
                 reaches: || {
                     vec![Reach {
@@ -48,6 +49,7 @@ fn apis() -> Vec<(&'static str, ApiDecl)> {
                     fuses: true,
                     ties: &[],
                     repeats: &[],
+                    band: u32::MAX,
                 },
                 reaches: || {
                     vec![Reach {
