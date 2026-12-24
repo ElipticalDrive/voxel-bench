@@ -196,7 +196,7 @@ fn lib() -> Library {
             size_port("size"),
         ],
         outputs: vec![weights_port("out")],
-        knobs: vec![mr_core::KnobDecl { name: "scale", default: 1.5, doc: "the scale", modes: &[], range: None }],
+        knobs: vec![mr_core::KnobDecl { name: "scale", default: 1.5, doc: "the scale", ..mr_core::KnobDecl::NONE }],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

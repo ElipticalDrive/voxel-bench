@@ -301,8 +301,7 @@ fn lib() -> Library {
                     name: "k",
                     default: 0.0,
                     doc: "its value",
-                    modes: &[],
-                    range: None,
+                    ..crate::KnobDecl::NONE
                 }],
                 new: crate::node_maker(|k| Box::new(Dial(k.get("k") as u32))),
                 ..set_node(false, |_| Box::new(Seeds))

@@ -52,8 +52,8 @@ pub fn component() -> Component {
         name: "levels",
         default: 5.0,
         doc: "how many levels each channel keeps, 2 to 256 (its whole part, clamped)",
-        modes: &[],
         range: Some((2.0, 256.0)),
+        ..KnobDecl::NONE
     };
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],

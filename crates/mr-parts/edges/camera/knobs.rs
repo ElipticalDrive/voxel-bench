@@ -7,7 +7,6 @@ pub const EXTENT: [KnobDecl; 1] = [
         name: "extent",
         default: 32.0,
         doc: "the view's height in cells",
-        modes: &[],
-        range: None,
+        ..KnobDecl::NONE
     },
 ];

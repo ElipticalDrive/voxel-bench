@@ -62,22 +62,22 @@ pub const KNOBS: [KnobDecl; 3] = [
         name: "saturation",
         default: 0.5,
         doc: "how far from grey (by the luma weights) each colour is taken, 0 to 2 (clamped): 0 grey, 1 unchanged, 2 twice as far",
-        modes: &[],
         range: Some((0.0, 2.0)),
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "hue",
         default: 0.0,
         doc: "the turn about the grey axis, in degrees; positive takes red towards green, 120 red to green",
-        modes: &[],
         range: Some((-180.0, 180.0)),
+        ..KnobDecl::NONE
     },
     KnobDecl {
         name: "sepia",
         default: 0.0,
         doc: "the blend towards the stated sepia matrix, 0 to 1 (clamped); 0 none",
-        modes: &[],
         range: Some((0.0, 1.0)),
+        ..KnobDecl::NONE
     },
 ];
 

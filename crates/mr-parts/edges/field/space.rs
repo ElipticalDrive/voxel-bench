@@ -22,7 +22,7 @@ pub const KNOB: KnobDecl = KnobDecl {
     default: 0.0,
     doc: "the space the colours are compared in: 0 rgb (the channels as given), 1 ycocg (luma and two chromas)",
     modes: &MODES,
-    range: None,
+    ..KnobDecl::NONE
 };
 
 /// A space of colours, as the knob `space` picks it.

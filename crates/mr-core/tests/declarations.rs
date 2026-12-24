@@ -61,7 +61,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         doc: "Gives a number.",
         inputs: vec![],
         outputs: vec![Port::of::<u32>("out")],
-        knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", modes: &[], range: None }],
+        knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", ..KnobDecl::NONE }],
         functions: vec![FnDecl {
             name: "give",
             domain: Domain::Once,
