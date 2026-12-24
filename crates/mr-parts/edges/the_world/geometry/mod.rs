@@ -1,6 +1,8 @@
 //! Changes to the world this frame: a set of items, each one cell set to a material (0 =
 //! empty). The initial world arrives as changes from an empty one. A cell appears at most once
-//! in one frame's set, so the items may be applied in any order, or all at once.
+//! in one frame's set, so the items may be applied in any order, or all at once. Its values are
+//! changes ([`mr_core::Port::changes`]): those made since a reader's last run join into one, each
+//! cell's last change kept, so a cell appears at most once in the joined set too.
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, Field, Number, Port, Region, Stored, Takes};
@@ -144,6 +146,22 @@ pub fn port(name: &'static str) -> Port {
         "world changes",
         "This frame's changes to the world, each one cell set to a material.",
     )).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
+    .changes(joined)
+}
+
+/// Changes made one after another as one: each cell's last change, where the cell first
+/// appeared, so a cell appears at most once in the joined set too.
+fn joined(values: &[&[u32]], into: &mut Vec<u32>) {
+    let mut at = std::collections::HashMap::new();
+    for w in values.iter().flat_map(|v| v.as_chunks::<4>().0) {
+        match at.entry([w[0], w[1], w[2]]) {
+            std::collections::hash_map::Entry::Occupied(e) => into[*e.get() + 3] = w[3],
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(into.len());
+                into.extend_from_slice(w);
+            }
+        }
+    }
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

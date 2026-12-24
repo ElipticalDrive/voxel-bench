@@ -434,3 +434,109 @@ fn a_session_outlives_a_switch_and_an_edit_here_and_an_edit_there_is_refused() {
     let refused = compile(&switched("far-switch", "tallied")).err().expect("refused");
     assert!(refused.contains("machine `far-switch`") && refused.contains("tallied") && refused.contains("counted"), "{refused}");
 }
+
+// ---- A type of changes across a far crossing.
+
+/// What a far side started by the test of changes serves: the machine its program names.
+const CHANGES_CHILD: &str = "MR_FAR_CHANGES_CHILD";
+
+/// A planted list of steps, a type of changes.
+struct Steps(Vec<u32>);
+
+fn steps(name: &'static str) -> Port {
+    let up = |v: &mr_core::Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
+    let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Steps(w.to_vec())) as mr_core::Value;
+    Port::of::<Steps>(name).stored(Stored::new(1, up, down)).changes(mr_core::end_to_end)
+}
+
+/// Gives `[n]` in its nth run.
+#[derive(Default)]
+struct Stepper(u32);
+
+impl DynNode for Stepper {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        io.put(0, Steps(vec![self.0]));
+    }
+}
+
+/// Hands on the steps it takes.
+struct Passed;
+
+impl DynNode for Passed {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let took = io.input::<Steps>(0).0.clone();
+        io.put(0, Steps(took));
+    }
+}
+
+/// The library with the planted `stepper` and `passed`.
+fn changes_library() -> Library {
+    let mut lib = mr_parts::library();
+    let f = |reads, pure| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], pure, apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) };
+    let stepper = Component {
+        outputs: vec![steps("steps")],
+        functions: vec![f(vec![], false)],
+        ..Component::new("A step each run.", mr_core::node_maker(|_| Box::new(Stepper::default())))
+    };
+    let passed = Component {
+        inputs: vec![steps("steps").asynchronous()],
+        outputs: vec![steps("passed")],
+        functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }], true)],
+        ..Component::new("The steps it takes.", mr_core::node_maker(|_| Box::new(Passed)))
+    };
+    lib.components_mut().extend([
+        ("stepper", mr_core::component_maker(move || stepper.clone())),
+        ("passed", mr_core::component_maker(move || passed.clone())),
+    ]);
+    lib
+}
+
+/// `stepper` on a unit of machine `machine` (`None`: this one), read here asynchronously by
+/// `passed`, four values let wait.
+fn changes_program(machine: Option<&str>) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let mut there = s.unit(&["cpu"]).named("there");
+    if let Some(m) = machine {
+        there = there.on_machine(m);
+    }
+    let stepper = s.node("stepper").named("stepper").within(there);
+    let passed = s.node("passed").named("passed");
+    passed.read("steps", stepper.out("steps")).asynchronous().knob("waiting", 4.0);
+    s.output(passed.out("passed")).named("o");
+    s.assembled(changes_library()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Serves as the far machine named by [`CHANGES_CHILD`], when this test binary is run again as
+/// one.
+#[test]
+fn changes_child() {
+    let Ok(machine) = env::var(CHANGES_CHILD) else { return };
+    let key = Key::from_env(KEY).unwrap();
+    far::serve(None, key, move || Ok(changes_program(Some(&machine))), compile).unwrap();
+}
+
+#[test]
+fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command.args(["--exact", "changes_child", "--nocapture", "--test-threads=1"]);
+    command.env(CHANGES_CHILD, "far-changes").env(KEY, "k").stdout(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let said = lines.map_while(Result::ok).find_map(|l| Some(l.split_once("far machine listening on ")?.1.to_string()));
+    let side = FarSide(child, said.expect("the far side says where it listens").parse().unwrap());
+    far::reach("far-changes", side.1, key("k"));
+    let mut p = compile(&changes_program(Some("far-changes"))).unwrap();
+    // A reader slower than the far side: each run takes what waits, every value once, in order.
+    let (mut all, mut most) = (vec![], 0);
+    let start = std::time::Instant::now();
+    while all.len() < 12 {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "values stopped arriving: {all:?}");
+        let took = values(&mut p).unwrap();
+        most = most.max(took.len());
+        all.extend(took);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(all.iter().copied().eq(1..=all.len() as u32), "{all:?}");
+    assert!(most > 1, "no run took more than one: {all:?}");
+}

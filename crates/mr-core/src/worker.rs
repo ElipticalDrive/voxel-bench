@@ -173,7 +173,7 @@ fn ask(link: &mut Link, asked: Out, from: &mut Origin, inputs: Vec<InputValue>) 
     if let Some((knobs, taken)) = set {
         keep(&mut from.knobs, &knobs);
         let taken = inputs.into_iter().zip(taken).filter(|(_, t)| *t != 0);
-        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, words.into())), fields: vec![] }).collect();
+        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, words.into())), fields: vec![], later: None }).collect();
         keep_inputs(&mut from.inputs, &set);
     }
     let mut m = exchange(link, In::receive)?;

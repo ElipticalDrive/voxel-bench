@@ -76,9 +76,10 @@ pub struct Port {
     /// It is no part of the node's type; a component compared with the reference is held to
     /// the contract and scored against the truth beside it ([`crate::check::TRUTH`]).
     pub truth_of: Option<&'static str>,
-    /// Whether its type's values are changes ([`Port::changes`](fn@Port::changes)): a part
-    /// reading it less often than they are made receives every one, in order, none twice.
-    pub changes: bool,
+    /// Where its type's values are changes ([`Port::changes`](fn@Port::changes)), how they
+    /// join: a part reading it less often than they are made receives every one, in order, none
+    /// twice.
+    pub changes: Option<ChangesJoin>,
 }
 
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
@@ -181,6 +182,26 @@ pub enum Need {
     OneOf(&'static str),
 }
 
+/// How a type whose values are changes ([`Port::changes`](fn@Port::changes)) joins values made
+/// one after another into one: the join of the earlier and the later, given as `values` in
+/// their stored form, oldest first, so that any number made since a reader's last run join at
+/// once, written into `into` (empty when called). Grouping them otherwise gives the same (the
+/// join of three is that of the first two's join and the third), and it costs about the sum of
+/// their sizes.
+pub type ChangesJoin = fn(values: &[&[u32]], into: &mut Vec<u32>);
+
+/// The join of changes applied one after another, in order: their elements end to end.
+pub fn end_to_end(values: &[&[u32]], into: &mut Vec<u32>) {
+    into.extend(values.iter().flat_map(|v| v.iter()));
+}
+
+/// `values` joined by `join` ([`ChangesJoin`]).
+pub(crate) fn joined(join: ChangesJoin, values: &[&[u32]]) -> std::sync::Arc<[u32]> {
+    let mut into = Vec::with_capacity(values.iter().map(|v| v.len()).sum());
+    join(values, &mut into);
+    into.into()
+}
+
 impl Port {
     /// A port named `name` carrying values of type `T`: no code, no stored form, needed always,
     /// not asynchronous, with no regions, optional functions or parts. The edge types' constructors
@@ -208,7 +229,7 @@ impl Port {
             gives: vec![],
             category: None,
             truth_of: None,
-            changes: false,
+            changes: None,
         }
     }
     /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
@@ -394,6 +415,7 @@ impl Port {
             type_fns: v.type_fns,
             empty: v.empty,
             category: v.category,
+            changes: v.changes,
             offers: vec![],
             uses: vec![],
             only_with: self.only_with.iter().chain(v.only_with.iter().filter(|f| !self.only_with.contains(f))).copied().collect(),
@@ -532,16 +554,17 @@ impl Port {
         self.stored = Some(stored);
         self
     }
-    /// A port of a type whose values are changes, its stored form stated before (for the edge
-    /// type's constructor): a value is a list of changes, its elements in the order they apply,
-    /// none an empty one. Where a part reads such an edge less often than it is written (an
-    /// asynchronous edge, an input node the caller sets between a producer's runs), the run
-    /// takes every value waiting, joined end to end in order (one value of elements is a list
-    /// of them); where nothing new arrived it takes the empty value, never one twice. Any other
-    /// type gives a run one value as before.
-    pub fn changes(mut self) -> Port {
+    /// A port of a type whose values are changes, joined by `join`, its stored form stated
+    /// before (for the edge type's constructor): a value is a set of changes, none an empty one.
+    /// Where a part reads such an edge less often than it is written (an asynchronous edge, an
+    /// input node the caller sets between a producer's runs, a full queue whose writer is never
+    /// held back), the run takes every value made since its last, joined by `join` into one;
+    /// where nothing new arrived it takes the empty value, never one twice. Any other type gives
+    /// a run one value as before. [`end_to_end`] is the join of changes applied one after
+    /// another.
+    pub fn changes(mut self, join: ChangesJoin) -> Port {
         assert!(self.stored.is_some(), "`{}`: a type whose values are changes states its stored form first", self.ty_name);
-        self.changes = true;
+        self.changes = Some(join);
         self
     }
     /// States the stored form of the elements the type's open functions answer with

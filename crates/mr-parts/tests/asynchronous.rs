@@ -46,8 +46,8 @@
 //!
 //! How many finished values may wait on an edge is its knob `waiting`: with no frame taking
 //! them, the producer finishes exactly that many (one by default) and waits, and any number
-//! with `inf`; every value then arrives once, oldest first; a producer reading a producer is
-//! bounded alike. One output of a planted source read by two inputs of the frame and by a
+//! with `inf`; every value then arrives once, in order, a frame taking every one waiting (the
+//! world's geometry is changes, joined); a producer reading a producer is bounded alike. One output of a planted source read by two inputs of the frame and by a
 //! producer, whose output the frame reads: every reading part gets each value once, oldest
 //! first, both inputs of the frame the same in the same frame; the source finishes exactly as
 //! many as each part lets wait, the smallest bound of a part's edges holding; a slow reading
@@ -898,11 +898,12 @@ fn as_many_values_wait_on_an_edge_as_it_says() {
             runs_stop_at(&p, &slow.source_runs, || arrived(&p) + most, "frames not taken");
             let before = arrived(&p);
             let shown = image(&mut p);
-            // One waited, so this frame takes it: the oldest not yet taken.
-            assert_eq!(arrived(&p), before + 1, "{most} waiting");
-            assert!(shown == plain[before as usize], "{most} waiting: value {}", before + 1);
+            // As many waited, and this frame takes them all: the world's geometry is changes.
+            let now = before + most;
+            assert_eq!(arrived(&p), now, "{most} waiting");
+            assert!(shown == plain[now as usize - 1], "{most} waiting: the world after {now} values");
         }
-        println!("{most} waiting: {} values, each once, oldest first", arrived(&p));
+        println!("{most} waiting: {} values, each once, in order", arrived(&p));
     }
     // Any number.
     let (mut g, lib) = wrapped_spine(&slow);
@@ -918,11 +919,11 @@ fn as_many_values_wait_on_an_edge_as_it_says() {
         assert!(start.elapsed() < Duration::from_secs(30), "the producer waited");
         std::thread::sleep(Duration::from_millis(1));
     }
-    while arrived(&p) < 10 {
-        let before = arrived(&p) as usize;
-        assert!(image(&mut p) == plain[before], "any number waiting: value {}", before + 1);
-        assert_eq!(arrived(&p) as usize, before + 1);
-    }
+    // The frame takes every one waiting, joined: the world after as many values.
+    let shown = image(&mut p);
+    let n = arrived(&p) as usize;
+    assert!(n >= 40, "{n}: not every value waiting was taken");
+    assert!(shown == plain_frames(n).1[n - 1], "any number waiting: not the world after {n} values");
     slow.delay.store(0, Ordering::SeqCst);
 }
 
@@ -957,13 +958,16 @@ fn a_producer_reading_a_producer_is_bounded_alike() {
     let first = image(&mut p);
     assert!(first == empty);
     let start = Instant::now();
-    while !may_show.contains(&10) {
+    while may_show.iter().all(|&m| m < 10) {
         assert!(start.elapsed() < Duration::from_secs(60), "values stopped arriving");
         runs_stop_at(&p, &slow.relay_runs, || of(&p, "relay") + relay_most, "the relay");
         runs_stop_at(&p, &slow.source_runs, || of(&p, "world") + world_most, "the world");
         let got = image(&mut p);
-        // Each frame takes one of the relay's values, holding the next of the world's or none.
-        let mut next: Vec<usize> = may_show.iter().flat_map(|&m| [m, m + 1]).collect();
+        // Each frame takes the relay's values waiting, each holding the world's that waited for
+        // it, joined (the world's geometry is changes): never fewer than before, nor more than
+        // as many as may wait on both.
+        let mut next: Vec<usize> = may_show.iter().flat_map(|&m| m..=m + (world_most * relay_most) as usize).collect();
+        next.sort_unstable();
         next.dedup();
         next.retain(|&m| got == *if m == 0 { &empty } else { &plain[m - 1] });
         assert!(!next.is_empty(), "a value of the world was lost or out of order: {may_show:?}");
@@ -1271,10 +1275,11 @@ fn a_knob_an_edge_does_not_have_is_refused() {
 }
 
 /// spine-async: its world input streamed to the storage, any number of values waiting.
-/// The caller never waits: values set with no frame between all wait, none replaced, and each
-/// reaches a frame of its own, oldest first, so the frames are the plain graph's (24 edits a
-/// frame) after as many values as arrived. With one value let wait, the newest set replaces
-/// the oldest untaken, counted, and the frame takes the newest.
+/// The caller never waits: values set with no frame between all wait, none replaced. The
+/// world's geometry is changes: a frame takes every value waiting, joined, so the frames are
+/// the plain graph's (24 edits a frame, the reader kept in step) after as many values as
+/// arrived. With one value let wait, those set join the one waiting, none replaced: the
+/// slower reader sees the same world as the plain graph after as many values.
 #[test]
 fn an_input_node_streams_to_its_reader() {
     let lib = mr_parts::library();
@@ -1290,24 +1295,28 @@ fn an_input_node_streams_to_its_reader() {
         p.feeder.feed(&mut p.program).unwrap();
     }
     assert!(p.replaced().is_empty());
-    for (f, want) in plain.iter().enumerate() {
+    // The first frame takes those and the one it sets; then one a frame.
+    let n = VALUES as usize;
+    for f in 0..n {
         let got = fed_image(&mut p);
-        assert_eq!(arrived(&p), f as u64 + 1, "frame {f}: one value a frame");
-        assert!(got.rgb == want.rgb, "frame {f}: not the plain graph's after {} values", f + 1);
+        assert_eq!(arrived(&p), (n + f + 1) as u64, "frame {f}");
+        assert!(got.rgb == plain[n + f].rgb, "frame {f}: not the plain graph's after {} values", n + f + 1);
     }
     assert!(p.replaced().is_empty());
-    // One may wait: three set, two replaced, the newest taken.
+    // One may wait: three set join the one waiting, none replaced; the frame takes them and the
+    // one it sets. Then five more set, and a frame.
     let mut one = g.clone();
     one.edges.iter_mut().filter(|e| e.asynchronous).for_each(|e| e.knobs = vec![("waiting".into(), 1.0)]);
     let mut p = fed(&one, &lib).unwrap().unwrap();
-    for _ in 0..3 {
-        p.feeder.feed(&mut p.program).unwrap();
+    for (set, seen) in [(3, 4), (5, 10)] {
+        for _ in 0..set {
+            p.feeder.feed(&mut p.program).unwrap();
+        }
+        assert!(p.replaced().is_empty(), "{:?}", p.replaced());
+        let got = fed_image(&mut p);
+        assert_eq!(arrived(&p), seen as u64);
+        assert!(got.rgb == plain[seen - 1].rgb, "not the plain graph's after {seen} values");
     }
-    // Counted at the world's member the storage reads.
-    let replaced = p.replaced();
-    assert!(replaced.len() == 1 && mr_parts::feed::is(&replaced[0].0, "world") && replaced[0].1 == 2, "{replaced:?}");
-    fed_image(&mut p);
-    assert_eq!(arrived(&p), 1);
 }
 
 /// Logs what it takes; gives `base` plus the number of its runs.
@@ -2785,12 +2794,26 @@ fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
 /// A planted list of steps.
 struct Steps(Vec<u32>);
 
-/// A port of [`Steps`], stating that its values are changes where `changes`.
-fn steps(name: &'static str, changes: bool) -> Port {
+/// A port of [`Steps`], stating that its values are changes joined by `join` where one is given.
+fn steps(name: &'static str, join: Option<mr_core::ChangesJoin>) -> Port {
     let upload = |v: &mr_core::Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
     let download = |w: &[u32], _: Option<mr_core::Value>, _: u32| -> mr_core::Value { Box::new(Steps(w.to_vec())) };
     let port = Port::of::<Steps>(name).stored(Stored::new(1, upload, download));
-    if changes { port.changes() } else { port }
+    match join {
+        Some(join) => port.changes(join),
+        None => port,
+    }
+}
+
+/// How many times [`counted_join`] was called, and the words it was given.
+static JOINS: AtomicU64 = AtomicU64::new(0);
+static JOINED_WORDS: AtomicU64 = AtomicU64::new(0);
+
+/// Steps end to end, counting its calls and the words given.
+fn counted_join(values: &[&[u32]], into: &mut Vec<u32>) {
+    JOINS.fetch_add(1, Ordering::SeqCst);
+    JOINED_WORDS.fetch_add(values.iter().map(|v| v.len() as u64).sum(), Ordering::SeqCst);
+    mr_core::end_to_end(values, into);
 }
 
 /// What the planted parts of one test of changes share.
@@ -2812,31 +2835,42 @@ impl Stepped {
     }
 }
 
-/// Gives `[n]` in its nth run, once let.
-struct Step(Arc<Stepped>);
+/// Gives `[n]` in its nth run, once let (where it grows, `n` times `n`).
+struct Step(Arc<Stepped>, bool);
+
+/// A run numbered in [`Stepped::made`] begins, waiting until it is let on: its number.
+fn turn(s: &Stepped) -> u64 {
+    let n = s.made.fetch_add(1, Ordering::SeqCst) + 1;
+    let start = Instant::now();
+    while s.let_.load(Ordering::SeqCst) < n {
+        assert!(start.elapsed() < Duration::from_secs(30), "nothing let run {n} go on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    n
+}
 
 impl DynNode for Step {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let n = self.0.made.fetch_add(1, Ordering::SeqCst) + 1;
-        let start = Instant::now();
-        while self.0.let_.load(Ordering::SeqCst) < n {
-            assert!(start.elapsed() < Duration::from_secs(30), "nothing let run {n} go on");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        io.put(0, Steps(vec![n as u32]));
+        let n = turn(&self.0);
+        io.put(0, Steps(vec![n as u32; if self.1 { n as usize } else { 1 }]));
     }
 }
 
 /// Logs what it takes and gives how many steps it took so far; with something taken, works
 /// `long` ms first, a millisecond at a time, stopping where `ask` and a newer value waits.
+/// Where `held`, its runs are numbered in [`Stepped::made`] and let on as the source's are.
 struct Take {
     s: Arc<Stepped>,
     long: u32,
     ask: bool,
+    held: bool,
 }
 
 impl DynNode for Take {
     fn call(&mut self, _: usize, io: &mut Io) {
+        if self.held {
+            turn(&self.s);
+        }
         let took = io.input::<Steps>(0).0.clone();
         if !took.is_empty() && self.long > 0 {
             let mut worked = 0;
@@ -2852,29 +2886,50 @@ impl DynNode for Take {
     }
 }
 
-/// The library with the planted `step` (sharing `s`), `free` (a step never held) and `take`,
-/// of [`Steps`] stating changes where `changes`.
+/// The library with the planted `step` (sharing `s`), `free` (a step never held), `take` and
+/// `show` (handing on its numbers), of [`Steps`] stating changes where `changes`.
 fn stepping(s: &Arc<Stepped>, changes: bool) -> Library {
+    stepping_by(s, changes.then_some(mr_core::end_to_end as mr_core::ChangesJoin))
+}
+
+/// [`stepping`], the changes joined by `join`.
+fn stepping_by(s: &Arc<Stepped>, changes: Option<mr_core::ChangesJoin>) -> Library {
     let mut lib = library();
     let (s, free) = (s.clone(), Stepped::new());
     let step = move |s: Arc<Stepped>| {
         mr_core::component_maker(move || {
             let s = s.clone();
-            once(vec![], steps("out", changes), vec![], move |_| Box::new(Step(s.clone())))
+            let knob = KnobDecl { name: "grow", ..Default::default() };
+            once(vec![], steps("out", changes), vec![knob], move |k| Box::new(Step(s.clone(), k.get("grow") != 0.0)))
         })
     };
+    let show = mr_core::component_maker(|| {
+        once(vec![numbers("in").asynchronous()], numbers("out"), vec![], |_| Box::new(Show))
+    });
     let take = mr_core::component_maker({
         let s = s.clone();
         move || {
             let s = s.clone();
             let knob = |name| KnobDecl { name, ..Default::default() };
-            once(vec![steps("in", changes).asynchronous()], numbers("out"), vec![knob("long"), knob("ask")], move |k| {
-                Box::new(Take { s: s.clone(), long: k.get("long") as u32, ask: k.get("ask") != 0.0 })
+            let knobs = vec![knob("long"), knob("ask"), knob("held")];
+            once(vec![steps("in", changes).asynchronous()], numbers("out"), knobs, move |k| {
+                let (long, ask, held) = (k.get("long") as u32, k.get("ask") != 0.0, k.get("held") != 0.0);
+                Box::new(Take { s: s.clone(), long, ask, held })
             })
         }
     });
-    lib.components_mut().extend([("step", step(s)), ("free", step(free)), ("take", take)]);
+    lib.components_mut().extend([("step", step(s)), ("free", step(free)), ("take", take), ("show", show)]);
     lib
+}
+
+/// Hands on its numbers.
+struct Show;
+
+impl DynNode for Show {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.input::<Vec<u32>>(0).clone();
+        io.put(0, v);
+    }
 }
 
 /// `step` read by `take` over an asynchronous edge letting `waiting` wait, `take` working
@@ -2906,6 +2961,8 @@ fn a_slower_reader_of_changes_takes_every_one_in_order_and_of_any_other_type_one
             true => vec![vec![], vec![1, 2, 3], vec![4, 5, 6]],
             false => vec![vec![], vec![1], vec![2]],
         };
+        // Changes: every value made before the last run, in order, as a reader taking each as
+        // the source makes it sums them.
         assert_eq!(took, want, "changes: {changes}");
         // A reader taking each as the source makes it sums alike: every value made, in order.
         if changes {
@@ -2957,5 +3014,49 @@ fn long_work_asking_whether_a_newer_value_waits_stops_early_and_work_not_asking_
             true => assert!(worked[0] < 1000, "asking, it worked on to the end: {worked:?}"),
             false => assert_eq!(worked, [1000], "not asking, it finished"),
         }
+    }
+}
+
+#[test]
+fn a_run_joining_k_values_of_changes_joins_them_at_once_at_the_cost_of_their_sizes() {
+    let s = Stepped::new();
+    let mut g = stepped(4.0, 0, false);
+    node_mut(&mut g, "src").knobs.push(("grow".into(), 1.0));
+    let mut p = compile(&g, &stepping_by(&s, Some(counted_join))).unwrap().unwrap();
+    p.next_values().unwrap();
+    runs_stop_at(&p, &s.made, || 4, "the source");
+    let before = (JOINS.load(Ordering::SeqCst), JOINED_WORDS.load(Ordering::SeqCst));
+    p.next_values().unwrap();
+    let after = (JOINS.load(Ordering::SeqCst), JOINED_WORDS.load(Ordering::SeqCst));
+    // Values of 1, 2, 3 and 4 steps: one join of their 10 words (not 4 times the largest, 16).
+    assert_eq!((after.0 - before.0, after.1 - before.1), (1, 10));
+    assert_eq!(s.took.lock().unwrap()[1], [1, 2, 2, 3, 3, 3, 4, 4, 4, 4]);
+}
+
+#[test]
+fn an_input_node_of_changes_set_several_times_between_a_producers_runs_gives_them_all_once() {
+    for changes in [true, false] {
+        let s = Stepped::new();
+        s.let_.store(1, Ordering::SeqCst);
+        let g = built(|b| {
+            let t = b.node("take").named("t").knob("held", 1);
+            t.read("in", b.input("Steps").named("k"));
+            let f = b.node("show").named("f");
+            f.read("in", t.out("out")).asynchronous();
+            b.output(f.out("out")).named("f");
+        });
+        let mut p = compile(&g, &stepping(&s, changes)).unwrap().unwrap();
+        // The producer's second run waits, what was set taken: three set meanwhile.
+        frames_until(&mut p, |_| s.made.load(Ordering::SeqCst) >= 2, "the second run never began");
+        let element = InputElement::of("Steps", &[]);
+        for v in 1..=3 {
+            p.set_input("k", &element, vec![v]).unwrap();
+        }
+        s.let_.store(u64::MAX, Ordering::SeqCst);
+        frames_until(&mut p, |_| s.took.lock().unwrap().len() >= 4, "the fourth run never ended");
+        let took = s.took.lock().unwrap().clone();
+        // Changes: the third run takes all three, the fourth none; else the last, and again.
+        let want: [Vec<u32>; 2] = if changes { [vec![1, 2, 3], vec![]] } else { [vec![3], vec![3]] };
+        assert_eq!(took[2..4], want, "changes: {changes}");
     }
 }

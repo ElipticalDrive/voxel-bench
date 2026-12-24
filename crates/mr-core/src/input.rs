@@ -266,18 +266,21 @@ pub(crate) struct InputSet {
     pub words: Option<(InputElement, Arc<[u32]>)>,
     /// The fields set since, by name.
     pub fields: Vec<(String, f64)>,
+    /// Of a type of changes, the values set whole after `words`, oldest first, and their join:
+    /// taken joined with it ([`crate::Port::changes`]).
+    pub later: Option<(crate::ChangesJoin, Vec<Arc<[u32]>>)>,
 }
 
 /// `name` set whole joins `sets`, what was set there before gone.
 pub(crate) fn set_whole(sets: &mut Vec<InputSet>, name: &str, element: &InputElement, words: Arc<[u32]>) {
     sets.retain(|i| i.name != name);
-    sets.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![] });
+    sets.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![], later: None });
 }
 
 /// Field `field` of `name` set joins `sets`, over what was set there before.
 pub(crate) fn set_field(sets: &mut Vec<InputSet>, name: &str, field: &str, value: f64) {
     let at = sets.iter().position(|i| i.name == name);
-    let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![] }, |i| sets.remove(i));
+    let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![], later: None }, |i| sets.remove(i));
     set.fields.retain(|(f, _)| f != field);
     set.fields.push((field.into(), value));
     sets.push(set);

@@ -46,8 +46,8 @@
 //!
 //! Where the caller's part is the source and a producer the reader, the caller never waits: after
 //! each run its value joins those waiting for the producer, and when as many as the edge's knob
-//! lets wait are waiting untaken, the newest value replaces the oldest of them; how
-//! many were replaced is counted ([`Program::replaced`]). With `waiting=inf` none is. A part
+//! lets wait are waiting untaken, the newest value replaces the oldest of them (of a type of
+//! changes, it joins the newest of them); how many were replaced is counted ([`Program::replaced`]). With `waiting=inf` none is. A part
 //! made only of input nodes runs nothing: the caller is its producer, each value it sets
 //! joining the values waiting for each part reading it in the same way, the caller never
 //! waiting. A part made only of gates is an asynchronous node with an asynchronous input (the
@@ -67,12 +67,15 @@
 //! of its runs; the values already waiting still arrive, as they were made (open functions
 //! with the knobs their nodes' state was made with, which cross beside it).
 //!
-//! A type may state that its values are changes ([`Port::changes`]): then a run of a part reading
-//! it takes every value waiting, joined end to end in order ([`Queue::take`]), not only the
-//! oldest, so a reader slower than its writer holds its writer back no further than the edge's
+//! A type may state that its values are changes and how two of them join ([`Port::changes`],
+//! [`crate::ChangesJoin`]): then a run of a part reading it takes every value waiting, joined by
+//! that join in one call ([`Queue::take`]), not only the oldest, so a reader slower than its writer holds its writer back no further than the edge's
 //! knob says and loses none; an output another part makes holds no change twice (in a run in
 //! which none arrived, the empty value); an input node of such a type in a producer's part,
-//! set several times since a run began, takes them all, in order. A value waiting stays on its
+//! set several times since a run began, takes them all, joined, and the empty value in a run
+//! after one in which nothing was set; where as many wait as the knob lets and the writer is
+//! not held back, a value of changes joins the newest waiting ([`Queue::put`]), none lost or
+//! counted as replaced. That join is the only one. A value waiting stays on its
 //! line, as the producer's state does, across a recompile or a feature switch keeping the
 //! producer ([`Split::install`]). While it works a part may ask whether a newer value waits
 //! for it ([`crate::Io::newer_waits`]); one that never asks pays nothing.
@@ -217,9 +220,10 @@ impl Drop for Paused {
 /// functions, what the ports of the nodes they are made over hold ([`crate::parts`]).
 type Carries = Vec<(TypeId, Vec<crate::parts::Held>)>;
 
-/// Per output read asynchronously, whether its type's values are changes ([`Port::changes`]).
-fn changes(ports: &[Port], closures: &[Option<Closure>]) -> Vec<bool> {
-    ports.iter().zip(closures).map(|(p, c)| p.changes && c.is_none()).collect()
+/// Per output read asynchronously, where its type's values are changes ([`Port::changes`]), how
+/// they join.
+fn changes(ports: &[Port], closures: &[Option<Closure>]) -> Vec<Option<crate::ChangesJoin>> {
+    ports.iter().zip(closures).map(|(p, c)| p.changes.filter(|_| c.is_none())).collect()
 }
 
 fn carries(ports: &[Port], closures: &[Option<Closure>]) -> Carries {
@@ -234,14 +238,15 @@ pub(crate) type Words = (Arc<[u32]>, Option<[u32; 2]>);
 /// The values of a source node waiting for one part reading it.
 #[derive(Clone)]
 struct Queue {
-    /// Per value the producer finished and the part has not taken, oldest first: its
-    /// asynchronous outputs, in their stored form.
-    values: VecDeque<Vec<Words>>,
+    /// Per place waiting, oldest first, the values the producer finished there and the part has
+    /// not taken (more than one only where values of changes joined a full queue,
+    /// [`Queue::put`]), each its asynchronous outputs in their stored form.
+    values: VecDeque<Vec<Vec<Words>>>,
     /// What they are made of.
     carries: Carries,
-    /// Per output, whether its type's values are changes: where one is, a run of the reader
-    /// takes every value waiting ([`Queue::take`]).
-    changes: Vec<bool>,
+    /// Per output, where its type's values are changes, how they join: where one is, a run of
+    /// the reader takes every value waiting ([`Queue::take`]).
+    changes: Vec<Option<crate::ChangesJoin>>,
     /// The producer runs only while fewer values than this wait here.
     most: Option<u64>,
     /// How many the part took so far.
@@ -275,19 +280,44 @@ impl Queue {
         self.most.is_none_or(|most| (self.values.len() as u64) < most)
     }
 
+    /// Whether an output's type states that its values are changes.
+    fn of_changes(&self) -> bool {
+        self.changes.iter().any(Option::is_some)
+    }
+
+    /// `value` joins those waiting. Where as many wait as may and its writer is not held back:
+    /// of changes it joins the newest waiting, taken with it, none lost; any other value
+    /// replaces the oldest, counted where `counted`.
+    fn put(&mut self, value: Vec<Words>, counted: bool) {
+        if !self.has_room() {
+            if self.of_changes()
+                && let Some(newest) = self.values.back_mut()
+            {
+                newest.push(value);
+                return;
+            }
+            self.values.pop_front();
+            self.replaced += u64::from(counted);
+        }
+        self.values.push_back(vec![value]);
+    }
+
     /// What a run of the part reading it takes: the oldest value waiting; where an output's
     /// type states that its values are changes, every value waiting, an output of such a type
-    /// holding theirs joined end to end, oldest first, and any other the newest's.
+    /// holding theirs joined by the type's join in one call, oldest first (the cost of the sum
+    /// of their sizes), and any other the newest's.
     fn take(&mut self) -> Option<Vec<Words>> {
-        let all: Vec<Vec<Words>> = match self.changes.contains(&true) {
-            true => self.values.drain(..).collect(),
-            false => self.values.pop_front().into_iter().collect(),
+        let all: Vec<Vec<Words>> = match self.of_changes() {
+            true => self.values.drain(..).flatten().collect(),
+            false => self.values.pop_front().into_iter().flatten().collect(),
         };
         self.taken += all.len() as u64;
         let mut newest = all.last()?.clone();
         if all.len() > 1 {
-            for (i, words) in newest.iter_mut().enumerate().filter(|&(i, _)| self.changes[i]) {
-                *words = (all.iter().flat_map(|v| v[i].0.iter().copied()).collect(), None);
+            for (i, words) in newest.iter_mut().enumerate() {
+                let Some(join) = self.changes[i] else { continue };
+                let values: Vec<&[u32]> = all.iter().map(|v| &v[i].0[..]).collect();
+                *words = (crate::model::joined(join, &values), None);
             }
         }
         Some(newest)
@@ -478,6 +508,9 @@ struct Running {
     finished: Option<Vec<(String, Vec<Words>)>>,
     /// The links its gates opened.
     links: Arc<crate::gate::Links>,
+    /// Its input nodes of a type of changes, with what each holds: one set nothing since a run
+    /// began holds no change in the next (none taken twice).
+    changing: Vec<(String, InputElement)>,
 }
 
 impl Running {
@@ -529,14 +562,27 @@ impl Running {
     }
 
     /// Its input nodes take what the caller set at them ([`Line::set`]), each found a value of
-    /// its node as it was set; those of a failed program nothing.
+    /// its node as it was set (of changes, all set since, joined; one of changes set nothing, the
+    /// empty value); those of a failed program nothing.
     fn take(&mut self, set: &[InputSet]) {
         if self.program.failure().is_some() {
             return;
         }
+        for (name, element) in &self.changing {
+            if !set.iter().any(|i| i.name == *name && i.words.is_some()) {
+                self.program.give_input(name, element, Arc::from([])).expect("its own input node");
+            }
+        }
         for i in set {
             if let Some((element, words)) = &i.words {
-                self.program.give_input(&i.name, element, words.clone()).expect("checked where it was set");
+                let words = match &i.later {
+                    Some((join, later)) => {
+                        let values: Vec<&[u32]> = std::iter::once(words).chain(later).map(|w| &w[..]).collect();
+                        crate::model::joined(*join, &values)
+                    }
+                    None => words.clone(),
+                };
+                self.program.give_input(&i.name, element, words).expect("checked where it was set");
             }
             for (field, v) in &i.fields {
                 self.program.give_input_field(&i.name, field, *v).expect("checked where it was set");
@@ -573,10 +619,7 @@ impl Running {
             let Some((_, words)) = values.iter().find(|(n, _)| n == node) else { continue };
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the producer");
-                if !queue.has_room() {
-                    queue.values.pop_front();
-                }
-                queue.values.push_back(words.clone());
+                queue.put(words.clone(), false);
             }
         }
         drop(line);
@@ -626,11 +669,7 @@ impl Gives {
         for ((node, _, readers), value) in self.sources.iter().zip(values) {
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the caller's gives");
-                if !queue.has_room() {
-                    queue.values.pop_front();
-                    queue.replaced += 1;
-                }
-                queue.values.push_back(value.clone());
+                queue.put(value.clone(), true);
             }
         }
         self.shared.rouse(&line);
@@ -783,7 +822,7 @@ impl Arrival {
             shared: self.shared.clone(),
             extents: vec![],
             last: self.holds.then_some(None),
-            changes: changes(&self.ports, &self.opened),
+            changes: changes(&self.ports, &self.opened).iter().map(Option::is_some).collect(),
         })
     }
 }
@@ -986,15 +1025,14 @@ impl Producer {
             return self.give(node, &words);
         }
         let (port, element) = self.input(node)?;
-        let (changes, element) = (port.changes, element.clone());
+        let (join, element) = (port.changes, element.clone());
         self.set(node, |set| {
-            // Changes join those set since its last run began, in order.
-            let before = set.iter().find(|i| i.name == node && changes).and_then(|i| i.words.as_ref());
-            let words = match before.filter(|(e, _)| *e == element) {
-                Some((_, b)) => b.iter().chain(words.iter()).copied().collect(),
-                None => words,
-            };
-            crate::input::set_whole(set, node, &element, words)
+            // Changes join those set since its last run began, as its run takes them.
+            let before = set.iter_mut().find(|i| i.name == node && i.words.as_ref().is_some_and(|(e, _)| *e == element));
+            match (join, before) {
+                (Some(join), Some(before)) => before.later.get_or_insert((join, vec![])).1.push(words),
+                _ => crate::input::set_whole(set, node, &element, words),
+            }
         })
     }
 
@@ -1034,11 +1072,7 @@ impl Producer {
         for (_, _, readers) in self.sources.iter().filter(|(n, ..)| n == node) {
             for r in readers {
                 let queue = line.queues.get_mut(&(node.to_string(), *r)).expect("made with the producer");
-                if !queue.has_room() {
-                    queue.values.pop_front();
-                    queue.replaced += 1;
-                }
-                queue.values.push_back(vec![(Arc::from(words), None)]);
+                queue.put(vec![(Arc::from(words), None)], true);
             }
         }
         self.shared.rouse(&line);
@@ -1969,7 +2003,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             values: VecDeque::new(),
             carries: carries(std::slice::from_ref(&port), std::slice::from_ref(&opened)),
             // The caller's view: the last value made.
-            changes: vec![false],
+            changes: vec![None],
             most: Some(1),
             taken: 0,
             replaced: 0,
@@ -2274,7 +2308,9 @@ fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Inpu
         if on_arrival {
             arrivals.iter().for_each(|a| a.shared.read_by(shared));
         }
-        *shared.running() = Some(Running { program, sources, on_arrival, finished: None, links });
+        let of_changes = |n: &String| producer.ports.get(n).is_some_and(|p| p.changes.is_some());
+        let changing = producer.inputs.iter().filter(|(n, _)| of_changes(n)).cloned().collect();
+        *shared.running() = Some(Running { program, sources, on_arrival, finished: None, links, changing });
         let mut line = shared.lock();
         line.runs = true;
         shared.rouse(&line);
