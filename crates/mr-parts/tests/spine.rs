@@ -209,7 +209,10 @@ fn alternatives(made: &mr_core::meta::Made, c: &str) -> Vec<&'static str> {
     let ty = p.ty.unwrap_or_else(|| panic!("`{c}` has a node type"));
     let form = &made.types[ty].1;
     let own = mr_core::meta::subtype(form, p.component.meta);
-    made.of_type(made.types[ty].0).filter(|q| mr_core::meta::subtype(form, q.component.meta) == own).map(|q| q.name).collect()
+    // A generator is of the type too, but no node of a graph: it feeds an input node.
+    let node = |q: &&mr_core::meta::Part| q.meaning != Some(mr_core::Meaning::Generator);
+    let alike = |q: &&mr_core::meta::Part| mr_core::meta::subtype(form, q.component.meta) == own;
+    made.of_type(made.types[ty].0).filter(node).filter(alike).map(|q| q.name).collect()
 }
 
 /// Only components of the slot's subtype stand in its place: a planted component of the
