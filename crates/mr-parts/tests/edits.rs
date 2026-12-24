@@ -79,7 +79,7 @@ fn top_surface_follows_edits() {
         "columns",
         "columns march.place=gpu shade.place=gpu",
         "heights",
-        "heights-gpu",
+        "heights walk.place=gpu prim.place=gpu shade.place=gpu",
     ] {
         let g = graph(name);
         let reference = mr_parts::pipeline::reference_of(&mr_parts::library(), &g).unwrap_or_else(|e| panic!("{e}"));

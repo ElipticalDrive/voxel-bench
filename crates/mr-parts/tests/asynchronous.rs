@@ -82,7 +82,7 @@ const NAMES: [&str; 7] = [
     "faces.rs",
     "faces raster.place=gpu shade.place=gpu",
     "heights",
-    "heights-gpu",
+    "heights walk.place=gpu prim.place=gpu shade.place=gpu",
 ];
 
 /// An asynchronous edge as it comes out unless it says otherwise.

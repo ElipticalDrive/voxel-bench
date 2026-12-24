@@ -14,7 +14,7 @@ discover 0
 faces raster.place=gpu shade.place=gpu 0
 faces raster=hardware_face_raster raster.place=gpu shade.place=gpu 0
 faces 0
-heights-gpu 0
+heights walk.place=gpu prim.place=gpu shade.place=gpu 0
 heights 0
 mesh 0
 reference 0

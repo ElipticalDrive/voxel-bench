@@ -1,4 +1,4 @@
-//! An output not asked for is not read back from the device: heights-gpu with its
+//! An output not asked for is not read back from the device: heights on the GPU with its
 //! primary hits given as a second output beside the shaded one, both written by the GPU unit.
 //! Two programs run the same frames, one asked for both outputs, one for the shaded one alone
 //! (`Program::want_outputs`): the second reads one value a frame and the bytes of the hits
@@ -6,7 +6,7 @@
 //! bit; asked for the hits again after frames that wrote them, it gives their newest value,
 //! not the one it read before leaving them out; asked for all again (`None`), both.
 //!
-//! An output asked for where it lives is not read back: heights-gpu with its primary hits
+//! An output asked for where it lives is not read back: heights on the GPU with its primary hits
 //! (written by the GPU unit) and its view (an input, on the host) given beside the shaded
 //! output. Two programs run the same frames, one handing every output out as words, one asked
 //! for the shaded output and the view where they live (`Program::take_where_it_lives`):
@@ -34,7 +34,7 @@ const VIEW: &str = "seen";
 /// The shipped graph with `prim.hits` given as a second output, and the view as a third where
 /// `view`.
 fn outputs(view: bool) -> Graph {
-    let mut g = graph("heights-gpu");
+    let mut g = graph("heights walk.place=gpu prim.place=gpu shade.place=gpu");
     show(&mut g, SECOND, "prim.hits");
     if view {
         show(&mut g, VIEW, "view");
