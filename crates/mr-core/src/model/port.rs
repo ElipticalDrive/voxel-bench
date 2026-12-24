@@ -190,6 +190,10 @@ pub enum Need {
 /// their sizes.
 pub type ChangesJoin = fn(values: &[&[u32]], into: &mut Vec<u32>);
 
+/// The words values of changes piled up waiting may hold before they are joined: at least, a
+/// pile is joined once it holds twice this many and twice what it held when last joined.
+pub const PILE_FLOOR: usize = 4096;
+
 /// The join of changes applied one after another, in order: their elements end to end.
 pub fn end_to_end(values: &[&[u32]], into: &mut Vec<u32>) {
     into.extend(values.iter().flat_map(|v| v.iter()));
@@ -560,8 +564,12 @@ impl Port {
     /// input node the caller sets between a producer's runs, a full queue whose writer is never
     /// held back), the run takes every value made since its last, joined by `join` into one;
     /// where nothing new arrived it takes the empty value, never one twice. Any other type gives
-    /// a run one value as before. [`end_to_end`] is the join of changes applied one after
-    /// another.
+    /// a run one value as before. An input node of such a type in a producer's part, set nothing
+    /// since a run began, takes the empty value in the next. Where values pile up for a reader
+    /// that does not run (its writer never held back), they are joined as they pile, so what
+    /// waits is within twice the join of all of them ([`PILE_FLOOR`]): a join keeping each
+    /// element's last change stays at what was changed, but [`end_to_end`], the join of changes
+    /// applied one after another, grows with every value made.
     pub fn changes(mut self, join: ChangesJoin) -> Port {
         assert!(self.stored.is_some(), "`{}`: a type whose values are changes states its stored form first", self.ty_name);
         self.changes = Some(join);

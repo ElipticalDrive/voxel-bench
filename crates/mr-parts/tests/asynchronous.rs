@@ -3060,3 +3060,75 @@ fn an_input_node_of_changes_set_several_times_between_a_producers_runs_gives_the
         assert_eq!(took[2..4], want, "changes: {changes}");
     }
 }
+
+/// A planted list of keys, each set to a number: two words an element.
+struct Keyed(Vec<u32>);
+
+/// How many times [`last_of_each`] was called, and the most words one call was given.
+static KEY_JOINS: AtomicU64 = AtomicU64::new(0);
+static KEY_JOIN_MOST: AtomicU64 = AtomicU64::new(0);
+
+/// Each key's last number, where the key first appeared (as the world's geometry joins cells).
+fn last_of_each(values: &[&[u32]], into: &mut Vec<u32>) {
+    KEY_JOINS.fetch_add(1, Ordering::SeqCst);
+    KEY_JOIN_MOST.fetch_max(values.iter().map(|v| v.len() as u64).sum(), Ordering::SeqCst);
+    let mut at = std::collections::HashMap::new();
+    for w in values.iter().flat_map(|v| v.as_chunks::<2>().0) {
+        match at.get(&w[0]) {
+            Some(&i) => into[i + 1] = w[1],
+            None => {
+                at.insert(w[0], into.len());
+                into.extend_from_slice(w);
+            }
+        }
+    }
+}
+
+#[test]
+fn values_of_changes_piling_up_for_a_stalled_reader_stay_within_twice_their_join() {
+    let keyed = |name| {
+        let upload = |v: &mr_core::Value| v.downcast_ref::<Keyed>().expect("keyed").0.clone();
+        let download = |w: &[u32], _: Option<mr_core::Value>, _: u32| -> mr_core::Value { Box::new(Keyed(w.to_vec())) };
+        Port::of::<Keyed>(name).stored(Stored::new(2, upload, download)).changes(last_of_each)
+    };
+    let mut lib = library();
+    lib.components_mut().extend([(
+        "pass",
+        mr_core::component_maker(move || {
+            once(vec![keyed("in").asynchronous()], numbers("out"), vec![], |_| {
+                struct Pass;
+                impl DynNode for Pass {
+                    fn call(&mut self, _: usize, io: &mut Io) {
+                        let v = io.input::<Keyed>(0).0.clone();
+                        io.put(0, v);
+                    }
+                }
+                Box::new(Pass)
+            })
+        }),
+    )]);
+    let g = built(|s| {
+        let r = s.node("pass").named("r");
+        r.read("in", s.input("Keyed").named("k")).asynchronous();
+        s.output(r.out("out")).named("out");
+    });
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    // The reader does not run: 20000 values, each one of four keys, pile up behind the one
+    // that may wait.
+    let element = InputElement::of("Keyed", &[]);
+    let (n, floor) = (20_000u32, mr_core::PILE_FLOOR as u64);
+    for i in 0..n {
+        p.set_input("k", &element, vec![i % 4, i]).unwrap();
+    }
+    assert!(p.replaced().is_empty(), "{:?}", p.replaced());
+    // Joined each time the pile reaches twice the floor (the join holds 8 words): about
+    // 40000 / 8192 times, never given more than the pile's bound.
+    let (joins, most) = (KEY_JOINS.load(Ordering::SeqCst), KEY_JOIN_MOST.load(Ordering::SeqCst));
+    assert!(joins <= u64::from(2 * n) / (2 * floor - 8) + 1, "{joins} joins");
+    assert!(most <= 2 * floor + 2, "{most} words waited");
+    // The run taking them sees each key's last number, as a reader taking every value would.
+    let out = p.next_values().unwrap();
+    assert_eq!(out[0].words.to_vec(), [0, n - 4, 1, n - 3, 2, n - 2, 3, n - 1]);
+    assert!(KEY_JOIN_MOST.load(Ordering::SeqCst) <= 2 * floor + 2);
+    assert_eq!(p.arrived().iter().map(|a| a.1).max(), Some(u64::from(n)), "every value counted as taken");
+}

@@ -249,6 +249,11 @@ struct Queue {
     changes: Vec<Option<crate::ChangesJoin>>,
     /// The producer runs only while fewer values than this wait here.
     most: Option<u64>,
+    /// Where values of changes pile on the newest waiting ([`Queue::put`]): the pile's words, and
+    /// what they were after it was last joined (0: not yet).
+    pile: Option<(usize, usize)>,
+    /// How many values joined into one in the pile, besides that one, since the last take.
+    piled: u64,
     /// How many the part took so far.
     taken: u64,
     /// How many were replaced untaken by a newer value (only where the caller's part gives them).
@@ -288,12 +293,26 @@ impl Queue {
     /// `value` joins those waiting. Where as many wait as may and its writer is not held back:
     /// of changes it joins the newest waiting, taken with it, none lost; any other value
     /// replaces the oldest, counted where `counted`.
+    ///
+    /// The values piled on the newest are joined into one once their words reach twice what
+    /// they were after the last such joining, and at least twice [`crate::PILE_FLOOR`]: what
+    /// waits stays within twice the joined size (a join keeping each cell's last change: the
+    /// cells changed), and joining costs a constant times the words that arrived.
     fn put(&mut self, value: Vec<Words>, counted: bool) {
         if !self.has_room() {
             if self.of_changes()
                 && let Some(newest) = self.values.back_mut()
             {
+                let (words, joined) = self.pile.get_or_insert_with(|| (newest.iter().map(|v| words_of(v)).sum(), 0));
+                *words += words_of(&value);
                 newest.push(value);
+                if *words >= 2 * (*joined).max(crate::PILE_FLOOR) {
+                    let all = std::mem::take(newest);
+                    self.piled += all.len() as u64 - 1;
+                    let one = join_all(&self.changes, all).expect("values piled");
+                    (*words, *joined) = (words_of(&one), words_of(&one));
+                    newest.push(one);
+                }
                 return;
             }
             self.values.pop_front();
@@ -311,17 +330,38 @@ impl Queue {
             true => self.values.drain(..).flatten().collect(),
             false => self.values.pop_front().into_iter().flatten().collect(),
         };
-        self.taken += all.len() as u64;
-        let mut newest = all.last()?.clone();
-        if all.len() > 1 {
-            for (i, words) in newest.iter_mut().enumerate() {
-                let Some(join) = self.changes[i] else { continue };
-                let values: Vec<&[u32]> = all.iter().map(|v| &v[i].0[..]).collect();
-                *words = (crate::model::joined(join, &values), None);
-            }
-        }
-        Some(newest)
+        self.pile = None;
+        self.taken += all.len() as u64 + std::mem::take(&mut self.piled);
+        join_all(&self.changes, all)
     }
+
+    /// No value waits.
+    fn clear(&mut self) {
+        self.values.clear();
+        (self.pile, self.piled) = (None, 0);
+    }
+}
+
+/// The words of a value: its outputs' together.
+fn words_of(value: &[Words]) -> usize {
+    value.iter().map(|w| w.0.len()).sum()
+}
+
+/// `all`, values made one after another, as one: per output of a type of changes (`changes`),
+/// theirs joined by its join in one call; any other output the newest's. None of none.
+fn join_all(changes: &[Option<crate::ChangesJoin>], all: Vec<Vec<Words>>) -> Option<Vec<Words>> {
+    let mut newest = all.last()?.clone();
+    if all.len() > 1 {
+        for (i, words) in newest.iter_mut().enumerate() {
+            let Some(join) = changes[i] else { continue };
+            let values: Vec<&[u32]> = all.iter().map(|v| &v[i].0[..]).collect();
+            *words = (crate::model::joined(join, &values), None);
+        }
+    }
+    Some(newest)
+}
+
+impl Queue {
 
     /// Whether the producer may give its next value here: there is room, or the queue never
     /// holds it.
@@ -1919,6 +1959,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                     most,
                     taken: 0,
                     replaced: 0,
+            pile: None,
+            piled: 0,
                     held: None,
                     in_cycle,
                     started: false,
@@ -2007,6 +2049,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             most: Some(1),
             taken: 0,
             replaced: 0,
+            pile: None,
+            piled: 0,
             held: None,
             in_cycle: false,
             started: false,
@@ -2047,6 +2091,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
             most: Some(1),
             taken: 0,
             replaced: 0,
+            pile: None,
+            piled: 0,
             held: None,
             in_cycle: false,
             started: false,
@@ -2201,7 +2247,7 @@ impl Split {
             let mut line = shared.lock();
             let now = line.queues.get_mut(&key).expect("there");
             (now.carries, now.held) = (queue.carries, None);
-            now.values.clear();
+            now.clear();
         }
         for p in producers {
             p.hold(inputs);
