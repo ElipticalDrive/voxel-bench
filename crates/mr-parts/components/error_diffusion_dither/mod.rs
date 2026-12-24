@@ -15,7 +15,7 @@ use crate::edges::{
     field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The levels of the frame `w` by `h` of `colours`, row by row; a pixel past the colours' end
 /// is black.
@@ -55,8 +55,7 @@ struct Node;
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let view: &camera_data::View = io.input(1);
-        let extent @ [w, h] = [view.w, view.h];
+        let extent @ [w, h] = io.extent;
         let colour: &field::Value<Rgb> = io.input(0);
         let levels = diffuse(w as usize, h as usize, &colour.values);
         let out = field::collect(extent, [0, h], |[x, y]| Rgb8::of(levels[y as usize * w as usize + x as usize]));
@@ -71,8 +70,8 @@ pub fn component() -> Component {
         // Once a run, not over the grid: a grid's rows are split, and each piece would start
         // without the errors of the rows above it.
         functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
+            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+            writes: vec![Write::Output { port: 0, how: Out::Whole(Extent { input: 1, shape: &camera_data::PIXELS }) }],
             apis: vec!["scalar"],
             ..FnDecl::new("dithered", Domain::Once)
         }],

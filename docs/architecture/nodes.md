@@ -24,8 +24,9 @@
 
 **What a function states.** Each function states what the system needs to drive and fuse it:
 its domain (what one call covers); how it reads each input (at its own index, at any index, or
-by calling); what it writes (its own state, one value at its own index, a scatter with a
-combine such as unique, nearest-wins or the one its element's type states, or items emitted);
+by calling); what it writes (its own state, one value at its own index, a whole grid of a stated
+size by one call, a scatter with a combine such as unique, nearest-wins or the one its element's
+type states, or items emitted);
 whether it is pure; its device and API pairs; and how many of its calls run as one band. The
 list may grow when a technique needs more.
 **◇** A function is pure unless it states otherwise.

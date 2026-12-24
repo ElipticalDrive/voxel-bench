@@ -281,8 +281,8 @@ fn a_function_whose_build_lacks_an_item_is_refused_naming_it() {
 
 /// Every function a build makes is held to what its build takes, over any domain: one calling
 /// open functions once a frame lacking a use's item, one over items lacking the `len` of the
-/// input it runs over, are refused naming the function and the item; each stating them is not,
-/// nor one once a frame calling none (never built).
+/// input it runs over, are refused naming the function and the item, as is one writing a whole
+/// grid, which no build does; each stating them is not, nor one once a frame calling none (never built).
 #[test]
 fn every_domain_built_is_refused_lacking_what_its_build_takes() {
     let lib = |c: Component| {
@@ -295,9 +295,13 @@ fn every_domain_built_is_refused_lacking_what_its_build_takes() {
         c
     };
     let items = Domain::Items { input: 0 };
+    static ONE: mr_core::Shape = mr_core::Shape::new(|_| [1, 1]);
+    let mut whole = calling(Domain::Once, "t::{open, collect}");
+    whole.functions[0].writes = vec![Write::Output { port: 0, how: Out::Whole(mr_core::Extent { input: 0, shape: &ONE }) }];
     let cases = [
         (calling(Domain::Once, "t::{open}"), Some("states no `collect`")),
         (calling(Domain::Once, "t::{open, collect}"), None),
+        (whole, Some("writes the whole grid of its output `out` by one call")),
         (calling(items, "t::{open, collect}"), Some("states no `len`")),
         (calling(items, "t::{open, len, collect}"), None),
         (user(Domain::Once, Out::One, "m::{f}", "t::{at}"), None),

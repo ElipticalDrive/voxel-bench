@@ -525,6 +525,19 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
                 f.name, c.inputs[input].name
             ));
         }
+        if let Some(port) = f.writes.iter().find_map(|w| match *w {
+            Write::Output { port, how: Out::Whole(_) } => Some(port),
+            _ => None,
+        }) {
+            let into = format!("mismatch of facts: `{}` writes the whole grid of `{}` by one call", f.name, c.outputs[port].name);
+            if f.domain != Domain::Once {
+                return Err(format!("{into}, and is over {:?}: a once-a-run function does", f.domain));
+            }
+            let native = |api: &str| lib.apis().iter().any(|(n, d)| *n == api && d.facts.native);
+            if let Some(api) = f.apis.iter().find(|a| !native(a)) {
+                return Err(format!("{into}, which its node's own code does, and lists `{api}`, which is not native"));
+            }
+        }
         band(c, f, lib)?;
         if let Some(chooses) = f.chooses
             && (f.domain != Domain::Once || f.writes != [Write::State] || !(0.0..=1.0).contains(&chooses.spread))

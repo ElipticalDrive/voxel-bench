@@ -103,6 +103,10 @@ pub enum Out {
     /// call, several landing on one index combined as stated. The domain need not be the
     /// output's: a function over items may scatter into a grid.
     Scatter(Combine, Extent),
+    /// The whole grid of the extent stated, by the one call of a once-a-run function (each value
+    /// may follow from those before it, as errors passed on along the rows): its node's own
+    /// [`DynNode::call`] in a native API, never code built together.
+    Whole(Extent),
 }
 
 impl Out {
@@ -268,24 +272,25 @@ impl FnDecl {
         self.reads.contains(&Read::State)
     }
     /// Whether it reads input `input`: by a read it states, or as the value its grid's extent
-    /// or a scatter's grid's extent is stated from.
+    /// or that of a grid it scatters into or writes whole is stated from.
     pub fn reads_input(&self, input: usize) -> bool {
         self.reads.iter().any(|r| matches!(r, Read::Input { input: i, .. } if *i == input))
             || self.extents().any(|e| e.input == input)
     }
-    /// The extents it states: its own grid's, then each scatter's, in write order.
+    /// The extents it states: its own grid's, then those of the grids it scatters into or writes
+    /// whole, in write order.
     pub fn extents(&self) -> impl Iterator<Item = Extent> + '_ {
         let own = match self.domain {
             Domain::Grid(e) => Some(e),
             _ => None,
         };
         own.into_iter().chain(self.writes.iter().filter_map(|w| match w {
-            Write::Output { how: Out::Scatter(_, e), .. } => Some(*e),
+            Write::Output { how: Out::Scatter(_, e) | Out::Whole(e), .. } => Some(*e),
             _ => None,
         }))
     }
-    /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else the grid of
-    /// its first scatter.
+    /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else that of
+    /// the first grid it scatters into or writes whole.
     pub(crate) fn known_extent(&self) -> Option<Extent> {
         self.extents().next()
     }

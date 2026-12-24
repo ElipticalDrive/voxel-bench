@@ -339,7 +339,7 @@ fn api_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
 /// it calls, `collect` of an output it writes one value or emits to, `scattered` of one it
 /// scatters to. A build computes open functions only in place inside their callers, so an open
 /// function reading at its own index, or a function not open writing open functions, is refused
-/// too.
+/// too, as is one writing a whole grid by one call.
 fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
     use crate::{Access, Domain, Out, Read, Write};
     let fusing = |a: &str| apis.iter().any(|(n, d)| *n == a && d.facts.native && d.facts.fuses);
@@ -384,6 +384,9 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
             let item = match how {
                 Out::One | Out::Emit | Out::Work => "collect",
                 Out::Scatter(..) => "scattered",
+                Out::Whole(_) => {
+                    return Some(said(format!("writes the whole grid of its output `{}` by one call: only its node's own object does", port.name)));
+                }
                 Out::Callable if open => continue,
                 Out::Callable => {
                     return Some(said(format!("writes open functions to its output `{}` though not open: only its node's own object hands a value of open functions over", port.name)));

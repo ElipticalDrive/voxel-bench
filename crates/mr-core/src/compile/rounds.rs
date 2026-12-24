@@ -132,7 +132,7 @@ pub(super) fn rounds_of(
                 let unjoined = match how {
                     // The last round's value is the one the slot holds; open functions run
                     // over their node's state, which is the last round's.
-                    Out::One | Out::Callable => continue,
+                    Out::One | Out::Whole(_) | Out::Callable => continue,
                     Out::Emit | Out::Work | Out::Scatter(..) if plan.ports[slot].stored.is_some() => {
                         collect.push((slot, how));
                         continue;
@@ -202,7 +202,7 @@ impl Program {
                             }
                         }
                     }
-                    Out::One | Out::Callable => unreachable!("not joined"),
+                    Out::One | Out::Whole(_) | Out::Callable => unreachable!("not joined"),
                 }
             }
             let fed = self.rounds[k].fed.clone();
@@ -246,7 +246,7 @@ impl Program {
                 Keys::Held(_, buf, _) => Some(buf),
                 Keys::Handed(_) => unreachable!("a value held as words has its keys held there"),
             },
-            Out::Scatter(..) | Out::Emit | Out::Work | Out::One | Out::Callable => None,
+            Out::Scatter(..) | Out::Emit | Out::Work | Out::One | Out::Whole(_) | Out::Callable => None,
         };
         let Some(d) = on_device.get_mut(&slot) else {
             let d = match how {
@@ -260,7 +260,7 @@ impl Program {
                 }
                 // The first round's grid is the join so far.
                 Out::Scatter(..) => OnDevice { e, buf: from, len: count, room: count, best: keys },
-                Out::One | Out::Callable => unreachable!("not joined"),
+                Out::One | Out::Whole(_) | Out::Callable => unreachable!("not joined"),
             };
             on_device.insert(slot, d);
             return true;
@@ -296,7 +296,7 @@ impl Program {
                 };
                 backend.join(join, words);
             }
-            Out::One | Out::Callable => unreachable!("not joined"),
+            Out::One | Out::Whole(_) | Out::Callable => unreachable!("not joined"),
         }
         true
     }

@@ -5,11 +5,11 @@ use crate::{Extent, Value, model::{Access, Domain, Out, Read, Write}};
 use super::{Call, Program, Slot};
 
 /// The extent of the grid function `f` writes output `port` over, if it does: its own grid
-/// for one value at its own index, a scatter's grid.
+/// for one value at its own index, the grid stated for a scatter or one written whole.
 fn grid_of(f: &crate::FnDecl, port: usize) -> Option<Extent> {
     f.writes.iter().find_map(|w| match (*w, f.domain) {
         (Write::Output { port: p, how: Out::One }, Domain::Grid(e)) if p == port => Some(e),
-        (Write::Output { port: p, how: Out::Scatter(_, e) }, _) if p == port => Some(e),
+        (Write::Output { port: p, how: Out::Scatter(_, e) | Out::Whole(e) }, _) if p == port => Some(e),
         _ => None,
     })
 }
@@ -146,7 +146,7 @@ impl Program {
         }
     }
 
-    /// After function `f` of node `n` ran: each slot it wrote over a grid knows that grid; a
+    /// After function `f` of node `n` ran: each slot it wrote a grid into knows that grid; a
     /// value handed on knows the grid it was written over: a gate's its input's (one from a far
     /// machine has none here), an arriving
     /// one what its node says (`DynNode::extents`).

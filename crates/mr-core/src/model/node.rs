@@ -102,7 +102,8 @@ pub struct Io<'a> {
     pub(crate) inputs: Vec<Option<&'a Value>>,
     pub(crate) outputs: Vec<Option<Value>>,
     /// Width and height of the grid the call knows ([`FnDecl::known_extent`]): a function over
-    /// a grid its own; any other the grid it scatters into first; `[0, 0]` for none.
+    /// a grid its own; any other the grid it scatters into or writes whole first; `[0, 0]`
+    /// for none.
     pub extent: [u32; 2],
     /// The rows of its grid a function over a grid covers, first and one past the last: all of
     /// them unless its node is split across devices. It writes one value per index of these

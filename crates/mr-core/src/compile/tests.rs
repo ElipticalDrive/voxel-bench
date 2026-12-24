@@ -1014,6 +1014,82 @@ fn a_late_edge_asked_for_again_reads_no_value_older_than_the_run_before() {
     assert_eq!([debug(&mut p), debug(&mut p)], [Some(0), Some(12)], "the empty value, then the run before's");
 }
 
+/// A set of as many sevens as its input says, written whole by one call, and the size of a set
+/// read late times 100 plus its sum, read with the number it is as large as.
+struct Sevens;
+impl DynNode for Sevens {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put::<Set>(0, vec![7; *io.input::<u32>(0) as usize]);
+    }
+}
+struct Measured;
+impl DynNode for Measured {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let set: &Set = io.input(1);
+        io.put(0, 100 * set.len() as u32 + set.iter().sum::<u32>());
+    }
+}
+
+/// The grid of one row as wide as the number at input 0.
+static ROW: crate::Shape = crate::Shape::new(|w| [w[0], 1]);
+const WIDE: crate::Extent = crate::Extent { input: 0, shape: &ROW };
+
+/// `Sevens`, its once-a-run function writing its output as `how`.
+fn sevens(how: Out) -> Component {
+    let mut c = component(true, set_port("out"));
+    c.inputs = vec![num("size")];
+    c.functions[0].writes = vec![Write::Output { port: 0, how }];
+    Component { new: crate::node_maker(|_| Box::new(Sevens)), ..c }
+}
+
+/// A grid one call writes whole, read late at any index: the empty grid of the size its
+/// writer states now where the size is another than the run before's, as at a first run.
+#[test]
+fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
+    let mut lib = knobbed();
+    lib.components_mut().push(("sevens", crate::component_maker(|| sevens(Out::Whole(WIDE)))));
+    lib.components_mut().push(("measured", crate::component_maker(|| {
+        let mut c = component(true, num("out"));
+        c.inputs = vec![num("size"), set_port("in")];
+        c.functions[0].reads.push(Read::Input { input: 1, how: Access::AtAny });
+        Component { new: crate::node_maker(|_| Box::new(Measured)), ..c }
+    })));
+    let graph = built(|s| {
+        let size = s.node("knobbed").named("size");
+        let grid = s.node("sevens").named("grid");
+        grid.read("size", size.out("out"));
+        let seen = s.node("measured").named("seen");
+        seen.read("size", size.out("out"));
+        seen.read("in", grid.out("out")).late();
+        s.output(seen.out("out")).named("o");
+    });
+    let mut p = Program::compile(&graph, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut runs = |k: f64| {
+        p.set_knob("size", "k", k).unwrap();
+        [0, 1].map(|_| p.next_values().unwrap()[0].words[0])
+    };
+    assert_eq!([runs(2.0), runs(4.0)], [[300, 321], [500, 535]]);
+}
+
+/// A write of a whole grid stated by a function over a grid, from an input there is not, or in
+/// an API that is not native is refused.
+#[test]
+fn a_whole_grid_is_written_by_a_once_a_run_function_in_a_native_api() {
+    let lib = lib();
+    let refused = |change: &dyn Fn(&mut FnDecl)| {
+        let mut c = sevens(Out::Whole(WIDE));
+        change(&mut c.functions[0]);
+        check_declaration(&c, &lib).err().unwrap_or_default()
+    };
+    assert_eq!(refused(&|_| {}), "");
+    let over = refused(&|f| f.domain = crate::Domain::Grid(WIDE));
+    assert!(over.starts_with("mismatch of facts: `f` writes the whole grid of `out` by one call, and is over Grid"), "{over}");
+    let text = refused(&|f| f.apis.push("text"));
+    assert!(text.ends_with("lists `text`, which is not native"), "{text}");
+    let far = refused(&|f| f.writes = vec![Write::Output { port: 0, how: Out::Whole(crate::Extent { input: 1, shape: &ROW }) }]);
+    assert_eq!(far, "`f` states a grid's extent from input 1, which does not exist");
+}
+
 /// What the caller asked for stays asked for as an edge is observed and as it is observed no
 /// longer: the outputs named are the ones given, those handed out where they live still are.
 #[test]

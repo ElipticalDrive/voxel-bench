@@ -248,7 +248,7 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         match how {
             Out::One | Out::Emit | Out::Work => stated(slot, "collect"),
             Out::Scatter(..) => stated(slot, "scattered"),
-            Out::Callable => unreachable!("a function not open writing open functions: refused by `meta::use_misfit`"),
+            Out::Whole(_) | Out::Callable => unreachable!("a whole grid, or open functions of a function not open: refused by `meta::use_misfit`"),
         };
     }
     Ok(())
@@ -588,7 +588,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     formed(plan, n, slot, "v")
                 )
             }
-            Out::Callable => unreachable!("refused by `buildable`"),
+            Out::Whole(_) | Out::Callable => unreachable!("refused by `buildable`"),
         };
         writeln!(after, "    let value = {value};\n    g.put({b}, value);").unwrap();
     }
