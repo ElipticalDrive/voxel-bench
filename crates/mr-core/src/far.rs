@@ -236,7 +236,6 @@ fn cut_lines(cut: &Graph) -> Vec<String> {
         refused,
         checked,
         unoffered,
-        derived,
         places: _,
     } = cut;
     let knobs = |k: &[(String, f64)]| k.iter().map(|(n, v)| format!(" {n} {v}")).collect::<String>();
@@ -296,7 +295,6 @@ fn cut_lines(cut: &Graph) -> Vec<String> {
         (!refused.is_empty()).then(|| format!("refused {refused:?}")),
         checked.then(|| "checked".to_string()),
         (!unoffered.is_empty()).then(|| format!("unoffered {unoffered:?}")),
-        derived.as_ref().map(|d| format!("derived {d:?}")),
     ];
     lines.extend(set.into_iter().flatten());
     lines

@@ -6,7 +6,7 @@ use mr_core::{EdgeHow, EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeT
 use mr_parts::flown::Pose;
 
 use crate::{
-    boundary::{self, Around, Checked, Outside},
+    boundary::{self, Around, Outside},
     describe::{self, Described, Place, PortAbout},
     doc::{EdgeId, Item, Layout, OUTCOME, Timing, fusion_word},
     layout::{self, Boxed, Laid, Side, Wire},
@@ -279,7 +279,6 @@ struct Key {
     held: bool,
     features: Vec<mr_core::features::Supported>,
     written: Vec<(String, String)>,
-    checked: Option<Checked>,
     measured: u32,
 }
 
@@ -301,7 +300,6 @@ impl Key {
             held: o.held,
             features: o.features.to_vec(),
             written: o.written.to_vec(),
-            checked: o.checked.cloned(),
             measured,
         }
     }
@@ -322,7 +320,6 @@ impl Key {
             && self.around == *o.around
             && self.features == o.features
             && self.written == o.written
-            && self.checked.as_ref() == o.checked
     }
 }
 

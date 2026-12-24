@@ -13,10 +13,20 @@
 //! no tolerance asserted, with how many graphs fused an edge (at least [`FUSING`] in a full
 //! run: further seeds sampled until so many did, bounded, their findings kept; per graph the
 //! components drawn and why each stored edge is not fused printed); a difference of a kind not
-//! counted in steps is a finding. Findings fail the test, each with its graph held as a program (its
-//! seed, the sizes it ran at and the program building it, [`Held`]) to paste into
-//! [`REPLAY`] or [`LEFT_OUT`]; `MR_SAMPLED_SEED=N` samples seed N alone, its graph
-//! printed before it runs.
+//! counted in steps is a finding.
+//!
+//! What the compiler does to a graph beside fusing it is held to the same graph run without it,
+//! on the same frames ([`Change`]). Bit for bit: the options that change no result turned off all
+//! at once ([`plainly`]: values skipped, words written, rounds joined and code folded, parts
+//! merged), and a node split over a work group of two ([`split`], the first that can be). As
+//! far as its components are exact: the nodes a graph draws on a device brought to the host
+//! ([`home`]), equal where each of them is ([`exact`]), else measured, a difference of a kind
+//! not counted in steps a finding (how roundings add up along a graph no component states). A
+//! fault planted for each change is caught.
+//!
+//! Findings fail the test, each with its graph held as a program (its seed, the sizes it ran at
+//! and the program building it, [`Held`]) to paste into [`REPLAY`] or [`LEFT_OUT`];
+//! `MR_SAMPLED_SEED=N` samples seed N alone, its graph printed before it runs.
 //!
 //! `MR_SAMPLED_SEEDS=N` samples seeds 0..N (default [`SEEDS`]). A seed's graph changes as the
 //! library grows, so a finding holds its graph, never its seed alone: the graphs in [`REPLAY`]
@@ -25,14 +35,15 @@
 
 use std::collections::BTreeMap;
 
-use mr_testing::built;
+use mr_testing::{built, end, link, node_of};
 use mr_core::check::Compared;
 use mr_core::feed::Generated;
+use mr_core::guard::Records;
 use mr_core::sample::{Feeds, sample, sample_from, sizes};
 use mr_core::structure::{Structure, written};
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Meaning, MetaField,
-    MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, Write, input,
+    Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Library, Meaning, Merge,
+    MetaField, MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, UnitSpec, Write, input,
 };
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -289,6 +300,29 @@ const REPLAY: &[Held] = &[
             s.output(n1.out("hits")).named("n1_hits");
         },
     },
+    Held {
+        found: "split, a late value joined of pieces kept the size it had before its grid changed: Split: frame 3: output n1_embossed differs at word 0 (Some(1065353216), was Some(1056964608))",
+        seed: 45,
+        sizes: "i0 4x1, i1 4x1, i2 4x1; i0 25x23, i1 25x23, i2 8x6; i0 16x14, i1 16x14, i2 16x14",
+        program: |s| {
+            let k_gpu = s.unit(&["gpu"]).named("k_gpu");
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("camera data").named("i1");
+            let i2 = s.input("camera data").named("i2");
+            let n0 = s.node("clamped_history").named("n0").within(k_gpu).api("wgsl").knob("space", 1);
+            let n1 = s.node("emboss").named("n1").api("scalar");
+            let n2 = s.node("channel_shift").named("n2").api("scalar");
+            n0.read("colour", n0.out("blended")).late();
+            n0.read("last", n1.out("embossed")).late();
+            n0.read("view", i0);
+            n1.read("colour", n1.out("embossed")).late();
+            n1.read("view", i1).late();
+            n2.read("colour", n0.out("blended"));
+            n2.read("view", i2);
+            s.output(n2.out("shifted")).named("n2_shifted");
+            s.output(n1.out("embossed")).named("n1_embossed");
+        },
+    },
 ];
 
 /// The seed of the graph [`REPLAY`] holds that runs on the host alone: the planted finding's.
@@ -429,6 +463,8 @@ struct Tally {
     fused: usize,
     fusing: usize,
     builds: usize,
+    /// Graphs held to themselves under each [`Change`].
+    changed: BTreeMap<Change, usize>,
     /// Edges sampled, by timing.
     timings: BTreeMap<&'static str, usize>,
     findings: Vec<String>,
@@ -455,6 +491,170 @@ fn one(t: &mut Tally, seed: u64) {
 fn compared(fuse: bool) -> Options {
     let builds = if fuse { Builds::Wait } else { Options::default().builds };
     Options { fuse, builds, deterministic: true, ..Options::default() }
+}
+
+/// What is done to a graph that changes no value beyond what its components state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    Plainly,
+    Home,
+    Split,
+}
+
+/// `options` with every option off that changes no result.
+fn plainly(options: Options) -> Options {
+    Options { skip_unchanged: false, fold: false, join_on_device: false, write_changed: false, merge: Merge::Off, ..options }
+}
+
+/// Whether component `c`, named `name`, gives its type's reference's values on every device: it
+/// states no loss, or roundings of 0 steps, and none is recorded of it (a recorded score below
+/// 100 % is a loss it ought to state).
+fn exact(name: &str, c: &Component) -> bool {
+    static RECORDS: OnceLock<Records> = OnceLock::new();
+    let records = RECORDS.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        Records::load(&root.join(mr_core::guard::NODE_SCORES)).expect("the records are read")
+    });
+    let stated = match c.loss {
+        mr_core::Loss::None => true,
+        mr_core::Loss::Rounding(on) => on.iter().all(|(_, steps)| *steps == 0),
+        mr_core::Loss::Design => false,
+    };
+    stated && records.of(name).scores.values().flatten().all(|o| o.equal == o.total)
+}
+
+/// `g` with each node on a unit of a device beside the host, whose functions `lib` has code of the
+/// host's for, on the default unit (`None`: there is none), and whether every node on such a unit
+/// is [`exact`]: the others run as they did, on equal values then.
+fn home(g: &Graph, lib: &Library) -> Option<(Graph, bool)> {
+    const HOST: &str = "cpu";
+    let native: Vec<&str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let (mut home, mut moved, mut alike) = (g.clone(), false, true);
+    for n in &mut home.nodes {
+        let Some(unit) = n.unit.as_ref().and_then(|u| g.topology.unit(u)) else { continue };
+        if unit.devices.iter().all(|d| d == HOST) {
+            continue;
+        }
+        let c = lib.component(&n.component).expect("listed");
+        alike &= exact(&n.component, &c);
+        if native.iter().any(|api| c.functions.iter().all(|f| f.apis.contains(api))) {
+            (n.unit, n.api, n.on) = (None, None, vec![]);
+            moved = true;
+        }
+    }
+    moved.then_some((home, alike))
+}
+
+/// `g` with its node `k` on a work group of two units of the host's: the input `port` it reads
+/// split before it (none: every one read whole), its output `out` joined after it.
+fn split(g: &Graph, k: usize, port: Option<&str>, out: &str) -> Graph {
+    let mut g = g.clone();
+    g.topology.units.extend(built(|s| {
+        let units = [0, 1].map(|u| s.unit(&["cpu"]).cores(1).named(&format!("split{u}")));
+        s.work_group(&units).named("split");
+    }).topology.units);
+    (g.nodes[k].unit, g.nodes[k].api) = (Some("split".into()), None);
+    let id = g.nodes[k].id.clone();
+    let (from, joined) = (end(&format!("{id}.{out}")), end("joined.whole"));
+    g.edges.iter_mut().filter(|e| e.from == from).for_each(|e| e.from = joined.clone());
+    g.outputs.iter_mut().filter(|o| o.1 == from).for_each(|o| o.1 = joined.clone());
+    g.nodes.push(node_of("joined", "join"));
+    g.edges.push(link(&from.to_string(), "joined.pieces"));
+    if let Some(port) = port {
+        let to = end(&format!("{id}.{port}"));
+        let read = g.edges.iter_mut().find(|e| e.to == to).expect("a bound port");
+        let whole = std::mem::replace(&mut read.from, end("cut.pieces"));
+        g.nodes.push(node_of("cut", "split"));
+        g.edges.push(link(&whole.to_string(), "cut.whole"));
+    }
+    g
+}
+
+/// `g` split ([`split`]) at the first of its nodes on the default unit that can be, compiled with
+/// `lib`; `None`: at none. One the compiler panicked on, in place of refusing it: `Err`, said.
+fn first_split(g: &Graph, lib: &Library) -> Option<Result<Program, String>> {
+    let plain = |port: &str, id: &str| {
+        let mut to = g.edges.iter().filter(|e| e.to.node == id && e.to.port == port);
+        to.any(|e| !e.late && !e.asynchronous && !e.iterated)
+    };
+    g.nodes.iter().enumerate().filter(|(_, n)| n.unit.is_none()).find_map(|(k, n)| {
+        let c = lib.component(&n.component)?;
+        let ports = c.inputs.iter().map(|p| p.name).filter(|p| plain(p, &n.id)).map(Some).chain([None]);
+        let read = g.outputs.iter().map(|o| &o.1).chain(g.edges.iter().map(|e| &e.from));
+        let outs = c.outputs.iter().map(|o| o.name).filter(|o| read.clone().any(|x| x.node == n.id && x.port == *o));
+        let outs: Vec<&str> = outs.collect();
+        ports.flat_map(|port| outs.iter().map(move |out| (port, *out))).find_map(|(port, out)| {
+            match Program::compile_with(&split(g, k, port, out), lib, compared(false)) {
+                Ok(p) => Some(Ok(p)),
+                Err(e) => Some(mr_core::compile::said(&e)).filter(|why| why.contains("panicked: ")).map(Err),
+            }
+        })
+    })
+}
+
+/// The first word an output of the frames `got` differs in from `want`, said; `None`: none does.
+/// A frame whose asynchronous edges delivered differently is passed over.
+fn differing(got: &[Frame], want: &[Frame]) -> Option<String> {
+    got.iter().zip(want).enumerate().filter(|(_, (a, b))| a.1 == b.1).find_map(|(f, (got, want))| {
+        want.0.iter().find_map(|(name, words, _)| {
+            let ours = &got.0.iter().find(|o| o.0 == *name)?.1;
+            let at = (0..words.len().max(ours.len())).find(|&i| words.get(i) != ours.get(i))?;
+            Some(format!("frame {f}: output {name} differs at word {at} ({:?}, was {:?})", ours.get(at), words.get(at)))
+        })
+    })
+}
+
+/// How an output of the frames `got` differs from `want`, said, where it may not: at all where
+/// `exact`, else by a kind not counted in steps; `None`: none does. One differing as it may is
+/// printed. Frames are passed over as by [`differing`].
+fn beyond(got: &[Frame], want: &[Frame], exact: bool) -> Option<String> {
+    got.iter().zip(want).enumerate().filter(|(_, (a, b))| a.1 == b.1).find_map(|(f, (got, want))| {
+        want.0.iter().find_map(|(name, words, stored)| {
+            let mut c = Compared::new(name, stored);
+            c.add(&got.0.iter().find(|o| o.0 == *name)?.1, words);
+            if c.equal == c.total {
+                return None;
+            }
+            let said = format!("frame {f}: {c}");
+            if exact || c.kinds.iter().any(|k| k.largest.is_none()) {
+                return Some(said);
+            }
+            println!("on the host, {said}");
+            None
+        })
+    })
+}
+
+/// Holds graph `g`, which gives `plain` run with [`compared`] options unfused, to it under each
+/// [`Change`]: those it took, each with how it differs if it does.
+fn changed(lib: &Library, g: &Graph, seed: u64, sizes: &[Size], plain: &[Frame]) -> Vec<(Change, Option<String>)> {
+    let options = compared(false);
+    let refused = |e: Vec<mr_core::Invalid>| format!("refused: {}", mr_core::compile::said(&e));
+    let run = |p: Result<Program, String>, differ: &dyn Fn(&[Frame]) -> Option<String>| -> Option<String> {
+        let ran = p.and_then(|mut p| {
+            let mut feeds = Feeds::new(lib, &p, seed)?;
+            run(&mut p, &mut feeds, sizes)
+        });
+        match ran {
+            Ok(got) => differ(&got),
+            Err(why) => Some(why),
+        }
+    };
+    let alike = |got: &[Frame]| differing(got, plain);
+    let mut all = vec![(Change::Plainly, run(Program::compile_with(g, lib, plainly(options)).map_err(refused), &alike))];
+    if let Some((at_home, exact)) = home(g, lib) {
+        match Program::compile_with(&at_home, lib, options) {
+            // A node it reads may have code of a device alone, which nothing on the host calls.
+            Err(e) if e.iter().all(|i| classify(&i.reason).is_some()) => {
+                println!("not on the host: {}", mr_core::compile::said(&e));
+            }
+            p => all.push((Change::Home, run(p.map_err(refused), &|got| beyond(got, plain, exact)))),
+        }
+    }
+    if let Some(p) = first_split(g, lib) {
+        all.push((Change::Split, run(p, &alike)));
+    }
+    all
 }
 
 /// Graph `g` run unfused and fused over `sizes`, its inputs fed values of seed `seed`: tallied
@@ -502,6 +702,12 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
     };
     drop(p);
     t.ran += 1;
+    for (change, how) in changed(&lib, &g, seed, &sizes, &plain) {
+        *t.changed.entry(change).or_default() += 1;
+        if let Some(how) = how {
+            finding(t, format!("{change:?}: {how}"));
+        }
+    }
     let mut q = match Program::compile_with(&g, &lib, compared(true)) {
         Ok(q) => q,
         Err(e) => return finding(t, format!("runs unfused, refused fused: {}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
@@ -732,6 +938,122 @@ fn stored_types_are_the_same_whichever_component_carries_one_first() {
     assert!(after.iter().all(|(_, p)| p.reads.is_empty()), "{:?}", facts(&after));
 }
 
+/// A node handing on what it reads as [`reader`] does, but its last element where `wrong` says
+/// so, asked with the calls it had: a fault no declaration tells of.
+struct Drops(u32, fn(u32) -> bool);
+
+impl DynNode for Drops {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let stored = parted().1.holding(u32::MAX).stored.unwrap();
+        let mut words = (stored.upload)(io.value(0).expect("connected"));
+        if (self.1)(self.0) {
+            words.truncate(words.len() - stored.words);
+        }
+        self.0 += 1;
+        io.put_value(0, (stored.download)(&words, None, stored.held));
+    }
+}
+
+/// [`reader`] of every part, wrong in every call but its first: its state undeclared.
+fn counts() -> Component {
+    let r = reader::<{ u32::MAX }>();
+    hands(r.inputs, r.outputs[0].clone(), |_| Box::new(Drops(0, |calls| calls > 0)))
+}
+
+/// Hands on the rows of the picture it is called for, the first element of each call another.
+struct Marks(Stored);
+
+impl DynNode for Marks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let own = |row: u32| (row * io.extent[0]) as usize * self.0.words;
+        let mut words = (self.0.upload)(io.value(0).expect("connected"))[own(io.rows[0])..own(io.rows[1])].to_vec();
+        words.iter_mut().take(1).for_each(|w| *w = 7f32.to_bits());
+        io.put_value(0, (self.0.download)(&words, None, self.0.held));
+    }
+}
+
+/// An effect of the library stating no rounding, whose code for a device is its own and whose code
+/// for the host is [`Marks`]: what it gives depends on where it runs.
+fn skewed() -> Component {
+    let c = mr_parts::library().component("emboss").unwrap();
+    let stored = c.inputs[0].stored.unwrap();
+    Component { new: mr_core::node_maker(move |_| Box::new(Marks(stored))), ..c }
+}
+
+/// A picture handed on by [`Marks`]: over pieces it is not what it is over the whole.
+fn marks() -> Component {
+    let c = mr_parts::library().component("fxaa").unwrap();
+    let stored = c.inputs[0].stored.unwrap();
+    Component {
+        inputs: vec![Port { name: "in", ..c.inputs[0].clone() }, c.inputs[1].clone()],
+        outputs: vec![Port { name: "out", ..c.inputs[0].clone() }.carries("in")],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis: vec!["scalar"],
+            ..FnDecl::new("mark", c.functions[0].domain)
+        }],
+        ..Component::new("Marks a picture.", mr_core::node_maker(move |_| Box::new(Marks(stored))))
+    }
+}
+
+/// Each [`Change`] is one a fault shows under: a node keeping state it does not declare differs
+/// with every call made, one whose code for the host gives another value differs brought there
+/// from a device, one whose value depends on the rows it is called for differs split; and none
+/// under a change it is no fault of.
+#[test]
+fn a_fault_planted_for_each_change_is_caught() {
+    let mut lib = mr_parts::library();
+    let sound = mr_core::component_maker(reader::<{ u32::MAX }>);
+    let made = [
+        ("gives", mr_core::component_maker(generator)),
+        ("every", sound),
+        ("counts", mr_core::component_maker(counts)),
+        ("skewed", mr_core::component_maker(skewed)),
+        ("marks", mr_core::component_maker(marks)),
+    ];
+    lib.components_mut().extend(made);
+    lib.types_mut().push(("planted_source", source));
+    let two = |node: &str| built(|s| {
+        let i = s.input(&parted().0).named("i");
+        for (n, c) in [("a", node), ("b", "every")] {
+            let r = s.node(c).named(n);
+            r.read("in", i);
+            s.output(r.out("out")).named(n);
+        }
+    });
+    let after = |component: &str, [takes, gives]: [&str; 2]| {
+        let mut g = mr_testing::graph("spine");
+        let shown = std::mem::replace(&mut g.outputs[0].1, end(&format!("mark.{gives}")));
+        g.nodes.push(node_of("mark", component));
+        let view = mr_testing::input_of(&g, "camera data").to_string();
+        g.edges.extend([link(&shown.to_string(), &format!("mark.{takes}")), link(&format!("{view}.value"), "mark.view")]);
+        // Its other nodes on a unit of their own: the one split, or brought home, is this.
+        g.topology.units.push(UnitSpec::on("rest", &["cpu"]));
+        g.nodes.iter_mut().filter(|n| n.id != "mark").for_each(|n| n.unit = Some("rest".into()));
+        g
+    };
+    let caught = |g: &Graph| -> Option<Vec<Change>> {
+        let sizes = sized(g, 1);
+        let mut p = mr_testing::made(g, &lib, compared(false))?;
+        let mut feeds = Feeds::new(&lib, &p, 1).unwrap();
+        let plain = run(&mut p, &mut feeds, &sizes).unwrap();
+        let all = changed(&lib, g, 1, &sizes, &plain);
+        Some(all.iter().filter_map(|(c, how)| how.as_ref().map(|how| println!("{c:?}: {how}")).map(|()| *c)).collect())
+    };
+    assert_eq!(caught(&two("every")), Some(vec![]));
+    assert_eq!(caught(&two("counts")), Some(vec![Change::Plainly]));
+    assert_eq!(caught(&after("marks", ["in", "out"])), Some(vec![Change::Split]));
+    let c = skewed();
+    let mut away = after("skewed", [c.inputs[0].name, c.outputs[0].name]);
+    mr_testing::node_mut(&mut away, "mark").unit = None;
+    mr_testing::on_gpu(&mut away, |n| n.id == "mark");
+    match caught(&away) {
+        Some(found) => assert_eq!(found, [Change::Home]),
+        None => eprintln!("SKIPPED: a device not opened here"),
+    }
+}
+
 /// The seeds `entries` (as [`LEFT_OUT`]) leave out, each said with what it found; a finding of
 /// each entry whose seed no longer draws its graph.
 fn left_out(t: &mut Tally, entries: &[Held], graph: impl Fn(&Held) -> Graph) -> Vec<u64> {
@@ -803,7 +1125,10 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
         t.fusing,
         t.builds,
     );
+    println!("held to themselves: {:?}", t.changed);
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
+    let mut each = [Change::Plainly, Change::Home, Change::Split].iter();
+    assert!(!full || each.all(|c| t.changed.get(c) >= Some(&FUSING)), "{:?}", t.changed);
     let fusing = t.fusing;
     assert!(!full || fusing >= FUSING, "{fusing} of {} graphs run fused an edge, seeds to {FURTHEST}", t.ran);
 }

@@ -20,8 +20,7 @@
 //! the program running, cargo's diagnostics its reasons.
 //!
 //! What its program is fed is [`Boundary`]'s; when it is asked for frames, [`Live`]'s, on a
-//! thread of its own ([`drive`]): the window takes the newest frame whenever it draws. A frame is
-//! checked on a thread of its own too: the reference renderer is slow.
+//! thread of its own ([`drive`]): the window takes the newest frame whenever it draws.
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -29,7 +28,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, TryRecvError, channel},
+        mpsc::{Receiver, channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -40,14 +39,13 @@ use mr_parts::{
     chain::Chain,
     flown::Pose,
     host::{self, Diagnostic, Host},
-    pipeline::Place,
     paced::Live,
     sink::{self, Sink},
 };
 
 use crate::{
     doc::EdgeId,
-    boundary::{self, Around, Boundary, Checked, ToCheck, Values},
+    boundary::{Around, Boundary, Values},
     describe,
     said::{Kind, Said},
 };
@@ -188,13 +186,10 @@ struct Shares {
 struct Got {
     /// Frames given.
     frames: u64,
-    /// The newest one's, and what its inputs were given: those driven, and how many values the
-    /// worlds had given.
+    /// The newest one's.
     outputs: Option<Arc<Vec<Output>>>,
     /// Those shown no more: large, they are let go of by the driver.
     spent: Vec<Arc<Vec<Output>>>,
-    driven: Vec<mr_core::InputValue>,
-    fed: u64,
     /// What was written last, per output, or why not.
     written: Vec<(String, Result<String, String>)>,
     /// When each was given, and what it took.
@@ -349,7 +344,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
     loop {
         let mut given = None;
         let mut frame = None;
-        let (mut driven, mut asks) = (vec![], false);
+        let mut asks = false;
         // The driver's turn giving a frame, and each part of it the driver ran itself.
         let (mut turn, mut parts) = (None, vec![]);
         match next(shared, first, told) {
@@ -376,7 +371,6 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
                     Values::default()
                 });
                 parts.push(("inputs: the worlds' and the driven values", fed.elapsed()));
-                driven.clone_from(&values.driven);
                 let whole = std::mem::take(&mut values.whole);
                 let mut s = shared.lock();
                 // Whether an output waited for came is the program's to say, of this frame.
@@ -438,8 +432,6 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
                     Ok(outputs) => {
                         got.frames += 1;
                         spent.extend(got.outputs.replace(Arc::new(outputs)));
-                        got.driven = driven;
-                        got.fed = boundary.as_ref().map_or(0, Boundary::fed);
                         got.times.push((Instant::now(), given.seconds));
                     }
                     Err(f) => got.failure = Some(f),
@@ -526,9 +518,6 @@ fn kept(new: Arc<Vec<Output>>, old: Arc<Vec<Output>>) -> (Arc<Vec<Output>>, Arc<
 
 /// A program in its renderer, its driver, and what was last taken from it.
 struct Run {
-    /// What it was made of, and how it was first fed.
-    graph: Graph,
-    lib: Library,
     /// Of a source built anew: what the session is once it is shown.
     rebuilt: Option<Box<Rebuilt>>,
     around: Arc<Around>,
@@ -537,8 +526,6 @@ struct Run {
     /// Frames taken.
     frames: u64,
     outputs: Arc<Vec<Output>>,
-    driven: Vec<mr_core::InputValue>,
-    fed: u64,
     failure: Option<Failure>,
     building: bool,
     left_out: Vec<String>,
@@ -587,16 +574,12 @@ impl Run {
         };
         shared.lock().got.failure = failure;
         Run {
-            graph: graph.clone(),
-            lib: lib.clone(),
             rebuilt: None,
             around,
             shared,
             driver,
             frames: 0,
             outputs: Arc::default(),
-            driven: vec![],
-            fed: 0,
             failure: None,
             building: false,
             left_out: vec![],
@@ -638,8 +621,6 @@ impl Run {
             let (outputs, old) = kept(outputs, std::mem::take(&mut self.outputs));
             self.outputs = outputs;
             got.spent.push(old);
-            self.driven.clone_from(&got.driven);
-            self.fed = got.fed;
         }
         for (output, wrote) in got.written.drain(..) {
             let text = match wrote {
@@ -763,12 +744,6 @@ pub struct Speed {
     pub worst: f64,
 }
 
-/// A check under way.
-struct Checking {
-    stop: Arc<AtomicBool>,
-    answer: Receiver<Option<Checked>>,
-}
-
 /// An open graph running.
 pub struct Session {
     name: String,
@@ -795,10 +770,6 @@ pub struct Session {
     chain: crate::chain::Setting,
     /// What was written last, per output.
     written: Vec<(String, String)>,
-    /// The check under way, and how the last came out; another is to follow.
-    checking: Option<Checking>,
-    checked: Option<Checked>,
-    again: bool,
     leaving: Leaving,
     /// Of a program built from its source by a host: the host, and the watch on its files.
     hosted: Option<Hosted>,
@@ -808,8 +779,6 @@ pub struct Session {
     /// Of a shipped program: its name, handed a worker process started by [`Launch`] with the
     /// structure shown.
     shipped: Option<String>,
-    /// How its renderers are started: its reference's too, where the code of its components is.
-    launch: Launch,
     /// The structure a source built anew gave, once its program is shown ([`Session::rebuilt`]).
     rebuilt: Option<Rebuilt>,
 }
@@ -1032,14 +1001,10 @@ impl Session {
             shown: None,
             chain: drive.chain.clone(),
             written: vec![],
-            checking: None,
-            checked: None,
-            again: false,
             leaving,
             hosted: None,
             unhanded: false,
             shipped: None,
-            launch: drive.launch,
             rebuilt: None,
         }
     }
@@ -1255,74 +1220,6 @@ impl Session {
         Said::new(Kind::File, output, format!("output {output}: {said}"))
     }
 
-    /// Checks the frame shown against the reference renderer, once the check under way ended.
-    pub fn check(&mut self, around: &Around) -> Result<(), String> {
-        let run = self.current.as_ref().filter(|r| !r.outputs.is_empty()).ok_or("no frame to check yet")?;
-        if self.checking.is_some() {
-            self.again = true;
-            return Ok(());
-        }
-        // The worlds it was given are those it was started with, the reference the one named now.
-        let around = Arc::new(Around { reference: around.reference.clone(), ..(*run.around).clone() });
-        let stated = run.status.as_ref().map_or(vec![], |s| s.stated.clone());
-        let of = ToCheck { graph: run.graph.clone(), lib: run.lib.clone(), stated, place: self.place(), around, outputs: run.outputs.clone(), driven: run.driven.clone(), fed: run.fed };
-        let stop = Arc::new(AtomicBool::new(false));
-        let (tell, answer) = channel();
-        self.checking = Some(Checking { stop: stop.clone(), answer });
-        self.checked = Some(Checked::Asked);
-        self.leaving.spawn(move || drop(tell.send(boundary::check(of, &stop))));
-        Ok(())
-    }
-
-    /// Where its reference renderer runs: as its renderer does, in its host's worker or the
-    /// program's own, handed the reference; on a test harness's thread, here.
-    fn place(&self) -> Place {
-        match (&self.hosted, self.launch, &self.shipped) {
-            (Some(Hosted { host: Some(host), .. }), ..) => {
-                let program = host.program.clone();
-                Place::Worker { command: Box::new(move |o| Ok(host::command(&program, o))), source: String::new() }
-            }
-            (None, Launch::Process(command), Some(program)) => Place::Worker { command: Box::new(command), source: program.clone() },
-            _ => Place::Here,
-        }
-    }
-
-    /// Takes a check's outcome.
-    fn look(&mut self, say: &mut Vec<Said>) {
-        let Some(checking) = &self.checking else { return };
-        let outcome = match checking.answer.try_recv() {
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Some(Checked::Not("the check crashed".into())),
-            Ok(outcome) => outcome,
-        };
-        self.checking = None;
-        // One told to stop was of a program that is gone.
-        if let Some(checked) = outcome.filter(|_| self.checked.is_some()) {
-            let text = match &checked {
-                Checked::Done { said, .. } => said.clone(),
-                c => c.to_string(),
-            };
-            say.push(Said::new(Kind::Check, "", text));
-            self.checked = Some(checked);
-        }
-        if std::mem::take(&mut self.again) {
-            let around = self.around.clone();
-            let _ = self.check(&around);
-        }
-    }
-
-    /// The program shown is another: what was checked was of the last.
-    fn unchecked(&mut self) {
-        if let Some(c) = &self.checking {
-            c.stop.store(true, Ordering::Relaxed);
-        }
-        (self.checked, self.again) = (None, false);
-        if self.around.check && self.failure().is_none() {
-            let around = self.around.clone();
-            let _ = self.check(&around);
-        }
-    }
-
     /// Makes a program of the graph anew, as asked.
     pub fn restart(&mut self, drive: &Drive) {
         self.compile(drive);
@@ -1385,7 +1282,6 @@ impl Session {
                 }
             });
         }
-        self.look(say);
         self.rebuild(drive, say);
         if let Some(refused) = self.next.as_mut().and_then(|next| next.take(&mut self.written, say)) {
             let run = self.next.take().expect("just taken from");
@@ -1416,7 +1312,6 @@ impl Session {
                     if let Some(old) = self.current.replace(run) {
                         self.leaving.leave(old);
                     }
-                    self.unchecked();
                     self.refused(refused, drive, say);
                 }
             }
@@ -1566,11 +1461,6 @@ impl Session {
         &self.written
     }
 
-    /// How the last check of the program shown came out.
-    pub fn checked(&self) -> Option<&Checked> {
-        self.checked.as_ref()
-    }
-
     /// The functions being built for the program shown.
     pub fn building(&self) -> &[String] {
         self.status().map_or(&[], |s| &s.building)
@@ -1578,15 +1468,12 @@ impl Session {
 
     /// Whether something is being compiled or asked of its program.
     pub fn busy(&self) -> bool {
-        self.next.is_some() || self.resting.is_some() || self.checking.is_some() || self.current.as_ref().is_some_and(Run::busy)
+        self.next.is_some() || self.resting.is_some() || self.current.as_ref().is_some_and(Run::busy)
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Some(c) = &self.checking {
-            c.stop.store(true, Ordering::Relaxed);
-        }
         for run in self.current.take().into_iter().chain(self.next.take()) {
             self.leaving.leave(run);
         }

@@ -98,7 +98,6 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | Z | one frame pixel per screen pixel, or scaled to fit | `exact` |
 | O | the tiles' texts, or not | `overlays` |
 | P | hold the worlds' values, or let them go on | `hold` |
-| C | check the frame shown against the reference renderer | `check` |
 | R | restart the tile's renderer | `restart` |
 | Escape | leave fullscreen, the large tile, then give the keyboard back | `dismiss` |
 

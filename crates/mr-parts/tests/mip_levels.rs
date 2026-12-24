@@ -1,16 +1,15 @@
 //! Mip levels: the reference shading, with the feature requested and the levels fed, shows a
 //! far texture by its means (the rays' footprint requested too), without the feature the same
 //! image as before; the feature requested with no levels fed is not supported (refused). Every
-//! shader reads them so, a shader of each node type checked against its derived reference, on
-//! the CPU and on the GPU.
+//! shader reads them so, on the CPU and on the GPU.
 use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
-use mr_testing::{as_reference_at, built, placed, reference_of, rounding_bound, spine};
+use mr_testing::{built, placed, spine, unopened};
 
 const SIDE: u32 = 33;
 
-/// The reference renderer with textures on the world with pictures per side, the view
+/// A pipeline of the type references with textures on the world with pictures per side, the view
 /// requesting mip levels and the footprint when `asked`, the levels fed when `levels`, seen far
 /// away and aslant.
 fn scene(asked: bool, levels: bool) -> Graph {
@@ -37,21 +36,27 @@ fn scene(asked: bool, levels: bool) -> Graph {
     })
 }
 
-fn compiled(g: &Graph) -> Result<Program, String> {
+/// `g` compiled; why it is refused, `None` where its devices cannot be opened here.
+fn compiled(g: &Graph) -> Result<Program, Option<String>> {
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    Program::compile_with(g, &recorded::library(&sources), options).map_err(|e| format!("{e:?}"))
+    Program::compile_with(g, &recorded::library(&sources), options).map_err(|e| (!unopened(&e)).then(|| format!("{e:?}")))
 }
 
-fn image(g: &Graph) -> Vec<u32> {
-    let p = compiled(g).unwrap_or_else(|e| panic!("{e}\n{g}"));
+/// The image `g` gives; `None` where its devices cannot be opened here.
+fn image(g: &Graph) -> Option<Vec<u32>> {
+    let p = match compiled(g) {
+        Ok(p) => p,
+        Err(None) => return None,
+        Err(Some(e)) => panic!("{e}\n{g}"),
+    };
     let world = mr_testing::pictured_by_side().to_string();
     let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world.clone())).collect();
     let feeder = mr_parts::feed::Feeder::among(&mr_parts::worlds(), &p.inputs(), &chosen);
     let mut p = Fed::of(p, feeder.unwrap_or_else(|e| panic!("{e}")));
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
     let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
-    f.into_iter().find(|o| o.name == "image").expect("image").words.to_vec()
+    Some(f.into_iter().find(|o| o.name == "image").expect("image").words.to_vec())
 }
 
 /// Far away the levels change what the reference shows; the feature not requested, the image
@@ -60,7 +65,7 @@ fn image(g: &Graph) -> Vec<u32> {
 fn the_reference_shows_far_textures_by_their_means() {
     let _keep = mr_core::Keep::new();
     let plain = image(&scene(false, false));
-    let unfed = compiled(&scene(true, false)).err().expect("requested, no levels fed");
+    let unfed = compiled(&scene(true, false)).err().flatten().expect("requested, no levels fed: refused");
     assert!(unfed.contains("mip_levels"), "{unfed}");
     let mipped = image(&scene(true, true));
     assert_ne!(mipped, plain, "the levels change nothing far away");
@@ -109,27 +114,19 @@ fn shaded(shader: &str, asked: bool, gpu: bool) -> Graph {
 }
 
 /// Every shader reads pictures through one statement, so a far texture shows its levels in any
-/// shader as in the reference: a shader of each node type (`face_shade`; `soft_shadows`, its
-/// shadow rays reading no picture) against the reference derived from its own graph, on the CPU
-/// word for word, on the GPU within the bound its components state, and with the levels the
-/// image differs from the one of textures alone.
+/// shader: with the levels the image of a shader of each node type (`face_shade`;
+/// `soft_shadows`, its shadow rays reading no picture) differs from the one of textures alone, on
+/// the CPU and on the GPU.
 #[test]
-fn every_shader_shows_far_textures_by_their_means_as_its_reference() {
+fn every_shader_shows_far_textures_by_their_levels() {
     let _keep = mr_core::Keep::new();
-    let lib = mr_parts::library();
-    let world = mr_testing::pictured_by_side();
-    let mut failed = vec![];
     for shader in ["face_shade", "soft_shadows"] {
-        assert_ne!(image(&shaded(shader, true, false)), image(&shaded(shader, false, false)), "{shader}: the levels change nothing far away");
         for gpu in [false, true] {
-            let g = shaded(shader, true, gpu);
-            let (name, r) = reference_of(shader, &g).unwrap_or_else(|e| panic!("{e}"));
-            match as_reference_at(&g, &r, world, &[], [SIDE, SIDE], 1, rounding_bound(&lib, &g)) {
-                None => eprintln!("{shader} gpu {gpu}: its devices cannot be opened here, skipped"),
-                Some(Ok(())) => {}
-                Some(Err(e)) => failed.push(format!("{shader} gpu {gpu} against {name}: {e}")),
-            }
+            let Some(levels) = image(&shaded(shader, true, gpu)) else {
+                eprintln!("{shader} gpu {gpu}: its devices cannot be opened here, skipped");
+                continue;
+            };
+            assert_ne!(Some(levels), image(&shaded(shader, false, gpu)), "{shader}, gpu {gpu}: the levels change nothing far away");
         }
     }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

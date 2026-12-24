@@ -14,7 +14,7 @@ use std::{
 
 use mr_core::{Graph, Options, Program, Status, Unmade, worker};
 use mr_editor::{
-    boundary::{self, Around, By, Checked, Line, Outside, Row, Sets},
+    boundary::{self, Around, By, Line, Outside, Row, Sets},
     choose,
     choose::Choice,
     command::{Ask, Asked, Command},
@@ -74,7 +74,7 @@ fn unchosen_by(g: &Graph, launch: Launch) -> Editor {
 /// [`unchosen_by`], on the program's source at `path`.
 fn unchosen_at(path: &str, launch: Launch) -> Editor {
     let mut e = Editor::launched(launch);
-    make(&mut e, &[&format!("open {path}"), "check off"]);
+    make(&mut e, &[&format!("open {path}")]);
     e
 }
 
@@ -96,7 +96,7 @@ fn editor_by(g: &Graph, launch: Launch) -> Editor {
 fn shipped_by(name: &str, launch: Launch) -> Editor {
     let mut e = Editor::launched(launch);
     let worlds = world_lines(&graph(name));
-    make(&mut e, &[&format!("open {name}"), "check off"]);
+    make(&mut e, &[&format!("open {name}")]);
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
 }
@@ -629,7 +629,7 @@ fn options_compile_anew_and_a_worker_process_runs_alike() {
         until(e, SIZE, "more frames", |e| open(e).session.counts().1 > n + 2);
     };
     // Every option is a row with its doc, its default the core's.
-    let (run, _) = boundary::page(&Outside::of(&Around::default()));
+    let run = boundary::page(&Outside::of(&Around::default()));
     for (words, k) in Options::KNOBS.iter().map(|o| (o.words, &o.knob)) {
         assert!(!words.contains('_'), "{words}");
         let r = row(&run, words);
@@ -655,100 +655,6 @@ fn options_compile_anew_and_a_worker_process_runs_alike() {
     done(&mut t);
     assert_eq!(open(&t).session.outputs()[0].words, first);
     assert_eq!(alike(open(&t).session.status().unwrap()), thread);
-}
-
-#[test]
-fn a_frame_is_checked_against_the_reference() {
-    let mut e = editor(&graph("spine"));
-    make(&mut e, &["reference reference"]);
-    settled(&mut e, SIZE);
-    assert!(open(&e).session.checked().is_none());
-    let done = |e: &mut Editor| -> Vec<(String, usize, usize)> {
-        until(e, SIZE, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
-        match open(e).session.checked().unwrap() {
-            Checked::Done { outputs, .. } => outputs.clone(),
-            c => panic!("{c}"),
-        }
-    };
-    let all = (SIZE[0] * SIZE[1]) as usize;
-    make(&mut e, &["fly 2 1 3 0.3 -0.1"]);
-    settled(&mut e, SIZE);
-    make(&mut e, &["check now"]);
-    assert_eq!(done(&mut e), [("image".into(), all, all)]);
-    assert!(e.log.iter().any(|l| l.text.contains("frames compared with the reference renderer")));
-    let (_, page) = boundary::page(&e.outside(open(&e)));
-    assert!(says(&page, "as the reference: image 100 %"), "{page:?}");
-    // Broken by a knob.
-    make(&mut e, &[&format!("knob {} tmax 3", spine_ids().0)]);
-    settled(&mut e, SIZE);
-    make(&mut e, &["check now"]);
-    let broken = done(&mut e);
-    assert!(broken[0].1 < broken[0].2, "{broken:?}");
-    // On, the first frame after each compile is checked; what was said of the last is gone.
-    make(&mut e, &[&format!("knob {} tmax -", spine_ids().0), "check on", "restart"]);
-    until(&mut e, SIZE, "compiled", |e| e.compiled());
-    assert_eq!(done(&mut e), [("image".into(), all, all)]);
-    // A world edited all along: the reference is given every value.
-    let world = mr_testing::tests_world();
-    make(&mut e, &[&format!("setting {world} edits 20"), "check off"]);
-    settled(&mut e, SIZE);
-    make(&mut e, &["check now"]);
-    assert_eq!(done(&mut e), [("image".into(), all, all)]);
-    // None named: the one derived from the graph.
-    make(&mut e, &["reference -", "check now"]);
-    assert_eq!(done(&mut e), [("image".into(), all, all)]);
-    // Another reference; one that is none.
-    make(&mut e, &["reference nothing.graph", "check now"]);
-    until(&mut e, SIZE, "why not", |e| matches!(open(e).session.checked(), Some(Checked::Not(_))));
-    assert_eq!((boundary::percent(99_999, 100_000).as_str(), boundary::percent(5, 5).as_str()), ("99.99 %", "100 %"));
-    assert_eq!(boundary::percent(0, 0), "no score (none compared)");
-}
-
-#[cfg(unix)]
-#[test]
-fn the_reference_is_read_off_the_ui_thread() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reference-held");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let held = dir.join("reference.rs");
-    assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
-    let mut e = editor(&graph("spine"));
-    make(&mut e, &[&format!("reference {}", held.display())]);
-    settled(&mut e, SIZE);
-    make(&mut e, &["check now"]);
-    // Frames go on while nobody writes the reference.
-    let during: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
-    let asked = open(&e).session.checked().cloned();
-    // Written before any assertion: a test that fails with the read held never ends. Each
-    // reader of the source (the editor, then its host's build) is given it, for as long as any
-    // asks.
-    common::serve(&held, common::program_text("reference"));
-    assert!(during.is_empty(), "{during:?}");
-    assert_eq!(asked, Some(Checked::Asked));
-    until(&mut e, SIZE, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
-    let all = (SIZE[0] * SIZE[1]) as usize;
-    match open(&e).session.checked().unwrap() {
-        Checked::Done { outputs, .. } => assert_eq!(*outputs, [("image".to_string(), all, all)]),
-        c => panic!("{c}"),
-    }
-}
-
-#[test]
-fn a_check_names_the_corner_cases_the_reference_is_set_to() {
-    let mut e = editor(&graph("spine"));
-    make(&mut e, &["reference reference"]);
-    let odd = [SIZE[0] + 1, SIZE[1]];
-    settled(&mut e, odd);
-    make(&mut e, &["check now"]);
-    until(&mut e, odd, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
-    let Checked::Done { outputs, cases, .. } = open(&e).session.checked().unwrap() else { panic!("not done") };
-    assert!(outputs[0].1 == outputs[0].2, "{outputs:?}");
-    assert_eq!(*cases, ["contact = step (set on cells)", "crossing = xyz (set on cells)"]);
-    let (_, page) = boundary::page(&e.outside(open(&e)));
-    assert!(says(&page, "corner case contact = step (set on cells)"), "{page:?}");
-    let groups = mr_editor::report::groups(open(&e), &e.library, None);
-    assert!(groups.iter().any(|g| g.summary.contains("contact = step")));
-    assert_eq!(e.log.iter().filter(|l| l.text.contains("contact = step")).count(), 1);
 }
 
 /// The world of known pictures, among those the editor offers for pictures.

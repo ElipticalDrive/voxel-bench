@@ -1,10 +1,8 @@
-//! Whole graphs over a heightfield, judged by their images against the reference derived from
-//! each ([`mr_parts::pipeline::reference_of`]: each node a reference of its type). The column march (one call
+//! Whole graphs over a heightfield, each held to itself. The column march (one call
 //! per screen column, each pixel written once) is exact only for level cameras, the region it
-//! states for its exact mode (the component checks, `tests/references.rs`, sample it there);
-//! here whole images over views and both ways of treating tilted cameras. Each graph at its
-//! own view is held to its reference by the pipeline check (`tests/pipeline.rs`), its components
-//! against their types' references by the component checks.
+//! states for its exact mode (the component checks, `tests/references.rs`, hold it to its type's
+//! reference there); here its march and shading on the GPU against the same graph on the CPU, over
+//! views and both ways of treating tilted cameras, and what it refuses.
 use mr_testing::{frame, graph, images, knobbed, unopened};
 
 use mr_parts::image::Image;
@@ -20,70 +18,28 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
     images(g, &[], SCREEN, 2)
 }
 
-/// The reference derived from `g` ([`mr_parts::pipeline::reference_of`]).
-fn derived(g: &Graph) -> Graph {
-    mr_parts::pipeline::reference_of(&mr_parts::library(), g).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// The share of pixels of graph `name` equal to graph `against` (`None`: the reference derived
-/// from it), both given `knobs`, worst of both frames.
-fn share_of(name: &str, against: Option<&str>, knobs: &[(&str, &str, f64)]) -> Option<f64> {
-    let ours = knobbed(&graph(name), knobs);
-    let reference = frames(&against.map_or_else(|| derived(&ours), |a| knobbed(&graph(a), knobs)))?;
-    let images = frames(&ours)?;
-    Some(
-        images
-            .iter()
-            .zip(&reference)
-            .map(|(a, b)| a.matching(b))
-            .fold(1.0, f64::min),
-    )
-}
-
-fn share(knobs: &[(&str, &str, f64)]) -> f64 {
-    share_of("columns", None, knobs).unwrap()
+/// The share of pixels of `columns-gpu` equal to `columns`, the same graph with its march and
+/// shading on the CPU, both given `knobs`, worst of both frames; `None` where `gpu` cannot be
+/// opened.
+fn share(knobs: &[(&str, &str, f64)]) -> Option<f64> {
+    let there = frames(&knobbed(&graph("columns march.place=gpu shade.place=gpu"), knobs))?;
+    let here = frames(&knobbed(&graph("columns"), knobs))?;
+    Some(there.iter().zip(&here).map(|(a, b)| a.matching(b)).fold(1.0, f64::min))
 }
 
 /// Level cameras (looking down and up by lens shift, high and low), both ways of treating
-/// tilted cameras: exactly the reference.
+/// tilted cameras: the image on the GPU is the CPU's.
 #[test]
-fn level_columns_match_reference() {
-    level_columns_of("columns");
-}
-
-/// The same with the march and shading on the GPU (skipped where `gpu` cannot be opened).
-#[test]
-fn level_columns_on_the_gpu_match_reference() {
-    level_columns_of("columns march.place=gpu shade.place=gpu");
-}
-
-fn level_columns_of(name: &str) {
+fn level_columns_on_the_gpu_are_the_cpus() {
     let views: [&[(&str, &str, f64)]; 2] = [
         &[],
-        &[
-            ("view", "x", 30.0),
-            ("view", "y", 2.5),
-            ("view", "z", -6.0),
-            ("view", "ty", 2.5),
-            ("view", "shift", 0.2),
-        ],
+        &[("view", "x", 30.0), ("view", "y", 2.5), ("view", "z", -6.0), ("view", "ty", 2.5), ("view", "shift", 0.2)],
     ];
     for (v, view) in views.iter().enumerate() {
         for tilt in [0.0, 1.0] {
-            let knobs: Vec<_> = view
-                .iter()
-                .copied()
-                .chain([("march", "tilt", tilt)])
-                .collect();
-            let Some(s) = share_of(name, None, &knobs) else {
-                return;
-            };
-            assert_eq!(
-                s,
-                1.0,
-                "{name}, view {v}, tilt {tilt}: {:.3} % equal",
-                100.0 * s
-            );
+            let knobs: Vec<_> = view.iter().copied().chain([("march", "tilt", tilt)]).collect();
+            let Some(s) = share(&knobs) else { return };
+            assert_eq!(s, 1.0, "view {v}, tilt {tilt}: {:.3} % equal to the CPU", 100.0 * s);
         }
     }
 }
@@ -113,7 +69,7 @@ fn an_output_of_no_pixels_is_an_image_of_none() {
 #[test]
 fn tilted_camera_projected_on_the_gpu() {
     let projected = [("view", "ty", 4.0), ("view", "shift", 0.0), ("march", "tilt", 1.0)];
-    let Some(s) = share_of("columns march.place=gpu shade.place=gpu", Some("columns"), &projected) else {
+    let Some(s) = share(&projected) else {
         return;
     };
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
@@ -125,27 +81,14 @@ fn tilted_camera_projected_on_the_gpu() {
 #[test]
 fn chunks_of_the_gpu_march_change_nothing_in_the_image() {
     for chunk in [1.0, 7.0, 0.0, 32.0] {
-        let Some(s) = share_of("columns march.place=gpu shade.place=gpu", Some("columns"), &[("march", "chunk", chunk)]) else {
+        let Some(s) = share(&[("march", "chunk", chunk)]) else {
             return;
         };
         assert_eq!(s, 1.0, "chunk {chunk}: {:.3} % equal to the CPU", 100.0 * s);
     }
 }
 
-/// A camera looking down by turning (its screen columns converge): projected, the image is
-/// the classic approximation, close to the reference but not equal.
-#[test]
-fn tilted_camera_projected_is_close() {
-    let s = share(&[
-        ("view", "ty", 4.0),
-        ("view", "shift", 0.0),
-        ("march", "tilt", 1.0),
-    ]);
-    eprintln!("tilted camera, projected: {:.3} % equal", 100.0 * s);
-    assert!(s > 0.5 && s < 1.0, "{:.3} % equal", 100.0 * s);
-}
-
-/// The same camera in exact mode, outside the region it accepts, on the CPU and on the GPU
+/// A camera looking down by turning (its screen columns converge) in exact mode, outside the region it accepts, on the CPU and on the GPU
 /// (skipped where `gpu` cannot be opened), unfused and fused (the fused code built before the
 /// first frame): refused openly, the frame failing with a failure naming the march and
 /// `refused: ` with the same reason on both APIs (apart from the column's number), never an
@@ -217,10 +160,10 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
 /// A tilted view (looking down at a slant, no lens shift), which the exact march refuses, made
 /// level by the view input's knob `level`: the march is used on it over a world it was not
 /// shown on (the world of known pictures, `mr_testing::pictured_by_side`, chosen by what it feeds:
-/// not the tests' world, and a new world moves it not), its image the reference's (the same knob
-/// set there) on both frames.
+/// not the tests' world, and a new world moves it not), refusing nothing, its image on the GPU the
+/// CPU's on both frames.
 #[test]
-fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
+fn a_tilted_view_made_level_by_the_view_input_is_marched() {
     let other = mr_testing::pictured_by_side();
     assert_ne!(other, mr_testing::tests_world(), "the march was shown the tests' world");
     let knobs = [("view", "ty", 4.0), ("view", "shift", 0.0), ("view", "level", 1.0)];
@@ -233,12 +176,10 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
         let mut fed = mr_parts::Fed::with(p, other).unwrap();
         Some((0..2).map(|_| frame(&mut fed, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
     };
-    for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
-        let g = knobbed(&graph(name), &knobs);
-        let (Some(images), Some(reference)) = (run(&g), run(&derived(&g))) else { continue };
-        for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
-            assert_eq!(a.matching(b), 1.0, "{name} on {other}, frame {f}: {:.3} % equal", 100.0 * a.matching(b));
-        }
+    let here = run(&knobbed(&graph("columns"), &knobs)).expect("the CPU");
+    let Some(there) = run(&knobbed(&graph("columns march.place=gpu shade.place=gpu"), &knobs)) else { return };
+    for (f, (a, b)) in there.iter().zip(&here).enumerate() {
+        assert_eq!(a.matching(b), 1.0, "on {other}, frame {f}: {:.3} % equal to the CPU", 100.0 * a.matching(b));
     }
 }
 

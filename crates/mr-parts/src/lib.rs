@@ -342,7 +342,6 @@ pub(crate) mod indirect;
 pub mod blend;
 pub mod double;
 pub mod paced;
-pub mod pipeline;
 pub(crate) mod real;
 pub mod probe;
 pub mod tree_mesh;

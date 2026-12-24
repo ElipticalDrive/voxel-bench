@@ -16,8 +16,8 @@ use crate::{
 /// structure builds.
 pub(super) fn graph_out(m: Out, graph: &Graph) -> Result<Out, String> {
     // Every field named: one added is either reported below or the system's.
-    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, derived, places } = graph;
-    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty(), derived.is_some()];
+    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places } = graph;
+    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("the graph holds what only the system sets".into());
     }

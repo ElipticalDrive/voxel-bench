@@ -1,5 +1,5 @@
 # The boundary: an input's driven and typed fields, a world's settings, an output's features and
-# file, the graph's own page, a check's result in the tile.
+# file, the graph's own page.
 window 1700 1000
 open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
@@ -43,8 +43,6 @@ pick -
 fit
 split 0.45
 wait 12 s
-check now
-wait 6 s
 shot target/editor/i-page.png
 undo
 quit

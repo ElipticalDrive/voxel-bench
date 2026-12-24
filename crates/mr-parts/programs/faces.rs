@@ -1,5 +1,5 @@
 //! Rasterised faces: the world's exposed faces scattered into the screen, nearest wins, then the
-//! spine's shading. Its reference is the spine's.
+//! spine's shading.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

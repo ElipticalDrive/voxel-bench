@@ -63,8 +63,8 @@ fn list(devices: &[String]) -> String {
 /// and outputs naming what is not there.
 pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
     // Every field named: one added is either written below or the system's.
-    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, derived, places: _ } = graph;
-    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty(), derived.is_some()];
+    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places: _ } = graph;
+    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("it holds what only the system sets".into());
     }

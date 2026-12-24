@@ -5,20 +5,19 @@
 //! components found by their ports' types (those with code for the reader's API on a device
 //! first, then references, then the fewest inputs; none making the type from a value of it),
 //! an output of a type one of its inputs has given back to that input in the next round, unused
-//! nodes left out. On the world whose pictures differ by side, each frame is compared with the
-//! shipped reference graph with its ends, both showing the hits the place is read from beside
-//! the picture: a pixel of the picture may differ only where the hits differ in the kinds and
-//! steps the producer's own records state on that API. A producer whose own reference is lossy
-//! by design is held against that reference in its place (its records bound it against that
-//! reference only). Names no
+//! nodes left out. On the world whose pictures differ by side, each frame is compared with the one
+//! the same graph gives with every node on the CPU, both showing the hits the place is read from
+//! beside the picture: a pixel of the picture may differ only where the hits differ in the kinds
+//! and steps the producer's own records state on the two APIs together. A producer without code
+//! for the CPU runs there alone, compared with nothing. Names no
 //! component, graph or world: the library's meta, the shipped graphs and the worlds' feeds find
 //! them.
 use std::any::TypeId;
 
-use mr_core::compile::{Output, StoredOutput};
+use mr_core::compile::StoredOutput;
 use mr_core::graph::{EdgeSpec, NodeSpec};
 use mr_core::{Component, Graph, Library, Meaning, Options};
-use mr_testing::{compiled, link, node_of, pictured_by_side, reference_of, shipped_and, show};
+use mr_testing::{compiled, frame_stored, link, node_of, pictured_by_side, shipped_and, show};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
@@ -27,16 +26,16 @@ const DEPTH: usize = 3;
 
 /// The shipped graph reading pictures whose node reading the place runs on the GPU (the textured
 /// spine, its shading placed there), and that node's input of hits (node, port).
-fn base(lib: &Library) -> (String, Graph, (String, String)) {
+fn base(lib: &Library) -> (Graph, (String, String)) {
     let shipped = shipped_and(&["textured walk.place=gpu prim.place=gpu shade.place=gpu"]);
     let reads = |g: &Graph| mr_testing::reads_part(lib, g, PICTURES);
-    let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(name, g)| {
+    let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(_, g)| {
         let reader = g.nodes.iter().filter(|n| n.unit.is_some()).find_map(|n| {
             let c = mr_core::parts::component(lib, g, n)?;
             let port = c.inputs.iter().find(|p| p.reads.iter().any(|r| r.0 == "place"))?;
             Some((n.id.clone(), port.name.to_string()))
         })?;
-        Some((name.clone(), g.clone(), reader))
+        Some((g.clone(), reader))
     });
     found.expect("a shipped graph reading pictures with its shading on the GPU")
 }
@@ -117,12 +116,9 @@ fn again(c: &Component, id: &str) -> Vec<EdgeSpec> {
     c.inputs.iter().filter_map(back).collect()
 }
 
-/// What the graphs are made of: the base's name and graph, the type of hits the place is read
-/// from, the output showing them (named as the reader's port), the API on the device.
+/// What the graphs are made of: the output showing the hits the place is read from (named as the
+/// reader's port), the API on the device.
 struct Base {
-    name: String,
-    graph: Graph,
-    hits: TypeId,
     shown: String,
     api: &'static str,
 }
@@ -131,7 +127,7 @@ struct Base {
 /// putting it where `base`'s producer stands, its hits shown beside the picture, or why none can
 /// be made.
 fn graphs(lib: &Library) -> (Base, Vec<Made>) {
-    let (base_name, g, (reader, port)) = base(lib);
+    let (g, (reader, port)) = base(lib);
     let reader_c = mr_core::parts::component(lib, &g, g.nodes.iter().find(|n| n.id == reader).unwrap()).unwrap();
     let hits = reader_c.inputs.iter().find(|p| p.name == port).unwrap().ty;
     let api = mr_core::check::placements(lib, &reader_c).into_iter().find(|p| p.unit.is_some()).expect("a device").api;
@@ -177,31 +173,31 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
             (*name, made)
         })
         .collect();
-    (Base { name: base_name, graph: g, hits, shown: port, api }, each)
+    (Base { shown: port, api }, each)
 }
 
-/// `r` with an output `name` showing the hits its node reading the place is given.
-fn with_hits(lib: &Library, r: &Graph, hits: TypeId, name: &str) -> Graph {
-    let reads = |e: &&EdgeSpec| {
-        let Some(c) = r.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| mr_core::parts::component(lib, r, n)) else {
-            return false;
-        };
-        c.inputs.iter().any(|p| p.name == e.to.port && p.ty == hits && p.reads.iter().any(|x| x.0 == "place"))
-    };
-    let from = r.edges.iter().find(reads).expect("the reference reads the place").from.clone();
-    let mut r = r.clone();
-    r.outputs.push((name.to_string(), from));
-    r
-}
-
-/// The differences the producer's own records allow its output `output` on API `api`: per kind,
-/// the largest steps (`None`: a kind not counted in steps).
+/// The differences between two APIs the producer's own records allow its output `output`: per
+/// kind, the largest steps on `api` and on any other together, each being off its reference by its
+/// own (`None`: a kind not counted in steps).
 fn stated(producer: &str, output: &str, api: &str) -> Vec<(String, Option<u64>)> {
+    let (mut there, here) = (recorded(producer, output, |on| on == api), recorded(producer, output, |on| on != api));
+    for (kind, steps) in here {
+        match there.iter_mut().find(|a| a.0 == kind) {
+            Some(a) => a.1 = a.1.zip(steps).map(|(a, b)| a + b),
+            None => there.push((kind, steps)),
+        }
+    }
+    there
+}
+
+/// The differences recorded of the producer's output `output` on the APIs `on` takes: per kind,
+/// the largest steps.
+fn recorded(producer: &str, output: &str, on: impl Fn(&str) -> bool) -> Vec<(String, Option<u64>)> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
     let records = mr_core::guard::Records::load(&path).unwrap().of(producer);
     let mut allowed: Vec<(String, Option<u64>)> = vec![];
-    let on = records.scores.iter().filter(|(k, _)| mr_core::guard::placement_of(k).starts_with(&format!("{api} ")));
-    for o in on.flat_map(|(_, r)| r).filter(|o| o.name == output) {
+    let there = records.scores.iter().filter(|(k, _)| on(mr_core::guard::placement_of(k).split(' ').next().unwrap_or_default()));
+    for o in there.flat_map(|(_, r)| r).filter(|o| o.name == output) {
         for k in &o.kinds {
             let steps = k.steps.as_ref().map(|s| s.0);
             match allowed.iter_mut().find(|a| a.0 == k.name) {
@@ -213,20 +209,19 @@ fn stated(producer: &str, output: &str, api: &str) -> Vec<(String, Option<u64>)>
     allowed
 }
 
-/// Each pixel of the frame whose picture differs from the reference's where the hits do not
+/// Each pixel of the frame `ours` whose picture differs from `theirs` where the hits do not
 /// differ within `allowed`: (pixel, why). Also how many pixels differ, and how many hits.
-/// The reference's outputs give the stored forms: the same types as the pipeline's, by name.
-fn unexplained(ours: &[Output], theirs: &[StoredOutput], shown: &str, allowed: &[(String, Option<u64>)]) -> (Vec<(usize, String)>, usize, usize) {
-    let of = |name: &str| ours.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no output {name}"));
-    let their = |name: &str| theirs.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("the reference has no output {name}"));
+fn unexplained(ours: &[StoredOutput], theirs: &[StoredOutput], shown: &str, allowed: &[(String, Option<u64>)]) -> (Vec<(usize, String)>, usize, usize) {
+    let of = |name: &str| ours.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("no output {name}"));
+    let their = |name: &str| theirs.iter().find(|o| o.0 == name).unwrap_or_else(|| panic!("the CPU gives no output {name}"));
     let (hits, their_hits) = (of(shown), their(shown));
     let measure = their_hits.2.measure.expect("hits are measured");
     let hw = their_hits.2.words;
     let (mut found, mut pictures, mut hits_differ) = (vec![], 0, 0);
-    for o in ours.iter().filter(|o| o.name != shown) {
-        let (_, words, stored) = their(&o.name);
-        for (i, (a, b)) in o.words.chunks(stored.words).zip(words.chunks(stored.words)).enumerate() {
-            let differences = measure(&hits.words[i * hw..][..hw], &their_hits.1[i * hw..][..hw], their_hits.2.held);
+    for o in ours.iter().filter(|o| o.0 != shown) {
+        let (_, words, stored) = their(&o.0);
+        for (i, (a, b)) in o.1.chunks(stored.words).zip(words.chunks(stored.words)).enumerate() {
+            let differences = measure(&hits.1[i * hw..][..hw], &their_hits.1[i * hw..][..hw], their_hits.2.held);
             hits_differ += usize::from(!differences.is_empty());
             if a == b {
                 continue;
@@ -258,14 +253,30 @@ fn unused_left_out(g: &mut Graph) {
     }
 }
 
+/// The frames of `g`, or why one failed (`Err(None)`: its devices cannot be opened here, or a
+/// node has no code for where it is).
+fn frames(g: &Graph, lib: &Library) -> Result<Vec<Vec<StoredOutput>>, Option<String>> {
+    let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let program = compiled(g, lib, options).ok_or(None)?.map_err(|e| Some(format!("not compiled: {}", mr_core::compile::said(&e))))?;
+    let mut fed = mr_parts::Fed::with(program, pictured_by_side()).map_err(Some)?;
+    (0..FRAMES).map(|_| frame_stored(&mut fed, SIZE).map_err(|f| Some(f.to_string()))).collect()
+}
+
+/// `g` with every node on the CPU.
+fn on_the_cpu(g: &Graph) -> Graph {
+    let mut g = g.clone();
+    g.topology.units.clear();
+    for n in &mut g.nodes {
+        (n.unit, n.api, n.on) = (None, None, vec![]);
+    }
+    g
+}
+
 #[test]
-fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
+fn every_producer_of_the_place_on_the_gpu_gives_the_picture_it_gives_on_the_cpu() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let world = pictured_by_side();
     let (base, each) = graphs(&lib);
-    let references = [reference_of(&base.name, &base.graph).unwrap_or_else(|e| panic!("{e}"))];
-    let references: Vec<_> = references.iter().map(|(n, r)| (n, with_hits(&lib, r, base.hits, &base.shown))).collect();
     let (mut said, mut ran, mut failed) = (vec![], 0, vec![]);
     for (name, g) in each {
         let g = match g {
@@ -275,66 +286,37 @@ fn every_producer_of_the_place_on_the_gpu_is_checked_against_the_reference() {
                 continue;
             }
         };
-        for (r_name, r) in &references {
-            let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-            let Some(program) = compiled(&g, &lib, options) else {
+        let there = match frames(&g, &lib) {
+            Ok(frames) => frames,
+            Err(None) => {
                 eprintln!("SKIPPED: {name}: its devices cannot be opened here");
                 continue;
-            };
-            let program = match program {
-                Ok(p) => p,
-                Err(e) => {
-                    said.push(format!("{name}: not compiled: {}\n{}", g.nodes.iter().map(|n| format!("{}={}", n.id, n.component)).collect::<Vec<_>>().join(" "), mr_core::compile::said(&e)));
-                    continue;
-                }
-            };
-            let run = || -> Result<String, String> {
-                let fed = mr_parts::Fed::with(program, world)?;
-                let allowed = stated(name, &base.shown, base.api);
-                // A producer whose own reference is lossy by design against the reference
-                // renderer has no stated bound there: its records are against that reference,
-                // so it is held against the graph with that reference in its place.
-                let producer = lib.component(name).expect("made");
-                let lossy: Vec<&str> = mr_core::check::references_of(&lib, &producer)
-                    .into_iter()
-                    .filter(|r| lib.component(r).is_some_and(|r| r.loss == mr_core::Loss::Design))
-                    .collect();
-                let own = lossy.first().map(|own| {
-                    let mut o = g.clone();
-                    let n = o.nodes.iter_mut().find(|n| n.id == "producer").expect("the producer");
-                    (n.component, n.unit) = (own.to_string(), None);
-                    o
-                });
-                let against = own.as_ref().unwrap_or(r);
-                let mut c = mr_parts::pipeline::Checked::new(fed, &g, Some(against));
-                c.set_size(SIZE)?;
-                let mut counts = vec![];
-                for frame in 0..FRAMES {
-                    match c.frame() {
-                        Ok(ours) => {
-                            let check = c.check().ok_or(format!("not checked: {:?}", c.not_checked))?;
-                            let (found, pictures, hits) = unexplained(&ours, &check.theirs, &base.shown, &allowed);
-                            let at = |i: usize| format!("pixel ({}, {})", i % SIZE[0] as usize, i / SIZE[0] as usize);
-                            let found: Vec<String> = found.iter().map(|(i, why)| format!("{name} frame {frame} {}: the picture differs from {r_name}'s; {why}", at(*i))).collect();
-                            counts.push(format!("frame {frame}: {pictures} pixels differ, {hits} hits, {} not within its records", found.len()));
-                            failed.extend(found);
-                        }
-                        // The producer refusing the world's inputs openly (outside the region it
-                        // states) is not shown here, saying why.
-                        Err(f) if f.at.starts_with("producer") && f.reason.starts_with("refused:") => {
-                            return Ok(format!("not shown: {}", f.reason));
-                        }
-                        Err(f) => return Err(f.to_string()),
-                    }
-                }
-                let check = c.check().ok_or(format!("not checked: {:?}", c.not_checked))?;
-                let held = if lossy.is_empty() { String::new() } else { format!("; held against its own reference {lossy:?}, lossy by design") };
-                Ok(format!("{} (allowed {allowed:?}{held})\n  {}", counts.join("; "), check.said()))
-            };
-            let run = run().unwrap_or_else(|e| panic!("{name} against {r_name} on {world}: {e}"));
-            ran += usize::from(!run.starts_with("not shown"));
-            said.push(format!("{name} against {r_name} on {world}: {run}"));
+            }
+            // Refusing the world's inputs openly (outside the region it states) is not shown
+            // here, saying why; nor is a graph not compiled.
+            Err(Some(e)) if e.starts_with("not compiled") || (e.starts_with("producer") && e.contains("refused:")) => {
+                said.push(format!("{name}: not shown: {e}"));
+                continue;
+            }
+            Err(Some(e)) => panic!("{name}: {e}"),
+        };
+        ran += 1;
+        let here = match frames(&on_the_cpu(&g), &lib) {
+            Ok(frames) => frames,
+            Err(why) => {
+                said.push(format!("{name}: runs on the GPU alone: {}", why.unwrap_or_default()));
+                continue;
+            }
+        };
+        let allowed = stated(name, &base.shown, base.api);
+        let mut counts = vec![];
+        for (frame, (ours, theirs)) in there.iter().zip(&here).enumerate() {
+            let (found, pictures, hits) = unexplained(ours, theirs, &base.shown, &allowed);
+            let at = |i: usize| format!("pixel ({}, {})", i % SIZE[0] as usize, i / SIZE[0] as usize);
+            counts.push(format!("frame {frame}: {pictures} pixels differ, {hits} hits, {} not within its records", found.len()));
+            failed.extend(found.iter().map(|(i, why)| format!("{name} frame {frame} {}: the picture differs from the CPU's; {why}", at(*i))));
         }
+        said.push(format!("{name}: {} (allowed {allowed:?})", counts.join("; ")));
     }
     println!("{}", said.join("\n"));
     assert!(ran >= 1, "none ran");

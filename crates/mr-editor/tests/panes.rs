@@ -39,7 +39,7 @@ fn open(e: &Editor) -> &Open {
 fn editor(name: &str, more: &[&str]) -> Editor {
     let mut e = Editor::launched(Launch::TestThread);
     let path = format!("open {}", common::source(name));
-    make(&mut e, &["pause", &path, "check off"]);
+    make(&mut e, &["pause", &path]);
     let worlds = world_lines(&mr_testing::graph(name));
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     make(&mut e, more);
@@ -217,7 +217,7 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 fn a_name_clicked_in_the_status_is_selected() {
     let ctx = egui::Context::default();
     let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
-    let mut lines = vec!["check off", "dock status centre", "dock graph bottom", "show library", "show log"];
+    let mut lines = vec!["dock status centre", "dock graph bottom", "show library", "show log"];
     lines.extend(["section status/frames off", "section status/counts off", "section status/builds off"]);
     app.logic(&ctx);
     lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));

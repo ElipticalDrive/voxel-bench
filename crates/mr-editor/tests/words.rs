@@ -30,7 +30,7 @@ fn a_compiled_wire_is_explained_with_its_words_meaning() {
     let name = "spine";
     let mut e = Editor::launched(Launch::TestThread);
     let worlds = mr_testing::worlds_chosen(&mr_testing::graph(name));
-    let lines = [format!("open {name}"), "check off".into()].into_iter();
+    let lines = std::iter::once(format!("open {name}"));
     for l in lines.chain(worlds.iter().take(1).map(|(_, w)| format!("world {w}"))) {
         e.push(Command::parse(&l).unwrap());
         assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
@@ -69,7 +69,7 @@ fn a_port_is_explained_with_its_types_sentence() {
     let names: Vec<&str> = lib.components().iter().map(|c| c.0).collect();
     assert!(!names.is_empty());
     let adds = names.iter().enumerate().map(|(k, name)| format!("add-node n{k} {name}"));
-    for l in ["pause".to_string(), "new".into(), "check off".into()].into_iter().chain(adds) {
+    for l in ["pause".to_string(), "new".into()].into_iter().chain(adds) {
         e.push(Command::parse(&l).unwrap());
     }
     assert_eq!(e.settle(), Vec::<String>::new());

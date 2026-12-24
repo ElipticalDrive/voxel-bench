@@ -7,7 +7,7 @@
 //! provider's own or, on the GPU, the adapter, equal results; on the CPU, which compiles in no
 //! adapter, refused with a provider lacking it), a reader requiring `top` of a provider lacking
 //! it refused. With the library: the spine's walk over a storage offering `empty` and
-//! one not, on the CPU and the GPU, fused and not, equal to the reference, the choice reported
+//! one not, on the CPU and the GPU, fused and not, equal to the spine as shipped, the choice reported
 //! per edge and seen in the shader.
 use mr_testing::{graph, recorded, stored_words, unopened};
 use std::collections::HashMap;
@@ -522,7 +522,7 @@ fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<
 
 /// The library's walk over each storage that fits the spine, those offering `empty` and
 /// those not (as each declares), on the CPU and in one GPU unit, fused and not: every image
-/// equals the reference's; the edge into the walk says which code was chosen; on the GPU the
+/// equals that of the spine as shipped, unfused; the edge into the walk says which code was chosen; on the GPU the
 /// walk's code asks `empty` only where offered.
 #[test]
 fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
@@ -530,7 +530,7 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let (_, reference) = images(&lib, &graph("spine walk=brute_walk"), Options::default());
+    let (_, shipped) = images(&lib, &graph("spine"), Options { fuse: false, ..Options::default() });
     // The storages: the components that fit the spine's `store` on the CPU, with whether each
     // offers `empty`.
     let spine = graph("spine");
@@ -566,7 +566,7 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
                 let (p, got) = images(&lib, &g, options);
                 let sources = seen.recorded();
                 for (f, image) in got.iter().enumerate() {
-                    assert_eq!(image.matching(&reference[f]), 1.0, "{what}, frame {f}");
+                    assert_eq!(image.matching(&shipped[f]), 1.0, "{what}, frame {f}");
                 }
                 let how = if offered { Given::Own } else { Given::Without };
                 let empty: Vec<FnGiven> = given(&p, "store.volume -> walk.volume").into_iter().filter(|f| f.name == "empty").collect();

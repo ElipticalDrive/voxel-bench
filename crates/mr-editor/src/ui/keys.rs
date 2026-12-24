@@ -161,7 +161,6 @@ gestures! {
     EXACT: View (Keyboard) [By::Key(NONE, Key::Z)] "one frame pixel per screen pixel, or scaled to fit" => "exact";
     OVERLAYS: View (Keyboard) [By::Key(NONE, Key::O)] "the tiles' texts, or not" => "overlays";
     HOLD: View (Keyboard) [By::Key(NONE, Key::P)] "hold the worlds' values, or let them go on" => "hold";
-    CHECK: View (Keyboard) [By::Key(NONE, Key::C)] "check the frame shown against the reference renderer" => "check";
     RESTART_TILE: View (Keyboard) [By::Key(NONE, Key::R)] "restart the tile's renderer" => "restart";
     LEAVE: View (Keyboard) [By::Key(NONE, Key::Escape)] "leave fullscreen, the large tile, then give the keyboard back" => "dismiss";
 
@@ -439,9 +438,6 @@ pub fn tile(editor: &mut Editor, ui: &egui::Ui, id: u64, tiles: usize) -> bool {
         }
         if RESTART_TILE.pressed(i) {
             editor.push(Command::Restart(Which::Id(id)));
-        }
-        if CHECK.pressed(i) {
-            editor.push(Command::CheckNow(Which::Id(id)));
         }
         if EXACT.pressed(i) {
             editor.push(Command::Exact(!editor.view.exact));

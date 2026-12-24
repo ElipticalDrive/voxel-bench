@@ -25,7 +25,6 @@ use std::{
 };
 
 use crate::{
-    check::Stated,
     compile::{
         BuildCost, EdgeShown, Failure, Invalid, Output, Program, SwapCheck, panic_text,
     },
@@ -144,8 +143,6 @@ crate::wire::wired! {
         pub features: Vec<Supported>,
         /// Per node, where it runs (`API on DEVICE`, several when split).
         pub placement: Vec<(String, Vec<String>)>,
-        /// The modes the nodes keep of corner cases, as stated where each is placed.
-        pub stated: Vec<Stated>,
         /// The names of the devices the program opened back ends on.
         pub device_names: Vec<String>,
         /// Per source node, the values a newer one replaced before a reader took them.
@@ -210,7 +207,6 @@ impl Status {
             swap_checks: program.swap_checks().to_vec(),
             features: program.features().to_vec(),
             placement: program.placement(),
-            stated: program.stated(),
             device_names: program.device_names(),
             replaced: program.replaced(),
             arrived: program.arrived(),
@@ -278,7 +274,6 @@ impl Status {
             swap_checks: vec![],
             features: vec![],
             placement: vec![],
-            stated: vec![],
             device_names: vec![],
             replaced: vec![],
             arrived: vec![],

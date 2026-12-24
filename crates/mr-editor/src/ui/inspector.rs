@@ -280,11 +280,8 @@ impl Inspector {
                 false => {}
             }
         }
-        let (run, check) = boundary::page(&editor.outside(open));
-        for (title, lines) in [("run", run), ("checked", check)] {
-            head(ui, title);
-            commands.extend(lines::all(ui, ui.id().with(("page", open.id)), &lines));
-        }
+        head(ui, "run");
+        commands.extend(lines::all(ui, ui.id().with(("page", open.id)), &boundary::page(&editor.outside(open))));
         let reasons = open.session.reasons();
         if !reasons.is_empty() {
             head(ui, "does not compile");

@@ -37,7 +37,7 @@ pub struct Open {
     pub id: u64,
     pub doc: Document,
     pub session: Session,
-    /// How it is fed, run and checked, and where its outputs go.
+    /// How it is fed and run, and where its outputs go.
     pub around: Around,
     /// What is selected of it.
     pub selected: Vec<Item>,
@@ -767,7 +767,7 @@ impl Editor {
 
     pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
         let s = &open.session;
-        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), checked: s.checked(), ..Outside::of(&open.around) };
+        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), ..Outside::of(&open.around) };
         of.with(s.status())
     }
 
@@ -948,11 +948,6 @@ impl Editor {
                         Ok(())
                     }) as Then
                 });
-            }
-            Command::CheckNow(which) => {
-                let at = self.find(&which)?;
-                let around = self.graphs[at].around.clone();
-                self.graphs[at].session.check(&around)?;
             }
             Command::Pause(p) => self.paused = p,
             Command::Hold(h) => self.held = h,

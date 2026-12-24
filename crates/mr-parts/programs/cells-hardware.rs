@@ -1,5 +1,5 @@
 //! Ray queries answered by the GPU's ray-query hardware: one box per non-empty cell in an
-//! acceleration structure, each box met exactly. Its reference: the spine's.
+//! acceleration structure, each box met exactly.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

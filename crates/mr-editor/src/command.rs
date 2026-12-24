@@ -94,12 +94,10 @@ pub enum Command {
     Discard(Which),
     Select(Which),
     Restart(Which),
-    /// A change of how a graph is fed, run and checked, and where its outputs go.
+    /// A change of how a graph is fed and run, and where its outputs go.
     Around(Which, Change),
     /// Writes an output of the frame shown to its file.
     WriteOne(Which, String),
-    /// Checks the frame shown against the reference renderer.
-    CheckNow(Which),
     /// No frames are asked for, or they are again.
     Pause(bool),
     /// The worlds' values are held, or go on.
@@ -456,7 +454,6 @@ pub const ASKS: &[(&str, &str, &str)] = &[
     ("copy", "", "a graph to copy into the shown one"),
     ("worlds", "", "a world to see"),
     ("goes", "OUTPUT", "where an output goes"),
-    ("reference", "", "a reference to compare with"),
 ];
 
 /// The menus `menu` opens: the first word, the arguments after it and what the menu is of.
@@ -506,7 +503,6 @@ fn ask(words: &[&str]) -> Result<Ask, String> {
         ["copy"] => Choice::Copy,
         ["worlds"] => Choice::Worlds,
         ["goes", n] => Choice::Goes { output: named(n) },
-        ["reference"] => Choice::Reference,
         w => return Err(format!("nothing to choose: `{}` (one of {} with its arguments)", w.join(" "), firsts(ASKS))),
     };
     let at = match choice {
@@ -565,7 +561,6 @@ impl Command {
                 Command::Point(Some((index(tile)?, [pixel(x)?, pixel(y)?])))
             }
             ["write-one", o] => Command::WriteOne(Which::Shown, named(o)),
-            ["check", "now"] => Command::CheckNow(Which::Shown),
             ["pause"] => Command::Pause(true),
             ["run"] => Command::Pause(false),
             ["hold", w] => Command::Hold(on_off(w)?),

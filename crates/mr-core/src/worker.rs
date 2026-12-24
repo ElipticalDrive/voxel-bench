@@ -20,9 +20,9 @@
 //! structure, with the places of its calls ([`Worker::structure`]).
 //!
 //! A worker may be handed a graph to compile in place of what its source names
-//! ([`Worker::start_graph`]), with the library its process holds: a reference renderer run
-//! where the components of its program are ([`serve_given`]). The graph crosses in the form a
-//! structure is reported in.
+//! ([`Worker::start_graph`]), with the library its process holds: the program's structure as its
+//! caller changed it, run where its components are ([`serve_given`]). The graph crosses in the form
+//! a structure is reported in.
 mod report;
 
 pub use report::{Declared, DeclaredPort};

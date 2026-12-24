@@ -8,7 +8,7 @@ stall); the new program replaces the old one when it gave its first frame.
 **A program's Rust source** (a `.rs` file not built in) is opened by building its host (a small
 Rust project cargo builds under `target/hosts/`) and run in that host's worker process, compiled
 with the graph's options; the components it defines are known by their declarations, on the
-canvas, in what feeds the inputs and in the check. Its files (the source and every file cargo
+canvas and in what feeds the inputs. Its files (the source and every file cargo
 says the host was built from) are watched: a change builds the host again and starts its
 worker, and the program running goes on and is shown until the new one gave its first frame;
 then the canvas shows the structure the source builds now. The knobs set on the canvas are set
@@ -77,7 +77,7 @@ gestures](keys-and-gestures.md)):
   unbind. Drop a new wire on empty canvas to open the picker of components with a port it fits,
   and make a node there, bound. Esc lets go of the wire.
 - *Pickers.* One widget for every list of choices (components, stored types, outputs, units,
-  APIs, devices, graph files, worlds, where an output goes, the reference graph): a filter field
+  APIs, devices, graph files, worlds, where an output goes): a filter field
   with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
   by node type), an entry's documentation in its tip, ✔ at what is chosen now. What cannot fit comes
   last, dim, with the reason in words, and so does a component whose description the library

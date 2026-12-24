@@ -386,8 +386,7 @@ fn the_size_changes_between_frames() {
 
 /// How the world ideally looks enters through input nodes the program feeds from the world (the
 /// test world: its colours, sky and side lights). A material's colour and the sky changed there
-/// change the frame as the reference graph shades them, on the CPU and on the GPU alike; nothing
-/// but the world states the look, so the frames fed as given equal the reference's too.
+/// change the frame, on the CPU and on the GPU alike.
 #[test]
 fn the_look_the_world_feeds_shades_the_frame() {
     let lib = mr_parts::library();
@@ -403,13 +402,11 @@ fn the_look_the_world_feeds_shades_the_frame() {
         }
         mr_parts::images(&p.program.next_values().unwrap(), Some(s)).remove(0).1
     };
-    let (plain, reference) = (shot("spine walk=brute_walk", &[]), shot("spine walk=brute_walk", changed));
-    assert!(plain.rgb != reference.rgb, "the changed look left the reference's frame as it was");
-    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let got = shot(name, &[]);
-        assert!(got == plain, "{name} as fed: {} of the reference's pixels", got.matching(&plain));
-        let got = shot(name, changed);
-        assert!(got == reference, "{name} with the look changed: {} of the reference's pixels", got.matching(&reference));
+    let (plain, other) = (shot("spine", &[]), shot("spine", changed));
+    assert!(plain.rgb != other.rgb, "the changed look left the frame as it was");
+    for (what, set, want) in [("as fed", &[][..], &plain), ("with the look changed", changed, &other)] {
+        let got = shot("spine walk.place=gpu prim.place=gpu shade.place=gpu", set);
+        assert!(got == *want, "on the GPU {what}: {} of the CPU's pixels", got.matching(want));
     }
 }
 

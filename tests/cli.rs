@@ -19,20 +19,6 @@ fn help_prints_the_usage() {
     }
 }
 
-/// `compare` sets the reference to the corner cases the graph's nodes state and says so.
-#[test]
-fn compare_names_the_corner_cases_set() {
-    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(["compare", "spine", "reference", "33x21"])
-        .arg(world())
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
-    let said = String::from_utf8(out.stdout).unwrap();
-    assert!(out.status.success() && said.contains("corner case contact = step (set on cells)"), "{said}");
-    assert!(said.contains("image: 100.0000 % of pixels equal"), "{said}");
-}
-
 /// `run` ends once its outputs are handed to sinks that need no one: a file, none. (Left
 /// unconnected with a display, an image goes to a window that stays until closed.)
 #[test]
@@ -67,7 +53,7 @@ fn run_to_a_file_ends() {
 fn multirenderer(args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
         .args(args)
-        .args(["run", "show", "compare", "fly", "time"].contains(&args[0]).then(world))
+        .args(["run", "show", "fly", "time"].contains(&args[0]).then(world))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -79,7 +65,7 @@ fn multirenderer(args: &[&str]) -> (bool, String, String) {
 fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     for (args, has) in [
         (&["show", "spine", "--bogus"][..], "--option=NAME=VALUE"),
-        (&["run", "spine", "--bogus=3"], "--reference=GRAPH"),
+        (&["run", "spine", "--bogus=3"], "--world=NAME"),
         (&["fuzz", "--histogram", "--bogus"], "--seconds=N"),
         (&["time", "spine", "--seconds=3"], "--judge"),
         (&["time", "spine", "--stretch=3"], "--judge"),
@@ -170,32 +156,15 @@ fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
 }
 
 /// Every command takes a renderer by its name alone: a file is refused, saying so, and a name
-/// that is none names those there are; also with no check made.
+/// that is none names those there are.
 #[test]
 fn a_renderer_is_given_by_its_name_alone() {
-    for args in [&["show"][..], &["program"], &["compare", "spine"], &["time"], &["readback"], &["run"], &["run", "--no-check"]] {
+    for args in [&["show"][..], &["program"], &["time"], &["readback"], &["run"]] {
         for (given, says) in [("some/where.graph", "no file is read"), ("nobody", "there are: ")] {
             let (ok, _, said) = multirenderer(&[args, &[given]].concat());
             assert!(!ok && said.contains(&format!("no renderer is named `{given}`")) && said.contains(says), "{args:?}: {said}");
         }
     }
-}
-
-/// The default reference, derived from the pipeline's own nodes, is made wherever the command is
-/// run from.
-#[test]
-fn the_default_reference_is_made_from_another_directory() {
-    let out = std::env::temp_dir().join(format!("mr-cli-reference-{}.ppm", std::process::id()));
-    let ran = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(["run", "spine", "32x20"])
-        .arg(world())
-        .arg(format!("image=file:{}", out.display()))
-        .current_dir(std::env::temp_dir())
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_file(&out);
-    let (said, why) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
-    assert!(ran.status.success() && said.contains("pipeline check against spine's derived reference:"), "{said}{why}");
 }
 
 /// Without `--world`, a graph whose inputs several worlds could feed is refused, naming the

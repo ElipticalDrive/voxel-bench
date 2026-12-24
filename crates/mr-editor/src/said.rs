@@ -35,7 +35,6 @@ kinds! {
     Restart "restarts" "a renderer started again",
     Build "builds" "a build finished or failed, kept builds removed",
     Swap "swaps" "a program swapped in for the one running",
-    Check "checks" "the check of a frame against the reference",
     File "files" "a file written or not",
     Command "commands" "a command that could not be made",
     Other "other" "anything else",

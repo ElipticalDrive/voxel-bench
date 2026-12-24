@@ -48,8 +48,6 @@ pub enum Choice {
     Worlds,
     /// Where an output goes.
     Goes { output: String },
-    /// The graph file frames are checked against.
-    Reference,
     /// The palette: a command of the script's table, `line` its words chosen so far, `args` the
     /// argument asked for next.
     Palette { line: String, args: usize },
@@ -574,14 +572,14 @@ fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
 
 /// Whether a choice is of graph files: its picker is a window of its own.
 pub(crate) fn of_files(choice: &Choice) -> bool {
-    matches!(choice, Choice::File { .. } | Choice::Copy | Choice::Reference)
+    matches!(choice, Choice::File { .. } | Choice::Copy)
 }
 
 /// The graph files a choice lists, whose leading comments it shows.
 pub fn listed(o: &Offer, choice: &Choice) -> Vec<PathBuf> {
     let copies = match choice {
         Choice::File { .. } => true,
-        Choice::Copy | Choice::Reference => false,
+        Choice::Copy => false,
         _ => return vec![],
     };
     let (typed, rest) = paths(o, copies);
@@ -717,15 +715,6 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             out
         }
         Choice::Copy => files(o, false),
-        Choice::Reference => {
-            let now = o.around.reference();
-            let doc = "each node of the graph a reference of its type".to_string();
-            let default = Entry { now: o.around.reference.is_none(), ..plain(NONE, boundary::DERIVED.into(), doc) };
-            let mut out = one("", "", vec![default]);
-            out.extend(files(o, false));
-            out.iter_mut().skip(1).flat_map(|g| &mut g.entries).for_each(|e| e.now = e.key == now && o.around.reference.is_some());
-            out
-        }
         Choice::Worlds => {
             let chosen = |w: &str| o.around.world.as_deref() == Some(w);
             let entry = |(w, inputs): &(&crate::describe::WorldAbout, Vec<String>)| world(w, inputs, chosen(w.name));
@@ -938,7 +927,6 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         Choice::Copy => vec![Command::OpenCopy(key.into())],
         Choice::Worlds => vec![around(Change::World(key.into()))],
         Choice::Goes { output } => vec![around(Change::Goes { output: output.clone(), to: boundary::parse_sink(key)? })],
-        Choice::Reference => vec![around(Change::Reference(name))],
         Choice::Palette { line, args } => crate::palette::pick(line, *args, key)?,
     };
     Ok(Picked { commands, said })

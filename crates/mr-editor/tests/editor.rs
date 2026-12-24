@@ -1458,7 +1458,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     let mut around = Around::default();
     let changes = [
         "lock i x", "world some_world", "setting some_world size 0.1", "goes o file /some where/o.ppm", "goes p nowhere", "goes q view",
-        "option fuse 0", "option swap_checks 3", "check off", "reference /some where/r.graph",
+        "option fuse 0", "option swap_checks 3",
     ];
     for c in changes {
         let Command::Around(_, c) = Command::parse(c).unwrap() else { panic!("{c}") };
@@ -1621,7 +1621,7 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
 #[test]
 fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
-    let steps = script::parse("check off\nwait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
+    let steps = script::parse("wait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();

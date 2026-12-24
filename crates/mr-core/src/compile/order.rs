@@ -134,8 +134,10 @@ fn dependencies(plan: &Plan, index: &HashMap<Call, usize>) -> Links {
                 if let Some(slot) = slot
                     && decl.reads_input(i)
                     && !plan.late.contains_key(plan.copies.get(slot).unwrap_or(slot))
+                    // (One of an edge refused has none.)
+                    && let Some(writer) = plan.writer.get(slot)
                 {
-                    after[me].push(index[&plan.writer[slot]]);
+                    after[me].push(index[writer]);
                 }
             }
             if decl.reads_state() || decl.writes_state() {

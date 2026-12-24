@@ -2019,6 +2019,24 @@ pub mod worked {
 mod tests {
     use super::*;
 
+    /// Where a ray leaves a cell, worked by hand: along an axis and against it, by the nearest of
+    /// the sides it moves towards, from outside and inside, a longer direction in fewer of its
+    /// lengths, and never where it does not move.
+    #[test]
+    fn a_ray_leaves_a_cell_by_its_nearest_far_side() {
+        let cases = [
+            ([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], [3, 0, 0], 3.5),
+            ([5.0, 0.5, 0.5], [-1.0, 0.0, 0.0], [2, 0, 0], 3.0),
+            ([0.0, 0.0, 0.5], [1.0, 2.0, 0.0], [0, 0, 0], 0.5),
+            ([0.25, 0.75, 0.5], [0.5, -0.25, 0.0], [0, 0, 0], 1.5),
+            ([-2.5, -0.5, 0.5], [2.0, 0.0, 0.0], [-2, -1, 0], 0.75),
+            ([0.5, 0.5, 0.5], [0.0, 0.0, 0.0], [0, 0, 0], f32::INFINITY),
+        ];
+        for (origin, dir, cell, exit) in cases {
+            assert_eq!(exit_of(&Ray { origin, dir }, cell), exit, "from {origin:?} along {dir:?} out of {cell:?}");
+        }
+    }
+
     /// Each feature a `holdings_code!` chooses by adds as many lines to its code, and as many
     /// choices, as the one before it: one feature more never doubles them.
     #[test]

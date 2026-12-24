@@ -12,7 +12,7 @@
 //! compiles and runs; a generator, feeding graphs from outside, never stands in one. One graph per component, not every node of every graph: a component's
 //! swaps are its own, a new graph adds none unless it shows what no other does. (A technique
 //! against its reference on sampled inputs at every placement: references.rs; every shipped
-//! graph run as a whole: pipeline.rs.) Names no component and no node: they are found by their
+//! graph run as a whole: programs.rs.) Names no component and no node: they are found by their
 //! types and meanings.
 use std::path::{Path, PathBuf};
 

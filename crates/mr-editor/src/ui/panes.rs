@@ -78,7 +78,7 @@ pub(crate) static PANES: &[About] = &[
         pane: Pane("status"),
         icon: "📈",
         title: "Status",
-        doc: "how every open graph runs: speed, placement, builds, checks",
+        doc: "how every open graph runs: speed, placement, builds",
         home: Place::Group(Group::RightLower),
         bare: false,
         window: [760.0, 860.0],

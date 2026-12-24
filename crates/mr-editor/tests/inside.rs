@@ -14,7 +14,7 @@ use std::{
 use mr_core::{Field, Number, Program, Stored, Value, compile::Output, input};
 use mr_editor::{
     App,
-    boundary::{Around, Checked},
+    boundary::Around,
     command::Command,
     describe::Described,
     doc::EdgeId,
@@ -23,7 +23,6 @@ use mr_editor::{
     values::{self, BELOW, Column, Legend, Look, NOT_FINITE, OVER, Shown},
 };
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const SIZE: [u32; 2] = [48, 32];
 
 fn stored(words: usize, fields: &'static [Field]) -> Stored {
@@ -203,7 +202,6 @@ fn every_edge_of_the_spine_is_seen() {
         assert!(make(&mut e, &l).is_empty(), "{l}");
     }
     make(&mut e, "hold on");
-    make(&mut e, "reference reference");
     until_shown(&mut e, SIZE, "a frame", |e| e.compiled() && named(e, "image").is_some_and(|o| o.extent == Some(SIZE)));
     let n = e.shown().unwrap().session.counts().1;
     until_shown(&mut e, SIZE, "more", |e| e.shown().unwrap().session.counts().1 > n + 1);
@@ -241,12 +239,6 @@ fn every_edge_of_the_spine_is_seen() {
     // A port: its edge observed, or an output node where it has none.
     assert!(make(&mut e, "show-port prim.hits").is_empty());
     assert!(e.shown().unwrap().doc.graph().edges.iter().any(|x| x.observe.as_deref() == Some("prim_hits_shade")));
-    // What is observed takes no part in the check.
-    until_shown(&mut e, SIZE, "compiled", |e| e.compiled() && named(e, "prim_hits_shade").is_some());
-    std::env::set_current_dir(ROOT).unwrap();
-    make(&mut e, "check now");
-    until_shown(&mut e, SIZE, "checked", |e| matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. } | Checked::Not(_))));
-    assert!(matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. })), "{:?}", e.shown().unwrap().session.checked());
     // An open edge observed by name: the program says what there is of it.
     let edge = g.edges.iter().find(|x| gesture::handed_out(&e.library, &g, &x.from).is_err()).unwrap();
     assert!(make(&mut e, &format!("observe {} {} calls", edge.from, edge.to)).is_empty());
@@ -697,7 +689,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
     for place in ["centre", "window"] {
         let ctx = egui::Context::default();
         let mut app = App::new(&["columns".to_string()], None, Launch::TestThread);
-        for c in world_lines(&mr_testing::graph("columns")).iter().map(String::as_str).chain(["check off", &format!("dock view {place}")]) {
+        for c in world_lines(&mr_testing::graph("columns")).iter().map(String::as_str).chain([format!("dock view {place}").as_str()]) {
             app.editor.push(Command::parse(c).unwrap());
         }
         let t = Instant::now();

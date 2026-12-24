@@ -2,8 +2,8 @@
 
 `multirenderer` alone opens the editor as it was left. `multirenderer edit GRAPH...` opens the
 graphs named, in place of the graphs that were open; how each was arranged last time (its
-node positions, folds, what feeds its inputs, where its outputs go, how it is run and checked)
-is applied to it again. The command line's `run`, `show`, `compare`, `time` and `fly` stand
+node positions, folds, what feeds its inputs, where its outputs go, how it is run)
+is applied to it again. The command line's `run`, `show`, `time` and `fly` stand
 beside it.
 
 What is opened again from the last session: the graphs that had a file or were

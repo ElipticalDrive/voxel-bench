@@ -1,5 +1,5 @@
 # As a person would: a pipeline built from nothing, broken, read, mended, its knobs set, an edge
-# shown by a field, lighting off, checked against the reference, saved.
+# shown by a field, lighting off, saved.
 window 1600 1000
 wait 5
 shot target/editor/q-1-start.png
@@ -92,10 +92,8 @@ input-field view lighting 1
 save
 wait compiled
 wait 1 s
-check now
-wait 4 s
 pick -
-shot target/editor/q-11-checked.png
+shot target/editor/q-11-saved.png
 save-as target/editor/q-mine.rs
 wait 1 s
 shot target/editor/q-12-saved.png

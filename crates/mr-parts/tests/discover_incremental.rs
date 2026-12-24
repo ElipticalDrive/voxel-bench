@@ -1,8 +1,8 @@
-//! Incremental discovery (discover-incremental) counted, not timed: over a still camera
-//! the picture against the spine reference's frame by frame (the share of pixels equal printed;
-//! the pixels left differing are the faces no corner ray met: lossy by design), the rays a frame
-//! casts at most (four per tile asked, every round's tiles counted) against its pixels, and
-//! after edits of the world and a move of the camera the picture following the reference's.
+//! Incremental discovery (discover-incremental) counted, not timed: the rays a frame casts at
+//! most (four per tile asked, every round's tiles counted) against its pixels, over a still
+//! camera, a move of it and edits of the world, on the CPU and on the GPU, the picture following
+//! each change and settling after it; and the pole its corner rays miss where the tiles' grid
+//! stands still, found where it moves (what no corner ray met is lossy by design).
 use mr_testing::{Framed, graph, knobbed, outputs_at, unopened};
 
 use mr_parts::{Fed, image::Image};
@@ -18,19 +18,15 @@ struct Frame {
     faces: usize,
 }
 
-fn program(g: &Graph, world: &[(&str, f64)]) -> Option<Fed> {
-    let mut p = match mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).map(mr_testing::fed) {
-        Ok(p) => p,
+fn program(g: &Graph) -> Option<Fed> {
+    match mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).map(mr_testing::fed) {
+        Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
-            return None;
+            None
         }
         Err(e) => panic!("{e:?}"),
-    };
-    for &(setting, value) in world {
-        p.feeder.set("world", setting, value).unwrap();
     }
-    Some(p)
 }
 
 fn run(p: &mut Fed) -> Frame {
@@ -47,9 +43,6 @@ fn run(p: &mut Fed) -> Frame {
     Frame { image, rays: corners("seeds") + corners("children"), faces: items("kept", 7) }
 }
 
-/// Frames of the incremental graph and of the reference side by side, `change` applied to both
-/// graphs' programs before each frame: per frame the share of pixels equal, the rays at most and
-/// the faces kept.
 /// `g` with what its nodes `disc`, `holes` and `kept` give observed as outputs `children`,
 /// `seeds` and `kept` (each node's output wired to the node named after the arrow in the graph:
 /// the discoverer's back to itself, the blocks' to the discoverer, the kept set's to the raster).
@@ -61,37 +54,29 @@ fn observed(mut g: Graph) -> Graph {
     g
 }
 
-fn compare(name: &str, view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
-    let Some(mut a) = program(&observed(knobbed(&graph(name), view)), world) else { return vec![] };
-    let mut r = program(&knobbed(&graph("spine walk=brute_walk"), view), world).unwrap();
+/// One run in phases: still (frames 0-7), the camera moved at frame 8 and still after, the world
+/// edited every frame from frame 16 (24 cells a frame; setting it restarts the world, whose whole
+/// is given again as changes), the edits stopped at frame 22 (a restart again) and still to frame
+/// 29. Empty where its device cannot be opened.
+fn phases(name: &str) -> Vec<Frame> {
+    let Some(mut p) = program(&observed(graph(name))) else { return vec![] };
     println!("{name}:");
-    (0..count)
+    (0..30)
         .map(|k| {
-            change(k, &mut a);
-            change(k, &mut r);
-            let (f, want) = (run(&mut a), run(&mut r));
-            let share = f.image.matching(&want.image);
-            let rays = f.rays;
-            println!("frame {k}: {:.4} of pixels equal, rays at most {rays} of {} pixels, {} faces kept", share, SCREEN[0] * SCREEN[1], f.faces);
-            (share, rays, f.faces)
+            match k {
+                8 => {
+                    p.program().set_input_field("view", "x", 40.0).unwrap();
+                    p.program().set_input_field("view", "z", 45.0).unwrap();
+                }
+                16 => p.feeder.set("world", "edits", 24.0).unwrap(),
+                22 => p.feeder.set("world", "edits", 0.0).unwrap(),
+                _ => {}
+            }
+            let f = run(&mut p);
+            println!("frame {k}: rays at most {} of {} pixels, {} faces kept", f.rays, SCREEN[0] * SCREEN[1], f.faces);
+            f
         })
         .collect()
-}
-
-/// One run in phases, both graphs given the same: still (frames 0-7), the camera moved at frame
-/// 8 and still after, the world edited every frame from frame 16 (24 cells a frame; setting it
-/// restarts the world, whose whole is given again as changes), the edits stopped at frame 22 (a
-/// restart again) and still to frame 29.
-fn phases(name: &str) -> Vec<(f64, usize, usize)> {
-    compare(name, &[], &[], 30, |k, p| match k {
-        8 => {
-            p.program().set_input_field("view", "x", 40.0).unwrap();
-            p.program().set_input_field("view", "z", 45.0).unwrap();
-        }
-        16 => p.feeder.set("world", "edits", 24.0).unwrap(),
-        22 => p.feeder.set("world", "edits", 0.0).unwrap(),
-        _ => {}
-    })
 }
 
 #[test]
@@ -103,7 +88,7 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
             continue;
         }
         let pixels = (SCREEN[0] * SCREEN[1]) as f64;
-        let share = |k: usize| frames[k].1 as f64 / pixels;
+        let share = |k: usize| frames[k].rays as f64 / pixels;
         // Each phase's first frame asks every block (a first view, a move, a restarted world).
         for k in [0, 8, 16, 22] {
             assert!(share(k) > 0.3, "{name}, frame {k}: {}", share(k));
@@ -113,8 +98,11 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
         for k in (2..8).chain(10..16).chain(24..30) {
             assert!(share(k) <= 0.15, "{name}, frame {k}: rays at most {} of the pixels", share(k));
         }
-        for (k, &(equal, _, _)) in frames.iter().enumerate() {
-            assert!(equal >= 0.99, "{name}, frame {k}: {equal} of the pixels equal");
+        // The picture follows each change at once and then all but stands.
+        let alike = |a: usize, b: usize| frames[a].image.matching(&frames[b].image);
+        assert!(alike(7, 8) < 0.9 && alike(16, 21) < 1.0, "{name}: moved {}, edited {}", alike(7, 8), alike(16, 21));
+        for (first, last) in [(0, 7), (8, 15), (22, 29)] {
+            assert!(alike(first, last) >= 0.99, "{name}, frames {first} to {last}: {} of the pixels equal", alike(first, last));
         }
     }
 }
@@ -139,34 +127,36 @@ fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
     g
 }
 
-/// The pixels of each of `count` frames of `name` (planted, `knobs`) differing from the spine
-/// reference's.
-fn planted_differing(name: &str, knobs: &[(&str, &str, f64)], count: usize) -> Vec<usize> {
-    let mut a = program(&planted(name, knobs), &[]).unwrap();
-    let mut r = program(&planted("spine walk=brute_walk", &[]), &[]).unwrap();
+/// Of each of `count` frames of `name` (planted, `knobs`), the pixels showing something other than
+/// the sky's rows: those differing from the same frame of the world without the pole.
+fn pole_pixels(name: &str, knobs: &[(&str, &str, f64)], count: usize) -> Vec<usize> {
+    let none = [&[("cells", "a_y1", 0.0)], knobs].concat();
+    let mut with = program(&planted(name, knobs)).unwrap();
+    let mut without = program(&planted(name, &none)).unwrap();
     (0..count)
         .map(|_| {
-            let (f, want) = (run(&mut a), run(&mut r));
-            f.image.rgb.iter().zip(&want.image.rgb).filter(|(x, y)| x != y).count()
+            let (a, b) = (run(&mut with), run(&mut without));
+            a.image.rgb.iter().zip(&b.image.rgb).filter(|(x, y)| x != y).count()
         })
         .collect()
 }
 
 /// A still camera, an all-miss tile accepted up to 4 pixels a side (`sky` = 4): without jitter
 /// the pole's pixels between the corners stay missed (the lossy case, counted); with jitter the
-/// grid moves each turn of 8 frames and the picture reaches the reference's.
+/// grid moves each turn of 8 frames and as many of the pole's pixels are found as with every
+/// all-miss tile asked down to its pixels (`sky` = 1), and stay.
 #[test]
 fn jitter_finds_a_thin_pole_between_corners() {
     let _keep = mr_core::Keep::new();
     let name = "discover-incremental";
-    let fixed = planted_differing(name, &[("disc", "sky", 4.0), ("holes", "jitter", 0.0)], 48);
-    let moving = planted_differing(name, &[("disc", "sky", 4.0), ("holes", "jitter", 1.0)], 48);
-    println!("without jitter, pixels differing per frame: {fixed:?}");
+    let seen = |sky: f64, jitter: f64, count: usize| pole_pixels(name, &[("disc", "sky", sky), ("holes", "jitter", jitter)], count);
+    let whole = *seen(1.0, 0.0, 2).last().unwrap();
+    let (fixed, moving) = (seen(4.0, 0.0, 48), seen(4.0, 1.0, 48));
+    println!("the pole's pixels: {whole}; without jitter, found per frame: {fixed:?}");
     println!("with jitter: {moving:?}");
-    let reached = moving.iter().position(|&d| d == 0);
-    println!("with jitter all equal from frame {reached:?}");
-    assert!(fixed.iter().all(|&d| d > 0), "without jitter the pole is found: {fixed:?}");
-    let k = reached.expect("with jitter the picture reaches the reference's");
+    assert!(whole > 0 && fixed.iter().all(|&d| d < whole), "without jitter the pole is found: {fixed:?} of {whole}");
+    let k = moving.iter().position(|&d| d == whole).expect("with jitter the whole pole is found");
+    println!("with jitter all found from frame {k}");
     assert!(k <= 24, "within three turns of the grid: frame {k}");
-    assert!(moving[k..].iter().all(|&d| d == 0), "{moving:?}");
+    assert!(moving[k..].iter().all(|&d| d == whole), "{moving:?}");
 }

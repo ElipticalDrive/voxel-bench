@@ -13,7 +13,6 @@ use mr_parts::{image::Image, sink::Sink};
 use super::{Ui, keys, tile};
 
 use crate::{
-    boundary::{Checked, percent},
     command::{Command, Which},
     editor::Editor,
     files::{Then, Way},
@@ -347,23 +346,6 @@ impl Ui {
             let features = session.status().and_then(|s| s.features.iter().find(|f| f.output == name));
             if let Some(f) = features.filter(|f| !f.left_out.is_empty()) {
                 said.push((format!("left out: {}", f.left_out.join(", ")), super::ORANGE));
-            }
-            // An edge observed is compared with nothing.
-            let compared = open.doc.graph().outputs.iter().any(|o| o.0 == name);
-            match session.checked().filter(|_| compared) {
-                Some(Checked::Done { outputs, cases, .. }) => {
-                    let mine = outputs.iter().find(|o| o.0 == name);
-                    said.extend(mine.map(|(_, equal, total)| (format!("{} as the reference", percent(*equal, *total)), Color32::WHITE)));
-                    said.extend(cases.iter().map(|c| (format!("corner case {c}"), Color32::GRAY)));
-                }
-                // The first reason: all are in the inspector and the log.
-                Some(c) => {
-                    let all = c.to_string();
-                    let more = all.split("; ").count() - 1;
-                    let first = all.split("; ").next().unwrap_or("").to_string();
-                    said.push((if more > 0 { format!("{first} (and {more} more: see the inspector)") } else { first }, Color32::GRAY));
-                }
-                None => {}
             }
         } else if matches!((&tile.of, &state), (Of::Nothing, State::Runs { .. })) {
             said.push(("gives no value".into(), Color32::GRAY));

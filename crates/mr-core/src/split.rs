@@ -426,14 +426,6 @@ fn sides<'a>(graph: &'a Graph, lib: &Library) -> (HashMap<&'a str, Side>, HashMa
     (sides, rejoins)
 }
 
-/// The nodes of `graph` that split a value or join its pieces ([`sides`]), in the graph's order,
-/// each with its input and its output port: they change no value, so a value read through one
-/// is the value read into it.
-pub fn passing<'a>(graph: &'a Graph, lib: &Library) -> Vec<(&'a str, [&'static str; 2])> {
-    let (sides, _) = sides(graph, lib);
-    graph.nodes.iter().filter_map(|n| Some((n.id.as_str(), sides.get(n.id.as_str())?.ports()))).collect()
-}
-
 /// `graph` with each generic part made for the type bound to it: a component of its own, in the
 /// library returned; and what is refused, the checks after it going on. Refused: one bound to
 /// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces

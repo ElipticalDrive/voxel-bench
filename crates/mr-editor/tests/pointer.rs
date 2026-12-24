@@ -571,8 +571,6 @@ fn a_tile_is_flown_by_every_key() {
     h.key(Key::R);
     assert_eq!(h.app.editor.shown().unwrap().session.counts().0, started + 1);
     h.settle();
-    h.key(Key::C);
-    assert!(h.app.editor.shown().unwrap().session.checked().is_some());
     // Escape gives the keyboard back.
     h.key(Key::Escape);
     let eye = pose(&h).eye;

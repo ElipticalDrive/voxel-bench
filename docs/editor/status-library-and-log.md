@@ -10,8 +10,7 @@ on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `
 component, unit and what it runs in); `builds` (function, API, when, seconds, size, how;
 failures and those under way); `swap checks`; `joining parts` (of the graph's groups, where there are any); `features` (per output: supported, left out,
 unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
-API, with the limit, and `clear`); `check against the reference` (per output, the equal share
-and each kind of difference; the corner cases). A node's or edge's name in a table selects it on the canvas.
+API, with the limit, and `clear`). A node's or edge's name in a table selects it on the canvas.
 
 **Library.** What there is, filtered by words typed (each anywhere): components by node type
 with their form, ports, knobs (default, modes, documentation), APIs they have code for and
@@ -23,6 +22,6 @@ the canvas adds a node of it there.
 
 **Log.** Every event with its time in seconds, graph, kind and text, newest at the bottom.
 The kinds are `compiled`, `reasons`, `refused`, `failures`, `restarts`, `builds`, `swaps`,
-`checks`, `files`, `commands` and `other`, each with a tick to show or hide it. `copy` puts the
+`files`, `commands` and `other`, each with a tick to show or hide it. `copy` puts the
 lines shown on the clipboard. A line that names a node or edge, a click selects it on the canvas
 (showing its graph). Reasons, refused knobs and failures are red.

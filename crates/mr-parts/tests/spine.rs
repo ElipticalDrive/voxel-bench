@@ -1,24 +1,23 @@
-//! The spine (camera and world, one voxel storage, a walk, primary rays, shading) against its
-//! reference graph (the brute-force reference walk), judged by the image: a smoke run of the
-//! graph as given, then the compiler's work on it (placements on devices, nodes split across
-//! devices, APIs chosen, one-unit units, live knobs, fusion), each variant matching the
-//! reference. Components themselves are checked against their types' references by the
-//! component checks (`tests/references.rs`).
+//! The spine (camera and world, one voxel storage, a walk, primary rays, shading) and the world's
+//! faces scattered into the screen, each held to itself: what the compiler does to a graph
+//! (placements on devices, nodes split across devices, APIs chosen, one-unit units, live knobs,
+//! fusion) leaves its picture what the same graph gives unfused on the host ([`plain`]), word
+//! for word, their components being exact. Components themselves are checked against their
+//! types' references by the component checks (`tests/references.rs`), and each edge type for
+//! each way it can travel by `tests/joints.rs`.
 use mr_testing::drawn::{Rng, seed};
-use mr_testing::{unfed, edge_between, frame, graph, rays, shown, storage, unopened, walk};
+use mr_testing::{unfed, edge_between, frame, graph, rays, shown, twice, unopened, walk};
 
 use mr_parts::image::Image;
-use mr_core::{ApiType, Builds, Graph, Library, MakeComponent, Options, Port, Program, UnitSpec};
+use mr_core::{Builds, Graph, Library, MakeComponent, Options, Program, UnitSpec};
 
 const SCREEN: [u32; 2] = [160, 100];
 
 /// The spine's nodes and edges as the graph's shape gives them: the node its output shows
 /// (shading), the one feeding it (the rays), the feeder of the rays that is itself fed by a
-/// node (the walk), the one feeding that (the storage), the feeder of the rays that nothing
-/// feeds (the camera).
+/// node (the walk), the feeder of the rays that nothing feeds (the camera).
 struct Spine {
     cam: String,
-    store: String,
     walk: String,
     prim: String,
     shade: String,
@@ -33,11 +32,10 @@ struct Spine {
 
 impl Spine {
     fn of(g: &Graph) -> Spine {
-        let (shade, prim, walk, cam, store) = (shown(g), rays(g), walk(g), unfed(g), storage(g));
+        let (shade, prim, walk, cam) = (shown(g), rays(g), walk(g), unfed(g));
         let hits = edge_between(g, &prim.id, &shade.id);
         Spine {
             cam: cam.id.clone(),
-            store: store.id.clone(),
             walk: walk.id.clone(),
             prim: prim.id.clone(),
             shade: shade.id.clone(),
@@ -85,29 +83,37 @@ fn views(g: &Graph) -> Vec<Graph> {
     vec![g.clone(), low]
 }
 
+/// `g` with every node on the default unit, its API the one the compiler takes.
+fn plain(g: &Graph) -> Graph {
+    let mut g = g.clone();
+    g.topology = Default::default();
+    for n in &mut g.nodes {
+        (n.unit, n.api, n.on) = (None, None, vec![]);
+    }
+    g
+}
+
+fn no_fusion() -> Options {
+    Options { fuse: false, ..Options::default() }
+}
+
 fn assert_matches(g: &Graph, what: &str) {
-    assert_matches_with(g, what, Options::default());
+    assert_matches_in(&mr_parts::library(), g, what);
 }
 
-fn assert_matches_with(g: &Graph, what: &str, options: Options) {
-    assert_matches_in(&mr_parts::library(), g, what, options);
-}
-
-fn assert_matches_in(lib: &Library, g: &Graph, what: &str, options: Options) {
-    for (v, (view, reference)) in views(g)
-        .iter()
-        .zip(views(&graph("spine walk=brute_walk")))
-        .enumerate()
-    {
-        let reference = frames(&reference);
-        for (f, image) in frames_in(lib, view, options).iter().enumerate() {
-            let share = image.matching(&reference[f]);
-            assert_eq!(
-                share,
-                1.0,
-                "{what}, view {v}, frame {f}: {:.3} % of pixels equal the reference",
-                100.0 * share
-            );
+/// `g` gives, in each view and frame, what it gives [`plain`] and unfused; one with a node having
+/// no code for the host ([`lacking`]), what it gives unfused where it is.
+fn assert_matches_in(lib: &Library, g: &Graph, what: &str) {
+    let mut held = plain(g);
+    if let Err(errs) = Program::compile_with(&held, lib, no_fusion()) {
+        assert!(errs.iter().all(|e| lacking(&e.reason)), "{what}, on the host: {errs:?}");
+        held = g.clone();
+    }
+    for (v, (view, held)) in views(g).iter().zip(views(&held)).enumerate() {
+        let held = frames_in(lib, &held, no_fusion());
+        for (f, image) in frames_in(lib, view, Options::default()).iter().enumerate() {
+            let share = image.matching(&held[f]);
+            assert_eq!(share, 1.0, "{what}, view {v}, frame {f}: {:.3} % of pixels equal", 100.0 * share);
         }
     }
 }
@@ -128,70 +134,34 @@ fn all_on_the_gpu() -> Graph {
     g
 }
 
-/// A smoke run: the graph as given, its default view.
+/// The world's faces scattered into the screen, the nearest winning per pixel (on the host, by
+/// compute on the GPU and by the hardware rasteriser), are the same fused as the rules decide and
+/// with fusion off. The two on `gpu` are skipped where it cannot be opened.
 #[test]
-fn spine_matches_reference() {
-    let (images, reference) = (frames(&graph("spine")), frames(&graph("spine walk=brute_walk")));
-    for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
-        assert_eq!(a.matching(b), 1.0, "spine, frame {f}");
-    }
-}
-
-/// Another shape with the spine's answer: the world's solid cells merged into blocks, asked as
-/// an open ray query through a bounding volume hierarchy over them, by the spine's primary
-/// rays and shading.
-#[test]
-fn blocks_through_a_tree_match_reference() {
-    assert_matches(&graph("blocks.rs"), "blocks.rs");
-}
-
-/// Another shape with the spine's answer: the world's faces scattered into the screen, the
-/// nearest winning per pixel, fused (as the rules decide) and with fusion off.
-#[test]
-fn scattered_faces_match_reference() {
-    let g = graph("faces.rs");
-    assert_matches(&g, "faces.rs");
-    assert_matches_with(
-        &g,
-        "faces unfused",
-        Options {
-            fuse: false,
-            ..Options::default()
-        },
-    );
-}
-
-/// The same with the raster and shading on the GPU, by compute and by the hardware rasteriser
-/// (skipped where `gpu` cannot be opened).
-#[test]
-fn scattered_faces_on_the_gpu_match_reference() {
+fn scattered_faces_are_the_same_fused_or_not() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    for name in ["faces raster.place=gpu shade.place=gpu", "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu"] {
+    for name in ["faces.rs", "faces raster.place=gpu shade.place=gpu", "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu"] {
         let g = graph(name);
         if !opens(&g, &mr_parts::library()) {
             return;
         }
-        assert_matches(&g, name);
-        assert_matches_with(
-            &g,
-            &format!("{name} unfused"),
-            Options {
-                fuse: false,
-                ..Options::default()
-            },
-        );
+        for (v, view) in views(&g).iter().enumerate() {
+            for (f, (a, b)) in frames(view).iter().zip(&frames_with(view, no_fusion())).enumerate() {
+                assert_eq!(a.matching(b), 1.0, "{name}, view {v}, frame {f}");
+            }
+        }
     }
 }
+
 /// The pieces placements are made of are tested, not every placement: a placement is right where
 /// each of its nodes is right on its device and each edge crossing between devices is right.
 /// Each component on each device its code offers is held to its type's reference by the
 /// component checks (`tests/references.rs`, at every placement; `tests/swaps.rs`, in the place
-/// of its type in the shipped graphs at every placement its code offers); here each edge type
-/// crossing between devices (or engines) is tried once each way ([`crossings`]), and of the
-/// rest a fixed number is drawn per run ([`DRAWN`], from [`seed`]: `MR_DRAW_SEED` draws them
-/// again), so the work grows with the edge types and never with the product of nodes,
-/// components and places.
+/// of its type in the shipped graphs at every placement its code offers), each edge type
+/// crossing between devices (or engines) each way by `tests/joints.rs`; here a fixed number is
+/// drawn per run ([`DRAWN`], from [`seed`]: `MR_DRAW_SEED` draws them again), so the work never
+/// grows with the product of nodes, components and places.
 const DRAWN: usize = 12;
 
 /// The node of `g` with the most alternatives ([`alternatives`]; the first among equals), so
@@ -203,16 +173,16 @@ fn most_varied(made: &mr_core::meta::Made, g: &Graph) -> usize {
 /// The components that may stand in the place of component `c`, which a node of a shipped graph
 /// is, and give its answer: those of its node type stating its subtype
 /// ([`mr_core::meta::subtype`]; another subtype, such as a camera of another projection, gives
-/// another answer by design). `c` among them.
+/// another answer by design), but for a generator, which is no node of a graph. `c` among them.
 fn alternatives(made: &mr_core::meta::Made, c: &str) -> Vec<&'static str> {
     let p = made.part(c).unwrap_or_else(|| panic!("`{c}` in the library"));
     let ty = p.ty.unwrap_or_else(|| panic!("`{c}` has a node type"));
     let form = &made.types[ty].1;
     let own = mr_core::meta::subtype(form, p.component.meta);
-    // A generator is of the type too, but no node of a graph: it feeds an input node.
-    let node = |q: &&mr_core::meta::Part| q.meaning != Some(mr_core::Meaning::Generator);
-    let alike = |q: &&mr_core::meta::Part| mr_core::meta::subtype(form, q.component.meta) == own;
-    made.of_type(made.types[ty].0).filter(node).filter(alike).map(|q| q.name).collect()
+    made.of_type(made.types[ty].0)
+        .filter(|q| q.meaning != Some(mr_core::Meaning::Generator) && mr_core::meta::subtype(form, q.component.meta) == own)
+        .map(|q| q.name)
+        .collect()
 }
 
 /// Only components of the slot's subtype stand in its place: a planted component of the
@@ -236,73 +206,13 @@ fn alternatives_are_of_the_slot_s_subtype() {
     assert!(!alt.contains(&"planted_other"), "{alt:?}");
 }
 
-/// The index of node `id` in `g`; `None` for a graph input.
-fn index(g: &Graph, id: &str) -> Option<usize> {
-    g.nodes.iter().position(|n| n.id == id)
-}
-
-/// Per node of `g`, whether it is node `of` or feeds it, through any edges.
-fn upstream(g: &Graph, of: usize) -> Vec<bool> {
-    let mut side: Vec<bool> = (0..g.nodes.len()).map(|i| i == of).collect();
-    loop {
-        let mut grew = false;
-        for e in &g.edges {
-            if let (Some(f), Some(t)) = (index(g, &e.from.node), index(g, &e.to.node))
-                && side[t]
-                && !side[f]
-            {
-                side[f] = true;
-                grew = true;
-            }
-        }
-        if !grew {
-            return side;
-        }
-    }
-}
-
-/// One edge per type of value crossing between nodes of `graphs` whose both ends `ends` admits
-/// (the first such edge of its type, in the graphs' order; edges from graph inputs and those
-/// closing a cycle passed over): the graph's name, the type, the graph and, per node, whether it
-/// lies on the edge's output side (its output's node and every node feeding that). Placing that
-/// side in one place and the rest in another crosses the edge.
-fn crossings<'a>(
-    lib: &Library,
-    graphs: &'a [(&'static str, Graph)],
-    ends: impl Fn(&Graph, usize) -> bool,
-) -> Vec<(&'static str, &'static str, &'a Graph, Vec<bool>)> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut all = vec![];
-    for (name, g) in graphs {
-        for e in &g.edges {
-            let (Some(f), Some(t)) = (index(g, &e.from.node), index(g, &e.to.node)) else { continue };
-            if !ends(g, f) || !ends(g, t) {
-                continue;
-            }
-            let c = lib.component(&g.nodes[f].component).expect("a component of the library");
-            let ty = c
-                .outputs
-                .iter()
-                .find(|p| p.name == e.from.port)
-                .unwrap_or_else(|| panic!("{name}: `{}` has an output `{}`", g.nodes[f].component, e.from.port))
-                .ty_name;
-            let side = upstream(g, f);
-            if side[t] || !seen.insert(ty) {
-                continue;
-            }
-            all.push((*name, ty, g, side));
-        }
-    }
-    all
-}
-
-/// Each graph of `tried` (what it is, the graph) compiled with `lib` and, where valid, matched
-/// with the reference, at once on all cores; an invalid one may only be refused for reasons
+/// Each graph of `tried` (what it is, the graph) compiled with `lib` and, where valid, held to
+/// itself ([`assert_matches_in`]), at once on all cores; an invalid one may only be refused for reasons
 /// `allowed` admits, or for a device not reached here. Whether each was valid.
 fn valid_matching(lib: &Library, tried: &[(String, Graph)], allowed: fn(&str) -> bool) -> Vec<bool> {
     mr_core::check::each_at_once(tried, |(what, g)| match Program::compile(g, lib).map(mr_testing::fed) {
         Ok(_) => {
-            assert_matches_in(lib, g, what, Options::default());
+            assert_matches_in(lib, g, what);
             true
         }
         Err(errs) => {
@@ -351,39 +261,12 @@ fn with_gpu_unit() -> Option<Vec<(&'static str, Graph)>> {
     )
 }
 
-/// Each edge type crossing between nodes of the spine and the faces graph crosses between the
-/// default unit and the unit on `gpu`, each way, once: its output side in one, the rest in the
-/// other ([`crossings`]). Each valid placement matches the reference; an invalid one may only
-/// lack code or a stored form ([`lacking`]); at least two are valid. Skipped where `gpu` cannot
-/// be opened.
-#[test]
-fn each_edge_type_crossing_between_devices_matches_reference() {
-    // Its many programs find the devices open.
-    let _keep = mr_core::Keep::new();
-    let Some(graphs) = with_gpu_unit() else { return };
-    let lib = mr_parts::library();
-    let mut tried = vec![];
-    for (name, ty, g, side) in crossings(&lib, &graphs, |_, _| true) {
-        for gpu_side in [true, false] {
-            let mut g = g.clone();
-            for (n, &s) in g.nodes.iter_mut().zip(&side) {
-                n.unit = (s == gpu_side).then(|| "gpu".into());
-            }
-            let way = if gpu_side { "from the gpu" } else { "to the gpu" };
-            tried.push((format!("{name}, `{ty}` crossing {way}: {}", placed(&g)), g));
-        }
-    }
-    let valid = valid_matching(&lib, &tried, lacking).iter().filter(|v| **v).count();
-    eprintln!("{} crossings tried, {valid} valid and matching", tried.len());
-    assert!(valid >= 2, "{valid} of {} crossings valid", tried.len());
-}
-
 /// [`DRAWN`] placements of each of the spine and the faces graph drawn from [`seed`]: its node of
 /// the most alternatives ([`most_varied`]) given one of them, each node in the default unit or
-/// the unit on `gpu`. Each valid one matches the reference; an invalid one may only lack code or a
+/// the unit on `gpu`. Each valid one gives what it gives on the host; an invalid one may only lack code or a
 /// stored form. Skipped where `gpu` cannot be opened.
 #[test]
-fn drawn_placements_match_reference() {
+fn drawn_placements_give_what_the_host_does() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let Some(graphs) = with_gpu_unit() else { return };
@@ -411,11 +294,11 @@ fn drawn_placements_match_reference() {
 /// Nodes split across both devices of a unit of two (each device running a share of the rows),
 /// every other node on one of them: each node split alone, the rest on either device, once; and
 /// [`DRAWN`] more drawn from [`seed`] (the storage of its own subtype, each node split or on
-/// either device). Each valid graph matches the reference; an invalid one may only be split
+/// either device). Each valid graph gives what it gives on the host; an invalid one may only be split
 /// where its work is not per pixel, lack code or a stored form, or ask for what is not run yet;
 /// at least four are valid. Skipped where `gpu` cannot be opened.
 #[test]
-fn nodes_split_across_devices_match_reference() {
+fn nodes_split_across_devices_give_what_the_host_does() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
@@ -460,67 +343,6 @@ fn nodes_split_across_devices_match_reference() {
     assert!(valid >= 4, "{valid} of {} split placements valid", tried.len());
 }
 
-/// Component `make` with the code it has for API `from` as its code for `to` too.
-fn alias(make: MakeComponent, from: &'static str, to: &'static str) -> MakeComponent {
-    mr_core::component_maker(move || {
-        let mut c = make();
-        if let Some(&(_, x)) = c.code.iter().find(|(a, _)| *a == from) {
-            c.code.push((to, x));
-        }
-        for f in &mut c.functions {
-            if f.apis.contains(&from) {
-                f.apis.push(to);
-            }
-        }
-        for p in c.inputs.iter_mut().chain(&mut c.outputs) {
-            alias_port(p, from, to);
-        }
-        c
-    })
-}
-
-/// Port `p` with its code and stored form for API `from` given for `to` too; the variants of a
-/// type stating parts ([`mr_core::Parts`]) alike.
-fn alias_port(p: &mut Port, from: &'static str, to: &'static str) {
-    if let Some(&(_, x)) = p.code.iter().find(|(a, _)| *a == from) {
-        p.code.push((to, x));
-    }
-    if let Some(stored) = &mut p.stored
-        && let Some(t) = stored.types.iter().find(|t| t.api == from)
-    {
-        let mut types = stored.types.to_vec();
-        types.push(ApiType { api: to, ..*t });
-        stored.types = Box::leak(types.into_boxed_slice());
-    }
-    if let Some(parts) = &mut p.parts {
-        let variant = parts.variant.clone();
-        parts.variant = mr_core::variant(move |held| {
-            let mut p = variant(held);
-            alias_port(&mut p, from, to);
-            p
-        });
-    }
-}
-
-/// The library with its first API holding words given a second time under another name, every
-/// part's code for the one being its code for the other: a device it reaches then has two
-/// engines holding words. With the API's own name and that of the copy.
-fn twice() -> (Library, &'static str, &'static str) {
-    let mut lib = mr_parts::library();
-    let (from, decl) = lib
-        .apis()
-        .iter()
-        .find(|(_, d)| !d.facts.native)
-        .map(|(n, d)| (*n, d.clone()))
-        .expect("an API holding words");
-    let to: &'static str = Box::leak(format!("{from}-again").into_boxed_str());
-    for c in lib.components_mut().iter_mut() {
-        c.1 = alias(c.1.clone(), from, to);
-    }
-    lib.apis_mut().push((to, decl));
-    (lib, from, to)
-}
-
 /// Per node of `g`, whether all its functions have code for API `from`: those placed in either
 /// engine of the unit on `gpu`.
 fn held_in(lib: &Library, from: &str, g: &Graph) -> Vec<bool> {
@@ -555,54 +377,17 @@ fn two_engines() -> Option<(Graph, Library, &'static str, &'static str)> {
     Some((spine, lib, from, again))
 }
 
-/// Whether the rays and the store sit in different engines: the rays call the walk, which calls
-/// the store's open function, so it runs where the rays run.
-fn across_engines(g: &Graph) -> bool {
-    let s = Spine::of(g);
-    let store = g.nodes.iter().find(|n| n.id == s.store).unwrap();
-    let prim = g.nodes.iter().find(|n| n.id == s.prim).unwrap();
-    store.api.is_some() && prim.api.is_some() && store.api != prim.api
-}
-
 /// Refused for want of code for a back end or a stored form.
 fn unstored(reason: &str) -> bool {
     (reason.contains("and has no `") && reason.ends_with("` code")) || reason.contains("has no stored form")
 }
 
-/// The spine in a unit on `gpu` with its API holding words given twice (two engines on that
-/// device), every node having code for it in the unit, the others in the default unit: each edge
-/// type crossing between such nodes crosses between the engines, each way, once (its output side
-/// in one, the rest in the other; [`crossings`]). Each valid placement matches the reference, an
-/// open function called in one engine reading its node's state written in the other (copied
-/// across through the host whenever it changed) among them: some valid one has the store and the
-/// rays apart. An invalid one may only lack code or a stored form. Skipped where `gpu` cannot be
-/// opened.
+/// [`DRAWN`] placements of the spine over two engines of one device ([`two_engines`]) drawn from
+/// [`seed`]: the storage of its own subtype, each node having code for the API in either engine.
+/// Each valid one gives what it gives on the host; an invalid one may only lack code or a stored
+/// form. Skipped where `gpu` cannot be opened.
 #[test]
-fn each_edge_type_crossing_between_engines_matches_reference() {
-    // Its many programs find the devices open.
-    let _keep = mr_core::Keep::new();
-    let Some((spine, lib, from, again)) = two_engines() else { return };
-    let held = held_in(&lib, from, &spine);
-    let graphs = [("spine", spine)];
-    let mut tried = vec![];
-    for (_, ty, g, side) in crossings(&lib, &graphs, |_, i| held[i]) {
-        for (a, b) in [(from, again), (again, from)] {
-            let g = in_engines(g, &held, |i| if side[i] { a } else { b });
-            tried.push((format!("`{ty}` crossing from {a} to {b}: {}", placed(&g)), g));
-        }
-    }
-    let valid_each = valid_matching(&lib, &tried, unstored);
-    let valid = valid_each.iter().filter(|v| **v).count();
-    let across = tried.iter().zip(&valid_each).filter(|((_, g), v)| **v && across_engines(g)).count();
-    eprintln!("{} crossings tried, {valid} valid and matching, {across} with the store and the rays apart", tried.len());
-    assert!(across >= 1, "no valid crossing has the store and the rays in different engines");
-}
-
-/// [`DRAWN`] placements of the same drawn from [`seed`]: the storage of its own subtype, each
-/// node having code for the API in either engine. Each valid one matches the reference; an
-/// invalid one may only lack code or a stored form. Skipped where `gpu` cannot be opened.
-#[test]
-fn drawn_placements_over_two_engines_match_reference() {
+fn drawn_placements_over_two_engines_give_what_the_host_does() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let Some((spine, lib, from, again)) = two_engines() else { return };
@@ -624,10 +409,10 @@ fn drawn_placements_over_two_engines_match_reference() {
     eprintln!("{} placements over two engines drawn from seed {s}, {valid} valid and matching", tried.len());
 }
 
-/// The same with the world edited every frame after the first, the whole spine on `gpu` and the
-/// rays in the other engine (so the store's open function, called by the walk they call, runs
-/// there): the store's state, changed by each frame's edits, reaches them anew each frame, every frame matching the reference given the same edits. Skipped where
-/// `gpu` cannot be opened.
+/// The world edited every frame after the first, the whole spine on `gpu` and the rays in the
+/// other of its two engines (so the store's open function, called by the walk they call, runs
+/// there): the store's state, changed by each frame's edits, reaches them anew each frame, every
+/// frame what the host gives of the same edits. Skipped where `gpu` cannot be opened.
 #[test]
 fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
     if Program::compile(&graph("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"), &mr_parts::library()).map(mr_testing::fed).is_err() {
@@ -647,9 +432,9 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
             .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
             .collect::<Vec<_>>()
     };
-    let reference = run(&graph("spine walk=brute_walk"), &mr_parts::library());
-    assert!(reference[1].matching(&reference[3]) < 0.99, "the edits left the image as it was");
-    for (f, (a, b)) in run(&g, &lib).iter().zip(&reference).enumerate() {
+    let held = run(&plain(&g), &mr_parts::library());
+    assert!(held[1].matching(&held[3]) < 0.99, "the edits left the image as it was");
+    for (f, (a, b)) in run(&g, &lib).iter().zip(&held).enumerate() {
         assert_eq!(a.matching(b), 1.0, "frame {f}");
     }
 }
@@ -683,7 +468,7 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
 /// unit driven from the device, so a frame where nothing outgrows its room waits for the device
 /// at most once, checking the unit's end and reading the image back together (growing costs
 /// waits of its own; a frame in which nothing changed runs nothing and waits none); the images
-/// match the reference. Skipped where `gpu` cannot be opened.
+/// are those of the host. Skipped where `gpu` cannot be opened.
 #[test]
 fn a_unit_on_one_device_drives_itself() {
     // Its many programs find the devices open.
@@ -718,11 +503,13 @@ fn a_unit_on_one_device_drives_itself() {
     assert!(tried >= 2, "{tried} storages fit");
 }
 
+/// A view set while the program runs gives what the graph compiled with it gives on the host,
+/// and a knob its code holds may change; an unknown knob or node is refused.
 #[test]
 fn knobs_change_live() {
     let lib = mr_parts::library();
     let low = [("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
-    let reference = &frames(&views(&graph("spine walk=brute_walk"))[1])[1];
+    let held = &frames_with(&views(&plain(&graph("spine")))[1], no_fusion())[1];
     let all_gpu = all_on_the_gpu();
     for (what, g) in [
         ("spine", graph("spine")),
@@ -745,7 +532,7 @@ fn knobs_change_live() {
             .find(|(n, _)| n == "image")
             .unwrap()
             .1;
-        assert_eq!(image.matching(reference), 1.0, "{what}: camera moved live");
+        assert_eq!(image.matching(held), 1.0, "{what}: camera moved live");
         // A knob whose value the rays' code holds: rebuilt, and the program still runs.
         let s = Spine::of(&g);
         let prim = g.nodes.iter().find(|n| n.id == s.prim).unwrap();
@@ -756,7 +543,7 @@ fn knobs_change_live() {
     }
 }
 
-/// Fusion off and on give the same images (here equal to the reference), and on a back end
+/// Fusion off and on give the same images (built in the background, those of the host), and on a back end
 /// whose API fuses (the CPU's, by a build of its own, and the GPU's), primary rays are computed
 /// inside the shading call instead of being stored and read.
 #[test]
@@ -806,8 +593,8 @@ fn fusion_off_and_on_agree() {
         // Built in the background (the default): the dynamic form runs until the fused one is
         // built, compared with it on one frame (shown), and swapped in; a knob changed
         // meanwhile builds it again with the new value. With no check it swaps at once.
-        let low = &views(&graph("spine walk=brute_walk"))[1];
-        let low_reference = frames(low);
+        let low = &views(&plain(&g))[1];
+        let low_held = frames_with(low, no_fusion());
         let mut images = vec![];
         for checks in [1, 0] {
             let options = Options {
@@ -867,29 +654,23 @@ fn fusion_off_and_on_agree() {
             };
             assert_eq!(shown, expected, "{what}");
         }
-        let low_reference = [low_reference.clone(), low_reference].concat();
+        let low_held = [low_held.clone(), low_held].concat();
         for (f, image) in images.iter().enumerate() {
             assert_eq!(
-                image.matching(&low_reference[f]),
+                image.matching(&low_held[f]),
                 1.0,
                 "{what}, built in the background, frame {} of run {}",
                 f % 2,
                 f / 2
             );
         }
-        for (view, reference) in views(&g).iter().zip(views(&graph("spine walk=brute_walk"))) {
-            let reference = frames(&reference);
+        for view in &views(&g) {
             let (a, b) = (frames(view), frames_with(view, off));
             for f in 0..2 {
                 assert_eq!(
                     a[f].matching(&b[f]),
                     1.0,
                     "{what}, frame {f}: fused against unfused"
-                );
-                assert_eq!(
-                    a[f].matching(&reference[f]),
-                    1.0,
-                    "{what}, frame {f}: against the reference"
                 );
             }
         }

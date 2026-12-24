@@ -1,7 +1,6 @@
-//! The reference renderer: reference components only (the camera, the cells kept from the world's
-//! changes and each ray met with the nearest, each pixel's camera ray asked, a colour per
-//! material under the world's lights). Its input and output nodes are the pipelines' it checks, by name and type: a
-//! pipeline compiled is fed with it through them and its outputs compared with these.
+//! The reference components as a renderer of their own: reference components only (the camera, the
+//! cells kept from the world's changes and each ray met with the nearest, each pixel's camera ray
+//! asked, a colour per material under the world's lights).
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

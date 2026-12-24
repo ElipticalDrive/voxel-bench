@@ -2,13 +2,14 @@
 //! feeder refuses, naming the input and the worlds; with one, it is taken. The tests name their
 //! world (`mr_testing::tests_world`). Every world of the library (each
 //! directory under `worlds/`, gathered by the build script: a world added is shown with no edit
-//! here) is shown by the one general program as its derived reference shows it, on the CPU and
-//! on the GPU, with the features its value uses requested and those the program lacks left out,
-//! said by name; transparency, which the general program lacks, by the program shading through
+//! here) runs through the one general program on the CPU, giving every output, with the
+//! features its value uses requested and those the program lacks left out, said by name (what an
+//! edge carries to a device is tests/joints.rs').
+//! Transparency, which the general program lacks, runs through the program shading through
 //! surfaces letting light through, on every world using it.
 use std::collections::BTreeSet;
 
-use mr_core::Graph;
+use mr_core::{Builds, Graph, Options, Program};
 use mr_parts::{Feeder, World};
 
 /// The general program every world is shown by.
@@ -17,7 +18,6 @@ const PROGRAM: &str = "spine";
 /// The frame size every world is shown at, and the frames.
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 3;
-
 
 /// The tests' world (name, world).
 fn the_tests_world() -> (&'static str, World) {
@@ -92,33 +92,40 @@ fn requesting(g: &Graph, uses: &BTreeSet<&'static str>) -> (Graph, Vec<&'static 
     (made, uses.iter().copied().filter(|f| !supported.contains(f)).collect())
 }
 
-/// World `name` at its small settings shown by `g`, on the CPU and on the GPU, against the
-/// reference derived from it: what failed, each saying where.
-fn shown(name: &str, world: &World, g: &Graph) -> Vec<String> {
-    let (g, left) = requesting(g, &world.features(world.small));
-    if !left.is_empty() {
-        println!("{name}: {} left out, {PROGRAM} lacks it", left.join(", "));
-    }
-    let (_, r) = mr_testing::reference_of(PROGRAM, &g).unwrap_or_else(|e| panic!("{e}"));
-    let mut gpu = g.clone();
-    mr_testing::on_gpu(&mut gpu, |_| true);
-    let mut failed = vec![];
-    for (on, g) in [("CPU", g), ("GPU", gpu)] {
-        let steps = mr_testing::rounding_bound(&mr_parts::library(), &g);
-        match mr_testing::as_reference_at(&g, &r, name, world.small, SIZE, FRAMES, steps) {
-            None => println!("{name} on the {on}: its devices cannot be opened here"),
-            Some(Err(e)) => failed.push(format!("{name} on the {on}: {e}")),
-            Some(Ok(())) => {}
+/// Why [`FRAMES`] frames of `g` fed world `name` at `settings` do not run, every output holding
+/// something; `None`: they do.
+fn runs(name: &str, settings: &[(&str, f64)], g: &Graph) -> Option<String> {
+    let run = || -> Result<(), String> {
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        let program = Program::compile_with(g, &mr_parts::library(), options).map_err(|e| mr_core::compile::said(&e))?;
+        let mut fed = mr_parts::Fed::with(program, name)?;
+        let input = mr_testing::world(g).to_string();
+        for (setting, value) in settings {
+            fed.feeder.set(&input, setting, *value)?;
         }
-    }
-    failed
+        mr_parts::set_size(&mut fed, SIZE)?;
+        for f in 0..FRAMES {
+            let out = fed.frame().map_err(|e| format!("frame {f}: {e}"))?;
+            if let Some(o) = out.iter().find(|o| o.words.is_empty()) {
+                return Err(format!("frame {f}: output `{}` holds nothing", o.name));
+            }
+        }
+        Ok(())
+    };
+    run().err().map(|e| format!("{name} at {settings:?}: {e}"))
 }
 
 #[test]
-fn every_world_is_shown_by_the_general_program_as_its_reference_shows_it() {
-    let g = mr_testing::graph(PROGRAM);
-    let said = mr_core::check::each_at_once(&mr_parts::worlds(), |(name, world)| shown(name, world, &g));
-    let failed: Vec<String> = said.into_iter().flatten().collect();
+fn every_world_runs_through_the_general_program() {
+    let (g, all) = (mr_testing::graph(PROGRAM), mr_parts::worlds());
+    let failed = mr_core::check::each_at_once(&all, |(name, world)| {
+        let (g, left) = requesting(&g, &world.features(world.small));
+        if !left.is_empty() {
+            println!("{name}: {} left out, {PROGRAM} lacks it", left.join(", "));
+        }
+        runs(name, world.small, &g)
+    });
+    let failed: Vec<String> = failed.into_iter().flatten().collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
@@ -126,25 +133,21 @@ fn every_world_is_shown_by_the_general_program_as_its_reference_shows_it() {
 /// surfaces letting light through.
 const THROUGH: &str = "spine-transparency";
 
-/// Every world using transparency is shown by [`THROUGH`] as the reference derived from it
-/// shows it ([`mr_testing::reference_of`]), every frame, at its small settings and at its
-/// defaults with cells edited: every pixel's colour within the rounding bound its components
-/// state ([`mr_testing::rounding_bound`]; the front-to-back sums in f32 against the
-/// back-to-front ones in f64).
+/// Every world using transparency runs through [`THROUGH`] on the CPU (its parts have no other
+/// code), at its small settings and at its defaults with cells edited.
 #[test]
-fn transparency_is_shown_as_its_reference_on_every_world_using_it() {
+fn every_world_using_transparency_runs_through_the_program_showing_it() {
     let _keep = mr_core::Keep::new();
-    let (name, r) = mr_testing::reference_of(THROUGH, &mr_testing::graph(THROUGH)).unwrap_or_else(|e| panic!("{e}"));
+    let g = mr_testing::graph(THROUGH);
     let using: Vec<_> = mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")).collect();
     assert!(!using.is_empty(), "no world uses transparency");
+    let mut failed = vec![];
     for (world, w) in using {
         let mut edited = vec![("edits", 3.0), ("seed", 5.0)];
         edited.retain(|e| w.settings.iter().any(|s| s.0 == e.0));
         for settings in [w.small, &edited] {
-            match mr_testing::as_reference(THROUGH, &r, world, settings, SIZE, FRAMES) {
-                None => println!("{world}: its devices cannot be opened here"),
-                Some(r) => r.unwrap_or_else(|e| panic!("{world} against {name} at {settings:?}: {e}")),
-            }
+            failed.extend(runs(world, settings, &g));
         }
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

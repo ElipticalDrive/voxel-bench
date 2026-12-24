@@ -5,7 +5,6 @@ use std::time::Duration;
 use mr_core::{Asking, BuildWhen, Graph, Status, requested::Judgement};
 
 use crate::{
-    boundary::{Checked, percent},
     describe::{self, Described, Place},
     doc::Item,
     editor::Open,
@@ -146,7 +145,6 @@ pub fn groups(open: &Open, library: &Described, disk: Option<&Disk>) -> Vec<Grou
         told(status, graph, library, &mut out);
     }
     out.extend(disk.map(kept));
-    out.push(check(session.checked(), graph));
     out
 }
 
@@ -165,8 +163,6 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         swap_checks,
         features,
         placement,
-        // Said with the check they set the reference for.
-        stated: _,
         device_names,
         replaced,
         arrived,
@@ -326,34 +322,4 @@ fn kept(disk: &Disk) -> Group {
     };
     let rows = disk.apis.iter().map(row).collect();
     Group::new("kept", "builds kept on disk", &[("API", false), ("builds", true), ("size", true), ("where", false)], rows).said(limit)
-}
-
-/// The last check against the reference.
-fn check(checked: Option<&Checked>, graph: &Graph) -> Group {
-    const CHECK: &[Column] = &[("output", false), ("equal", true), ("of", true), ("share", true), ("difference", false), ("elements", true), ("largest, steps", true)];
-    let mut rows = vec![];
-    let summary = match checked {
-        None => "not made".to_string(),
-        Some(Checked::Done { outputs, kinds, cases, .. }) => {
-            for (o, equal, total) in outputs {
-                let share = Cell { tone: if *total == 0 { Tone::Weak } else if equal == total { Tone::Good } else { Tone::Bad }, ..Cell::new(percent(*equal, *total)) };
-                let head = vec![Cell::at(graph, o), Cell::new(equal.to_string()), Cell::new(total.to_string()), share];
-                let mine = kinds.iter().find(|k| k.0 == *o).map_or(&[][..], |k| &k.1);
-                let none = [Cell::weak("none"), Cell::weak("-"), Cell::weak("-")];
-                if mine.is_empty() {
-                    rows.push(head.iter().cloned().chain(none).collect());
-                }
-                for (i, k) in mine.iter().enumerate() {
-                    let largest = k.largest.map_or(Cell::weak("-"), |n| Cell::new(n.to_string()));
-                    let of = [Cell::new(k.name), Cell::new(k.count.to_string()), largest];
-                    let head = if i == 0 { head.clone() } else { vec![Cell::default(); head.len()] };
-                    rows.push(head.into_iter().chain(of).collect());
-                }
-            }
-            let cases = cases.iter().map(|c| format!("; corner case {c}"));
-            checked.into_iter().map(Checked::to_string).chain(cases).collect()
-        }
-        Some(c) => c.to_string(),
-    };
-    Group::new("check", "check against the reference", CHECK, rows).said(summary)
 }

@@ -43,8 +43,8 @@
 #[path = "given_parts.rs"] mod given_parts;
 #[path = "groups.rs"] mod groups;
 #[path = "guard.rs"] mod guard;
-#[path = "hardware_query.rs"] mod hardware_query;
 #[path = "host.rs"] mod host;
+#[path = "joints.rs"] mod joints;
 #[path = "kept.rs"] mod kept;
 #[path = "knob_ranges.rs"] mod knob_ranges;
 #[path = "late.rs"] mod late;
@@ -62,11 +62,9 @@
 #[path = "open_compiled.rs"] mod open_compiled;
 #[path = "optional.rs"] mod optional;
 #[path = "orientation.rs"] mod orientation;
-#[path = "own_references.rs"] mod own_references;
 #[path = "parts.rs"] mod parts;
 #[path = "picture_files.rs"] mod picture_files;
 #[path = "pictures_sheet.rs"] mod pictures_sheet;
-#[path = "pipeline.rs"] mod pipeline;
 #[path = "place_on_gpu.rs"] mod place_on_gpu;
 #[path = "process.rs"] mod process;
 #[path = "programs.rs"] mod programs;

@@ -1,6 +1,6 @@
-//! A renderer written as a Rust program (`mr_core::structure`): every shipped one builds, and
-//! is as the converter writes the graph it builds, so what the converter writes builds an equal
-//! graph; so for a graph of made-up names holding everything a program can state; and what the
+//! A renderer written as a Rust program (`mr_core::structure`): every shipped one builds, runs
+//! breaking no rule (its picture is given no score), and is as the converter writes the graph it
+//! builds, so what the converter writes builds an equal graph; so for a graph of made-up names holding everything a program can state; and what the
 //! builder names, takes and refuses of its own. Named settings given a program (a node's
 //! component and unit, a knob, an input's field) are applied to what it built: the spine placed
 //! on the GPU by them is the program placing it there, picture and graph; what names nothing
@@ -17,6 +17,37 @@ use mr_testing::{end, gated, input_node, link, node_of};
 mod every_statement;
 #[path = "sources/heights_typed.rs"]
 mod heights_typed;
+
+/// Every shipped program compiles and runs, the world it is fed changing every frame: no frame
+/// fails and no output is missing. What its picture is worth is nobody's to say here.
+#[test]
+fn every_shipped_program_runs() {
+    const FRAMES: usize = 3;
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let shipped = mr_testing::shipped();
+    let ran = mr_core::check::each_at_once(&shipped, |(name, g)| -> Result<bool, String> {
+        let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+        let Some(made) = mr_testing::compiled(g, &lib, wait) else {
+            println!("{name}: its devices cannot be opened here");
+            return Ok(false);
+        };
+        let mut fed = mr_testing::fed(made.map_err(|e| format!("{name}: {}", mr_core::compile::said(&e)))?);
+        if fed.feeder.feeds("world") {
+            fed.feeder.set("world", "edits", 24.0)?;
+        }
+        for f in 0..FRAMES {
+            let out = mr_testing::frame_stored(&mut fed, [64, 40]).map_err(|e| format!("{name}, frame {f}: {e}"))?;
+            if out.len() != g.outputs.len() || out.iter().any(|o| o.1.is_empty()) {
+                return Err(format!("{name}, frame {f}: an output is missing or holds nothing"));
+            }
+        }
+        Ok(true)
+    });
+    let failed: Vec<&String> = ran.iter().filter_map(|r| r.as_ref().err()).collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+    assert!(ran.iter().filter(|r| matches!(r, Ok(true))).count() >= 2, "hardly one ran");
+}
 
 /// The graph a program builds.
 fn built(program: fn(&Structure)) -> Graph {

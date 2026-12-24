@@ -248,10 +248,6 @@ pub struct Graph {
     /// The inputs given none of their providers' optional functions, as if their providers
     /// offered none: a check's run of the same value with them hidden; set by the checks.
     pub unoffered: Vec<End>,
-    /// A reference derived from a pipeline node by node: the corner-case modes each of its nodes
-    /// was set to, as the technique it stands in for is checked ([`crate::check::policy`]); set
-    /// by the checks. None: a graph as given, set where it is checked ([`crate::check::adopt`]).
-    pub derived: Option<crate::check::Adopted>,
     /// Where the program said what is the whole's own: each output by its name
     /// ([`Call::Output`](crate::source::Call), and `Named` where it was given one), and which
     /// unit is the default one (`DefaultUnit`).

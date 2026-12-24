@@ -3,8 +3,8 @@
 A tile per output that goes to the view and per observed edge shown, of every open graph, side
 by side. A tile shows its value scaled to fit, and in its corner: graph, output name and type;
 frames per second and the frame time; the graph's state when it is not plain `runs` (a failure
-whole, with `↻ restart`); what the output leaves out; the share equal to the reference after a
-check; the element under the pointer (each field of it by name and value). O hides these texts.
+whole, with `↻ restart`); what the output leaves out; the element under the pointer (each field of
+it by name and value). O hides these texts.
 
 **Flying.** A click on a tile gives it the keyboard (it says so, with the speed). Its
 keys and gestures are in the table of a tile of the view under [Keys and
@@ -30,6 +30,6 @@ it can also stop observing.
 
 **Observing an edge.** `show in the view` on an edge observes it under a name and gives it a
 tile: the editor's (`observe A.out B.in NAME`, kept with the graph's session, never in the
-program's source), its program compiled anew by its worker of its own structure, no build; what is observed takes no part in the check. On an output
-port it uses an output node or an edge of the port that there is, and adds an output node where
-there is neither.
+program's source), its program compiled anew by its worker of its own structure, no build. On an
+output port it uses an output node or an edge of the port that there is, and adds an output node
+where there is neither.

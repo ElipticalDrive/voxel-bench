@@ -131,8 +131,6 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `write` | `OUTPUT on/off` | whether an output's file is written every frame |
 | `write-one` | `OUTPUT` | write the frame shown to the output's file |
 | `option` | `OPTION VALUE or -` | a compile option |
-| `check` | `on/off/now` | the check after each compile; `now`: of the frame shown |
-| `reference` | `PATH or -` | the reference graph (`-`: the default, derived from the graph) |
 | `describe` | `TEXT` | the graph's description (`\n` ends a line) |
 | `insert` | `TEXT` | paste source lines into the program's source, as pasting does (`\n` ends a line) |
 | `wait` | `N/compiled/SECONDS s` | N frames; until all graphs compiled or failed; that long |

@@ -12,7 +12,6 @@ use mr_core::{
 };
 use mr_parts::{
     Fed, Feeder,
-    image::Image,
     sink::{self, Sink},
 };
 
@@ -44,9 +43,6 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
   multirenderer program GRAPH... [DIR]         the Rust program building each graph, written anew
                                                from the graph (mr_core::structure): to DIR/NAME.rs,
                                                else printed; crates/mr-parts/programs holds them
-  multirenderer compare GRAPH REFERENCE [WxH]  the share of pixels equal to the reference's,
-                                               its corner-case knobs set to the modes GRAPH's
-                                               nodes state where they agree (named)
   multirenderer fly GRAPH... [WxH] [INPUT]     a window showing the outputs live, flying the pose
                                                of input node INPUT (default: the only input of a
                                                type a viewpoint steers), each graph in a worker
@@ -163,28 +159,13 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
   --look=RADIANS (anywhere)                    fly: turned per second an arrow key is held
                                                (default 1.5)
   --speed=LENGTH (anywhere)                    fly: moved per second a move key is held (default 10)
-  --fast=LENGTH (anywhere)                     fly: the same with Shift held (default 40)
-  --no-check (anywhere)                        run and fly: no pipeline checked against the
-                                               reference renderer (default: each renderer's
-                                               checked, its outputs compared with the
-                                               reference's, both fed the same values through
-                                               their input nodes; the comparison printed under
-                                               its name, or why it was not made; fly: the first
-                                               frame after each compile and restart only)
-  --reference=GRAPH (anywhere)                 run and fly: the reference renderer's graph, a
-                                               shipped renderer's name (default: the one derived
-                                               from each pipeline, each of its nodes a reference
-                                               of its type)
-  --reference-for=GRAPH=GRAPH (anywhere)       run and fly: the reference graph one pipeline is
-                                               checked against, GRAPH as given on the command
-                                               line (each pipeline may name its own; the others
-                                               use --reference's or the derived one)";
+  --fast=LENGTH (anywhere)                     fly: the same with Shift held (default 40)";
 
 /// The options each command has: the option as written (`=VALUE` where it takes one), and the
 /// commands it is given to (`worker` is what `run` and `fly` start with every option given).
 const OPTIONS: &[(&str, &[&str])] = &[
-    ("--option=NAME=VALUE", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
-    ("--world=NAME", &["run", "show", "compare", "fly", "time", "readback", "worker"]),
+    ("--option=NAME=VALUE", &["run", "show", "fly", "time", "readback", "worker"]),
+    ("--world=NAME", &["run", "show", "fly", "time", "readback", "worker"]),
     ("--cap=FPS", &["fly", "time", "worker"]),
     ("--want=FPS", &["fly", "time", "worker"]),
     ("--stretch=SECONDS", &["fly", "worker"]),
@@ -193,9 +174,6 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--look=RADIANS", &["fly", "worker"]),
     ("--speed=LENGTH", &["fly", "worker"]),
     ("--fast=LENGTH", &["fly", "worker"]),
-    ("--no-check", &["run", "fly", "worker"]),
-    ("--reference=GRAPH", &["run", "fly", "worker"]),
-    ("--reference-for=GRAPH=GRAPH", &["run", "fly", "worker"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
     ("--frames=N", &["readback"]),
@@ -249,27 +227,6 @@ fn option_help() -> String {
 /// The usage, with the compile options listed.
 fn usage() -> String {
     USAGE.replace("@OPTIONS@", &option_help())
-}
-
-/// Whether `--no-check` was given.
-fn no_check() -> bool {
-    std::env::args().any(|a| a == "--no-check")
-}
-
-/// The reference graph named for the pipeline given as `graph`, an explicit override of the one
-/// derived from the pipeline ([`mr_parts::pipeline::reference_of`]): the one named for it
-/// (`--reference-for=GRAPH=GRAPH`), else `--reference=GRAPH`; `None` where none is named.
-fn named_reference(graph: &str) -> Option<String> {
-    let args: Vec<String> = std::env::args().collect();
-    let named = |prefix: &str, f: &dyn Fn(&str) -> Option<String>| args.iter().find_map(|a| a.strip_prefix(prefix).and_then(f));
-    named("--reference-for=", &|rest| rest.rsplit_once('=').filter(|(g, _)| *g == graph).map(|(_, p)| p.to_string()))
-        .or_else(|| named("--reference=", &|p| Some(p.to_string())))
-}
-
-/// The reference renderer's graph for the pipeline given as `graph`, as said: the one named
-/// for it ([`named_reference`]), else the one derived from it.
-fn reference(graph: &str) -> String {
-    named_reference(graph).unwrap_or_else(|| format!("{graph}'s derived reference"))
 }
 
 /// A renderer of the graph named `name`, isolated by a worker process: this program run again
@@ -432,12 +389,6 @@ fn compile_timed(name: &str, timed: bool) -> Result<(Graph, Program), Unmade> {
     Ok((made.graph, program))
 }
 
-/// `graph`, named `path`, compiled with the options given (its settings are those of the
-/// structure it was made of).
-fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
-    compile_in(path, graph, &mr_parts::library(), options()?.time_functions)
-}
-
 /// `graph`, named `path`, compiled with `library`, each function and part of a frame timed when
 /// `timed`.
 fn compile_in(path: &str, graph: &Graph, library: &Library, timed: bool) -> Result<Program, Unmade> {
@@ -517,53 +468,6 @@ fn sized_program(mut program: Program, size: Option<[u32; 2]>) -> Result<Fed, St
     }
     let feeder = feeder(&program.inputs())?;
     Ok(Fed::of(program, feeder))
-}
-
-/// The reference renderer's graph for the pipeline `pipeline` ([`reference`]), unless `--no-check`
-/// was given; when there is none, why is said and there is no check.
-fn reference_graph(pipeline: &str) -> Option<Graph> {
-    if no_check() {
-        return None;
-    }
-    let made = match named_reference(pipeline) {
-        Some(named) => graph(&named),
-        None => graph(pipeline).and_then(|g| {
-            mr_parts::pipeline::reference_of(&mr_parts::library(), &g).map_err(|e| format!("{pipeline}: {e}"))
-        }),
-    };
-    match made {
-        Ok(r) => Some(r),
-        Err(e) => {
-            eprintln!("pipeline check: not made: {e}");
-            None
-        }
-    }
-}
-
-/// Says how the renderer `name`'s pipeline compared with the reference renderer, or why it was
-/// not checked.
-fn report(name: &str, check: &Result<mr_parts::pipeline::Check, String>) {
-    match check {
-        Ok(c) => println!("{name}: pipeline check against {}: {}", reference(name), c.said()),
-        Err(why) => eprintln!("{name}: pipeline check against {}: {why}", reference(name)),
-    }
-}
-
-fn frame(path: &str, mut fed: Fed, size: Option<[u32; 2]>) -> Result<Vec<(String, Image)>, String> {
-    let outputs = fed.frame().map_err(|f| format!("{path}: {f}"))?;
-    Ok(images(path, &outputs, size))
-}
-
-/// The outputs an observer shows, as images; names the others.
-fn images(path: &str, outputs: &[Output], size: Option<[u32; 2]>) -> Vec<(String, Image)> {
-    let mut shown = vec![];
-    for o in outputs {
-        match mr_parts::show(o, size) {
-            Some(image) => shown.push((o.name.clone(), image)),
-            None => eprintln!("{path}: output `{}` not shown: no observer of {} (or no grid it was written over)", o.name, o.ty),
-        }
-    }
-    shown
 }
 
 /// Says why fused code could not be built, if it could not (the program runs on unfused).
@@ -925,10 +829,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
                 Ok(windowed)
             };
-            // Every renderer started (compiling in its own worker process) before any is waited
-            // for; each checked here against the reference renderer, given the values it was
-            // given.
-            let references: Vec<_> = paths.iter().map(|p| reference_graph(p)).collect();
+            // Every renderer started (compiling in its own worker process) before any is waited for.
             let renderers = paths
                 .iter()
                 .map(|p| isolated(p))
@@ -936,26 +837,19 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut asked = vec![];
             for p in paths {
                 let mut inputs = sized(p, s);
-                let graph = match graph(p) {
-                    Ok(graph) => {
-                        inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
-                        graph
-                    }
-                    // Its renderer fails for the same reason.
-                    Err(_) => Graph::default(),
-                };
-                asked.push((graph, inputs));
+                // One that is none: its renderer fails for the same reason.
+                if let Ok(graph) = graph(p) {
+                    inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
+                }
+                asked.push(inputs);
             }
-            let asked: Vec<_> = renderers.iter().zip(&asked).zip(&references).map(|((r, (g, i)), c)| (&**r, g, i.clone(), c.as_ref())).collect();
-            let shown = mr_parts::pipeline::side_by_side_each(&asked);
+            // Every frame is asked for before any is waited for.
+            let replies: Vec<_> = renderers.iter().zip(asked).map(|(r, inputs)| r.shoot_with(vec![], inputs, true)).collect();
             let mut failed = vec![];
             let mut windowed = vec![];
             let one = paths.len() == 1;
-            for (((r, shown), stem), path) in renderers.into_iter().zip(shown).zip(stems(paths)).zip(paths) {
-                if let Some(check) = &shown.check {
-                    report(r.name(), check);
-                }
-                match shown.outputs {
+            for (((r, reply), stem), path) in renderers.into_iter().zip(replies).zip(stems(paths)).zip(paths) {
+                match reply.wait().and_then(|shot| shot.outputs) {
                     Ok(outputs) => {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
@@ -974,8 +868,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if !windowed.is_empty() {
                 let (flown, names) = windowed.into_iter().unzip();
                 eprintln!("{}", window::KEYS);
-                // Checked above; again after a restart.
-                window::fly(flown, s, None, Some(names), references, false)?;
+                window::fly(flown, s, None, Some(names))?;
             }
             if !failed.is_empty() {
                 return Err(format!("failed: {}", failed.join(", ")));
@@ -983,8 +876,8 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         // This program run as a worker process: serves the renderer of the shipped program whose
         // name it is handed (by the editor; by `run` and `fly`, the one named on its line too),
-        // or a graph handed with it (a reference), compiled with the library that program
-        // assembles and the options given.
+        // or a graph handed with it (as the editor changed it), compiled with the library that
+        // program assembles and the options given.
         Some("worker") if args.len() <= 2 && worker::asked_to_serve() => {
             let given = |name: &str, graph: &Graph| -> Result<Program, Unmade> {
                 let made = shipped(name)?.assembled().map_err(|e| format!("{name}: {e}"))?;
@@ -1069,21 +962,6 @@ fn run(args: &[String]) -> Result<(), String> {
             program.finish_builds();
             builds(&program, "// ");
         }
-        Some("compare") if args.len() >= 3 => {
-            let s = size(args.get(3))?;
-            let pipeline = compile_sized(&args[1], s)?;
-            let reference = graph(&args[2])?;
-            let (reference, cases) = mr_core::check::adopt(&mr_parts::library(), &pipeline.stated(), &reference);
-            let reference = compile_graph(&args[2], &reference).map_err(|u| u.text)?;
-            for line in cases.lines() {
-                println!("corner case {line}");
-            }
-            let a = frame(&args[1], pipeline, s)?;
-            let b = frame(&args[2], sized_program(reference, s)?, s)?;
-            for ((name, x), (_, y)) in a.iter().zip(&b) {
-                println!("{name}: {:.4} % of pixels equal", 100.0 * x.matching(y));
-            }
-        }
         Some("fly") if args.len() >= 2 => {
             let (paths, rest) = graphs(&args[1..]);
             let mut flown = vec![];
@@ -1093,7 +971,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 flown.push((graph, isolated(path)?, fed));
             }
             eprintln!("{}", window::KEYS);
-            window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None, paths.iter().map(|p| reference_graph(p)).collect(), true)?;
+            window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None)?;
         }
         Some("time") if args.len() >= 2 => {
             let mut program = compile_sized(&args[1], size(args.get(2))?)?;

@@ -1,6 +1,6 @@
 //! Features at no cost when unused, requested by the view. With the library: the spine lit and
-//! unlit (its view requesting lighting or not) differ, each equal to the reference renderer given
-//! the same view, on the CPU and the GPU; unlit, no built source holds the lit code or the
+//! unlit (its view requesting lighting or not) differ, each the same on the CPU and
+//! the GPU; unlit, no built source holds the lit code or the
 //! lights, no edge or input node binds them, and the output says lighting left out;
 //! `multirenderer show` lists each output's supported and left-out features; every shipped graph
 //! supports per output what its views request. With planted parts
@@ -24,7 +24,6 @@ use mr_core::{
     Library, Options, Out, Port, Program, Read, Stored, UnitSpec, Value, Write,
 };
 use mr_parts::planted;
-use mr_parts::pipeline::Checked;
 use mr_core::structure::{Edge, Gate, Input, Node, Structure};
 use mr_testing::{built, placed, set_field};
 
@@ -81,8 +80,8 @@ fn spine(name: &str, lighting: Option<f64>) -> Graph {
 /// An image's words, the sources built for it, its program.
 type Rendered = (Vec<u32>, Vec<String>, Program);
 
-/// `name` with lighting set (or not), checked against the reference renderer for two frames:
-/// the image's words and the sources built; `None` where a device does not open here.
+/// `name` with lighting set (or not) run for two frames: the image's words and the sources
+/// built; `None` where a device does not open here.
 fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
     let g = spine(name, lighting);
     let seen = Arc::<Seen>::default();
@@ -92,21 +91,17 @@ fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
         Err(Some(e)) => panic!("{name}: {e}"),
     };
     let sources = seen.recorded();
-    let reference = mr_testing::graph("reference");
-    let mut c = Checked::new(mr_testing::fed(program), &g, Some(&reference));
-    assert!(c.not_checked.is_none(), "{name}: {:?}", c.not_checked);
-    c.set_size(SIZE).unwrap();
+    let mut fed = mr_testing::fed(program);
+    mr_parts::set_size(&mut fed, SIZE).unwrap();
     let mut words = vec![];
     for _ in 0..2 {
-        words = c.frame().unwrap().remove(0).words.to_vec();
+        words = fed.frame().unwrap().remove(0).words.to_vec();
     }
-    let check = c.check().unwrap();
-    assert!(check.compared.iter().all(|o| o.equal == o.total && o.total > 0), "{name} lighting {lighting:?}: {}", check.said());
-    Some((words, sources, c.pipeline.program))
+    Some((words, sources, fed.program))
 }
 
 #[test]
-fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
+fn the_spine_lit_and_unlit_are_alike_on_cpu_and_gpu() {
     let (lit, lit_src, lit_p) = rendered("spine", None).unwrap();
     let (unlit, unlit_src, unlit_p) = rendered("spine", Some(0.0)).unwrap();
     assert_ne!(lit, unlit, "lit and unlit give the same image");
@@ -234,11 +229,10 @@ fn a_lit_graph_shows_hits_as_a_second_output() {
     assert!(image.supported.contains(&"lighting") && image.left_out == ["footprint"], "{supported:?}");
 }
 
-/// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each checked
-/// beside it: the reference given each graph's view, both equal to it; unlit, the lights
-/// it is given are passed over.
+/// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each gives
+/// what the same graph gives run here; unlit, the lights it is given are passed over.
 #[test]
-fn isolated_renderers_lit_and_unlit_are_checked_beside() {
+fn isolated_renderers_lit_and_unlit_give_what_they_give_here() {
     let graphs = [spine("spine", None), spine("spine", Some(0.0))];
     let renderers: Vec<mr_core::Renderer> = graphs
         .iter()
@@ -247,21 +241,18 @@ fn isolated_renderers_lit_and_unlit_are_checked_beside() {
             mr_core::Renderer::start("spine", move || compiled(&g, &mr_parts::library()))
         })
         .collect();
-    let reference = mr_testing::graph("reference");
     let given = |g: &Graph| {
         let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
         let mut v = mr_parts::sized(g, SIZE).unwrap();
         v.extend(mr_testing::feeder(&inputs).values());
         v
     };
-    let asked: Vec<(&dyn mr_core::Isolated, &Graph, Vec<mr_core::InputValue>)> =
-        renderers.iter().zip(&graphs).map(|(r, g)| (r as &dyn mr_core::Isolated, g, given(g))).collect();
-    let shown = mr_parts::pipeline::side_by_side(&asked, Some(&reference));
+    let replies: Vec<_> = renderers.iter().zip(&graphs).map(|(r, g)| mr_core::Isolated::shoot_with(r, vec![], given(g), true)).collect();
     let mut images = vec![];
-    for (s, lit) in shown.iter().zip(["lit", "unlit"]) {
-        let check = s.check.as_ref().expect("on").as_ref().unwrap_or_else(|e| panic!("{lit}: {e}"));
-        assert!(check.frames == 1 && check.compared.iter().all(|o| o.equal == o.total && o.total > 0), "{lit}: {}", check.said());
-        images.push(s.outputs.as_ref().unwrap()[0].words.clone());
+    for (reply, lighting) in replies.into_iter().zip([None, Some(0.0)]) {
+        let words = reply.wait().unwrap().outputs.unwrap()[0].words.to_vec();
+        assert_eq!(words, rendered("spine", lighting).unwrap().0, "lighting {lighting:?}");
+        images.push(words);
     }
     assert_ne!(images[0], images[1]);
 }

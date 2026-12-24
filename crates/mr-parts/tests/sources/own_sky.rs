@@ -1,7 +1,7 @@
 //! A renderer built through its host in the tests with a source of its own: the faces of
 //! `own.rs`'s renderer lit by `own_sky`, a source this program defines (a still evening sky,
 //! reading nothing), not by the world's lights, and posterized by a component of its own,
-//! `own_levels` unless built with another ([`built`]).
+//! `own_levels`.
 use mr_core::{
     Component, Domain, DynNode, FnDecl, Io, Out, Write,
     structure::{Build, Structure},
@@ -40,31 +40,6 @@ pub fn sky() -> Component {
     }
 }
 
-/// The renderer in `s`, posterized by `levels` (as `own_levels`).
-pub fn built(s: &Structure, levels: fn() -> Component) {
-    let view = s.input("camera data").named("view").field("w", 320).field("h", 200).field("lighting", 1);
-    let world = s.input("world").named("world");
-    let cam = s.node("pinhole_camera").named("cam");
-    let exposed = s.node("exposed_faces").named("exposed");
-    let raster = s.node("face_raster").named("raster");
-    let shade = s.node("face_shade").named("shade");
-    let sky = s.own_node("own_sky", sky).named("sky");
-    let posterize = s.own_node("own_levels", levels).named("levels").knob("levels", own::LEVELS as f64);
-    cam.read("view", view);
-    exposed.read("changes", world);
-    raster.read("camera", cam.out("camera"));
-    raster.read("faces", exposed.out("faces"));
-    shade.read("hits", raster.out("hits"));
-    shade.read("materials", world);
-    shade.read("lights", sky.out("lights"));
-    raster.read("view", view);
-    shade.read("view", view);
-    posterize.read("colour", shade.out("colour"));
-    posterize.read("view", view);
-    s.output(shade.out("colour")).named("image");
-    s.output(posterize.out("posterized")).named("posterized");
-}
-
 /// The renderer: posterized by `own_levels`.
 #[derive(Default)]
 pub struct Renderer;
@@ -72,6 +47,26 @@ pub struct Renderer;
 impl Build for Renderer {
     /// Builds it in `s`.
     fn build(&self, s: &Structure) {
-        built(s, own::component);
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200).field("lighting", 1);
+        let world = s.input("world").named("world");
+        let cam = s.node("pinhole_camera").named("cam");
+        let exposed = s.node("exposed_faces").named("exposed");
+        let raster = s.node("face_raster").named("raster");
+        let shade = s.node("face_shade").named("shade");
+        let sky = s.own_node("own_sky", sky).named("sky");
+        let posterize = s.own_node("own_levels", own::component).named("levels").knob("levels", own::LEVELS as f64);
+        cam.read("view", view);
+        exposed.read("changes", world);
+        raster.read("camera", cam.out("camera"));
+        raster.read("faces", exposed.out("faces"));
+        shade.read("hits", raster.out("hits"));
+        shade.read("materials", world);
+        shade.read("lights", sky.out("lights"));
+        raster.read("view", view);
+        shade.read("view", view);
+        posterize.read("colour", shade.out("colour"));
+        posterize.read("view", view);
+        s.output(shade.out("colour")).named("image");
+        s.output(posterize.out("posterized")).named("posterized");
     }
 }

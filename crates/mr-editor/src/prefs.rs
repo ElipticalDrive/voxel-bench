@@ -127,7 +127,7 @@ pub struct Was {
     /// It was the one shown.
     pub shown: bool,
     pub layout: Layout,
-    /// How it was fed, run and checked, and where its outputs went.
+    /// How it was fed and run, and where its outputs went.
     pub around: Around,
     /// Its text where that is not its file's.
     pub text: Option<String>,

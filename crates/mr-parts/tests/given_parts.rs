@@ -1,12 +1,12 @@
 //! The parts of a hit that follow from what every hit holds (where the ray leaves what it hit,
 //! from its cell and the ray), given by the ray query's type where a walk does not give them:
-//! every walk of the library not giving the exit, over cells, volumes or boxes, shows the
-//! panes of the world letting light through as the reference derived from its program shows
-//! them, the walk asked by the shading on the CPU and, for the rays, on the CPU and on the GPU;
-//! and a program not asking for the part holds no code of it, the one asking holds the type's.
-use mr_core::Graph;
+//! every walk of the library not giving the exit, over cells, volumes or boxes, sees through the
+//! panes of the world letting light through, the same with its rays on the CPU and on the GPU,
+//! whose code for the part is another (the exit itself is held to answers worked by hand beside
+//! the type); and a program not asking for the part holds no code of it, the one asking holds the type's.
 use mr_core::structure::{Input, Node, Structure};
-use mr_testing::{built, placed, recorded};
+use mr_core::{Builds, Graph, Library, Options, check::Compared, compile::StoredOutput};
+use mr_testing::{built, frame_stored, placed, recorded, rounding_bound};
 
 /// The program showing transparency, whose walk of cells each walk stands in for.
 const THROUGH: &str = "spine-transparency";
@@ -107,46 +107,48 @@ fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> Graph {
     })
 }
 
+/// The outputs of [`FRAMES`] frames of `g` fed `world`; `None` where its devices do not open.
+fn frames(g: &Graph, lib: &Library, world: &str) -> Option<Vec<Vec<StoredOutput>>> {
+    let program = mr_testing::made(g, lib, Options { builds: Builds::Wait, ..Options::default() })?;
+    let mut fed = mr_parts::Fed::with(program, world).unwrap_or_else(|e| panic!("{e}"));
+    Some((0..FRAMES).map(|_| frame_stored(&mut fed, SIZE).unwrap_or_else(|f| panic!("{f}"))).collect())
+}
+
 /// Every walk of the library not giving the exit itself, whatever it reads made of the
-/// world's changes, shows the panes as its program's derived reference shows them, within the rounding its components
-/// state, its rays cast on the CPU and on the GPU (where it has code there); a walk lossy by
-/// design is not held to it.
+/// world's changes, sees through the panes, and its frames with its rays on the GPU (where it has
+/// code there) are its own on the CPU, within the rounding its components state; one lossy by design
+/// is not held to that.
 #[test]
-fn a_walk_that_never_heard_of_exit_shows_panes_as_its_reference() {
+fn a_walk_that_never_heard_of_exit_sees_through_the_panes_the_same_on_both() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let world = panes();
-    let (mut failed, mut shown) = (vec![], [0usize; 2]);
     let walks = walks();
-    for (name, reads, c) in &walks {
-        if c.loss == mr_core::Loss::Design {
-            println!("{name}: lossy by design, not held to its reference");
-            continue;
-        }
+    let said = mr_core::check::each_at_once(&walks, |(name, reads, c)| {
         if !has(c, "scalar") {
             println!("{name}: no scalar code, the shading's query not made of it");
-            continue;
+            return (0, vec![]);
         }
-        for gpu in [false, true] {
-            if gpu && !has(c, "wgsl") {
-                continue;
-            }
-            let g = through(name, *reads, gpu, true);
-            let r = mr_parts::pipeline::reference_of(&lib, &g).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let steps = mr_testing::rounding_bound(&lib, &g);
-            match mr_testing::as_reference_at(&g, &r, world, &[], SIZE, FRAMES, steps) {
-                None => println!("{name} (gpu {gpu}): its devices cannot be opened here"),
-                Some(Ok(())) => {
-                    shown[gpu as usize] += 1;
-                    println!("{name} (gpu {gpu}, {reads:?}): as its reference");
-                }
-                Some(Err(e)) => failed.push(format!("{name} (gpu {gpu}): {e}")),
+        let of = |gpu, on| frames(&through(name, *reads, gpu, on), &lib, world);
+        let here = of(false, true).expect("on the CPU");
+        let mut failed = vec![];
+        if of(false, false).expect("on the CPU")[0][0].1 == here[0][0].1 {
+            failed.push(format!("{name}: the panes let nothing through"));
+        }
+        let there = if has(c, "wgsl") && c.loss != mr_core::Loss::Design { of(true, true) } else { None };
+        let steps = rounding_bound(&lib, &through(name, *reads, true, true));
+        for (f, (got, want)) in there.iter().flatten().zip(&here).enumerate() {
+            let mut c = Compared::new(&want[0].0, &want[0].2);
+            c.add(&got[0].1, &want[0].1);
+            if c.beyond(steps).next().is_some() || (steps == 0 && c.equal < c.total) {
+                failed.push(format!("{name}, frame {f} on the GPU: {c}, {steps} steps allowed"));
             }
         }
-    }
-    println!("walks {}; shown as their reference: {} with rays on the CPU, {} on the GPU", walks.len(), shown[0], shown[1]);
+        (1, failed)
+    });
+    let failed: Vec<String> = said.iter().flat_map(|s| s.1.clone()).collect();
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
-    assert!(shown[0] >= 2, "{shown:?} walks shown");
+    assert!(said.iter().map(|s| s.0).sum::<usize>() >= 2, "too few walks shown");
 }
 
 /// The sources built of [`through`] with the walk of cells reading the changes, its rays on

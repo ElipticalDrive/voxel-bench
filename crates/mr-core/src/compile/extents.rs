@@ -34,8 +34,9 @@ impl Program {
 
     /// Before function `f` of node `n` runs: each late slot it, or a function compiled into it,
     /// reads holding a grid of another size than its grid has now (or none yet) holds the empty
-    /// grid of that size. Its grid: the one its writer writes it over, else, read at its own
-    /// index by a function over a grid, that function's.
+    /// grid of that size. Its grid: the one its writer writes it over (of a value handed on, as a
+    /// join's, the one of the value handed), else, read at its own index by a function over a
+    /// grid, that function's.
     pub(super) fn fit_late(&mut self, n: usize, f: usize) {
         for (m, g) in self.compiled_together(n, f) {
             self.fit_late_of(m, g);
@@ -55,7 +56,14 @@ impl Program {
                 Domain::Grid(e) if reader.reads.contains(&Read::Input { input: i, how: Access::AtOwn }) => Some((n, e)),
                 _ => None,
             };
-            let source = self.plan.late_source(source);
+            let mut source = self.plan.late_source(source);
+            while let Some(&(p, _)) = self.plan.writer.get(&source)
+                && self.hands_on.contains(&p)
+                && let Some(&Some(from)) = self.plan.nodes[p].bound.first()
+                && !self.plan.late.contains_key(&from)
+            {
+                source = self.plan.late_source(from);
+            }
             let written = self.plan.writer.get(&source).and_then(|&(p, g)| {
                 let port = self.plan.nodes[p].slots.iter().position(|&s| s == source)?;
                 Some((p, grid_of(&self.plan.nodes[p].decl.functions[g], port)?))

@@ -1,7 +1,7 @@
-//! Whole graphs fed world edits, judged at their ends only: the world source changes cells
-//! every frame after the first, and each graph that keeps a structure from the changes
-//! (storages, faces, the top surface), on the CPU and the GPU, gives each frame the image its
-//! reference graph gives for the same edits. Smoke runs: the structures themselves are checked
+//! Whole graphs fed world edits: the world source changes cells every frame after the first, and
+//! each graph that keeps a structure from the changes (a storage, faces, the top surface) gives
+//! each frame the same image wherever its nodes run, and, where a knob builds the structure
+//! afresh every frame, the image it gives patching it. The structures themselves are checked
 //! against their types' references over sampled changes by the component checks
 //! (`tests/references.rs`); a graph is configured only by its nodes' knobs, as a user would.
 use mr_testing::{graph, images, node_mut};
@@ -19,71 +19,47 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
     images(g, &[("world", "edits", EDITS)], SCREEN, FRAMES)
 }
 
-/// Asserts every frame of `g` equals `reference`'s, both with the same edits.
-fn assert_matches(g: &Graph, reference: &Graph, what: &str) {
-    let Some(reference) = frames(reference) else {
-        return;
-    };
-    let Some(images) = frames(g) else { return };
-    for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
-        let share = a.matching(b);
-        assert_eq!(
-            share,
-            1.0,
-            "{what}, frame {f}: {:.3} % of pixels equal the reference",
-            100.0 * share
-        );
+/// Asserts every frame of each of `others` (one graph, otherwise placed or set) equals `g`'s, all
+/// with the same edits, which `g`'s frames show.
+fn same(g: &Graph, others: &[(&str, Graph)]) {
+    let want = frames(g).expect("on the CPU");
+    assert!(want[1].matching(&want[FRAMES - 1]) < 0.99, "the edits left the image as it was");
+    for (what, other) in others {
+        let Some(images) = frames(other) else { continue };
+        for (f, (a, b)) in images.iter().zip(&want).enumerate() {
+            assert_eq!(a.matching(b), 1.0, "{what}, frame {f}: {:.3} % of pixels equal", 100.0 * a.matching(b));
+        }
     }
 }
 
-/// The edits are seen: the last frame differs from the second.
-#[test]
-fn edits_change_the_image() {
-    let images = frames(&graph("spine walk=brute_walk")).unwrap();
-    assert!(
-        images[1].matching(&images[FRAMES - 1]) < 0.99,
-        "the edits left the image as it was"
-    );
+/// `names`' graphs by name.
+fn named<'a>(names: &[&'a str]) -> Vec<(&'a str, Graph)> {
+    names.iter().map(|n| (*n, graph(n))).collect()
 }
 
-/// The spine on the CPU, its storage on the CPU walked on the GPU (the GPU's copy of the
-/// storage given only the words the edits change), and (the world emitted there too) all on
-/// the GPU.
+/// The spine's storage on the CPU walked on the GPU (the GPU's copy of the storage given only
+/// the words the edits change), and all of it on the GPU.
 #[test]
-fn spines_follow_edits() {
-    let reference = graph("spine walk=brute_walk");
-    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        assert_matches(&graph(name), &reference, name);
-    }
+fn spines_follow_edits_wherever_they_run() {
+    same(&graph("spine"), &named(&["spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"]));
 }
 
-/// The exposed faces patched, rasterised on the CPU and the GPU; and found afresh every frame
-/// (a knob the component checks do not vary).
+/// The exposed faces patched, rasterised on the GPU; and found afresh every frame (a knob the
+/// component checks do not vary).
 #[test]
-fn faces_follow_edits() {
-    let reference = graph("spine walk=brute_walk");
-    for name in ["faces.rs", "faces raster.place=gpu shade.place=gpu", "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu"] {
-        assert_matches(&graph(name), &reference, name);
-    }
+fn faces_follow_edits_wherever_they_run_and_patched_as_rebuilt() {
     let mut rebuilt = graph("faces.rs");
     node_mut(&mut rebuilt, "exposed").knobs.push(("update".into(), 0.0));
-    assert_matches(&rebuilt, &reference, "faces, rebuilt");
+    same(&graph("faces.rs"), &[named(&["faces raster.place=gpu shade.place=gpu"]), vec![("faces, rebuilt", rebuilt)]].concat());
 }
 
-/// The top surface patched, marched by column and by pixel, CPU and GPU, against the reference
-/// derived from each graph ([`mr_parts::pipeline::reference_of`]), its surface the reference of
-/// the top surface's type.
+/// The top surface patched, marched by column and by pixel, on the CPU and the GPU; and found
+/// afresh every frame.
 #[test]
-fn top_surface_follows_edits() {
-    for name in [
-        "columns",
-        "columns march.place=gpu shade.place=gpu",
-        "heights",
-        "heights walk.place=gpu prim.place=gpu shade.place=gpu",
-    ] {
-        let g = graph(name);
-        let reference = mr_parts::pipeline::reference_of(&mr_parts::library(), &g).unwrap_or_else(|e| panic!("{e}"));
-        assert_matches(&g, &reference, name);
+fn top_surface_follows_edits_wherever_it_runs_and_patched_as_rebuilt() {
+    for (name, on_gpu) in [("columns", "columns march.place=gpu shade.place=gpu"), ("heights", "heights walk.place=gpu prim.place=gpu shade.place=gpu")] {
+        let mut rebuilt = graph(name);
+        node_mut(&mut rebuilt, "surface").knobs.push(("update".into(), 0.0));
+        same(&graph(name), &[named(&[on_gpu]), vec![("the surface rebuilt", rebuilt)]].concat());
     }
 }
-

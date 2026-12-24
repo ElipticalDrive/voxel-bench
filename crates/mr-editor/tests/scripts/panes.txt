@@ -12,8 +12,6 @@ wait compiled
 wait 2
 shot target/editor/k-status-cpu-building.png
 wait 12 s
-check now
-wait 4 s
 shot target/editor/k-status-cpu.png
 section status/frames off
 section status/judged off

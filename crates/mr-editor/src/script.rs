@@ -84,7 +84,6 @@
 //! ask copy
 //! ask worlds
 //! ask goes o
-//! ask reference filter some
 //! choose some_component
 //! menu background 0 0
 //! menu node n
@@ -170,10 +169,6 @@
 //! write-one o
 //! option fuse 0
 //! option fuse -
-//! check off
-//! check now
-//! reference some.rs
-//! reference -
 //! describe The first line.\nThe second.
 //! insert let n = s.node("some_component");\nlet m = s.node("some_component");
 //! wait 10
@@ -215,14 +210,14 @@
 //! `ask` opens a picker (`filter` and the words typed in it last): of the component of a new
 //! node at a place, bound by a wire from an output or into an input; of another component of a
 //! node; of a new input node's type or one's there; of what a new output node or one there
-//! shows; of a node's unit, API or devices; of a unit's devices, or the first of a new
-//! unit; of a graph file; of the one world; of where an output goes; of the reference
-//! graph. `choose` picks one of its entries by its key (its name; `-`: none
-//! stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes either. `connect` binds
-//! as a wire dropped on an input does (what is bound there gives way); `rewire` takes an edge
-//! to other ends likewise; `drag` holds a wire at a place of the canvas (a new one, an edge's
-//! end, what an output node shows), `drag -` lets it go with nothing done. `copy`, `paste` and
-//! `duplicate` are of what is selected; `insert` pastes source lines into the program's source.
+//! shows; of a node's unit, API or devices; of a unit's devices, or the first of a new unit; of a
+//! graph file; of the one world; of where an output goes. `choose` picks one of its entries by its
+//! key (its name; `-`: none stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes
+//! either. `connect` binds as a wire dropped on an input does (what is bound there gives way);
+//! `rewire` takes an edge to other ends likewise; `drag` holds a wire at a place of the canvas (a
+//! new one, an edge's end, what an output node shows), `drag -` lets it go with nothing done.
+//! `copy`, `paste` and `duplicate` are of what is selected; `insert` pastes source lines into the
+//! program's source.
 //!
 //! `lock` makes a field of an input node the value typed (the one it has, or the one given), kept
 //! in the program, `drive` what drives it again (the pose flown, the size of the view);
@@ -233,10 +228,7 @@
 //! finite values). `show-edge` observes an edge and shows it in the view, `show-port` what an
 //! output port hands on; `save-picture` saves a tile as it is shown and beside it the value's
 //! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at. A
-//! space in the name of a value is written `\s`.
-//! `option` says how the graph is compiled, `check` whether the
-//! first frame after each compile is compared with the reference renderer's (`check now`: the
-//! frame shown), `reference` what that is (`-`: the default).
+//! space in the name of a value is written `\s`. `option` says how the graph is compiled.
 //!
 //! `wait N` waits N of the window's frames; `wait compiled` until every open graph gave a frame
 //! of its newest program, does not compile or failed; `wait SECONDS s` that long. `window W H`
@@ -373,8 +365,6 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("write", "OUTPUT on/off", "whether an output's file is written every frame"),
     ("write-one", "OUTPUT", "write the frame shown to the output's file"),
     ("option", "OPTION VALUE or -", "a compile option"),
-    ("check", "on/off/now", "the check after each compile; `now`: of the frame shown"),
-    ("reference", "PATH or -", "the reference graph (`-`: the default, derived from the graph)"),
     ("describe", "TEXT", "the graph's description (`\\n` ends a line)"),
     ("insert", "TEXT", "paste source lines into the program's source, as pasting does (`\\n` ends a line)"),
     ("wait", "N/compiled/SECONDS s", "N frames; until all graphs compiled or failed; that long"),

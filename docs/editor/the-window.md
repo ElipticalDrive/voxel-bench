@@ -11,7 +11,7 @@ place: the centre, a group of tabs, or a window of its own.
 | Inspector | the right dock, lower | what is selected, in full |
 | Knobs | the right dock, lower | every knob of the shown graph, by node, with a filter |
 | Post effects | the right dock, lower | the chain of post effects run after the graphs, with their knobs: the editor's setting |
-| Status | the right dock, lower | how every open graph runs: speed, placement, builds, checks |
+| Status | the right dock, lower | how every open graph runs: speed, placement, builds |
 | Keys | the right dock, lower | every key and mouse gesture |
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
 | Text | the left dock | the shown graph's program's source, and why it does not build |
@@ -101,11 +101,11 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   and the file read is refused there: a copy never writes it. A shipped renderer is only ever
   opened as a copy; Save as onto a `.rs` file (the Text pane's `open as my own copy`) writes its source there and
   opens that file as the user's own program. A program's source not built in is opened as its
-  file: 💾 Save writes its text. Its picker is the same window,
-  and so is that of the reference graph. The list takes the window's room; a path too
-  long even so loses its beginning (`…` in its place), not its end. 💾 Save writes the shown graph into its file; Save as asks for a path (relative to
-  where the editor was started) and says when it replaces a file; Esc or a click beside the
-  question leaves it. ⟲ ⟳ undo and redo.
+  file: 💾 Save writes its text. Its picker is the same window. The list takes the window's
+  room; a path too long even so loses its beginning (`…` in its place), not its end. 💾 Save
+  writes the shown graph into its file; Save as asks for a path (relative to where the editor
+  was started) and says when it replaces a file; Esc or a click beside the question leaves it.
+  ⟲ ⟳ undo and redo.
 - The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has
   unsaved edits, ✖ to close it (it asks first when there are unsaved edits). `+` opens a graph
   beside, even one that is open. Hovering a tab gives its path.

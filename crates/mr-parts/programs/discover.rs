@@ -1,5 +1,5 @@
 //! Quadtree discovery: screen tiles split round by round (the discoverer's children come back to
-//! its own tiles, iterated) until single pixels, which ask the walk. Its reference is the spine's.
+//! its own tiles, iterated) until single pixels, which ask the walk.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

@@ -45,13 +45,6 @@ pub fn reads_part(lib: &Library, g: &Graph, part: &str) -> bool {
     })
 }
 
-/// The reference graph the graph `name`, `g`, is checked against: derived from `g` itself
-/// ([`mr_parts::pipeline::reference_of`]), said as `name`'s; why none, naming `name`.
-pub fn reference_of(name: &str, g: &Graph) -> Result<(String, Graph), String> {
-    let r = mr_parts::pipeline::reference_of(&mr_parts::library(), g).map_err(|e| format!("{name}: {e}"))?;
-    Ok((format!("{name}'s reference"), r))
-}
-
 /// The graph `program` builds, as a renderer's program does ([`Structure`]): how a test states
 /// its graph.
 pub fn built(program: impl FnOnce(&Structure)) -> Graph {
@@ -703,6 +696,67 @@ pub fn unopenable(lib: &Library) -> (&'static str, mr_core::ApiDecl) {
     ("unopenable", decl)
 }
 
+/// Component `make` with the code it has for API `from` as its code for `to` too.
+fn alias(make: mr_core::MakeComponent, from: &'static str, to: &'static str) -> mr_core::MakeComponent {
+    mr_core::component_maker(move || {
+        let mut c = make();
+        if let Some(&(_, x)) = c.code.iter().find(|(a, _)| *a == from) {
+            c.code.push((to, x));
+        }
+        for f in &mut c.functions {
+            if f.apis.contains(&from) {
+                f.apis.push(to);
+            }
+        }
+        for p in c.inputs.iter_mut().chain(&mut c.outputs) {
+            alias_port(p, from, to);
+        }
+        c
+    })
+}
+
+/// Port `p` with its code and stored form for API `from` given for `to` too; the variants of a
+/// type stating parts ([`mr_core::Parts`]) alike.
+fn alias_port(p: &mut mr_core::Port, from: &'static str, to: &'static str) {
+    if let Some(&(_, x)) = p.code.iter().find(|(a, _)| *a == from) {
+        p.code.push((to, x));
+    }
+    if let Some(stored) = &mut p.stored
+        && let Some(t) = stored.types.iter().find(|t| t.api == from)
+    {
+        let mut types = stored.types.to_vec();
+        types.push(mr_core::ApiType { api: to, ..*t });
+        stored.types = Box::leak(types.into_boxed_slice());
+    }
+    if let Some(parts) = &mut p.parts {
+        let variant = parts.variant.clone();
+        parts.variant = mr_core::variant(move |held| {
+            let mut p = variant(held);
+            alias_port(&mut p, from, to);
+            p
+        });
+    }
+}
+
+/// The library with its first API holding words given a second time under another name, every
+/// part's code for the one being its code for the other: a device it reaches then has two
+/// engines holding words. With the API's own name and that of the copy.
+pub fn twice() -> (Library, &'static str, &'static str) {
+    let mut lib = mr_parts::library();
+    let (from, decl) = lib
+        .apis()
+        .iter()
+        .find(|(_, d)| !d.facts.native)
+        .map(|(n, d)| (*n, d.clone()))
+        .expect("an API holding words");
+    let to: &'static str = Box::leak(format!("{from}-again").into_boxed_str());
+    for c in lib.components_mut().iter_mut() {
+        c.1 = alias(c.1.clone(), from, to);
+    }
+    lib.apis_mut().push((to, decl));
+    (lib, from, to)
+}
+
 /// Faults, each a graph (of names no other has) with how every refusal of it begins, are
 /// refused alone as they say, and all in one graph as each is alone: none hides another or says
 /// more beside it. No code of any is made.
@@ -764,21 +818,6 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
     ("planted_formless", "planted_unformed", with(ty, component(&[])), with(stated, component(&[("is", "unchecked")])))
 }
 
-/// The shipped graph `name` fed world `world` (its `settings` set, the others at their
-/// defaults) and checked against the reference renderer (`reference`) for
-/// `frames` frames at the frame size `s`: `None` where its devices cannot be opened here, else
-/// whether every output was the reference's in every frame, or why not.
-pub fn as_the_reference(name: &str, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
-    as_reference(name, &graph("reference"), world, settings, s, frames)
-}
-
-/// As [`as_the_reference`], checked against the reference graph `reference`, every element
-/// within the graph's rounding bound ([`rounding_bound`]).
-pub fn as_reference(name: &str, reference: &Graph, world: &str, settings: &[(&str, f64)], s: [u32; 2], frames: usize) -> Option<Result<(), String>> {
-    let steps = rounding_bound(&mr_parts::library(), &graph(name));
-    as_reference_within(name, reference, world, settings, s, frames, steps)
-}
-
 /// The graph `g` with a node `post` of `component` behind its first output: its carried
 /// input from that output, each other input from the graph's input of its type; its output the
 /// graph's, under the same name.
@@ -802,9 +841,9 @@ pub fn behind_the_output(g: &Graph, component: &str) -> Graph {
     made
 }
 
-/// The difference from its reference graph `g` is allowed, in rounding steps: the largest
-/// bound its components state ([`mr_core::Loss::Rounding`]) for the device each node runs on
-/// (its unit's devices, else the CPU); 0, exact, where none states one.
+/// The difference `g` on its devices is allowed from itself on others, in rounding steps: the
+/// largest bound its components state ([`mr_core::Loss::Rounding`]) for the device each node runs
+/// on (its unit's devices, else the CPU); 0, exact, where none states one.
 pub fn rounding_bound(lib: &Library, g: &Graph) -> u64 {
     let devices = |n: &mr_core::graph::NodeSpec| -> Vec<&str> {
         match &n.unit {
@@ -817,81 +856,6 @@ pub fn rounding_bound(lib: &Library, g: &Graph) -> u64 {
         devices(n).into_iter().filter_map(|d| loss.bound_on(d)).max()
     };
     g.nodes.iter().filter_map(bound).max().unwrap_or(0)
-}
-
-/// As [`as_reference`], every element of every frame equal to the reference's or differing by
-/// at most `steps` rounding steps (for a graph whose technique loses by rounding).
-fn as_reference_within(
-    name: &str,
-    reference: &Graph,
-    world: &str,
-    settings: &[(&str, f64)],
-    s: [u32; 2],
-    frames: usize,
-    steps: u64,
-) -> Option<Result<(), String>> {
-    let ran = as_reference_at(&graph(name), reference, world, settings, s, frames, steps);
-    ran.map(|r| r.map_err(|e| format!("{name}: {e}")))
-}
-
-/// As [`as_reference_within`], of the graph `g` as given (its input nodes' knobs among its
-/// fields, as graph text says them).
-pub fn as_reference_at(
-    g: &Graph,
-    reference: &Graph,
-    world: &str,
-    settings: &[(&str, f64)],
-    s: [u32; 2],
-    frames: usize,
-    steps: u64,
-) -> Option<Result<(), String>> {
-    let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-    let program = match compiled(g, &mr_parts::library(), options)? {
-        Ok(p) => p,
-        Err(e) => return Some(Err(mr_core::compile::said(&e))),
-    };
-    let run = || -> Result<(), String> {
-        let mut fed = Fed::with(program, world)?;
-        let input = mr_parts::inputs_of(g).into_iter().find(|i| fed.feeder.world(&i.0) == Some(world));
-        let input = input.ok_or(format!("{world} feeds no input of the graph"))?.0;
-        for (setting, value) in settings {
-            fed.feeder.set(&input, setting, *value)?;
-        }
-        let mut c = mr_parts::pipeline::Checked::new(fed, g, Some(reference));
-        c.set_size(s)?;
-        for _ in 0..frames {
-            c.frame().map_err(|f| f.to_string())?;
-        }
-        let check = c.check().ok_or(format!("not checked: {:?}", c.not_checked))?;
-        let near = |o: &mr_core::check::Compared| o.beyond(steps).next().is_none();
-        let equal = check.frames == frames && check.compared.iter().all(|o| o.total > 0 && near(o));
-        let largest = check.compared.iter().flat_map(|o| o.kinds.iter().filter_map(|k| k.largest)).max();
-        let differ: usize = check.compared.iter().map(|o| o.total - o.equal).sum();
-        let total: usize = check.compared.iter().map(|o| o.total).sum();
-        let largest = largest.map_or("no difference in steps".to_string(), |l| format!("largest {l} steps"));
-        let head = format!("{largest}, {differ} of {total} elements differ, {steps} allowed");
-        equal.then_some(()).ok_or_else(|| format!("{head}\n{}", check.said()))
-    };
-    Some(run())
-}
-
-/// The graph `g` with each node it feeds from its inputs alone that `reference` holds under
-/// the same name (the point of view both render from) made the reference's component there.
-pub fn with_the_camera_of(g: &Graph, reference: &Graph) -> Graph {
-    let sources = |g: &Graph| -> Vec<mr_core::graph::NodeSpec> {
-        let fed_by_a_node = |n: &&mr_core::graph::NodeSpec| {
-            g.edges.iter().any(|e| e.to.node == n.id && g.nodes.iter().any(|m| m.id == e.from.node))
-        };
-        g.nodes.iter().filter(|n| !fed_by_a_node(n)).cloned().collect()
-    };
-    let theirs = sources(reference);
-    let mut made = g.clone();
-    for ours in sources(g) {
-        let Some(t) = theirs.iter().find(|t| t.id == ours.id) else { continue };
-        made.nodes.iter_mut().filter(|n| n.id == ours.id).for_each(|n| n.component = t.component.clone());
-    }
-    assert_ne!(&made, g, "no source shared with the reference");
-    made
 }
 
 /// The tests' world chosen for every input of `g` it feeds: (input, world), as the program

@@ -1,24 +1,16 @@
 //! The boundary of a graph: what feeds each input node, where each output goes, how the graph is
-//! run and checked. What drives a field, what feeds a type and which features there are is found
+//! run. What drives a field, what feeds a type and which features there are is found
 //! by type among what the library and the worlds declare.
 //!
 //! [`Around`] is what the program around a graph sets beside what its file holds, [`Change`] a
 //! change of it. [`input`], [`output`] and [`page`] are it as lines, drawn alike on the canvas
-//! and in the inspector. [`Boundary`] gives a running program its inputs' values, [`check`]
-//! compares a frame with the reference renderer's.
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+//! and in the inspector. [`Boundary`] gives a running program its inputs' values.
+use std::path::PathBuf;
 
-use mr_core::{Graph, InputValue, Library, Mode, Options, Status, compile::Output, features::Supported, graph::InputSpec};
+use mr_core::{Graph, InputValue, Library, Mode, Options, Status, features::Supported, graph::InputSpec};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
     flown::{self, Given, Pose},
-    pipeline::{self, Check},
     sink::Sink,
 };
 
@@ -61,7 +53,7 @@ impl By {
 }
 
 /// What the program around a graph sets, beside what its file holds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Around {
     /// The fields typed though something drives them: input, field.
     pub typed: Vec<(String, String)>,
@@ -84,16 +76,6 @@ pub struct Around {
     /// The outputs whose file is written every frame.
     pub write: Vec<String>,
     pub options: Options,
-    /// Whether the first frame after each compile is checked.
-    pub check: bool,
-    /// The reference graph (a shipped renderer's name, or a file), where it is not the default.
-    pub reference: Option<String>,
-}
-
-impl Default for Around {
-    fn default() -> Around {
-        Around { typed: vec![], fields: vec![], observed: vec![], world: None, settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], options: Options::default(), check: true, reference: None }
-    }
 }
 
 /// A change of [`Around`].
@@ -119,8 +101,6 @@ pub enum Change {
     Write { output: String, on: bool },
     /// `None`: its default.
     Option { name: String, value: Option<f64> },
-    Check(bool),
-    Reference(Option<String>),
 }
 
 /// Where an output goes, in the editor's words.
@@ -170,9 +150,6 @@ impl Change {
             ["max", output, field, v] => Change::Max { output: o(output), field: s(field), max: number(v)? },
             ["write", output, w] => Change::Write { output: s(output), on: on_off(w)? },
             ["option", name, v] => Change::Option { name: s(name), value: number(v)? },
-            ["check", w] if *w != "now" => Change::Check(on_off(w)?),
-            ["reference", "-"] => Change::Reference(None),
-            ["reference", _, ..] => Change::Reference(Some(rest.into())),
             _ => return Ok(None),
         }))
     }
@@ -225,7 +202,6 @@ impl Change {
                 Some(v) => Options::default().with(name, *v).map(drop),
                 None => Options::KNOBS.iter().find(|k| k.knob.name == name).map(drop).ok_or(format!("no option `{name}`")),
             },
-            Change::Check(_) | Change::Reference(_) => Ok(()),
         }
     }
 }
@@ -285,8 +261,6 @@ impl Around {
                     self.options = o;
                 }
             }
-            Change::Check(on) => self.check = on,
-            Change::Reference(path) => self.reference = path,
         }
     }
 
@@ -307,10 +281,6 @@ impl Around {
                 out.push(format!("option {} {v}", k.name));
             }
         }
-        if !self.check {
-            out.push("check off".into());
-        }
-        out.extend(self.reference.iter().map(|r| format!("reference {r}")));
         out
     }
 
@@ -413,17 +383,7 @@ impl Around {
     pub fn file(&self, output: &str) -> Option<&Sink> {
         self.sinks.iter().find(|s| s.0 == output && matches!(s.1, Sink::File(_))).map(|s| &s.1)
     }
-
-    /// The reference graph as said: the one named (a shipped renderer's name, or a file), else
-    /// the one derived from the graph ([`pipeline::reference_of`]).
-    pub fn reference(&self) -> &str {
-        self.reference.as_deref().unwrap_or(DERIVED)
-    }
 }
-
-/// The reference said where none is named: the one derived from the graph, each node a
-/// reference of its type ([`pipeline::reference_of`]).
-pub const DERIVED: &str = "the one derived from the graph";
 
 /// What a line of the boundary is drawn from, beside the graph and the library.
 #[derive(Clone, Copy)]
@@ -437,13 +397,12 @@ pub struct Outside<'a> {
     pub features: &'a [Supported],
     /// What was written last, per output.
     pub written: &'a [(String, String)],
-    pub checked: Option<&'a Checked>,
 }
 
 impl<'a> Outside<'a> {
     /// Of a graph that does not run.
     pub fn of(around: &'a Around) -> Outside<'a> {
-        Outside { around, pose: None, size: None, held: false, features: &[], written: &[], checked: None }
+        Outside { around, pose: None, size: None, held: false, features: &[], written: &[] }
     }
 
     pub fn with(self, status: Option<&'a Status>) -> Outside<'a> {
@@ -477,7 +436,6 @@ pub enum Sets {
     Hold,
     Write(String),
     Option(&'static str),
-    Check,
 }
 
 /// A value listed.
@@ -539,7 +497,6 @@ impl Row {
             Sets::Hold => Command::Hold(on),
             Sets::Write(output) => change(Change::Write { output, on }),
             Sets::Option(name) => change(Change::Option { name: name.into(), value }),
-            Sets::Check => change(Change::Check(on)),
         }
     }
 }
@@ -684,8 +641,8 @@ pub fn summary(lines: &[Line]) -> String {
     out.join(" · ")
 }
 
-/// The rows of how a graph is run; those of how it is checked.
-pub fn page(o: &Outside) -> (Vec<Line>, Vec<Line>) {
+/// The rows of how a graph is run.
+pub fn page(o: &Outside) -> Vec<Line> {
     let a = o.around;
     let mut run = vec![];
     for o in Options::KNOBS {
@@ -693,16 +650,7 @@ pub fn page(o: &Outside) -> (Vec<Line>, Vec<Line>) {
         let value = a.options.get(k.name).expect("an option");
         run.push(Line::Row(Row { modes: k.modes, ..Row::of(Sets::Option(k.name), o.words, value, k.default, k.doc) }));
     }
-    let mut check = vec![
-        Line::Row(Row::tick(Sets::Check, "check", a.check, true, "the first frame after each compile is checked against the reference renderer")),
-        Line::Pick { text: format!("reference: {}", a.reference()), choice: Choice::Reference },
-        Line::Act { text: "check now".into(), doc: "checks the frame shown (C in the view)".into(), does: Command::CheckNow(Which::Shown) },
-    ];
-    check.extend(o.checked.map(|c| Line::Said(c.to_string())));
-    if let Some(Checked::Done { cases, .. }) = o.checked {
-        check.extend(cases.iter().map(|c| Line::Said(format!("corner case {c}"))));
-    }
-    (run, check)
+    run
 }
 
 /// Takes the reasons naming a row to it; the others.
@@ -834,108 +782,12 @@ impl Boundary {
     pub(crate) fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
         self.feeder.refed(inputs)
     }
-
-    /// How many values the worlds gave.
-    pub fn fed(&self) -> u64 {
-        self.fed
-    }
 }
 
 /// The pose `graph` states: of its first input node a viewpoint steers.
 pub fn pose(graph: &Graph, lib: &Library) -> Option<Pose> {
     let (name, steer) = flown::steered(graph, lib).into_iter().next()?;
     Pose::of(graph, lib, &name, &steer).ok()
-}
-
-/// How a frame compared with the reference renderer's.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Checked {
-    /// Being compared.
-    Asked,
-    /// Per output how many elements are equal, of how many, and the kinds of the others; what
-    /// was done for each corner case the graph's nodes state; the whole in words.
-    Done { outputs: Vec<(String, usize, usize)>, kinds: Vec<(String, Vec<mr_core::check::Kind>)>, cases: Vec<String>, said: String },
-    /// Why it was not.
-    Not(String),
-}
-
-/// The share of elements equal to the reference's: 100 % only where all are; none compared is
-/// no score.
-pub fn percent(equal: usize, total: usize) -> String {
-    if total == 0 {
-        return "no score (none compared)".into();
-    }
-    if equal == total {
-        return "100 %".into();
-    }
-    let share = (equal as f64 / total as f64 * 1e4).floor() / 100.0;
-    format!("{share:.2} %")
-}
-
-impl std::fmt::Display for Checked {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            Checked::Asked => write!(f, "being checked…"),
-            Checked::Done { outputs, .. } => {
-                let each: Vec<String> = outputs.iter().map(|(o, equal, total)| format!("{o} {}", percent(*equal, *total))).collect();
-                write!(f, "as the reference: {}", each.join(", "))
-            }
-            Checked::Not(why) if why.starts_with("not checked") => write!(f, "{why}"),
-            Checked::Not(why) => write!(f, "not checked: {why}"),
-        }
-    }
-}
-
-/// A frame to be checked: of which graph, what it gave, and what it was given.
-pub struct ToCheck {
-    pub graph: Graph,
-    /// The library it is fed by.
-    pub lib: Library,
-    /// The corner-case modes its nodes state, as compiled.
-    pub stated: Vec<mr_core::check::Stated>,
-    /// Where its reference renderer runs.
-    pub place: pipeline::Place,
-    pub around: Arc<Around>,
-    pub outputs: Arc<Vec<Output>>,
-    pub driven: Vec<InputValue>,
-    /// How many values the worlds had given.
-    pub fed: u64,
-}
-
-/// Compares a frame with the reference renderer's, given the same: the worlds' values one by one
-/// in frames of its own, as small as can be (a value that is the last again in none), then the
-/// frame. `None`: told to stop.
-pub fn check(of: ToCheck, stop: &AtomicBool) -> Option<Checked> {
-    let checked = || -> Result<Option<Checked>, String> {
-        let path = of.around.reference();
-        let reference = match &of.around.reference {
-            Some(path) => crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.graph,
-            None => pipeline::reference_of(&of.lib, &of.graph)?,
-        };
-        let mut check = Check::start(&of.graph, &of.stated, &reference, &of.lib, of.place)?;
-        let mut before = Boundary::of(&of.graph, &of.lib, &Around { typed: vec![], ..(*of.around).clone() })?;
-        let mut last = vec![];
-        for n in 1..=of.fed {
-            if stop.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
-            let Values { driven, worlds: next, .. } = before.values(None, Some([1, 1]), false)?;
-            if n < of.fed && next != last {
-                check.feed(driven.into_iter().chain(next.clone()).collect()).map_err(|f| format!("the reference failed: {f}"))?;
-            }
-            last = next;
-        }
-        // An edge observed is looked at, not compared: the reference has no such output.
-        let outputs: Vec<Output> = of.outputs.iter().filter(|o| of.graph.outputs.iter().any(|g| g.0 == o.name)).cloned().collect();
-        check.compare(of.driven.iter().chain(&last).cloned().collect(), &outputs)?;
-        if let Some(f) = &check.failed {
-            return Err(format!("the reference failed: {f}"));
-        }
-        let outputs = check.compared.iter().map(|c| (c.output.clone(), c.equal, c.total)).collect();
-        let kinds = check.compared.iter().map(|c| (c.output.clone(), c.kinds.clone())).collect();
-        Ok(Some(Checked::Done { outputs, kinds, cases: check.cases.lines(), said: format!("checked against {path}: {}", check.said()) }))
-    };
-    checked().unwrap_or_else(|why| Some(Checked::Not(why)))
 }
 
 /// Where an output may be written, where nothing else is said.

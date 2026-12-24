@@ -7,7 +7,6 @@ use std::{
 
 use crate::{
     Library, Port,
-    check::Stated,
     compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, panic_text},
     gate::Gate,
     graph::Graph,
@@ -64,8 +63,6 @@ pub(crate) struct Producer {
     pub(super) links: Arc<crate::gate::Links>,
     /// Its edges, as its program compiled them, each with its index in the graph split.
     pub(crate) edges: Vec<(usize, EdgeShown)>,
-    /// The modes its nodes keep of corner cases ([`Program::stated`]).
-    pub(crate) stated: Vec<Stated>,
     /// Its input nodes: name and what each holds.
     pub(crate) inputs: Vec<(String, InputElement)>,
     /// Their ports, by name.
@@ -380,7 +377,6 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         called,
         links: links.clone(),
         edges: edges.into_iter().zip(program.edges().to_vec()).collect(),
-        stated: program.stated(),
         fed,
         sources: sources.clone(),
         inside,
