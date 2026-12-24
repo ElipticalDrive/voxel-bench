@@ -137,5 +137,6 @@ needed so far.
   below) stays as a compile option.
 - **◇** A split type states, beside splitting and joining, how far a piece reads into its
   neighbours, and which piece answers a query that crosses pieces and what happens when the
-  answer lies in another. A world larger than memory is this case, so its difficulty falls on
-  the world type's own split and nowhere else.
+  answer lies in another. A world larger than memory is this case: its pieces and the queries
+  crossing them are the world type's own split's, and a part that is absent is answered for by
+  what supplies the world ([The world's input](world-input.md)).
