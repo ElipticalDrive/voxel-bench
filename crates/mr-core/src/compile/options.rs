@@ -190,6 +190,11 @@ options! {
         /// recently used dropped beyond it.
         kept_paths: u32 = 2.0, words "kept paths", says ["", ""],
             doc "how many programs compiled for other combinations of the switchable features are kept besides those one switch away";
+        /// Over how many runs fewer outputs must have been asked for (`Program::want_outputs`)
+        /// before a program leaving out the others is compiled (`Program::asking`); 0: at once.
+        /// An output asked for that the program does not compute is compiled for at once.
+        narrow_after: u32 = 30.0, words "narrow after runs", says ["", ""],
+            doc "over how many runs fewer outputs must be asked for before a program computing only those is compiled; 0: at once";
     }
 }
 

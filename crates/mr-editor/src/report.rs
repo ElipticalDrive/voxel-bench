@@ -2,7 +2,7 @@
 //! session knows, each name of a node or edge with the item it is.
 use std::time::Duration;
 
-use mr_core::{BuildWhen, Graph, Status, requested::Judgement};
+use mr_core::{Asking, BuildWhen, Graph, Status, requested::Judgement};
 
 use crate::{
     boundary::{Checked, percent},
@@ -183,6 +183,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         state_inputs: _,
         // Said by the program (`Program::switching`); not shown yet.
         switching: _,
+        asking,
         outputs: _,
         handles: _,
         joins,
@@ -201,6 +202,23 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
     ];
     let rows = counts.iter().map(|(what, n, of)| vec![Cell::new(*what), Cell::new(n.to_string()), Cell::weak(*of)]).collect();
     out.push(Group::new("counts", "counts", &[("what", false), ("count", true), ("of", false)], rows).said(format!("{waits} device wait{} per frame", if *waits == 1 { "" } else { "s" })));
+
+    // The outputs computed: each program compiled for the outputs asked for, and how long it took.
+    let Asking { computes, asked, waiting, switches, compiles, refused: unmade } = asking;
+    let set_of = |n: &Option<Vec<String>>| n.as_ref().map_or("all".to_string(), |n| n.join(", "));
+    let mut rows = vec![
+        vec![Cell::new("computed"), Cell::new(set_of(computes))],
+        vec![Cell::new("asked for"), Cell::new(set_of(asked))],
+    ];
+    for (k, took) in compiles.iter().enumerate() {
+        rows.push(vec![Cell::new(format!("compile {}", k + 1)), Cell::new(format!("{:.3} s", took.as_secs_f64()))]);
+    }
+    for (set, why) in unmade {
+        rows.push(vec![Cell::new(format!("not made for {}", set_of(set))), Cell::bad(why)]);
+    }
+    let under_way = if *waiting { ", one under way" } else { "" };
+    let said = format!("{switches} taken over, {} compiled{under_way}", compiles.len());
+    out.push(Group::new("computed", "outputs computed", &[("what", false), ("", false)], rows).said(said));
 
     if !arrived.is_empty() || !replaced.is_empty() {
         let mut sources: Vec<&String> = arrived.iter().chain(replaced).map(|s| &s.0).collect();

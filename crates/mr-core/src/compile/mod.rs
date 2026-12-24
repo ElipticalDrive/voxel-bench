@@ -83,6 +83,7 @@
 //! here.
 
 mod arrived;
+mod asked;
 mod bind;
 mod builds;
 mod carry;
@@ -133,6 +134,7 @@ use self::{
     rounds::{Keys, Rounds},
 };
 
+pub use asked::Asking;
 pub use builds::{BuildCost, BuildWhen};
 pub use checks::SwapCheck;
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
@@ -406,6 +408,10 @@ pub struct Program {
     /// Compiled beside a running program: what it still does once it is to run, taking over from
     /// that one ([`program::Pending`]).
     taking_over: Option<Box<program::Pending>>,
+    /// The outputs it computes, by name: all where none are named ([`asked`]).
+    computes: asked::Asked,
+    /// The programs compiled for other outputs asked for ([`asked`]).
+    asking: asked::Asks,
 }
 
 /// `calls` in order, each once.

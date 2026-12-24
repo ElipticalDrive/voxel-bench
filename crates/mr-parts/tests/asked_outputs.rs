@@ -15,6 +15,13 @@
 //! (`Program::read_lives`, after the counts); the view, living on the host, comes as
 //! its words all the same (the view, a graph output, holds the frame's number, so its words change each frame).
 //! The hits left out as well (`Program::want_outputs`), their bytes are not downloaded either.
+//!
+//! An output not asked for is not computed: asked for the hits alone, the program is compiled
+//! anew without the calls the shaded output alone reads, once, and gives the hits of the program
+//! computing both, bit for bit; built in the background, the running program gives the hits each
+//! frame until the new one takes over (`Program::asking`).
+use std::time::Instant;
+
 use mr_core::compile::Output;
 use mr_core::{Builds, Graph, Options, Program};
 use mr_testing::{Framed, graph, show, unopened};
@@ -43,7 +50,12 @@ fn program(g: &Graph, compared: bool) -> Option<mr_parts::Fed> {
     if !compared {
         wait.swap_checks = 0;
     }
-    match Program::compile_with(g, &mr_parts::library(), wait) {
+    compiled(g, wait)
+}
+
+/// The graph compiled with `options` and fed with the tests' world; `None` where no device opens.
+fn compiled(g: &Graph, options: Options) -> Option<mr_parts::Fed> {
+    match Program::compile_with(g, &mr_parts::library(), options) {
         Ok(p) => Some(mr_testing::fed(p)),
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");
@@ -150,4 +162,44 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
     assert_eq!(b_bytes + bytes(SHOWN) + bytes(SECOND), a_bytes, "neither the hits nor the shaded");
     let held = lives.program().read_lives(output(&b, SHOWN).lives.as_ref().unwrap());
     assert_eq!(held, &output(&a, SHOWN).words[..]);
+}
+
+#[test]
+fn an_output_not_asked_for_is_not_computed() {
+    let g = outputs(false);
+    let background = Options { narrow_after: 0, swap_checks: 0, ..Options::default() };
+    let (Some(mut all), Some(mut one)) = (program(&g, false), compiled(&g, background)) else {
+        return;
+    };
+    let before = one.program().calls();
+    frame(&mut all, None);
+    frame(&mut one, None);
+    let asked = Instant::now();
+    one.program().want_outputs(Some(&[SECOND])).unwrap();
+    let asking_took = asked.elapsed();
+    // The old program runs on until the new one is ready: every frame gives the hits.
+    let mut frames = 0;
+    while one.program().asking().switches == 0 {
+        let (b, _, _) = frame(&mut one, None);
+        assert_eq!(b.iter().map(|o| o.0.as_str()).collect::<Vec<_>>(), [SECOND]);
+        frames += 1;
+        assert!(asked.elapsed().as_secs() < 600, "never taken over");
+    }
+    let asking = one.program().asking();
+    let after = one.program().calls();
+    eprintln!(
+        "asked in {asking_took:?}; compiled in {:?}; {frames} frames ran meanwhile; calls {} -> {}",
+        asking.compiles,
+        before.len(),
+        after.len()
+    );
+    assert_eq!((asking.switches, asking.compiles.len()), (1, 1));
+    assert_eq!(asking.computes, Some(vec![SECOND.to_string()]));
+    let fewer = after.len() < before.len() && after.iter().all(|c| before.contains(c));
+    assert!(fewer, "{before:?} -> {after:?}");
+    for s in [-0.6, -0.4] {
+        let (a, _, _) = frame(&mut all, Some(s));
+        let (b, _, _) = frame(&mut one, Some(s));
+        assert_eq!(of(&b, SECOND), of(&a, SECOND), "shift {s}: the hits, bit for bit");
+    }
 }

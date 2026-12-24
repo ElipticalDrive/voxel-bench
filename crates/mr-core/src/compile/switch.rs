@@ -235,11 +235,11 @@ impl Switches {
         }
         let graph = with(&self.graph, &self.set, &c);
         let (lib, options, engines, knobs) = (self.lib.clone(), self.options, program.engines.clone(), self.knobs(program));
-        let lines = program.lines();
+        let (lines, asked) = (program.lines(), program.computes.clone());
         let send = self.send.clone();
         self.preparing.push((c.clone(), generation));
         let spawned = std::thread::Builder::new().name("a switch prepared".into()).spawn(move || {
-            let made = Program::compiled_beside(&graph, &lib, options, (engines, lines), &knobs);
+            let made = Program::compiled_beside(&graph, &lib, options, (engines, lines, asked), &knobs);
             let _ = send.send((c, generation, made));
         });
         if let Err(e) = spawned {
@@ -318,16 +318,17 @@ impl Switches {
 }
 
 impl Program {
-    /// [`Program::compile_with`] of `graph`, beside a running program on its engines `engines`,
-    /// the knobs `knobs` set on its nodes: no switchable set of its own.
-    fn compiled_beside(
+    /// [`Program::compile_with`] of `graph`, beside a running program on its engines `engines`
+    /// and its producers' lines, the knobs `knobs` set on its nodes, computing the outputs
+    /// `asked`: no switchable set of its own.
+    pub(super) fn compiled_beside(
         graph: &Graph,
         lib: &Library,
         options: Options,
-        (engines, lines): (Vec<Engine>, crate::asynchronous::Lines),
+        (engines, lines, asked): (Vec<Engine>, crate::asynchronous::Lines, super::asked::Asked),
         knobs: &[Knob],
     ) -> Result<Program, Vec<Invalid>> {
-        let beside = super::program::Base::Beside(engines, knobs, lines);
+        let beside = super::program::Base::Beside(engines, knobs, lines, asked);
         Program::gathered(graph, lib, options, beside, Some(graph), true).map(|p| p.expect("made"))
     }
 
@@ -396,8 +397,10 @@ impl Program {
         self.switch_to(c)
     }
 
-    /// Knobs outside the set changed: what was compiled before is compiled again.
+    /// Knobs outside the set changed: what was compiled before is compiled again; for the
+    /// outputs asked for, when they are asked for.
     pub(super) fn knobs_changed(&mut self) {
+        self.asking.forget();
         let Some(mut s) = self.switch.take() else { return };
         s.generation += 1;
         s.prepared.clear();
@@ -408,27 +411,10 @@ impl Program {
     /// Becomes `new`, compiled for `c`, which takes over what runs (module doc).
     fn become_switched(&mut self, mut new: Program, c: Combination) -> Result<(), String> {
         let to = said(&self.switch.as_ref().expect("a set").set, &c);
-        let refused = |e: String| format!("switching to {to}: {e}");
-        let map = new.mapping(self).map_err(refused)?;
-        new.make_ready(self, &map).map_err(refused)?;
-        let sets = self.inputs_set.clone();
-        let pending = new.taking_over.take().expect("compiled beside");
-        new.finish(*pending, Some((self, &map))).map_err(|e| refused(super::said(&e)))?;
-        // Inputs set that the new program lacks are kept; those it has but the old one lacked
-        // are given again.
-        for set in sets {
-            let had = map.held.iter().any(|(n, _)| *n == set.name);
-            match new.input_element(&set.name) {
-                Err(_) => new.inputs_set.push(set),
-                Ok(_) if !had => drop(new.set_input_again(&set)),
-                Ok(_) => {}
-            }
-        }
-        let outputs = new.outputs();
-        let known = |n: &String| outputs.iter().any(|o| o.0 == *n);
-        new.wanted = self.wanted.take().map(|w| w.into_iter().filter(known).collect());
-        new.lives = std::mem::take(&mut self.lives).into_iter().filter(known).collect();
-        new.not_read();
+        new.takes_over(self).map_err(|e| format!("switching to {to}: {e}"))?;
+        // What was compiled for other outputs asked for is of the combination left.
+        std::mem::swap(&mut new.asking, &mut self.asking);
+        new.asking.forget();
         let mut s = self.switch.take().expect("a set");
         s.present = c;
         if s.waiting.as_ref() == Some(&s.present) {
@@ -442,6 +428,34 @@ impl Program {
         s.trim();
         new.switch = Some(s);
         *self = new;
+        Ok(())
+    }
+
+    /// Takes over what runs in `old`, beside which it was compiled (module doc): node objects
+    /// and state, producers, input values set (kept where it lacks their input node, given again
+    /// where `old` lacked it), the outputs asked for and those handed out where they live.
+    /// Refused where it cannot be made ready, `old` then unchanged.
+    pub(super) fn takes_over(&mut self, old: &mut Program) -> Result<(), String> {
+        let map = self.mapping(old)?;
+        self.make_ready(old, &map)?;
+        let sets = old.inputs_set.clone();
+        let pending = self.taking_over.take().expect("compiled beside");
+        self.finish(*pending, Some((old, &map))).map_err(|e| super::said(&e))?;
+        // Inputs set that the new program lacks are kept; those it has but the old one lacked
+        // are given again.
+        for set in sets {
+            let had = map.held.iter().any(|(n, _)| *n == set.name);
+            match self.input_element(&set.name) {
+                Err(_) => self.inputs_set.push(set),
+                Ok(_) if !had => drop(self.set_input_again(&set)),
+                Ok(_) => {}
+            }
+        }
+        let outputs = self.outputs();
+        let known = |n: &String| outputs.iter().any(|o| o.0 == *n);
+        self.wanted = old.wanted.take().map(|w| w.into_iter().filter(known).collect());
+        self.lives = std::mem::take(&mut old.lives).into_iter().filter(known).collect();
+        self.not_read();
         Ok(())
     }
 }

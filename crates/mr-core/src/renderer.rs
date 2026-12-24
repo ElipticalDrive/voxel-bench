@@ -156,6 +156,9 @@ crate::wire::wired! {
         pub state_inputs: Vec<String>,
         /// The switchable set and what is compiled for it ([`Program::switching`]).
         pub switching: Option<crate::compile::Switching>,
+        /// The outputs computed and asked for, and what was compiled for them
+        /// ([`Program::asking`]).
+        pub asking: crate::compile::Asking,
         /// The times the last run waited for a device.
         pub waits: usize,
         /// The functions the last run called, in order, as `node.function`, each as often as it ran
@@ -213,6 +216,7 @@ impl Status {
             arrived: program.arrived(),
             state_inputs: program.state_inputs(),
             switching: program.switching(),
+            asking: program.asking(),
             waits: program.waits(),
             ran: program.ran(),
             batches: program.batches(),
@@ -280,6 +284,7 @@ impl Status {
             arrived: vec![],
             state_inputs: vec![],
             switching: None,
+            asking: Default::default(),
             waits: 0,
             ran: vec![],
             batches: 0,

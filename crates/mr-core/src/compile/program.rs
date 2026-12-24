@@ -13,6 +13,7 @@ use crate::{
 };
 use super::{
     Call, Node, NodeState, Program, Slot, each_once,
+    asked::Asked,
     arrived::{Arriving, arrived_shadows},
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{BuildWhen, Form, build_now, to_build, unfit},
@@ -135,9 +136,10 @@ pub(super) enum Base<'a> {
     New,
     /// A running program, which the new one takes over from ([`Program::compile_from`]).
     Old(&'a mut Program),
-    /// A running program's engines, the knobs set on it and its producers' lines: a program
-    /// compiled beside it, to take over from it later ([`super::switch`]).
-    Beside(Vec<Engine>, &'a [Knob], Lines),
+    /// A running program's engines, the knobs set on it, its producers' lines and the outputs
+    /// to compute: a program compiled beside it, to take over from it later ([`super::switch`],
+    /// [`super::asked`]).
+    Beside(Vec<Engine>, &'a [Knob], Lines, Asked),
 }
 
 /// What a program made still does once it is to run: its producers started, or taken over from
@@ -234,10 +236,14 @@ impl Program {
         outer: Option<&Graph>,
         make: bool,
     ) -> Result<Option<Program>, Vec<Invalid>> {
-        let (old, beside, beside_lines) = match from {
-            Base::New => (None, None, None),
-            Base::Old(old) => (Some(old), None, None),
-            Base::Beside(engines, knobs, lines) => (None, Some((engines, knobs)), Some(lines)),
+        // The outputs it computes: all as a program starts, those of the program it takes over.
+        let (old, beside, beside_lines, asked) = match from {
+            Base::New => (None, None, None, None),
+            Base::Old(old) => {
+                let asked = old.computes.clone();
+                (Some(old), None, None, asked)
+            }
+            Base::Beside(engines, knobs, lines, asked) => (None, Some((engines, knobs)), Some(lines), asked),
         };
         let is_beside = beside.is_some();
         let tk = crate::tally::key(&graph.to_string());
@@ -296,7 +302,8 @@ impl Program {
             refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
             let planned = refused.of(plan_nodes(&split.callers, lib, given));
-            let callers = Program::checked(&split.callers, lib, options, given, &reuse, &planned, (lines.scheduler(), true));
+            let caller = (lines.scheduler(), Some(asked.as_deref()));
+            let callers = Program::checked(&split.callers, lib, options, given, &reuse, &planned, caller);
             let make_callers = callers.map_err(|e| refused.add(e));
             // Directly before any code is made: every refusal of the graph, or none.
             refused.done()?;
@@ -409,9 +416,10 @@ impl Program {
 
     /// A part of a graph (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
-    /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so),
-    /// on the engines `reuse` where it runs on them, no code made (the engines it runs on opened,
-    /// and the node objects asked whether they take words made: [`words_refused`]): every refusal
+    /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so by the outputs
+    /// it computes, all where it names none), on the engines `reuse` where it runs on them, no
+    /// code made (the engines it runs on opened, and the node objects asked whether they take
+    /// words made: [`words_refused`]): every refusal
     /// of it but those of `planned` and those marked in `graph` (none where nothing else is), or
     /// what makes its objects, its code and its program. A check that needs what is refused of a
     /// node passes that node over, and only it. Its making fails only where what is made says so: a
@@ -423,8 +431,11 @@ impl Program {
         (arrivals, gates, inputs): Around,
         reuse: &[Engine],
         planned: &[Option<Planned>],
-        (scheduler, callers): (&Arc<Scheduler>, bool),
+        (scheduler, asked): (&Arc<Scheduler>, Option<Option<&[String]>>),
     ) -> Result<Checked, Vec<Invalid>> {
+        // The caller's part is given the outputs it computes (none named: all).
+        let callers = asked.is_some();
+        let computes: Asked = asked.flatten().map(<[String]>::to_vec);
         let given = Given { arrivals, gates, inputs };
         let (mut m, mut errors) = make_nodes(graph, lib, given, reuse, planned);
         let mut edges = bind_edges(&mut m, graph, arrivals, &mut errors);
@@ -484,8 +495,10 @@ impl Program {
         let wanted = wanted.into_iter().filter(|(n, _)| !unsure.contains(n)).collect();
         errors.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
         // What observes open functions reads their value, as the system's outputs are read.
+        let computed = |o: &&(String, usize)| computes.as_ref().is_none_or(|c| c.contains(&o.0));
         let watched: Vec<(String, usize)> = outputs
             .iter()
+            .filter(computed)
             .cloned()
             .chain(observed.iter().map(|o| (o.0.clone(), plan.nodes[o.1.0].slots[o.1.1])))
             .collect();
@@ -672,6 +685,8 @@ impl Program {
                 unchanged: Default::default(),
                 switch: None,
                 taking_over: None,
+                computes,
+                asking: Default::default(),
             };
             if let Some((form, keys)) = pending {
                 program.build_later(form, keys);

@@ -56,18 +56,19 @@ impl Program {
     }
 
     /// Names the outputs the runs from now on give and read back ([`Program::next_values`]): `None`
-    /// all, as a program starts. An output not named is not read back to the host; named again
-    /// later, the next run gives its value as the last run writing it wrote it. A name of
-    /// no output is refused, the outputs given as before.
+    /// all, as a program starts. An output not named is not read back to the host, and once
+    /// asked for fewer long enough, not computed ([`Program::asking`]); named again later, a run
+    /// gives its value once a program computing it runs (the next, where builds are waited for).
+    /// A name of no output is refused, the outputs given as before.
     pub fn want_outputs(&mut self, names: Option<&[&str]>) -> Result<(), String> {
-        let Some(names) = names else {
-            self.wanted = None;
-            self.not_read();
-            return Ok(());
-        };
-        self.known_outputs(names)?;
-        self.wanted = Some(names.iter().map(|n| n.to_string()).collect());
+        if let Some(names) = names {
+            self.known_outputs(names)?;
+        }
+        let wanted = names.map(|n| n.iter().map(|n| n.to_string()).collect());
+        let changed = wanted != self.wanted;
+        self.wanted = wanted;
         self.not_read();
+        self.follow_asked(changed);
         Ok(())
     }
 
@@ -94,7 +95,7 @@ impl Program {
     /// Sets the slots a batch writing one does not read back at its end: those of outputs not
     /// handed out as words, unless an output handed out as words has the same slot.
     pub(super) fn not_read(&mut self) {
-        let words = |name: &str| self.wants(name) && !self.lives.contains(name);
+        let words = |name: &str| self.wants(name) && self.computes(name) && !self.lives.contains(name);
         let kept: HashSet<usize> =
             self.outputs.iter().filter(|o| words(&o.0)).map(|o| o.1).collect();
         self.unwanted = self.outputs.iter().map(|o| o.1).filter(|s| !kept.contains(s)).collect();

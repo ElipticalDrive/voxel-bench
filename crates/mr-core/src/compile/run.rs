@@ -69,7 +69,8 @@ pub type StoredOutput = (String, Arc<[u32]>, crate::Stored);
 
 impl Program {
     /// The next value of every output asked for ([`Output`]; all unless
-    /// [`Program::want_outputs`] names fewer), made by one run of the caller's part on the thread
+    /// [`Program::want_outputs`] names fewer; one the running program does not compute yet is
+    /// not given, [`Program::asking`]), made by one run of the caller's part on the thread
     /// asking, or why it failed. It waits for no other part: an asynchronous edge gives it the
     /// value that is there, and so does an output another part makes (outputs made apart,
     /// [`crate::asynchronous`]): the last value it finished (the empty value before the first).
@@ -100,6 +101,8 @@ impl Program {
     /// gives the producers reading it theirs, and gives each output asked for as `of` says it
     /// (its name and slot). Where the schedule is deterministic, its producers run after it.
     fn next_as<T>(&mut self, mut of: impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
+        // A program computing the outputs asked for taking over where it is ready.
+        self.follow_asked(false);
         if self.switch.is_some() {
             // A switch waiting for its program, made between two runs; one refused is said
             // there (`Program::switching`) and the program runs on.
@@ -112,7 +115,8 @@ impl Program {
             let out = self.contained(|p| {
                 p.run();
                 p.part("give to the producers", Program::give);
-                let outputs: Vec<_> = p.outputs.iter().filter(|o| p.wants(&o.0)).cloned().collect();
+                let given = |o: &&(String, usize)| p.wants(&o.0) && p.computes(&o.0);
+                let outputs: Vec<_> = p.outputs.iter().filter(given).cloned().collect();
                 p.part("read the outputs back", |p| outputs.into_iter().map(|(name, slot)| of(p, name, slot)).collect())
             })?;
             if self.options.deterministic && !self.producers.is_empty() {

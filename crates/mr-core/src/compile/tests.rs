@@ -814,6 +814,67 @@ fn an_output_not_asked_for_is_not_read_back() {
     assert_eq!(p.outputs_read(), 1);
 }
 
+/// An output not asked for is not computed: two outputs from two nodes, one asked for, the
+/// program compiled anew holds no call of the other's node; the other asked for again, it is
+/// compiled for once more and gives its value with the knob set on its node while it was left
+/// out. One compile per switch. Asked for fewer outputs a moment only (fewer runs than
+/// `narrow_after`), nothing is compiled; built in the background, the program running gives
+/// the outputs it computes until the one compiled takes over between two runs.
+#[test]
+fn an_output_not_asked_for_is_not_computed() {
+    // The two outputs arrive together, one group's: one part, the caller's.
+    let graph = built(|s| {
+        let a = s.node("dial").named("a");
+        let b = s.node("dial").named("b");
+        s.output(s.group("two numbers").member("a", a.out("out")).member("b", b.out("out"))).named("o");
+    });
+    let mut lib = lib();
+    lib.components_mut().push(("two", crate::component_maker(|| Component { inputs: vec![two_numbers()], ..component(false, num("out")) })));
+    let at_once = Options { narrow_after: 0, builds: Builds::Wait, ..Options::default() };
+    let mut p = Program::compile_with(&graph, &lib, at_once).unwrap();
+    let words =
+        |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect::<Vec<_>>();
+    let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
+    let of = |p: &Program, node: &str| {
+        p.calls().iter().filter(|c| c.starts_with(&format!("{node}."))).count()
+    };
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 1), pair("o.b", 1)]);
+    assert_eq!((of(&p, "a"), of(&p, "b"), p.asking().computes), (1, 1, None));
+    p.want_outputs(Some(&["o.a"])).unwrap();
+    let asking = p.asking();
+    let counts = (asking.computes, asking.switches, asking.compiles.len());
+    assert_eq!(counts, (Some(vec!["o.a".into()]), 1, 1));
+    assert_eq!((of(&p, "a"), of(&p, "b")), (1, 0), "{:?}", p.calls());
+    p.set_knob("a", "k", 3.0).unwrap();
+    p.set_knob("b", "k", 6.0).unwrap();
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 4)]);
+    p.want_outputs(Some(&["o.a", "o.b"])).unwrap();
+    assert_eq!((p.asking().switches, p.asking().compiles.len()), (2, 2));
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.a", 4), pair("o.b", 7)]);
+    assert_eq!((of(&p, "a"), of(&p, "b")), (1, 1));
+
+    // Built in the background and asked for fewer a moment only: nothing compiled.
+    let later = Options { narrow_after: 3, ..Options::default() };
+    let mut p = Program::compile_with(&graph, &lib, later).unwrap();
+    p.next_values().unwrap();
+    p.want_outputs(Some(&["o.b"])).unwrap();
+    p.next_values().unwrap();
+    p.want_outputs(None).unwrap();
+    (0..5).for_each(|_| drop(p.next_values().unwrap()));
+    assert!(p.asking().compiles.is_empty());
+    // Asked for long enough: compiled once, the outputs asked for given all the while.
+    p.want_outputs(Some(&["o.b"])).unwrap();
+    let mut runs = 0;
+    while p.asking().switches == 0 {
+        assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.b", 1)]);
+        runs += 1;
+        assert!(runs < 10_000, "never taken over");
+        std::thread::yield_now();
+    }
+    assert_eq!((of(&p, "a"), p.asking().compiles.len()), (0, 1));
+    assert_eq!(words(&p.next_values().unwrap()), vec![pair("o.b", 1)]);
+}
+
 /// A type of members, two sets of numbers `a` and `b`: what must arrive together of two outputs.
 struct TwoNumbers;
 
