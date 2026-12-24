@@ -190,6 +190,7 @@ O22 o:12-21 is "a split: a type's own way of dividing a value into pieces, joini
 O16 o  is     idealness(x, y) = "the degree, as a percentage, to which x matches what a guaranteed-correct reference y gives"
 O17 p  is     System = "everything outside the nodes that drives them: the compiler and what runs its output"
 O23 p  is     "folding, since 2026-12-22: removing what lies outside the features switchable at run time [F4a]"
+O24 o:12-24 is "a section: a piece of a program's graph running at its own pace; 'part' stays for the pieces of a type"
 sort BackEnd
 
 ## The program
@@ -328,7 +329,9 @@ G8g o:12-07 must "the world is one edge, its value in three parts: geometry, mat
 G8h o:12-07 must "a node states which parts of the world it reads [T14d]; a part no node reads costs nothing; the world states what it uses of each part [F6l]"
 G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it stores and gives of its light, and the feature lighting requested with the view is what makes a node read it"
 G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no lighting part"
-G8k o:12-08 never "an edge type for lights or lighting of any kind"   -- light reaches a node only as the world edge's lighting part
+G8k o:12-08 never "an edge type for lights"   -- lights (what shines) reach a node only as the world edge's lighting part
+G8u o:12-24 may "what arrives at a point of a surface is a result a node computes, as hits and colours are, and travels on an edge; lights do not [G8q]"
+G8v o:12-24 must "a shading takes from other nodes the share of a light seen from a point (one number from 0 to 1) and the light arriving from other surfaces, so any shadow technique goes with any bounce technique: N + M, not N x M"
 G8q o:12-23 must "the world is the only distributor of lights; a node may stand as a filter taking the lights and giving a new, pruned version of them, or the list of the ids of the lights taken into account"
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
 G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
@@ -359,14 +362,14 @@ G11a o must   all e: Edge | timing(e) in Timing               -- each edge says 
 G11b o:12-21 must "everything asynchronous as far as possible: nothing aware of timing but what uses it; the timing-critical assumes nothing of the timing outside itself"
 G11c o:12-21 never "a part given the role of providing a clock"
 G11d o:12-21 must "data that should arrive associated, and can be guaranteed to, is marked as one group and compiled so"
-G11e p  is    "a group is a type whose members travel together; members made by different parts are assembled by one joining part, the only place that waits"
-G11x o:12-23 may "a type states that its values are changes: a part running less often than they arrive receives every one, in order, not only the last"
-G11y o:12-23 must "long work can be interrupted to handle a call, so that each part defines how it deals with work longer than the period of its updates"
-G11z p  is     "the interruption is cooperative: the part asks at points of its own choosing whether a newer value waits, and goes on, starts anew or takes it in; a part saying nothing finishes first and pays nothing"
-G11f o:12-21 must "readers wait as little as possible; several parts may share a process, where one has execution at a time"
-G11g p  must  "the runtime schedules: a part runs when the inputs it needs are there, on its unit's cores; async serves the waiting kinds of work"
-G11h p  must  "a chain whose parts provably run in lockstep is collapsed into one synchronous block, fused by the rules of fusion"   -- agreed by the owner 2026-12-21
-G11l o:12-23 may  "parts are merged wherever one compiled output can hold them and stays correct; a merge that can lose something is a compile-time option"
+G11e p  is    "a group is a type whose members travel together; members made by different sections are assembled by one joining section, the only place that waits"
+G11x o:12-23 may "a type states that its values are changes: a section running less often than they arrive receives every one, in order, not only the last"
+G11y o:12-23 must "long work can be interrupted to handle a call, so that each section defines how it deals with work longer than the period of its updates"
+G11z p  is     "the interruption is cooperative: the section asks at points of its own choosing whether a newer value waits, and goes on, starts anew or takes it in; a section saying nothing finishes first and pays nothing"
+G11f o:12-21 must "readers wait as little as possible; several sections may share a process, where one has execution at a time"
+G11g p  must  "the runtime schedules: a section runs when the inputs it needs are there, on its unit's cores; async serves the waiting kinds of work"
+G11h p  must  "a chain whose sections provably run in lockstep is collapsed into one synchronous block, fused by the rules of fusion"   -- agreed by the owner 2026-12-21
+G11l o:12-23 may  "sections are merged wherever one compiled output can hold them and stays correct; a merge that can lose something is a compile-time option"
 G11i p  may   "a deterministic schedule as a run option; checks compare values matched by what they were made from, shown empirically"
 G12 o:12-21 never "a default timing of in this frame"         -- InFrame was the default before 2026-12-21
 G13 o  is     timing(e) = Iterated => [N9]
@@ -395,6 +398,7 @@ G17d o:11-30 must all e: Edge | fails(producer(e)) => fails(compiled(g))   -- wi
 G18 o:11-30 must all e: Edge | "the producer starts its next value only once the frame took the last"
 G18a o:11-30 default all e: Edge | queue(e) = 0               -- one value ahead, nothing queues
 G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the edge: memory is the user's to control
+G17e o:12-24 must "a feature switch changing which nodes a section holds makes another section: it starts fresh, and finished values still waiting to be read are lost"
 
 G18c o:11-30 is "where the source of an asynchronous edge is joined to the graph's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
 G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
@@ -547,6 +551,7 @@ N6h p  must   all f: Function | band(f) > 1 => "at most the largest band each AP
 N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)
               -- a function states what it reads, its own state included; the checker runs it twice on equal
               -- reads from different starting states and shows a differing one
+N6i o:12-24 must "a pure function folding changes into its state is not run when every change it reads is empty and its other reads are as at its last run; one that has to run regardless states itself not pure, or reads something that moves"
 N6a o  may    "the list of facts grows when a technique needs more"
 N6c p  is     all f: Function | pure(f) unless "f states otherwise"
 N7  p  must   all f: Function, k: Frame | writes(f, Scatter) => declares(f, grid_size(f, k))
@@ -877,7 +882,7 @@ Q13f p  must  "each part of an output its code tests is withheld alone, with the
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 
 # Corner cases
-Q15 o:11-30 must all t: Technique | decides(t, policy(t))    -- a casting algorithm determines its own corner-case policy
+Q15 o:11-30 must all t: Technique | decides(t, policy(t))    -- a casting algorithm determines its own corner-case policy (a shared face, a ray starting on a surface at t = 0, a graze, a tie)
 Q15a o:11-30 must all t: Technique | "the reference emulates policy(t) when checking t"   -- no change of architecture
 Q15b o:12-01 must "a technique states its policy and the reference implements every policy stated: the reference of a node type declares each corner case it can decide as a knob with named modes; a technique states the mode it keeps for each case, per API where its implementations differ; the check sets the reference's knobs to what the technique states; a case not stated is checked under the reference's default and scores as measured"
 Q15c o:12-01 may "a policy leaves a case free (any of the tied): the reference gives every answer the case allows and a result that is one of them scores equal; the score names the cases left free"
@@ -1012,7 +1017,7 @@ F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bou
 F4a o:12-22 must "a pipeline supporting a set of features has a way to switch some or all of them on and off without recompiling, so they can be tried out"   -- stated as probable
 F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as long as they are bounded"
 F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline, by knobs of the view; its paths are kept compiled as programs each folded for its combination: the present one and those a single switch away, never every combination"
-F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]
+F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]; a section whose nodes change starts fresh [G17e]
 F4e o:12-23 may "a switchable feature is built in as long as it costs nothing while the program runs; a reasonable growth of the build is no cost"
 F4f o:12-23 is   "a renderer supports as many features as fit a reasonable size; a shader may serve several purposes as long as a feature that is off costs nothing"
 F4g p  must "that a feature that is off costs nothing is measured, not assumed"

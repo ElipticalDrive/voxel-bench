@@ -66,8 +66,9 @@
   its own combination of the set: the present one and those a single switch away, never every
   combination. **◇** A switch chooses between compiled paths, so no hot path carries a flag for
   it (see [Speed](speed.md)): the program compiled for the combination switched to takes over
-  what runs. A switchable feature may be built in as long as it costs nothing while the program
-  runs; a reasonable growth of the build is not counted as a cost (owner, 2026-12-23).
+  what runs (a section whose nodes change starts fresh: [Timing](timing.md)). A switchable feature
+  may be built in as long as it costs nothing while the program runs; a reasonable growth of the
+  build is not counted as a cost (owner, 2026-12-23).
 - A renderer supports as many features as fit within a reasonable size, not every feature there
   is. One shader may serve several purposes as long as a feature that is off costs nothing, as a
   function that is not called does (owner, 2026-12-23). **◇** That it costs nothing is measured,

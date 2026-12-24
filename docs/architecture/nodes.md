@@ -36,6 +36,10 @@ declaring that it reads it sets it from its declared reads alone, and the system
 it does not run such a function again while those reads are unchanged. The checker shows one
 that does read it undeclared.
 
+An empty change changes nothing, so a pure function folding changes into its state is not run
+when every change it reads is empty and its other reads are as at its last run. One that has to
+run regardless states itself not pure, or reads something that moves (owner, 2026-12-24).
+
 - **◇** Each output of a component is written by exactly one of its functions; a component
   stating none or two for an output is refused by the output's name.
 - A function may state that its calls run in bands: one band is a whole group of a GPU's

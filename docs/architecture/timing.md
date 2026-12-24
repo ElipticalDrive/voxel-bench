@@ -10,38 +10,38 @@ Edges may run in both directions and form cycles.
   several pieces of information are assigned to one group, everything in it synchronous with
   respect to each other and asynchronous with respect to everything else (owner,
   2026-12-21). **◇** A group is a type whose members travel together. Where its members are
-  made by different parts, one joining part assembles it, and that is the only place that
+  made by different sections, one joining section assembles it, and that is the only place that
   waits.
   - Outputs in no group together are asynchronous to each other: "Ungrouped = async" (owner,
-    2026-12-22). Each part making outputs is made at its own pace; the owner groups the
-    outputs that must arrive together. An output made by another part, with nothing new, holds
+    2026-12-22). Each section making outputs is made at its own pace; the owner groups the
+    outputs that must arrive together. An output made by another section, with nothing new, holds
     the last value that arrived, the empty value of its type before the first (owner,
     2026-12-23); the input of an asynchronous edge differs, as stated below.
-  - A type may state that its values are changes: a part running less often than they arrive
+  - A type may state that its values are changes: a section running less often than they arrive
     then receives every one, in order, and not only the last (owner, 2026-12-23).
-  - Long work can be interrupted to handle a call, so that each part defines how it deals with
+  - Long work can be interrupted to handle a call, so that each section defines how it deals with
     work longer than the period of its updates (owner, 2026-12-23). **◇** The interruption is
     cooperative: Rust cannot stop running code safely from outside, nor a GPU a dispatch, so
-    the part asks, at points of its own choosing, whether a newer value waits, and goes on,
-    starts anew or takes it in. A part that says nothing finishes its work first and pays
+    the section asks, at points of its own choosing, whether a newer value waits, and goes on,
+    starts anew or takes it in. A section that says nothing finishes its work first and pays
     nothing.
   - Reading a joined value asks no alignment of the reader: "The joining is about providing an
     output with guaranteed alignment. It is safe for everything to read from it at whatever
     time asynchronously if they don't need that guarantee to be honored. This is the way I see
     the view. It's a node that just provides a joined output that many read but few actually
-    require the joinedness" (owner, 2026-12-23). So an input node joins no parts by being read:
-    every part reading it reads the value the caller set; only a reader requiring the
+    require the joinedness" (owner, 2026-12-23). So an input node joins no sections by being read:
+    every section reading it reads the value the caller set; only a reader requiring the
     alignment (a group, the joined read) is held together with it
     ([Derived principles](derived-principles.md) 10).
 - Readers wait as little as possible: only where a reader actually needs a value it does not
-  have. Several parts may share a process, where only one has execution at a time (owner,
-  2026-12-21). **◇** The runtime is the scheduler: a part runs when the inputs it needs are
+  have. Several sections may share a process, where only one has execution at a time (owner,
+  2026-12-21). **◇** The runtime is the scheduler: a section runs when the inputs it needs are
   there, on the cores its unit owns. Rust's async serves the waiting kinds of work (network,
-  disk, a device finishing); a part's own code is an ordinary function.
-- A chain whose parts provably run in lockstep (each reader waiting for exactly the value its
+  disk, a device finishing); a section's own code is an ordinary function.
+- A chain whose sections provably run in lockstep (each reader waiting for exactly the value its
   writer makes from the same inputs) is collapsed by the compiler into one synchronous block,
   fused by the rules of fusion, so asynchrony in the description costs nothing where it is
-  not used (◇, agreed by the owner 2026-12-21). Parts may be merged wherever one compiled
+  not used (◇, agreed by the owner 2026-12-21). Sections may be merged wherever one compiled
   output can hold them and stays correct; a merge that can lose something is a compile-time
   option (owner, 2026-12-23).
 - **◇** A deterministic schedule is a run option: the same inputs give the same order, for
@@ -76,15 +76,18 @@ Edges may run in both directions and form cycles.
   accepted.
   - **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
     input that does not declare it is a type mismatch.
-  - The producer is the part of the graph joined to the edge's source by edges that are not
+  - The producer is the section of the graph joined to the edge's source by edges that are not
     asynchronous. It runs under control of its own, as a program on a thread of its own, so
     the frame never waits for it. Each value it finishes reaches the input in exactly one
     frame, oldest first; in a frame in which none arrived the input of the edge (unlike an
-    output made by another part, which holds the last value) holds the empty value of its
+    output made by another section, which holds the last value) holds the empty value of its
     type. A producer that fails fails the program with its failure (owner, 2026-11-30).
   - The producer starts its next value only once the frame took the last, so by default it is
     one value ahead and nothing queues. How many values may wait is a knob of the edge: the
     use of memory is the user's to control (owner, 2026-11-30).
+  - When a switch of a feature (see [Features](features.md)) changes which nodes a section
+    holds, it is another section: it starts fresh, and its finished values still waiting to be
+    read are lost (owner, 2026-12-24).
   - Where the source of an asynchronous edge is joined to the graph's outputs, the frame
     itself is the producer: each value it finishes reaches the input in the next frame (as
     over a late edge, without the reset on a change of size) (owner, 2026-11-30).

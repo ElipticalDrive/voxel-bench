@@ -48,4 +48,5 @@ brief and verdict against it. The owner corrects it by saying so.
 12. **Repeated code is a question to the library.** Wherever boilerplate or commonly repeated
     code appears, consider if and how the library should change so that less of it exists
     (2026-12-24), weighed against principle 11: the change must not itself be bloat or
-    contrivance.
+    contrivance. Two components that are the same
+    algorithm are consolidated into one (2026-12-24).

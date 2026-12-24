@@ -1,10 +1,10 @@
 ### Corner cases
 
 - A casting algorithm determines its own corner-case policy (a ray starting on a face shared
-  by two cells, a graze, a tie), and that policy dictates how it handles such situations. The
-  reference emulates the policy of the technique it checks, so future techniques with other
-  policies are each verified against their own. This is no change of architecture (owner,
-  2026-11-30).
+  by two cells, a ray starting exactly on a surface, at t = 0, a graze, a tie), and that policy
+  dictates how it handles such situations. The reference emulates the policy of the technique it
+  checks, so future techniques with other policies are each verified against their own. This is no
+  change of architecture (owner, 2026-11-30).
   - A technique states its policy, and the reference implements every policy stated: the
     reference of a node type declares each corner case it can decide as a knob with named
     modes; a technique states, as a fact of its own, the mode it keeps for each case (per

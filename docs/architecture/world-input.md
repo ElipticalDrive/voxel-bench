@@ -28,11 +28,17 @@
   features.
   Lighting is one thing (owner, 2026-12-08): the part is what the world stores and gives of
   its light, and the feature lighting requested with the view is what makes a node read it,
-  so a world stating no lighting part supports no lit graph. Light reaches a node only as
-  this part of the world edge: there is no edge type for lights or lighting of any kind. The
-  world is the only distributor of lights (owner, 2026-12-23): a node may stand as a filter
-  that takes the lights and gives a new, pruned version of them, or the list of the ids of
-  the lights to take into account. The part holds a list of lights; a sun is a direction light with an angular size in it, and
+  so a world stating no lighting part supports no lit graph. Lights reach a node only as
+  this part of the world edge: there is no edge type for lights. The world alone distributes
+  lights, what shines (owner, 2026-12-23, 2026-12-24): a node may stand as a filter that takes
+  the lights and gives a new, pruned version of them, or the list of the ids of the lights to
+  take into account.
+  What arrives at a point of a surface is no light of the world but a result a node computes,
+  as hits and colours are, and may travel on an edge (owner, 2026-12-24). So a shading takes
+  from other nodes how much of a light is seen from a point (a share, one number from 0 to 1)
+  and the light arriving there from other surfaces, so that any shadow technique goes with any
+  bounce technique: N + M techniques, not N x M.
+  The part holds a list of lights; a sun is a direction light with an angular size in it, and
   sunlight is no concept within the graph.
   A light's size is one feature, extent, stated by the view beside lighting and read only by
   the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
