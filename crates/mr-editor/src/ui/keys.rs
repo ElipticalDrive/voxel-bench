@@ -18,19 +18,17 @@ pub enum On {
     View,
     Rows,
     Picker,
-    Text,
     Lists,
 }
 
 impl On {
-    const ALL: [(On, &'static str); 8] = [
+    const ALL: [(On, &'static str); 7] = [
         (On::Window, "everywhere"),
         (On::Panes, "panes"),
         (On::Canvas, "the graph's canvas"),
         (On::View, "a tile of the view"),
         (On::Rows, "values and names typed"),
         (On::Picker, "a picker"),
-        (On::Text, "the graph's text"),
         (On::Lists, "the status, the library, the log"),
     ];
 }
@@ -184,8 +182,6 @@ gestures! {
 
     GO_TO: Lists (Named) [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas" => "pick";
     ADD: Lists (Component) [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there" => "add-at";
-
-    APPLY: Text [By::Key(COMMAND, Key::Enter)] "the graph as the text says, as one edit" => "replace";
 }
 
 impl By {
@@ -371,7 +367,7 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
             true => editor.push(Command::Save),
             // No file yet: Save as asks for one.
             false => {
-                ctx.data_mut(|d| d.insert_temp(super::toolbar::SAVE_AS.into(), "new.graph".to_string()));
+                ctx.data_mut(|d| d.insert_temp(super::toolbar::SAVE_AS.into(), "new.rs".to_string()));
             }
         }
     }

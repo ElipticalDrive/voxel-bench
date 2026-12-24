@@ -1,13 +1,8 @@
 ## The canvas
 
 Above the graph pane, always, a switch: `✏ graph` shows the shown graph's canvas, `📄 text` its
-text (a program's source), editable as in the Text pane (`form text`, `form graph`; per open graph; graphs open as
-text when the preference `open graphs as text` is on, `open-as-text on`). Beside a node's,
-input's, output's or edge's line, greyed, a note of what the canvas shows of it: first what is
-wrong with it and how its edges came out (fused, stored and why, ...); with `all notes` beside
-the switch (`notes all`) also its unit, API and devices, knobs, type and badges, what the last
-frame ran of it and what it cost. The notes are painted beside the text, not in it: never saved,
-copied or moving the caret; the Text pane shows them too.
+program's source, editable as in the Text pane (`form text`, `form graph`; per open graph;
+graphs open as text when the preference `open graphs as text` is on, `open-as-text on`).
 
 The graph is drawn from the input nodes on the left to the output nodes on the right: columns
 by the longest path from the inputs (edges marked late, async or iterated do not count), rows

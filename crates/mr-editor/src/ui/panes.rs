@@ -108,7 +108,7 @@ pub(crate) static PANES: &[About] = &[
         pane: Pane("text"),
         icon: "📄",
         title: "Text",
-        doc: "the shown graph's text, and why it does not compile",
+        doc: "the shown graph's program's source, and why it does not build",
         home: Place::Group(Group::Left),
         bare: false,
         window: [640.0, 760.0],

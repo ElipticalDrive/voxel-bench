@@ -1,5 +1,5 @@
-//! The editor without a window: every edit on every shipped graph made, undone and made again,
-//! its text form read back; a session through edits, knobs, failures and a restart; the
+//! The editor without a window: every edit on every shipped graph made, on a program's source
+//! made and refused, undone and made again; a session through edits, knobs, failures and a restart; the
 //! script's text form; the UI drawn by a context of no surface, a tile flown by its keys; the
 //! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
 //! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
@@ -101,91 +101,123 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
             s.output(nn.out("y")).named("oo");
         })))],
         vec![Edit::Describe(s("What it is.\n\nAnd more."))],
-        vec![Edit::Replace(s("# Another.\nnode a = some_component k=2\noutput o = a.x\n"))],
         vec![Edit::Several(vec![Edit::AddNode { id: s("nn"), component: s("c") }, Edit::Bind(EdgeId { from: end("nn", "x"), to: end(&n, "y") })])],
     ]
 }
 
+/// Every edit on every shipped structure, applied as the canvas applies it: each changes it.
 #[test]
-fn every_edit_is_exact_and_undone() {
+fn every_edit_changes_every_shipped_structure() {
     for name in shipped() {
-        let path = PathBuf::from(graph_file(name.to_str().unwrap()));
-        let (mut doc, _) = Document::open(&path).unwrap();
-        let text = doc.text();
-        assert!(!doc.dirty() && text.starts_with(doc.content().header.as_str()), "{}", path.display());
-        assert!(mr_editor::doc::graph_text(&path).unwrap().starts_with(&doc.content().header));
-        for group in edits(&doc.graph().clone()) {
-            let mut texts = vec![text.clone()];
+        let content = Content { header: String::new(), graph: graph(name.to_str().unwrap()) };
+        for group in edits(&content.graph) {
+            let mut c = content.clone();
             for e in &group {
-                doc.edit(e).unwrap_or_else(|why| panic!("{}: {e:?}: {why}", path.display()));
-                let now = doc.text();
-                assert_ne!(Some(&now), texts.last(), "{e:?} changed nothing");
-                assert_eq!(Content::parse(&now).as_ref(), Ok(doc.content()), "{e:?}: the text reads back");
-                texts.push(now);
+                let to = apply(&c, e).unwrap_or_else(|why| panic!("{}: {e:?}: {why}", name.display()));
+                assert_ne!(to, c, "{}: {e:?} changed nothing", name.display());
+                c = to;
             }
-            for t in texts.iter().rev().skip(1) {
-                assert!(doc.undo());
-                assert_eq!(doc.text(), *t, "{group:?}");
-            }
-            assert!(!doc.dirty());
-            for t in &texts[1..] {
-                assert!(doc.redo());
-                assert_eq!(doc.text(), *t, "{group:?}");
-            }
-            for _ in &group {
-                doc.undo();
-            }
-            assert_eq!(doc.text(), text);
         }
     }
+}
+
+/// On a program's source, every edit is made in the structure shown, as [`apply`] makes it,
+/// and in the source, or refused changing neither; undone and made again, both are exactly as
+/// they were.
+#[test]
+fn every_edit_is_exact_and_undone() {
+    let g = mr_testing::built(|s| {
+        let k = s.unit(&["a"]).named("k");
+        let i = s.input("T").named("i");
+        let a = s.node("c").named("a").within(k);
+        let b = s.node("c").named("b");
+        a.read("in", i);
+        b.read("in", a.out("out"));
+        s.output(b.out("out")).named("o");
+    });
+    let mut doc = made(&g);
+    let start = (doc.text(), doc.content().clone());
+    let (mut taken, mut refused) = (0, vec![]);
+    for group in edits(&g) {
+        let mut states = vec![start.clone()];
+        for e in &group {
+            let before = doc.content().clone();
+            if let Err(why) = doc.edit(e) {
+                assert_eq!(&(doc.text(), doc.content().clone()), states.last().unwrap(), "{e:?} refused: {why}");
+                refused.push(format!("{e:?}: {why}"));
+                break;
+            }
+            taken += 1;
+            assert_eq!(Ok(doc.content()), apply(&before, e).as_ref(), "{e:?}: the structure is apply's");
+            let now = (doc.text(), doc.content().clone());
+            assert_ne!(Some(&now), states.last(), "{e:?} changed nothing");
+            states.push(now);
+        }
+        let now = |doc: &Document| (doc.text(), doc.content().clone());
+        for t in states.iter().rev().skip(1) {
+            assert!(doc.undo());
+            assert_eq!(&now(&doc), t, "{group:?}");
+        }
+        for t in &states[1..] {
+            assert!(doc.redo());
+            assert_eq!(&now(&doc), t, "{group:?}");
+        }
+        for _ in &states[1..] {
+            doc.undo();
+        }
+        assert_eq!(now(&doc), start);
+    }
+    eprintln!("{taken} edits made, refused: {refused:#?}");
+    assert!(taken > refused.len(), "{refused:#?}");
 }
 
 /// What an edit says, and nothing else.
 #[test]
 fn edits_drop_and_rename_only_what_they_say() {
-    let content = Content::parse("# A graph.\n\nkernel k = a\ninput i : T\nnode a = c in k x=1\nnode b = c\nedge i -> a.in\nedge a.out -> b.in late\noutput o = b.out\noutput p = a.out\n").unwrap();
-    let after = |e: Edit| apply(&content, &e).map(|c| c.text());
+    let graph = mr_testing::built(|s| {
+        let k = s.unit(&["a"]).named("k");
+        let i = s.input("T").named("i");
+        let a = s.node("c").named("a").within(k).knob("x", 1.0);
+        let b = s.node("c").named("b");
+        a.read("in", i);
+        b.read("in", a.out("out")).late();
+        s.output(b.out("out")).named("o");
+        s.output(a.out("out")).named("p");
+    });
+    let content = Content { header: "# A graph.\n".into(), graph };
+    let after = |e: Edit| apply(&content, &e).map(|c| c.graph.text());
     let s = str::to_string;
-    let lead = "# A graph.\n\ninput i : T\nkernel k = a\n";
+    let lead = "input i : T\nkernel k = a\n";
     assert_eq!(content.description(), "A graph.");
     assert_eq!(after(Edit::RemoveNode { id: s("a") }).unwrap(), format!("{lead}node b = c\noutput o = b.out\noutput p = a.out\n"));
     assert_eq!(
         after(Edit::RenameNode { id: s("a"), to: s("n") }).unwrap(),
         format!("{lead}node n = c in k x=1\nnode b = c\nedge i.value -> n.in\nedge n.out -> b.in late\noutput o = b.out\noutput p = n.out\n")
     );
-    // Refused: nothing to make it on, a taken name, what the text form cannot say.
+    // Refused: nothing to make it on, a taken name.
     let edge = EdgeId { from: end("a", "out"), to: end("b", "in") };
     for refused in [
         Edit::RemoveNode { id: s("z") },
         Edit::RenameNode { id: s("a"), to: s("b") },
         Edit::RenameNode { id: s("a"), to: s("i") },
         Edit::AddInput { name: s("a"), ty: s("T") },
-        Edit::AddNode { id: s("two words"), component: s("c") },
-        Edit::AddNode { id: s("n#"), component: s("c") },
         Edit::SetFusion { edge: edge.clone(), fuse: Some(true) },
         Edit::Bind(edge.clone()),
-        Edit::RemoveGate { edge: edge.clone(), gate: 0 },
-        Edit::Observe { edge, name: Some(s("gate")) },
-        Edit::Replace(s("node a")),
+        Edit::RemoveGate { edge, gate: 0 },
         Edit::Several(vec![Edit::RemoveNode { id: s("a") }, Edit::RemoveNode { id: s("a") }]),
     ] {
         assert!(after(refused.clone()).is_err(), "{refused:?}");
     }
 }
 
+/// A graph file, of the retired text form, is refused saying so.
 #[test]
-fn a_document_keeps_its_leading_comment_when_saved() {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("saved.graph");
-    fs::write(&path, "# One.\n# Two.\nnode a = c # dropped\n").unwrap();
-    let (mut doc, lost) = Document::open(&path).unwrap();
-    assert!(lost.unwrap().contains("1 later line"));
-    doc.edit(&Edit::AddOutput { name: "o".into(), from: end("a", "x") }).unwrap();
-    assert!(doc.dirty());
-    doc.save().unwrap();
-    assert!(!doc.dirty());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "# One.\n# Two.\nnode a = c\noutput o = a.x\n");
-    doc.undo();
-    assert!(doc.dirty());
+fn a_graph_file_is_refused_as_retired() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("retired.graph");
+    fs::write(&path, "# One.\nnode a = c\n").unwrap();
+    let why = Document::open(&path).err().unwrap();
+    assert!(why.contains(mr_editor::doc::OLD_GRAPH) && why.contains("retired.graph"), "{why}");
+    assert_eq!(Content::read(&path).unwrap_err(), mr_editor::doc::OLD_GRAPH);
 }
 
 /// Ticks `s` until `done`.
@@ -430,8 +462,8 @@ fn the_script_parses_every_command_it_documents() {
     }
     assert_eq!(script::parse(&lines.join("\n")).unwrap().len(), lines.len());
     assert_eq!(
-        Step::parse(r"replace # A.\nnode a = c").unwrap(),
-        Step::Command(Command::Edit(Which::Shown, Edit::Replace("# A.\nnode a = c".into())))
+        Step::parse(r#"insert let a = s.node("c");\nlet b = s.node("c");"#).unwrap(),
+        Step::Command(Command::Edit(Which::Shown, Edit::Paste("let a = s.node(\"c\");\nlet b = s.node(\"c\");".into())))
     );
     for bad in ["nothing", "wait", "wait x", "wait -1 s", "timing a.o b.i soon", "open", "fly 1 2"] {
         assert!(Step::parse(bad).is_err(), "{bad}");
@@ -468,7 +500,7 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 fn the_ui_draws_and_flies_without_a_window() {
     let ctx = egui::Context::default();
     let steps = script::parse("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen reference\nselect spine").unwrap();
-    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -476,15 +508,16 @@ fn the_ui_draws_and_flies_without_a_window() {
         std::thread::sleep(Duration::from_millis(1));
         drawn(app, &ctx, time, events)
     };
-    // The spine runs, the edit is said with its reason, the other graph is beside it.
+    // The spine runs as built, the edit shown and in its source (not saved, not built), the other
+    // graph is beside it.
     loop {
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
         let texts = frame(&mut app, vec![]);
         if app.editor.graphs.len() == 2 && app.editor.compiled() && texts.contains("reference (copy) · ") {
             assert!(texts.contains("spine · image"), "{texts}");
-            assert!(texts.contains("does not compile (1 reason); still running the last graph that did"), "{texts}");
-            assert!(texts.contains("no component `some_component`") || texts.contains("some_component"), "{texts}");
-            assert!(texts.contains("node extra = some_component"), "{texts}");
+            let spine = &app.editor.graphs[0].doc;
+            assert!(spine.graph().nodes.iter().any(|n| n.id == "extra" && n.component == "some_component"));
+            assert!(texts.contains("s.node(\"some_component\").named(\"extra\")"), "{texts}");
             break;
         }
     }
@@ -526,7 +559,7 @@ fn every_shipped_graph_is_laid_out() {
     let library = Described::new(&mr_parts::library());
     let none = Layout::default();
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         let s = scene(&g, &none, &library, &[]);
         let name = path.display();
         assert_eq!((s.nodes.len(), s.lines.len()), (g.inputs.len() + g.nodes.len() + g.outputs.len(), g.edges.len() + g.outputs.len()), "{name}");
@@ -583,7 +616,7 @@ fn wires_of_a_moved_node_are_routed_as_laid_out_ones() {
         layout::route(&boxes, &s.lines.iter().map(|l| [l.start, l.end]).collect::<Vec<_>>())
     };
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         let s = scene(&g, &none, &library, &[]);
         let name = path.display().to_string();
         assert!(s.lines.iter().map(|l| &l.way).eq(ways(&s).iter()), "{name}");
@@ -609,7 +642,7 @@ fn routed_wires_cross_no_more_than_laid_out_ones_did() {
     let library = Described::new(&mr_parts::library());
     let (mut total, mut was) = (0, 0);
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         let s = scene(&g, &Layout::default(), &library, &[]);
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
@@ -641,7 +674,7 @@ fn every_form_is_laid_out_for_itself() {
     let library = Described::new(&mr_parts::library());
     let around = Around::default();
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         let name = path.display();
         let mut layout = Layout::default();
         let of = |layout: &Layout, form: Form, building: &[String]| {
@@ -679,7 +712,14 @@ fn every_form_is_laid_out_for_itself() {
 #[test]
 fn any_graph_is_laid_out() {
     let library = Described::new(&mr_parts::library());
-    let g = Graph::parse("node a = c\nnode b = c\nedge a.o -> b.i\nedge b.o -> a.i\nedge a.o -> a.j\nedge z.o -> a.k\noutput p = q.r\n").unwrap();
+    let mut g = mr_testing::built(|s| {
+        let a = s.node("c").named("a");
+        s.node("c").named("b").read("i", a.out("o"));
+    });
+    let edge = |from: End, to: End| EdgeSpec { from, to, ..g.edges[0].clone() };
+    let more = [edge(end("b", "o"), end("a", "i")), edge(end("a", "o"), end("a", "j")), edge(end("z", "o"), end("a", "k"))];
+    g.edges.extend(more);
+    g.outputs.push(("p".into(), end("q", "r")));
     let s = scene(&g, &Layout::default(), &library, &[]);
     assert_eq!((s.nodes.len(), s.lines.len()), (3, 3));
     assert!(!near(&s.nodes[0], &s.nodes[1], 1.0) && s.nodes.iter().take(2).all(|n| !n.known));
@@ -725,7 +765,7 @@ fn reasons_land_on_the_nodes_and_edges_at_fault() {
     let lib = mr_parts::library();
     let mut seen = 0;
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         let (node, kept) = (&g.nodes[0].id, &g.edges[0]);
         let other = g.edges.iter().find(|e| library.edge_type(&g, e) != library.edge_type(&g, kept)).unwrap();
         let wrong = Edit::Rebind { edge: id(kept), to: EdgeId { from: other.from.clone(), to: kept.to.clone() } };
@@ -772,7 +812,7 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
     let library = Described::new(&mr_parts::library());
     let mut types: Vec<String> = vec![];
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         types.extend(g.edges.iter().filter_map(|e| library.edge_type(&g, e)));
     }
     types.sort();
@@ -807,9 +847,9 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 #[test]
 fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
-    let (prim, component, ..) = spine_ids();
+    let (prim, ..) = spine_ids();
     let steps = script::parse(&format!("{}zoom 1.5 node {prim}\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut frame = frames(&ctx);
     // Where a text is drawn, the value of the knob left of its name.
@@ -850,7 +890,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
     // after opening made one more).
     let programs = app.editor.shown().unwrap().session.counts().0;
     typed(&mut app, "1", egui::Key::Enter);
-    assert!(text(&app).contains(&format!("node {prim} = {component} tmax=1\n")), "{}", text(&app));
+    assert!(text(&app).contains("\"tmax\", 1"), "{}", text(&app));
     while words(&app) == before {
         app.logic(&ctx);
         std::thread::sleep(Duration::from_millis(1));
@@ -873,7 +913,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
 
 #[test]
 fn the_canvas_selects_moves_and_removes() {
-    let mut app = App::new(&[graph_file("spine")], None, Launch::TestThread);
+    let mut app = App::new(&[source("spine")], None, Launch::TestThread);
     let run = |app: &mut App, lines: &[String]| -> Vec<String> {
         lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
         app.editor.frame()
@@ -1105,7 +1145,7 @@ fn a_component_changed_keeps_what_both_have() {
     let mut changed = 0;
     let mut dropped = 0;
     for path in shipped() {
-        let mut g = Document::open(&path).unwrap().0.graph().clone();
+        let mut g = Document::open(&path).unwrap().graph().clone();
         for k in 0..g.nodes.len() {
             let about = library.component(&g.nodes[k].component).unwrap().clone();
             g.nodes[k].knobs = about.knobs.iter().map(|d| (d.name.to_string(), d.default)).collect();
@@ -1139,7 +1179,7 @@ fn a_component_changed_keeps_what_both_have() {
     println!("{changed} components changed, {dropped} things dropped");
     assert!(changed > 100 && dropped > 100);
     // By the picker, said in the log.
-    let mut app = App::new(&[graph_file("spine")], None, Launch::TestThread);
+    let mut app = App::new(&[source("spine")], None, Launch::TestThread);
     app.editor.frame();
     let id = app.editor.shown().unwrap().doc.graph().nodes[0].clone();
     let of = library.component(&id.component).unwrap().node_type;
@@ -1186,7 +1226,7 @@ fn wires_give_way_and_stand_beside() {
 }
 
 #[test]
-fn copied_nodes_are_their_source_lines_and_duplicated_under_names_of_their_own() {
+fn copied_nodes_are_their_source_lines() {
     // Of a shipped program, what is copied is the lines of its source that made what is
     // selected; it takes no paste.
     let mut e = Editor::launched(Launch::TestThread);
@@ -1203,39 +1243,13 @@ fn copied_nodes_are_their_source_lines_and_duplicated_under_names_of_their_own()
     assert_eq!(e.to_clipboard.take().unwrap(), want.join("\n"));
     e.push(Command::parse("paste").unwrap());
     assert!(e.settle().concat().contains(mr_editor::doc::READ_ONLY));
-    // A structure made here has no source: nothing is copied from it, nor pasted into it;
-    // what is selected is duplicated under names of its own.
-    let mut app = App::new(&[graph_file("spine-gpu")], None, Launch::TestThread);
-    app.editor.frame();
-    let g = app.editor.shown().unwrap().doc.graph().clone();
-    step(&mut app, &format!("pick node {}", nodes[0]));
-    step(&mut app, &format!("pick-also node {}", nodes[1]));
-    app.editor.push(Command::Copy);
-    assert!(app.editor.frame()[0].contains("no source"));
-    app.editor.push(Command::Paste { text: Some("let a = s.node(\"dda\");".into()) });
-    assert!(app.editor.frame()[0].contains("this has none"));
-    for _ in 0..2 {
-        app.editor.push(Command::Duplicate);
-        assert_eq!(app.editor.frame(), Vec::<String>::new());
-        step(&mut app, &format!("pick node {}", nodes[0]));
-        step(&mut app, &format!("pick-also node {}", nodes[1]));
-    }
-    let now = app.editor.shown().unwrap().doc.graph().clone();
-    assert_eq!((now.nodes.len(), now.edges.len(), &now.topology.units), (g.nodes.len() + 4, g.edges.len() + 2, &g.topology.units));
-    for (k, id) in nodes.iter().enumerate() {
-        let of = |id: &str| now.nodes.iter().find(|n| n.id == id).unwrap().clone();
-        for n in [2, 3] {
-            let copy = of(&format!("{id}{n}"));
-            assert_eq!(mr_core::graph::NodeSpec { id: id.to_string(), ..copy }, of(id), "{k}");
-        }
-    }
 }
 
 #[test]
 fn wires_are_dragged_by_the_pointer() {
     let ctx = egui::Context::default();
     let steps = script::parse("collapse right on\nwait 3").unwrap();
-    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let start = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -1439,13 +1453,13 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     }
     fs::create_dir_all(dir.join("drafts/old")).unwrap();
     fs::write(dir.join("drafts/old/lock"), "").unwrap();
-    fs::write(dir.join("drafts/old/1.graph"), "not a draft").unwrap();
+    fs::write(dir.join("drafts/old/1.draft"), "not a draft").unwrap();
     let app = back(&[]);
     let said: Vec<&str> = app.editor.log.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(said.iter().filter(|l| l.ends_with("; ignored")).count(), 5, "{said:?}");
     assert_eq!((app.editor.scales, &app.editor.docks, app.editor.graphs.len()), (Scales::default(), &Docks::default(), 0));
     // A draft that does not read is not thrown away.
-    assert!(dir.join("drafts/old/1.graph").exists());
+    assert!(dir.join("drafts/old/1.draft").exists());
     drop(app);
     // The forms read back.
     let mut around = Around::default();
@@ -1466,7 +1480,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
-    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, notes_all: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()) } };
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()) } };
     assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
     // The directory is where the variable says.
     let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
@@ -1478,9 +1492,9 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
 fn drafts_are_offered_after_an_improper_end_alone() {
     let ctx = egui::Context::default();
     let dir = config("drafts");
-    let file = dir.join("mine.graph");
+    let file = dir.join("mine.rs");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(&file, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
+    fs::write(&file, common::program_text("spine")).unwrap();
     let was = fs::read_to_string(&file).unwrap();
     let start = |paths: &[String]| {
         let mut app = App::kept(paths, None, dir.clone(), Launch::TestThread);
@@ -1535,7 +1549,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
         frame(&mut app, vec![e]);
     }
     frame(&mut app, vec![]);
-    assert!(fs::read_to_string(&file).unwrap().contains("tmax=3"));
+    assert!(fs::read_to_string(&file).unwrap().contains("\"tmax\", 3"));
     assert_eq!((app.editor.graphs.len(), app.editor.asking), (1, None));
     // A proper end, what is unsaved dropped: nothing is offered.
     app.editor.push(Command::Quit);
@@ -1614,7 +1628,7 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
 fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
     let steps = script::parse("check off\nwait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
-    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();
     let flown = loop {
@@ -1634,7 +1648,7 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
     let texts = clicked(&mut app, flown[0]);
     assert_eq!((marks(&texts, "✈").len(), marks(&texts, "⛶").len()), (5, 2));
     let open = app.editor.shown().unwrap();
-    assert!(open.doc.text().contains(&format!("x={x}")) && open.around.typed == [("view".to_string(), "x".to_string())], "{}", open.doc.text());
+    assert!(open.doc.text().contains(&format!("\"x\", {x}")) && open.around.typed == [("view".to_string(), "x".to_string())], "{}", open.doc.text());
     let texts = clicked(&mut app, flown[0]);
     assert_eq!(marks(&texts, "✈").len(), 6);
     assert!(app.editor.shown().unwrap().around.typed.is_empty());
@@ -1679,21 +1693,16 @@ fn the_document_names_every_pane_key_and_command() {
 }
 
 /// A knob with named modes takes a mode's name wherever a value is read: the script's `knob`
-/// command and the graph's text; one that is none of its modes is refused naming them.
+/// command; one that is none of its modes is refused naming them.
 #[test]
 fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
-    let text = mr_testing::graph("faces.rs").text();
-    let g = Graph::parse(&text).unwrap();
+    let g = mr_testing::graph("faces.rs");
     let by_number = edited(&g, "knob exposed update 0");
     assert_eq!(edited(&g, "knob exposed update rebuild"), by_number);
-    assert!(by_number.text().contains("exposed_faces update=0"), "{by_number}");
-    let named = text.replace("node exposed = exposed_faces", "node exposed = exposed_faces update=rebuild");
-    assert_eq!(Content::parse(&named).unwrap().graph, by_number);
+    assert!(by_number.text().contains("exposed_faces update=0"), "{}", by_number.text());
     let Command::Edit(_, e) = Command::parse("knob exposed update bogus").unwrap() else { panic!() };
     let said = apply(&Content { header: String::new(), graph: g }, &e).unwrap_err();
     assert!(said.contains("`bogus`") && said.contains("patch = 1") && said.contains("rebuild = 0"), "{said}");
-    let said = Content::parse(&named.replace("update=rebuild", "update=bogus")).unwrap_err();
-    assert!(said.contains("`bogus`") && said.contains("rebuild = 0"), "{said}");
 }
 
 /// The chooser lists the shipped graphs wherever the editor runs (here: in its crate).
@@ -1731,7 +1740,7 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
         let doc = &app.editor.shown().unwrap().doc;
         assert_eq!((doc.graph(), doc.path.as_ref(), doc.dirty()), (&graph("spine"), None, false), "{how} {at}");
         assert_eq!((doc.from.as_deref(), doc.name().as_str()), (Some(std::path::Path::new(at)), "spine (copy)"));
-        assert_eq!(&Content::parse(&doc.text()).unwrap(), doc.content());
+        assert_eq!(doc.text(), common::program_text("spine"));
         assert!(doc.content().description().starts_with("The spine: "));
         run(&mut app, &ctx, &["save"]);
         assert!(app.editor.refused.is_some());
@@ -1746,7 +1755,7 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     fs::create_dir_all(&dir).unwrap();
     let other = dir.join("other.rs");
     fs::write(&other, before + "// changed\n").unwrap();
-    let (opened, _) = Document::open(&other).unwrap();
+    let opened = Document::open(&other).unwrap();
     assert_eq!(opened.graph(), &graph("spine"), "a source not built in opens through its host");
 }
 
@@ -1782,21 +1791,20 @@ fn a_copy_never_writes_the_file_it_was_read_from() {
     let ctx = egui::Context::default();
     let dir = config("copy");
     fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("some.graph");
-    fs::write(&file, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
+    let file = PathBuf::from(source("spine"));
     let before = fs::read_to_string(&file).unwrap();
     let mut app = App::kept(&[], None, dir.join("config"), Launch::TestThread);
     run(&mut app, &ctx, &[&format!("open-copy {}", file.display())]);
     let doc = &app.editor.shown().unwrap().doc;
-    assert_eq!((doc.path.as_ref(), doc.name().as_str()), (None, "some (copy)"));
-    let other = mr_editor::doc::graph_text("reference").unwrap();
-    app.editor.push(Command::Edit(Which::Shown, Edit::Replace(other)));
+    let name = format!("{} (copy)", file.file_stem().unwrap().to_string_lossy());
+    assert_eq!((doc.path.as_ref(), doc.name()), (None, name));
+    run(&mut app, &ctx, &["add-node only some_component"]);
     run(&mut app, &ctx, &["save"]);
     assert!(app.editor.refused.is_some());
     run(&mut app, &ctx, &[&format!("save-as {}", file.display())]);
     assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains("never writes")), "{:?}", app.editor.refused);
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
-    let elsewhere = dir.join("elsewhere.graph");
+    let elsewhere = dir.join("elsewhere.rs");
     run(&mut app, &ctx, &[&format!("save-as {}", elsewhere.display())]);
     let doc = &app.editor.shown().unwrap().doc;
     assert_eq!((doc.path.as_ref(), doc.from.as_ref(), doc.name().as_str()), (Some(&elsewhere), None, "elsewhere"));
@@ -1936,10 +1944,18 @@ fn pipe(dir: &str, name: &str) -> PathBuf {
     path
 }
 
+/// A program's source that does not build: its head comment read, no host made.
+#[cfg(unix)]
+const HELD: &str = "//! Held.\nnot a program\n";
+
+/// Not text: a file that does not read.
+#[cfg(unix)]
+const UNREAD: &[u8] = &[0xff, 0xfe, 0xfd];
+
 #[cfg(unix)]
 #[test]
 fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
-    let held = pipe("read-held", "held.graph");
+    let held = pipe("read-held", "held.rs");
     let mut e = Editor::launched(Launch::TestThread);
     for line in [format!("open {}", held.display()), "new".into()] {
         e.push(Command::parse(&line).unwrap());
@@ -1948,20 +1964,20 @@ fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
     let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let (opened, words) = (e.graphs.len(), e.files.words());
     // Written before any assertion: a test that fails with the read held never ends.
-    fs::write(&held, mr_editor::doc::graph_text("spine").unwrap()).unwrap();
+    serve(&held, HELD);
     assert!(refused.is_empty() && opened == 0, "{refused:?}");
-    assert_eq!(words, ["reading held.graph"]);
+    assert_eq!(words, ["reading held.rs"]);
     assert!(e.settle().is_empty());
     assert_eq!(e.graphs.iter().map(|o| o.doc.name()).collect::<Vec<_>>(), ["held", "new"]);
     assert!(e.files.words().is_empty() && e.files.given == 1);
     // A file that does not read is refused once read, as a command is.
-    let bad = pipe("read-bad", "bad.graph");
+    let bad = pipe("read-bad", "bad.rs");
     e.push(Command::parse(&format!("open {}", bad.display())).unwrap());
     let first = e.frame();
-    fs::write(&bad, "not a graph\n").unwrap();
+    serve(&bad, UNREAD);
     assert!(first.is_empty());
     let refused = e.settle();
-    assert!(refused.len() == 1 && refused[0].contains("bad.graph"), "{refused:?}");
+    assert!(refused.len() == 1 && refused[0].contains("bad.rs"), "{refused:?}");
     assert_eq!(e.refused.as_ref(), Some(&refused[0]));
     assert_eq!(e.graphs.len(), 2);
 }
@@ -1969,35 +1985,34 @@ fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
 #[cfg(unix)]
 #[test]
 fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stays_unsaved() {
-    let file = pipe("save-held", "saved.graph");
-    let spine = mr_editor::doc::graph_text("spine").unwrap();
+    let file = pipe("save-held", "saved.rs");
     fs::remove_file(&file).unwrap();
-    fs::write(&file, &spine).unwrap();
     let mut e = Editor::launched(Launch::TestThread);
-    e.push(Command::parse(&format!("open {}", file.display())).unwrap());
+    e.push(Command::parse(&format!("new {}", file.display())).unwrap());
     assert!(e.settle().is_empty());
     let asked = e.graphs[0].doc.text();
     // The file becomes a pipe: the save is held until the test reads it.
     fs::remove_file(&file).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(&file).status().unwrap().success());
-    let prim = spine_ids().0;
-    for line in [format!("knob {prim} tmax 7"), "save".into()] {
-        e.push(Command::parse(&line).unwrap());
+    for line in ["add-node a some_component", "save"] {
+        e.push(Command::parse(line).unwrap());
     }
     let first = e.frame();
     let saved_at = e.graphs[0].doc.text();
     // An edit while it is written is made at once; closing, which asks whether it is saved, waits.
-    for line in [format!("knob {prim} tmax 9"), "close".into()] {
-        e.push(Command::parse(&line).unwrap());
+    for line in ["add-node b some_component", "close"] {
+        e.push(Command::parse(line).unwrap());
     }
     let later: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let (edited, closed, words) = (e.graphs[0].doc.text(), e.asking.is_some() || e.graphs.len() != 1, e.files.words());
     // The text written: the graph as it was when the save was made, whole. Read before any
     // assertion: a test that fails with the save held never ends.
     let written = fs::read_to_string(&file).unwrap();
+    // The source saved is built: each read of it after is given what was written.
+    serve(&file, &written);
     assert!(first.is_empty() && later.is_empty(), "{first:?} {later:?}");
     assert!(edited != saved_at && saved_at != asked && !closed);
-    assert_eq!(words, ["writing saved.graph"]);
+    assert_eq!(words, ["writing saved.rs"]);
     assert_eq!(written, saved_at);
     assert!(e.settle().is_empty());
     let doc = &e.graphs[0].doc;
@@ -2006,16 +2021,16 @@ fn a_save_writes_the_graph_as_asked_off_the_ui_thread_and_an_edit_meanwhile_stay
     assert!(e.log.iter().any(|l| l.text == format!("saved {}", file.display())));
     // A save that fails is refused once it failed.
     e.asking = None;
-    e.push(Command::parse("save-as /nonexistent-dir/x.graph").unwrap());
+    e.push(Command::parse("save-as /nonexistent-dir/x.rs").unwrap());
     let refused = e.settle();
-    assert!(refused.len() == 1 && refused[0].contains("/nonexistent-dir/x.graph"), "{refused:?}");
+    assert!(refused.len() == 1 && refused[0].contains("/nonexistent-dir/x.rs"), "{refused:?}");
     assert_eq!(e.graphs[0].doc.name(), "saved");
 }
 
 #[cfg(unix)]
 #[test]
 fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
-    let (held, bad) = (pipe("chooser-held", "held.graph"), pipe("chooser-bad", "bad.graph"));
+    let (held, bad) = (pipe("chooser-held", "held.rs"), pipe("chooser-bad", "bad.rs"));
     let mut e = Editor::launched(Launch::TestThread);
     e.recent = vec![held.clone(), bad.clone()];
     let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() };
@@ -2031,18 +2046,16 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     let refused: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let (shown, words, given) = ((entry(&e, &held), entry(&e, &bad)), e.files.words(), e.files.given);
     // Written before any assertion: a test that fails with the reads held never ends.
-    let spine = mr_editor::doc::graph_text("spine").unwrap();
-    fs::write(&held, &spine).unwrap();
-    fs::write(&bad, "not a graph\n").unwrap();
+    serve(&held, HELD);
+    serve(&bad, UNREAD);
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(shown, ((String::new(), None), (String::new(), None)));
     assert!(words.is_empty(), "the chooser's reads are not said: {words:?}");
     assert_eq!(given as usize, 2 + shipped().len(), "every file listed is read once");
     assert!(e.settle().is_empty());
-    let description = Content::parse(&spine).unwrap().description();
-    assert!(!description.is_empty());
+    let description = "Held.";
     let (doc, no) = entry(&e, &held);
-    assert!(doc.starts_with(&description) && no.is_none(), "{doc}");
+    assert!(doc.starts_with(description) && no.is_none(), "{doc}");
     assert!(entry(&e, &bad).1.is_some(), "a file that does not read is listed with why");
     // Read once per chooser opened.
     for _ in 0..3 {
@@ -2130,10 +2143,10 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     let library = Described::new(&mr_parts::library());
     let dir = config("library");
     fs::create_dir_all(&dir).unwrap();
-    let bare = dir.join("bare.graph");
-    let text = mr_editor::doc::graph_text("spine").unwrap();
-    let body: String = text.lines().skip_while(|l| l.trim().is_empty() || l.starts_with('#')).map(|l| format!("{l}\n")).collect();
-    fs::write(&bare, body).unwrap();
+    let text = common::program_text("spine");
+    let body: String = text.lines().skip_while(|l| l.trim().is_empty() || l.starts_with("//!")).map(|l| format!("{l}\n")).collect();
+    let bare = PathBuf::from(common::shared("bare-", &body));
+    let bare_name = bare.file_name().unwrap().to_string_lossy().into_owned();
     let recent = [bare.clone()];
     let g = graph("spine");
     let none = Default::default();
@@ -2146,14 +2159,14 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     assert_eq!(entries.len(), shipped().len() + 1);
     let of = |key: &str| entries.iter().find(|e| e.key.ends_with(key)).unwrap();
     // No comment: what it is made of comes first, each component and node type named.
-    let doc = &of("bare.graph").doc;
+    let doc = &of(&bare_name).doc;
     assert!(doc.starts_with("node types: "), "{doc}");
     for n in &g.nodes {
         let ty = library.component(&n.component).unwrap().node_type.unwrap().0;
         assert!(doc.contains(&n.component) && doc.contains(ty), "{doc}");
     }
     // A comment comes first, what it is made of after.
-    for e in entries.iter().filter(|e| !e.key.ends_with("bare.graph")) {
+    for e in entries.iter().filter(|e| !e.key.ends_with(&bare_name)) {
         let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
         assert!(!head.description.is_empty() && e.doc.starts_with(&head.description), "{}", e.key);
         assert!(e.doc.ends_with(&choose::facts(&library, &head.graph)), "{}", e.key);
@@ -2172,7 +2185,7 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
         }
     }
     assert_eq!(count("no such words in any graph file"), 0);
-    assert_eq!(count("bare.graph"), 1);
+    assert_eq!(count(&bare_name), 1);
 }
 
 /// The groups of the open picker over the graphs shipped, every file read.
@@ -2314,10 +2327,10 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("picker-kept");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let spine = mr_editor::doc::graph_text("spine").unwrap();
-    let (kept, changed) = (dir.join("kept.graph"), dir.join("changed.graph"));
-    fs::write(&kept, &spine).unwrap();
-    fs::write(&changed, &spine).unwrap();
+    let spine = mr_editor::doc::NEW;
+    let (kept, changed) = (dir.join("kept.rs"), dir.join("changed.rs"));
+    fs::write(&kept, spine).unwrap();
+    fs::write(&changed, spine).unwrap();
     let mut e = Editor::launched(Launch::TestThread);
     e.recent = vec![kept.clone(), changed.clone()];
     let open = |e: &mut Editor| {
@@ -2333,18 +2346,18 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     let first = open(&mut e);
     let read = e.files.given;
     assert_eq!(read as usize, 2 + shipped().len(), "every file listed is read once");
-    assert_eq!(e.heads[&changed].as_ref().unwrap().description, Content::parse(&spine).unwrap().description());
+    assert_eq!(e.heads[&changed].as_ref().unwrap().description, "A new program.");
     // Opened again: no file unchanged is read again, what was read is still there.
     let second = open(&mut e);
     assert_eq!(e.files.given, read);
     assert_eq!(e.heads.len(), 2 + shipped().len());
     eprintln!("opening the picker over the shipped graphs: {first:?} first, {second:?} again");
     // A file changed (here its size) is read again, alone.
-    fs::write(&changed, format!("# Changed since.\n{spine}")).unwrap();
+    fs::write(&changed, format!("//! Changed since.\n{spine}")).unwrap();
     open(&mut e);
     assert_eq!(e.files.given, read + 1);
     assert!(e.heads[&changed].as_ref().unwrap().description.starts_with("Changed since.\n"));
-    assert_eq!(e.heads[&kept].as_ref().unwrap().description, Content::parse(&spine).unwrap().description());
+    assert_eq!(e.heads[&kept].as_ref().unwrap().description, "A new program.");
 }
 
 #[test]
@@ -2503,7 +2516,7 @@ fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_se
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
     let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&[graph_file("spine")], Some(Script::new(steps)), Launch::TestThread);
+    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     // The value left of a row's name, on its line.
@@ -2544,7 +2557,7 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let was = text(&app);
     typed(&mut app, "45");
     let by_pane = text(&app);
-    assert!(by_pane.contains("fov=45"), "{by_pane}");
+    assert!(by_pane.contains("\"fov\", 45"), "{by_pane}");
     app.editor.push(Command::parse("undo").unwrap());
     app.editor.settle();
     assert_eq!(text(&app), was);
@@ -2564,12 +2577,12 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     // Three files of different sizes, named against their order of change and of size.
-    let mut by_nodes: Vec<(usize, String)> = shipped().iter().filter_map(|p| Some((Document::open(p).ok()?.0.graph().nodes.len(), mr_editor::doc::graph_text(p).ok()?))).collect();
+    let mut by_nodes: Vec<(usize, String)> = shipped().iter().filter_map(|p| Some((Document::open(p).ok()?.graph().nodes.len(), common::program_text(p.to_str()?).to_string()))).collect();
     by_nodes.sort();
     by_nodes.dedup_by_key(|b| b.0);
     assert!(by_nodes.len() >= 3);
     let picked = [&by_nodes[by_nodes.len() - 1], &by_nodes[0], &by_nodes[by_nodes.len() / 2]];
-    let names = ["b.graph", "c.graph", "a.graph"];
+    let names = ["b.rs", "c.rs", "a.rs"];
     let epoch = std::time::SystemTime::UNIX_EPOCH;
     let mut paths = vec![];
     for (i, (n, name)) in picked.iter().zip(names).enumerate() {
@@ -2590,14 +2603,14 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
         let recent = choose::sorted(&groups, e.picker_sort).into_iter().find(|g| g.name == "recent").unwrap();
         recent.entries.iter().map(|x| std::path::Path::new(&x.text).file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
     };
-    assert_eq!(sort(&mut e, "picker-sort name up"), ["a.graph", "b.graph", "c.graph"]);
-    assert_eq!(sort(&mut e, "picker-sort name down"), ["c.graph", "b.graph", "a.graph"]);
+    assert_eq!(sort(&mut e, "picker-sort name up"), ["a.rs", "b.rs", "c.rs"]);
+    assert_eq!(sort(&mut e, "picker-sort name down"), ["c.rs", "b.rs", "a.rs"]);
     // By change: a (1000 s), b (2000 s), c (3000 s).
-    assert_eq!(sort(&mut e, "picker-sort changed up"), ["a.graph", "b.graph", "c.graph"]);
-    assert_eq!(sort(&mut e, "picker-sort changed down"), ["c.graph", "b.graph", "a.graph"]);
+    assert_eq!(sort(&mut e, "picker-sort changed up"), ["a.rs", "b.rs", "c.rs"]);
+    assert_eq!(sort(&mut e, "picker-sort changed down"), ["c.rs", "b.rs", "a.rs"]);
     // By nodes: c has the fewest, b the most.
-    assert_eq!(sort(&mut e, "picker-sort nodes up"), ["c.graph", "a.graph", "b.graph"]);
-    assert_eq!(sort(&mut e, "picker-sort nodes down"), ["b.graph", "a.graph", "c.graph"]);
+    assert_eq!(sort(&mut e, "picker-sort nodes up"), ["c.rs", "a.rs", "b.rs"]);
+    assert_eq!(sort(&mut e, "picker-sort nodes down"), ["b.rs", "a.rs", "c.rs"]);
     // An entry without the fact (a file not read) is last whichever way, ties by name.
     let entry = |text: &str, nodes| choose::Entry { text: text.into(), nodes, ..Default::default() };
     let one = [choose::Group { entries: vec![entry("n", None), entry("b", Some(2)), entry("a", Some(2)), entry("c", Some(1))], ..Default::default() }];
@@ -2619,13 +2632,16 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
 #[test]
 fn a_graph_holding_a_gate_is_filed_under_the_variant_gated() {
     let library = Described::new(&mr_parts::library());
-    let text = mr_editor::doc::graph_text("spine").unwrap();
-    let variant = |text: &str| choose::kinds(&library, &Content::parse(text).unwrap().graph).pop().unwrap();
-    assert!(!variant(&text).contains("gated"), "{}", variant(&text));
-    let mut done = false;
-    let gated: Vec<String> = text.lines().map(|l| if !done && l.starts_with("edge ") && !l.contains(" gate") && !l.contains("observe") { done = true; format!("{l} gate latency=5") } else { l.to_string() }).collect();
-    assert!(done);
-    assert!(variant(&gated.join("\n")).contains("gated"), "{}", variant(&gated.join("\n")));
+    let spine = Content { header: String::new(), graph: graph("spine") };
+    let variant = |c: &Content| choose::kinds(&library, &c.graph).pop().unwrap();
+    assert!(!variant(&spine).contains("gated"), "{}", variant(&spine));
+    let edge = EdgeId::of(spine.graph.edges.iter().find(|e| e.gates.is_empty() && e.observe.is_none()).unwrap());
+    let gate = Edit::Several(vec![
+        Edit::AddGate { edge: edge.clone() },
+        Edit::SetGateKnob { edge, gate: 0, knob: "latency".into(), value: Some(5.0) },
+    ]);
+    let gated = apply(&spine, &gate).unwrap();
+    assert!(variant(&gated).contains("gated"), "{}", variant(&gated));
 }
 
 /// Every tip of the editor goes through `ui/tip.rs`, which lays it out beside what it describes:
@@ -2723,16 +2739,21 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
     assert_eq!(app.editor.shown().unwrap().doc.text(), graph);
 }
 
-/// A group ([`mr_core::groups`]) is kept by every edit, as text and across copying: what gives a
-/// member renamed or taken out, the group's statement follows; on the canvas what reads it is
+/// A group ([`mr_core::groups`]) is kept by every edit and across copying: what gives a member
+/// renamed or taken out, the group follows; on the canvas what reads it is
 /// joined to what gives each of its members; the report names the part joining them.
 #[test]
-fn a_group_stands_in_the_text_the_canvas_and_the_report() {
-    let text = "input a : world materials\ninput b : world lighting\nnode r = face_shade\ngroup g : world materials=a lighting=b\n\
-                edge g -> r.lights\nedge g.materials -> r.materials\noutput whole = g\n";
-    let g = Graph::parse(text).unwrap();
-    assert_eq!(Content::parse(text).unwrap().text(), Graph::parse(text).unwrap().text());
-    let to_text = |e: Edit| apply(&Content { header: String::new(), graph: g.clone() }, &e).map(|c| c.text());
+fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
+    let g = mr_testing::built(|s| {
+        let a = s.input("world materials").named("a");
+        let b = s.input("world lighting").named("b");
+        let r = s.node("face_shade").named("r");
+        let g = s.group("world").named("g").member("materials", a).member("lighting", b);
+        r.read("lights", g);
+        r.read("materials", g.out("materials"));
+        s.output(g).named("whole");
+    });
+    let to_text = |e: Edit| apply(&Content { header: String::new(), graph: g.clone() }, &e).map(|c| c.graph.text());
     let renamed = to_text(Edit::RenameInput { name: "a".into(), to: "c".into() }).unwrap();
     assert!(renamed.contains("group g : world materials=c.value lighting=b.value\n"), "{renamed}");
     let removed = to_text(Edit::RemoveInput { name: "a".into() }).unwrap();
@@ -2758,17 +2779,14 @@ fn a_group_stands_in_the_text_the_canvas_and_the_report() {
     assert_eq!(library.edge_type(&g, &g.edges[1]).as_deref(), Some("world materials"));
 
     // Shown running: its two makers joined for the caller, who reads the output whole.
-    let dir = config("group");
-    fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("group.graph");
-    let grouped = mr_testing::built(|s| {
-        let a = s.input("world materials").named("a");
-        let b = s.input("world lighting").named("b");
-        let g = s.group("world").named("g").member("materials", a).member("lighting", b);
-        s.output(g).named("whole");
-    });
-    fs::write(&file, grouped.text()).unwrap();
-    let mut app = App::new(&[file.display().to_string()], None, Launch::TestThread);
+    let build = "        let a = s.input(\"world materials\").named(\"a\");\n\
+                 let b = s.input(\"world lighting\").named(\"b\");\n\
+                 let g = s.group(\"world\").named(\"g\").member(\"materials\", a).member(\"lighting\", b);\n\
+                 s.output(g).named(\"whole\");\n";
+    let text = mr_editor::doc::NEW.replace("Structure) {\n", &format!("Structure) {{\n{build}"));
+    assert_ne!(text, mr_editor::doc::NEW);
+    let file = common::shared("group-", &text);
+    let mut app = App::new(&[file], None, Launch::TestThread);
     let start = Instant::now();
     while app.editor.shown().unwrap().session.status().is_none_or(|s| !s.made) {
         app.editor.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));

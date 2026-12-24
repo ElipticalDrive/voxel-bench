@@ -296,7 +296,7 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
 
 /// What the graph file at `path` says of itself, or why it does not read; reads the file.
 pub fn head(path: &Path) -> Result<Head, String> {
-    let read = Content::read(path).map(|r| r.0);
+    let read = Content::read(path);
     let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     read.map(|c| Head { changed, description: c.description(), sketch: Sketch::of(&c.graph), graph: c.graph })
 }

@@ -82,7 +82,7 @@ fn knob(g: &Graph, node: &str, knob: &str) -> Option<f64> {
 #[test]
 fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let file = scratch("posterized");
-    let (mut doc, _) = Document::open(&file).unwrap();
+    let mut doc = Document::open(&file).unwrap();
     assert_eq!(doc.hosted(), Some(file.canonicalize().unwrap().as_path()));
     let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
     assert_eq!(*doc.graph(), here.graph);
@@ -96,7 +96,7 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let used = text.lines().position(|l| l.contains("s.output(levels")).unwrap() + 1;
     let refused = doc.edit(&Edit::RemoveNode { id: "levels".into() }).unwrap_err();
     assert!(refused.contains(&format!("posterized.rs:{used}: `levels` is used there")), "{refused}");
-    let refused = doc.edit(&Edit::RemoveOutput { name: "image".into() }).unwrap_err();
+    let refused = doc.edit(&Edit::Describe("Another.".into())).unwrap_err();
     assert!(refused.starts_with(&file.canonicalize().unwrap().display().to_string()), "{refused}");
 
     // Run in its host's worker, it shows what the same structure shows run here.

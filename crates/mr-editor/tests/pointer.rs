@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use mr_editor::{
     command::{Asked, Camera, Command, Of},
     choose::Choice,
@@ -437,14 +437,13 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
     let was = h.text();
     let p = h.find(&walk_id()).center();
     h.click(p);
-    // Copied and pasted: source lines, which a structure made here has none of.
-    let refused = |h: &Hand, what: &str| h.app.editor.refused.as_ref().is_some_and(|r| r.contains(what));
+    // Copied: the source lines that made it; pasted into the source, undone.
     h.frame(vec![Event::Copy]);
     h.frames(2);
-    assert!(refused(&h, "no source"), "{:?}", h.app.editor.refused);
-    h.frame(vec![Event::Paste(format!("let more = s.node({:?});", spine(mr_testing::walk).component))]);
+    h.run("paste");
     h.frames(6);
-    assert!(refused(&h, "this has none"), "{:?}", h.app.editor.refused);
+    assert_ne!(h.text(), was, "{:?}", h.app.editor.refused);
+    h.ctrl(Key::Z);
     assert_eq!(h.text(), was);
     let p = h.find(&walk_id()).center();
     h.click(p);
@@ -584,14 +583,14 @@ fn a_tile_is_flown_by_every_key() {
 
 #[test]
 fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
-    let mut h = Hand::new("spine", "wait compiled");
+    let mut h = Hand::own("spine", "wait compiled");
     h.settle();
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
     let was = disk();
     h.run(&format!("knob {} tmax 5", prim_id()));
     h.ctrl(Key::S);
-    assert!(disk().contains("tmax=5") && !h.app.editor.shown().unwrap().doc.dirty());
+    assert!(disk().contains("\"tmax\", 5") && !h.app.editor.shown().unwrap().doc.dirty());
     h.run(&format!("knob {} tmax 6", prim_id()));
     let eye = h.app.editor.pose.unwrap().eye;
     h.click(pos2(1000.0, 300.0));
@@ -599,15 +598,15 @@ fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
     h.hold(Key::S, 4);
     h.mods = Modifiers::NONE;
     h.frames(2);
-    assert!(disk().contains("tmax=5") && h.app.editor.pose.unwrap().eye != eye);
+    assert!(disk().contains("\"tmax\", 5") && h.app.editor.pose.unwrap().eye != eye);
     h.key(Key::Escape);
     h.ctrl(Key::S);
-    assert!(disk().contains("tmax=6") && disk() != was);
+    assert!(disk().contains("\"tmax\", 6") && disk() != was);
 }
 
 #[test]
 fn unsaved_edits_are_asked_about() {
-    let mut h = Hand::new("spine", "wait compiled");
+    let mut h = Hand::own("spine", "wait compiled");
     h.settle();
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
@@ -627,7 +626,7 @@ fn unsaved_edits_are_asked_about() {
     assert!(h.seen("Unsaved edits").is_none() && h.app.editor.graphs.len() == 1 && disk() == was);
     close(&mut h);
     h.press("Save");
-    assert!(h.app.editor.graphs.is_empty() && disk().contains("tmax=5"));
+    assert!(h.app.editor.graphs.is_empty() && disk().contains("\"tmax\", 5"));
     // Discarded.
     h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
     h.frames(3);
@@ -635,7 +634,7 @@ fn unsaved_edits_are_asked_about() {
     h.run(&format!("knob {} tmax 6", prim_id()));
     close(&mut h);
     h.press("Discard");
-    assert!(h.app.editor.graphs.is_empty() && disk().contains("tmax=5"));
+    assert!(h.app.editor.graphs.is_empty() && disk().contains("\"tmax\", 5"));
     // Quitting asks the same.
     h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
     h.frames(3);
@@ -648,7 +647,7 @@ fn unsaved_edits_are_asked_about() {
     h.app.editor.push(Command::Quit);
     h.frames(5);
     h.press("Discard");
-    assert!(h.app.editor.leave && disk().contains("tmax=5"));
+    assert!(h.app.editor.leave && disk().contains("\"tmax\", 5"));
 }
 
 #[test]
@@ -816,14 +815,13 @@ fn a_value_of_modes_opens_its_list() {
     assert_eq!(builds(&h), mr_core::Builds::Background);
 }
 
-/// The inspector says where the program made the selected node; one of a graph file, by none.
+/// The inspector says where the program made the selected node.
 #[test]
 fn the_inspector_says_where_a_node_was_made() {
     let mut h = Hand::new("spine", "wait compiled\nshow inspector");
     h.settle();
     let p = h.find(&walk_id()).center();
     h.click(p);
-    assert!(h.seen("by no program").is_some());
     h.run("open spine");
     h.settle();
     let p = h.find(&walk_id()).center();
@@ -935,7 +933,7 @@ fn the_open_picker_opens_the_first_graph_file_typed_for() {
     // A node type the spine has not whose name no description of a file without it holds.
     let spine = mr_testing::graph("spine");
     let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
-    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && mr_editor::doc::graph_text(p).unwrap().to_lowercase().contains(&ty.to_lowercase()));
+    let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && common::program_text(&p.to_string_lossy()).to_lowercase().contains(&ty.to_lowercase()));
     let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
     let mut h = Hand::new("spine", "");
     h.click(h.find("📂 Open").center());
@@ -1269,7 +1267,7 @@ fn every_mark_is_painted_as_its_row_says() {
     };
     let node: On = |h| h.node_box("prim");
     let by_script: &[(&[Mark], &[&str], On)] = &[
-        (&[Mark::Typed, Mark::Undeclared, Mark::NodeWrong, Mark::Wrong], &["bind cam.nowhere prim.nothing"], both),
+        (&[Mark::Typed, Mark::Undeclared, Mark::NodeWrong, Mark::Wrong], &["bind cam.nowhere prim.nothing", "save"], both),
         (&[Mark::Late], &["timing cam.camera prim.camera late"], wire),
         (&[Mark::Async], &["timing cam.camera prim.camera async"], wire),
         (&[Mark::Selected], &["pick edge cam.camera prim.camera"], wire),
@@ -1279,13 +1277,22 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"], wire),
         (&[Mark::Dropped], &["unbind world store.changes", "unbind world shade.materials", "unbind world shade.lights"], |h| h.node_box("world")),
         (&[Mark::Unit], &["add-unit k0 0", "unit prim k0"], node),
-        (&[Mark::Nowhere], &["add-unit k0 nodevice"], |h| h.window()),
+        (&[Mark::Nowhere], &["add-unit k0 nodevice", "save"], |h| h.window()),
     ];
     for (keys, lines, on) in by_script {
-        let mut h = Hand::new("spine", &format!("{CANVAS}\nzoom 1"));
+        // What is wrong is said by the build of the source saved, in a file of the test's own.
+        let saved = lines.contains(&"save");
+        let mut h = if saved { Hand::own("spine", &format!("{CANVAS}\nzoom 1")) } else { Hand::new("spine", &format!("{CANVAS}\nzoom 1")) };
         h.settle();
         lines.iter().for_each(|l| h.run(l));
         h.settle();
+        for _ in 0..20000 {
+            if !saved || !h.app.editor.shown().unwrap().session.reasons().is_empty() {
+                break;
+            }
+            h.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         check(&h, &lines.join("; "), keys, on(&h));
     }
     // A value typed into a knob's row that is no number: clicked, typed and taken, as a user does.
@@ -1372,10 +1379,10 @@ fn every_mark_is_painted_as_its_row_says() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
-/// In the text form the switch above the graph pane, clicked, shows the canvas and the text in
-/// turn, and the toggle `all notes` turns on and off, the document unchanged by either.
+/// The switch above the graph pane, clicked, shows the canvas and the source in turn, the
+/// document unchanged.
 #[test]
-fn the_switch_and_the_notes_toggle_clicked_leave_the_document_unchanged() {
+fn the_switch_clicked_leaves_the_document_unchanged() {
     let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let doc = |h: &Hand| {
@@ -1390,45 +1397,6 @@ fn the_switch_and_the_notes_toggle_clicked_leave_the_document_unchanged() {
         assert_eq!(h.texts.iter().any(|t| t.0 == before.0), as_text, "{label}");
         assert_eq!(doc(&h), before, "{label}");
     }
-    let all = h.app.editor.notes_all;
-    for on in [!all, all] {
-        h.press("all notes");
-        assert_eq!(h.app.editor.notes_all, on);
-        assert_eq!(doc(&h), before);
-    }
-}
-
-/// A line of the text form whose note reaches past the pane's right edge: the pane, scrolled
-/// sideways as far as it goes, shows the note's right end; the text is where it was before.
-#[test]
-fn a_note_wider_than_the_pane_is_reached_by_scrolling_sideways() {
-    let mut h = Hand::new("spine", CANVAS);
-    h.size = vec2(900.0, 800.0);
-    h.settle();
-    for c in ["notes all", "form text"] {
-        h.app.editor.push(Command::parse(c).unwrap());
-    }
-    h.settle();
-    let text = h.app.editor.shown().unwrap().doc.text();
-    while !h.clipped.iter().any(|t| t.0 == text) {
-        h.frame(vec![]);
-    }
-    let (galley, room) = h.clipped.iter().find(|t| t.0 == text).map(|t| (t.1, t.2)).unwrap();
-    // The notes: the texts painted in the text's room beside its lines.
-    let beside = |t: &&(String, Rect, Rect)| t.0 != text && t.2.intersects(room) && t.1.min.x > galley.min.x && galley.y_range().contains(t.1.center().y);
-    let wide = h.clipped.iter().filter(beside).max_by(|a, b| a.1.max.x.total_cmp(&b.1.max.x)).cloned();
-    let wide = wide.unwrap_or_else(|| panic!("no note beside {galley:?}"));
-    assert!(wide.1.max.x > wide.2.max.x, "no note reaches past the pane: {wide:?}");
-    h.at(room.center());
-    for _ in 0..10 {
-        let modifiers = h.mods;
-        h.frame(vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(-400.0, 0.0), phase: egui::TouchPhase::Move, modifiers }]);
-    }
-    h.frames(10);
-    // The same note, moved sideways only, its right end in the room.
-    let seen = h.clipped.iter().find(|t| t.0 == wide.0 && t.1.min.y == wide.1.min.y).expect("the note still painted");
-    assert!(seen.1.max.x <= seen.2.max.x + 0.5 && seen.1.min.x < wide.1.min.x, "{seen:?}, before {wide:?}");
-    assert_eq!(seen.1.width(), wide.1.width());
 }
 
 /// The rectangles of the areas of the order `order` shown last frame: of tips at

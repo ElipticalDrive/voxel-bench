@@ -196,13 +196,22 @@ impl<'t> Source<'t> {
 
     /// The name the object made by the call at `made` is bound to, by a `let` of its own.
     fn binding(&self, made: usize) -> Result<(&str, &Stmt), Refused> {
+        match self.statement(made)? {
+            (Some(name), stmt) => Ok((name, stmt)),
+            _ => Err((self.line(made), "bound to no name of its own (`let name = ...;`): edited in the source".into())),
+        }
+    }
+
+    /// The statement of its own making the object made by the call at `made`, and the name it
+    /// binds it to, if any.
+    fn statement(&self, made: usize) -> Result<(Option<&str>, &Stmt), Refused> {
         let call = self.call(made)?;
         let top = self.chain(call, gives_back).last().unwrap().at.clone();
         let line = self.line(made);
         match self.stmt_of(&top) {
             Some(s) if s.looped || call.looped => Err((line, "made in a loop or a closure: edited in the source".into())),
-            Some(Stmt { binds: Some(name), .. }) => Ok((name, self.stmt_of(&top).unwrap())),
-            _ => Err((line, "bound to no name of its own (`let name = ...;`): edited in the source".into())),
+            Some(s) => Ok((s.binds.as_deref(), s)),
+            None => Err((line, "made by no statement of its own: edited in the source".into())),
         }
     }
 
@@ -307,6 +316,16 @@ impl<'t> Source<'t> {
         Ok(vec![Splice { at: call.at.end..call.at.end, with: format!(".named({to:?})") }])
     }
 
+    /// The splice making what the call at `made` states by its one argument, a literal (a node's
+    /// component, an input's type), `to`.
+    pub fn argument(&self, made: usize, to: &str) -> Result<Vec<Splice>, Refused> {
+        let call = self.call(made)?;
+        match &call.args[..] {
+            [arg] if arg.literal == Some(Literal::Str) && !call.looped => Ok(vec![Splice { at: arg.at.clone(), with: format!("{to:?}") }]),
+            _ => Err((self.line(made), "stated by no literal of its own there: edited in the source".into())),
+        }
+    }
+
     /// The splice adding `line`, one statement calling on the structure (`s`) as a program
     /// written by hand states it, by the rule of [`Source::paste`].
     fn add(&self, line: &str) -> Result<Vec<Splice>, Refused> {
@@ -376,15 +395,15 @@ impl<'t> Source<'t> {
     /// The splices taking out the node made at `made` and the edges `edges` at it; refused where
     /// its name is used anywhere else.
     pub fn remove(&self, made: usize, edges: &[usize]) -> Result<Vec<Splice>, Refused> {
-        let (name, stmt) = self.binding(made)?;
+        let (name, stmt) = self.statement(made)?;
         let mut cut = vec![stmt.at.clone()];
         for &e in edges {
             cut.push(self.edge_stmt(e)?.0.at.clone());
         }
         let body = self.bodies.iter().filter(|b| b.contains(&stmt.at.start)).min_by_key(|b| b.len()).cloned().unwrap_or(0..self.text.len());
-        let used = self.names.iter().find(|(n, at)| n == name && body.contains(&at.start) && !cut.iter().any(|c| c.contains(&at.start)));
+        let used = self.names.iter().find(|(n, at)| Some(n.as_str()) == name && body.contains(&at.start) && !cut.iter().any(|c| c.contains(&at.start)));
         if let Some((_, at)) = used {
-            return Err((self.line(at.start), format!("`{name}` is used there: removed in the source")));
+            return Err((self.line(at.start), format!("`{}` is used there: removed in the source", name.unwrap_or_default())));
         }
         cut.sort_by_key(|c| c.start);
         cut.dedup();

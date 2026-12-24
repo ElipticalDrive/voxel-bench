@@ -44,7 +44,7 @@ it was built, whose place the editor keeps), bound to a name of its own. Any oth
 made the node, edge or input it touches (or the file): its structure is edited in the source.
 
 **The source is the document.** Such a document is its source's text, shown in the Text pane
-(and in the graph pane's `📄 text`) in place of graph text, highlighted as Rust: typed there;
+(and in the graph pane's `📄 text`), highlighted as Rust: typed there;
 its history is the document's, one over the source's text: an edit on the canvas and typing are
 undone (Ctrl+Z there as on the canvas) in the order made, a step made before the structure was
 built again giving back its text alone; 💾 Save (Ctrl+S) writes the file, and the file
@@ -65,7 +65,7 @@ document. A shipped program's source is shown read only, with one action, `open 
 copy`: it asks for a file name, writes the source there and opens that file, the user's own
 program to edit (a copy of a shipped program elsewhere is its own, not the shipped one). An
 edit of a shipped program on the canvas is refused, and the refusal offers `open as my own
-copy`; it is never turned into graph text, nor saved as any file but a `.rs` file.
+copy`; it is never saved as any file but a `.rs` file.
 Commands: `source TEXT`, `source-keep file`, `source-keep mine`, `save`, `save-as PATH`.
 
 **On the canvas** (the full list of keys and gestures is under [Keys and

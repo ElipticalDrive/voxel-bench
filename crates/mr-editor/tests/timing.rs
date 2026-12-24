@@ -84,7 +84,7 @@ fn routing_a_shipped_graph_is_fast_enough_for_every_frame_of_a_drag() {
     let library = Described::new(&mr_parts::library());
     let mut slowest = Duration::ZERO;
     for path in shipped() {
-        let g = Document::open(&path).unwrap().0.graph().clone();
+        let g = Document::open(&path).unwrap().graph().clone();
         let s = scene(&g, &Layout::default(), &library, &[]);
         let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
         let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();

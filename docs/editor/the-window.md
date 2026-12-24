@@ -14,7 +14,7 @@ place: the centre, a group of tabs, or a window of its own.
 | Status | the right dock, lower | how every open graph runs: speed, placement, builds, checks |
 | Keys | the right dock, lower | every key and mouse gesture |
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
-| Text | the left dock | the shown graph's text, and why it does not compile |
+| Text | the left dock | the shown graph's program's source, and why it does not build |
 | Log | the bottom dock | what happened, with its time and graph |
 | Cost | the right dock, lower | what the shown graph's frame costs, row by row: functions, the rest, unaccounted |
 | Explain | the right dock, lower | what the pointer is over, else what is selected, in sentences; with neither, what each mark of the canvas means |
@@ -99,8 +99,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   before. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. A shipped renderer is only ever
-  opened as a copy; saving it as graph text, a Rust program (`.rs`) is no place for it, while
-  Save as onto a `.rs` file (the Text pane's `open as my own copy`) writes its source there and
+  opened as a copy; Save as onto a `.rs` file (the Text pane's `open as my own copy`) writes its source there and
   opens that file as the user's own program. A program's source not built in is opened as its
   file: 💾 Save writes its text. Its picker is the same window,
   and so is that of the reference graph. The list takes the window's room; a path too

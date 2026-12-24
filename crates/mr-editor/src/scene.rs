@@ -496,11 +496,6 @@ impl Scene {
         Some((at, port.y))
     }
 
-    /// Made without routing its wires: for what it says, not where.
-    pub(crate) fn unrouted(shown: &Shown, measure: &mut Measure) -> Scene {
-        Scene::made(shown, measure, &mut |_, wires| vec![vec![]; wires.len()])
-    }
-
     /// What it shows of `item` ([`Facts`]); `ran` and `costs` as [`ran`] and [`Heat::costs`] give.
     pub fn facts(&self, item: &Item, ran: &[(String, usize)], costs: &[(String, Cost)]) -> Facts {
         let mut facts = Facts::default();

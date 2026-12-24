@@ -15,7 +15,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `open` | `PATH [SETTING...]` | show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them |
 | `open-beside` | `PATH` | open the file another time, beside the one open |
 | `open-copy` | `PATH` | open the file as a copy: no file of its own, saving asks where and never writes that file |
-| `new` | `[FILE]` | a new program's source, its build empty, written to FILE (else the first free new.rs) and opened |
+| `new` | `[PATH]` | a new program's source, its build empty, written to PATH (else the first free new.rs) and opened |
 | `select` | `GRAPH` | show the open graph of that name |
 | `save` |  | save the shown graph in its file |
 | `save-as` | `PATH` | save the shown graph in another file |
@@ -42,9 +42,8 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
 | `source` | `TEXT` | the shown program's source as that text says (`\n` ends a line), typed, not saved |
 | `source-keep` | `file/mine` | its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's) |
-| `form` | `text/graph` | the shown graph in the graph pane as its text or its canvas (the switch above the pane) |
+| `form` | `text/graph` | the shown graph in the graph pane as its program's source or its canvas (the switch above the pane) |
 | `open-as-text` | `on/off` | graphs opened shown as their text in the graph pane, or as their canvas |
-| `notes` | `all/first` | the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
 | `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run after the graphs (the editor's setting) |
@@ -136,7 +135,6 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `reference` | `PATH or -` | the reference graph (`-`: the default, derived from the graph) |
 | `describe` | `TEXT` | the graph's description (`\n` ends a line) |
 | `insert` | `TEXT` | paste source lines into the program's source, as pasting does (`\n` ends a line) |
-| `replace` | `TEXT` | the graph as that text says (`\n` ends a line) |
 | `wait` | `N/compiled/SECONDS s` | N frames; until all graphs compiled or failed; that long |
 | `window` | `W H` | ask for that window size |
 | `shot` | `PATH` | save the window as a PNG |

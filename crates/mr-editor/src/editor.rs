@@ -39,8 +39,6 @@ pub struct Open {
     pub session: Session,
     /// How it is fed, run and checked, and where its outputs go.
     pub around: Around,
-    /// Why the text given for it last was not taken.
-    pub text_error: Option<String>,
     /// What is selected of it.
     pub selected: Vec<Item>,
     /// What of it its canvas shows.
@@ -204,9 +202,6 @@ pub struct Editor {
     pub hints: bool,
     /// Graphs opened shown as their text in the graph pane.
     pub open_as_text: bool,
-    /// The text form's notes say all the canvas shows of each line, not only what is wrong and
-    /// how the edges came out.
-    pub notes_all: bool,
     /// The chain of post effects run after the graphs: the editor's own setting, no graph's.
     pub chain: crate::chain::Setting,
     /// What the editor has to say at its start.
@@ -304,7 +299,6 @@ impl Default for Editor {
             preferences: false,
             hints: true,
             open_as_text: false,
-            notes_all: false,
             chain: crate::chain::Setting::default(),
             notice: None,
             log: vec![],
@@ -656,12 +650,7 @@ impl Editor {
         self.files.put(&path, Way::Read, move || {
             let read = if copy { Document::copy_of(&work) } else { Document::open_with(&work, &settings) };
             Box::new(move |e: &mut Editor| {
-                let (doc, lost) = read?;
-                let name = doc.name();
-                e.add(doc, Around::default());
-                if let Some(lost) = lost {
-                    e.say(&name, lost);
-                }
+                e.add(read?, Around::default());
                 Ok(())
             }) as Then
         });
@@ -838,7 +827,7 @@ impl Editor {
         };
         // A source that does not build is open all the same, its reasons said.
         let reasons: Vec<Said> = session.reasons().iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))).collect();
-        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, text_error: None, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
+        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
         self.shown = Some(id);
         let name = self.graphs[self.graphs.len() - 1].name(&self.graphs);
         for said in reasons {
@@ -848,17 +837,13 @@ impl Editor {
 
     /// Opens a graph as it was; its number.
     pub(crate) fn reopen(&mut self, was: &Was) -> Result<u64, String> {
-        let (mut doc, lost) = match (&was.text, &was.path) {
-            (Some(text), path) => (Document::draft(path.clone(), text)?, None),
+        let mut doc = match (&was.text, &was.path) {
+            (Some(text), Some(path)) => Document::draft(path, text)?,
             (None, Some(path)) => Document::open(path)?,
-            (None, None) => (Document::default(), None),
+            (_, None) => return Err("it had no file".into()),
         };
         doc.layout = was.layout.clone();
-        let name = doc.name();
         self.add(doc, was.around.clone());
-        if let Some(lost) = lost {
-            self.say(&name, lost);
-        }
         Ok(self.opened)
     }
 
@@ -882,11 +867,7 @@ impl Editor {
         match c {
             Command::Edit(which, edit) => {
                 let open = self.get(&which)?;
-                let done = open.doc.edit(&edit);
-                if let Edit::Replace(_) = edit {
-                    open.text_error = done.as_ref().err().cloned();
-                }
-                done?;
+                open.doc.edit(&edit)?;
                 if let Some((from, to)) = edit.renames() {
                     open.around.renamed(&from, &to);
                     open.selected.iter_mut().filter(|s| **s == from).for_each(|s| *s = to.clone());
@@ -993,7 +974,6 @@ impl Editor {
             Command::PickerSort(sort) => self.picker_sort = sort,
             Command::Hints(on) => self.hints = on,
             Command::OpenAsText(on) => self.open_as_text = on,
-            Command::Notes(all) => self.notes_all = all,
             Command::Chain(change) => crate::chain::apply(&mut self.chain, &change, &mr_parts::library())?,
             Command::Code(which, typing) => self.get(&which)?.doc.type_code(&typing)?,
             Command::AsText(which, on) => {

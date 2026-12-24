@@ -33,8 +33,8 @@ use crate::{
     splice::{self, Source as Text, Splice, Value},
 };
 
-/// What a graph file holds: its leading comment lines (each with its line end, blank lines
-/// among them) and its graph.
+/// What a program states: its head comment, as leading comment lines (each with its line end),
+/// and the structure it builds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Content {
     pub header: String,
@@ -42,27 +42,10 @@ pub struct Content {
 }
 
 impl Content {
-    /// Read from a file's text.
-    pub fn parse(text: &str) -> Result<Content, String> {
-        let graph = Graph::parse_in(text, &mr_parts::library())?;
-        let leads = text.split_inclusive('\n').take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#'));
-        let mut header: String = leads.collect();
-        if !header.is_empty() && !header.ends_with('\n') {
-            header.push('\n');
-        }
-        Ok(Content { header, graph })
-    }
-
-    /// Read from `path`, a graph file or a shipped renderer ([`graph_text`]: its name,
-    /// or its program's file), a program's head comment as the leading comment; with how many
-    /// comments it does not keep.
-    pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        read(path, &Settings::default()).map(|(c, n, _, _)| (c, n))
-    }
-
-    /// The file's text.
-    pub fn text(&self) -> String {
-        format!("{}{}", self.header, self.graph.text())
+    /// Read from `path`, a shipped program (its name, or its file) or a program's source, its
+    /// head comment as the leading comment.
+    pub fn read(path: &Path) -> Result<Content, String> {
+        read(path, &Settings::default()).map(|(c, _, _)| c)
     }
 
     /// What the leading comment says, without its marks.
@@ -74,22 +57,22 @@ impl Content {
 
 /// [`Content::read`], with the source of a program run by its host, and a program's text. A
 /// program's description is its source's head comment, its graph the one it built given
-/// `settings` (refused for graph text).
-fn read(path: &Path, settings: &Settings) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
+/// `settings`.
+fn read(path: &Path, settings: &Settings) -> Result<(Content, Option<Source>, Option<String>), String> {
     read_built(path, settings, true)
 }
 
 /// [`read`]; a source not built where `build` is false, as one that does not build is.
-fn read_built(path: &Path, settings: &Settings, build: bool) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
-    if let Some(b) = built(path, settings, build)? {
-        return Ok((Content { header: head(&b.text), graph: b.graph }, 0, b.source, Some(b.text)));
+fn read_built(path: &Path, settings: &Settings, build: bool) -> Result<(Content, Option<Source>, Option<String>), String> {
+    match built(path, settings, build)? {
+        Some(b) => Ok((Content { header: head(&b.text), graph: b.graph }, b.source, Some(b.text))),
+        None if path.extension().is_some_and(|x| x == "graph") => Err(OLD_GRAPH.into()),
+        None => Err("no program: a program is a shipped one's name or a Rust source (.rs)".into()),
     }
-    if !settings.is_empty() {
-        return Err(format!("settings ({}) are given to a program, and this is graph text", settings.words().join(" ")));
-    }
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    Ok((Content::parse(&text)?, dropped_comments(&text), None, None))
 }
+
+/// Why a graph file is not opened.
+pub const OLD_GRAPH: &str = "a graph file, whose text form is retired: a program is its Rust source (.rs); open the program it was made from";
 
 /// The words of an open command: the path, then the settings given the program (the words
 /// holding `=`, after it: [`Settings::parse`]).
@@ -106,17 +89,6 @@ pub fn opened(words: &str) -> Result<(PathBuf, Settings), String> {
 /// The head comment of a program's source `text` (its `//!` lines), as a leading comment.
 fn head(text: &str) -> String {
     text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect()
-}
-
-/// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
-/// holding graph text or (`.rs`) a renderer's source.
-pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
-    let built = built(at.as_ref(), &Settings::default(), true)?;
-    let reasons = built.as_ref().and_then(|b| b.source.as_ref()).map_or(&[][..], |s| &s.reasons[..]);
-    if !reasons.is_empty() {
-        return Err(reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("\n"));
-    }
-    text_of(at.as_ref(), &built)
 }
 
 /// A program read: its text, the graph it builds, and how it runs where its host builds it.
@@ -162,15 +134,6 @@ fn built(at: &Path, settings: &Settings, build: bool) -> Result<Option<Built>, S
     Ok(Some(Built { text, graph: source.reported.graph.clone(), source: Some(source) }))
 }
 
-/// The graph text of what is at `at`, `built` there ([`built`]): a program's head comment
-/// over the graph it builds, else the file's text.
-fn text_of(at: &Path, built: &Option<Built>) -> Result<String, String> {
-    let Some(Built { text, graph, .. }) = built else {
-        return fs::read_to_string(at).map_err(|e| e.to_string());
-    };
-    Ok(format!("{}{}", head(text), graph.text()))
-}
-
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's
 /// file), not a graph file.
 pub(crate) fn is_program(path: &Path) -> bool {
@@ -185,12 +148,6 @@ pub(crate) fn is_shipped(path: &Path) -> bool {
 /// `path` as it is kept to be read from anywhere: a shipped renderer's name as it is.
 pub(crate) fn kept_as(path: &Path) -> PathBuf {
     if is_shipped(path) { path.into() } else { std::path::absolute(path).unwrap_or(path.into()) }
-}
-
-/// The comments of `text` that [`Content`] does not keep: those on and after its first line
-/// that is not one.
-fn dropped_comments(text: &str) -> usize {
-    text.lines().skip_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#')).filter(|l| l.contains('#')).count()
 }
 
 /// An edge, by its ends (the first with them).
@@ -428,8 +385,6 @@ pub enum Edit {
     /// Source lines (statements calling on a structure, as copied from a program) pasted into
     /// a program's source ([`splice::Source::paste`]).
     Paste(String),
-    /// The whole graph, read from text.
-    Replace(String),
     /// Several in order, as one.
     Several(Vec<Edit>),
 }
@@ -519,18 +474,10 @@ fn drop_edges(g: &mut Graph, id: &str) {
     g.groups.iter_mut().for_each(|g| g.members.retain(|(_, from)| from.node != id));
 }
 
-/// Whether the text form says `g`: reads back to it.
-fn said(g: &Graph) -> bool {
-    Graph::parse(&g.text()).is_ok_and(|back| back == *g)
-}
-
 /// `content` with `edit` made, or why it cannot be made.
 pub fn apply(content: &Content, edit: &Edit) -> Result<Content, String> {
     let mut to = content.clone();
     make(&mut to, edit)?;
-    if said(&content.graph) && !said(&to.graph) {
-        return Err("the text form of a graph cannot say that (a name with a space, `#`, `.` or `=` in it, or a word it gives a meaning)".into());
-    }
     Ok(to)
 }
 
@@ -716,7 +663,6 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
                 g.outputs.push(o.clone());
             }
         }
-        Edit::Replace(text) => *c = Content::parse(text)?,
         // Source lines: the structure they make is the one their source builds.
         Edit::Paste(_) => {}
         Edit::Several(edits) => {
@@ -737,8 +683,6 @@ pub struct Document {
     pub from: Option<PathBuf>,
     pub layout: Layout,
     content: Content,
-    /// Its text as the file has it (`None`: no file).
-    saved: Option<String>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// Counts the structures a program run by its host was built to: a step of the history
@@ -907,11 +851,54 @@ pub fn line_in(at: &str, file: &Path) -> Option<u32> {
 }
 
 /// `edit` as the edits it makes in order, none several.
-fn flat(edit: &Edit) -> Vec<&Edit> {
+fn flat(edit: &Edit) -> Vec<Edit> {
     match edit {
         Edit::Several(all) => all.iter().flat_map(flat).collect(),
-        e => vec![e],
+        Edit::Insert(g) if plain(g) => made_by(g),
+        e => vec![e.clone()],
     }
+}
+
+/// Whether the canvas's edits make all of `g`: no groups, and units of devices alone.
+fn plain(g: &Graph) -> bool {
+    let unit = |u: &UnitSpec| u.cores.is_none() && u.driver.is_none() && u.members.is_empty() && u.machine == mr_core::Machine::This;
+    g.groups.is_empty() && g.topology.units.iter().all(unit)
+}
+
+/// The canvas's edits that make `g` ([`plain`]) beside what is there, in an order each finds
+/// what it names made.
+fn made_by(g: &Graph) -> Vec<Edit> {
+    let mut all = vec![];
+    for u in &g.topology.units {
+        all.push(Edit::AddUnit { name: u.name.clone(), devices: u.devices.clone() });
+    }
+    for i in &g.inputs {
+        all.push(Edit::AddInput { name: i.name.clone(), ty: i.ty.clone() });
+        all.extend(i.fields.iter().map(|(f, v)| Edit::SetField { name: i.name.clone(), field: f.clone(), value: Some(*v) }));
+    }
+    for n in &g.nodes {
+        all.push(Edit::AddNode { id: n.id.clone(), component: n.component.clone() });
+        all.extend(n.knobs.iter().map(|(k, v)| Edit::SetKnob { id: n.id.clone(), knob: k.clone(), value: Some(*v) }));
+        all.extend(n.unit.iter().map(|u| Edit::SetUnit { id: n.id.clone(), unit: Some(u.clone()) }));
+        all.extend(n.api.iter().map(|a| Edit::SetApi { id: n.id.clone(), api: Some(a.clone()) }));
+        all.extend((!n.on.is_empty()).then(|| Edit::SetDevices { id: n.id.clone(), on: n.on.clone() }));
+    }
+    for e in &g.edges {
+        let id = EdgeId::of(e);
+        all.push(Edit::Bind(id.clone()));
+        all.extend((Timing::of(e) != Timing::InFrame).then(|| Edit::SetTiming { edge: id.clone(), timing: Timing::of(e) }));
+        all.extend(e.fuse.map(|f| Edit::SetFusion { edge: id.clone(), fuse: Some(f) }));
+        all.extend(e.knobs.iter().map(|(k, v)| Edit::SetEdgeKnob { edge: id.clone(), knob: k.clone(), value: Some(*v) }));
+        all.extend(e.observe.iter().map(|o| Edit::Observe { edge: id.clone(), name: Some(o.clone()) }));
+        for (k, gate) in e.gates.iter().enumerate() {
+            all.push(Edit::AddGate { edge: id.clone() });
+            all.extend(gate.knobs.iter().map(|(n, v)| Edit::SetGateKnob { edge: id.clone(), gate: k, knob: n.clone(), value: Some(*v) }));
+        }
+    }
+    for (name, from) in &g.outputs {
+        all.push(Edit::AddOutput { name: name.clone(), from: from.clone() });
+    }
+    all
 }
 
 /// Where the source made what `edit` changes in `g`, if it recorded that.
@@ -935,39 +922,34 @@ fn made_at(g: &Graph, edit: &Edit) -> Option<mr_core::source::Place> {
 }
 
 impl Document {
-    /// Read from a file, and what saving it would not keep, if anything. A shipped program is
-    /// read as a copy, read only (its source written to a file of the user's, that is opened); a
-    /// program's source run by its host is its file, its text saved ([`Code`]).
-    pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
+    /// Read from a file. A shipped program is read as a copy, read only (its source written to
+    /// a file of the user's, that is opened); a program's source run by its host is its file,
+    /// its text saved ([`Code`]); a graph file is refused ([`OLD_GRAPH`]).
+    pub fn open(path: impl Into<PathBuf>) -> Result<Document, String> {
         Document::open_with(path, &Settings::default())
     }
 
     /// [`Document::open`], a program's structure given `settings` (the editor's `open PATH
     /// SETTINGS...`: [`opened`]).
-    pub fn open_with(path: impl Into<PathBuf>, settings: &Settings) -> Result<(Document, Option<String>), String> {
+    pub fn open_with(path: impl Into<PathBuf>, settings: &Settings) -> Result<Document, String> {
         Document::opened_built(path.into(), settings, true)
     }
 
     /// A program's source opened not built: its structure empty, nothing runs until its
     /// file is written and it built.
-    pub(crate) fn unbuilt(path: &Path) -> Result<Document, String> {
-        Document::opened_built(path.into(), &Settings::default(), false).map(|d| d.0)
+    pub fn unbuilt(path: &Path) -> Result<Document, String> {
+        Document::opened_built(path.into(), &Settings::default(), false)
     }
 
-    fn opened_built(path: PathBuf, settings: &Settings, build: bool) -> Result<(Document, Option<String>), String> {
+    fn opened_built(path: PathBuf, settings: &Settings, build: bool) -> Result<Document, String> {
         let said = |e: String| format!("{}: {e}", path.display());
-        let (content, dropped, source, code) = read_built(&path, settings, build).map_err(said)?;
+        let (content, source, code) = read_built(&path, settings, build).map_err(said)?;
         let hosted = source.as_ref().map(|s| s.file.clone());
-        let lost = match dropped {
-            0 => None,
-            _ if hosted.is_some() => None,
-            n => Some(format!("{}: saving keeps the leading comment only, not the comments on {n} later lines", path.display())),
-        };
         // A source run by its host is its file; a shipped program is read as a copy.
         let (path, from) = if is_program(&path) && hosted.is_none() { (None, Some(path)) } else { (Some(path), None) };
         let stamp = hosted.as_deref().and_then(stamp);
         let code = code.map(|text| Code { saved: text.clone(), built: text.clone(), text, shipped: hosted.is_none(), stamp, ..Code::default() });
-        Ok((Document { saved: Some(content.text()), path, from, content, hosted, source, code, ..Document::default() }, lost))
+        Ok(Document { path, from, content, hosted, source, code, ..Document::default() })
     }
 
     /// Of a program, its source's text.
@@ -1013,6 +995,10 @@ impl Document {
             return false;
         }
         code.stamp = now;
+        // Not a plain file (a pipe): not read here, where reading it could wait.
+        if !fs::metadata(file).is_ok_and(|m| m.is_file()) {
+            return false;
+        }
         let Ok(text) = fs::read_to_string(file) else { return false };
         let on_disk = code.changed.as_ref().unwrap_or(&code.saved);
         if text == *on_disk {
@@ -1104,7 +1090,6 @@ impl Document {
         let edited = std::mem::take(&mut self.shaped);
         let other = edited && structure(&graph) != structure(&self.content.graph);
         self.content.graph = graph;
-        self.saved = Some(self.content.text());
         self.builds += 1;
         if let Some(code) = self.code.as_mut() {
             code.built = text.into();
@@ -1116,31 +1101,22 @@ impl Document {
     }
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
-    pub(crate) fn copy_of(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
-        let (mut doc, lost) = Document::open(path)?;
+    pub(crate) fn copy_of(path: impl Into<PathBuf>) -> Result<Document, String> {
+        let mut doc = Document::open(path)?;
         doc.from = doc.path.take().or(doc.from);
-        Ok((doc, lost))
-    }
-
-    /// Of the file `path`, with `text` in place of its own as an edit (of a program run by its
-    /// host, as its source's text typed).
-    pub(crate) fn draft(path: Option<PathBuf>, text: &str) -> Result<Document, String> {
-        let file = path.as_ref().and_then(|p| Document::open(p).ok());
-        let mut doc = file.map_or(Document { path, ..Document::default() }, |f| f.0);
-        match doc.hosted.is_some() {
-            true => doc.type_code(&Typing::Text(text.into()))?,
-            false => doc.edit(&Edit::Replace(text.into()))?,
-        }
         Ok(doc)
     }
 
-    /// What its draft keeps: its source's text where it is a program run by its host, else its
-    /// graph text.
+    /// Of the program's source `path`, with `text` in place of its own, typed.
+    pub(crate) fn draft(path: &Path, text: &str) -> Result<Document, String> {
+        let mut doc = Document::open(path)?;
+        doc.type_code(&Typing::Text(text.into()))?;
+        Ok(doc)
+    }
+
+    /// What its draft keeps: its source's text.
     pub(crate) fn draft_text(&self) -> String {
-        match self.code.as_ref().filter(|_| self.hosted.is_some()) {
-            Some(code) => code.text.clone(),
-            None => self.text(),
-        }
+        self.text()
     }
 
     pub fn content(&self) -> &Content {
@@ -1151,8 +1127,9 @@ impl Document {
         &self.content.graph
     }
 
+    /// Its program's source's text (empty: it has none).
     pub fn text(&self) -> String {
-        self.content.text()
+        self.code.as_ref().map_or(String::new(), |c| c.text.clone())
     }
 
     /// Changes with every change of it.
@@ -1163,10 +1140,7 @@ impl Document {
     /// Whether it differs from its file (an empty graph never saved does not); of a program
     /// run by its host, whether its source's text does.
     pub fn dirty(&self) -> bool {
-        if let Some(code) = self.code.as_ref().filter(|_| self.hosted.is_some()) {
-            return code.text != code.saved;
-        }
-        self.text() != self.saved.as_deref().unwrap_or("")
+        self.code.as_ref().is_some_and(|c| self.hosted.is_some() && c.text != c.saved)
     }
 
     /// How a list of open graphs names it: its file's name, or that it has none.
@@ -1218,7 +1192,7 @@ impl Document {
         let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
         code.said = None;
         let mut cut = vec![];
-        for e in flat(edit) {
+        for e in &flat(edit) {
             let knob = match e {
                 Edit::SetKnob { id, knob, value } => Some((id, knob, value.map(Value::Number))),
                 Edit::SetKnobMode { id, knob, mode } => Some((id, knob, Some(Value::Word(mode.clone())))),
@@ -1418,6 +1392,16 @@ impl Document {
                 cut.extend(touching.into_iter().map(|e| e.0));
                 Ok((source.remove(made, &at_it).map_err(at)?, None))
             }
+            Edit::RemoveInput { name: n } => {
+                let made = input(n)?;
+                let touching: Vec<_> = edges.iter().filter(|e| e.0.from.node == *n).cloned().collect();
+                let at_it = touching.iter().map(|e| plain(item(Item::Edge(e.0.clone())), e.1)).collect::<Result<Vec<_>, _>>()?;
+                cut.extend(touching.into_iter().map(|e| e.0));
+                Ok((source.remove(made, &at_it).map_err(at)?, None))
+            }
+            Edit::SetComponent { id, component } => Ok((source.argument(node(id)?, component).map_err(at)?, None)),
+            Edit::SetInputType { name: n, ty } => Ok((source.argument(input(n)?, ty).map_err(at)?, None)),
+            Edit::RemoveOutput { name: n } => Ok((source.remove(output(n)?, &[]).map_err(at)?, None)),
             Edit::RenameNode { id, to } => {
                 if to == id {
                     return Ok((vec![], None));
@@ -1471,7 +1455,7 @@ impl Document {
             }
             _ => {
                 let at = made_at(g, edit).map_or(name, |p| p.to_string());
-                Err(format!("{at}: made by the program's source; this is edited there (the canvas adds, removes, renames and binds nodes, inputs, outputs and units, and sets knobs, fields and units)"))
+                Err(format!("{at}: made by the program's source; this is edited there (the canvas adds, removes, renames and binds nodes, inputs and outputs, adds units, and sets components, types, knobs, fields and units)"))
             }
         }
     }
@@ -1555,10 +1539,7 @@ impl Document {
                 (_, true) => return Ok((path, code.text.clone(), true)),
             }
         }
-        if is_program(&path) {
-            return Err(format!("{}: a Rust program; saving writes graph text, never a program", path.display()));
-        }
-        Ok((path, self.content.text(), false))
+        Err(format!("{}: it has no source to write", path.display()))
     }
 
     /// `text` was written to `path` (`as_new`: saved as that file, its file from then on); it is
@@ -1569,9 +1550,8 @@ impl Document {
         } else if self.path.as_ref() != Some(&path) {
             return;
         }
-        match self.code.as_mut().filter(|_| self.hosted.is_some()) {
-            Some(code) => (code.saved, code.stamp) = (text, None),
-            None => self.saved = Some(text),
+        if let Some(code) = self.code.as_mut().filter(|_| self.hosted.is_some()) {
+            (code.saved, code.stamp) = (text, None);
         }
     }
 }

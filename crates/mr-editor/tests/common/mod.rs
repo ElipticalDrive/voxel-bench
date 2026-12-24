@@ -119,19 +119,23 @@ pub struct Hand {
     pub shapes: Vec<Painted>,
     pub size: Vec2,
     pub cursor: egui::CursorIcon,
-    /// The copy of the graph.
+    /// The program's file (shared, or the test's own: written anew at its start).
     pub file: PathBuf,
 }
 
 impl Hand {
-    /// With a copy of a shipped graph open, after `script`'s commands.
+    /// With the source of a shipped program open (shared: [`source`]), after `script`'s
+    /// commands.
     pub fn new(graph: &str, script: &str) -> Hand {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("mr-editor-pointer-{}-{n}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("{graph}.graph"));
-        fs::write(&file, mr_editor::doc::graph_text(graph).unwrap()).unwrap();
+        Hand::of(source(graph).into(), graph, script)
+    }
+
+    /// The same with a file of the test's own ([`own_source`]): one it saves.
+    pub fn own(graph: &str, script: &str) -> Hand {
+        Hand::of(own_source(graph).into(), graph, script)
+    }
+
+    fn of(file: PathBuf, graph: &str, script: &str) -> Hand {
         let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
         let steps = script::parse(&format!("check off\n{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)), Launch::TestThread);
@@ -389,21 +393,80 @@ impl Hand {
     }
 }
 
-impl Drop for Hand {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.file.parent().unwrap());
-    }
+/// The source of the shipped program `name` in a file every test shares (written where it
+/// differs): a document edited on the canvas, as a shipped program's (read only) is not; its
+/// host is built once for all. A test that saves takes a file of its own ([`own_source`]).
+pub fn source(name: &str) -> String {
+    shared(&format!("{name}-"), program_text(name))
 }
 
-/// A graph file holding the graph text of the shipped renderer `name`, in a directory of its
-/// own: a document edited on the canvas, as a shipped renderer's (read only) is not.
-pub fn graph_file(name: &str) -> String {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("mr-editor-graph-{}-{n}", std::process::id()));
+/// The source of the shipped program `name` in a file of the test's own (by its thread's name).
+pub fn own_source(name: &str) -> String {
+    let test: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own").join(test);
     fs::create_dir_all(&dir).unwrap();
-    let file = dir.join(format!("{name}.graph"));
-    fs::write(&file, mr_editor::doc::graph_text(name).unwrap()).unwrap();
+    let file = dir.join(format!("{name}.rs"));
+    fs::write(&file, program_text(name)).unwrap();
+    file.to_string_lossy().into_owned()
+}
+
+/// The text of the shipped program `name`'s source.
+pub fn program_text(name: &str) -> &'static str {
+    mr_parts::program(name).unwrap_or_else(|| panic!("no program {name}")).text
+}
+
+/// A program's source building `g`, written by the canvas's own edits into a new program's
+/// (no host built for it), in a file every test shares.
+pub fn source_of(g: &Graph) -> String {
+    shared("made-", &made_text(g))
+}
+
+/// The text of a program building `g`, made by the canvas's edits ([`source_of`]).
+pub fn made_text(g: &Graph) -> String {
+    made(g).text()
+}
+
+/// A new program's source (no host built for it) into which the canvas's own edits put `g`, in
+/// a file of its own.
+pub fn made(g: &Graph) -> mr_editor::doc::Document {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("making");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{}-{}.rs", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    fs::write(&file, mr_editor::doc::NEW).unwrap();
+    let mut doc = mr_editor::doc::Document::unbuilt(&file).unwrap();
+    doc.edit(&mr_editor::doc::Edit::Insert(Box::new(g.clone()))).unwrap_or_else(|e| panic!("{e}\n{}", g.text()));
+    doc
+}
+
+/// Writes `text` to the pipe `path` at every read (a program's file is read again as its host
+/// is built), from a thread of its own: each time a while after the last, its reader having
+/// read it to its end (written again at once, the pipe still open, a reader would read it twice).
+#[cfg(unix)]
+pub fn serve(path: &std::path::Path, text: impl AsRef<[u8]>) {
+    let (path, text) = (path.to_path_buf(), text.as_ref().to_vec());
+    // A reader that leaves before the end fails that write alone.
+    std::thread::spawn(move || loop {
+        let _ = fs::write(&path, &text);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    });
+}
+
+/// `text` in a file every test shares, named by what it holds (written where it differs).
+pub fn shared(stem: &str, text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sources");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{stem}{:016x}.rs", h.finish()));
+    if fs::read_to_string(&file).ok().as_deref() != Some(text) {
+        // Written beside, then moved: a reader never sees half of it.
+        let part = dir.join(format!("{}.{}.part", file.file_name().unwrap().to_string_lossy(), std::process::id()));
+        fs::write(&part, text).unwrap();
+        fs::rename(&part, &file).unwrap();
+    }
     file.to_string_lossy().into_owned()
 }
 

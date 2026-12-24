@@ -40,6 +40,8 @@ const SECTIONS: &str = "sections";
 const SESSION: &str = "session";
 const DRAFTS: &str = "drafts";
 const LOCK: &str = "lock";
+/// The extension of a draft's file.
+const DRAFT: &str = "draft";
 /// How often what changed is written.
 const EVERY: Duration = Duration::from_secs(1);
 
@@ -216,8 +218,6 @@ pub struct Kept {
     pub hints_off: bool,
     /// Graphs opened shown as their text.
     pub as_text: bool,
-    /// The text form's notes saying all the canvas shows.
-    pub notes_all: bool,
     /// The chain of post effects ([`crate::chain`]).
     pub chain: crate::chain::Setting,
 }
@@ -236,7 +236,6 @@ impl Kept {
             sort: editor.picker_sort,
             hints_off: !editor.hints,
             as_text: editor.open_as_text,
-            notes_all: editor.notes_all,
             chain: editor.chain.clone(),
         }
     }
@@ -262,9 +261,6 @@ impl Kept {
         }
         if self.as_text {
             out += "open-as-text on\n";
-        }
-        if self.notes_all {
-            out += "notes all\n";
         }
         out += &crate::chain::lines(&self.chain);
         out + &self.graphs.iter().map(Was::lines).collect::<String>()
@@ -301,7 +297,6 @@ impl Kept {
                 }
                 ["hints", "off"] => k.hints_off = true,
                 ["open-as-text", "on"] => k.as_text = true,
-                ["notes", "all"] => k.notes_all = true,
                 _ => return Err(format!("`{line}` says nothing of a session")),
             }
         }
@@ -367,7 +362,7 @@ impl Store {
                 continue;
             }
             let files = fs::read_dir(dir.path()).into_iter().flatten().flatten().map(|f| f.path());
-            let mut files: Vec<PathBuf> = files.filter(|f| f.extension().is_some_and(|x| x == "graph")).collect();
+            let mut files: Vec<PathBuf> = files.filter(|f| f.extension().is_some_and(|x| x == DRAFT)).collect();
             files.sort();
             for f in files {
                 let read = fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| Was::parse_draft(&t));
@@ -401,7 +396,7 @@ impl Store {
         (editor.cap, editor.want, editor.picker_list) = (kept.cap, kept.want, kept.list);
         editor.picker_sort = kept.sort;
         editor.hints = !kept.hints_off;
-        (editor.open_as_text, editor.notes_all) = (kept.as_text, kept.notes_all);
+        editor.open_as_text = kept.as_text;
         editor.chain.clone_from(&kept.chain);
         let mut graphs = kept.graphs;
         if paths.is_empty() {
@@ -466,7 +461,7 @@ impl Store {
             for (dir, lock) in dirs {
                 drop(lock);
                 // One with drafts that did not open stays.
-                let left = fs::read_dir(&dir).into_iter().flatten().flatten().any(|f| f.path().extension().is_some_and(|x| x == "graph"));
+                let left = fs::read_dir(&dir).into_iter().flatten().flatten().any(|f| f.path().extension().is_some_and(|x| x == DRAFT));
                 if !left {
                     let _ = fs::remove_dir_all(&dir);
                 }
@@ -487,7 +482,7 @@ impl Store {
             self.drafts = Some((dir, lock));
         }
         let dir = &self.drafts.as_ref().expect("made").0;
-        Ok(dir.join(format!("{id}.graph")))
+        Ok(dir.join(format!("{id}.{DRAFT}")))
     }
 
     /// Writes the drafts of the graphs edited, and if `arranged` of those arranged anew; takes out

@@ -125,12 +125,6 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | Enter, left click | pick the entry | `choose` |
 | Escape | close it |  |
 
-**The graph's text**
-
-| Key or gesture | Does | Runs |
-|---|---|---|
-| Ctrl+Enter | the graph as the text says, as one edit | `replace` |
-
 **The status, the library, the log**
 
 | Key or gesture | Does | Runs |

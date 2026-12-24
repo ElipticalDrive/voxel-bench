@@ -117,7 +117,7 @@ impl Files {
         self.jobs.iter().any(|j| j.path == path)
     }
 
-    /// What is being done, in words: "reading a.graph", "writing b.png".
+    /// What is being done, in words: "reading a.rs", "writing b.png".
     pub fn words(&self) -> Vec<String> {
         let name = |p: &Path| p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let way = |w: Way| if w == Way::Read { "reading" } else { "writing" };

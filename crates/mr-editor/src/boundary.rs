@@ -832,7 +832,7 @@ pub fn check(of: ToCheck, stop: &AtomicBool) -> Option<Checked> {
     let checked = || -> Result<Option<Checked>, String> {
         let path = of.around.reference();
         let reference = match &of.around.reference {
-            Some(path) => crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.0.graph,
+            Some(path) => crate::doc::Content::read(path.as_ref()).map_err(|e| format!("{path}: {e}"))?.graph,
             None => pipeline::reference_of(&of.lib, &of.graph)?,
         };
         let mut check = Check::start(&of.graph, &of.stated, &reference, &of.lib, of.place)?;

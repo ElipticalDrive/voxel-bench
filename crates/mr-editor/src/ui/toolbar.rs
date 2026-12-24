@@ -117,7 +117,7 @@ impl Toolbar {
                 editor.push(Command::Save);
             }
             if ui.add_enabled(some, egui::Button::new("Save as")).clicked() {
-                self.save_as = Some(path.as_ref().map_or("new.graph".into(), |p| p.to_string_lossy().into_owned()));
+                self.save_as = Some(path.as_ref().map_or("new.rs".into(), |p| p.to_string_lossy().into_owned()));
             }
             if ui.add_enabled(undo, egui::Button::new("⟲")).tip(format!("undo ({})", keyed("undo"))).clicked() {
                 editor.push(Command::Undo);

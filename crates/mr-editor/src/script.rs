@@ -3,13 +3,13 @@
 //! the one meant; `-` takes a value out (its declared default, or none).
 //!
 //! ```text
-//! open some.graph
-//! open-beside some.graph
-//! open-copy some.graph
+//! open some.rs
+//! open-beside some.rs
+//! open-copy some.rs
 //! new
 //! select some
 //! save
-//! save-as target/some.graph
+//! save-as target/some.rs
 //! close
 //! discard
 //! undo
@@ -39,7 +39,6 @@
 //! form text
 //! form graph
 //! open-as-text on
-//! notes all
 //! chain-add a_component
 //! chain-knob 0 a_knob 0.5
 //! chain-refines an_output
@@ -173,11 +172,10 @@
 //! option fuse -
 //! check off
 //! check now
-//! reference some.graph
+//! reference some.rs
 //! reference -
 //! describe The first line.\nThe second.
-//! insert node n = some_component\nnode m = some_component
-//! replace # A graph.\ninput i : SomeType\nnode n = some_component
+//! insert let n = s.node("some_component");\nlet m = s.node("some_component");
 //! wait 10
 //! wait compiled
 //! wait 1.5 s
@@ -198,7 +196,7 @@
 //! beside it, `delete` removes what is selected. `move` puts a node's top left corner at a
 //! place of the canvas, `fold` folds its knobs (an input's fields) away, `tidy` lays every node
 //! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
-//! point, `fit` the whole graph until the next. A node's knob is set by `knob`. `describe` and `replace` take the rest of the line, `\n` ending lines in it.
+//! point, `fit` the whole graph until the next. A node's knob is set by `knob`. `describe` and `insert` take the rest of the line, `\n` ending lines in it.
 //!
 //! `pick ... of GRAPH` shows that graph, the item selected; `add-at` adds a node at a place, as a
 //! component dragged onto the canvas. `section KEY on|off` opens or folds a group of the status
@@ -224,10 +222,10 @@
 //! as a wire dropped on an input does (what is bound there gives way); `rewire` takes an edge
 //! to other ends likewise; `drag` holds a wire at a place of the canvas (a new one, an edge's
 //! end, what an output node shows), `drag -` lets it go with nothing done. `copy`, `paste` and
-//! `duplicate` are of what is selected; `insert` adds a graph's text to what is there.
+//! `duplicate` are of what is selected; `insert` pastes source lines into the program's source.
 //!
 //! `lock` makes a field of an input node the value typed (the one it has, or the one given), kept
-//! in the graph's text, `drive` what drives it again (the pose flown, the size of the view);
+//! in the program, `drive` what drives it again (the pose flown, the size of the view);
 //! `world` says the one world, feeding every input it can, `setting` sets one of a world's settings. `goes` says
 //! where an output goes, `write` whether its file is written every frame, `write-one` writes the
 //! frame shown. `show-as` says how an output or observed edge is shown in the view (`-`: as its
@@ -259,7 +257,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("open", "PATH [SETTING...]", "show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them"),
     ("open-beside", "PATH", "open the file another time, beside the one open"),
     ("open-copy", "PATH", "open the file as a copy: no file of its own, saving asks where and never writes that file"),
-    ("new", "[FILE]", "a new program's source, its build empty, written to FILE (else the first free new.rs) and opened"),
+    ("new", "[PATH]", "a new program's source, its build empty, written to PATH (else the first free new.rs) and opened"),
     ("select", "GRAPH", "show the open graph of that name"),
     ("save", "", "save the shown graph in its file"),
     ("save-as", "PATH", "save the shown graph in another file"),
@@ -286,9 +284,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("hints", "on/off", "the hint line along the canvas and the view shown, or not"),
     ("source", "TEXT", "the shown program's source as that text says (`\\n` ends a line), typed, not saved"),
     ("source-keep", "file/mine", "its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's)"),
-    ("form", "text/graph", "the shown graph in the graph pane as its text or its canvas (the switch above the pane)"),
+    ("form", "text/graph", "the shown graph in the graph pane as its program's source or its canvas (the switch above the pane)"),
     ("open-as-text", "on/off", "graphs opened shown as their text in the graph pane, or as their canvas"),
-    ("notes", "all/first", "the text form's notes: all the canvas shows of each line, or what is wrong and how the edges came out"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
     ("chain-add", "NAME", "the component NAME at the end of the chain of post effects run after the graphs (the editor's setting)"),
@@ -380,7 +377,6 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("reference", "PATH or -", "the reference graph (`-`: the default, derived from the graph)"),
     ("describe", "TEXT", "the graph's description (`\\n` ends a line)"),
     ("insert", "TEXT", "paste source lines into the program's source, as pasting does (`\\n` ends a line)"),
-    ("replace", "TEXT", "the graph as that text says (`\\n` ends a line)"),
     ("wait", "N/compiled/SECONDS s", "N frames; until all graphs compiled or failed; that long"),
     ("window", "W H", "ask for that window size"),
     ("shot", "PATH", "save the window as a PNG"),

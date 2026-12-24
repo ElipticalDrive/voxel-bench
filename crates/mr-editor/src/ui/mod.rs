@@ -202,18 +202,13 @@ impl Ui {
         ui.horizontal(|ui| {
             ui.add_space(6.0);
             ui.add_enabled_ui(shown.is_some(), |ui| {
-                for (text, label, tip) in [(false, "✏ graph", "the canvas: boxes and wires"), (true, "📄 text", "the graph's text, editable")] {
+                for (text, label, tip) in [(false, "✏ graph", "the canvas: boxes and wires"), (true, "📄 text", "the program's source, editable")] {
                     let on = shown.is_some_and(|s| s.1 == text);
                     if ui.selectable_label(on, label).tip(tip).clicked() && !on {
                         editor.push(Command::AsText(Which::Shown, text));
                     }
                 }
             });
-            let mut all = editor.notes_all;
-            let tip = "beside each line of the text all the canvas shows of it (unit, API and devices, knobs, what the last frame ran, cost), not only what is wrong and how its edges came out";
-            if ui.checkbox(&mut all, "all notes").tip(tip).changed() {
-                editor.push(Command::Notes(all));
-            }
         });
         match shown {
             Some((id, true)) => {
@@ -257,7 +252,7 @@ impl Ui {
                         saves.push(Command::Save);
                         return;
                     }
-                    let path = self.files.entry(o.id).or_insert_with(|| "new.graph".into());
+                    let path = self.files.entry(o.id).or_insert_with(|| "new.rs".into());
                     ui.add(TextEdit::singleline(path).desired_width(300.0));
                     if std::path::Path::new(path).exists() {
                         ui.label(RichText::new("replaces the file there").color(ORANGE));

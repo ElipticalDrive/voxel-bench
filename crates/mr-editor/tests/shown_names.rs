@@ -1,4 +1,4 @@
-//! The user sees a type by its category's name, never by its Rust type's: no graph file, no
+//! The user sees a type by its category's name, never by its Rust type's: no shipped structure, no
 //! label the editor gives a component of the library and no refusal names a type with `<`,
 //! `::` or `Arc`.
 use mr_core::{Graph, Program, input, meta};
@@ -13,18 +13,15 @@ fn rust_named(texts: &[(String, String)]) -> Vec<String> {
     named.map(|(at, t)| format!("{at}: {t}")).collect()
 }
 
-/// The shipped renderers' graph text, by name.
-fn graphs() -> Vec<(String, String)> {
-    mr_parts::programs().iter().map(|p| (p.name.to_string(), mr_editor::doc::graph_text(p.name).unwrap())).collect()
+/// The shipped programs' structures, by name.
+fn graphs() -> Vec<(String, Graph)> {
+    mr_parts::programs().iter().map(|p| (p.name.to_string(), p.graph().unwrap_or_else(|e| panic!("{}: {e}", p.name)))).collect()
 }
 
 #[test]
-fn no_graph_file_names_a_rust_type() {
-    let all = graphs();
+fn no_shipped_structure_names_a_rust_type() {
+    let all: Vec<(String, String)> = graphs().into_iter().map(|(at, g)| (at, g.text())).collect();
     assert!(!all.is_empty());
-    for (at, text) in &all {
-        Graph::parse(text).unwrap_or_else(|e| panic!("{at}: {e}"));
-    }
     let found = rust_named(&all);
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
@@ -66,8 +63,7 @@ fn no_refusal_names_a_rust_type() {
         }
     }
     let mut swapped = 0;
-    for (at, text) in graphs() {
-        let mut g = Graph::parse(&text).unwrap();
+    for (at, mut g) in graphs() {
         let n = g.edges.len();
         if n < 2 || g.edges[0].from == g.edges[n - 1].from {
             continue;

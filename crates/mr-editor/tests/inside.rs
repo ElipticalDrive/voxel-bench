@@ -4,7 +4,6 @@
 mod common;
 
 use common::world_lines;
-use mr_editor::doc::graph_text;
 use mr_editor::session::Launch;
 use std::{
     fs,
@@ -203,7 +202,7 @@ fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
 #[test]
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::launched(Launch::TestThread);
-    assert!(make(&mut e, &format!("open {}", common::graph_file("spine"))).is_empty());
+    assert!(make(&mut e, &format!("open {}", common::source("spine"))).is_empty());
     for l in world_lines(&mr_testing::graph("spine")) {
         assert!(make(&mut e, &l).is_empty(), "{l}");
     }
@@ -266,7 +265,7 @@ fn every_edge_of_the_spine_is_seen() {
 #[test]
 fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let mut e = Editor::launched(Launch::TestThread);
-    assert!(make(&mut e, &format!("open {}", common::graph_file("textured"))).is_empty());
+    assert!(make(&mut e, &format!("open {}", common::source("textured"))).is_empty());
     // The world of known pictures, chosen for them, feeds every input it can.
     let feeding = mr_testing::pictured_by_side();
     assert!(e.library.feeding("pictures").iter().any(|w| w.name == feeding), "{feeding}");
@@ -301,7 +300,7 @@ fn looks_and_maxima_are_kept() {
     assert_eq!(around.lines(), lines);
     assert_eq!((around.look("o"), around.max("o", "t"), around.max("p", "t")), (Some(&Look::Field("t".into())), Some(40.0), None));
     let mut e = Editor::launched(Launch::TestThread);
-    make(&mut e, &format!("open {}", common::graph_file("spine")));
+    make(&mut e, &format!("open {}", common::source("spine")));
     for no in ["show-as nothing table", "max image t 0", "max image t -1", "max nothing t 2"] {
         assert_eq!(make(&mut e, no).len(), 1, "{no}");
     }
@@ -352,7 +351,7 @@ fn shapes(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event
 #[test]
 fn a_tile_is_shown_as_its_menu_says() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[common::graph_file("spine")], None, Launch::TestThread);
+    let mut app = App::new(&[common::source("spine")], None, Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -430,11 +429,11 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let mut app = App::new(&[], None, Launch::TestThread);
     // One path wider than the least width, one wider than the window, both graphs.
     let tmp = scratch().display().to_string();
-    let wide = format!("{tmp}/{}useful-end.graph", "a-start/".repeat(3));
-    let wider = format!("{tmp}/{}far-end.graph", "a-very-long-common-start/".repeat(40));
+    let wide = format!("{tmp}/{}useful-end.rs", "a-start/".repeat(3));
+    let wider = format!("{tmp}/{}far-end.rs", "a-very-long-common-start/".repeat(40));
     for p in [&wide, &wider] {
         fs::create_dir_all(std::path::Path::new(p).parent().unwrap()).unwrap();
-        fs::write(p, graph_text("spine").unwrap()).unwrap();
+        fs::write(p, common::program_text("spine")).unwrap();
     }
     let mut texts = painted(&mut app, &ctx, 0.0, vec![]);
     app.editor.recent = vec![wide.clone().into(), wider.into()];
@@ -447,7 +446,7 @@ fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let whole = texts.iter().find(|t| t.0 == wide).unwrap_or_else(|| panic!("{texts:?}"));
     let unwrapped = ctx.fonts_mut(|f| f.layout_no_wrap(wide.clone(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x);
     assert!(whole.1.width() > 460.0 && whole.1.width() >= unwrapped - 1.0, "{whole:?} {unwrapped}");
-    let cut = texts.iter().find(|t| t.0.ends_with("far-end.graph")).unwrap_or_else(|| panic!("{texts:?}"));
+    let cut = texts.iter().find(|t| t.0.ends_with("far-end.rs")).unwrap_or_else(|| panic!("{texts:?}"));
     assert!(cut.0.starts_with('…') && cut.1.max.x <= 1200.0, "{cut:?}");
     // Measured by characters: cut where asked, as much kept as fits.
     let chars = |s: &str| s.chars().count() as f32;
@@ -493,7 +492,7 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
 #[test]
 fn paused_an_edit_waits_until_it_runs_again() {
     let ctx = egui::Context::default();
-    let mut app = App::new(&[common::graph_file("spine")], None, Launch::TestThread);
+    let mut app = App::new(&[common::source("spine")], None, Launch::TestThread);
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
         time += 1.0 / 60.0;
@@ -834,7 +833,7 @@ fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rec
 /// `before` set first).
 fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
     let path = scratch().join(name);
-    fs::write(&path, graph_text("spine").unwrap()).unwrap();
+    fs::write(&path, common::program_text("spine")).unwrap();
     let mut app = App::new(&[], None, Launch::TestThread);
     for c in before.iter().copied().chain([format!("open {}", path.display()).as_str()]) {
         app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
@@ -846,7 +845,7 @@ fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
 fn with_the_preference_set_a_graph_opens_as_text() {
     let ctx = egui::Context::default();
     let mut frame = framer(&ctx);
-    let (mut app, _) = spine_opened("opened-as-text.graph", &["open-as-text on"]);
+    let (mut app, _) = spine_opened("opened-as-text.rs", &["open-as-text on"]);
     while app.editor.shown().is_none() {
         frame(&mut app);
     }
@@ -862,41 +861,3 @@ fn with_the_preference_set_a_graph_opens_as_text() {
     assert!(!app.editor.shown().unwrap().as_text && !texts.iter().any(|t| t.0 == app.editor.shown().unwrap().doc.text()));
 }
 
-#[test]
-fn the_text_notes_how_an_edge_came_out_and_a_reason_and_the_file_holds_neither() {
-    let ctx = egui::Context::default();
-    let mut frame = framer(&ctx);
-    let (mut app, path) = spine_opened("noted.graph", &["check off", "form text"]);
-    let ran = |e: &Editor| e.compiled() && e.shown().is_some_and(|o| o.session.status().is_some());
-    while !ran(&app.editor) {
-        frame(&mut app);
-    }
-    app.editor.push(Command::parse("form text").unwrap());
-    frame(&mut app);
-    let texts = frame(&mut app);
-    // A note: painted apart from the text, which holds no such words.
-    let note = |texts: &[(String, egui::Rect)], said: &str| texts.iter().find(|t| t.0.contains(said) && !t.0.contains("node ")).map(|t| t.0.clone());
-    // An edge fused or stored: what the program says of it, without its ends.
-    let status = app.editor.shown().unwrap().session.status().unwrap().clone();
-    let fusion = |h: &mr_core::EdgeHow| matches!(h, mr_core::EdgeHow::Fused | mr_core::EdgeHow::Stored(_));
-    let made = status.edges.iter().find(|m| fusion(&m.how)).expect("an edge fused or stored");
-    let said = made.to_string();
-    let said = said.strip_prefix(&made.edge).unwrap().trim_start_matches(": ").split("; ").next().unwrap().to_string();
-    let fused = note(&texts, &said).unwrap_or_else(|| panic!("{said}: {texts:?}"));
-    // A knob no component has: the reason, noted on its node's line.
-    let node = app.editor.shown().unwrap().doc.graph().nodes[0].id.clone();
-    app.editor.push(Command::parse(&format!("knob {node} nonesuch 1")).unwrap());
-    while app.editor.shown().unwrap().session.reasons().is_empty() {
-        frame(&mut app);
-    }
-    frame(&mut app);
-    let texts = frame(&mut app);
-    let reason = app.editor.shown().unwrap().session.reasons()[0].reason.clone();
-    let noted = note(&texts, &reason).unwrap_or_else(|| panic!("{reason}: {texts:?}"));
-    // Saved, the file is the text alone.
-    app.editor.push(Command::parse("save").unwrap());
-    app.editor.settle();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert_eq!(saved, app.editor.shown().unwrap().doc.text());
-    assert!(saved.contains("nonesuch") && !saved.contains(&noted) && !saved.contains(&fused), "{saved}");
-}

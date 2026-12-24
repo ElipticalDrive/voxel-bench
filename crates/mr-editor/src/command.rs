@@ -216,9 +216,6 @@ pub enum Command {
     Code(Which, crate::doc::Typing),
     /// Graphs opened shown as their text (true) or their canvas.
     OpenAsText(bool),
-    /// The text form's notes saying all the canvas shows (true), or only what is wrong and how
-    /// the edges came out.
-    Notes(bool),
     /// A change of the chain of post effects.
     Chain(crate::chain::Change),
     /// A tour: started, its step done for the user, gone back, left.
@@ -416,7 +413,6 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["output-from", n, from] => Edit::SetOutputFrom { name: s(n), from: end(from)? },
         ["insert", ..] => Edit::Paste(lines(rest)),
         ["describe", ..] => Edit::Describe(lines(rest)),
-        ["replace", ..] => Edit::Replace(lines(rest)),
         _ => return Ok(None),
     }))
 }
@@ -602,7 +598,6 @@ impl Command {
             ["source-keep", "file"] => Command::Code(Which::Shown, crate::doc::Typing::File),
             ["source-keep", "mine"] => Command::Code(Which::Shown, crate::doc::Typing::Mine),
             ["open-as-text", w @ ("on" | "off")] => Command::OpenAsText(*w == "on"),
-            ["notes", w @ ("all" | "first")] => Command::Notes(*w == "all"),
             ["text-scale", v] => Command::TextScale(given(v)? as f32),
             ["preferences", w] => Command::Preferences(on_off(w)?),
             ["heard"] => Command::Heard,

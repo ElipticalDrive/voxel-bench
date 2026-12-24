@@ -2,7 +2,7 @@
 //! go and their features, options, the worker process and the check, all by the commands of a script.
 mod common;
 
-use common::{make, until_shown as until, world_lines};
+use common::{make, source_of, until_shown as until, world_lines};
 use mr_testing::{unfed, edge_between, graph, rays, shown};
 use mr_testing::{built, edge_mut, end, show};
 use std::{
@@ -35,11 +35,6 @@ fn spine_ids() -> (String, String, String, String) {
     (prim.id.clone(), format!("{} {}", wire.from, wire.to), hits.from.to_string(), g.outputs[0].1.to_string())
 }
 
-/// The graph text of the shipped renderer `name`.
-fn graph_text(name: &str) -> String {
-    mr_editor::doc::graph_text(name).unwrap()
-}
-
 /// Set for a worker process this test binary is.
 const CHILD: &str = "MR_EDITOR_BOUNDARY_CHILD";
 
@@ -63,28 +58,28 @@ const IN_PROCESS: Launch = Launch::Process(|_| {
     Ok(command)
 });
 
-/// An editor on a new graph of `text`, no world chosen, its renderers on the test harness's
-/// thread.
-fn unchosen(text: &str) -> Editor {
-    unchosen_by(text, Launch::TestThread)
+/// An editor on a program's source building `g` ([`source_of`]), no world chosen, its
+/// renderers on the test harness's thread.
+fn unchosen(g: &Graph) -> Editor {
+    unchosen_by(g, Launch::TestThread)
 }
 
 /// [`unchosen`], its renderers started by `launch`.
-fn unchosen_by(text: &str, launch: Launch) -> Editor {
+fn unchosen_by(g: &Graph, launch: Launch) -> Editor {
     let mut e = Editor::launched(launch);
-    make(&mut e, &["new", "check off", &format!("replace {}", text.replace('\n', "\\n"))]);
+    make(&mut e, &[&format!("open {}", source_of(g)), "check off"]);
     e
 }
 
 /// [`unchosen`], the tests' world chosen for its inputs.
-fn editor(text: &str) -> Editor {
-    editor_by(text, Launch::TestThread)
+fn editor(g: &Graph) -> Editor {
+    editor_by(g, Launch::TestThread)
 }
 
 /// [`editor`], its renderers started by `launch`.
-fn editor_by(text: &str, launch: Launch) -> Editor {
-    let mut e = unchosen_by(text, launch);
-    let worlds = world_lines(&Graph::parse(text).unwrap());
+fn editor_by(g: &Graph, launch: Launch) -> Editor {
+    let mut e = unchosen_by(g, launch);
+    let worlds = world_lines(g);
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
 }
@@ -140,7 +135,7 @@ fn says(lines: &[Line], text: &str) -> bool {
 
 #[test]
 fn fields_are_driven_until_typed() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     let before = settled(&mut e, SIZE);
     assert_eq!(open(&e).session.outputs()[0].extent, Some(SIZE));
     // At first flown and following the view, the other fields typed.
@@ -164,7 +159,7 @@ fn fields_are_driven_until_typed() {
     assert!(e.frame().is_empty());
     let spec = |e: &Editor, f: &str| open(e).doc.graph().inputs[0].fields.iter().find(|g| g.0 == f).unwrap().1;
     assert_eq!((spec(&e, "y") as f32, spec(&e, "w")), (eye[1] as f32, 64.0));
-    assert!(open(&e).doc.text().contains("w=64"));
+    assert!(open(&e).doc.text().contains("\"w\", 64"));
     assert_eq!((by(&e, "y"), by(&e, "w"), by(&e, "h")), (By::Typed, By::Typed, By::View));
     assert_eq!(settled(&mut e, SIZE), moved);
     // It follows no longer; the others do.
@@ -202,21 +197,21 @@ fn fields_are_driven_until_typed() {
 
 /// The spine with its lights from a second world input, `sky`: a graph of two inputs of type
 /// world.
-fn two_worlds() -> String {
+fn two_worlds() -> Graph {
     let mut g = graph("spine");
     let at = g.inputs.iter().position(|i| i.name == "world").unwrap();
     let mut sky = g.inputs[at].clone();
     sky.name = "sky".into();
     g.inputs.insert(at + 1, sky);
     edge_mut(&mut g, "world", "shade.lights").from = end("sky");
-    g.text()
+    g
 }
 
 /// The spine, its rays' hits an output `hits` too.
-fn with_hits() -> String {
+fn with_hits() -> Graph {
     let mut g = graph("spine");
     show(&mut g, "hits", &spine_ids().2);
-    g.text()
+    g
 }
 
 /// The world feeding each input of `e`'s shown graph, by input, sorted.
@@ -268,7 +263,7 @@ fn each_inputs_world_line_picks_the_one_world_for_every_input() {
 /// feeds none is refused, naming those that do; the graph runs.
 #[test]
 fn one_world_picked_feeds_every_input_it_can() {
-    let mut e = unchosen(&graph_text("spine"));
+    let mut e = unchosen(&graph("spine"));
     let tests = mr_testing::tests_world();
     let listed = boundary::feeders(open(&e).doc.graph(), &e.library);
     let feeding = |i: &str| e.library.feeding(&open(&e).doc.graph().inputs.iter().find(|n| n.name == i).unwrap().ty).len();
@@ -287,7 +282,7 @@ fn one_world_picked_feeds_every_input_it_can() {
 
 #[test]
 fn one_world_feeds_its_inputs() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     let before = settled(&mut e, SIZE);
     let world = e.library.worlds.iter().find(|w| w.name == mr_testing::tests_world()).unwrap().clone();
     let named = format!("world: {}", world.name);
@@ -341,7 +336,7 @@ fn one_world_feeds_its_inputs() {
 
 #[test]
 fn inputs_nothing_feeds_or_reads_say_so() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     // Every stored type of the library names its fields: one it has not is what has none.
     make(&mut e, &["add-input nobodys SomeType"]);
     let l = lines(&e, "nobodys");
@@ -363,7 +358,7 @@ fn inputs_nothing_feeds_or_reads_say_so() {
 
 #[test]
 fn features_are_rows_of_outputs() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     let lit = settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let features = open(&e).session.status().unwrap().features.clone();
@@ -374,7 +369,7 @@ fn features_are_rows_of_outputs() {
     assert_eq!((r.value, r.default), (1.0, Some(0.0)));
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains(&format!(" {on}=0\n")), "{}", open(&e).doc.text());
+    assert!(open(&e).doc.text().contains(&format!("\"{on}\", 0)")), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), on).value, 0.0);
     assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
@@ -393,7 +388,7 @@ fn features_are_rows_of_outputs() {
 
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through
 /// a spine of its own into an output of its own.
-fn two_views() -> String {
+fn two_views() -> Graph {
     built(|s| {
         let near = s.input("camera data").named("near").field("w", 64).field("h", 40);
         let near = near.field("lighting", 1);
@@ -419,7 +414,6 @@ fn two_views() -> String {
             s.output(shade.out("colour")).named(output);
         }
     })
-    .text()
 }
 
 #[test]
@@ -448,9 +442,8 @@ fn each_output_shows_the_features_of_its_own_view() {
     // Setting the far output's row sets the far view's field alone.
     e.push(flat.set(Some(1.0)));
     assert!(e.frame().is_empty());
-    let text = open(&e).doc.text();
-    assert!(text.contains("input far : camera data w=64 h=40 lighting=1\n"), "{text}");
-    assert!(text.contains("input near : camera data w=64 h=40 lighting=1\n"), "{text}");
+    let lit = |i: &mr_core::graph::InputSpec| i.fields.contains(&("lighting".into(), 1.0));
+    assert!(open(&e).doc.graph().inputs.iter().filter(|i| i.ty == "camera data").all(lit), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| f.left_out.is_empty())));
     assert_eq!(row(&lines(&e, "flat"), "lighting").value, 1.0);
     assert!(!says(&lines(&e, "flat"), "left out: lighting"), "{:?}", lines(&e, "flat"));
@@ -568,7 +561,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
         for value in mr_testing::other_values(k) {
             let mut fresh = g.clone();
             fresh.nodes.iter_mut().find(|n| n.id == store.id).unwrap().knobs.push((k.name.into(), value));
-            cases.push((k.name, k.default, value, settled(&mut editor(&fresh.text()), SIZE)));
+            cases.push((k.name, k.default, value, settled(&mut editor(&fresh), SIZE)));
         }
     }
     assert!(!cases.is_empty(), "{} declares no knob", store.component);
@@ -580,7 +573,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
             assert!(settled(e, SIZE) == *before, "{how}: knob `{knob}` back at {default}");
         }
     };
-    let mut e = editor(&g.text());
+    let mut e = editor(&g);
     let here = settled(&mut e, SIZE);
     tried(&mut e, &here, "by thread");
     e.push(row(&lines(&e, mr_testing::world(&g)), "paused").set(Some(1.0)));
@@ -592,7 +585,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
 
 #[test]
 fn options_compile_anew_and_a_worker_process_runs_alike() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     let first = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
@@ -631,7 +624,7 @@ fn options_compile_anew_and_a_worker_process_runs_alike() {
 
 #[test]
 fn a_frame_is_checked_against_the_reference() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     make(&mut e, &["reference reference"]);
     settled(&mut e, SIZE);
     assert!(open(&e).session.checked().is_none());
@@ -682,17 +675,19 @@ fn the_reference_is_read_off_the_ui_thread() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reference-held");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let held = dir.join("reference.graph");
+    let held = dir.join("reference.rs");
     assert!(Process::new("mkfifo").arg(&held).status().unwrap().success());
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     make(&mut e, &[&format!("reference {}", held.display())]);
     settled(&mut e, SIZE);
     make(&mut e, &["check now"]);
     // Frames go on while nobody writes the reference.
     let during: Vec<String> = (0..20).flat_map(|_| e.frame()).collect();
     let asked = open(&e).session.checked().cloned();
-    // Written before any assertion: a test that fails with the read held never ends.
-    fs::write(&held, graph_text("reference")).unwrap();
+    // Written before any assertion: a test that fails with the read held never ends. Each
+    // reader of the source (the editor, then its host's build) is given it, for as long as any
+    // asks.
+    common::serve(&held, common::program_text("reference"));
     assert!(during.is_empty(), "{during:?}");
     assert_eq!(asked, Some(Checked::Asked));
     until(&mut e, SIZE, "the check", |e| open(e).session.checked().is_some_and(|c| *c != Checked::Asked));
@@ -705,7 +700,7 @@ fn the_reference_is_read_off_the_ui_thread() {
 
 #[test]
 fn a_check_names_the_corner_cases_the_reference_is_set_to() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     make(&mut e, &["reference reference"]);
     let odd = [SIZE[0] + 1, SIZE[1]];
     settled(&mut e, odd);
@@ -731,7 +726,7 @@ fn textured(e: &Editor) -> &'static str {
 /// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
 /// the world of known pictures.
 fn pictured() -> Editor {
-    let text = built(|s| {
+    let g = built(|s| {
         let mut view = s.input("camera data").named("view").field("w", 64).field("h", 40);
         view = view.field("x", 2).field("y", 1.5).field("z", -4);
         view = view.field("tx", 2).field("ty", 0.5).field("tz", 0.5);
@@ -754,9 +749,8 @@ fn pictured() -> Editor {
         shade.read("view", view);
         shade.read("pictures", cells);
         s.output(shade.out("colour")).named("image");
-    })
-    .text();
-    let mut e = unchosen(&text);
+    });
+    let mut e = unchosen(&g);
     let world = textured(&e);
     make(&mut e, &[&format!("world {world}")]);
     e
@@ -782,7 +776,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     // Off: rebuilt, another frame, the view's knob said so.
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains("lighting=1 textures=0\n"), "{}", open(&e).doc.text());
+    assert!(open(&e).doc.text().contains("\"textures\", 0)"), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
     assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
@@ -793,7 +787,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
 
 #[test]
 fn a_graph_fed_no_pictures_says_textures_are_not_supported() {
-    let mut e = editor(&graph_text("spine"));
+    let mut e = editor(&graph("spine"));
     settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let l = lines(&e, "image");

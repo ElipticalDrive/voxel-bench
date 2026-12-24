@@ -5,7 +5,7 @@ interface scale (also Ctrl+Plus, Ctrl+Minus, Ctrl+0) and, apart from it, the tex
 styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the frame cap and the
 rate wanted, each turned on (at 60 and 30 at first) or off; the hint line, on at first (kept
 with the session as `hints off` when turned off); open graphs as text, off at first (kept as
-`open-as-text on`; the text's `all notes` is kept as `notes all`). The chain of post effects is
+`open-as-text on`). The chain of post effects is
 kept with the session, a line `effect NAME KNOB=VALUE ...` per effect in order, and `refines
 OUTPUT` where it names the output it refines.
 
