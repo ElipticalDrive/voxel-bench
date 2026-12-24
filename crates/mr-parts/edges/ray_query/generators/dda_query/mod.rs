@@ -250,6 +250,32 @@ mod tests {
         assert_eq!(cast([1.0, -1.0, 1.5], [-1.0, 1.0, 0.0]), None);
     }
 
+    /// Rays from a generator of fixed seed, a third of them on a grid of quarters (so that
+    /// faces are met at once), from inside and outside the bounds `[-1, 5)` of random cells:
+    /// the hits of the walk, plain and asking `empty`, are the reference's, bit by bit.
+    #[test]
+    fn random_rays_hit_what_the_references_stepping_hits() {
+        let mut seed = 12345u64;
+        let mut random = move || mr_seeded::below(&mut seed, 1000) as f32 / 1000.0;
+        let rules = Rules { contact: Contact::Step, ..Rules::default() };
+        let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)));
+        for k in 0..3000 {
+            let mut cells: Vec<([i32; 3], u16)> = (0..40).map(|_| ([0; 3].map(|_| (random() * 6.0) as i32 - 1), 1)).collect();
+            cells.sort_by_key(|c| (c.0[2], c.0[1], c.0[0]));
+            cells.dedup_by_key(|c| c.0);
+            let snap = |v: f32| if k % 3 == 0 { (v * 4.0).round() / 4.0 } else { v };
+            let origin = [0; 3].map(|_| snap(random() * 12.0 - 3.0));
+            let dir = [0; 3].map(|_| snap(random() * 2.0 - 1.0));
+            let ray = Ray { origin, dir };
+            let want = nearest_cell_in(&cells, &ray, 1000.0, rules, Full::NONE);
+            let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([-1; 3], [5; 3]), cells });
+            let plain: Option<Hit<Full>> = Walk::<_, Off<Off<No>>>::over(volume.clone()).cast(&ray, 1000.0);
+            let skipping: Option<Hit<Full>> = Walk::<_, mr_core::On<Off<No>>>::over(volume).cast(&ray, 1000.0);
+            assert_eq!(bits(plain), bits(want), "{ray:?}");
+            assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
+        }
+    }
+
     /// A volume stating its own side: every box asked `empty` (answering "cannot say").
     struct Sided(i32, std::sync::Mutex<Vec<([i32; 3], [i32; 3])>>);
 

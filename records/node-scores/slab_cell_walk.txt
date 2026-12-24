@@ -1,6 +1,0 @@
-# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-slab_cell_walk vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor)	query.hits	24552/24552
-slab_cell_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor)	query.hits	24552/24552
-slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor)	query.hits	9775/12276	t=2501 largest 2 by 0,2497,4
-slab_cell_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor)	query.hits	10352/12276	t=1924 largest 2 by 0,1920,4

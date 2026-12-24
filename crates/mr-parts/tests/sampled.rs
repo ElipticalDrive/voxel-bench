@@ -277,7 +277,7 @@ const REPLAY: &[Held] = &[
             let n0 = s.node("shadow_map").named("n0").api("scalar");
             let n1 = s.node("corner_discover").named("n1").api("scalar");
             let n2 = s.node("pinhole_reference").named("n2").api("scalar");
-            let n3 = s.node("slab_cell_walk").named("n3").api("scalar");
+            let n3 = s.node("dda").named("n3").api("scalar");
             let n4 = s.node("span_columns").named("n4");
             n0.read("hits", n1.out("hits"));
             n0.read("view", i0);
