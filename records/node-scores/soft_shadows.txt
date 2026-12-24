@@ -1,8 +1,13 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+soft_shadows vs light_reference (scalar on cpu)	colour	58226/73656	x=7341 largest 4 by 0,7248,91,2	y=7216 largest 2 by 0,7131,85	z=4600 largest 2 by 0,4575,25
+soft_shadows vs light_reference (scalar on cpu; extent without)	colour	58277/73656	x=7329 largest 4 by 0,7241,86,2	y=7196 largest 2 by 0,7110,86	z=4569 largest 2 by 0,4542,27
+soft_shadows vs light_reference (scalar on cpu; footprint without)	colour	58361/73656	y=7163 largest 2 by 0,7077,86	z=4575 largest 2 by 0,4549,26	x=7153 largest 4 by 0,7066,85,2
+soft_shadows vs light_reference (scalar on cpu; mip_levels without)	colour	58361/73656	y=7163 largest 2 by 0,7077,86	z=4575 largest 2 by 0,4549,26	x=7153 largest 4 by 0,7066,85,2
+soft_shadows vs light_reference (scalar on cpu; textures without)	colour	73656/73656
 soft_shadows vs light_reference (scalar on cpu; transparency without)	colour	208692/208692
-soft_shadows vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	colour	133866/135036	x=996 largest 111 by 0,504,220,118,91,18,35,10	y=958 largest 101 by 0,258,364,172,87,31,36,10	z=544 largest 91 by 0,235,146,77,34,27,15,10
 soft_shadows vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; extent without; transparency without)	colour	133883/135036	x=985 largest 111 by 0,489,229,110,90,22,35,10	y=954 largest 101 by 0,267,351,172,87,31,36,10	z=531 largest 91 by 0,225,143,77,33,28,15,10
 soft_shadows vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without; transparency without)	colour	133886/135036	x=993 largest 111 by 0,521,216,105,92,14,35,10	y=906 largest 101 by 0,217,362,157,97,26,37,10	z=502 largest 91 by 0,204,137,79,32,25,15,10
 soft_shadows vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without; transparency without)	colour	133886/135036	x=993 largest 111 by 0,521,216,105,92,14,35,10	y=906 largest 101 by 0,217,362,157,97,26,37,10	z=502 largest 91 by 0,204,137,79,32,25,15,10
 soft_shadows vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without; transparency without)	colour	133821/135036	x=1008 largest 111 by 0,214,423,200,92,43,26,10	y=853 largest 101 by 0,300,279,151,76,21,16,10	z=1013 largest 91 by 0,505,252,125,85,25,11,10
+soft_shadows vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	colour	133866/135036	x=996 largest 111 by 0,504,220,118,91,18,35,10	y=958 largest 101 by 0,258,364,172,87,31,36,10	z=544 largest 91 by 0,235,146,77,34,27,15,10
