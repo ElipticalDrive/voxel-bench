@@ -1645,13 +1645,14 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
         }
         (0..3).map(|_| frame(app, vec![])).last().unwrap()
     };
-    let x = app.editor.pose.unwrap().eye[0];
-    let texts = clicked(&mut app, flown[0]);
+    // The third, z's: the first may lie under the canvas's own buttons, the node being tall.
+    let z = app.editor.pose.unwrap().eye[2];
+    let texts = clicked(&mut app, flown[2]);
     assert_eq!((marks(&texts, "✈").len(), marks(&texts, "⛶").len()), (5, 2));
     let open = app.editor.shown().unwrap();
-    let kept = open.around.fields.iter().any(|f| (f.0.as_str(), f.1.as_str(), f.2) == ("view", "x", x));
-    assert!(kept && !open.doc.dirty() && open.around.typed == [("view".to_string(), "x".to_string())], "{:?}", open.around);
-    let texts = clicked(&mut app, flown[0]);
+    let kept = open.around.fields.iter().any(|f| (f.0.as_str(), f.1.as_str(), f.2) == ("view", "z", z));
+    assert!(kept && !open.doc.dirty() && open.around.typed == [("view".to_string(), "z".to_string())], "{:?}", open.around);
+    let texts = clicked(&mut app, flown[2]);
     assert_eq!(marks(&texts, "✈").len(), 6);
     assert!(app.editor.shown().unwrap().around.typed.is_empty());
 }
@@ -2781,7 +2782,7 @@ fn every_tip_goes_through_one_place() {
 
 /// The view input lists the knobs its type states besides its fields, each its default where
 /// unsaid, with the type's one sentence as its hint (`level` among the knobs of the column
-/// march's view); a field that is no knob has no hint.
+/// march's view), and the features of the system itself; a field that is neither has no hint.
 #[test]
 fn the_view_input_lists_its_knobs_with_their_hints() {
     let library = Described::new(&mr_parts::library());
@@ -2795,7 +2796,9 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
         if knobs.contains(&f.name.as_str()) {
             assert!(f.doc.ends_with('.') && f.doc.matches(". ").count() == 0, "{}: {}", f.name, f.doc);
         } else {
-            assert!(f.doc.is_empty(), "{}: {}", f.name, f.doc);
+            // A feature of the system itself is said by what the system says of it.
+            let said = mr_core::of_system::OF_SYSTEM.iter().find(|s| s.name == f.name).map_or("", |s| s.doc);
+            assert_eq!(f.doc, said, "{}", f.name);
         }
     }
     assert!(knobs.iter().all(|k| fields.iter().any(|f| f.name == *k)));
