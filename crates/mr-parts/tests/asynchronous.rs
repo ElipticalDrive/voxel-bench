@@ -52,8 +52,14 @@
 //! first, both inputs of the frame the same in the same frame; the source finishes exactly as
 //! many as each part lets wait, the smallest bound of a part's edges holding; a slow reading
 //! producer never holds the frame. A knob the edge's timing does not declare, and a value that is no such
-//! number, are refused with the reason. Graphs are configured only by node ids; no component
-//! is named.
+//! number, are refused with the reason.
+//!
+//! A planted type stating that its values are changes: a reader slower than its source takes
+//! every value waiting in one run, in order, the source finishing as many as may wait again
+//! (any other type: the oldest, room for one); an output of changes another part makes gives
+//! the empty value in a run in which none arrived (any other: the last again); long work asking
+//! whether a newer value waits stops once one does, work not asking finishes. Graphs are
+//! configured only by node ids; no component is named.
 use mr_testing::{compiled, frame, frame_stored};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -2769,6 +2775,187 @@ fn open_functions_arriving_call_the_output_they_called_past_any_gates() {
                 }
                 assert_eq!(got, (1..=3).map(|k| k + want).collect::<Vec<u32>>(), "{text}");
             }
+        }
+    }
+}
+
+// ---- A type whose values are changes, read by a part slower than its writer.
+
+/// A planted list of steps.
+struct Steps(Vec<u32>);
+
+/// A port of [`Steps`], stating that its values are changes where `changes`.
+fn steps(name: &'static str, changes: bool) -> Port {
+    let upload = |v: &mr_core::Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
+    let download = |w: &[u32], _: Option<mr_core::Value>| -> mr_core::Value { Box::new(Steps(w.to_vec())) };
+    let port = Port::of::<Steps>(name).stored(Stored::new(1, upload, download));
+    if changes { port.changes() } else { port }
+}
+
+/// What the planted parts of one test of changes share.
+#[derive(Default)]
+struct Stepped {
+    /// The source's runs numbered beyond this (from 1) wait until it is raised.
+    let_: AtomicU64,
+    /// How many runs of the source began.
+    made: AtomicU64,
+    /// What the reader took, a list per run.
+    took: Mutex<Vec<Vec<u32>>>,
+    /// Per run of the reader that worked: how many steps of its work it did.
+    worked: Mutex<Vec<u32>>,
+}
+
+impl Stepped {
+    fn new() -> Arc<Stepped> {
+        Arc::new(Stepped { let_: AtomicU64::new(u64::MAX), ..Stepped::default() })
+    }
+}
+
+/// Gives `[n]` in its nth run, once let.
+struct Step(Arc<Stepped>);
+
+impl DynNode for Step {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let n = self.0.made.fetch_add(1, Ordering::SeqCst) + 1;
+        let start = Instant::now();
+        while self.0.let_.load(Ordering::SeqCst) < n {
+            assert!(start.elapsed() < Duration::from_secs(30), "nothing let run {n} go on");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        io.put(0, Steps(vec![n as u32]));
+    }
+}
+
+/// Logs what it takes and gives how many steps it took so far; with something taken, works
+/// `long` ms first, a millisecond at a time, stopping where `ask` and a newer value waits.
+struct Take {
+    s: Arc<Stepped>,
+    long: u32,
+    ask: bool,
+}
+
+impl DynNode for Take {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let took = io.input::<Steps>(0).0.clone();
+        if !took.is_empty() && self.long > 0 {
+            let mut worked = 0;
+            while worked < self.long && !(self.ask && io.newer_waits()) {
+                std::thread::sleep(Duration::from_millis(1));
+                worked += 1;
+            }
+            self.s.worked.lock().unwrap().push(worked);
+        }
+        let mut all = self.s.took.lock().unwrap();
+        all.push(took);
+        io.put(0, vec![all.concat().len() as u32]);
+    }
+}
+
+/// The library with the planted `step` (sharing `s`), `free` (a step never held) and `take`,
+/// of [`Steps`] stating changes where `changes`.
+fn stepping(s: &Arc<Stepped>, changes: bool) -> Library {
+    let mut lib = library();
+    let (s, free) = (s.clone(), Stepped::new());
+    let step = move |s: Arc<Stepped>| {
+        mr_core::component_maker(move || {
+            let s = s.clone();
+            once(vec![], steps("out", changes), vec![], move |_| Box::new(Step(s.clone())))
+        })
+    };
+    let take = mr_core::component_maker({
+        let s = s.clone();
+        move || {
+            let s = s.clone();
+            let knob = |name| KnobDecl { name, ..Default::default() };
+            once(vec![steps("in", changes).asynchronous()], numbers("out"), vec![knob("long"), knob("ask")], move |k| {
+                Box::new(Take { s: s.clone(), long: k.get("long") as u32, ask: k.get("ask") != 0.0 })
+            })
+        }
+    });
+    lib.components_mut().extend([("step", step(s)), ("free", step(free)), ("take", take)]);
+    lib
+}
+
+/// `step` read by `take` over an asynchronous edge letting `waiting` wait, `take` working
+/// `long` and asking where `ask`.
+fn stepped(waiting: f64, long: i32, ask: bool) -> Graph {
+    built(|s| {
+        let t = s.node("take").named("t").knob("long", long).knob("ask", i32::from(ask));
+        t.read("in", s.node("step").named("src").out("out")).asynchronous().knob("waiting", waiting);
+        s.output(t.out("out")).named("out");
+    })
+}
+
+#[test]
+fn a_slower_reader_of_changes_takes_every_one_in_order_and_of_any_other_type_one() {
+    for changes in [true, false] {
+        let s = Stepped::new();
+        let mut p = compile(&stepped(3.0, 0, false), &stepping(&s, changes)).unwrap().unwrap();
+        // The first run takes nothing; the source then finishes as many as may wait, and stops.
+        p.next_values().unwrap();
+        runs_stop_at(&p, &s.made, || 3, "the source, three letting wait");
+        p.next_values().unwrap();
+        // Changes: all three in one run, which makes room for three more; else the oldest, room
+        // for one.
+        let more = if changes { 6 } else { 4 };
+        runs_stop_at(&p, &s.made, || more, "the source, after a run");
+        p.next_values().unwrap();
+        let took = s.took.lock().unwrap().clone();
+        let want: Vec<Vec<u32>> = match changes {
+            true => vec![vec![], vec![1, 2, 3], vec![4, 5, 6]],
+            false => vec![vec![], vec![1], vec![2]],
+        };
+        assert_eq!(took, want, "changes: {changes}");
+        // A reader taking each as the source makes it sums alike: every value made, in order.
+        if changes {
+            in_order(&took.concat(), "a slower reader of changes");
+            assert_eq!(took.concat().len() as u64, s.made.load(Ordering::SeqCst));
+        }
+    }
+}
+
+#[test]
+fn an_output_of_changes_another_part_makes_holds_no_change_twice() {
+    for changes in [true, false] {
+        let s = Stepped::new();
+        s.let_.store(1, Ordering::SeqCst);
+        // Two parts make the outputs: each a producer.
+        let g = built(|b| {
+            b.output(b.node("step").named("a").out("out")).named("a");
+            b.output(b.node("free").named("b").out("out")).named("b");
+        });
+        let mut p = compile(&g, &stepping(&s, changes)).unwrap().unwrap();
+        let mut a = || -> Vec<u32> {
+            let out = p.next_values().unwrap();
+            out.iter().find(|o| o.name == "a").expect("output a").words.to_vec()
+        };
+        let start = Instant::now();
+        while a() != [1] {
+            assert!(start.elapsed() < Duration::from_secs(30), "the first value never arrived");
+        }
+        // Nothing new (the second run waits): of changes none, else the last again.
+        let again = a();
+        s.let_.store(u64::MAX, Ordering::SeqCst);
+        assert_eq!(again, if changes { vec![] } else { vec![1] }, "changes: {changes}");
+    }
+}
+
+#[test]
+fn long_work_asking_whether_a_newer_value_waits_stops_early_and_work_not_asking_finishes() {
+    for ask in [true, false] {
+        let s = Stepped::new();
+        s.let_.store(1, Ordering::SeqCst);
+        let mut p = compile(&stepped(1.0, 1000, ask), &stepping(&s, true)).unwrap().unwrap();
+        p.next_values().unwrap();
+        runs_stop_at(&p, &s.made, || 1, "the source");
+        // The run taking the first value makes room for the second, which arrives as it works.
+        s.let_.store(u64::MAX, Ordering::SeqCst);
+        p.next_values().unwrap();
+        let worked = s.worked.lock().unwrap().clone();
+        assert_eq!(worked.len(), 1, "{worked:?}");
+        match ask {
+            true => assert!(worked[0] < 1000, "asking, it worked on to the end: {worked:?}"),
+            false => assert_eq!(worked, [1000], "not asking, it finished"),
         }
     }
 }

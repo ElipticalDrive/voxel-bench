@@ -8,12 +8,14 @@
 //! combination not ready waits, the present one running, and is made once it is; what is kept
 //! stays within the cap; a member the graph cannot be switched to, a feature the type does not
 //! state and a value other than 0 or 1 are refused by name; no set prepares nothing. A switch
-//! takes over a running asynchronous producer with its state, as a program compiled anew does.
+//! takes over a running asynchronous producer with its state, as a program compiled anew does,
+//! and the values of a type of changes waiting for the part switched: every one arrives after it.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
     Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
+use std::sync::atomic::{AtomicU64, Ordering};
 use mr_testing::{built, set_field};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -169,6 +171,50 @@ impl DynNode for Counting {
     }
 }
 
+/// A planted list of changes, each a step of one.
+struct Steps(Vec<u32>);
+
+fn steps(name: &'static str) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
+    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Steps(w.to_vec())) };
+    Port::of::<Steps>(name).stored(Stored::new(1, upload, download)).changes()
+}
+
+/// How many runs of `stepping` began.
+static STEPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Gives one step a run.
+struct Stepping;
+impl DynNode for Stepping {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        STEPPED.fetch_add(1, Ordering::SeqCst);
+        io.put(0, Steps(vec![1]));
+    }
+}
+
+fn stepping() -> Component {
+    let f = FnDecl { pure: false, ..once("step", &[]) };
+    Component { outputs: vec![steps("out")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Stepping))) }
+}
+
+/// The steps its run took, plus its input `glow` when made with its feature.
+struct Counted(bool);
+impl DynNode for Counted {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = if self.0 { first(io, 1) } else { 0 };
+        io.put(0, Words(vec![io.input::<Steps>(0).0.len() as u32 + glow]));
+    }
+}
+
+/// [`Counted`] of `shine`, reading its steps asynchronously.
+fn steps_later() -> Component {
+    let f = FEATURES[0];
+    let view = planted::sight::sight("view", apis().0, apis().1);
+    let inputs = vec![steps("x").asynchronous(), words("glow").only_with(f), view.reads(f.name)];
+    let new = mr_core::node_maker(move |k| Box::new(Counted(k.with(f.name))));
+    Component { inputs, outputs: vec![words("out")], functions: vec![once("count", &[0, 1])], ..Component::new("A planted part.", new) }
+}
+
 fn planted_library() -> Library {
     let mut lib = mr_parts::library();
     let counting = || {
@@ -183,6 +229,8 @@ fn planted_library() -> Library {
     lib.components_mut().extend([
         ("counting", mr_core::component_maker(counting)),
         ("shines_later", mr_core::component_maker(shines_later)),
+        ("stepping", mr_core::component_maker(stepping)),
+        ("steps_later", mr_core::component_maker(steps_later)),
         ("one", mr_core::component_maker(|| constant(1))),
         ("ten", mr_core::component_maker(|| constant(10))),
         ("hundred", mr_core::component_maker(|| constant(100))),
@@ -300,6 +348,33 @@ fn a_switch_takes_over_a_running_producer_with_its_state() {
     // Switched, the count goes on from where it was: the producer and its state taken over.
     let now = value(&mut p);
     assert!(now >= counted + 10, "{now}: the count restarted (was {counted}), the glow 10 added");
+}
+
+#[test]
+fn a_switch_keeps_the_changes_waiting_for_the_part_switched() {
+    let lib = planted_library();
+    let g = built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+        let n = s.node("steps_later").named("counts");
+        n.read("x", s.node("stepping").named("stepping").out("out")).asynchronous().knob("waiting", 4.0);
+        n.read("glow", s.node("ten").named("ten").out("out"));
+        n.read("view", v);
+        s.output(n.out("out")).named("out");
+    });
+    let mut p = compiled(&g, &lib).unwrap();
+    p.finish_preparing().unwrap();
+    // The first run takes nothing; the producer then finishes the four that may wait, and stops.
+    assert_eq!(value(&mut p), 0);
+    let start = std::time::Instant::now();
+    while STEPPED.load(Ordering::SeqCst) < 4 || !p.settled() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "the producer stopped short");
+        std::thread::yield_now();
+    }
+    assert_eq!(STEPPED.load(Ordering::SeqCst), 4);
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().present, vec![true]);
+    // Switched, its first run takes the four that waited, the glow 10 added.
+    assert_eq!(value(&mut p), 4 + 10);
 }
 
 #[test]

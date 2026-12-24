@@ -118,12 +118,24 @@ pub struct Io<'a> {
     pub(crate) open_calls: std::sync::Arc<crate::OpenCalls>,
     /// What a dynamic form the system makes reads besides values ([`crate::derive`]).
     pub(crate) facts: crate::derive::Facts<'a>,
+    /// The producers whose values the program running the call reads ([`Io::newer_waits`]).
+    pub(crate) newer: &'a [crate::asynchronous::Feed],
 }
 
 impl Io<'_> {
     /// Where the values this call makes count their calls through dynamic forms.
     pub fn open_calls(&self) -> &std::sync::Arc<crate::OpenCalls> {
         &self.open_calls
+    }
+    /// Whether a newer value waits for the part running this call than those its run took: one
+    /// of an asynchronous edge it reads arrived since the run began (or the producer of one
+    /// failed). Asked by long work at points of its own choosing, which then goes on, starts
+    /// anew or takes the newer value in (a part's next run takes it); a part never asking
+    /// finishes its work first and pays nothing. Asked of the system's state, not of the
+    /// inputs: an input node the caller sets is no such edge, and code of a device's own (a
+    /// dispatch) is not interrupted; only a call the CPU runs asks.
+    pub fn newer_waits(&self) -> bool {
+        self.newer.iter().any(crate::asynchronous::Feed::waiting)
     }
     /// The value on input `i` as the system holds it, if connected.
     pub fn value(&self, i: usize) -> Option<&Value> {

@@ -76,6 +76,9 @@ pub struct Port {
     /// It is no part of the node's type; a component compared with the reference is held to
     /// the contract and scored against the truth beside it ([`crate::check::TRUTH`]).
     pub truth_of: Option<&'static str>,
+    /// Whether its type's values are changes ([`Port::changes`](fn@Port::changes)): a part
+    /// reading it less often than they are made receives every one, in order, none twice.
+    pub changes: bool,
 }
 
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
@@ -205,6 +208,7 @@ impl Port {
             gives: vec![],
             category: None,
             truth_of: None,
+            changes: false,
         }
     }
     /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
@@ -526,6 +530,18 @@ impl Port {
     /// between devices or sit in buffers.
     pub fn stored(mut self, stored: Stored) -> Port {
         self.stored = Some(stored);
+        self
+    }
+    /// A port of a type whose values are changes, its stored form stated before (for the edge
+    /// type's constructor): a value is a list of changes, its elements in the order they apply,
+    /// none an empty one. Where a part reads such an edge less often than it is written (an
+    /// asynchronous edge, an input node the caller sets between a producer's runs), the run
+    /// takes every value waiting, joined end to end in order (one value of elements is a list
+    /// of them); where nothing new arrived it takes the empty value, never one twice. Any other
+    /// type gives a run one value as before.
+    pub fn changes(mut self) -> Port {
+        assert!(self.stored.is_some(), "`{}`: a type whose values are changes states its stored form first", self.ty_name);
+        self.changes = true;
         self
     }
     /// States the stored form of the elements the type's open functions answer with

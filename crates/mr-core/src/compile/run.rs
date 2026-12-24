@@ -671,7 +671,7 @@ impl Program {
         for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let rows = shares[k].map(|r| r.min(extent[1]));
-            let io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, &self.open_calls);
+            let io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, (&self.open_calls, &self.feeds));
             calls.push((member.share().clone(), (member, &*self.engines[self.exec[n][k]].backend, mate, io)));
         }
         let run = |(member, backend, mate, mut io): (&Placed, &dyn Backend, &mut Box<dyn DynNode>, Io)| {

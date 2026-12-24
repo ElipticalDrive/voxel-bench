@@ -95,7 +95,7 @@ impl Program {
         let extent = self.known_extent(n, f);
         let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
         let fitted = self.fitted(n, f, extent);
-        let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), &fitted, &self.open_calls);
+        let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), &fitted, (&self.open_calls, &self.feeds));
         io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
             matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
                 Some(Write::Output { how: Out::Scatter(Combine::Nearest, _), .. })) && self.keyed(s)
@@ -161,7 +161,7 @@ pub(super) fn io_of<'a>(
     (n, f): Call,
     (extent, rows): ([u32; 2], [u32; 2]),
     given: &'a [(usize, Value)],
-    open_calls: &Arc<crate::OpenCalls>,
+    (open_calls, newer): (&Arc<crate::OpenCalls>, &'a [crate::asynchronous::Feed]),
 ) -> Io<'a> {
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
@@ -182,6 +182,7 @@ pub(super) fn io_of<'a>(
             inputs: node.bound.iter().map(|s| s.and_then(|s| plan.ports[s].stored.as_ref())).collect(),
             outputs: node.slots.iter().map(|&s| plan.ports[s].stored.as_ref()).collect(),
         },
+        newer,
     };
     for (i, m) in crate::members::standing(&node.knobs.members_in) {
         io.inputs[i] = io.inputs[m];

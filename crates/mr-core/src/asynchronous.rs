@@ -67,6 +67,16 @@
 //! of its runs; the values already waiting still arrive, as they were made (open functions
 //! with the knobs their nodes' state was made with, which cross beside it).
 //!
+//! A type may state that its values are changes ([`Port::changes`]): then a run of a part reading
+//! it takes every value waiting, joined end to end in order ([`Queue::take`]), not only the
+//! oldest, so a reader slower than its writer holds its writer back no further than the edge's
+//! knob says and loses none; an output another part makes holds no change twice (in a run in
+//! which none arrived, the empty value); an input node of such a type in a producer's part,
+//! set several times since a run began, takes them all, in order. A value waiting stays on its
+//! line, as the producer's state does, across a recompile or a feature switch keeping the
+//! producer ([`Split::install`]). While it works a part may ask whether a newer value waits
+//! for it ([`crate::Io::newer_waits`]); one that never asks pays nothing.
+//!
 //! A type with neither an empty value nor a stored form, or open functions whose type states
 //! no empty value, is a type mismatch on an asynchronous edge, as on a late one.
 //!
@@ -207,6 +217,11 @@ impl Drop for Paused {
 /// functions, what the ports of the nodes they are made over hold ([`crate::parts`]).
 type Carries = Vec<(TypeId, Vec<crate::parts::Held>)>;
 
+/// Per output read asynchronously, whether its type's values are changes ([`Port::changes`]).
+fn changes(ports: &[Port], closures: &[Option<Closure>]) -> Vec<bool> {
+    ports.iter().zip(closures).map(|(p, c)| p.changes && c.is_none()).collect()
+}
+
 fn carries(ports: &[Port], closures: &[Option<Closure>]) -> Carries {
     let over = |c: &Option<Closure>| c.iter().flat_map(|c| &c.nodes).map(|n| n.held.clone()).collect();
     ports.iter().zip(closures).map(|(p, c)| (p.ty, over(c))).collect()
@@ -224,6 +239,9 @@ struct Queue {
     values: VecDeque<Vec<Words>>,
     /// What they are made of.
     carries: Carries,
+    /// Per output, whether its type's values are changes: where one is, a run of the reader
+    /// takes every value waiting ([`Queue::take`]).
+    changes: Vec<bool>,
     /// The producer runs only while fewer values than this wait here.
     most: Option<u64>,
     /// How many the part took so far.
@@ -255,6 +273,24 @@ struct Queue {
 impl Queue {
     fn has_room(&self) -> bool {
         self.most.is_none_or(|most| (self.values.len() as u64) < most)
+    }
+
+    /// What a run of the part reading it takes: the oldest value waiting; where an output's
+    /// type states that its values are changes, every value waiting, an output of such a type
+    /// holding theirs joined end to end, oldest first, and any other the newest's.
+    fn take(&mut self) -> Option<Vec<Words>> {
+        let all: Vec<Vec<Words>> = match self.changes.contains(&true) {
+            true => self.values.drain(..).collect(),
+            false => self.values.pop_front().into_iter().collect(),
+        };
+        self.taken += all.len() as u64;
+        let mut newest = all.last()?.clone();
+        if all.len() > 1 {
+            for (i, words) in newest.iter_mut().enumerate().filter(|&(i, _)| self.changes[i]) {
+                *words = (all.iter().flat_map(|v| v[i].0.iter().copied()).collect(), None);
+            }
+        }
+        Some(newest)
     }
 
     /// Whether the producer may give its next value here: there is room, or the queue never
@@ -619,18 +655,15 @@ pub(crate) struct Feed(Arc<Shared>, Vec<(String, Reader)>);
 
 impl Feed {
     /// At the start of a run of its reader: tells the producer its reader runs and takes the
-    /// oldest value waiting in each of the reader's queues; the producer's failure, if it
-    /// failed.
+    /// oldest value waiting in each of the reader's queues (of changes, every one:
+    /// [`Queue::take`]); the producer's failure, if it failed.
     pub(crate) fn next(&self) -> Option<Failure> {
         let mut line = self.0.lock();
         line.started = true;
         for key in &self.1 {
             let queue = line.queues.get_mut(key).expect("made with the arriving node");
             let first = !std::mem::replace(&mut queue.started, true);
-            queue.held = if first && queue.in_cycle { None } else { queue.values.pop_front() };
-            if queue.held.is_some() {
-                queue.taken += 1;
-            }
+            queue.held = if first && queue.in_cycle { None } else { queue.take() };
         }
         self.0.rouse(&line);
         line.failed.clone()
@@ -681,7 +714,8 @@ pub(crate) struct Arrival {
     /// For an observed edge a producer reads: the observation's name.
     pub(crate) observed: Option<String>,
     /// An output another part makes: in a run in which nothing arrived it holds the last value
-    /// that did (the empty value before the first), not the empty value.
+    /// that did (the empty value before the first), not the empty value; of a type whose
+    /// values are changes, the empty value (no change twice).
     holds: bool,
 }
 
@@ -749,6 +783,7 @@ impl Arrival {
             shared: self.shared.clone(),
             extents: vec![],
             last: self.holds.then_some(None),
+            changes: changes(&self.ports, &self.opened),
         })
     }
 }
@@ -763,6 +798,8 @@ struct Receiver {
     extents: Vec<Option<[u32; 2]>>,
     /// Where it holds the last value that arrived ([`Arrival::holds`]): that value, if one did.
     last: Option<Option<Vec<Words>>>,
+    /// Per output, whether its type's values are changes: one held is not handed on again.
+    changes: Vec<bool>,
 }
 
 impl DynNode for Receiver {
@@ -775,6 +812,7 @@ impl DynNode for Receiver {
                 .expect("made with the arriving node");
             queue.held.take()
         };
+        let fresh = arrived.is_some();
         let arrived = match &mut self.last {
             Some(last) if arrived.is_none() => last.clone(),
             Some(last) => {
@@ -785,7 +823,10 @@ impl DynNode for Receiver {
         };
         self.extents.clear();
         for (i, stored) in self.stored.iter().enumerate() {
-            let (words, extent) = arrived.as_ref().map_or((&[][..], None), |a| (&a[i].0[..], a[i].1));
+            let (words, extent) = match &arrived {
+                Some(a) if fresh || !self.changes[i] => (&a[i].0[..], a[i].1),
+                _ => (&[][..], None),
+            };
             let Some(stored) = stored else {
                 self.extents.push(None);
                 continue;
@@ -944,8 +985,17 @@ impl Producer {
         if self.fed.contains_key(node) {
             return self.give(node, &words);
         }
-        let element = self.input(node)?.1.clone();
-        self.set(node, |set| crate::input::set_whole(set, node, &element, words))
+        let (port, element) = self.input(node)?;
+        let (changes, element) = (port.changes, element.clone());
+        self.set(node, |set| {
+            // Changes join those set since its last run began, in order.
+            let before = set.iter().find(|i| i.name == node && changes).and_then(|i| i.words.as_ref());
+            let words = match before.filter(|(e, _)| *e == element) {
+                Some((_, b)) => b.iter().chain(words.iter()).copied().collect(),
+                None => words,
+            };
+            crate::input::set_whole(set, node, &element, words)
+        })
     }
 
     /// `set` joins what the caller set for its next run ([`Line::set`]).
@@ -1831,6 +1881,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
                 let queue = Queue {
                     values: VecDeque::new(),
                     carries: carries(&ports, &closures),
+                    changes: changes(&ports, &closures),
                     most,
                     taken: 0,
                     replaced: 0,
@@ -1917,6 +1968,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let queue = Queue {
             values: VecDeque::new(),
             carries: carries(std::slice::from_ref(&port), std::slice::from_ref(&opened)),
+            // The caller's view: the last value made.
+            changes: vec![false],
             most: Some(1),
             taken: 0,
             replaced: 0,
@@ -1956,6 +2009,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         let queue = Queue {
             values: VecDeque::new(),
             carries: carries(std::slice::from_ref(&port), &[None]),
+            changes: changes(std::slice::from_ref(&port), &[None]),
             most: Some(1),
             taken: 0,
             replaced: 0,
