@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 /// The places allowed, as (file, the line's text): a device that cannot be opened (any back
 /// end: `compile::not_opened`, called where a device is opened, refuses as a fault under
-/// `MR_REQUIRE_GPU=1`), a capability the device lacks (`wgsl`: hardware ray queries), the
-/// constructors themselves and the worker's decoding of a refusal made in its process.
+/// `MR_REQUIRE_GPU=1`), a capability the device lacks (`wgsl`: hardware ray queries) and
+/// the constructors themselves.
 const ALLOWED: &[(&str, &str)] = &[
     ("crates/mr-core/src/compile/failure.rs", "Invalid { at: at.to_string(), reason: reason.to_string(), unreachable: false, unfit: false, parts_not_given: false }"),
     ("crates/mr-core/src/compile/failure.rs", "Invalid { unreachable: true, ..Invalid::new(at, reason) }"),
@@ -17,7 +17,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("crates/mr-core/src/compile/failure.rs", "false => Invalid::unreachable(device, why),"),
     ("crates/mr-core/src/compile/nodes.rs", "let backend = (api.open)(device).map_err(|err| super::not_opened(device, name, err))?;"),
     ("crates/mr-parts/apis/wgsl/mod.rs", "return Err(Invalid::unreachable(plan.name(n, f), \"this device offers no hardware ray queries\"));"),
-    ("crates/mr-core/src/worker.rs", "Ok(Invalid { at, reason, unreachable: m.u32()? != 0, unfit: m.u32()? != 0, parts_not_given: m.u32()? != 0 })"),
 ];
 
 /// What makes an unreachable refusal, or an `Invalid` by hand.
