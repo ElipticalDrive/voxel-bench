@@ -499,7 +499,6 @@ fn triangle_offer(k: u32, m: vec2<f32>, best: ptr<function, i32>, bt: ptr<functi
 }
 ";
 
-
 impl<S: Set> Element for Triangle<S> {
     const CATEGORY: Category =
         Category::new("triangles", "Three corners in world coordinates and a material.");
@@ -746,11 +745,10 @@ impl PickParts for Narrow<'_> {
     }
 }
 
-pub mod generators;
-
-/// The generators this type supplies, by name, for the library ([`generators`]).
-pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
-    vec![
-        ("random_triangles", mr_core::component_maker(generators::random_triangles::component)),
-    ]
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/triangles.rs"));
 }
+

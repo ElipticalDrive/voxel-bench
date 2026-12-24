@@ -210,7 +210,6 @@ impl Element for Sample {
     });
 }
 
-
 /// The pinhole camera, shared by the components giving one.
 pub struct Pinhole {
     pub eye: Vec3,
@@ -525,11 +524,10 @@ mod tests {
     }
 }
 
-pub mod generators;
-
-/// The generators this type supplies, by name, for the library ([`generators`]).
-pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
-    vec![
-        ("random_camera", mr_core::component_maker(generators::random_camera::component)),
-    ]
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/camera.rs"));
 }
+

@@ -275,7 +275,6 @@ impl VoxelVolume for NoCell {
     }
 }
 
-
 /// What a volume says of one cell, as a probe stores it: the cell, its material, and 1 in
 /// `stray` if the cell is non-empty but outside the bounds (which breaks the bounds' rule).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -444,9 +443,10 @@ pub fn answers(asked: Vec<([i32; 3], u16)>) -> mr_core::known::Expect {
     })
 }
 
-pub mod generators;
-
-/// The generators this type supplies, by name, for the library ([`generators`]).
-pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
-    vec![("dense_volume", mr_core::component_maker(generators::dense_volume::component))]
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/voxel_volume.rs"));
 }
+

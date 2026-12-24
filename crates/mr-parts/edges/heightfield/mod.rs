@@ -133,7 +133,6 @@ impl Heightfield for NoColumn {
     }
 }
 
-
 /// What a heightfield says of one (x, z), as a probe stores it: the place, its column (all 0
 /// when none), and 1 in `stray` if there is a column outside the bounds (which breaks the
 /// bounds' rule).
@@ -216,9 +215,10 @@ pub fn answers(asked: Vec<([i32; 2], Option<Column>)>) -> mr_core::known::Expect
     })
 }
 
-pub mod generators;
-
-/// The generators this type supplies, by name, for the library ([`generators`]).
-pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
-    vec![("top_heights", mr_core::component_maker(generators::top_heights::component))]
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/heightfield.rs"));
 }
+

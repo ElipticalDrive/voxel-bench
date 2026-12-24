@@ -347,12 +347,10 @@ pub fn observers() -> Vec<crate::Observer> {
     vec![crate::Observer { ty: std::any::TypeId::of::<Value<Rgb>>(), image: to_image }]
 }
 
-pub mod generators;
-
-/// The generators this type supplies, by name, for the library ([`generators`]).
-pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
-    vec![
-        ("random_colours", mr_core::component_maker(generators::random_colours::component)),
-        ("shaded_colours", mr_core::component_maker(generators::shaded_colours::component)),
-    ]
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/field.rs"));
 }
+

@@ -104,21 +104,10 @@ pub fn observers() -> Vec<crate::Observer> {
     materials::observers()
 }
 
-pub mod generators;
-
-/// The generators this type supplies, by name, for the library ([`generators`]).
-pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
-    vec![
-        ("day_lights", mr_core::component_maker(generators::day_lights::component)),
-        ("day_sunlight", mr_core::component_maker(generators::day_sunlight::component)),
-        ("light_mix", mr_core::component_maker(generators::light_mix::component)),
-        ("one_medium", mr_core::component_maker(generators::one_medium::component)),
-        ("random_changes", mr_core::component_maker(generators::random_changes::component)),
-        ("random_lights", mr_core::component_maker(generators::random_lights::component)),
-        ("random_materials", mr_core::component_maker(generators::random_materials::component)),
-        ("random_pictures", mr_core::component_maker(generators::random_pictures::component)),
-        ("random_sunlight", mr_core::component_maker(generators::random_sunlight::component)),
-        ("stated_cells", mr_core::component_maker(generators::stated_cells::component)),
-        ("varied_media", mr_core::component_maker(generators::varied_media::component)),
-    ]
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/the_world.rs"));
 }
+
