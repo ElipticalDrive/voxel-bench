@@ -493,7 +493,7 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let (_, reference) = images(&lib, &graph("spine-reference"));
+    let (_, reference) = images(&lib, &graph("spine walk=brute_walk"));
     let spine = graph("spine");
     let storages: Vec<(&str, bool)> = lib
         .components()
@@ -508,7 +508,7 @@ fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor(
         .map(|(c, make)| (*c, make().outputs.iter().any(|o| o.offers.contains(&"cursor"))))
         .collect();
     assert!(storages.iter().any(|s| s.1) && storages.iter().any(|s| !s.1), "{storages:?}");
-    for name in ["spine", "spine-gpu"] {
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
         for &(store, cursor) in &storages {
             let mut g = graph(name);
             let store_id = mr_testing::storage(&g).id.clone();
@@ -545,8 +545,8 @@ fn the_walk_asks_empty_of_cubes_of_the_side_the_storage_states() {
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let (_, reference) = images(&lib, &graph("spine-reference"));
-    for name in ["spine", "spine-gpu"] {
+    let (_, reference) = images(&lib, &graph("spine walk=brute_walk"));
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
         for side in [1.0, 2.0, 8.0, 16.0] {
             let mut g = graph(name);
             let store_id = mr_testing::storage(&g).id.clone();

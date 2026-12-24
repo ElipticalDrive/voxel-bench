@@ -57,8 +57,8 @@ fn clipped_at_the_headroom(name: &str) -> Option<f32> {
 fn a_shipped_graph_gives_its_colour_clipped_at_its_headroom() {
     let top = clipped_at_the_headroom("spine").expect("the CPU");
     eprintln!("spine: largest channel at headroom 2: {top}");
-    if let Some(top) = clipped_at_the_headroom("spine-gpu") {
-        eprintln!("spine-gpu: largest channel at headroom 2: {top}");
+    if let Some(top) = clipped_at_the_headroom("spine walk.place=gpu prim.place=gpu shade.place=gpu") {
+        eprintln!("spine on the GPU: largest channel at headroom 2: {top}");
     }
 }
 

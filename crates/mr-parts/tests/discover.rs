@@ -10,7 +10,7 @@ const SCREEN: [u32; 2] = [160, 100];
 /// them, the graphs given `knobs` (nodes not in a graph left out) and the world fed `world`.
 fn assert_equal(knobs: &[(&str, &str, f64)], world: &[(&str, &str, f64)], count: usize) {
     let frames = |name: &str| images(&knobbed(&graph(name), knobs), world, SCREEN, count).unwrap_or_default();
-    let reference = frames("spine-reference");
+    let reference = frames("spine walk=brute_walk");
     for name in ["discover", "discover-gpu"] {
         for (k, (a, b)) in frames(name).iter().zip(&reference).enumerate() {
             assert_eq!(a.matching(b), 1.0, "{name}, frame {k}, knobs {knobs:?}, world {world:?}");

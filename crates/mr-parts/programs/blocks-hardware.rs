@@ -1,5 +1,5 @@
 //! The world's solid cells merged into blocks, asked by the GPU's ray-query hardware over one
-//! box per block. Its reference: spine-reference.
+//! box per block. Its reference: the spine's.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

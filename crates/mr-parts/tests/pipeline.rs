@@ -79,11 +79,19 @@ fn runs_checked(name: &str, g: &Graph, mut c: Checked, reference: &Graph) -> Opt
 /// is what holds, so a graph equal to its reference stays held equal.
 const BOUNDS: &str = "records/pipeline-bounds.txt";
 
-/// The bounds recorded ([`BOUNDS`]): (graph, steps).
+/// The runs checked beside each shipped program as it is: one of them given settings choosing
+/// a node's component or unit (`NAME SETTING...`), which leave it the same structure.
+const SET: &[&str] = &[
+    "spine walk.place=gpu prim.place=gpu shade.place=gpu",
+    "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
+    "spine walk=brute_walk",
+];
+
+/// The bounds recorded ([`BOUNDS`]): (graph, steps), the graph said as [`SET`] says it.
 fn recorded_bounds() -> Vec<(String, u64)> {
     let text = std::fs::read_to_string(mr_parts::pipeline::shipped(BOUNDS)).unwrap_or_else(|e| panic!("{BOUNDS}: {e}"));
     let line = |l: &str| {
-        let (g, steps) = l.split_once(char::is_whitespace).unwrap_or_else(|| panic!("{BOUNDS}: `{l}` is no `GRAPH STEPS`"));
+        let (g, steps) = l.rsplit_once(char::is_whitespace).unwrap_or_else(|| panic!("{BOUNDS}: `{l}` is no `GRAPH STEPS`"));
         (g.to_string(), steps.trim().parse().unwrap_or_else(|e| panic!("{BOUNDS}: `{l}`: {e}")))
     };
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(line).collect()
@@ -91,14 +99,16 @@ fn recorded_bounds() -> Vec<(String, u64)> {
 
 /// Every shipped graph is checked against the reference derived from its own nodes
 /// ([`mr_parts::pipeline::reference_of`]: each a reference of its type), every output of it within
-/// the bound recorded for it ([`BOUNDS`]), which is within the bound its components state.
+/// the bound recorded for it ([`BOUNDS`]), which is within the bound its components state; and
+/// so each run of [`SET`].
 #[test]
 fn every_graph_is_within_its_bound_of_its_derived_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let recorded = recorded_bounds();
-    let shipped = mr_testing::shipped();
+    let mut shipped = mr_testing::shipped();
+    shipped.extend(SET.iter().map(|s| (s.to_string(), graph(s))));
     let (mut failed, mut checked_n) = (vec![], 0);
     for (name, _) in recorded.iter().filter(|(r, _)| !shipped.iter().any(|(n, _)| n == r)) {
         failed.push(format!("{name}: a bound recorded, but no such graph is shipped"));

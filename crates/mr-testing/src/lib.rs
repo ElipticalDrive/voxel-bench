@@ -166,9 +166,13 @@ pub fn edge_mut<'g>(g: &'g mut Graph, from: &str, to: &str) -> &'g mut EdgeSpec 
     found.unwrap_or_else(|| panic!("no edge {from} -> {to}"))
 }
 
-/// The graph of the shipped renderer `name`.
+/// The graph of the shipped renderer `name`; said `NAME SETTING...` (as the editor's `open`
+/// takes it), given those settings ([`Settings`]).
 pub fn graph(name: &str) -> Graph {
-    program(name).graph().unwrap_or_else(|e| panic!("{name}: {e}"))
+    let mut words = name.split_whitespace();
+    let at = words.next().unwrap_or_else(|| panic!("no renderer named in `{name}`"));
+    let settings = Settings::parse(words).unwrap_or_else(|e| panic!("{name}: {e}"));
+    program(at).graph_with(&settings).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 /// The world the tests feed: a small one of a floor, pillars, a ball and an overhang, at its

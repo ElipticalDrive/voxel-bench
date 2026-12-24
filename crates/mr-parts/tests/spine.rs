@@ -96,7 +96,7 @@ fn assert_matches_with(g: &Graph, what: &str, options: Options) {
 fn assert_matches_in(lib: &Library, g: &Graph, what: &str, options: Options) {
     for (v, (view, reference)) in views(g)
         .iter()
-        .zip(views(&graph("spine-reference")))
+        .zip(views(&graph("spine walk=brute_walk")))
         .enumerate()
     {
         let reference = frames(&reference);
@@ -131,7 +131,7 @@ fn all_on_the_gpu() -> Graph {
 /// A smoke run: the graph as given, its default view.
 #[test]
 fn spine_matches_reference() {
-    let (images, reference) = (frames(&graph("spine")), frames(&graph("spine-reference")));
+    let (images, reference) = (frames(&graph("spine")), frames(&graph("spine walk=brute_walk")));
     for (f, (a, b)) in images.iter().zip(&reference).enumerate() {
         assert_eq!(a.matching(b), 1.0, "spine, frame {f}");
     }
@@ -336,7 +336,7 @@ fn placed(g: &Graph) -> String {
 /// The spine and the faces graph with a unit `gpu` on the device `gpu`; `None` (said as
 /// skipped) where that device cannot be opened.
 fn with_gpu_unit() -> Option<Vec<(&'static str, Graph)>> {
-    if !opens(&graph("spine-gpu"), &mr_parts::library()) {
+    if !opens(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &mr_parts::library()) {
         return None;
     }
     Some(
@@ -419,7 +419,7 @@ fn nodes_split_across_devices_match_reference() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if !opens(&graph("spine-gpu"), &lib) {
+    if !opens(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &lib) {
         return;
     }
     let mut spine = graph("spine");
@@ -546,7 +546,7 @@ fn in_engines(g: &Graph, held: &[bool], mut api: impl FnMut(usize) -> &'static s
 /// on that device; the library, the API's name and the copy's). `None` where `gpu` cannot be
 /// opened.
 fn two_engines() -> Option<(Graph, Library, &'static str, &'static str)> {
-    if !opens(&graph("spine-gpu"), &mr_parts::library()) {
+    if !opens(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &mr_parts::library()) {
         return None;
     }
     let (lib, from, again) = twice();
@@ -630,12 +630,12 @@ fn drawn_placements_over_two_engines_match_reference() {
 /// `gpu` cannot be opened.
 #[test]
 fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
-    if Program::compile(&graph("spine-all-gpu"), &mr_parts::library()).map(mr_testing::fed).is_err() {
+    if Program::compile(&graph("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"), &mr_parts::library()).map(mr_testing::fed).is_err() {
         eprintln!("SKIPPED: `gpu` cannot be opened");
         return;
     }
     let (lib, from, again) = twice();
-    let mut g = graph("spine-all-gpu");
+    let mut g = graph("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu");
     let prim = Spine::of(&g).prim;
     for n in &mut g.nodes {
         n.api = Some(if n.id == prim { again } else { from }.into());
@@ -647,7 +647,7 @@ fn state_edited_each_frame_reaches_its_reader_in_another_engine() {
             .map(|_| frame(&mut p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1)
             .collect::<Vec<_>>()
     };
-    let reference = run(&graph("spine-reference"), &mr_parts::library());
+    let reference = run(&graph("spine walk=brute_walk"), &mr_parts::library());
     assert!(reference[1].matching(&reference[3]) < 0.99, "the edits left the image as it was");
     for (f, (a, b)) in run(&g, &lib).iter().zip(&reference).enumerate() {
         assert_eq!(a.matching(b), 1.0, "frame {f}");
@@ -689,7 +689,7 @@ fn a_unit_on_one_device_drives_itself() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if !opens(&graph("spine-gpu"), &lib) {
+    if !opens(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &lib) {
         return;
     }
     let spine = all_on_the_gpu();
@@ -722,7 +722,7 @@ fn a_unit_on_one_device_drives_itself() {
 fn knobs_change_live() {
     let lib = mr_parts::library();
     let low = [("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
-    let reference = &frames(&views(&graph("spine-reference"))[1])[1];
+    let reference = &frames(&views(&graph("spine walk=brute_walk"))[1])[1];
     let all_gpu = all_on_the_gpu();
     for (what, g) in [
         ("spine", graph("spine")),
@@ -771,7 +771,7 @@ fn fusion_off_and_on_agree() {
     // rays too).
     let cases = [
         ("spine", graph("spine"), true, 4),
-        ("spine-gpu", graph("spine-gpu"), true, 1),
+        ("spine walk.place=gpu prim.place=gpu shade.place=gpu", graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), true, 1),
         ("all on the GPU", all_gpu, true, 1),
     ];
     for (what, g, fuses, not_run) in cases {
@@ -806,7 +806,7 @@ fn fusion_off_and_on_agree() {
         // Built in the background (the default): the dynamic form runs until the fused one is
         // built, compared with it on one frame (shown), and swapped in; a knob changed
         // meanwhile builds it again with the new value. With no check it swaps at once.
-        let low = &views(&graph("spine-reference"))[1];
+        let low = &views(&graph("spine walk=brute_walk"))[1];
         let low_reference = frames(low);
         let mut images = vec![];
         for checks in [1, 0] {
@@ -877,7 +877,7 @@ fn fusion_off_and_on_agree() {
                 f / 2
             );
         }
-        for (view, reference) in views(&g).iter().zip(views(&graph("spine-reference"))) {
+        for (view, reference) in views(&g).iter().zip(views(&graph("spine walk=brute_walk"))) {
             let reference = frames(&reference);
             let (a, b) = (frames(view), frames_with(view, off));
             for f in 0..2 {
@@ -952,7 +952,7 @@ fn the_graph_marks_fusion_per_edge() {
         EdgeHow::Stored("fusion is off".into())
     );
     // On the GPU the rule fuses; `apart` keeps it stored, `fuse` agrees.
-    let p = match Program::compile(&graph("spine-gpu"), &lib).map(mr_testing::fed) {
+    let p = match Program::compile(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &lib).map(mr_testing::fed) {
         Ok(p) => p,
         Err(e) if unopened(&e) => {
             return eprintln!("SKIPPED: {e:?}");
@@ -963,9 +963,9 @@ fn the_graph_marks_fusion_per_edge() {
         (how(&p, &s.hits_in), how(&p, &s.camera_in)),
         (EdgeHow::Fused, EdgeHow::CompiledIn)
     );
-    let p = Program::compile(&marked("spine-gpu", &s.hits_in, true), &lib).map(mr_testing::fed).unwrap();
+    let p = Program::compile(&marked("spine walk.place=gpu prim.place=gpu shade.place=gpu", &s.hits_in, true), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(how(&p, &s.hits_in), EdgeHow::Fused);
-    let p = Program::compile(&marked("spine-gpu", &s.hits_in, false), &lib).map(mr_testing::fed).unwrap();
+    let p = Program::compile(&marked("spine walk.place=gpu prim.place=gpu shade.place=gpu", &s.hits_in, false), &lib).map(mr_testing::fed).unwrap();
     assert_eq!(
         how(&p, &s.hits_in),
         EdgeHow::Stored("marked `apart`".into())
@@ -976,7 +976,7 @@ fn the_graph_marks_fusion_per_edge() {
         p.calls()
     );
     // Reader and writer on different back ends: `fuse` is refused with the rule's reason.
-    let mut split = marked("spine-gpu", &s.hits_in, true);
+    let mut split = marked("spine walk.place=gpu prim.place=gpu shade.place=gpu", &s.hits_in, true);
     split
         .nodes
         .iter_mut()

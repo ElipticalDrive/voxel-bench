@@ -20,7 +20,7 @@ const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
 const MEDIUM: &str = "spine-sunlit-medium";
 const FRAMES: usize = 3;
-const NAMES: [&str; 4] = ["spine", "faces.rs", "spine-all-gpu", "faces-gpu"];
+const NAMES: [&str; 4] = ["spine", "faces.rs", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces-gpu"];
 
 /// `g` compiled, or `None` where its devices cannot be opened here.
 fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program, String>> {

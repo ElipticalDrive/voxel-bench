@@ -315,7 +315,7 @@ fn the_callers_part_on_two_units_gives_what_it_gives_on_one() {
 
 #[test]
 fn a_gpu_is_a_unit_driven_from_the_cores_of_another() {
-    let g = graph("spine-gpu");
+    let g = graph("spine walk.place=gpu prim.place=gpu shade.place=gpu");
     let placed: Vec<String> = g.nodes.iter().filter(|n| n.unit.as_deref() == Some("gpu")).map(|n| n.id.clone()).collect();
     assert!(!placed.is_empty());
     let mut driven = g.clone();

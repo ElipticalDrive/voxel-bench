@@ -1,5 +1,5 @@
 //! Words crossing from the host to a device are given only where they changed since last sent:
-//! spine-gpu keeps its storage on the CPU, its open functions compiled into the walk on
+//! the spine with its walk, primary rays and shading on the GPU keeps its storage on the CPU, its open functions compiled into the walk on
 //! the GPU with its state, so a patch of the world changes a few of the words the GPU holds;
 //! its inputs (view, colours, lighting) and the camera made from the view on the CPU cross to
 //! the GPU each frame. Counted by `Program::uploaded` (bytes written from the host in a frame):
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use mr_core::{Builds, InputElement, Options, Program};
 use mr_parts::image::Image;
 
-const GRAPH: &str = "spine-gpu";
+const GRAPH: &str = "spine walk.place=gpu prim.place=gpu shade.place=gpu";
 const SCREEN: [u32; 2] = [160, 100];
 
 /// A world as cells and their materials (no entry: empty).

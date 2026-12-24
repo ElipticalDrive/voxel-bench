@@ -39,7 +39,7 @@ fn assert_matches(g: &Graph, reference: &Graph, what: &str) {
 /// The edits are seen: the last frame differs from the second.
 #[test]
 fn edits_change_the_image() {
-    let images = frames(&graph("spine-reference")).unwrap();
+    let images = frames(&graph("spine walk=brute_walk")).unwrap();
     assert!(
         images[1].matching(&images[FRAMES - 1]) < 0.99,
         "the edits left the image as it was"
@@ -51,8 +51,8 @@ fn edits_change_the_image() {
 /// the GPU.
 #[test]
 fn spines_follow_edits() {
-    let reference = graph("spine-reference");
-    for name in ["spine", "spine-gpu", "spine-all-gpu"] {
+    let reference = graph("spine walk=brute_walk");
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         assert_matches(&graph(name), &reference, name);
     }
 }
@@ -61,7 +61,7 @@ fn spines_follow_edits() {
 /// (a knob the component checks do not vary).
 #[test]
 fn faces_follow_edits() {
-    let reference = graph("spine-reference");
+    let reference = graph("spine walk=brute_walk");
     for name in ["faces.rs", "faces-gpu", "faces-hardware"] {
         assert_matches(&graph(name), &reference, name);
     }

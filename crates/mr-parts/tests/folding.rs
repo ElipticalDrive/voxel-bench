@@ -50,14 +50,14 @@ fn on_the_device(mut g: Graph) -> Graph {
 
 #[test]
 fn three_graphs_give_the_same_words_folded_and_not() {
-    let mut off = behind_the_output(&graph("spine-gpu"), &sharpening());
+    let mut off = behind_the_output(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &sharpening());
     let post = off.nodes.iter_mut().find(|n| n.id == "post").expect("the post effect");
     post.unit = Some("gpu".into());
     post.knobs.push(("strength".into(), 0.0));
     let graphs = [
         ("a post effect at its off value", off),
         ("shadow rays on the device", on_the_device(graph("spine-shadow-rays"))),
-        ("the fused spine", graph("spine-gpu")),
+        ("the fused spine", graph("spine walk.place=gpu prim.place=gpu shade.place=gpu")),
     ];
     for (what, g) in &graphs {
         let Some((made, none)) = frame(g, false) else {

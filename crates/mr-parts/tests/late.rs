@@ -24,8 +24,8 @@ const SCREEN: [u32; 2] = [80, 50];
 const FRAMES: usize = 4;
 const NAMES: [&str; 5] = [
     "spine",
-    "spine-gpu",
-    "spine-all-gpu",
+    "spine walk.place=gpu prim.place=gpu shade.place=gpu",
+    "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "faces.rs",
     "faces-gpu",
 ];
@@ -504,7 +504,7 @@ type Frame = Vec<(String, Vec<u32>)>;
 #[test]
 fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
     let _keep = mr_core::Keep::new();
-    for name in ["spine", "spine-gpu"] {
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let g = graph(name);
         let sized = mr_parts::inputs_of(&g);
         let size = g.inputs.iter().find(|i| mr_parts::dimensioned(&sized).iter().any(|(n, _)| *n == i.name)).expect("an input holding the size");

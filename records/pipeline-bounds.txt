@@ -1,5 +1,5 @@
 # The largest difference of each shipped graph's outputs from its derived reference, in rounding
-# steps, as the pipeline check shows it (crates/mr-parts/tests/pipeline.rs): GRAPH STEPS a line.
+# steps, as the pipeline check shows it (crates/mr-parts/tests/pipeline.rs): GRAPH STEPS a line (GRAPH: NAME SETTING...).
 # At most the bound the graph's components state; what holds, so a graph equal stays equal.
 blocks-hardware 0
 blocks 0
@@ -18,12 +18,12 @@ heights-gpu 0
 heights 0
 mesh 0
 reference 0
-spine-all-gpu 0
+spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu 0
 spine-async 0
 spine-fog 2
-spine-gpu 0
+spine walk.place=gpu prim.place=gpu shade.place=gpu 0
 spine-mesh 0
-spine-reference 0
+spine walk=brute_walk 0
 spine-shadow-rays 0
 spine-soft-shadows 0
 spine-sunlit-medium 32

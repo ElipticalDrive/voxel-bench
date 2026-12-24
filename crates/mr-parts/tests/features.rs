@@ -123,8 +123,8 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     // Beside the set naming lighting not held, nothing names the lights.
     let unlit_only = |s: &String| !named(s, "Has<") && !s.split("::features::lighting").collect::<String>().contains("ights");
     assert!(!unlit_src.is_empty() && unlit_src.iter().all(unlit_only), "{unlit_src:?}");
-    let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine-gpu", None) else { return };
-    let (gpu_unlit, gpu_unlit_src, _) = rendered("spine-gpu", Some(0.0)).unwrap();
+    let Some((gpu_lit, gpu_lit_src, _)) = rendered("spine walk.place=gpu prim.place=gpu shade.place=gpu", None) else { return };
+    let (gpu_unlit, gpu_unlit_src, _) = rendered("spine walk.place=gpu prim.place=gpu shade.place=gpu", Some(0.0)).unwrap();
     assert_eq!((gpu_lit, gpu_unlit), (lit, unlit), "GPU = CPU");
     assert!(gpu_lit_src.iter().any(|s| s.contains("ights")), "the lights in the lit shader");
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");

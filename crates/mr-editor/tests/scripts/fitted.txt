@@ -3,7 +3,7 @@ window 1600 1000
 collapse left on
 collapse bottom on
 dock-size right 0.71
-open spine-gpu
+open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 wait 1 s
 shot target/editor/p-spine-gpu-450.png

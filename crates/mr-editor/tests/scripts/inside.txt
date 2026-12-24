@@ -3,7 +3,7 @@
 window 1700 950
 dock view centre
 dock graph right
-open spine-gpu
+open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 show-edge prim.hits shade.hits
 show-as prim_hits_shade by t

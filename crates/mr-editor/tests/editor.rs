@@ -1062,7 +1062,7 @@ fn graphs_are_built_anew_from_nothing() {
     let edge = gated.edges.iter().position(|e| Timing::of(e) == Timing::InFrame).unwrap();
     gated.edges[edge].gates.push(mr_core::graph::GateSpec { knobs: vec![("latency".into(), 20.0)], ..Default::default() });
     assert!(gated.edges.iter().any(|e| e.iterated));
-    let gpu = graph("spine-gpu");
+    let gpu = graph("spine walk.place=gpu prim.place=gpu shade.place=gpu");
     assert!(!gpu.topology.units.is_empty());
     for g in [graph("spine"), gpu, gated] {
         assert_eq!(sorted(&built(&g)).text(), sorted(&g).text());
@@ -1220,12 +1220,12 @@ fn copied_nodes_are_their_source_lines() {
     // Of a shipped program, what is copied is the lines of its source that made what is
     // selected; it takes no paste.
     let mut e = Editor::launched(Launch::TestThread);
-    make(&mut e, &["open spine-gpu"]);
+    make(&mut e, &["open spine"]);
     let g = e.shown().unwrap().doc.graph().clone();
     let inside = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.from.node) && g.nodes.iter().any(|n| n.id == e.to.node)).unwrap();
     let nodes = [&inside.from.node, &inside.to.node];
     make(&mut e, &[&format!("pick node {}", nodes[0]), &format!("pick-also node {}", nodes[1]), "copy"]);
-    let source = mr_parts::program("spine-gpu").unwrap().text;
+    let source = mr_parts::program("spine").unwrap().text;
     let made = |id: &str| g.nodes.iter().find(|n| n.id == id).unwrap().places.made.unwrap().line as usize;
     let mut lines: Vec<usize> = nodes.iter().map(|id| made(id)).collect();
     lines.sort_unstable();

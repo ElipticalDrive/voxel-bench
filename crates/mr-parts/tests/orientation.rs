@@ -341,7 +341,7 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
 
 #[test]
 fn voxel_hits_give_the_axis_of_the_face_entered() {
-    for name in ["spine", "spine-all-gpu"] {
+    for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let mut g = mr_testing::graph(name);
         show(&mut g, "hits", "prim.hits");
         let mut prog = match Program::compile(&g, &mr_parts::library()) {

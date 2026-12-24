@@ -18,7 +18,7 @@ use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynN
 use mr_testing::built;
 
 const SCREEN: [u32; 2] = [64, 48];
-const GRAPH_NAMES: [&str; 2] = ["spine", "spine-all-gpu"];
+const GRAPH_NAMES: [&str; 2] = ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"];
 
 /// The injection's state, one per library: tests run side by side.
 #[derive(Default)]

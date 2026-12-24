@@ -26,7 +26,7 @@ use mr_core::{
 const SCREEN: [u32; 2] = [64, 48];
 /// The CPU graph whose fused build the cache is tested with, and one on the GPU.
 const CPU: &str = "spine";
-const GPU: &str = "spine-all-gpu";
+const GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
 /// Set in a child process: what it is to do.
 const CHILD: &str = "MR_BUILDS_CHILD";
 

@@ -292,24 +292,23 @@ fn given(name: &str, words: &[&str]) -> Result<Graph, String> {
     mr_parts::program(name).unwrap().graph_with(&settings)
 }
 
-/// The image output of two frames of `g`; `None` where its devices cannot be opened here.
-fn pictures(g: &Graph) -> Option<Vec<mr_parts::image::Image>> {
-    let p = mr_testing::compiled(g, &mr_parts::library(), Options::default())?;
-    let mut fed = mr_testing::fed(p.unwrap_or_else(|e| panic!("{e:?}")));
-    let image = |f: Vec<(String, mr_parts::image::Image)>| f.into_iter().find(|(n, _)| n == "image").unwrap().1;
-    Some((0..2).map(|_| image(mr_testing::frame(&mut fed, [64, 48]).unwrap())).collect())
-}
-
 #[test]
-fn the_spine_placed_on_the_gpu_by_settings_is_the_program_placing_it_there() {
-    let placed = given("spine", &["walk.place=gpu", "prim.place=gpu", "shade.place=gpu"]).unwrap();
-    assert_eq!(placed, mr_testing::graph("spine-gpu"));
-    let every = ["cam", "store", "walk", "prim", "shade"].map(|n| format!("{n}.place=gpu"));
-    let every: Vec<&str> = every.iter().map(String::as_str).collect();
-    assert_eq!(given("spine", &every).unwrap(), mr_testing::graph("spine-all-gpu"));
-    match (pictures(&placed), pictures(&mr_testing::graph("spine-gpu"))) {
-        (Some(a), Some(b)) => assert!(a.iter().zip(&b).all(|(a, b)| a.matching(b) == 1.0)),
-        _ => eprintln!("SKIPPED: no GPU to open"),
+fn the_spine_placed_on_the_gpu_by_settings_is_the_spine_with_those_nodes_in_a_gpu_unit() {
+    let spine = mr_testing::graph("spine");
+    for placed in [&["walk", "prim", "shade"][..], &["cam", "store", "walk", "prim", "shade"]] {
+        let words: Vec<String> = placed.iter().map(|n| format!("{n}.place=gpu")).collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let g = given("spine", &words).unwrap();
+        let units: Vec<(&str, &[String])> = g.topology.units.iter().map(|u| (u.name.as_str(), &u.devices[..])).collect();
+        assert_eq!(units, [("gpu", &["gpu".to_string()][..])], "{words:?}");
+        for n in &g.nodes {
+            assert_eq!(n.unit.as_deref(), placed.contains(&n.id.as_str()).then_some("gpu"), "{words:?}: {}", n.id);
+        }
+        // But for the units, the spine: one structure.
+        let mut unplaced = g.clone();
+        unplaced.topology = spine.topology.clone();
+        unplaced.nodes.iter_mut().for_each(|n| n.unit = None);
+        assert_eq!(unplaced, spine, "{words:?}");
     }
 }
 

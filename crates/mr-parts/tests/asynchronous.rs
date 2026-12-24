@@ -77,8 +77,8 @@ const SCREEN: [u32; 2] = [80, 50];
 const VALUES: u64 = 5;
 const NAMES: [&str; 7] = [
     "spine",
-    "spine-gpu",
-    "spine-all-gpu",
+    "spine walk.place=gpu prim.place=gpu shade.place=gpu",
+    "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "faces.rs",
     "faces-gpu",
     "heights",

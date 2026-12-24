@@ -1,5 +1,5 @@
 //! The world's solid cells merged into blocks, asked through a bounding volume hierarchy over
-//! them. Its reference: spine-reference.
+//! them. Its reference: the spine's.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

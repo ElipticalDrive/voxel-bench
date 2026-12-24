@@ -1,5 +1,5 @@
 # The spine on the GPU, its canvas fitted.
-open spine-gpu
+open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 wait 2 s
 shot target/editor/a-spine-gpu.png

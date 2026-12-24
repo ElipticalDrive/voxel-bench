@@ -1,4 +1,4 @@
-//! Observing any edge. Every edge of spine, spine-all-gpu, faces and discover observed in
+//! Observing any edge. Every edge of spine (also all on the GPU), faces and discover observed in
 //! turn (the world changing cells every frame): the frames are unchanged, the edge report
 //! shows the edge as before (a fused edge stays fused) and names the observation, and the
 //! observed stored value equals the same value taken by an output node in the unfused run;
@@ -27,7 +27,7 @@ use mr_parts::planted::within;
 
 const SIZE: [u32; 2] = [48, 32];
 const FRAMES: usize = 3;
-const NAMES: [&str; 4] = ["spine", "spine-all-gpu", "faces.rs", "discover"];
+const NAMES: [&str; 4] = ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces.rs", "discover"];
 const SEEN: &str = "seen";
 
 /// `g` compiled, its world input fed the test world with `edits` cells changed a frame.
@@ -311,7 +311,7 @@ fn open(lib: &Library, g: &Graph, e: &End) -> bool {
 fn an_open_edge_is_called_from_outside() {
     let lib = mr_parts::library();
     let mut agreed = 0;
-    for name in ["spine", "faces.rs", "spine-all-gpu"] {
+    for name in ["spine", "faces.rs", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let edits = 24.0;
         let g = graph(name);
         for k in 0..g.edges.len() {
@@ -399,7 +399,7 @@ fn an_open_edge_is_called_from_outside() {
 
 #[test]
 fn observing_on_and_off_while_running() {
-    let of = [("spine", "prim"), ("spine-all-gpu", "prim"), ("reference", "rays"), ("spine-mesh", "prim")];
+    let of = [("spine", "prim"), ("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "prim"), ("reference", "rays"), ("spine-mesh", "prim")];
     // Without lighting nothing reads the hits' orientation: observed, they hold it from then
     // on, and what gives it is made anew with its state (a world's cells, a mesh).
     for ((name, from), lit) in of.into_iter().flat_map(|g| [(g, true), (g, false)]) {

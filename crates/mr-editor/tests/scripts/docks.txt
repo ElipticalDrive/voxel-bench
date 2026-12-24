@@ -1,6 +1,6 @@
 # The docks: as they start, large and small; the left dock open, the view in the centre, a dock
 # collapsed, a pane in a window of its own, the preferences.
-open spine-gpu
+open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 window 1700 1000
 wait 2 s

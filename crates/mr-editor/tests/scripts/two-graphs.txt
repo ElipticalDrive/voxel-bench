@@ -1,6 +1,6 @@
 # The spine on the CPU and on the GPU beside it, flown and looked at.
 open spine
-open spine-gpu
+open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 wait 2 s
 fly 0 0 0 0.05 0

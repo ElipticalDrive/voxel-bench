@@ -11,7 +11,7 @@ use mr_core::{Program, compile::unreachable, renderer::shoot};
 use mr_parts::flown::{Given, Pose, steered};
 
 /// The graphs and sizes measured when none are given.
-const GRAPHS: &[&str] = &["spine", "spine-gpu"];
+const GRAPHS: &[&str] = &["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"];
 const SIZES: &[[u32; 2]] = &[[1920, 1080], [640, 400]];
 /// The part of a shot the Cost pane calls reading the outputs back.
 const READ_BACK: &str = "read the outputs back";
@@ -23,7 +23,9 @@ const TURN: f64 = 0.01;
 
 /// Runs the command: `args` are graphs and sizes (`WxH`) in any order.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let (sizes, graphs): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| is_size(a));
+    // A setting is no graph: it is given every graph ([`super::compile_timed`]).
+    let args = args.iter().filter(|a| !a.contains('='));
+    let (sizes, graphs): (Vec<&String>, Vec<&String>) = args.partition(|a| is_size(a));
     let sizes: Vec<[u32; 2]> = match sizes.is_empty() {
         true => SIZES.to_vec(),
         false => {

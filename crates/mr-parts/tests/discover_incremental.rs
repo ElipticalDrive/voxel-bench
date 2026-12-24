@@ -63,7 +63,7 @@ fn observed(mut g: Graph) -> Graph {
 
 fn compare(name: &str, view: &[(&str, &str, f64)], world: &[(&str, f64)], count: usize, mut change: impl FnMut(usize, &mut Fed)) -> Vec<(f64, usize, usize)> {
     let Some(mut a) = program(&observed(knobbed(&graph(name), view)), world) else { return vec![] };
-    let mut r = program(&knobbed(&graph("spine-reference"), view), world).unwrap();
+    let mut r = program(&knobbed(&graph("spine walk=brute_walk"), view), world).unwrap();
     println!("{name}:");
     (0..count)
         .map(|k| {
@@ -143,7 +143,7 @@ fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
 /// reference's.
 fn planted_differing(name: &str, knobs: &[(&str, &str, f64)], count: usize) -> Vec<usize> {
     let mut a = program(&planted(name, knobs), &[]).unwrap();
-    let mut r = program(&planted("spine-reference", &[]), &[]).unwrap();
+    let mut r = program(&planted("spine walk=brute_walk", &[]), &[]).unwrap();
     (0..count)
         .map(|_| {
             let (f, want) = (run(&mut a), run(&mut r));

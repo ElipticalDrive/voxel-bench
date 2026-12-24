@@ -72,7 +72,8 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                (default 3), before that unsettled and recorded
   multirenderer readback [GRAPH...] [WxH...]   what reading the outputs back costs (the Cost
                                                pane's row, functions timed): per graph (default
-                                               spine spine-gpu) and
+                                               spine, and spine with its walk, primary rays
+                                               and shading on the GPU) and
                                                size (default 1920x1080 640x400), camera still
                                                and turning every frame, every output asked for
                                                and only the first: medians of that part and of
@@ -419,9 +420,14 @@ fn compile(name: &str) -> Result<(Graph, Program), Unmade> {
     compile_timed(name, options()?.time_functions)
 }
 
-/// [`compile`], with each function and part of a frame timed when `timed`.
+/// [`compile`], with each function and part of a frame timed when `timed`; `name` may be
+/// `NAME SETTING...`, its settings after those given.
 fn compile_timed(name: &str, timed: bool) -> Result<(Graph, Program), Unmade> {
-    let made = shipped(name)?.assembled_with(&settings()?)?;
+    let mut words = name.split_whitespace();
+    let mut given = settings()?;
+    let at = words.next().unwrap_or_default();
+    given.0.extend(Settings::parse(words)?.0);
+    let made = shipped(at)?.assembled_with(&given)?;
     let program = compile_in(name, &made.graph, &made.library, timed)?;
     Ok((made.graph, program))
 }

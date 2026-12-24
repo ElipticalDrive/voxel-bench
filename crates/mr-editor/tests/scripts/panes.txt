@@ -27,7 +27,7 @@ section status/judged on
 section status/counts on
 section status/edges off
 want -
-open spine-gpu
+open spine walk.place=gpu prim.place=gpu shade.place=gpu
 option swap_checks 2
 wait compiled
 wait 2

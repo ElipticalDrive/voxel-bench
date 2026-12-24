@@ -1,7 +1,6 @@
 //! Structures derived from the world are kept while nothing they are made from changes, and
 //! patched by what changed: the spine on the CPU (spine), with its walk on the GPU
-//! reading the storage kept on the CPU (spine-gpu) and all on the GPU
-//! (spine-all-gpu). The world reaches the storage as a list of changes, which the
+//! reading the storage kept on the CPU and all on the GPU (settings placing its nodes). The world reaches the storage as a list of changes, which the
 //! storage applies cell by cell. Counted by `Program::ran` (the functions a frame ran) and
 //! `Program::uploaded` (bytes written from the host in a frame): a frame in which no input
 //! changed runs neither the inputs nor the storage, uploads nothing, and its image is the one
@@ -95,7 +94,7 @@ fn kept(ran: &[String]) -> bool {
 fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
     let _keep = mr_core::Keep::new();
     let mut shown = 0;
-    for graph in ["spine", "spine-gpu", "spine-all-gpu"] {
+    for graph in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let mut world = first_world(graph);
         let Some(mut run) = Run::new(graph) else { continue };
         let calls = run.p.calls();
@@ -152,7 +151,7 @@ fn steady_and_edit(graph: &str, options: Options) -> Option<Frames> {
 fn each_option_off_gives_the_same_images_and_counts_its_difference() {
     let _keep = mr_core::Keep::new();
     let (mut shown, mut more) = (0, 0);
-    for graph in ["spine", "spine-gpu", "spine-all-gpu"] {
+    for graph in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let Some(on) = steady_and_edit(graph, Options::default()) else { continue };
         let run_all = Options { skip_unchanged: false, ..Options::default() };
         let whole = Options { write_changed: false, ..Options::default() };

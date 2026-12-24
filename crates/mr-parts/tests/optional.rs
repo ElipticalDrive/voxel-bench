@@ -530,7 +530,7 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let (_, reference) = images(&lib, &graph("spine-reference"), Options::default());
+    let (_, reference) = images(&lib, &graph("spine walk=brute_walk"), Options::default());
     // The storages: the components that fit the spine's `store` on the CPU, with whether each
     // offers `empty`.
     let spine = graph("spine");
@@ -547,7 +547,7 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
         .map(|(c, make)| (*c, make().outputs.iter().any(|o| o.offers.contains(&"empty"))))
         .collect();
     assert!(storages.iter().any(|s| s.1) && storages.iter().any(|s| !s.1), "{storages:?}");
-    for name in ["spine", "spine-all-gpu"] {
+    for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         for &(store, offered) in &storages {
             for fuse in [true, false] {
                 let mut g = graph(name);

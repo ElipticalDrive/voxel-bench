@@ -45,7 +45,7 @@ fn assert_matches(name: &str, settings: &[(&str, &str, f64)], screen: [u32; 2], 
     let Some(mut ours) = program(&graph(name)) else {
         return;
     };
-    let mut theirs = program(&graph("spine-reference")).unwrap();
+    let mut theirs = program(&graph("spine walk=brute_walk")).unwrap();
     for &(node, setting, value) in settings {
         for p in [&mut ours, &mut theirs] {
             if p.feeder.feeds(node) {

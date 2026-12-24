@@ -403,9 +403,9 @@ fn the_look_the_world_feeds_shades_the_frame() {
         }
         mr_parts::images(&p.program.next_values().unwrap(), Some(s)).remove(0).1
     };
-    let (plain, reference) = (shot("spine-reference", &[]), shot("spine-reference", changed));
+    let (plain, reference) = (shot("spine walk=brute_walk", &[]), shot("spine walk=brute_walk", changed));
     assert!(plain.rgb != reference.rgb, "the changed look left the reference's frame as it was");
-    for name in ["spine", "spine-gpu"] {
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let got = shot(name, &[]);
         assert!(got == plain, "{name} as fed: {} of the reference's pixels", got.matching(&plain));
         let got = shot(name, changed);

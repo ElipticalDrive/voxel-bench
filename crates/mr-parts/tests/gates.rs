@@ -1,4 +1,4 @@
-//! Gates on edges. Every edge of the spine, spine-all-gpu and faces graphs gated in turn with
+//! Gates on edges. Every edge of the spine (on the CPU and all on the GPU) and faces gated in turn with
 //! no latency gives the plain graph's frames (marked late too: the late graph's frames), or is
 //! refused as a type mismatch, saying why. On the first edge of spine that takes a gate
 //! (found by trying, none named): latency L makes every frame take at least L with the same
@@ -21,7 +21,7 @@
 //! again), the relays counting drops. Every edge of spine gated at loss 0.3, in its frame
 //! and late, the world's asynchronous edge of spine-async too, runs or fails contained;
 //! the iterated edge of discover resending gives its plain frames. Every edge carrying
-//! open functions of spine, spine-gpu, spine-all-gpu and spine-mesh gated (latency 0
+//! open functions of spine (on the CPU, its walk on the GPU, all on the GPU) and spine-mesh gated (latency 0
 //! and 5 ms): the state they run over crosses (the relay passes bytes), with the stored value
 //! they read where they read one (the triangles of spine-mesh), and the frames are
 //! the plain ones; late, the
@@ -127,7 +127,7 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    for name in ["spine", "spine-all-gpu", "faces.rs"] {
+    for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces.rs"] {
         let g = graph(name);
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
@@ -702,7 +702,7 @@ fn every_open_edge_gated_carries_the_state_its_functions_run_over() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut crossed = 0;
-    for name in ["spine", "spine-gpu", "spine-all-gpu", "spine-mesh"] {
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "spine-mesh"] {
         let g = graph(name);
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
@@ -778,7 +778,7 @@ fn open_functions_crossing_a_gate_call_late_ones_as_ungated() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut crossed = 0;
-    for name in ["spine", "spine-gpu", "spine-all-gpu", "spine-mesh"] {
+    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "spine-mesh"] {
         let g = graph(name);
         if compile(&g, &lib).is_none() {
             eprintln!("SKIPPED: {name}");
