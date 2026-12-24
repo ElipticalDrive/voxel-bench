@@ -35,7 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported};
+use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported, structure::Settings};
 use mr_parts::{
     chain::Chain,
     flown::Pose,
@@ -815,13 +815,15 @@ pub struct Session {
 
 /// A program built from its Rust source by its host ([`mr_parts::host`]): the source's file,
 /// the host, the structure its worker reported, and that worker, started with the default
-/// options; the source's text it was built from. A source that did not build has no host, the
+/// options and the settings it was opened with (each worker started for it later is given them
+/// too); the source's text it was built from. A source that did not build has no host, the
 /// structure it reported is empty and nothing runs: its reasons are why.
 pub struct Source {
     pub file: PathBuf,
     pub host: Option<Host>,
     pub reported: Reported,
     pub started: Option<Worker>,
+    pub settings: Settings,
     pub text: String,
     pub reasons: Vec<Invalid>,
 }
@@ -848,6 +850,8 @@ struct Hosted {
     /// The source's file, and its host as built last; `None`: it never built, nothing runs.
     file: PathBuf,
     host: Option<Host>,
+    /// The settings it was opened with, given every worker started for it.
+    settings: Settings,
     /// The structure as its worker last reported it (the knobs set since: [`Session::graph`]'s).
     base: Graph,
     watch: Watch,
@@ -1002,7 +1006,7 @@ impl Session {
         let watch = Watch::of(&source.file, &files, &source.text);
         let runs = source.host.is_some().then(|| source.text.clone());
         s.reasons = std::mem::take(&mut source.reasons);
-        s.hosted = Some(Hosted { file: source.file, host: source.host, base: graph, watch, pending: None, runs });
+        s.hosted = Some(Hosted { file: source.file, host: source.host, settings: source.settings, base: graph, watch, pending: None, runs });
         match source.started.take().filter(|_| around.options == Options::default()) {
             Some(worker) => s.run(Box::new(worker), vec![], drive),
             None => s.compile(drive),
@@ -1046,12 +1050,16 @@ impl Session {
         let (name, options) = (&self.name, self.around.options);
         let (renderer, knobs): (Box<dyn Isolated + Send>, _) = match (&self.hosted, drive.launch) {
             (Some(Hosted { host: None, .. }), _) => return,
-            (Some(Hosted { host: Some(host), base, .. }), _) => {
+            (Some(Hosted { host: Some(host), base, settings, .. }), _) => {
                 // Its structure with what the editor sets over it (the edges observed, the
                 // fields of its inputs, the knobs set live) is handed to its worker, compiled in
                 // place of the one built: no build. One it cannot be handed (what only the
                 // system sets), its own, the knobs of its nodes set on it.
-                let command = || host::command(&host.program, &options);
+                let command = || {
+                    let mut command = host::command(&host.program, &options);
+                    command.args(settings.words());
+                    command
+                };
                 let handed = Worker::start_graph(name, command(), "", &self.graph);
                 self.unhanded = handed.is_err();
                 match handed {
@@ -1097,7 +1105,7 @@ impl Session {
         let Some(h) = &mut self.hosted else { return };
         match h.watch.built.try_recv() {
             Ok((Ok(host), text)) => {
-                let worker = host::start(&host, &self.around.options);
+                let worker = host::start_with(&host, &self.around.options, &h.settings);
                 let reply = worker.structure();
                 if let Some(((_, old, _), _)) = h.pending.replace(((host, worker, reply), text)) {
                     self.leaving.leave(old);

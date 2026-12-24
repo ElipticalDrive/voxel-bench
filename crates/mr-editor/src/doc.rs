@@ -114,7 +114,7 @@ fn built(at: &Path, settings: &Settings, build: bool) -> Result<Option<Built>, S
     let text = fs::read_to_string(at).map_err(|e| format!("{}: {e}", at.display()))?;
     let file = at.canonicalize().map_err(|e| format!("{}: {e}", at.display()))?;
     let none = mr_core::worker::Reported { graph: Graph::default(), own: vec![] };
-    let mut source = Source { file: file.clone(), host: None, reported: none, started: None, text: text.clone(), reasons: vec![] };
+    let mut source = Source { file: file.clone(), host: None, reported: none, started: None, settings: settings.clone(), text: text.clone(), reasons: vec![] };
     if !build {
         return Ok(Some(Built { text, graph: Graph::default(), source: Some(source) }));
     }

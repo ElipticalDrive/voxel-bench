@@ -141,12 +141,45 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     until(&mut s, &drive, "frames of the old one", |s| s.counts().1 > frames + 1);
 
     // Built again, its node renamed: the knob set live is said not set again.
+    // (The program may have been started anew meanwhile: the swap is the next start.)
+    let started = s.counts().0;
     edit(&file, "s.own_node(42, \"own_levels\", component).named(\"levels\")", "s.own_node(\"own_levels\", component).named(\"steps\")");
-    let said = until(&mut s, &drive, "the swap", |s| s.counts().0 == 3 && !matches!(s.state(), State::Compiling { .. }));
+    let said = until(&mut s, &drive, "the swap", |s| s.counts().0 == started + 1 && !matches!(s.state(), State::Compiling { .. }));
     assert!(said.iter().any(|l| l.text.contains("knob levels of node levels")), "{said:?}");
     assert!(s.reasons().is_empty());
     let rebuilt = s.rebuilt().expect("built anew");
     assert_eq!(knob(&rebuilt.graph, "steps", "levels"), Some(own::LEVELS as f64));
+    drop(s);
+    leaving.wait();
+}
+
+#[test]
+fn a_source_opened_with_settings_keeps_them_in_every_worker_started_for_it() {
+    // `open PATH SETTING...`: its knob set by the settings, not its own.
+    let file = scratch("settled");
+    let (path, settings) = mr_editor::doc::opened(&format!("{} levels.levels=6", file.display())).unwrap();
+    let mut doc = Document::open_with(&path, &settings).unwrap();
+    assert_eq!(knob(doc.graph(), "levels", "levels"), Some(6.0));
+    let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
+    let around = Around { world: mr_testing::worlds_chosen(&here.graph).first().map(|c| c.1.clone()), ..Around::default() };
+    let drive = Drive { launch: Launch::TestThread, held: true, ..Drive::default() };
+    let leaving = Leaving::default();
+    let mut s = Session::hosted("settled", doc.take_source().expect("run by its host"), &around, &drive, leaving.clone());
+    s.shown_at(SIZE);
+    until(&mut s, &drive, "a frame", |s| s.counts().1 > 0);
+    until(&mut s, &drive, "a frame of six levels", |s| posterized(s, 6));
+
+    // Restarted, its worker is handed the structure shown: the settings stay.
+    s.restart(&drive);
+    until(&mut s, &drive, "the restart", |s| s.counts().0 == 2 && !matches!(s.state(), State::Compiling { .. }));
+    until(&mut s, &drive, "a frame of the restarted one", |s| posterized(s, 6));
+
+    // Its source edited: the worker of the host built anew is given them too.
+    edit(&file, ".field(\"lighting\", 1)", ".field(\"lighting\", 0)");
+    until(&mut s, &drive, "the swap", |s| s.counts().0 == 3 && !matches!(s.state(), State::Compiling { .. }));
+    let rebuilt = s.rebuilt().expect("its structure, built anew");
+    assert_eq!(knob(&rebuilt.graph, "levels", "levels"), Some(6.0));
+    until(&mut s, &drive, "a frame of the new one", |s| posterized(s, 6));
     drop(s);
     leaving.wait();
 }
