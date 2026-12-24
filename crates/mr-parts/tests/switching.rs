@@ -216,11 +216,16 @@ fn steps_later() -> Component {
     Component { inputs, outputs: vec![words("out")], functions: vec![once("count", &[0, 1])], ..Component::new("A planted part.", new) }
 }
 
-/// Gives one step a run.
+thread_local! {
+    /// How many steps a run of `striding` gives: of the caller's part, so on its test's thread.
+    static STRIDES: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
+/// Gives [`STRIDES`] steps a run.
 struct Striding;
 impl DynNode for Striding {
     fn call(&mut self, _: usize, io: &mut Io) {
-        io.put(0, Steps(vec![1]));
+        io.put(0, Steps(vec![1; STRIDES.get() as usize]));
     }
 }
 
@@ -257,6 +262,15 @@ fn relaying(always: bool, shown: bool) -> Component {
     Component { inputs, outputs: vec![steps("out")], functions: vec![run], ..Component::new("A planted part.", new) }
 }
 
+/// [`relaying`] its `x`, joined to what makes its input `glow` with `shine`.
+fn relaying_glowing() -> Component {
+    let f = FEATURES[0];
+    let mut c = relaying(true, false);
+    c.inputs.extend([words("glow").only_with(f), planted::sight::sight("view", apis().0, apis().1).reads(f.name)]);
+    c.functions[0].reads.push(Read::Input { input: 1, how: Access::AtAny });
+    c
+}
+
 /// The 1s and the 2s that arrived at `p` since the start, its state, then the word of `z`; `c`
 /// and `d` are read, so what makes them is of its part.
 #[derive(Default)]
@@ -274,12 +288,12 @@ fn summing() -> Component {
     Component { inputs, outputs: vec![words("out").carries("p").carries("z")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Summing::default()))) }
 }
 
-/// 1 where steps arrived at its input `x`, which it has with `shine`; else 0.
+/// How many steps arrived at its input `x`, which it has with `shine`.
 struct Looking(bool);
 impl DynNode for Looking {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let some = self.0 && !io.input::<Steps>(0).0.is_empty();
-        io.put(0, Words(vec![u32::from(some)]));
+        let steps = if self.0 { io.input::<Steps>(0).0.len() } else { 0 };
+        io.put(0, Words(vec![steps as u32]));
     }
 }
 
@@ -288,6 +302,19 @@ fn looking() -> Component {
     let inputs = vec![steps("x").asynchronous().only_with(f), planted::sight::sight("view", apis().0, apis().1).reads(f.name)];
     let new = mr_core::node_maker(move |k| Box::new(Looking(k.with(f.name))));
     Component { inputs, outputs: vec![words("out")], functions: vec![once("look", &[0])], ..Component::new("A planted part.", new) }
+}
+
+/// The steps of its input `x`, read in its own part.
+struct Passing;
+impl DynNode for Passing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Steps(io.input::<Steps>(0).0.clone()));
+    }
+}
+
+fn passing() -> Component {
+    let new = mr_core::node_maker(|_| Box::new(Passing));
+    Component { inputs: vec![steps("x")], outputs: vec![steps("out")], functions: vec![once("pass", &[0])], ..Component::new("A planted part.", new) }
 }
 
 fn planted_library() -> Library {
@@ -311,6 +338,8 @@ fn planted_library() -> Library {
         ("relays_more", mr_core::component_maker(|| relaying(true, true))),
         ("relays_shown", mr_core::component_maker(|| relaying(false, true))),
         ("sums", mr_core::component_maker(summing)),
+        ("passes", mr_core::component_maker(passing)),
+        ("relays_glowing", mr_core::component_maker(relaying_glowing)),
         ("looks", mr_core::component_maker(looking)),
         ("one", mr_core::component_maker(|| constant(1))),
         ("ten", mr_core::component_maker(|| constant(10))),
@@ -484,10 +513,10 @@ fn a_switch_keeps_the_changes_waiting_for_the_part_switched() {
     assert_eq!(value(&mut p), 4 + 10);
 }
 
-/// A program the caller's part of which gives its producers steps, and how often it ran.
+/// A program the caller's part of which gives its producers steps, and how many it gave.
 struct Giving {
     p: Program,
-    runs: u32,
+    given: u32,
 }
 
 impl Giving {
@@ -496,14 +525,14 @@ impl Giving {
         let options = Options { merge: Merge::Off, narrow_after: 0, ..options() };
         let mut p = Program::compile_with(g, &planted_library(), options).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
         p.finish_preparing().unwrap();
-        Giving { p, runs: 0 }
+        Giving { p, given: 0 }
     }
 
     /// The sums a run gives, its outputs the ones named.
     fn run(&mut self, outputs: &[&str]) -> Vec<u32> {
-        let all = self.p.next_values().unwrap_or_else(|e| panic!("run {}: {e}", self.runs + 1));
+        let all = self.p.next_values().unwrap_or_else(|e| panic!("{} steps given: {e}", self.given));
         assert_eq!(all.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), outputs, "the outputs");
-        self.runs += 1;
+        self.given += STRIDES.get();
         all[0].words.to_vec()
     }
 
@@ -512,23 +541,27 @@ impl Giving {
         (0..4).for_each(|_| drop(self.run(outputs)));
     }
 
-    /// Runs until each step given so far arrived, one a run and none twice: 1s from the first run
-    /// on where `ones`, 2s since run `twos` where given.
+    /// Runs ahead, then gives no more and runs until each step given arrived, none twice: as 1s
+    /// all where `ones`, as 2s those after the first `twos` where given.
     fn all_arrive(&mut self, outputs: &[&str], ones: bool, twos: Option<u32>) -> Vec<u32> {
+        self.ahead(outputs);
+        STRIDES.set(0);
+        let given = [ones.then_some(self.given), twos.map(|from| self.given - from)];
         let start = Instant::now();
+        let mut more = 3;
         loop {
             let got = self.run(outputs);
-            let given = [ones.then_some(self.runs - 1), twos.map(|from| self.runs - 1 - from)];
-            let mut all = true;
-            for (got, given) in got.iter().zip(given).filter_map(|(got, given)| Some((*got, given?))) {
-                assert!(got <= given, "run {}: {got} steps arrived of {given}", self.runs);
-                all &= got == given;
+            let of: Vec<(u32, u32)> = got.iter().zip(given).filter_map(|(got, given)| Some((*got, given?))).collect();
+            assert!(of.iter().all(|(got, given)| got <= given), "{got:?} arrived of {given:?}");
+            if of.iter().all(|(got, given)| got == given) {
+                more -= 1;
+                if more == 0 {
+                    STRIDES.set(1);
+                    return got;
+                }
             }
-            if all {
-                return got;
-            }
-            assert!(start.elapsed() < Duration::from_secs(20), "run {}: {got:?} arrived, not all of {given:?}", self.runs);
-            std::thread::sleep(Duration::from_millis(20));
+            assert!(start.elapsed() < Duration::from_secs(20), "{got:?} arrived, not all of {given:?}");
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -577,7 +610,7 @@ fn a_switch_gives_a_producer_more_of_the_callers_part() {
     g.all_arrive(&BOTH, true, None);
     g.ahead(&BOTH);
     g.switch("shine", true);
-    let from = g.runs;
+    let from = g.given;
     let got = g.all_arrive(&BOTH, true, Some(from));
     assert_eq!(got[2], 1);
 }
@@ -623,6 +656,90 @@ fn a_switch_takes_a_producer_away_before_another() {
     }
 }
 
+/// A producer read by another one only once switched to gives it what it finishes, each once, and
+/// no more once switched back, by an output it gave the caller or by one it did not (`passes`
+/// after it in its part gives the caller's); and the edges are said as compiled for each.
+#[test]
+fn a_switch_changes_what_reads_a_producer() {
+    for passes in [false, true] {
+        let graph = |on: bool| built(|s| {
+            let v = s.input("Vec<Sight<0>>").named("v").field("shine", i32::from(on)).field("switchable.shine", 1);
+            let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
+            let (q, between, looks) = (s.node("relays").named("q"), s.node("relays_shown").named("between"), s.node("looks").named("looks"));
+            between.read("y", q.out("out")).asynchronous();
+            between.read("view", v);
+            looks.read("x", between.out("out")).asynchronous();
+            looks.read("view", v);
+            q.read("x", d.out("out")).asynchronous();
+            let last = if passes { s.node("passes").named("passes") } else { q };
+            if passes {
+                last.read("x", q.out("out"));
+            }
+            let sums = s.node("sums").named("sums");
+            sums.read("c", c.out("out"));
+            sums.read("d", d.out("out"));
+            sums.read("p", last.out("out")).asynchronous();
+            sums.read("z", looks.out("out"));
+            s.output(sums.out("out")).named("out");
+            s.output(d.out("out")).named("steps");
+        });
+        let said = |g: &Giving| g.p.edges().iter().map(|e| (e.edge.clone(), e.how.clone())).collect::<Vec<_>>();
+        let mut g = Giving::new(&graph(false));
+        for _ in 0..2 {
+            g.all_arrive(&BOTH, true, None);
+            g.switch("shine", true);
+            assert_eq!(said(&g), said(&Giving::new(&graph(true))), "passes {passes}");
+            let (from, start, mut through) = (g.given, Instant::now(), 0);
+            (0..4).for_each(|_| through += g.run(&BOTH)[2]);
+            STRIDES.set(0);
+            while through < g.given - from {
+                assert!(start.elapsed() < Duration::from_secs(20), "passes {passes}: {through} steps through of {}", g.given - from);
+                std::thread::sleep(Duration::from_millis(10));
+                through += g.run(&BOTH)[2];
+            }
+            assert_eq!(through, g.given - from, "passes {passes}");
+            STRIDES.set(1);
+            g.switch("shine", false);
+            assert_eq!(said(&g), said(&Giving::new(&graph(false))), "passes {passes}");
+        }
+        g.all_arrive(&BOTH, true, None);
+    }
+}
+
+/// `sums` reading what a producer takes of the steps `d`, whose own nodes are `p` and, with
+/// `shine`, `extra`.
+fn growing(extra: &str) -> Graph {
+    built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+        let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
+        let p = s.node("relays_glowing").named("p");
+        p.read("x", d.out("out")).asynchronous();
+        p.read("glow", s.node("ten").named(extra).out("out"));
+        p.read("view", v);
+        let sums = s.node("sums").named("sums");
+        sums.read("c", c.out("out"));
+        sums.read("d", d.out("out"));
+        sums.read("p", p.out("out")).asynchronous();
+        sums.read("z", s.node("one").named("one").out("out"));
+        s.output(sums.out("out")).named("out");
+        s.output(d.out("out")).named("steps");
+    })
+}
+
+/// A producer started in place of one with other nodes of its own gives the caller's part what
+/// it finishes: each step given from the switch on arrives once, whatever its nodes are named.
+#[test]
+fn a_switch_changes_the_nodes_of_a_producer() {
+    for extra in ["a", "z"] {
+        let mut g = Giving::new(&growing(extra));
+        g.all_arrive(&BOTH, true, None);
+        for on in [true, false, true] {
+            g.switch("shine", on);
+            g.all_arrive(&BOTH, true, None);
+        }
+    }
+}
+
 /// A program kept from before the caller's part gave anything takes over what it gives by now.
 #[test]
 fn a_switch_back_goes_on_with_what_the_callers_part_gave_since() {
@@ -631,7 +748,7 @@ fn a_switch_back_goes_on_with_what_the_callers_part_gave_since() {
     g.switch("gleam", true);
     g.run(&BOTH);
     g.switch("shine", true);
-    let from = g.runs;
+    let from = g.given;
     assert_eq!(g.all_arrive(&BOTH, false, Some(from))[2], 101);
     g.ahead(&BOTH);
     g.switch("gleam", false);

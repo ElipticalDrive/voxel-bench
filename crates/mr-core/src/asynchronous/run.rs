@@ -520,6 +520,14 @@ struct Receiver {
     changes: Vec<bool>,
 }
 
+/// `old`, a node object a program takes over, hands on what arrives where `new`, the one made for
+/// that program, does, if it hands on such: its producer may be another one, started since.
+pub(crate) fn arrive_as(old: &mut dyn DynNode, new: &dyn DynNode) {
+    if let (Some(old), Some(new)) = (old.as_any_mut().downcast_mut::<Receiver>(), new.as_any().downcast_ref::<Receiver>()) {
+        (old.shared, old.reader) = (new.shared.clone(), new.reader.clone());
+    }
+}
+
 impl DynNode for Receiver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let arrived = {

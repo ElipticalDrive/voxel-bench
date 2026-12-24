@@ -177,7 +177,8 @@ impl Program {
         for (n, m) in map.nodes.iter().enumerate() {
             let Some(m) = *m else { continue };
             let anew = map.anew.contains(&n);
-            if let Some(d) = dynamic[m].take().filter(|_| !anew) {
+            if let Some(mut d) = dynamic[m].take().filter(|_| !anew) {
+                crate::asynchronous::arrive_as(&mut *d, &*self.dynamic[n]);
                 self.dynamic[n] = d;
             }
             if let Some(st) = states[m].take() {
