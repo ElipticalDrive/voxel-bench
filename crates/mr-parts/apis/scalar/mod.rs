@@ -514,16 +514,35 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 } else {
                     String::new()
                 };
-                let wins = match combine {
-                    Combine::Nearest => "landed[k].as_ref().is_none_or(|(e, _)| d < *e)",
-                    Combine::Unique => "true",
+                // How a value lands where one landed before, and what an index nothing lands
+                // on holds (empty: what the field states).
+                let ext = format!("::{}::extension", module_path!());
+                let set = "landed[k] = Some((d, v));";
+                let (land, empty) = match combine {
+                    Combine::Nearest => {
+                        let nearer = "landed[k].as_ref().is_none_or(|(e, _)| d < *e)";
+                        (format!("if {nearer} {{\n                {set}\n            }}"), String::new())
+                    }
+                    Combine::Unique => (set.to_string(), String::new()),
+                    // The fold through this API's code of the combine the element's type states.
+                    Combine::Stated => {
+                        let c = plan.ports[slot].stored.and_then(|s| s.combine);
+                        let c = c.expect("refused when the node was made: its type states a combine");
+                        let at = extension::COMBINES.iter().position(|x| x.0 == c.name);
+                        let at = at.expect("refused when the node was made: the extension holds it");
+                        let fold = format!("let v = match landed[k].take() {{\n                \
+                                            Some((_, a)) => {ext}::combined(a, v, {at}),\n                \
+                                            None => v,\n            }};");
+                        let empty = format!(".or_else(|| Some((0.0, {ext}::empty())))");
+                        (format!("{fold}\n            {set}"), empty)
+                    }
                 };
                 format!(
                     "{{\n        let mut landed = Vec::new();\n        for (k, d, v) in o{k} {{\n            \
                      let k = k as usize;\n            if landed.len() <= k {{\n                \
                      landed.resize_with(k + 1, || None);\n            }}\n            \
-                     if {wins} {{\n                landed[k] = Some((d, v));\n            }}\n        }}{keys}\n        \
-                     {scattered}(g.extents[{grid}], |k| landed.get_mut(k as usize).and_then(Option::take).map(|(_, v)| {}))\n    }}",
+                     {land}\n        }}{keys}\n        \
+                     {scattered}(g.extents[{grid}], |k| landed.get_mut(k as usize).and_then(Option::take){empty}.map(|(_, v)| {}))\n    }}",
                     formed(plan, n, slot, "v")
                 )
             }
@@ -1035,6 +1054,7 @@ pub fn api() -> ApiDecl {
         open: mr_core::opener(|_| Ok(Box::new(Scalar))),
         cache: Cache::Kept { list: kept, remove, clear },
         forms: extension::FORMS,
+        combines: extension::COMBINES,
     }
 }
 

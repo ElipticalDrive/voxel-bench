@@ -54,6 +54,8 @@ pub(crate) struct Engine {
     pub(super) facts: ApiFacts,
     /// Its extension's code of the forms of types ([`crate::ApiDecl::forms`]).
     pub(super) forms: &'static [(&'static str, crate::FormCode)],
+    /// Its extension's code of the combines types state ([`crate::ApiDecl::combines`]).
+    pub(super) combines: &'static [(&'static str, crate::CombineCode)],
     pub(super) backend: Arc<dyn Backend>,
 }
 

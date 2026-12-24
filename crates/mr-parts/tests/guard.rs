@@ -447,7 +447,7 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
         .find(|p| p.component.functions.iter().all(|f| f.apis.iter().any(|a| native(a))))
         .map(|p| (p.name, p.component.clone()))
         .expect("a technique running natively");
-    let (facts, forms) = lib.apis().iter().find(|(n, _)| native(n)).map(|(_, d)| (d.facts, d.forms)).expect("a native API");
+    let (facts, forms, combines) = lib.apis().iter().find(|(n, _)| native(n)).map(|(_, d)| (d.facts, d.forms, d.combines)).expect("a native API");
     lib.apis_mut().push((
         "unopenable",
         mr_core::ApiDecl {
@@ -456,6 +456,7 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
             open: mr_core::opener(|_| Err("planted: no such device".into())),
             cache: mr_core::Cache::None("it opens nothing"),
             forms,
+            combines,
         },
     ));
     for f in &mut c.functions {

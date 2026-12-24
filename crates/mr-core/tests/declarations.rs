@@ -87,7 +87,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let u = NodeType { doc: "A type.", inputs: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
-    let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, elements: None, collect: None };
+    let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None, elements: None, collect: None };
     assert_eq!(format!("{s:?}"), format!("{full:?}"));
 }
 
@@ -185,6 +185,7 @@ fn fusing() -> Vec<(&'static str, mr_core::ApiDecl)> {
         open: mr_core::opener(|_| Ok(Box::new(Idle))),
         cache: mr_core::Cache::None("a test's"),
         forms: &[],
+        combines: &[],
     };
     vec![("host", decl)]
 }

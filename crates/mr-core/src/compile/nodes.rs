@@ -9,7 +9,7 @@ use crate::{
     gate::Gate,
     graph::{Graph, NodeSpec},
     input::Input,
-    model::{Access, Domain, Out, Read, Write},
+    model::{Access, Combine, Domain, Out, Read, Write},
 };
 use super::{
     Call, Node,
@@ -128,7 +128,7 @@ impl Making<'_> {
         let backend = (api.open)(device).map_err(|err| super::not_opened(device, name, err))?;
         let backend: Arc<dyn crate::Backend> = Arc::from(backend);
         super::keep::opened(device, name, api.facts.native, &backend);
-        self.engines.push(Engine { device, api: name, facts: api.facts, forms: api.forms, backend });
+        self.engines.push(Engine { device, api: name, facts: api.facts, forms: api.forms, combines: api.combines, backend });
         Ok(self.engines.len() - 1)
     }
 }
@@ -379,6 +379,27 @@ fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, err
                     &spec.id,
                     format!("`{port}` is of `{}`, which states a form; the extension of API `{api}` holds no code of it", form.name),
                 ));
+            }
+        }
+    }
+    // A scatter combined as its element's type states: refused where the type states none,
+    // and in an API it has code in whose extension holds no code of the type's combine.
+    for f in &decl.functions {
+        for w in &f.writes {
+            let Write::Output { port, how: Out::Scatter(Combine::Stated, _) } = *w else { continue };
+            let p = &decl.outputs[port];
+            let Some(c) = p.stored.and_then(|s| s.combine) else {
+                let why = format!("`{}` scatters into `{}` as its type states, and `{}` states no combine", f.name, p.name, p.category_name());
+                errors.push(invalid(&spec.id, why));
+                continue;
+            };
+            for (api, a) in lib.apis() {
+                if lib.has_code(decl, api) && c.in_api(a.combines).is_none() {
+                    errors.push(invalid(
+                        &spec.id,
+                        format!("`{}` is of `{}`, which combines by `{}`; the extension of API `{api}` holds no code of it", p.name, p.category_name(), c.name),
+                    ));
+                }
             }
         }
     }

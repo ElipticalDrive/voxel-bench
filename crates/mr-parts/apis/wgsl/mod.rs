@@ -464,6 +464,8 @@ pub fn api() -> ApiDecl {
         open: mr_core::opener(|_| Ok(Box::new(Wgsl(Gpu::get()?)))),
         cache: Cache::None("the GPU driver caches compiled code"),
         forms: extension::FORMS,
+        // No combine stated by a type is built here yet: a scatter of one is refused.
+        combines: &[],
     }
 }
 
@@ -1070,6 +1072,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 continue;
             }
             Combine::Nearest => {}
+            Combine::Stated => unreachable!("refused when the node was made: this API's extension states no combine"),
         }
         let keys = bind(Bind::Keys(slot), &mut binds);
         let win = bind(Bind::System, &mut binds);

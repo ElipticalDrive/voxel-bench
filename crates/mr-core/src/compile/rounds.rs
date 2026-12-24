@@ -156,16 +156,16 @@ impl Program {
     /// Runs the block `span` of the schedule, cycles closed by iterated edges, in rounds: each
     /// input fed takes its first value, then what its edge carried the round before, until no
     /// iterated edge carries items; each output read after the rounds joins every round's
-    /// value (emitted items one after the other, unique scatters each index from the round
-    /// writing it, nearest-wins scatters the nearest by their keys, among equally near ones
-    /// the earlier round's), through its stored form; any other holds the last round's. A value
-    /// the host does not read at a round's end is joined on the device that wrote it, where its
-    /// back end joins rounds (`Backend::join`), and stays there.
+    /// value (emitted items one after the other, scatters each by its combine,
+    /// [`Combine::join_words`], the first round's grid the join so far), through its stored
+    /// form; any other holds the last round's. A value the host does not read at a round's end
+    /// is joined on the device that wrote it, where its back end joins rounds (`Backend::join`),
+    /// and stays there.
     pub(super) fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>) {
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
         let mut on_device: HashMap<usize, OnDevice> = HashMap::new();
-        // Per nearest-wins scatter: the values joined and the key each index holds.
-        let mut nearest: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
+        // Per scatter: the values joined and, where keyed, the key each index holds.
+        let mut grids: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
         for f in self.rounds[k].fed.clone() {
             if let Some(source) = f.copy {
                 self.copy_slot(source, f.first);
@@ -186,33 +186,22 @@ impl Program {
                 let size = self.plan.ports[slot].stored.expect("checked: a stored form").words;
                 match how {
                     Out::Emit | Out::Work => joined.entry(slot).or_default().extend(words),
-                    Out::Scatter(Combine::Nearest, _) => {
-                        let mut keys = self.host_keys(slot);
-                        keys.resize(words.len() / size, 0);
-                        let (acc, best) = nearest.entry(slot).or_insert_with(|| (vec![0; words.len()], vec![0; keys.len()]));
-                        assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
-                        for (i, &k) in keys.iter().enumerate() {
-                            // Strictly nearer only: among equally near ones the earlier round's.
-                            if k > best[i] {
-                                best[i] = k;
-                                acc[i * size..(i + 1) * size].copy_from_slice(&words[i * size..(i + 1) * size]);
+                    Out::Scatter(combine, _) => {
+                        let mut keys = if combine.keyed() { self.host_keys(slot) } else { vec![] };
+                        keys.resize(if combine.keyed() { words.len() / size } else { 0 }, 0);
+                        let stated = (combine == Combine::Stated).then(|| self.native_combine(slot));
+                        match grids.entry(slot) {
+                            // The first round's grid is the join so far.
+                            std::collections::hash_map::Entry::Vacant(v) => {
+                                v.insert((words, keys));
+                            }
+                            std::collections::hash_map::Entry::Occupied(mut o) => {
+                                let (acc, best) = o.get_mut();
+                                let keys = combine.keyed().then_some((&keys[..], &mut best[..]));
+                                combine.join_words(size, acc, &words, keys, stated);
                             }
                         }
                     }
-                    Out::Scatter(Combine::Unique, _) => match joined.entry(slot) {
-                        std::collections::hash_map::Entry::Vacant(v) => {
-                            v.insert(words);
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut o) => {
-                            let acc = o.get_mut();
-                            assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
-                            for (a, w) in acc.chunks_mut(size).zip(words.chunks(size)) {
-                                if a.iter().all(|&x| x == 0) {
-                                    a.copy_from_slice(w);
-                                }
-                            }
-                        }
-                    },
                     Out::One | Out::Callable => unreachable!("not joined"),
                 }
             }
@@ -233,7 +222,7 @@ impl Program {
             let extent = self.slots[slot].extent;
             self.slots[slot] = super::Slot { native: None, held: vec![(d.e, d.buf, d.len)], extent };
         }
-        joined.extend(nearest.into_iter().map(|(slot, (words, _))| (slot, words)));
+        joined.extend(grids.into_iter().map(|(slot, (words, _))| (slot, words)));
         for (slot, words) in joined {
             // The joined value replaces every form of the last round's.
             self.slots[slot].held.clear();
@@ -252,6 +241,10 @@ impl Program {
             return false;
         }
         let words = self.plan.ports[slot].stored.expect("checked: a stored form").words;
+        if let Out::Scatter(Combine::Stated, _) = how {
+            let name = self.plan.ports[slot].stored.and_then(|s| s.combine).map_or("", |c| c.name);
+            panic!("the rounds of a scatter combined by `{name}`, as its type states, are not joined on a device: no back end joins a stated combine yet");
+        }
         let keys = match how {
             Out::Scatter(c, _) if c.keyed() => match self.take_keys(slot) {
                 Keys::Held(_, buf, _) => Some(buf),
@@ -299,12 +292,24 @@ impl Program {
                         Join::Nearest { from: &from, keys, into: &d.buf, best, count }
                     }
                     Combine::Unique => Join::Unique { from: &from, into: &d.buf, count },
+                    Combine::Stated => unreachable!("refused above"),
                 };
                 backend.join(join, words);
             }
             Out::One | Out::Callable => unreachable!("not joined"),
         }
         true
+    }
+
+    /// The native code of the combine `slot`'s type states, which its scatter is joined by on
+    /// the host: what an engine's extension holds of it ([`crate::ApiDecl::combines`]).
+    fn native_combine(&self, slot: usize) -> crate::NativeCombine {
+        let c = self.plan.ports[slot].stored.and_then(|s| s.combine).expect("refused when the node was made: a stated scatter's type states a combine");
+        let code = self.engines.iter().find_map(|e| match c.in_api(e.combines) {
+            Some(crate::CombineCode::Native(f)) => Some(f),
+            Some(crate::CombineCode::Text(_)) | None => None,
+        });
+        code.unwrap_or_else(|| panic!("no engine's extension holds native code of the combine `{}`, which the rounds join on the host", c.name))
     }
 
     /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.

@@ -100,6 +100,10 @@ pub struct ApiDecl {
     /// knows each type by: a node writing a type that states a form is refused in an API whose
     /// extension lacks it.
     pub forms: &'static [(&'static str, crate::FormCode)],
+    /// Its extension's code of the combines types state ([`crate::Element::COMBINE`]), by the
+    /// combine's name: a node scattering as its element's type states is refused in an API
+    /// whose extension lacks that type's combine.
+    pub combines: &'static [(&'static str, crate::CombineCode)],
 }
 
 /// Whether an API keeps builds on disk, to load them again. One that does keeps them under

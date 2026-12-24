@@ -20,8 +20,8 @@
 **What a function states.** Each function states what the system needs to drive and fuse it:
 its domain (what one call covers); how it reads each input (at its own index, at any index, or
 by calling); what it writes (its own state, one value at its own index, a scatter with a
-combine such as unique or nearest-wins, or items emitted); whether it is pure; and its device
-and API pairs. The list may grow when a technique needs more.
+combine such as unique, nearest-wins or the one its element's type states, or items emitted);
+whether it is pure; and its device and API pairs. The list may grow when a technique needs more.
 
 A function states what it reads, its own state included. One that writes its state without
 declaring that it reads it sets it from its declared reads alone, and the system relies on that:
@@ -32,6 +32,12 @@ that does read it undeclared.
   (the output's size the camera data carries: one element per pixel); the API gives every
   index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing
   but scatters; any other scatter may sit beside other writes (owner, 2026-11-30).
+- **◇** A scatter may combine as its element's type states. The type states its combine once,
+  naming no API: the combine's name, whether the order values land in changes the result, and
+  the element an index nothing lands on holds. Each API's extension holds the combine's code
+  under that name; a node scattering so in an API whose extension lacks it is refused, naming
+  the type and the API. The rounds join such a scatter by the same combine, earlier rounds first.
+  One more combine is one statement in a type and one entry in each API's extension.
 - A once-a-frame function has no index: it reads the whole of an input (and may index it by
   a counter of its own, an abstraction compilation removes); "at its own index" stated on
   one is a mismatch of facts (owner, 2026-11-30).

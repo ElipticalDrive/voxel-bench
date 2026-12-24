@@ -1541,3 +1541,110 @@ pub fn over_frame(name: &'static str, reads: &[usize], apis: (&'static str, &'st
         ..mr_core::FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: frame }))
     }
 }
+
+/// A planted count, its scatter combining by the sum of whole numbers (`u32 sum`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Count(pub u32);
+
+/// A planted weight, its scatter combining by the sum of floats (`f32 sum`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weight(pub f32);
+
+/// A planted element stating a combine no API's extension holds (`nowhere`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stray(pub u32);
+
+/// What a planted element of one word is.
+const PLANTED: mr_core::Category = mr_core::Category::new("planted", "A planted element of one word.");
+
+/// The [`Element`](mr_core::Element) of a planted type of one word, combined by `$combine`.
+macro_rules! one_word {
+    ($t:ident, $combine:literal, $to:expr, $from:expr) => {
+        impl mr_core::Element for $t {
+            const WORDS: usize = 1;
+            const TYPES: &'static [ApiType] = &[];
+            const CATEGORY: mr_core::Category = PLANTED;
+            const COMBINE: Option<mr_core::Combining> =
+                Some(mr_core::Combining { name: $combine, ordered: false, empty: &[0] });
+            #[inline]
+            fn write(&self, out: &mut Vec<u32>) {
+                out.push($to(self.0));
+            }
+            #[inline]
+            fn read(words: &[u32]) -> Self {
+                $t($from(words[0]))
+            }
+        }
+    };
+}
+one_word!(Count, "u32 sum", |v: u32| v, |w: u32| w);
+one_word!(Weight, "f32 sum", f32::to_bits, f32::from_bits);
+one_word!(Stray, "nowhere", |v: u32| v, |w: u32| w);
+
+/// Scalar code of a list of planted elements over a grid or of items (`Vec<T>`).
+pub mod elements {
+    use mr_core::Element;
+
+    pub const CODE: &str = concat!(module_path!(), "::{at, scattered}");
+
+    #[inline]
+    pub fn at<T>(v: &Vec<T>, i: usize) -> &T {
+        &v[i]
+    }
+
+    /// At each index what `f` says landed there, else the element of zero words.
+    #[inline]
+    pub fn scattered<T: Element>(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<T>) -> Vec<T> {
+        let zero = vec![0; T::WORDS];
+        (0..super::count(extent) as u32).map(|k| f(k).unwrap_or_else(|| T::read(&zero))).collect()
+    }
+}
+
+/// A port of a list of planted elements `T` (stating `T`'s combine), in the API `native`, its
+/// scalar code [`elements`]'.
+pub fn elements<T: mr_core::Element>(name: &'static str, native: &'static str) -> Port {
+    fn upload<T: mr_core::Element>(v: &Value) -> Vec<u32> {
+        let mut words = vec![];
+        v.downcast_ref::<Vec<T>>().expect("a list of its elements").iter().for_each(|e| e.write(&mut words));
+        words
+    }
+    fn download<T: mr_core::Element>(w: &[u32], _: Option<Value>, _: u32) -> Value {
+        Box::new(w.chunks(T::WORDS).map(T::read).collect::<Vec<T>>())
+    }
+    Port::of::<Vec<T>>(name)
+        .stored(Stored { combine: T::COMBINE, ..Stored::new(T::WORDS, upload::<T>, download::<T>) })
+        .code(native, elements::CODE)
+}
+
+/// Where `sum` puts `v`: index v % 8, as a count v and a weight v / 4.
+pub fn sum_of(v: u32) -> (u32, Count, Weight) {
+    (v % 8, Count(v), Weight(v as f32 / 4.0))
+}
+
+/// Over a grid, `v` read at its own index: each v into `count` and `weight` at [`sum_of`],
+/// summed as their types state.
+pub struct Sum;
+
+pub const SUM: &str = concat!(module_path!(), "::{sum}");
+
+#[inline]
+pub fn sum(_: &Sum, _: [u32; 2], _: [u32; 2], v: &u32, count: &mut Vec<(u32, f32, Count)>, weight: &mut Vec<(u32, f32, Weight)>) {
+    let (i, c, w) = sum_of(*v);
+    count.push((i, 0.0, c));
+    weight.push((i, 0.0, w));
+}
+
+impl DynNode for Sum {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let count = count(io.extent);
+        let (mut counts, mut weights) = (vec![Count(0); count], vec![Weight(0.0); count]);
+        for &v in v.iter().take(count) {
+            let (i, c, w) = sum_of(v);
+            counts[i as usize].0 += c.0;
+            weights[i as usize].0 += w.0;
+        }
+        io.put(0, counts);
+        io.put(1, weights);
+    }
+}

@@ -72,6 +72,7 @@ fn planted() -> (&'static str, ApiDecl) {
         open: mr_core::opener(|_| Err("planted: runs nowhere".into())),
         cache: Cache::Kept { list: planted_list, remove: planted_remove, clear: planted_clear },
         forms: &[],
+        combines: &[],
     };
     ("planted", api)
 }

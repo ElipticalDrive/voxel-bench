@@ -47,6 +47,46 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// it to each value written to an output of the type, fused or not, on every device; no
     /// component writes it, and every writer of the type counts as asking its knobs.
     const FORM: Option<&'static [(&'static str, f64)]> = None;
+    /// How values of the type landing on one index of a scatter combine, stated once with the
+    /// type, naming no API (`None`: it states none): what a scatter combined as its element's
+    /// type states ([`crate::Combine::Stated`]) does. The combine's code for each API stands in
+    /// that API's extension ([`crate::ApiDecl::combines`]), under the combine's name.
+    const COMBINE: Option<Combining> = None;
+}
+
+/// A combine stated by an element's type ([`Element::COMBINE`]): what the system sees of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Combining {
+    /// The name the APIs' extensions state its code under ([`crate::ApiDecl::combines`]).
+    pub name: &'static str,
+    /// Whether the order the values land in changes the result (an associative combine that
+    /// does not commute): those of one call land in the order written, the rounds' in the order
+    /// run. Where no order is kept, one that does is refused.
+    pub ordered: bool,
+    /// The words of the element an index nothing lands on holds: combined with any value, that
+    /// value.
+    pub empty: &'static [u32],
+}
+
+/// An API's code of a combine ([`Combining`]), in the API's extension.
+#[derive(Clone, Copy, Debug)]
+pub enum CombineCode {
+    /// Text, in the API's own terms.
+    Text(&'static str),
+    /// A function combining into one element's words (the earlier value) another's (the later).
+    Native(NativeCombine),
+}
+
+/// A native combine's code: combines into one element's words (the earlier value) another's
+/// (the later one landing on the same index).
+pub type NativeCombine = fn(&mut [u32], &[u32]);
+
+impl Combining {
+    /// The code of it in `combines` (an API's extension, [`crate::ApiDecl::combines`]), if
+    /// stated.
+    pub fn in_api(&self, combines: &[(&'static str, CombineCode)]) -> Option<CombineCode> {
+        combines.iter().find(|c| c.0 == self.name).map(|c| c.1)
+    }
 }
 
 /// An API's code of the form of a type ([`Element::FORM`]), in the API's extension.
@@ -152,6 +192,9 @@ pub struct Stored {
     pub input_knobs: &'static [InputKnob],
     /// The form each value written to a port of the type is put in ([`Form`]); `None`: none.
     pub form: Option<Form>,
+    /// How values of the type landing on one index of a scatter combine where it says
+    /// ([`Element::COMBINE`]); `None`: the type states none.
+    pub combine: Option<Combining>,
     /// A value's elements, for a dynamic form the system makes reading them one per index
     /// ([`crate::derive`]); `None`: not read so.
     pub elements: Option<crate::derive::Elements>,
@@ -263,7 +306,7 @@ impl Stored {
         upload: fn(&Value) -> Vec<u32>,
         download: fn(&[u32], Option<Value>, u32) -> Value,
     ) -> Stored {
-        Stored { words, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, elements: None, collect: None }
+        Stored { words, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None, elements: None, collect: None }
     }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {

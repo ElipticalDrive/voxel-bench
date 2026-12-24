@@ -17,5 +17,6 @@ pub fn api() -> ApiDecl {
         open: mr_core::opener(|_| Ok(Box::new(Probe))),
         cache: Cache::None("it builds nothing"),
         forms: &[],
+        combines: &[],
     }
 }

@@ -488,7 +488,7 @@ T22 p  must   "a split type states how far a piece reads into its neighbours, wh
 ## Nodes
 enum Access = OwnIndex | AnyIndex | ByCall | ..
 enum Write = OwnState | OneAtOwnIndex | Scatter | Emit | ..
-enum Combine = Unique | Nearest | ..
+enum Combine = Unique | Nearest | Stated | ..
 enum Need = Always | Optional | OneOfGroup
 rel loops(Function), bounded(Function), ends(Any), pure(Function)
 rel connected(Input), reads(Function, Input, Access), writes(Function, Write)
@@ -534,6 +534,7 @@ N7a p  must   all f: Function | writes(f, Scatter) => "the API gives every index
 N7b p  may    all f: Function | writes(f, Scatter) => "f runs several times per call"
 N7c o:11-30 never "a function whose scatter's API runs it several times per call writes anything but scatters"   -- any other scatter may sit beside other writes
 N7d o:11-30 is "a once-a-frame function has no index: it reads the whole of an input; 'at its own index' stated on one is a mismatch of facts"
+N7e p  must   all f: Function | combine(f) = Stated => "the element's type states the combine once (name, ordered or not, empty element), naming no API; each API's extension holds its code by name; a node scattering so where it lacks it is refused, naming the type and the API"
 
 # Work that creates work
 N8  o  must   all n: Node | emits_work(n) => "the work is returned to the caller, which decides whether to call again"

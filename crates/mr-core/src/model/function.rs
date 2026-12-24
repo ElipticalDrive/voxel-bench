@@ -109,6 +109,10 @@ pub enum Combine {
     /// Each index is written at most once (by one call, once); an index nothing lands on holds
     /// the empty value.
     Unique,
+    /// As the element's type states ([`crate::Element::COMBINE`]): every value landing on an
+    /// index combined into it by the type's combine, in the order they land where it is ordered;
+    /// an index nothing lands on holds the combine's empty element.
+    Stated,
 }
 
 impl Combine {
@@ -117,7 +121,47 @@ impl Combine {
     pub fn keyed(self) -> bool {
         match self {
             Combine::Nearest => true,
-            Combine::Unique => false,
+            Combine::Unique | Combine::Stated => false,
+        }
+    }
+    /// Joins `from`, a later grid of the scatter (elements of `size` words), into `into`, the
+    /// join so far of earlier ones of the same extent, by this combine: unique, each index
+    /// nothing landed on so far (all its words zero) taken from `from`; nearest wins, each index
+    /// whose key in `keys` (`from`'s, then the join's, one per index) is strictly nearer, with
+    /// its key (among equally near ones the earlier); stated, each index combined by `stated`,
+    /// the native code of the type's combine ([`crate::CombineCode::Native`]). Keys and that code
+    /// are asked only by the combine that needs them.
+    pub fn join_words(
+        self,
+        size: usize,
+        into: &mut [u32],
+        from: &[u32],
+        keys: Option<(&[u32], &mut [u32])>,
+        stated: Option<crate::NativeCombine>,
+    ) {
+        assert_eq!(into.len(), from.len(), "a scatter's grid changed size between the grids joined");
+        let pairs = into.chunks_mut(size).zip(from.chunks(size));
+        match self {
+            Combine::Unique => {
+                for (a, w) in pairs.filter(|(a, _)| a.iter().all(|&x| x == 0)) {
+                    a.copy_from_slice(w);
+                }
+            }
+            Combine::Nearest => {
+                let (keys, best) = keys.expect("a nearest-wins join is given its keys");
+                for ((a, w), (&k, b)) in pairs.zip(keys.iter().zip(best.iter_mut())) {
+                    if k > *b {
+                        *b = k;
+                        a.copy_from_slice(w);
+                    }
+                }
+            }
+            Combine::Stated => {
+                let op = stated.expect("a stated join is given the code of its combine");
+                for (a, w) in pairs {
+                    op(a, w);
+                }
+            }
         }
     }
 }

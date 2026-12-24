@@ -63,6 +63,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         measure: mr_core::measure_of::<T>(),
         fields: T::FIELDS,
         form: T::FORM.map(|knobs| mr_core::Form { name: T::SHARED.unwrap_or(std::any::type_name::<T>()), apply: form::<T>, knobs }),
+        combine: T::COMBINE,
         elements: Some(elements::<T>),
         collect: Some(collected::<T>),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)

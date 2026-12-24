@@ -264,6 +264,7 @@ fn api() -> ApiDecl {
         open: mr_core::opener(|_| Ok(Box::new(Host))),
         cache: Cache::None("a test's"),
         forms: &[("weight", FormCode::Native(cap))],
+        combines: &[],
     }
 }
 
