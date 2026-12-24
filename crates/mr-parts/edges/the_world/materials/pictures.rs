@@ -38,9 +38,9 @@ mod tests;
 
 pub use crate::featured::TEXTURES;
 
-/// The name of the texture used as data ([`Textures::datum`]) that describes the share of light
-/// a material lets through on a face: red, green and blue each the share of that colour, kept
-/// within 0 to 1 by its readers; a face it maps no texture on lets nothing through.
+/// The name of the texture used as data ([`Textures::datum`]) that refines the share of light
+/// a material lets through on a face, by the rule of [`super::transmission`]: red, green and blue
+/// each a factor of that colour's share, 0 to 1; a face it maps no texture on is not refined.
 pub const TRANSMISSION: &str = "transmission";
 
 /// [`TEXTURES`] as a member of the set of features a node is made with (`crate::featured`):
@@ -349,8 +349,8 @@ const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "
 /// The one word of an item (what it means is stated by its place in the list).
 const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
 
-/// Textures use textures where a face is mapped, and transparency where a face is mapped the
-/// share of light it lets through ([`TRANSMISSION`]).
+/// Textures use textures where a face is mapped, and transparency where a face is mapped a
+/// texture refining the light let through ([`TRANSMISSION`]).
 pub(crate) fn uses() -> crate::Uses {
     let features = |words: &[u32]| -> Vec<&'static str> {
         let t = Textures::of(words);

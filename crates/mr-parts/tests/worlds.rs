@@ -6,7 +6,7 @@
 //! features its value uses requested and those the program lacks left out, said by name (what an
 //! edge carries to a device is tests/joints.rs').
 //! Transparency, which the general program lacks, runs through the program shading through
-//! surfaces letting light through, on every world using it.
+//! surfaces letting light through, on every world using it, with textures and without.
 use std::collections::BTreeSet;
 
 use mr_core::{Builds, Graph, Options, Program};
@@ -92,10 +92,10 @@ fn requesting(g: &Graph, uses: &BTreeSet<&'static str>) -> (Graph, Vec<&'static 
     (made, uses.iter().copied().filter(|f| !supported.contains(f)).collect())
 }
 
-/// Why [`FRAMES`] frames of `g` fed world `name` at `settings` do not run, every output holding
-/// something; `None`: they do.
-fn runs(name: &str, settings: &[(&str, f64)], g: &Graph) -> Option<String> {
-    let run = || -> Result<(), String> {
+/// The words of the first output of each of [`FRAMES`] frames of `g` fed world `name` at
+/// `settings`, every output holding something; else why not.
+fn shown(name: &str, settings: &[(&str, f64)], g: &Graph) -> Result<Vec<Vec<u32>>, String> {
+    let run = || -> Result<Vec<Vec<u32>>, String> {
         let options = Options { builds: Builds::Wait, ..Options::default() };
         let program = Program::compile_with(g, &mr_parts::library(), options).map_err(|e| mr_core::compile::said(&e))?;
         let mut fed = mr_parts::Fed::with(program, name)?;
@@ -104,15 +104,22 @@ fn runs(name: &str, settings: &[(&str, f64)], g: &Graph) -> Option<String> {
             fed.feeder.set(&input, setting, *value)?;
         }
         mr_parts::set_size(&mut fed, SIZE)?;
+        let mut frames = vec![];
         for f in 0..FRAMES {
             let out = fed.frame().map_err(|e| format!("frame {f}: {e}"))?;
             if let Some(o) = out.iter().find(|o| o.words.is_empty()) {
                 return Err(format!("frame {f}: output `{}` holds nothing", o.name));
             }
+            frames.push(out[0].words.to_vec());
         }
-        Ok(())
+        Ok(frames)
     };
-    run().err().map(|e| format!("{name} at {settings:?}: {e}"))
+    run().map_err(|e| format!("{name} at {settings:?}: {e}"))
+}
+
+/// Why [`shown`] gives nothing; `None`: it does.
+fn runs(name: &str, settings: &[(&str, f64)], g: &Graph) -> Option<String> {
+    shown(name, settings, g).err()
 }
 
 #[test]
@@ -150,4 +157,17 @@ fn every_world_using_transparency_runs_through_the_program_showing_it() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Transparency needs no textures: with none requested, every world using it is still seen
+/// through (its picture is not the one of every surface opaque), the share its materials'
+/// number states.
+#[test]
+fn a_pane_without_textures_shows_what_is_behind_it() {
+    let _keep = mr_core::Keep::new();
+    let g = mr_testing::graph(THROUGH);
+    for (world, w) in mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")) {
+        let uses = |names: &[&'static str]| shown(world, w.small, &requesting(&g, &names.iter().copied().collect()).0).unwrap_or_else(|e| panic!("{e}"));
+        assert!(uses(&["lighting", "transparency"]) != uses(&["lighting"]), "{world}: opaque without textures");
+    }
 }

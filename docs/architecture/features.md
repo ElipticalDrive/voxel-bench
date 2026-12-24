@@ -36,6 +36,9 @@
   property of a material as well as an image mapped on a block's face. The share of light a
   material lets through is a plain number of the material, which a texture may refine, so
   transparency needs no textures (owner, 2026-12-23).
+  **◇** What passes is the number times the texture's share, per colour, so a coloured pane
+  colours the light; where no texture is mapped it is the number. A ray towards a light is
+  reduced by what each surface it meets lets through, as the eye's is.
   Every mesh states coordinates into the same map for each corner of its triangles, never
   optional (owner, 2026-12-08). Textures on meshes are a feature of their own (owner,
   2026-12-07): the coordinates are a part of the triangles type held only with that feature;

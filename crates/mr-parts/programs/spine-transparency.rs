@@ -31,6 +31,7 @@ impl Build for Renderer {
         shade.read("sky", world);
         shade.read("lights", world);
         shade.read("pictures", world);
+        shade.read("transmission", world);
         shade.read("camera", cam.out("camera"));
         shade.read("query", cells.out("query"));
         shade.read("view", view);

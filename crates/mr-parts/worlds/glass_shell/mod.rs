@@ -1,9 +1,9 @@
 //! A world of panes letting light through around solid blocks: a cube of `size` cells a side of
 //! material 1 (solid), wrapped in a shell one cell thick of material 2 (panes). Material 1 shows a
-//! 4 by 4 checker on every side; material 2 its flat colour, and names as data the texture
-//! `transmission` of the map, the share of light it lets through (a 2 by 2 picture: a little more
-//! green than red and blue at the top, less at the bottom). Its world changes: first the whole
-//! world as changes from an empty one; after that, `edits` cells a value, chosen by `seed` and the
+//! 4 by 4 checker on every side; material 2 its flat colour, letting 7/8 of the light
+//! through, times what the texture `transmission` of the map says (a 2 by 2 picture: all of the
+//! green and a little less of red and blue at the top, less at the bottom).
+//! Its world changes: first the whole world as changes from an empty one; after that, `edits` cells a value, chosen by `seed` and the
 //! value's number. How it ideally looks, the same every value: the colours and pictures of its
 //! materials, its lights and sky.
 
@@ -51,10 +51,11 @@ impl Coloured for Shape {
 
 impl Pictured for Shape {
     /// Picture 0: a 4 by 4 checker of white and dark red, material 1's on every side; 1: the
-    /// share material 2 lets through, 2 by 2, named `transmission` on every side of material 2.
+    /// factor of the light material 2 lets through, 2 by 2, named `transmission` on
+    /// every side of it.
     fn pictures() -> Textures {
         let checker = (0..16).map(|i| if (i % 4 + i / 4) % 2 == 0 { [1.0, 1.0, 1.0] } else { [0.5, 0.1, 0.1] }).collect();
-        let share = vec![[0.75, 0.875, 0.75], [0.75, 0.875, 0.75], [0.5, 0.625, 0.5], [0.5, 0.625, 0.5]];
+        let share = vec![[0.875, 1.0, 0.875], [0.875, 1.0, 0.875], [0.5, 0.75, 0.5], [0.5, 0.75, 0.5]];
         let pictures = [Picture { size: [4, 4], texels: checker }, Picture { size: [2, 2], texels: share }];
         let transmission: &[[Option<u32>; 6]] = &[[None; 6], [Some(1); 6]];
         Textures::packed_with(&pictures, &[[Some(0); 6], [None; 6]], &[(pictures::TRANSMISSION, transmission)])
@@ -77,7 +78,7 @@ const SETTINGS: &[(&str, f64, &str)] = &[
 /// The solid cube in its shell of panes as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::edges::the_world::world::<Shape>(
-        "A solid cube of size cells a side in a shell of panes letting through the share of light their texture transmission describes; then `edits` cells a value. Colours, a picture, a sky and side lights.",
+        "A solid cube of size cells a side in a shell of panes letting through 7/8 of the light, less where their texture transmission says so; then `edits` cells a value. Colours, a picture, a sky and side lights.",
         SETTINGS,
     )
 }
@@ -86,4 +87,6 @@ impl crate::edges::the_world::Own for Shape {
     const SMALL: &'static [(&'static str, f64)] = &[("size", 1.0)];
     const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
     const PICTURES: crate::NewFeed = pictures::feed::<Shape>;
+    /// Material 1 opaque, material 2 letting 7/8 through.
+    const TRANSMISSION: &'static [f32] = &[0.0, 0.875];
 }

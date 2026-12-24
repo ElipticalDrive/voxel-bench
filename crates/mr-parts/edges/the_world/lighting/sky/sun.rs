@@ -37,12 +37,13 @@ pub fn point(at: [f32; 3], n: [f32; 3]) -> [f32; 3] {
 /// The colour of a hit of colour `c` oriented `n` at point `p`, under the sky's light `l` of
 /// which the share `open` of the side's light reaches it (1 where nothing occludes it) and
 /// `lights`: c side open plus, per light, c times its [`lights::strength`] at `p` times
-/// n . d times its share seen `seen(light, d)` (0 to 1), d its [`lights::toward`] from `p`,
+/// n . d times its share seen per colour `seen(light, d)` (each 0 to 1), d its
+/// [`lights::toward`] from `p`,
 /// asked only where n . d is above 0; all terms summed exactly and rounded once
 /// ([`crate::mean::Exact`]: in any order, so a light facing away adds nothing).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32; 3], mut seen: impl FnMut(&Light, Vec3) -> f32) -> Rgb {
+pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32; 3], mut seen: impl FnMut(&Light, Vec3) -> Vec3) -> Rgb {
     let side = l.side(n);
     let mut sums = [crate::mean::Exact::default(); 3];
     (0..3).for_each(|k| sums[k].add(c[k] * side * open, 1));
@@ -50,9 +51,9 @@ pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32;
         let d = lights::toward(light, p);
         let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
         if facing > 0.0 {
-            let direct = facing * seen(light, d);
+            let direct = seen(light, d).map(|share| facing * share);
             let s = lights::strength(light, p);
-            (0..3).for_each(|k| sums[k].add(c[k] * s[k] * direct, 1));
+            (0..3).for_each(|k| sums[k].add(c[k] * s[k] * direct[k], 1));
         }
     }
     Rgb(sums.map(|e| e.sum()))
@@ -62,7 +63,7 @@ pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32;
 /// `seen(point, light, d)`.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light], mut seen: impl FnMut([f32; 3], &Light, Vec3) -> f32) -> Rgb {
+pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light], mut seen: impl FnMut([f32; 3], &Light, Vec3) -> Vec3) -> Rgb {
     let origin = point(at(ray, t), n);
     lit(c, n, l, 1.0, list, origin, |light, d| seen(origin, light, d))
 }
@@ -76,7 +77,8 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the
 /// side's light) and
 /// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32` (a light's
-/// share seen, asked only where n . d is above 0). It holds `crate::mean`'s WGSL (the terms
+/// share seen, asked only where n . d is above 0; one number, no node's WGSL seeing through
+/// surfaces). It holds `crate::mean`'s WGSL (the terms
 /// summed by `$self.exact_add`, `$self.exact_sum`). With the feature `textures` (pictures on
 /// the node's port `pictures`, its hits holding their place) the material's colour is the
 /// surface's colour by the node's own `$self.surface(h, c)` (`materials::seen_wgsl!`, which the

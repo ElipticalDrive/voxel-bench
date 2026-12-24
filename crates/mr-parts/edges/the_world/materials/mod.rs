@@ -9,6 +9,7 @@ mod seen;
 pub use seen::Seen;
 pub(crate) use seen::{level_texel_wgsl, seen_code, seen_holdings, seen_ports, seen_reads, seen_wgsl};
 pub(crate) mod sheet;
+pub mod transmission;
 
 use std::sync::Arc;
 
@@ -20,17 +21,19 @@ pub(crate) struct Materials;
 const PARTS: &[TypePart] = &[
     TypePart { name: "colours", doc: "the colour of each material", needs: &[] },
     TypePart { name: "pictures", doc: "the texture map and each block face's texture in it", needs: &[] },
+    TypePart { name: "transmission", doc: "the share of light each material lets through, times its texture's where it maps one, per colour", needs: &[] },
 ];
 
 fn variant(held: u32) -> Port {
     match held {
         1 => port(""),
         2 => pictures::port(""),
-        _ => Port::of::<Materials>("").category(Category::new("world materials", "The materials' colours and their pictures.")),
+        4 => transmission::port(""),
+        _ => Port::of::<Materials>("").category(Category::new("world materials", "The materials' colours, their pictures and the light they let through.")),
     }
 }
 
-/// The materials as the world's member: a type of members, `colours` and `pictures`.
+/// The materials as the world's member: its members `colours`, `pictures` and `transmission`.
 pub fn members() -> Port {
     variant(0).parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] })
 }
@@ -52,10 +55,10 @@ pub trait Coloured {
 }
 
 /// The materials of a world stating `W` of its own, as their members' values: their colours
-/// ([`feed`]) and their pictures.
+/// ([`feed`]), their pictures and the light they let through ([`transmission::feed`]).
 pub fn member<W: super::Own>(path: &str) -> Option<crate::NewFeed> {
     let colours = |p: &str| crate::feed::leaf(p, feed::<W>);
-    crate::feed::member(path, PARTS, &[colours, |p| crate::feed::leaf(p, W::PICTURES)])
+    crate::feed::member(path, PARTS, &[colours, |p| crate::feed::leaf(p, W::PICTURES), |p| crate::feed::leaf(p, transmission::feed::<W>)])
 }
 
 /// The colours of a [`Coloured`] world's materials, each value.

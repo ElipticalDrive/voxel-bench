@@ -65,7 +65,7 @@ fn places_drawn_wrongly_are_caught_against_the_true_fraction() {
     let truth = seen_fraction(&roof, [0.0; 3], &light(RADIUS));
     let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + BOUND;
     let mean = |place: &dyn Fn([u32; 2], u32) -> [i32; 2]| {
-        let sum: f64 = (0..m).map(|i| sampled(&roof, [0.0; 3], &light(RADIUS), rays, true, |k| place([i % 64, i / 64], k))).sum();
+        let sum: f64 = (0..m).map(|i| sampled(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), rays, true, |k| place([i % 64, i / 64], k))[0]).sum();
         sum / f64::from(m)
     };
     let right = mean(&sun::place);
@@ -126,7 +126,7 @@ fn an_area_light_is_seen_across_its_square() {
     let truth = seen_fraction(&roof, [0.0; 3], &square());
     assert!((truth - 0.9375).abs() <= 2.0 * SQUARE, "the corner beyond 0.5: {truth}");
     let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + 2.0 * SQUARE;
-    let sum: f64 = (0..m).map(|i| sampled(&roof, [0.0; 3], &square(), rays, true, |k| lights::Shape::Square.place([i % 64, i / 64], k))).sum();
+    let sum: f64 = (0..m).map(|i| sampled(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), rays, true, |k| lights::Shape::Square.place([i % 64, i / 64], k))[0]).sum();
     let mean = sum / f64::from(m);
     assert!((mean - truth).abs() <= limit, "the square's places: mean {mean}, true {truth}, limit {limit}");
 }

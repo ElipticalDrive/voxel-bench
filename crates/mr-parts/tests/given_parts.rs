@@ -97,7 +97,7 @@ fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> Graph {
         rays.read("query", cells.out("query"));
         rays.read("view", view);
         shade.read("hits", rays.out("hits"));
-        for part in ["materials", "sky", "lights", "pictures"] {
+        for part in ["materials", "sky", "lights", "pictures", "transmission"] {
             shade.read(part, world);
         }
         shade.read("camera", cam.out("camera"));

@@ -9,9 +9,11 @@
 //! one ray along d, the shading of one shadow ray bit for bit. With the feature `transparency`
 //! (scalar only; its WGSL lacks it): front to back along the camera's ray, each surface met so
 //! shaded, weighted by the share of light the surfaces before it let through and by the share it
-//! does not let through itself (`sunlit_shading::through`: the texture `transmission` of the
-//! world's map its material names, only with textures), the query asked again behind each, up
-//! to `layers` surfaces (a knob); without it, the first surface alone. Scalar by its
+//! does not let through itself (`sunlit_shading::through`: its material's number, refined by
+//! its texture with textures, `materials::transmission`), the query asked again behind each, up
+//! to `layers` surfaces (a knob); and each shadow ray so goes on through the surfaces it meets,
+//! bringing the product of the shares they let through (`sunlit_shading::seen`), exactly summed.
+//! Without it, the first surface alone, every surface stopping a shadow ray. Scalar by its
 //! node object (its query read as one of plain hits) and built together by its element function
 //! (per holding of its hits and of its query); WGSL calling the query as primary rays do.
 
@@ -19,52 +21,51 @@ use crate::edges::{
     camera::Camera,
     field,
     the_world::lighting::{lights::{self, Extended, Light}, sky::{self, sun, Lights}},
-    the_world::materials,
+    the_world::materials::{self, transmission},
     ray_query::{self, Hit, Orientation, RayQuery, Set},
 };
-use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
+use crate::nodes::sunlit_shading::{self, Inputs, Panes, Transparent};
 use mr_core::{Members, Component, DynNode, Io, Ray};
 use crate::image::Rgb;
 
 /// The most rays per hit.
 const MOST: u32 = 16;
 
-/// The share of `light` seen from `origin` along `d` at pixel `px` by `rays` rays across its
-/// extent where `across` (made with the feature `extent`), else by one ray along `d`, by a query
-/// of hits holding `I`.
+/// The share of `light` seen from `origin` along `d` at pixel `px`, per colour, by `rays` rays
+/// across its extent where `across` (made with the feature `extent`), else by one ray along `d`,
+/// by a query of hits holding `I`, through `panes` where given.
 #[allow(clippy::too_many_arguments)]
-fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32, across: bool) -> f32 {
+fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+    query: &Q, panes: Option<&Panes<B>>, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32, across: bool,
+) -> [f32; 3] {
+    let one = || sunlit_shading::seen(query, panes, origin, light, 1, |_| d);
     if !across {
-        return sunlit_shading::shadow(query, origin, light, d);
+        return one();
     }
     let (u, v) = lights::extent(light, origin);
     if u.iter().chain(&v).all(|&c| c == 0.0) {
-        return sunlit_shading::shadow(query, origin, light, d);
+        return one();
     }
-    let reach = lights::reach(light, origin);
-    let free = (0..rays)
-        .filter(|&i| {
-            let [a, b] = lights::shape(light).place(px, i);
-            let (x, y) = (a as f32 * (1.0 / sun::HALF as f32), b as f32 * (1.0 / sun::HALF as f32));
-            let dir = [0, 1, 2].map(|k| d[k] + (x * u[k] + y * v[k]));
-            query.cast(&Ray { origin, dir }, reach).is_none()
-        })
-        .count();
-    free as f32 / rays as f32
+    sunlit_shading::seen(query, panes, origin, light, rays, |i| {
+        let [a, b] = lights::shape(light).place(px, i);
+        let (x, y) = (a as f32 * (1.0 / sun::HALF as f32), b as f32 * (1.0 / sun::HALF as f32));
+        [0, 1, 2].map(|k| d[k] + (x * u[k] + y * v[k]))
+    })
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, by a query of hits holding `I` (none
-/// of its parts read), each light across its extent where `across`.
+/// of its parts read), each light across its extent where `across`, through `panes` where given.
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: materials::Seen,
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q,
+    panes: Option<&Panes<B>>, pics: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = pics.surface(h, list);
-    sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, o, li, d, px, rays, across))
+    sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, panes, o, li, d, px, rays, across))
 }
 
 /// The same per pixel, in WGSL: the side's light unoccluded, each light seen by the share of
@@ -131,23 +132,25 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     query: &Q,
     f: F,
     seen: materials::Seen,
+    shares: Option<&transmission::Value>,
 ) -> Rgb {
-    let (across, behind) = (f.holds::<Extended>(), f.holds::<Transparent>().then_some(query));
-    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, seen.textures(), sunlit_shading::OFFSET, node.layers, |h, ray| {
-        shade(h, ray, px, node.rays, across, list, l, ls, query, seen)
+    let (across, panes) = (f.holds::<Extended>(), Panes::of(query, shares, &seen, node.layers));
+    let c = sunlit_shading::through(h, &cam.ray(px, extent), panes.as_ref(), |h, ray| {
+        shade(h, ray, px, node.rays, across, list, l, ls, query, panes.as_ref(), seen)
     });
     Rgb(c.0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [extent: Extended, transparency: Transparent]);
+    []; [extent: Extended, transparency: Transparent => ref shares: &transmission::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let (rays, layers, across) = (self.rays, self.layers, self.features.holds::<Extended>());
         sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
-            sunlit_shading::through(h, ray, i.behind, i.seen.textures(), sunlit_shading::OFFSET, layers, |h, ray| {
-                shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.seen)
+            let panes = i.panes(layers);
+            sunlit_shading::through(h, ray, panes.as_ref(), |h, ray| {
+                shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, panes.as_ref(), i.seen)
             })
         });
     }
@@ -158,7 +161,7 @@ pub fn component() -> Component {
         inputs: sunlit_shading::ports_through(sky::lit::port("sky"), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.iter().cloned().chain([sunlit_shading::layers_knob()]).collect(),
-        functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
+        functions: vec![sunlit_shading::function_through(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
             ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [extent, transparency])),
@@ -168,8 +171,9 @@ pub fn component() -> Component {
         // and the query's t by another formula), which a point light's inverse-square term
         // amplifies: 105 steps seen (light_mix, NVIDIA), 172 on llvmpipe, a direction light's
         // term exact. With transparency its front-to-back sums in f32 differ from the
-        // reference's back-to-front ones in f64, by up to 2 steps
-        // through the surfaces any walk meets behind one another.
+        // reference's back-to-front ones in f64, and the products of the shares its shadow rays
+        // pass from the reference's in f64, by up to 2 steps together through the surfaces any
+        // walk meets behind one another.
         loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 172)]),
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",

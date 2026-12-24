@@ -65,7 +65,7 @@ fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 /// oriented `n`, its point moved off the face, and that point.
 fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], query: &Q) -> (Rgb, [f32; 3]) {
     let origin = sun::point(at, n);
-    (sun::lit(c, n, l, 1.0, ls, origin, |li, d| sunlit_shading::shadow(query, origin, li, d)), origin)
+    (sun::lit(c, n, l, 1.0, ls, origin, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3]), origin)
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
@@ -151,7 +151,7 @@ pub fn component() -> Component {
         inputs: sunlit_shading::ports(sunlit_shading::hits(), sunlit_shading::effect(sky::lit::port("sky"), BOUNCES)),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: sky::knobs::BOUNCES.to_vec(),
-        functions: sunlit_shading::drawing(vec!["scalar"]),
+        functions: sunlit_shading::drawing(sunlit_shading::function(vec!["scalar"])),
         code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [bounces]))],
         meta: &[("is", "technique")],
         ..Component::new(

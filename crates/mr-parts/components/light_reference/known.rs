@@ -11,7 +11,7 @@ use crate::edges::{
     camera_data::View,
     field::{self, Field},
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, Material, pictures::{self, Textures}},
+    the_world::materials::{self, Material, pictures::{self, Textures}, transmission},
     ray_query::{self, Full, Hit, RayQuery},
     the_world::lighting::lights::{self, Light},
 };
@@ -47,7 +47,7 @@ fn case(name: &'static str, bounces: bool, hits: Vec<Hit<Full>>, colours_out: Ve
     let hits = crate::edges::ray_query::laid::of(&hits);
     let list: materials::Value = Arc::new(vec![Material { colour: *ONE }]);
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
-    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![SUN]) as lights::Value), given(cam), given(query), given(Arc::new(Textures::default()) as pictures::Value), None];
+    let inputs = vec![given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(vec![SUN]) as lights::Value), given(cam), given(query), given(Arc::new(Textures::default()) as pictures::Value), None, given(Arc::new(vec![]) as transmission::Value)];
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
 

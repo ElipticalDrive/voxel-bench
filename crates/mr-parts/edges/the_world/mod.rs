@@ -1,8 +1,9 @@
 //! The world, as the program around a graph feeds it: one value in three parts, each a member
 //! held as a value of its own ([`mr_core::Parts::members`]) and given only where a node reads
 //! it: `geometry` (this frame's changes to the cells, [`geometry`]), `materials` (the colours
-//! of the materials, and their pictures where textures are read: [`materials`]) and `lighting`
-//! (the sky and its light, and its lights: [`lighting`]). A node reads a part as `PART`, a part of
+//! of the materials, their pictures where textures are read, and the light they let through where
+//! transparency is: [`materials`]) and `lighting` (the sky and its light, and its lights:
+//! [`lighting`]). A node reads a part as `PART`, a part of
 //! a part as `PART.SUB` ([`Port::reads`]).
 pub mod geometry;
 pub mod lighting;
@@ -18,7 +19,7 @@ impl mr_core::structure::Holds<lighting::sky::Lights> for World {}
 
 const PARTS: &[TypePart] = &[
     TypePart { name: "geometry", doc: "this frame's changes to the cells, the whole world first", needs: &[] },
-    TypePart { name: "materials", doc: "the materials' colours, and their pictures", needs: &[] },
+    TypePart { name: "materials", doc: "the materials' colours, their pictures and the light they let through", needs: &[] },
     TypePart { name: "lighting", doc: "the sky and its light, and the lights", needs: &[] },
 ];
 
@@ -43,14 +44,15 @@ pub fn port(name: &'static str) -> Port {
 
 /// The world's generators ([`generators`]), each giving one member part; per part, the one
 /// covering most first: the geometry (random cells, growing and shrinking), the colours, the
-/// pictures, the sky (a random one before a day's), the lights (a day's sun with a direction
-/// and a point light, before the sun alone and a random sun) and the media (of every shape,
+/// pictures, the light let through, the sky (a random one before a day's), the lights (a day's
+/// sun with a direction and a point light, before the sun alone and a random sun) and the media (of every shape,
 /// before one filling all of space). `stated_cells` is for tests planting a world by its knobs,
 /// no check's input.
 const GENERATORS: &[&str] = &[
     "random_changes",
     "random_materials",
     "random_pictures",
+    "random_transmission",
     "random_lights",
     "day_lights",
     "light_mix",
@@ -68,6 +70,9 @@ pub trait Own: materials::Coloured + lighting::sky::Lighting + Sized + 'static {
     const GEOMETRY: crate::NewFeed;
     /// Its pictures: by default each material's made from its colour.
     const PICTURES: crate::NewFeed = materials::patterned::feed::<Self>;
+    /// The share of light materials 1, 2, ... let through ([`materials::transmission`]): by
+    /// default none, every material opaque.
+    const TRANSMISSION: &'static [f32] = &[];
     /// Its media ([`lighting::media`]): by default none.
     const MEDIA: &'static [lighting::media::Medium] = &[];
     /// Its settings for a test running it whole at a small size ([`crate::World::small`]): by
@@ -94,9 +99,10 @@ pub fn world<W: Own>(doc: &'static str, settings: &'static [(&'static str, f64, 
 }
 
 /// What its members' values use: the sky lighting, lights of a size their extent, pictures
-/// textures (and transparency where one names the share of light let through), media media.
+/// textures (and transparency where one refines the light let through), a material letting light
+/// through transparency, media media.
 pub fn uses() -> Vec<crate::Uses> {
-    vec![lighting::sky::uses(), lighting::lights::uses(), materials::pictures::uses(), lighting::media::uses()]
+    vec![lighting::sky::uses(), lighting::lights::uses(), materials::pictures::uses(), materials::transmission::uses(), lighting::media::uses()]
 }
 
 /// Textures are shown as a sheet of the materials' faces ([`materials::sheet`]).

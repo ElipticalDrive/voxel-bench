@@ -46,7 +46,7 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Light, query: &Q)
     }
     let n = h.part::<Orientation>();
     let c = materials::colour(&LIST, h.material);
-    sun::shade(c, n, h.t, ray, &LIGHTS, &[*sun], |origin, _, dir| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { 1.0 } else { 0.0 })
+    sun::shade(c, n, h.t, ray, &LIGHTS, &[*sun], |origin, _, dir| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { [1.0; 3] } else { [0.0; 3] })
 }
 
 /// The surface as one shadow ray shows it ([`one_ray`]) seen through a medium of `density`

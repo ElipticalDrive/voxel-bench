@@ -9,7 +9,8 @@
 //! (percentage closer soft shadows: Fernando, SIGGRAPH 2005 sketches); a light of no extent, or
 //! made without the feature: `filter` texels wide. Only the first surface is shaded (no
 //! transparency). Lossy by design (lossy: a texel's one depth stands for all it covers, where
-//! the reference casts a ray per hit).
+//! the reference casts a ray per hit; and a depth has no way on through a surface letting light
+//! through, so every surface stops the light, and a view asking transparency is refused).
 //!
 //! Two functions: `maps`, once a frame, reads the hits, casts every light's map and keeps them
 //! as the node's state; `colour`, per pixel, reads them. Scalar, by its node object and
@@ -61,7 +62,7 @@ fn shade<S: Members>(node: &Node, h: &Hit<S>, ray: &Ray, list: &[materials::Mate
     }
     sun::shade(pics.surface(h, list), h.part::<Orientation>(), h.t, ray, l, ls, |p, light, _| {
         let k = ls.iter().position(|x| std::ptr::eq(x, light)).expect("a light of the list");
-        node.maps[k].share(p, &node.knobs)
+        [node.maps[k].share(p, &node.knobs); 3]
     })
 }
 

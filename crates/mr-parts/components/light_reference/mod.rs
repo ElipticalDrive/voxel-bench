@@ -10,10 +10,12 @@
 //! d, the hard shadow. It takes the technique's own places, so its score shows f32 rounding
 //! alone, nothing of the sampling error: that the places sample the shape rightly is shown
 //! against [`seen_fraction`], the seen fraction of the shape itself (its unit tests). With the
-//! feature `transparency` ([`through`]) the surfaces met along the camera's ray through those
-//! letting light through are listed and composited back to front in f64, each shaded as one
-//! surface; without it, the first surface alone. With the feature `bounces` a surface's colour
-//! gains its material's colour times what one bounce brings (`Node::brought`), its bounces drawn
+//! feature `transparency` the surfaces a ray meets through those letting light through are listed
+//! ([`met`]): those along the camera's ray composited back to front in f64, each shaded as one
+//! surface ([`through`]); of a ray towards a light the product in f64 of the shares they let
+//! through ([`passing`]); without it, the first surface alone, stopping every such ray.
+//! A bounce or occlusion ray is stopped by every surface. With the feature `bounces` a surface's
+//! colour gains its material's colour times what one bounce brings (`Node::brought`), its bounces drawn
 //! anew each frame. With the feature `occlusion` the sky's light on a surface is dimmed by the
 //! share of it the surfaces near hide ([`open`]); as that approximates the light bounced, with
 //! both only the bounces are done. With the feature `textures` (pictures fed on
@@ -30,15 +32,14 @@ use crate::edges::{
     camera::Camera,
     field::self,
     the_world::lighting::sky::{self, sun, Lights},
-    the_world::materials,
+    the_world::materials::{self, transmission},
     ray_query::{self, Full, Hit, Orientation, RayQuery, Set},
     the_world::lighting::lights::{self, Extended, Light},
-    the_world::materials::pictures::Textures,
 };
 use mr_core::{Members, Component, DynNode, Io, Ray};
 use crate::featured::{BOUNCES, OCCLUSION};
 use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Bounced, Inputs, Occluded, Transparent};
+use crate::nodes::sunlit_shading::{self, Bounced, Inputs, Occluded, Panes, Transparent};
 use crate::random::hash;
 use crate::spot::Spot;
 
@@ -76,36 +77,81 @@ pub(crate) fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: 
     free as f64 / cells.len() as f64
 }
 
-/// The share of `rays` rays from `origin` towards `light`'s shape meeting nothing
-/// of `query`, ray i at `place(i)` (on the shape in units of 1 / `sky::sun::HALF`), its
+/// The surfaces met along a ray from `h`, met along `ray`, each with the ray it was met by: the
+/// query of `panes` asked again from where the ray leaves each surface letting light through plus
+/// 1/1024, up to `reach` of how far the ray has gone from `ray`'s origin, until a surface lets
+/// nothing through, nothing is met (a miss, listed last), or `layers` were met.
+fn met<J: Set, B: RayQuery<J> + ?Sized>(panes: &Panes<B>, h: Hit<Full>, ray: &Ray, reach: impl Fn(f32) -> f32) -> Vec<(Hit<Full>, Ray)> {
+    let (mut met, mut gone) = (vec![(h, *ray)], 0.0);
+    while met.len() < panes.layers as usize {
+        let (h, ray) = met[met.len() - 1];
+        if h.material == 0 || panes.share(&h) == [0.0; 3] {
+            break;
+        }
+        let t = sunlit_shading::leaving(&h);
+        gone += t;
+        let on = sunlit_shading::from(&ray, t);
+        met.push((panes.met(&on, reach(gone)), on));
+    }
+    met
+}
+
+/// The share of light, per colour, going along `ray` up to `reach`: of the surfaces [`met`] the
+/// product in f64 of the shares they let through, 0 where the list ends in one.
+fn passing<J: Set, B: RayQuery<J> + ?Sized>(panes: &Panes<B>, ray: &Ray, reach: f32) -> [f64; 3] {
+    let met = met(panes, panes.met(ray, reach), ray, |gone| reach - gone);
+    let (last, before) = met.split_last().expect("the first");
+    if last.0.material != 0 {
+        return [0.0; 3];
+    }
+    before.iter().fold([1.0; 3], |out, (h, _)| {
+        let s = panes.share(h);
+        [0, 1, 2].map(|k| out[k] * f64::from(s[k]))
+    })
+}
+
+/// The share, per colour, of `light` seen from `origin`: the mean over `rays` rays towards its
+/// shape of what goes along each, all where it meets nothing of `query` and else nothing, or
+/// with `panes` what goes [`passing`] through them; ray i at `place(i)` (on the shape in units of
+/// 1 / `sky::sun::HALF`), its
 /// direction in f64 ([`towards`]), the share in f64; no extent, or not `across`: one ray along d.
-fn sampled<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, rays: u32, across: bool, place: impl Fn(u32) -> [i32; 2]) -> f64 {
+#[allow(clippy::too_many_arguments)]
+fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+    query: &Q, panes: Option<&Panes<B>>, origin: [f32; 3], light: &Light, rays: u32, across: bool, place: impl Fn(u32) -> [i32; 2],
+) -> [f64; 3] {
     let one = !across || narrow(light, origin);
     let rays = if one { 1 } else { rays };
     let reach = lights::reach(light, origin);
-    let free = (0..rays)
-        .filter(|&i| {
-            let dir = if one {
-                lights::toward(light, origin)
-            } else {
-                let [a, b] = place(i);
-                towards(light, origin, f64::from(a) / f64::from(sun::HALF), f64::from(b) / f64::from(sun::HALF))
-            };
-            query.cast(&Ray { origin, dir }, reach).is_none()
-        })
-        .count();
-    free as f64 / f64::from(rays)
+    let mut sum = [0.0; 3];
+    for i in 0..rays {
+        let dir = if one {
+            lights::toward(light, origin)
+        } else {
+            let [a, b] = place(i);
+            towards(light, origin, f64::from(a) / f64::from(sun::HALF), f64::from(b) / f64::from(sun::HALF))
+        };
+        let ray = Ray { origin, dir };
+        let share = match panes {
+            Some(panes) => passing(panes, &ray, reach),
+            None if query.cast(&ray, reach).is_none() => [1.0; 3],
+            None => [0.0; 3],
+        };
+        (0..3).for_each(|k| sum[k] += share[k]);
+    }
+    sum.map(|s| s / f64::from(rays))
 }
 
 /// What every surface of a pixel is shaded from: the pixel, the world's materials and lights, the
-/// query between a point and each light, and the textures (`seen`).
-struct Around<'a, Q: ?Sized> {
+/// query between a point and each light, the textures (`seen`) and, with transparency, what its
+/// rays go on through.
+struct Around<'a, Q: ?Sized, B: ?Sized> {
     px: [u32; 2],
     list: &'a [materials::Material],
     l: &'a Lights,
     ls: &'a [Light],
     query: &'a Q,
     seen: materials::Seen<'a>,
+    panes: Option<Panes<'a, B>>,
 }
 
 /// The direction drawn for pixel `px` in frame `frame`: s = hash(seed ^ hash(x ^ hash(y ^
@@ -164,30 +210,19 @@ fn open<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, n: [f32; 3], p: [f32; 3], ra
 const BOUNCE: f32 = 8.0;
 
 /// The colour of the pixel whose camera ray is `ray` and first hit `h`, each surface shaded by
-/// `shade`: without `behind` (transparency off), the first surface alone; with it, the surfaces
-/// met along the ray listed first (the query `behind` asked again from where the ray leaves
-/// each surface letting light through plus 1/1024, until a surface lets nothing through, the
-/// sky, or `layers` surfaces were met), then from the last the colour so far is the surface's
-/// colour times the share it does not let through plus the colour behind it times the share it
-/// lets through (`sunlit_shading::share`, the texture `transmission` of the world's map used as
-/// data, only with textures), each step an f64 one; the light let through the last met is lost.
+/// `shade`: without `panes` (transparency off), the first surface alone; with it, of the surfaces
+/// [`met`] along the ray, from the last the colour so far is the surface's colour times the share
+/// it does not let through plus the colour behind it times the share it lets through
+/// ([`Panes::share`]), each step an f64 one; the light let through the last met is lost.
 fn through<S: Members, J: Set, B: RayQuery<J> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, behind: Option<&B>, pics: Option<&Textures>, layers: u32, shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
+    h: &Hit<S>, ray: &Ray, panes: Option<&Panes<B>>, shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
 ) -> Rgb {
-    let Some(behind) = behind else { return shade(&h.kept_in(Full::NONE), ray) };
-    let mut met = vec![(h.kept_in(Full::NONE), *ray)];
-    while met.len() < layers as usize {
-        let (h, ray) = met[met.len() - 1];
-        if h.material == 0 || sunlit_shading::share(&h, pics) == [0.0; 3] {
-            break;
-        }
-        let past = sunlit_shading::past(&h, &ray, sunlit_shading::OFFSET);
-        met.push((sunlit_shading::behind_hit(behind, &past), past));
-    }
+    let h = h.kept_in(Full::NONE);
+    let Some(panes) = panes else { return shade(&h, ray) };
     let mut out = [0.0f64; 3];
-    for (h, ray) in met.iter().rev() {
+    for (h, ray) in met(panes, h, ray, |_| sunlit_shading::BEHIND).iter().rev() {
         let c = shade(h, ray);
-        let s = sunlit_shading::share(h, pics);
+        let s = panes.share(h);
         (0..3).for_each(|j| out[j] = c[j] as f64 * (1.0 - s[j] as f64) + out[j] * s[j] as f64);
     }
     Rgb(out.map(|x| x as f32))
@@ -214,16 +249,22 @@ pub fn advance(node: &mut Node) {
 impl Node {
     /// The light of the sky (the share `open` of its side's) and of each light (seen as [`sampled`] says) on a surface of colour
     /// `c` oriented `n` at point `p` off it.
-    fn lit<I: Set, Q: RayQuery<I> + ?Sized>(&self, f: &impl Members, c: [f32; 3], n: [f32; 3], p: [f32; 3], open: f32, a: &Around<Q>) -> Rgb {
+    fn lit<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+        &self, f: &impl Members, c: [f32; 3], n: [f32; 3], p: [f32; 3], open: f32, a: &Around<Q, B>,
+    ) -> Rgb {
         let across = f.holds::<Extended>();
-        sun::lit(c, n, a.l, open, a.ls, p, |li, _| sampled(a.query, p, li, self.rays, across, |i| lights::shape(li).place(a.px, i)) as f32)
+        sun::lit(c, n, a.l, open, a.ls, p, |li, _| {
+            sampled(a.query, a.panes.as_ref(), p, li, self.rays, across, |i| lights::shape(li).place(a.px, i)).map(|s| s as f32)
+        })
     }
 
     /// What one bounce brings to the point `p` off a surface oriented `n`: from `p` along the
     /// direction [`drawn`] for the pixel and frame, negated where it points behind the surface
     /// (n . d < 0), up to [`BOUNCE`]: the sky where it meets nothing, else what it meets, [`lit`]
     /// there (`p` + d t, [`oriented`], its colour read at a point), bouncing no further.
-    fn brought<I: Set, Q: RayQuery<I> + ?Sized>(&self, f: &impl Members, n: [f32; 3], p: [f32; 3], a: &Around<Q>) -> Rgb {
+    fn brought<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+        &self, f: &impl Members, n: [f32; 3], p: [f32; 3], a: &Around<Q, B>,
+    ) -> Rgb {
         let mut dir = drawn(self.seed, a.px, self.frame);
         if n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2] < 0.0 {
             dir = dir.map(|v| -v);
@@ -240,7 +281,9 @@ impl Node {
     /// The colour of one surface, hit `h` met along `ray`: a miss shows the sky; else the
     /// surface `lit`, plus with bounces its colour times what a bounce `brought`; with occlusion
     /// and no bounces the sky's light on it as far as [`open`].
-    fn surface<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(&self, f: &impl Members, h: &Hit<S>, ray: &Ray, a: &Around<Q>) -> Rgb {
+    fn surface<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
+        &self, f: &impl Members, h: &Hit<S>, ray: &Ray, a: &Around<Q, B>,
+    ) -> Rgb {
         if h.material == 0 {
             return Rgb(a.l.sky);
         }
@@ -256,12 +299,12 @@ impl Node {
     }
 
     /// The colour of the pixel whose camera ray is `ray` and first hit `h`: [`through`] the
-    /// surfaces met (asking `behind` again behind them, with transparency), each one a
+    /// surfaces met (going on through `a.panes`, with transparency), each one a
     /// `surface`, made with the features `f`.
     fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
-        &self, f: &impl Members, behind: Option<&B>, h: &Hit<S>, ray: &Ray, a: &Around<Q>,
+        &self, f: &impl Members, h: &Hit<S>, ray: &Ray, a: &Around<Q, B>,
     ) -> Rgb {
-        through(h, ray, behind, a.seen.textures(), self.layers, |h, ray| self.surface(f, h, ray, a))
+        through(h, ray, a.panes.as_ref(), |h, ray| self.surface(f, h, ray, a))
     }
 }
 
@@ -284,13 +327,14 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     query: &Q,
     f: F,
     seen: materials::Seen,
+    shares: Option<&transmission::Value>,
 ) -> Rgb {
-    let behind = f.holds::<Transparent>().then_some(query);
-    Rgb(node.shade(&f, behind, h, &cam.ray(px, extent), &Around { px, list, l, ls, query, seen }).0)
+    let panes = Panes::of(query, shares, &seen, node.layers);
+    Rgb(node.shade(&f, h, &cam.ray(px, extent), &Around { px, list, l, ls, query, seen, panes }).0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [extent: Extended, transparency: Transparent, bounces: Bounced, occlusion: Occluded]);
+    []; [extent: Extended, transparency: Transparent => ref shares: &transmission::Value, bounces: Bounced, occlusion: Occluded]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -299,8 +343,8 @@ impl DynNode for Node {
         }
         let node = &*self;
         sunlit_shading::run(io, node.features, |px, h, ray, i: &Inputs| {
-            let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, query: i.query, seen: i.seen };
-            node.shade(&node.features, i.behind, h, ray, &a)
+            let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, query: i.query, seen: i.seen, panes: i.panes(node.layers) };
+            node.shade(&node.features, h, ray, &a)
         });
     }
 }
@@ -317,12 +361,12 @@ pub fn component() -> Component {
         inputs: sunlit_shading::ports_through(sunlit_shading::effect(sunlit_shading::effect(sky::lit::port("sky"), BOUNCES), OCCLUSION), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: sky::knobs::SOFT_SHADOWS.into_iter().chain([sunlit_shading::layers_knob()]).chain(sky::knobs::BOUNCES).chain(sky::knobs::OCCLUSION_RAYS).collect(),
-        functions: sunlit_shading::drawing(vec!["scalar"]),
+        functions: sunlit_shading::drawing(sunlit_shading::function_through(vec!["scalar"])),
         code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [extent, transparency, bounces, occlusion]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(answers),
         ..Component::new(
-            "Reference: rounding only (the technique's own places); per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent (with extent) meeting nothing, plus (with bounces) times what a bounce ray drawn per pixel and frame brings, else (with occlusion) the side's light times the share of free occlusion rays; sky on a miss; with transparency the surfaces met composited back to front in f64.",
+            "Reference: rounding only (the technique's own places); per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent (with extent) meeting nothing, plus (with bounces) times what a bounce ray drawn per pixel and frame brings, else (with occlusion) the side's light times the share of free occlusion rays; sky on a miss; with transparency the surfaces met composited back to front in f64, and a shadow ray bringing the product of the shares the surfaces it meets let through.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),

@@ -10,7 +10,7 @@ use crate::edges::{
     camera_data::View,
     field::{self, Field},
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, Material, pictures::{self, Textures}},
+    the_world::materials::{self, Material, pictures::{self, Textures}, transmission},
     ray_query::{self, Full, Hit, RayQuery},
     the_world::lighting::lights::{self, Light},
 };
@@ -54,6 +54,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb
             given(query.clone()),
             given(Arc::new(Textures::default()) as pictures::Value),
             None,
+            given(Arc::new(vec![]) as transmission::Value),
         ],
         expect: vec![Some(Expect::stored(want.clone()))],
     };

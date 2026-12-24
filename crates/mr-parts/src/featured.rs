@@ -42,12 +42,12 @@ pub const TEXTURES: Feature = Feature {
     concerns: &[COLOUR],
 };
 
-/// Transparency: a material letting through a share of the light, described by a texture of the
-/// world's map used as data; what lies behind seen through it. Without it every surface is
-/// opaque.
+/// Transparency: a material letting through a share of the light, a number of its own that a
+/// texture may refine (`edges::the_world::materials::transmission`); what lies behind is seen
+/// through it, and a light behind shines through it. Without it every surface is opaque.
 pub(crate) const TRANSPARENCY: Feature = Feature {
     name: "transparency",
-    doc: "a surface letting through the share of light its material's texture describes, what lies behind seen through it; without it: every surface opaque",
+    doc: "a surface letting through its material's share of light (a number, a texture refining it), what lies behind seen and lit through it; without it: every surface opaque",
     concerns: &[COLOUR],
 };
 
