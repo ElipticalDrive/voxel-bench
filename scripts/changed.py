@@ -17,7 +17,7 @@ import subprocess
 
 COMPONENTS = "crates/mr-parts/components/"
 OWN = re.compile(rf"^{re.escape(COMPONENTS)}([a-z][a-z0-9_]*)/|^records/[^/]+/([a-z][a-z0-9_]*)\.txt$")
-FALLBACK = ["clippy", "windows", "test", "units", "binding"]
+FALLBACK = ["clippy", "test", "units", "binding"]
 TEST_FILE = re.compile(r"^(?:crates/[^/]+/)?tests/([^/]+)\.rs$")
 
 

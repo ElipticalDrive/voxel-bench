@@ -19,15 +19,15 @@ exists yet.
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
 (optimised, debug assertions and overflow checks on), warnings count as failures. `clippy`:
-clippy over the workspace, every warning a failure. Clippy brings `windows` with it (code gated by
-platform is otherwise seen by CI alone). `test`: the workspace's tests in the
+clippy over the workspace, every warning a failure. Clippy brings the cross-check of one Windows
+target with it (code gated by platform is otherwise seen by CI alone). `test`: the workspace's tests in the
 `verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
 `test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests; a name may
 carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
 error before anything is built, and a run of names in which no test ran fails. `release`:
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
-`rust-toolchain.toml`). `all`: everything. `one NAME`: component NAME alone, as the whole run
-checks every component (its known answers, its check against its reference, its scores
+`rust-toolchain.toml`) when named (or by `all`). `all`: everything. `one NAME`: component NAME
+alone, as the whole run checks every component (its known answers, its check against its reference, its scores
 printed and guarded against its record: references.rs `the_component_mr_check_one_names`; a
 probe, having no reference of its type, through the first technique whose output it probes,
 said so).
@@ -55,7 +55,7 @@ binary's lines, on made lines, alone.
 origin/main; `git diff --name-only BASE` and the untracked files), one line saying which and
 why: `component NAME` for each component when every path is a component's own and each is
 named nowhere outside its own paths (the rule: scripts/changed.py), else the fallback, the
-arguments after `--else` (default: `clippy windows test units binding` and the test files the
+arguments after `--else` (default: `clippy test units binding` and the test files the
 change touches); when every path is components' own but some are named elsewhere, the fallback
 also runs `component NAME` for each and the test files naming them. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
@@ -103,7 +103,13 @@ if what[0] == "component" and len(what) not in (2, 3) or what[0] == "component" 
 if "all" in what:
     what = ["spec", "build", "clippy", "test", "release", "windows"]
 STEPS = {"spec", "build", "clippy", "test", "release", "windows"}
-# Clippy brings the Windows cross-checks with it: code gated by platform is otherwise seen by CI alone.
+# Clippy brings a Windows cross-check with it: code gated by platform is otherwise seen by CI
+# alone. Brought so, it checks one target (the code gated by `windows` is the same for both, and
+# the second costs as much again: 15 s of CPU after a one-line change in a component); `windows`
+# named, or `all`, checks both.
+TARGETS = ("x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc")
+if "windows" not in what:
+    TARGETS = TARGETS[:1]
 if "clippy" in what and "windows" not in what:
     what.insert(what.index("clippy") + 1, "windows")
 # Test files named after `test`: run only those.
@@ -910,7 +916,7 @@ def step(w):
         s, t = run_tests(files)
         rc |= tests("tests" + (f" {' '.join(files)}" if files else ""), s, t)
     elif w == "windows":
-        for target in ("x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc"):
+        for target in TARGETS:
             s, t = cargo(["check", "--workspace", "--all-targets", "--message-format=short", "--target", target], logs / f"check-{target}.log")
             rc |= compiled(f"check {target}", s, t)
     else:
