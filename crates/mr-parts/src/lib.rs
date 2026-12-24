@@ -336,6 +336,7 @@ pub(crate) mod featured;
 pub mod flown;
 pub mod folding;
 pub mod grid;
+pub mod list;
 pub mod host;
 pub mod frames;
 pub mod image;
