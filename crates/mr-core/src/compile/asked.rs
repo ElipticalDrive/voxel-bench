@@ -54,6 +54,14 @@ crate::wire::wired! {
     }
 }
 
+impl Asking {
+    /// Whether an output asked for is not computed yet, the program computing it still to come
+    /// (one that could not be made is not awaited).
+    pub fn awaited(&self) -> bool {
+        !covers(&self.computes, &self.asked) && !self.refused.iter().any(|r| r.0 == self.asked)
+    }
+}
+
 /// What comes back from the background: the set, the generation it was asked in, how long it
 /// took and the program or why there is none.
 type Arrived = (Asked, u64, Duration, Result<Program, Vec<Invalid>>);

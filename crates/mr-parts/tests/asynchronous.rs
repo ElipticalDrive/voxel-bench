@@ -334,11 +334,15 @@ fn an_asynchronous_edge_streams_from_its_producer() {
     }
 }
 
-/// Frames taken until `is`, 30 s at most.
+/// A wait this long is a hang. Not less: how long a value takes depends on the machine's load (a
+/// producer faster than the frame lets values pile up before it, each taking a frame).
+const HANG: Duration = Duration::from_secs(600);
+
+/// Frames taken until `is`, [`HANG`] at most.
 fn frames_until(p: &mut Program, is: impl Fn(&Program) -> bool, what: &str) {
     let start = Instant::now();
     while !is(p) {
-        assert!(start.elapsed() < Duration::from_secs(30), "{what}");
+        assert!(start.elapsed() < HANG, "{what}");
         frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
     }
 }
@@ -1577,7 +1581,8 @@ fn an_input_read_by_a_producer_reaches_its_later_runs() {
 
 /// A producer whose input the caller sets at every frame, more often than it runs, still runs:
 /// the values set arrive, in order. Through a gate each value set waits its turn (as many as
-/// the edge lets, the newest replacing the oldest): each arrives at most once.
+/// the edge lets, the newest replacing the oldest): each arrives at most once. Without, as many
+/// as there are wait: what arrived is every value the producer gave so far, none lost.
 #[test]
 fn a_producer_set_faster_than_it_runs_delivers() {
     let slow = Arc::new(Slow::default());
@@ -1602,7 +1607,7 @@ fn a_producer_set_faster_than_it_runs_delivers() {
         let mut set = 0;
         let arrived = || numbers_got(&slow, 1);
         while arrived().iter().collect::<std::collections::HashSet<_>>().len() < 5 {
-            assert!(start.elapsed() < Duration::from_secs(30), "{text}: set {set} times, arrived {:?}", arrived());
+            assert!(start.elapsed() < HANG, "{text}: set {set} times, arrived {:?}", arrived());
             set += 1;
             p.set_input("k", &InputElement::of("Vec<u32>", &[]), vec![set]).unwrap();
             frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{f}"));
@@ -1612,6 +1617,8 @@ fn a_producer_set_faster_than_it_runs_delivers() {
         let got = arrived();
         assert!(got.windows(2).all(|w| w[0] <= w[1]) && got.iter().all(|&v| v >= 1 && v <= set), "{text}: {got:?}");
         assert!(!once || got.windows(2).all(|w| w[0] < w[1]), "{text}: {got:?}");
+        let gave = numbers_got(&slow, 0);
+        assert!(once || gave.starts_with(&got), "{text}: gave {gave:?}, arrived {got:?}");
     }
 }
 

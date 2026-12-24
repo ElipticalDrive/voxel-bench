@@ -551,6 +551,8 @@ fn outputs_go_where_they_are_told() {
     fs::remove_file(&ppm).unwrap();
     settled(&mut e, SIZE);
     assert!(!ppm.exists());
+    // The hits read by nobody long enough: the program computes them no more.
+    until(&mut e, SIZE, "narrowed", |e| open(e).session.status().is_some_and(|s| s.asking.computes.is_some()));
     // What cannot be written is said, once.
     make(&mut e, &[&format!("goes hits file {}/hits/x", words.display()), "write hits on"]);
     settled(&mut e, SIZE);
@@ -561,12 +563,13 @@ fn outputs_go_where_they_are_told() {
     assert!(says(&lines(&e, "picture"), &format!("to {typed}")));
 }
 
-/// What a thread and a worker process report alike (what a build took, and from where, is as it happened;
+/// What a thread and a worker process report alike (what a build or a compile took, and from where, is as it happened;
 /// so is what the last frame ran, of a status told after some frame: the one after a swap runs
 /// everything).
 fn alike(s: &Status) -> Status {
     let (ran, batches) = (vec![], 0);
-    Status { builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ran, batches, ..s.clone() }
+    let asking = mr_core::Asking { compiles: vec![], ..s.asking.clone() };
+    Status { asking, builds: vec![], swap_checks: vec![], waits: 0, relayed: 0, dropped: 0, ran, batches, ..s.clone() }
 }
 
 /// A storage a knob remakes is filled again from the world through the session, as at the first
@@ -612,7 +615,9 @@ fn options_compile_anew_and_a_worker_process_runs_alike() {
     let first = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
-        until(e, SIZE, "built", |e| open(e).session.status().is_some_and(|s| s.building.is_empty() && s.made));
+        // Its outputs narrowed to those asked for as well: that comes after so many runs.
+        let made = |s: &Status| s.building.is_empty() && s.made && s.asking.computes == s.asking.asked;
+        until(e, SIZE, "built", |e| open(e).session.status().is_some_and(made));
         let n = open(e).session.counts().1;
         until(e, SIZE, "more frames", |e| open(e).session.counts().1 > n + 2);
     };

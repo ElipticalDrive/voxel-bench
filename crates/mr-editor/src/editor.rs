@@ -462,8 +462,8 @@ impl Editor {
         self.graphs.iter().any(|o| o.doc.dirty())
     }
 
-    /// No file is being read or written, and every open graph's newest program gave a frame,
-    /// failed, or does not compile.
+    /// No file is being read or written, and every open graph's newest program gave a frame of
+    /// every output asked for, failed, or does not compile.
     pub fn compiled(&self) -> bool {
         !self.files.busy() && !self.graphs.iter().any(|o| matches!(o.session.state(), State::Compiling { .. }))
     }

@@ -108,7 +108,8 @@ pub struct Drive<'a> {
 pub enum State {
     /// Running as shown; what its outputs leave out.
     Runs { left_out: Vec<String> },
-    /// Being compiled; whether a program runs meanwhile.
+    /// Being compiled, its graph anew or for an output asked for that its program does not
+    /// compute; whether a program runs meanwhile.
     Compiling { runs: bool },
     /// Running in its dynamic form while builds are under way.
     Building,
@@ -166,6 +167,8 @@ struct Shares {
     around: Arc<Around>,
     /// The outputs shown or used, beside those written every frame (`None`: all).
     shown: Option<Vec<String>>,
+    /// The outputs the last frame was asked for ([`Shares::wanted`]; all before the first).
+    asked: Option<Vec<String>>,
     /// Knobs to set before its next frame.
     knobs: Vec<Knob>,
     /// The chain of post effects run on its outputs.
@@ -204,6 +207,10 @@ struct Got {
     left_out: Vec<String>,
     status: Option<Arc<Status>>,
     cost: Option<Arc<Cost>>,
+    /// An output asked for is not computed yet, its program being compiled; and the count of
+    /// frames with the one that last ended such a wait.
+    awaited: bool,
+    answered: u64,
 }
 
 /// A program's renderer is driven on a thread of its own: its next frame is asked for as soon
@@ -221,7 +228,7 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, shown: Option<Vec<String>>, knobs: Vec<Knob>, chain: crate::chain::Setting, jumped: bool },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, wanted: Option<Vec<String>>, knobs: Vec<Knob>, chain: crate::chain::Setting, jumped: bool },
     Status,
     Stop,
 }
@@ -241,10 +248,12 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
         if first || !s.knobs.is_empty() || s.jumped || !s.paused && s.pace.due() {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
-            let (around, shown) = (s.around.clone(), s.shown.clone());
+            s.got.awaited |= s.asks_more();
+            let (around, wanted) = (s.around.clone(), s.wanted());
+            s.asked.clone_from(&wanted);
             let chain = s.chain.clone();
             let jumped = std::mem::take(&mut s.jumped);
-            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, shown, knobs, chain, jumped };
+            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, wanted, knobs, chain, jumped };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
         if stale.is_zero() {
@@ -311,14 +320,22 @@ fn refine(chain: &mut Option<Chain>, setting: &crate::chain::Setting, graph: &Gr
     Ok(())
 }
 
-/// The outputs a frame is to give: those `shown` (`None`: all) and those written every frame,
-/// each once, in order.
-fn wanted(shown: Option<Vec<String>>, around: &Around) -> Option<Vec<String>> {
-    let mut names = shown?;
-    names.extend(around.write.iter().cloned());
-    names.sort();
-    names.dedup();
-    Some(names)
+impl Shares {
+    /// The outputs a frame is to give: those shown (`None`: all) and those written every frame,
+    /// each once, in order.
+    fn wanted(&self) -> Option<Vec<String>> {
+        let mut names = self.shown.clone()?;
+        names.extend(self.around.write.iter().cloned());
+        names.sort();
+        names.dedup();
+        Some(names)
+    }
+
+    /// Whether the next frame is asked for an output the last was not.
+    fn asks_more(&self) -> bool {
+        let Some(asked) = &self.asked else { return false };
+        self.wanted().is_none_or(|w| w.iter().any(|n| !asked.contains(n)))
+    }
 }
 
 /// Drives `renderer`, running `graph`, until told to stop.
@@ -338,10 +355,9 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
         match next(shared, first, told) {
             Next::Stop => return,
             Next::Status => {}
-            Next::Frame { pose, size, held, around, shown, knobs, chain: effects, jumped } => {
+            Next::Frame { pose, size, held, around, wanted, knobs, chain: effects, jumped } => {
                 let fed = Instant::now();
                 turn = Some(fed);
-                let wanted = wanted(shown, &around);
                 if wanted != asked_for {
                     // Answered before the frame, on the same thread; its failure is the frame's.
                     let _ = renderer.want_outputs(wanted.clone());
@@ -362,8 +378,11 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
                 parts.push(("inputs: the worlds' and the driven values", fed.elapsed()));
                 driven.clone_from(&values.driven);
                 let whole = std::mem::take(&mut values.whole);
-                asks = first || !knobs.is_empty();
-                shared.lock().pace.asked();
+                let mut s = shared.lock();
+                // Whether an output waited for came is the program's to say, of this frame.
+                asks = first || !knobs.is_empty() || s.got.awaited;
+                s.pace.asked();
+                drop(s);
                 given = Some(shot(renderer, knobs, values, boundary.as_mut().ok()));
                 if let Some(Ok(g)) = &given {
                     parts.push(("set changed knobs", g.knobs_took));
@@ -441,6 +460,9 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library,
         match status {
             Some(Ok(status)) => {
                 got.building = !status.building.is_empty();
+                if std::mem::replace(&mut got.awaited, status.asking.awaited()) && !got.awaited {
+                    got.answered = got.frames;
+                }
                 got.left_out = status.features.iter().flat_map(|f| f.left_out.iter().map(|l| format!("{l} ({})", f.output))).collect();
                 got.failure = got.failure.take().or(status.failure.clone());
                 got.status = Some(status);
@@ -547,6 +569,7 @@ impl Run {
             size,
             around: around.clone(),
             shown: shown.clone(),
+            asked: None,
             knobs,
             jumped: false,
             chain: drive.chain.clone(),
@@ -661,8 +684,19 @@ impl Run {
         self.failure.is_some() && self.status.as_ref().is_none_or(|s| !s.made)
     }
 
-    /// Whether a frame is under way, was given and not taken, or is to come for a knob.
+    /// Whether an output asked for is still to come in a frame, its program not computing it
+    /// yet. Not while paused: no frame is asked for, so none brings it.
+    fn awaits(&self) -> bool {
+        let s = self.shared.lock();
+        !s.paused && s.got.failure.is_none() && (s.got.awaited || s.got.answered > self.frames || s.asks_more())
+    }
+
+    /// Whether a frame is under way, was given and not taken, or is to come for a knob or with
+    /// an output asked for.
     fn busy(&self) -> bool {
+        if self.awaits() {
+            return true;
+        }
         let s = self.shared.lock();
         s.got.failure.is_none() && (s.asking || !s.knobs.is_empty() || s.got.frames != self.frames)
     }
@@ -1415,6 +1449,7 @@ impl Session {
             _ if !self.reasons.is_empty() && runs => State::NotAsShown(self.reasons.len()),
             _ if !self.reasons.is_empty() => State::NothingRuns(self.reasons.len()),
             Some(Run { failure: Some(f), .. }) => State::Failed(f.clone()),
+            Some(r) if r.awaits() => State::Compiling { runs },
             Some(r) if r.building => State::Building,
             Some(r) => State::Runs { left_out: r.left_out.clone() },
             None => State::NothingRuns(0),
