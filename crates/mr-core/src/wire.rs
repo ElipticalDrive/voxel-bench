@@ -3,6 +3,7 @@
 //! length; the other side takes the fields out in the same order. Little-endian; names no
 //! type of the library: a value goes as the words of its stored form.
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     io::{self, Read, Write},
     sync::{Mutex, PoisonError},
@@ -137,7 +138,7 @@ impl In {
     /// A string that lives as long as the process, for the names the library holds as
     /// `&'static str`: each distinct text is kept once, so a repeated one costs nothing more.
     pub fn name(&mut self) -> io::Result<&'static str> {
-        Ok(kept(self.str()?))
+        Ok(kept(&self.str()?))
     }
 
     /// Takes a length (in words), then that many words; fails if the message is shorter.
@@ -263,18 +264,37 @@ macro_rules! wired {
 pub(crate) use wired;
 
 /// `text` as a string that lives as long as the process ([`In::name`]): each distinct text is
-/// kept once.
-pub(crate) fn kept(text: String) -> &'static str {
-    static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    match kept.get(text.as_str()) {
-        Some(&k) => k,
-        None => {
-            let k: &'static str = Box::leak(text.into_boxed_str());
-            kept.insert(k);
-            k
-        }
+/// kept once, so every caller is given the same string for it.
+///
+/// Each thread keeps what it was given: the checks ask from every core at once, many times a
+/// check, and a lock all of them met on every call put them to sleep in turn. The shared set is
+/// asked only for a text new to the thread.
+pub(crate) fn kept(text: &str) -> &'static str {
+    static ALL: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    thread_local! {
+        static OWN: RefCell<BTreeSet<&'static str>> = const { RefCell::new(BTreeSet::new()) };
     }
+    OWN.with_borrow_mut(|own| {
+        if let Some(&k) = own.get(text) {
+            return k;
+        }
+        #[cfg(test)]
+        SHARED.set(SHARED.get() + 1);
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        let k = all.get(text).copied().unwrap_or_else(|| {
+            let k: &'static str = Box::leak(text.into());
+            all.insert(k);
+            k
+        });
+        own.insert(k);
+        k
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread asked the shared set.
+    static SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -297,5 +317,21 @@ mod tests {
         assert!(m.u32().is_err(), "past its end");
         assert_eq!(In::receive(&mut from).unwrap().u64().unwrap(), 3);
         assert!(In::receive(&mut from).is_err(), "no more");
+    }
+
+    #[test]
+    fn a_text_kept_again_and_again_on_threads_asks_the_shared_set_once_a_thread() {
+        let on_a_thread = || {
+            std::thread::spawn(|| {
+                let first = kept("kept_on_threads");
+                assert!((0..1000).all(|_| std::ptr::eq(kept("kept_on_threads"), first)));
+                (first as *const str as *const u8 as usize, SHARED.get())
+            })
+        };
+        let (a, b) = (on_a_thread(), on_a_thread());
+        let (a, b) = (a.join().unwrap(), b.join().unwrap());
+        assert_eq!(a.0, b.0, "every thread is given the same string");
+        assert_eq!((a.1, b.1), (1, 1), "each thread asked the shared set once");
+        assert_eq!(kept("kept_on_threads"), "kept_on_threads");
     }
 }

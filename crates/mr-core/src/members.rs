@@ -14,51 +14,15 @@
 //! and the plain fields its type has). So a node reading a part is given only
 //! that member, and a member no node reads is neither fed, stored nor bound. A node's code
 //! finds its members by [`crate::Knobs::member_in`] and [`crate::Knobs::member_out`].
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::fmt::Write as _;
-use std::sync::Mutex;
 
 use crate::graph::{End, Graph, INPUT_PORT, InputSpec};
 use crate::parts::Held;
 use crate::{Component, Library, Need, Port, Read, Write};
 
 /// The name of the member `part` of `port`: `PORT.PART`, one string for each name.
-///
-/// Each thread keeps the names it was given: the checks ask for them from every core at once,
-/// many times a check, and a lock all of them met on every call put them to sleep in turn
-/// (hundreds of thousands of times a second). The shared set is asked only for a name new
-/// to the thread, so every thread is given the same string.
 pub fn name(port: &str, part: &str) -> &'static str {
-    static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-    thread_local! {
-        /// The names this thread was given, and the room a name is written in to look it up.
-        static OWN: RefCell<(String, HashSet<&'static str>)> = RefCell::default();
-    }
-    OWN.with_borrow_mut(|(whole, own)| {
-        whole.clear();
-        let _ = write!(whole, "{port}.{part}");
-        if let Some(&n) = own.get(whole.as_str()) {
-            return n;
-        }
-        #[cfg(test)]
-        SHARED.set(SHARED.get() + 1);
-        let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
-        let names = names.get_or_insert_with(HashSet::new);
-        let n = names.get(whole.as_str()).copied().unwrap_or_else(|| {
-            let n: &'static str = Box::leak(whole.clone().into_boxed_str());
-            names.insert(n);
-            n
-        });
-        own.insert(n);
-        n
-    })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread asked the shared set of names.
-    static SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    crate::wire::kept(&format!("{port}.{part}"))
 }
 
 /// The members `port` holds by `bits`, in the order of its parts: (part's index, its name).
@@ -446,25 +410,4 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> ((Graph, Vec<usize>), Ve
 /// The part of `port` (of a type of members) that its member `member` is.
 fn member_part<'a>(member: &'a Port, port: &Port) -> &'a str {
     member.name.strip_prefix(port.name).and_then(|r| r.strip_prefix('.')).unwrap_or(member.name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_asked_again_and_again_on_threads_asks_the_shared_set_once_a_thread() {
-        let on_a_thread = || {
-            std::thread::spawn(|| {
-                let first = name("asked_on_threads", "member");
-                assert!((0..1000).all(|_| std::ptr::eq(name("asked_on_threads", "member"), first)));
-                (first as *const str as *const u8 as usize, SHARED.get())
-            })
-        };
-        let (a, b) = (on_a_thread(), on_a_thread());
-        let (a, b) = (a.join().unwrap(), b.join().unwrap());
-        assert_eq!(a.0, b.0, "every thread is given the same string");
-        assert_eq!((a.1, b.1), (1, 1), "each thread asked the shared set once");
-        assert_eq!(name("asked_on_threads", "member"), "asked_on_threads.member");
-    }
 }

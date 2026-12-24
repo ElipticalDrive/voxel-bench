@@ -138,7 +138,7 @@ impl Declared {
             gives: p.gives.clone(),
         };
         Declared {
-            name: crate::wire::kept(name.into()),
+            name: crate::wire::kept(name),
             doc: c.doc,
             inputs: c.inputs.iter().map(port).collect(),
             outputs: c.outputs.iter().map(port).collect(),

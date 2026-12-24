@@ -45,10 +45,10 @@
 //! items': it is given the pieces themselves. The members run at once, each on its own cores,
 //! and the join puts what they wrote together, on its own unit.
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::any::TypeId;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use crate::graph::{End, Graph, NodeSpec};
 use crate::{Access, Component, Domain, DynNode, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
@@ -391,10 +391,7 @@ impl Side {
 
 /// A name for the generic part `word` of the type of `of`: one per type.
 fn name(word: &str, of: &Port) -> &'static str {
-    static NAMES: Mutex<BTreeMap<String, &'static str>> = Mutex::new(BTreeMap::new());
-    let name = format!("{word} of {}", of.ty_name);
-    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
-    names.entry(name.clone()).or_insert_with(|| Box::leak(name.into_boxed_str()))
+    crate::wire::kept(&format!("{word} of {}", of.ty_name))
 }
 
 /// A graph and the library its nodes are made from.
