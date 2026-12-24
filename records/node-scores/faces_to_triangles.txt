@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-faces_to_triangles vs face_triangles (scalar on cpu)	triangles	114464/114464
-faces_to_triangles vs face_triangles (scalar on cpu; textures without)	triangles	114464/114464
+faces_to_triangles vs face_triangles (scalar on cpu)	triangles	283796/283796
+faces_to_triangles vs face_triangles (scalar on cpu; textures without)	triangles	283796/283796

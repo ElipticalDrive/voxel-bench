@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any)	hits	6274/13068	direction=6208 largest 4 by 0,1989,4187,32	place=5198 largest 248 by 0,375,517,1079,2011,979,218,17,2	t=3924 largest 8 by 0,3136,749,38,1
-hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any)	hits	3834/12276	direction=7762 largest 5 by 0,2174,5517,71	place=7301 largest 720 by 0,434,739,1479,2549,1541,463,75,16,3,2	t=5063 largest 45 by 0,3874,1102,74,8,2,3
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any)	hits	18822/39204	direction=18624 largest 4 by 0,5967,12561,96	place=15594 largest 248 by 0,1125,1551,3237,6033,2937,654,51,6	t=11772 largest 8 by 0,9408,2247,114,3
+hardware_face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any)	hits	11502/36828	direction=23286 largest 5 by 0,6522,16551,213	place=21903 largest 720 by 0,1302,2217,4437,7647,4623,1389,225,48,9,6	t=15189 largest 45 by 0,11622,3306,222,24,6,9

@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-sunlit_medium vs sunlit_medium_reference (scalar on cpu)	colour	14718/49104	x=21441 largest 30 by 0,18833,1937,452,198,21	y=21570 largest 20 by 0,19182,1896,385,102,5	z=21344 largest 24 by 0,19158,1932,230,23,1	changed=49095/49104 of colour
-sunlit_medium vs sunlit_medium_reference (scalar on cpu; media without)	colour	49104/49104	changed=0/49104 of colour
-sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	13434/49104	y=21054 largest 76 by 0,17701,2324,614,348,65,1,1	z=20973 largest 76 by 0,18015,2152,617,176,10,1,2	x=21079 largest 47 by 0,17560,2308,628,429,141,13	changed=49093/49104 of colour
-sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	49104/49104	changed=0/49104 of colour
+sunlit_medium vs sunlit_medium_reference (scalar on cpu)	colour	42541/147312	y=58230 largest 35 by 0,51770,5553,730,165,10,2	z=56827 largest 37 by 0,51922,4438,421,42,3,1	x=53776 largest 32 by 0,47365,5072,1032,278,28,1	changed=146283/147312 of colour
+sunlit_medium vs sunlit_medium_reference (scalar on cpu; media without)	colour	147312/147312	changed=0/147312 of colour
+sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	14236/73656	z=36576 largest 79 by 0,29005,5970,1277,277,36,5,6	x=35704 largest 100 by 0,26348,6820,1606,686,211,31,2	y=36790 largest 110 by 0,27882,6859,1407,525,98,14,5	changed=73650/73656 of colour
+sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	73656/73656	changed=0/73656 of colour

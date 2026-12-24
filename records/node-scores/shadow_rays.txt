@@ -1,10 +1,10 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-shadow_rays vs shadow_reference (scalar on cpu)	colour	24552/24552
-shadow_rays vs shadow_reference (scalar on cpu; footprint without)	colour	24552/24552
-shadow_rays vs shadow_reference (scalar on cpu; mip_levels without)	colour	24552/24552
-shadow_rays vs shadow_reference (scalar on cpu; textures without)	colour	24552/24552
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24348/24552	x=184 largest 105 by 0,58,53,45,18,4,4,2	y=168 largest 65 by 0,49,48,43,17,6,4,1	z=91 largest 79 by 0,22,29,23,8,6,1,2
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	24348/24552	x=185 largest 105 by 0,61,56,43,15,4,4,2	y=165 largest 65 by 0,52,44,41,17,6,4,1	z=85 largest 79 by 0,20,28,23,5,6,1,2
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	24348/24552	x=185 largest 105 by 0,61,56,43,15,4,4,2	y=165 largest 65 by 0,52,44,41,17,6,4,1	z=85 largest 79 by 0,20,28,23,5,6,1,2
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	24348/24552	x=186 largest 105 by 0,51,71,39,15,7,1,2	y=163 largest 65 by 0,49,57,34,17,3,2,1	z=168 largest 79 by 0,63,49,33,12,8,1,2
+shadow_rays vs shadow_reference (scalar on cpu)	colour	208692/208692
+shadow_rays vs shadow_reference (scalar on cpu; footprint without)	colour	208692/208692
+shadow_rays vs shadow_reference (scalar on cpu; mip_levels without)	colour	208692/208692
+shadow_rays vs shadow_reference (scalar on cpu; textures without)	colour	208692/208692
+shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	133883/135036	x=985 largest 146 by 0,287,355,213,66,27,30,6,1	y=954 largest 113 by 0,386,270,156,76,42,14,10	z=531 largest 162 by 0,184,179,76,36,33,16,6,1
+shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	133894/135036	x=984 largest 146 by 0,309,367,185,61,25,28,8,1	y=905 largest 170 by 0,360,255,144,83,41,14,7,1	z=494 largest 112 by 0,159,181,72,28,31,12,11
+shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	133894/135036	x=984 largest 146 by 0,309,367,185,61,25,28,8,1	y=905 largest 170 by 0,360,255,144,83,41,14,7,1	z=494 largest 112 by 0,159,181,72,28,31,12,11
+shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	133857/135036	x=989 largest 122 by 0,325,351,186,69,33,14,11	y=846 largest 167 by 0,267,325,138,75,22,13,5,1	z=988 largest 175 by 0,467,289,118,54,40,13,6,1

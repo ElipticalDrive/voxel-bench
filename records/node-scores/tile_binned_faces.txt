@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-tile_binned_faces vs face_rays (scalar on cpu)	hits	12276/12276
-tile_binned_faces vs face_rays (scalar on cpu; camera between; view odd)	hits	13068/13068
+tile_binned_faces vs face_rays (scalar on cpu)	hits	36828/36828
+tile_binned_faces vs face_rays (scalar on cpu; camera between; view odd)	hits	39204/39204
