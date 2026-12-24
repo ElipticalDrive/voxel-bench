@@ -355,8 +355,8 @@ fn checked(
     Ok((decl, own, left_out, chosen))
 }
 
-/// The knobs of node `spec`, declared as `decl`: each it sets checked, and the forms of the
-/// types it writes.
+/// The knobs of node `spec`, declared as `decl`: each it sets checked (a knob it declares, a
+/// value of the knob's kind), and the forms of the types it writes.
 fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, errors: &mut Vec<Invalid>) -> Knobs {
     let mut knobs = crate::parts::knobs(
         Knobs { without: graph.without(&spec.id), ..default_knobs(decl) },
@@ -365,7 +365,11 @@ fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, err
     );
     for (name, value) in &spec.knobs {
         match knobs.values.iter_mut().find(|(n, _)| n == name) {
-            Some(k) => k.1 = *value,
+            Some(k) => {
+                k.1 = *value;
+                let why = decl.knobs.iter().find(|d| d.name == name).and_then(|d| d.refuses(*value));
+                errors.extend(why.map(|why| invalid(&spec.id, why)));
+            }
             None => errors.push(invalid(&spec.id, format!("`{}` has no knob `{name}`", spec.component))),
         }
     }

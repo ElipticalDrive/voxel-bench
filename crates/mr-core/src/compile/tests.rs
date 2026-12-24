@@ -305,6 +305,7 @@ fn lib() -> Library {
                     name: "k",
                     default: 0.0,
                     doc: "its value",
+                    kind: crate::Numbers::Whole,
                     ..crate::KnobDecl::NONE
                 }],
                 new: crate::node_maker(|k| Box::new(Dial(k.get("k") as u32))),
@@ -753,6 +754,27 @@ fn an_unchanged_output_is_handed_out_as_the_same_words() {
         assert_eq!((&*changed, before.as_ref() != changed.as_ref()), (&[1 + v][..], true));
         before = changed;
     }
+}
+
+/// A value of none of a knob's kind is refused, in the graph before anything runs and set live
+/// (the program running on as it was); a whole one is accepted, inside its range or not.
+#[test]
+fn a_value_of_another_kind_is_refused() {
+    for v in [0.5, -1.0, f64::NAN] {
+        let why = format!("knob `k` takes whole numbers 0 or more: {v} is no whole number 0 or more");
+        let knob = |s: &Structure| {
+            s.output(s.node("dial").named("a").knob("k", v).out("out")).named("o");
+        };
+        assert_eq!(reasons(knob), [format!("a: {why}")]);
+    }
+    let graph = built(|s| {
+        s.output(s.node("dial").named("a").out("out")).named("o");
+    });
+    let mut p = Program::compile(&graph, &lib()).unwrap();
+    let e = p.set_knob("a", "k", 2.5).unwrap_err();
+    assert!(e.contains("2.5 is no whole number"), "{e}");
+    p.set_knob("a", "k", 7.0).unwrap();
+    assert_eq!(&*p.next_values().unwrap().remove(0).words, &[8][..]);
 }
 
 /// An output not asked for is not read back: with two outputs and one asked for, a run

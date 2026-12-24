@@ -319,8 +319,16 @@ pub fn row(r: &crate::ui::knobs::Row) -> Vec<String> {
     if !r.modes.is_empty() {
         out.push(format!("It takes one of: {}.", r.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
     }
-    if let Some(range) = r.range {
-        out.push(range_said(range));
+    if let Some(d) = r.decl {
+        if d.kind == mr_core::Numbers::Whole {
+            out.push("It takes whole numbers 0 or more; any other value is refused.".into());
+        }
+        if let Some(range) = d.range {
+            out.push(range_said(range));
+        }
+        if d.range.is_some() && d.spacing == mr_core::Spacing::Logarithmic {
+            out.push("Its slider walks the range evenly in ratio: its middle is the geometric mean of its ends.".into());
+        }
     }
     if !r.mark.is_empty() {
         out.push(format!("{} Who sets it: {}.", r.mark, r.marked));

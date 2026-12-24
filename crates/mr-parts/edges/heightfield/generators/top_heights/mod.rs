@@ -253,7 +253,7 @@ pub fn technique() -> Component {
             default: 1.0,
             doc: "1 patches the columns changed (rebuilding when their box changes), 0 rebuilds on any change",
             modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }],
-            range: None,
+            ..KnobDecl::NONE
         }],
         new: mr_core::node_maker(|k: &Knobs| {
             Box::new(Kept::new(Surface { patch: k.get("update") != 0.0, ..Surface::default() }))

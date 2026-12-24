@@ -6,7 +6,7 @@ use std::io;
 
 use super::{count, list, option, optional, strings_in, strings_out};
 use crate::{
-    Component, Graph, KnobDecl, Library, Mode, Need, Port, UnitSpec,
+    Component, Graph, KnobDecl, Library, Mode, Need, Numbers, Port, Spacing, UnitSpec,
     graph::{End, EdgeSpec, GateSpec, GroupSpec, InputSpec, NodeSpec},
     source::{Call, Place, Places},
     wire::{In, Out},
@@ -216,7 +216,8 @@ pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
     let m = count(count(m.str(d.name).str(d.doc), &d.inputs, port), &d.outputs, port);
     let m = count(m, &d.knobs, |m, k| {
         let m = count(m.str(k.name).f64(k.default).str(k.doc), k.modes, |m, mode| m.f64(mode.value).str(mode.name));
-        option(m, &k.range, |m, (lo, hi)| m.f64(*lo).f64(*hi))
+        let m = option(m, &k.range, |m, (lo, hi)| m.f64(*lo).f64(*hi));
+        m.u32(u32::from(k.kind == Numbers::Whole)).u32(u32::from(k.spacing == Spacing::Logarithmic))
     });
     count(m, d.meta, |m, (field, value)| m.str(field).str(value))
 }
@@ -231,7 +232,10 @@ pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
     let knobs = list(m, |m| {
         let (name, default, doc) = (m.name()?, m.f64()?, m.name()?);
         let modes = kept_slice(list(m, |m| Ok(Mode { value: m.f64()?, name: m.name()? }))?);
-        Ok(KnobDecl { name, default, doc, modes, range: optional(m, |m| Ok((m.f64()?, m.f64()?)))? })
+        let range = optional(m, |m| Ok((m.f64()?, m.f64()?)))?;
+        let kind = if m.u32()? == 1 { Numbers::Whole } else { Numbers::Any };
+        let spacing = if m.u32()? == 1 { Spacing::Logarithmic } else { Spacing::Linear };
+        Ok(KnobDecl { name, default, doc, modes, range, kind, spacing })
     })?;
     let meta = kept_slice(list(m, |m| Ok((m.name()?, m.name()?)))?);
     Ok(Declared { name, doc, inputs, outputs, knobs, meta })
@@ -323,7 +327,15 @@ mod tests {
     #[test]
     fn a_declaration_comes_back_and_is_held_by_another_library() {
         static MODES: [Mode; 2] = [Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
-        let knob = KnobDecl { name: "k", default: 1.0, doc: "a knob", modes: &MODES, range: Some((0.0, 2.0)) };
+        let knob = KnobDecl {
+            name: "k",
+            default: 1.0,
+            doc: "a knob",
+            modes: &MODES,
+            range: Some((1.0, 2.0)),
+            kind: Numbers::Whole,
+            spacing: Spacing::Logarithmic,
+        };
         let c = Component {
             inputs: vec![Port { need: Need::OneOf("either"), asynchronous: true, ..Port::of::<u32>("a") }],
             outputs: vec![Port { carries: vec!["a"], ..Port::of::<f32>("b") }],

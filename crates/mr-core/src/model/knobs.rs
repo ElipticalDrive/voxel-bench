@@ -21,11 +21,101 @@ pub struct KnobDecl {
     /// slider over it, and said where the knob is explained). Not a clamp: a value outside it
     /// is accepted unchanged.
     pub range: Option<(f64, f64)>,
+    /// The numbers it takes: any, or whole ones only; a value of another kind is refused
+    /// before the node is made ([`KnobDecl::refuses`]).
+    pub kind: Numbers,
+    /// How its range is walked from end to end (by a slider, by whatever picks values within
+    /// it): evenly, or evenly in ratio. Only the walk: the value stays the plain number in
+    /// code, settings, files and records. A logarithmic range has both ends above 0; a knob
+    /// needing 0 as well as orders of magnitude is better stated in stops (a logarithm already,
+    /// spaced evenly).
+    pub spacing: Spacing,
+}
+
+/// The numbers a knob takes ([`KnobDecl::kind`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Numbers {
+    /// Any number.
+    #[default]
+    Any,
+    /// A whole number, 0 or more: a count, a size or a weight in whole steps, an index.
+    Whole,
+}
+
+impl Numbers {
+    /// Why `value` is none of this kind; none where it is one.
+    pub fn refuses(self, value: f64) -> Option<String> {
+        match self {
+            Numbers::Whole if !(value >= 0.0 && value.fract() == 0.0) => Some(format!("{value} is no whole number 0 or more")),
+            _ => None,
+        }
+    }
+
+    /// The value of this kind nearest `value` (a whole one rounded, ties away from 0, never
+    /// below 0).
+    pub fn nearest(self, value: f64) -> f64 {
+        match self {
+            Numbers::Any => value,
+            Numbers::Whole => value.round().max(0.0),
+        }
+    }
+}
+
+/// How a knob's range is walked ([`KnobDecl::spacing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Spacing {
+    /// Evenly: equal steps add equal amounts.
+    #[default]
+    Linear,
+    /// Evenly in ratio: equal steps multiply by equal factors (sizes, radii, densities, counts
+    /// over several powers of two); both ends above 0.
+    Logarithmic,
+}
+
+impl Spacing {
+    /// The value at `place` of `range` (0 its lowest end, 1 its highest, exactly those), spaced
+    /// so; [`Spacing::place`] is its inverse. The one formula of a walk over a range.
+    pub fn at(self, (low, high): (f64, f64), place: f64) -> f64 {
+        match (self, place) {
+            (_, 0.0) => low,
+            (_, 1.0) => high,
+            (Spacing::Linear, _) => low + place * (high - low),
+            (Spacing::Logarithmic, _) => (low.ln() + place * (high.ln() - low.ln())).exp(),
+        }
+    }
+
+    /// The place of `value` in `range` ([`Spacing::at`]'s inverse): 0 at its lowest end, 1 at
+    /// its highest, beyond them outside it; 0 where the range is empty.
+    pub fn place(self, (low, high): (f64, f64), value: f64) -> f64 {
+        let (from, to, v) = match self {
+            Spacing::Linear => (low, high, value),
+            Spacing::Logarithmic => (low.ln(), high.ln(), value.ln()),
+        };
+        if to > from { (v - from) / (to - from) } else { 0.0 }
+    }
 }
 
 impl KnobDecl {
-    /// A knob stating nothing: no name, 0, no doc, no modes, no range.
-    pub const NONE: KnobDecl = KnobDecl { name: "", default: 0.0, doc: "", modes: &[], range: None };
+    /// A knob stating nothing: no name, 0, no doc, no modes, no range, any number, linear.
+    pub const NONE: KnobDecl =
+        KnobDecl { name: "", default: 0.0, doc: "", modes: &[], range: None, kind: Numbers::Any, spacing: Spacing::Linear };
+
+    /// Why `value` may not be set: it is none of the knob's kind. A value outside its range is
+    /// accepted.
+    pub fn refuses(&self, value: f64) -> Option<String> {
+        self.kind.refuses(value).map(|why| format!("knob `{}` takes whole numbers 0 or more: {why}", self.name))
+    }
+
+    /// The value at `place` (0 to 1) of its range, spaced as it says, then the nearest of its
+    /// kind; none without a range.
+    pub fn at(&self, place: f64) -> Option<f64> {
+        Some(self.kind.nearest(self.spacing.at(self.range?, place)))
+    }
+
+    /// The place of `value` in its range ([`KnobDecl::at`]'s inverse); none without a range.
+    pub fn place(&self, value: f64) -> Option<f64> {
+        Some(self.spacing.place(self.range?, value))
+    }
 }
 
 impl Default for KnobDecl {
@@ -220,5 +310,34 @@ impl Knobs {
             .find(|(n, _)| *n == name)
             .map(|(_, v)| *v)
             .unwrap_or_else(|| panic!("knob `{name}` not declared"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A walk over a range gives its ends at 0 and 1, its middle (the arithmetic mean evenly, the
+    /// geometric mean in ratio) at 1/2, and its inverse the place back; a whole knob is rounded
+    /// after the spacing; any value of another kind is refused.
+    #[test]
+    fn a_walk_gives_its_ends_middle_and_places_back() {
+        let r = (2.0, 512.0);
+        for s in [Spacing::Linear, Spacing::Logarithmic] {
+            assert_eq!((s.at(r, 0.0), s.at(r, 1.0)), r);
+            for place in [0.0, 0.1, 0.5, 0.75, 1.0, 1.5] {
+                assert!((s.place(r, s.at(r, place)) - place).abs() < 1e-12, "{s:?} at {place}");
+            }
+        }
+        assert_eq!(Spacing::Linear.at(r, 0.5), 257.0);
+        assert!((Spacing::Logarithmic.at(r, 0.5) - 32.0).abs() < 1e-12);
+        assert!((Spacing::Logarithmic.at(r, 0.25) - 8.0).abs() < 1e-12);
+        let k = KnobDecl { name: "n", range: Some((1.0, 64.0)), kind: Numbers::Whole, spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
+        assert_eq!([0.0, 0.3, 0.5, 1.0].map(|p| k.at(p)), [1.0, 3.0, 8.0, 64.0].map(Some));
+        assert_eq!(k.place(8.0), Some(0.5));
+        assert_eq!(KnobDecl::NONE.at(0.5), None);
+        assert_eq!([0.0, 3.0, 1e9].map(|v| k.refuses(v)), [None, None, None]);
+        assert!([0.5, -1.0, f64::NAN, f64::INFINITY].iter().all(|&v| k.refuses(v).is_some()));
+        assert!([0.5, -1.0].iter().all(|&v| KnobDecl::NONE.refuses(v).is_none()));
     }
 }

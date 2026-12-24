@@ -1530,11 +1530,11 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
     let prim = g.nodes.iter().find(|n| n.id == prim_id()).unwrap();
     assert!(lib.node(&g, prim).component.unwrap().knobs.iter().all(|k| k.range.is_none()));
     // The explaining sentences.
-    let said = |range| {
-        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default, default: Some(knob.default), name: knob.name, doc: knob.doc, modes: knob.modes, range, refused: &[] };
+    let said = |decl| {
+        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default, default: Some(knob.default), name: knob.name, doc: knob.doc, modes: knob.modes, decl, refused: &[] };
         mr_editor::explain::row(&row)
     };
-    assert!(said(knob.range).contains(&mr_editor::explain::range_said((low, high))), "{:?}", said(knob.range));
+    assert!(said(Some(&knob)).contains(&mr_editor::explain::range_said((low, high))), "{:?}", said(Some(&knob)));
     assert!(!said(None).iter().any(|s| s.contains("range")), "{:?}", said(None));
     let tip = mr_editor::ui::knobs::slider_tip(low, high);
     let tipped = |h: &Hand| h.texts.iter().any(|t| t.0.starts_with("drag over its range"));
@@ -1566,4 +1566,26 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
     h.key(Key::Enter);
     h.settle();
     assert_eq!(value(&h), Some(past));
+}
+
+/// A slider walks its knob's range as the knob declares: the middle of a logarithmic range is
+/// the geometric mean of its ends (10 of 1 to 100), of a linear one the arithmetic mean; a whole
+/// knob sets whole values (8 of 1 to 64 in ratio); where a value is drawn is its place back; and
+/// the sentences explaining such a row say its spacing and its kind.
+#[test]
+fn a_slider_walks_a_logarithmic_range_in_ratio() {
+    use mr_core::{KnobDecl, Numbers, Spacing};
+    use mr_editor::ui::knobs::{slid, slider_place};
+    let log = KnobDecl { name: "size", default: 4.0, range: Some((1.0, 100.0)), spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
+    let even = KnobDecl { spacing: Spacing::Linear, ..log.clone() };
+    let whole = KnobDecl { range: Some((1.0, 64.0)), kind: Numbers::Whole, ..log.clone() };
+    assert_eq!([0.0, 0.5, 1.0].map(|p| slid(&log, p)), [1.0, 10.0, 100.0].map(Some));
+    assert_eq!(slid(&log, 0.25), Some(3.16));
+    assert_eq!(slid(&even, 0.5), Some(50.5));
+    assert_eq!([0.0, 0.5, 0.6, 1.0].map(|p| slid(&whole, p)), [1.0, 8.0, 12.0, 64.0].map(Some));
+    assert_eq!([0.5, 1000.0, -3.0].map(|v| slider_place(&log, v)), [0.0, 1.0, 0.0]);
+    let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: 4.0, default: Some(4.0), name: "size", doc: "", modes: &[], decl: Some(&whole), refused: &[] };
+    let said = mr_editor::explain::row(&row);
+    assert!(said.iter().any(|s| s.contains("geometric mean")) && said.iter().any(|s| s.contains("whole numbers")), "{said:?}");
+    assert!((slider_place(&log, 10.0) - 0.5).abs() < 1e-12);
 }

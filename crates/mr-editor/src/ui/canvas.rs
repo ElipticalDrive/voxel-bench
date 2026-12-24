@@ -1091,7 +1091,7 @@ impl Canvas {
                 name: &k.name,
                 doc: k.decl.as_ref().map_or("", |d| d.doc),
                 modes: k.decl.as_ref().map_or(&[], |d| d.modes),
-                range: k.decl.as_ref().and_then(|d| d.range),
+                decl: k.decl.as_ref(),
                 refused: &k.refused,
             };
             let knobs::Did { set, bad, .. } = knobs::at(ui, rect, id.with(("knob", &k.name)), &row, z);

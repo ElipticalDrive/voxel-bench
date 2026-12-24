@@ -52,7 +52,7 @@ pub use structure::Structure;
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Func, Group, InPort, Io, Kind, NodeRef,
-    Field, Keeps, KnobDecl, Knobs, Library, Loss, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, OutPort, Parts, Port, ChangesJoin, PILE_FLOOR, end_to_end, Rank, Read, Region, InputKnob, Samplings, Stored, Takes, Tested, TypeFn, TypePart, Use, Value, Within, Write,
+    Field, Keeps, KnobDecl, Knobs, Library, Loss, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Numbers, Out, OutPort, Parts, Port, ChangesJoin, PILE_FLOOR, end_to_end, Rank, Read, Region, InputKnob, Samplings, Spacing, Stored, Takes, Tested, TypeFn, TypePart, Use, Value, Within, Write,
     Variant, chosen, chosen_code, code_item, component_maker, known_maker, measure_of, Combining, CombineCode, NativeCombine, Form, FormCode, NativeForm, node_maker, variant,
 };
 pub use model::{Choices, No, Off, On, Pick, is_on, offers_chosen, pick};
