@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use crate::feed::Generated;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec,
+    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -1136,36 +1136,54 @@ pub fn unchecked(lib: &Library) -> Vec<&'static str> {
     made.parts.iter().filter(|p| p.meaning.is_none() && fits(p)).map(|p| p.name).collect()
 }
 
+/// A value of the type of `port` made by a generator of the library giving it.
+fn generated(made: &crate::meta::Made, port: &crate::Port) -> Option<Value> {
+    made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find_map(|p| {
+        let at = p.component.outputs.iter().position(|o| o.typed() == port.typed())?;
+        crate::known::call(&p.component, &[]).ok()?.swap_remove(at)
+    })
+}
+
+/// A value of open functions of the type of `port` as words: what a probe of the library
+/// taking one input of its type gives of it (its stored outputs, one after another), its other
+/// inputs made by generators; `None` without such a probe or where it fails.
+fn probed(made: &crate::meta::Made, port: &crate::Port, v: &Value) -> Option<Vec<u32>> {
+    let probe = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Probe)).find(|p| p.component.inputs.iter().filter(|i| i.typed() == port.typed()).count() == 1)?;
+    let pc = &probe.component;
+    let others: Vec<Option<Value>> = pc.inputs.iter().map(|i| if i.typed() == port.typed() { None } else { generated(made, i) }).collect();
+    let inputs: Vec<Option<&Value>> = pc.inputs.iter().zip(&others).map(|(i, o)| if i.typed() == port.typed() { Some(v) } else { o.as_ref() }).collect();
+    let outputs = crate::known::call(pc, &inputs).ok()?;
+    let words: Vec<u32> = pc.outputs.iter().zip(&outputs).filter_map(|(o, v)| Some((o.stored?.upload)(v.as_ref()?))).flatten().collect();
+    Some(words)
+}
+
 /// [`crate::known::undeclared_state_reads`] of `c` on its known answers' inputs
 /// ([`crate::known::known_reads`]); for a component with inputs and no known answers, on one
 /// value of each input made by a generator of the library giving its type (an input no
-/// generator gives left unconnected where it need not be; not covered where it must be).
+/// generator gives left unconnected where it need not be; not covered where it must be). Its
+/// open outputs are seen through a probe of their type ([`probed`]).
 pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateReads, String> {
+    let made = lib.made();
+    let seen = |port: &crate::Port, v: &Value| probed(&made, port, v);
     let known = crate::known::known_reads(c);
     if !known.is_empty() {
-        return crate::known::undeclared_state_reads(c, &known);
+        return crate::known::undeclared_state_reads(c, &known, &seen);
     }
-    let made = lib.made();
     let mut inputs = vec![];
     for port in &c.inputs {
-        let given = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find_map(|p| {
-            let at = p.component.outputs.iter().position(|o| o.typed() == port.typed())?;
-            crate::known::call(&p.component, &[]).ok()?.swap_remove(at)
-        });
-        match (given, port.need) {
+        match (generated(&made, port), port.need) {
             (Some(v), _) => inputs.push(Some(v)),
             (None, crate::Need::Always) => {
-                let silent = c.functions.iter().any(|f| f.writes_state() && !f.reads.contains(&crate::Read::State));
-                return Ok(if silent {
-                    crate::known::StateReads::NotCovered(format!("no known answers, and no generator of the library gives its input `{}` ({})", port.name, port.category_name()))
-                } else {
+                return Ok(if crate::known::silent(c).is_empty() {
                     crate::known::StateReads::Declared
+                } else {
+                    crate::known::StateReads::NotCovered(format!("no known answers, and no generator of the library gives its input `{}` ({})", port.name, port.category_name()))
                 });
             }
             (None, _) => inputs.push(None),
         }
     }
-    crate::known::undeclared_state_reads(c, &[inputs])
+    crate::known::undeclared_state_reads(c, &[inputs], &seen)
 }
 
 /// Every component of the library with what the check of undeclared state reads made of it

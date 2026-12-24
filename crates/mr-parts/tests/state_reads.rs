@@ -1,11 +1,15 @@
-//! A function states what it reads, its own state included: one that writes its state without
-//! declaring the read sets it from its declared reads alone, and the checker runs it twice on
-//! equal reads from different starting states to show one that does not: on its known
+//! A function states what it reads, its own state included: one of a node with state that
+//! declares no read of it (one writing the state, or a pure one, which is not run again while its
+//! declared reads are unchanged) gives what its declared reads alone give, and the checker runs
+//! it on equal reads from different starting states to show one that does not: on its known
 //! answers' inputs, else on values the library's generators give; comparing its stored
-//! outputs, its state words and the outputs of the frames after. What it cannot compare it
-//! names as not covered.
+//! outputs, its open ones through a probe of their type, its state words and the outputs of the
+//! frames after. What it cannot compare it names as not covered. An open function reading the
+//! state its node builds unsaid makes its readers skip under edits, showing the old world: a
+//! planted one does, and is refused naming its component and function.
 use mr_core::known::StateReads;
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, Out, Port, Read, Stored, Write, check, known};
+use mr_core::{Component, Domain, DynNode, FnDecl, Graph, Io, Library, Out, Port, Read, Stored, Write, check, known};
+use mr_parts::image::Image;
 
 /// Gives how many times it ran (its state), or the same every run.
 struct Counter {
@@ -54,7 +58,7 @@ fn counter(declares: bool, reads_it: bool) -> Component {
 
 /// [`known::undeclared_state_reads`] on the reads of `c`'s known answers.
 fn on_known(c: &Component) -> Result<StateReads, String> {
-    known::undeclared_state_reads(c, &known::known_reads(c))
+    known::undeclared_state_reads(c, &known::known_reads(c), &|_, _| None)
 }
 
 #[test]
@@ -87,7 +91,7 @@ fn a_component_without_known_answers_is_run_on_generated_inputs() {
     let made = lib.made();
     let generator = made.parts.iter().find(|p| p.meaning == Some(mr_core::Meaning::Generator)).expect("a generator");
     let c = with_input(&generator.component);
-    assert_eq!(on_known(&c), Ok(StateReads::NotCovered("`tick` write its state without declaring the read, and no reads are given to run it on".into())));
+    assert_eq!(on_known(&c), Ok(StateReads::NotCovered("`tick` declare no read of its state, and no reads are given to run them on".into())));
     let why = check::state_reads(&lib, &c).expect_err("caught on generated inputs");
     assert!(why.contains("`tick`"), "{why}");
     let mut alone = counter(false, true);
@@ -127,6 +131,72 @@ fn native_state_is_compared_through_the_frames_after() {
     open.outputs[0].stored = None;
     let not = on_known(&open);
     assert!(matches!(&not, Ok(StateReads::NotCovered(why)) if why.contains("nothing it gives can be compared")), "{not:?}");
+}
+
+/// A node of `g` fed by its world whose component has a pure open function declaring the read
+/// of the state another of its functions writes: the component's name and the function.
+fn open_reader(lib: &Library, g: &Graph) -> (&'static str, usize) {
+    let fed = |n: &str| g.edges.iter().any(|e| e.from.node == mr_testing::world(g) && e.to.node == n);
+    g.nodes
+        .iter()
+        .filter(|n| fed(&n.id))
+        .find_map(|n| {
+            let (name, make) = lib.components().iter().find(|(c, _)| *c == n.component)?;
+            let c = make();
+            let writes = c.functions.iter().any(|f| f.writes_state());
+            let f = c.functions.iter().position(|f| f.domain == Domain::Open && f.pure && f.reads.contains(&Read::State))?;
+            writes.then_some((*name, f))
+        })
+        .expect("a node reading its state in an open function")
+}
+
+/// `lib` with function `f` of component `name` declaring no read of its state.
+fn unsaid(lib: &Library, name: &'static str, f: usize) -> Library {
+    let mut lib = lib.clone();
+    for (_, make) in lib.components_mut().iter_mut().filter(|(n, _)| *n == name) {
+        let original = make.clone();
+        *make = mr_core::component_maker(move || {
+            let mut c = original();
+            c.functions[f].reads.retain(|r| *r != Read::State);
+            c
+        });
+    }
+    lib
+}
+
+const FRAMES: usize = 4;
+
+/// `FRAMES` frames of the image of `g` compiled with `lib`, the world edited every frame, the
+/// camera still.
+fn edited(lib: &Library, g: &Graph) -> Vec<Image> {
+    let mut p = mr_testing::fed(mr_core::Program::compile(g, lib).unwrap_or_else(|e| panic!("{e:?}")));
+    p.feeder.set(mr_testing::world(g), "edits", 24.0).unwrap();
+    (0..FRAMES).map(|_| mr_testing::frame(&mut p, [80, 50]).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect()
+}
+
+/// Planted: an open function reading what its node built, declaring no read of the state,
+/// lets its reader skip while the camera stands still, so the world's edits are never shown;
+/// the check of state reads refuses it, naming the component and the function.
+#[test]
+fn an_open_function_reading_its_state_unsaid_shows_the_old_world_and_is_refused() {
+    let lib = mr_parts::library();
+    let g = mr_testing::graph("spine-reference");
+    let (name, f) = open_reader(&lib, &g);
+    let planted = unsaid(&lib, name, f);
+    let (good, bad) = (edited(&lib, &g), edited(&planted, &g));
+    // As the edits test: the second frame on, the edits change the image.
+    assert!(good[1].matching(&good[FRAMES - 1]) < 0.99, "the edits left the image as it was");
+    assert_eq!(bad[1].matching(&good[1]), 1.0, "the second frames differ");
+    for (i, b) in bad.iter().enumerate().skip(2) {
+        assert_eq!(b.matching(&bad[1]), 1.0, "frame {i}: the planted {name} shows the world as it was");
+    }
+    let function = lib.component(name).unwrap().functions[f].name;
+    let declared = check::state_reads(&lib, &lib.component(name).unwrap());
+    assert!(declared.is_ok(), "{name} as it is: {declared:?}");
+    let all = check::undeclared_state_reads(&planted);
+    let (_, why) = all.iter().find(|(n, _)| *n == name).expect("checked");
+    let why = why.clone().expect_err("caught");
+    assert!(why.contains(&format!("`{function}`")) && why.contains("Read::State"), "{name}: {why}");
 }
 
 /// Components of the library the check cannot cover yet, each with its reason.

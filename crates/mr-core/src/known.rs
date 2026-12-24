@@ -226,10 +226,10 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
 /// it did not find reading its state unsaid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StateReads {
-    /// Every function writing its state declares reading it: nothing to run.
+    /// Every function it would compare declares reading the state ([`silent`]): nothing to run.
     Declared,
-    /// Each function writing its state without declaring the read ran from two starting
-    /// states on equal reads, and nothing it gives differed.
+    /// Each function of [`silent`] ran from two starting states on equal reads, and nothing it
+    /// gives differed.
     Compared {
         /// The runs compared, over every such function and set of reads.
         runs: usize,
@@ -248,47 +248,79 @@ pub fn known_reads(c: &Component) -> Vec<Vec<Option<Value>>> {
     known.into_iter().flat_map(|k| k.frames.into_iter().map(|f| f.inputs)).collect()
 }
 
+/// The functions of `c` whose reads say they do not read its state, where it has one (a
+/// function writes it): each writing it, and each pure one, which the system does not run
+/// again while what it declares reading is unchanged.
+pub fn silent(c: &Component) -> Vec<usize> {
+    let has_state = c.functions.iter().any(|f| f.writes_state());
+    (0..c.functions.len())
+        .filter(|&f| has_state && (c.functions[f].writes_state() || c.functions[f].pure) && !c.functions[f].reads.contains(&crate::Read::State))
+        .collect()
+}
+
 /// Frames run after the function on both nodes, every function once each, their outputs
 /// compared: state the function leaves that only later calls read shows there.
 const AFTER: usize = 2;
 
-/// Whether every function of `c` writing its state declares reading it, on `reads` (sets of
-/// its inputs): one that does not is run twice on equal reads from different starting states
-/// (a fresh node and one that ran the function twice), and what it gives compared: its stored
-/// outputs, its state words where it takes words, and the stored outputs of [`AFTER`] frames
-/// more (every function once, state writers first), which show native state any function
-/// reads. One that differs reads its state without saying so (`Err`). Not covered where no
-/// run could be compared (no reads, every run failing) or nothing of it can be (no stored
-/// output, its state not words).
-pub fn undeclared_state_reads(c: &Component, reads: &[Vec<Option<Value>>]) -> Result<StateReads, String> {
+/// How a value of an output without a stored form (open functions) is seen as words: by calls
+/// on generated arguments ([`crate::check::state_reads`]: a probe of its type); `None` where it
+/// cannot be.
+pub type Seen<'a> = &'a dyn Fn(&crate::Port, &Value) -> Option<Vec<u32>>;
+
+/// Whether every function of `c` in [`silent`] reads no state, on `reads` (sets of its
+/// inputs): each is run on equal reads from different starting states, and what it gives
+/// compared: its stored outputs and its open ones as `seen` sees them. One writing its state is
+/// run on a fresh node and one that ran it twice, also its state words where it takes words and
+/// the outputs of [`AFTER`] frames more (every function once, state writers first), which show
+/// native state any function reads; one not writing it on a fresh node and one whose state
+/// writers ran twice. One that differs reads its state without saying so (`Err`). Not covered
+/// where no run could be compared (no reads, every run failing) or nothing of it can be (no
+/// output seen, its state not words).
+pub fn undeclared_state_reads(c: &Component, reads: &[Vec<Option<Value>>], seen: Seen) -> Result<StateReads, String> {
     let (c, knobs) = &whole_made(c);
-    let silent: Vec<usize> = (0..c.functions.len())
-        .filter(|&f| c.functions[f].writes_state() && !c.functions[f].reads.contains(&crate::Read::State))
-        .collect();
+    let silent = silent(c);
     if silent.is_empty() {
         return Ok(StateReads::Declared);
     }
     let silent_names = || silent.iter().map(|&f| format!("`{}`", c.functions[f].name)).collect::<Vec<_>>().join(", ");
     if reads.is_empty() {
-        return Ok(StateReads::NotCovered(format!("{} write its state without declaring the read, and no reads are given to run it on", silent_names())));
+        return Ok(StateReads::NotCovered(format!("{} declare no read of its state, and no reads are given to run them on", silent_names())));
     }
     let node = || catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)));
-    let stored_any = c.outputs.iter().any(|o| o.stored.is_some());
     let mut every: Vec<usize> = (0..c.functions.len()).collect();
     every.sort_by_key(|&f| !c.functions[f].writes_state());
-    let words = |o: &Option<Value>, p: usize| o.as_ref().and_then(|v| c.outputs[p].stored.map(|s| (s.upload)(v)));
-    let differing = |a: &[Option<Value>], b: &[Option<Value>]| (0..c.outputs.len()).find(|&p| words(&a[p], p) != words(&b[p], p));
+    let writers: Vec<usize> = every.iter().copied().filter(|&f| c.functions[f].writes_state()).collect();
+    let words = |o: &Option<Value>, p: usize| {
+        let v = o.as_ref()?;
+        match c.outputs[p].stored {
+            Some(s) => Some((s.upload)(v)),
+            None => catch_unwind(AssertUnwindSafe(|| seen(&c.outputs[p], v))).ok().flatten(),
+        }
+    };
+    let compare = |a: &[Option<Value>], b: &[Option<Value>]| {
+        let (mut any, mut differs) = (false, None);
+        for p in 0..c.outputs.len() {
+            let (x, y) = (words(&a[p], p), words(&b[p], p));
+            any |= x.is_some() || y.is_some();
+            if differs.is_none() && x != y {
+                differs = Some(p);
+            }
+        }
+        (any, differs)
+    };
     let (mut runs, mut failed) = (0, None);
     for &f in &silent {
-        let unsaid = |what: String| format!("`{}` writes its state and reads it without declaring Read::State: run again on the same reads from another state, {what}", c.functions[f].name);
+        let writes = c.functions[f].writes_state();
+        let from = if writes { "run again on the same reads from another state" } else { "run on the same reads from another state" };
+        let unsaid = |what: String| format!("`{}` reads its node's state without declaring Read::State: {from}, {what}", c.functions[f].name);
         for inputs in reads {
             let given: Vec<Option<&Value>> = inputs.iter().map(Option::as_ref).collect();
             let inputs = spread(c, knobs, &given);
             let ran = (|| -> Result<_, String> {
                 let (mut fresh, mut used) = (node()?, node()?);
-                let order = [f];
-                (0..2).try_for_each(|_| call_all(c, &mut *used, &order, &inputs).map(drop))?;
-                let first = (call_all(c, &mut *fresh, &order, &inputs)?, call_all(c, &mut *used, &order, &inputs)?);
+                let before: &[usize] = if writes { &[f] } else { &writers };
+                (0..2).try_for_each(|_| call_all(c, &mut *used, before, &inputs).map(drop))?;
+                let first = (call_all(c, &mut *fresh, &[f], &inputs)?, call_all(c, &mut *used, &[f], &inputs)?);
                 Ok((fresh, used, first))
             })();
             let (mut fresh, mut used, (a, b)) = match ran {
@@ -298,24 +330,30 @@ pub fn undeclared_state_reads(c: &Component, reads: &[Vec<Option<Value>>]) -> Re
                     continue;
                 }
             };
-            if let Some(p) = differing(&a, &b) {
+            let (mut any, differs) = compare(&a, &b);
+            if let Some(p) = differs {
                 return Err(unsaid(format!("its output `{}` differs", c.outputs[p].name)));
             }
-            let takes = fresh.takes_words() && used.takes_words();
-            if takes && fresh.words() != used.words() {
-                return Err(unsaid("its state differs".into()));
-            }
-            if !stored_any && !takes {
-                return Ok(StateReads::NotCovered(format!("{}: it has no stored output and its state is not words, so nothing it gives can be compared", silent_names())));
-            }
-            for k in 0..AFTER {
-                let (Ok(a), Ok(b)) = (call_all(c, &mut *fresh, &every, &inputs), call_all(c, &mut *used, &every, &inputs)) else { break };
-                if let Some(p) = differing(&a, &b) {
-                    return Err(unsaid(format!("its output `{}` differs {} frame(s) later", c.outputs[p].name, k + 1)));
-                }
+            if writes {
+                let takes = fresh.takes_words() && used.takes_words();
                 if takes && fresh.words() != used.words() {
-                    return Err(unsaid(format!("its state differs {} frame(s) later", k + 1)));
+                    return Err(unsaid("its state differs".into()));
                 }
+                for k in 0..AFTER {
+                    let (Ok(a), Ok(b)) = (call_all(c, &mut *fresh, &every, &inputs), call_all(c, &mut *used, &every, &inputs)) else { break };
+                    let (more, differs) = compare(&a, &b);
+                    any |= more;
+                    if let Some(p) = differs {
+                        return Err(unsaid(format!("its output `{}` differs {} frame(s) later", c.outputs[p].name, k + 1)));
+                    }
+                    if takes && fresh.words() != used.words() {
+                        return Err(unsaid(format!("its state differs {} frame(s) later", k + 1)));
+                    }
+                }
+                any |= takes;
+            }
+            if !any {
+                return Ok(StateReads::NotCovered(format!("`{}`: nothing it gives can be compared (no output seen as words, its state not words)", c.functions[f].name)));
             }
             runs += 1;
         }
