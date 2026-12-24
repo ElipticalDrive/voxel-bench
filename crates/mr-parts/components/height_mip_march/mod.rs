@@ -11,7 +11,7 @@
 //! is built. Where its volume offers a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, Ray};
 
 /// The shifts of the squares asked, largest first: sides 16, 8, 4, 2 and 1 columns; squares are
 /// aligned to their side.
@@ -23,7 +23,6 @@ pub struct Steps;
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
-    type Shape = Off<Off<No>>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -155,7 +154,7 @@ $end
 );
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 
@@ -170,6 +169,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mr_core::{No, Off, On};
     use crate::edges::{
         ray_query::{Contact, Full, Orientation, RayQuery, Rules, Set, nearest_cell_in},
         voxel_volume,
@@ -228,9 +228,9 @@ mod tests {
                 let ray = Ray { origin, dir };
                 let rules = Rules { contact: Contact::Step, ..Rules::default() };
                 let want = nearest_cell_in(&cells, &ray, 1000.0, rules, Full::NONE);
-                let plain: Option<Hit<Full>> = Walk::<_, _, Off<Off<No>>>::over(&volume, Steps).cast(&ray, 1000.0);
+                let plain: Option<Hit<Full>> = Walk::over(&volume, Steps, Off(Off(No))).cast(&ray, 1000.0);
                 let before = volume.1.get();
-                let skipping: Option<Hit<Full>> = Walk::<_, _, mr_core::On<Off<No>>>::over(&volume, Steps).cast(&ray, 1000.0);
+                let skipping: Option<Hit<Full>> = Walk::over(&volume, Steps, On(Off(No))).cast(&ray, 1000.0);
                 skipped += volume.1.get() - before;
                 let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)));
                 assert_eq!(bits(plain), bits(want), "{ray:?}");

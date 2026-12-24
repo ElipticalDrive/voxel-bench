@@ -10,7 +10,7 @@
 //! next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, Ray};
 
 /// The origin of the cube of level `l` holding `cell`, aligned from `lo`.
 #[inline]
@@ -24,7 +24,6 @@ pub struct Steps;
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
-    type Shape = Off<Off<No>>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -152,7 +151,7 @@ $end
 );
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 

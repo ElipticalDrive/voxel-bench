@@ -12,7 +12,7 @@
 //! flagged. Where its volume offers a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, Ray};
 
 /// The origin of the cube of level `l` holding `cell`, aligned from `lo`.
 #[inline]
@@ -33,7 +33,6 @@ pub struct Steps;
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
-    type Shape = Off<Off<No>>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -167,7 +166,7 @@ $end
 );
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 
@@ -186,7 +185,7 @@ mod tests {
         ray_query::{Contact, Full, Orientation, RayQuery, Rules, Set, axis_hit, nearest_cell_in},
         voxel_volume,
     };
-    use mr_core::On;
+    use mr_core::{No, Off, On};
     use crate::same_bits::same_bits;
 
     const CELLS: [[i32; 3]; 2] = [[0, 0, 1], [1, 1, 0]];
@@ -214,8 +213,8 @@ mod tests {
     /// The walk over cells in bounds, with empty on and off.
     fn walks(bounds: ([i32; 3], [i32; 3]), cells: &[([i32; 3], u16)], ray: &Ray) -> [Option<Hit<Full>>; 2] {
         let given = voxel_volume::Given { bounds, cells: cells.to_vec() };
-        let plain: Walk<_, _, Off<Off<No>>> = Walk::over(voxel_volume::Given { bounds, cells: cells.to_vec() }, Steps);
-        let skipping: Walk<_, _, On<Off<No>>> = Walk::over(Exact(given), Steps);
+        let plain = Walk::over(voxel_volume::Given { bounds, cells: cells.to_vec() }, Steps, Off(Off(No)));
+        let skipping = Walk::over(Exact(given), Steps, On(Off(No)));
         [plain.cast(ray, 1000.0), skipping.cast(ray, 1000.0)]
     }
 

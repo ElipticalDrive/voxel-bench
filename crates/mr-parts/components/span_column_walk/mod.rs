@@ -9,7 +9,7 @@
 //! face by face. Where its volume offers a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, Ray};
 
 /// How it steps.
 #[derive(Clone, Copy)]
@@ -17,7 +17,6 @@ pub struct Steps;
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
-    type Shape = Off<Off<No>>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -204,7 +203,7 @@ $end
 ";
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 
@@ -220,6 +219,7 @@ pub fn component() -> Component {
 mod tests {
     use crate::edges::{ray_query::{self, RayQuery}, voxel_volume};
     use super::*;
+    use mr_core::{No, Off, On};
     use std::sync::Arc;
 
     /// Its hits, with and without the volume's empty-cube function, are the reference's.
@@ -229,8 +229,8 @@ mod tests {
             Arc::new(voxel_volume::Given { bounds: ([-1; 3], [5; 3]), cells: cells.to_vec() })
         };
         ray_query::hits_what_the_references_stepping_hits([
-            &|cells, ray| Walk::<_, _, Off<Off<No>>>::over(of(cells), Steps).cast(ray, 1000.0),
-            &|cells, ray| Walk::<_, _, mr_core::On<Off<No>>>::over(of(cells), Steps).cast(ray, 1000.0),
+            &|cells, ray| Walk::over(of(cells), Steps, Off(Off(No))).cast(ray, 1000.0),
+            &|cells, ray| Walk::over(of(cells), Steps, On(Off(No))).cast(ray, 1000.0),
         ]);
     }
 }

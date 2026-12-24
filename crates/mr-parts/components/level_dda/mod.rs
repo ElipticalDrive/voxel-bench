@@ -7,7 +7,7 @@
 //! built. Where its volume offers a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, Ray};
 
 /// The shifts of the cubes asked, largest first: sides 16, 8, 4 and 2 cells; cubes are aligned
 /// to their side.
@@ -19,7 +19,6 @@ pub struct Steps;
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
-    type Shape = Off<Off<No>>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -125,7 +124,7 @@ $end
 );
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 

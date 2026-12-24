@@ -11,7 +11,7 @@
 //! offers a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, KnobDecl, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, KnobDecl, Ray};
 
 /// The origin of the cube of level `l` holding `cell`, aligned from `lo`.
 #[inline]
@@ -30,7 +30,6 @@ pub struct Steps {
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["empty", "cursor"];
-    type Shape = Off<Off<No>>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -174,7 +173,7 @@ $end
 );
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 
@@ -202,7 +201,7 @@ mod tests {
         ray_query::{Contact, Full, Orientation, RayQuery, Rules, Set, axis_hit, nearest_cell_in},
         voxel_volume,
     };
-    use mr_core::On;
+    use mr_core::{No, Off, On};
     use crate::same_bits::{Made, same_bits};
 
     const CELLS: [[i32; 3]; 2] = [[0, 0, 1], [1, 1, 0]];
@@ -235,7 +234,7 @@ mod tests {
         let ray = Ray { origin, dir };
         let want = nearest_cell_in(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() }, Full::NONE);
         let given = voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells };
-        let plain = Walk::<_, _, Off<Off<No>>>::over(Exact(given), Steps { stack: 3 });
+        let plain = Walk::over(Exact(given), Steps { stack: 3 }, Off(Off(No)));
         let got: Option<Hit<Full>> = plain.cast(&ray, 1000.0);
         assert_eq!(bits(got), bits(want), "{ray:?}");
         got
@@ -271,9 +270,9 @@ mod tests {
                     |(cells, ray)| {
                         let given = voxel_volume::Given { bounds: ([0; 3], [8; 3]), cells: cells.clone() };
                         let hit: Option<Hit<Full>> = if skipping {
-                            Walk::<_, _, On<Off<No>>>::over(Exact(given), Steps { stack }).cast(ray, 1000.0)
+                            Walk::over(Exact(given), Steps { stack }, On(Off(No))).cast(ray, 1000.0)
                         } else {
-                            Walk::<_, _, Off<Off<No>>>::over(Exact(given), Steps { stack }).cast(ray, 1000.0)
+                            Walk::over(Exact(given), Steps { stack }, Off(Off(No))).cast(ray, 1000.0)
                         };
                         bits(hit)
                     },

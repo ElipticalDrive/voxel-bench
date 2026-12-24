@@ -6,7 +6,7 @@
 //! walk keeps it from one lookup to the next. It visits exactly the cells of the plain walk.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
-use mr_core::{Choices, Component, Cursor, No, Off, Ray};
+use mr_core::{Choices, Component, Cursor, Ray};
 
 /// How it steps.
 #[derive(Clone, Copy)]
@@ -14,7 +14,6 @@ pub struct Steps;
 
 impl Stepping for Steps {
     const CHOOSES: &'static [&'static str] = &["cursor"];
-    type Shape = Off<No>;
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
         ray: &Ray,
@@ -68,7 +67,7 @@ $end
 );
 
 /// Its node, of the choices `C`.
-pub type Node<C> = walks::Node<Steps, C>;
+pub type Node = walks::Node<Steps>;
 
 pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
 
@@ -83,6 +82,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mr_core::{No, Off, On};
     use crate::edges::{
         ray_query::{Contact, Full, Orientation, RayQuery, Rules, Set, nearest_cell_in},
         voxel_volume,
@@ -98,8 +98,8 @@ mod tests {
         let mut next = move || mr_seeded::next(&mut state);
         let cells: Vec<([i32; 3], u16)> = (0..64).filter(|_| next() % 5 == 0).map(|i| ([i % 4, i / 4 % 4, i / 16], 1 + i as u16 % 3)).collect();
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [4; 3]), cells: cells.clone() });
-        let plain = Walk::<_, _, Off<No>>::over(volume.clone(), Steps);
-        let cursor = Walk::<_, _, mr_core::On<No>>::over(volume, Steps);
+        let plain = Walk::over(volume.clone(), Steps, Off(No));
+        let cursor = Walk::over(volume, Steps, On(No));
         let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.material, h.part::<Orientation>().map(f32::to_bits)));
         let (mut hits, n) = (0, 4000);
         for k in 0..n {

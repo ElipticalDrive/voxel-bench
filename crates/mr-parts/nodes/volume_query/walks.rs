@@ -8,10 +8,9 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume, stepping},
 };
 use mr_core::{
-    Access, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, Knobs, Out, Pick, Ray, Read, Write,
-    Typed, named,
+    Access, AtRun, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, Knobs, Out, Ray, Read, Write,
+    named,
 };
-use std::marker::PhantomData;
 
 /// How a walk steps: its fields what its knobs say.
 pub trait Stepping: Copy + Send + Sync + 'static {
@@ -19,8 +18,6 @@ pub trait Stepping: Copy + Send + Sync + 'static {
     /// `empty` (skipping what is empty, [`Walk::skips`]), `cursor` (kept from one lookup to the
     /// next by [`Walk::empty`] and [`Walk::material`]).
     const CHOOSES: &'static [&'static str];
-    /// A type of as many choices.
-    type Shape: Typed;
     /// The first non-empty cell `ray` steps to within `[0, tmax]` ([`Finds::find`]).
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
@@ -30,7 +27,7 @@ pub trait Stepping: Copy + Send + Sync + 'static {
     ) -> Option<Hit<O>>;
 }
 
-/// The walk stepping as `S` over volume `V`, its code chosen by `C` (when its node is made), with
+/// The walk stepping as `S` over volume `V`, its code chosen by `choices`, with
 /// the volume's bounds asked once when it is made (once a frame), not per ray.
 pub struct Walk<V, S, C> {
     pub volume: V,
@@ -52,14 +49,11 @@ const fn choice<S: Stepping>(function: &str) -> Option<u32> {
     None
 }
 
-impl<V: VoxelVolume, S: Stepping, C: Typed> Walk<V, S, C> {
-    #[inline]
-    pub fn over(volume: V, steps: S) -> Walk<V, S, C> {
-        Walk { bounds: volume.bounds(), volume, steps, choices: C::VALUE }
-    }
-}
-
 impl<V: VoxelVolume, S: Stepping, C: Choices> Walk<V, S, C> {
+    #[inline]
+    pub fn over(volume: V, steps: S, choices: C) -> Walk<V, S, C> {
+        Walk { bounds: volume.bounds(), volume, steps, choices }
+    }
     /// Whether its code asks the volume's `empty`.
     #[inline]
     pub fn skips(&self) -> bool {
@@ -89,33 +83,23 @@ impl<V: VoxelVolume, S: Stepping, C: Choices> Finds for Walk<V, S, C> {
     }
 }
 
-/// The node of a walk stepping as `S`, of the choices `C`.
-pub struct Node<S, C>(S, PhantomData<C>);
+/// The node of a walk stepping as `S`, with the choices its volume's offers make.
+pub struct Node<S>(S, AtRun);
 
-impl<S: Stepping, C: Typed> Node<S, C> {
+impl<S: Stepping> Node<S> {
     /// Its query, for scalar code built together (the volume compiled in where the build gives
     /// it as its provider's own value, the choices its volume's offers make given first) and its
     /// node's own `call` alike: the walk over the volume.
     #[inline]
-    pub fn cast<V: VoxelVolume>(_: C, node: &Self, volume: V) -> Walk<V, S, C> {
-        Walk::over(volume, node.0)
+    pub fn cast<V: VoxelVolume, C: Choices>(choices: C, node: &Self, volume: V) -> Walk<V, S, C> {
+        Walk::over(volume, node.0, choices)
     }
 }
 
-impl<S: Stepping, C: Typed> DynNode for Node<S, C> {
+impl<S: Stepping> DynNode for Node<S> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, Node::cast(C::VALUE, self, volume.clone()));
-    }
-}
-
-/// Makes the node stepping so with the choices it is given.
-struct Make<S>(S);
-
-impl<S: Stepping> Pick for Make<S> {
-    type Out = Box<dyn DynNode>;
-    fn make<C: Typed>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<S, C>(self.0, PhantomData))
+        ray_query::put(io, 0, Node::cast(self.1, self, volume.clone()));
     }
 }
 
@@ -126,9 +110,8 @@ pub fn component<S: Stepping>(
     code: Vec<(&'static str, &'static str)>,
     steps: fn(&Knobs) -> S,
 ) -> Component {
-    let make = move |k: &Knobs| {
-        let on: Vec<bool> = S::CHOOSES.iter().map(|c| k.offered(0, c)).collect();
-        S::Shape::pick_from(&on, Make(steps(k)))
+    let make = move |k: &Knobs| -> Box<dyn DynNode> {
+        Box::new(Node(steps(k), S::CHOOSES.iter().map(|c| k.offered(0, c)).collect()))
     };
     // In one order whatever the code's.
     let mut apis: Vec<&'static str> = code.iter().map(|(api, _)| *api).collect();
