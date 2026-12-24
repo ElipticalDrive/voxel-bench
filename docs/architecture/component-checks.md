@@ -24,8 +24,9 @@
   read by some input and listing no generator is refused by name with the library's metadata
   (proposal, 2026-12-23).
 - A component whose loss is rounding states, per device, the largest difference it was seen
-  at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
-  (proposal accepted by the owner, 2026-12-07).
+  at, in rounding steps (proposal accepted by the owner, 2026-12-07); a score beyond it, or on
+  a device with no bound stated, is said beside the score and fails nothing: tests measure
+  (owner, 2026-12-23).
 - A component's rounding bound is its own loss given equal inputs, as its component check
   measures it (owner, 2026-12-10, 2026-12-13). **◇** No rule says how bounds combine: a
   component may enlarge what it is fed (a point light's inverse-square term enlarges the hit
@@ -39,7 +40,8 @@
 - A reference may state, beside the contract a component is held to (its own steps, each
   rounded as the component's arithmetic rounds), the truth it approximates (the same worked
   without that rounding); the component's record also says the largest distance from the
-  truth, which never fails a check by itself and may not grow (owner, 2026-12-10).
+  truth, which never fails a check (owner, 2026-12-10); one grown is said, as any score worse
+  than its record is (owner, 2026-12-23).
 - **◇** A function run once a frame may state that the state it writes only chooses among
   samplings the checks hold equally good (a frame counter choosing a jitter, or the phase of a
   checkerboard): losing an update of it samples a frame otherwise, not worse, so no check
@@ -69,9 +71,9 @@
     defaults, a knob's modes alike (each mode alone, every other knob at its default) and a
     feature left out alone, never as a product: a component gains at most two settings per
     such knob, one per other mode, one per feature. **◇** Each end is judged against the loss the
-    component states alone (exact where it states none; no wrong element and no rounding
-    beyond its bound where it states rounding; any score where it is lossy by design), its
-    reference at that value (owner, 2026-12-22). The records
+    component states alone (exact where it states none; no wrong element where it states
+    rounding, a difference beyond its bound said and failing nothing; any score where it is
+    lossy by design), its reference at that value (owner, 2026-12-22). The records
     are a measured mapping from the accuracy demanded of a component to the error it gives,
     so that choosing an accuracy picks by itself the setting giving that error margin; the
     settings showing how the error depends on a knob are recorded, its range's ends at least

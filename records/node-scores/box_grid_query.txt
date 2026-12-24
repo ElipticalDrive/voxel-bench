@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 box_grid_query vs block_walk (scalar on cpu; case contact any; case crossing any)	query.hits	12276/12276
 box_grid_query vs block_walk (scalar on cpu; query contacts; case contact any; case crossing any)	query.hits	12276/12276
 box_grid_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any)	query.hits	9779/12276	t=2497 largest 2 by 0,2493,4

@@ -143,8 +143,9 @@ fn an_untrusted_reference_scores_nothing() {
 /// Every technique with a reference of its type is scored at one placement at least, and at
 /// every other unless what it needs cannot be reached here (a device that cannot be opened or
 /// lacks a capability the code declares: a refusal or a failed run of any other kind fails);
-/// scores are printed, not graded, and guarded: none may be worse than the last recorded for
-/// its key (`records/node-scores/`, written only by `multirenderer scores record`), and a
+/// scores are printed, not graded, and guarded: one worse than the last recorded for its key
+/// (`records/node-scores/`, written only by `multirenderer scores record`) is said, out of the
+/// test ([`mr_core::guard::tell_worse`]), and fails nothing; one comparing less fails, and a
 /// component recorded that gives no score at all fails; keys without a record are listed.
 /// Every component [`mr_core::check::checked`] lists is scored somewhere. A technique no reference covers fails; what states itself
 /// unchecked is listed.
@@ -167,10 +168,11 @@ fn every_technique_scores_against_its_reference() {
     for j in judged.iter().filter(|j| !matches!(j.verdict, mr_core::guard::Verdict::Equal)) {
         println!("guard: {j}");
     }
+    mr_core::guard::tell_worse(&judged);
     let failed: Vec<String> = scores.iter().filter(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable)).map(ToString::to_string).collect();
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
-    let worse = mr_core::guard::failures(&judged);
-    assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
+    let failed = mr_core::guard::failures(&judged);
+    assert!(failed.is_empty(), "scores failed, gone or comparing less than recorded:\n{}", failed.join("\n"));
     assert!(!scores.is_empty() || ran.is_empty());
     let lib = mr_parts::library();
     assert_eq!(uncovered, mr_core::check::unreferenced(&lib));
@@ -263,10 +265,12 @@ fn matches_itself(s: &Score) -> Result<(), String> {
 /// answers of each pass (if it gives any); each is checked against its reference as
 /// [`every_technique_scores_against_its_reference`] checks it (the reference's known answers and
 /// the state it reads among it), the scores printed; none fails for more than what cannot be
-/// reached here, and none is worse than its record nor any recorded key of theirs gone or aside.
+/// reached here, none compares less than its record and no recorded key of theirs is gone; one
+/// worse than its record is said and fails nothing.
 /// Each that got a score is said (`scored: NAME`; `scripts/check.py changed` holds these lines
 /// against what it asked for). With `MR_CHECK_RECORD` set, these scores are then their records
-/// ([`mr_core::guard::Records::record`], refusing a worse one; one the whole run does not check
+/// ([`mr_core::guard::Records::record`], refusing them where one failed; one the whole run does not
+/// check
 /// gets none, said why), each below 100 % of a component stating no loss said (`unstated loss: `;
 /// `scripts/check.py component` reads these lines). Ignored by the whole run, which does all of
 /// this but record.
@@ -326,10 +330,11 @@ fn the_components_mr_check_one_names() {
     for j in &judged {
         println!("guard: {j}");
     }
+    mr_core::guard::tell_worse(&judged);
     let failed: Vec<String> = scores.iter().filter(|s| s.outcome.as_ref().is_err_and(|e| !e.unreachable)).map(ToString::to_string).collect();
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
-    let worse = mr_core::guard::failures(&judged);
-    assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
+    let failed = mr_core::guard::failures(&judged);
+    assert!(failed.is_empty(), "scores failed, gone or comparing less than recorded:\n{}", failed.join("\n"));
     let checked = mr_core::check::checked(&lib);
     let broken: Vec<String> = names.iter().filter_map(|n| its_rules(&lib, &checked, n, &scores).err()).flatten().collect();
     assert!(broken.is_empty(), "{}", broken.join("\n"));

@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 sky_shade vs material_shade (scalar on cpu)	colour	40548/61380	x=19884 largest 4126654 by 0,0,0,0,0,0,0,0,0,0,36,0,43,206,284,579,1592,1503,2284,3771,3909,4565,1112	y=20370 largest 4126654 by 0,0,0,0,0,0,0,0,0,0,0,0,0,45,52,317,638,721,2454,4591,2380,3713,5459	z=20832 largest 4126654 by 0,0,0,0,0,0,0,0,0,0,0,0,0,52,247,252,679,1909,2881,3144,3476,3759,4433
 sky_shade vs material_shade (scalar on cpu; footprint without)	colour	40548/61380	x=19884 largest 4126654 by 0,0,0,0,0,0,0,0,0,0,36,0,43,206,284,579,1592,1503,2284,3771,3909,4565,1112	y=20370 largest 4126654 by 0,0,0,0,0,0,0,0,0,0,0,0,0,45,52,317,638,721,2454,4591,2380,3713,5459	z=20832 largest 4126654 by 0,0,0,0,0,0,0,0,0,0,0,0,0,52,247,252,679,1909,2881,3144,3476,3759,4433
 sky_shade vs material_shade (scalar on cpu; lighting without)	colour	61380/61380

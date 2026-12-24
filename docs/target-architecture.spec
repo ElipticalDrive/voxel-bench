@@ -807,12 +807,13 @@ Q2a p  is     "that number" = idealness(x, y)
 Q3  o:11-30 is all s: Score | s = (equal_fraction(s), distances(s))
               -- a wrong cell and a distance one rounding step away are told apart
 Q3a o:11-30 never some x | fixed_tolerance(x)
-Q4  o:11-30 must all x | score(x) >= last_recorded(x) unless trade(x)
+Q4  o:11-30 must all x | score(x) >= last_recorded(x) unless trade(x)   -- one below is said, never failed [Q4e]
               -- trade: a technique or knob lowers quality in exchange for something else; tolerated
 Q4a o:11-30 never some x | fixed_floor(x)
 Q4e o:12-23 must "a score worse than its record fails nothing: it is reported as an output of the test, so whoever runs it gets the feedback"
+Q4f p  must   "lost coverage is no lower score: an output recorded and no longer compared, or fewer elements compared than recorded, fails until recorded anew"
 Q4b o:12-01 must "over random inputs a score is a distribution (of the inputs fuzzed, how often each score occurred), recorded and shown for every technique; where one number is needed it is taken from the distribution by standard statistical practice"
-Q4c p  is     "the one number is the median with the range from the 5th to the 95th percentile; a new set of scores is judged against the recorded distribution by a two-sample rank test (Mann-Whitney), worse being a finding; a technique recorded exact fails on any score below 100 %; a single score below everything recorded is reported with its seed, no failure by itself"
+Q4c p  is     "the one number is the median with the range from the 5th to the 95th percentile; a new set of scores is judged against the recorded distribution by a two-sample rank test (Mann-Whitney), worse being a finding; a technique recorded exact is found worse at any score below 100 %, said and failing nothing [Q4e]; a single score below everything recorded is reported with its seed, no failure by itself"
 Q4d o:12-01 must "a new set of scores that is better than the recorded distribution by the same rank test at the same level replaces it (a later fall back to the old scores is then worse); the replacement is shown when it happens"
 Q5  o  must   "testing measures exist to catch compiler bugs that a continuous score could hide"
 
@@ -851,12 +852,12 @@ Q11 p  must   "generators make values of the type's edge types for the input nod
 Q11g o:12-09 must all n: Node | "component(n) is no generator" and "a generator feeds an input node from outside, reading only other generators' values"   -- it may be compiled and run together with the graph it feeds, on any device
 Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against its type's reference" and not fails(c)
               -- a top surface filling overhangs, a coarser level of detail
-Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, fails"
+Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, is said beside the score and fails nothing (o:12-23)"
 Q11k o:12-23 must "a check is its name: the component, its reference, the API and device it runs on, its setting; what fed it is not recorded; its inputs are a sequence derived deterministically from that name and the node type's declared inputs (or stated by the type), so the generators and procedures are the same for a given name, and adding, changing or removing a generator renames no check and adds none"
 Q11s o:12-23 must "an edge type's simple reference generator is a set of cases picked by hand; in a check every input is fed by its type's reference generator while one input at a time is tried against the type's other generators"   -- a sum, never a product
 Q11t p  must   "a fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases"
 Q11u p  must   "a type made from other types' values lists generators too, reading other generators' values: the function of a reference of a node type giving it or, read where no reference has code, the simplest technique's; the function stands in the type's directory and the component declares it from there, its known answers or check vouching for the generator; a type lists the fewest that together meet its corner cases and optional functions; nothing else feeds a check, so a part added feeds none until a type lists it; a type read by some input and listing no generator is refused by name with the library's metadata"
-Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check by itself and may not grow"
+Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check; one grown is said as any score worse than its record [Q4e]"
 Q11b p may    "a function run once a frame states that the state it writes only chooses among samplings the checks hold equally good; no check demands that losing an update of it lower a score; the check runs the technique with that state at several values and requires their scores to agree within a spread the function states"
               -- a frame counter choosing a jitter, or the phase of a checkerboard
 Q12 p  must   all t, x | freedom(t, x) => "x scores fully"    -- a contract leaving freedom is judged by what it shows
@@ -869,7 +870,7 @@ Q13g p  must  all k: Knob | "the modes of k and the features left out vary one a
 Q13d o:12-08 may  all k: Knob | "the reference follows the technique's mode of k: it declares a knob of the same name with modes(k) and computes each"
 Q13s o:12-10 may "a node type, or one value of its subtype, states a relation between its inputs' sizes its techniques accept (a field at an integer multiple n of the view per axis, n up to a stated bound); the check feeds each multiple by providers sized from one shared view; the score names the multiple"
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
-Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none)"
+Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none; no wrong element where it states rounding, a difference beyond its bound said and failing nothing)"
 Q13h o:12-23 must "the records are a measured mapping from the accuracy demanded of a component to the error it gives, so choosing an accuracy picks the setting giving that error margin; the settings showing how the error depends on a knob are recorded, its range's ends at least"
 Q13u p must  "what was not tried does not count as right: a check in which an output equals the input it was compared with everywhere is refused (a setting leaving out a feature and a knob's end apart), and so is a declared feature that no input reads"
 Q13f p  must  "each part of an output its code tests is withheld alone, with the parts needing it [T14f]; all that remains equals bit for bit the same way with every part asked; no score or record per part withheld; the reference's ranked answers past rank 0 [Q15f] are excepted"

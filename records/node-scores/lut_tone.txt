@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 lut_tone vs tone_reference (scalar on cpu)	toned	28/24552	x=21712 largest 5651 by 0,60,72,172,248,768,1904,3552,3484,2436,2788,2776,2588,864	y=21732 largest 5651 by 0,20,64,116,320,664,1976,3416,3524,2700,2688,2852,2500,892	z=21616 largest 5651 by 0,56,56,120,312,572,2016,3304,3624,2468,2648,2776,2616,1048	truth=24524 largest 5651 by 0,0,4,4,24,44,276,1600,3240,2764,3500,4604,5844,2620	changed=24524/24552 of colour

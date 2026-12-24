@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 relief_mapping vs height_walk (scalar on cpu)	query.hits	5925/12276	t=5542 largest 34756042 by 0,262,2,0,0,3,1,7,25,17,62,145,308,548,906,1248,1015,476,271,145,61,24,12,0,0,0,4	wrong cell=809
 relief_mapping vs height_walk (scalar on cpu; query contacts)	query.hits	6526/12276	t=4650 largest 989950519 by 0,191,0,0,3,0,8,11,47,153,155,214,303,491,628,911,700,408,183,111,23,26,12,0,0,0,0,0,0,0,72	wrong cell=1100	orientation=102 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,102
 relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	5777/12276	wrong cell=800	t=5699 largest 34756042 by 0,445,6,0,0,3,1,7,25,17,62,145,307,555,910,1224,1003,472,271,145,61,24,12,0,0,0,4

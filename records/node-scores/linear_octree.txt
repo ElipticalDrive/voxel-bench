@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 linear_octree vs cell_map (scalar on cpu; changes cells within 2^20 of the origin)	volume.samples	12276/12276
 linear_octree vs cell_map (scalar on cpu; changes cells within 2^20 of the origin)	volume.empty	12276/12276
 linear_octree vs cell_map (scalar on cpu; changes cells within 2^20 of the origin)	volume.cursor	12276/12276

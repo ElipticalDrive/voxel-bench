@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 fog vs fog_reference (scalar on cpu)	colour	59244/110484	y=25205 largest 3 by 0,24616,589	z=24146 largest 4 by 0,23804,337,5	x=22471 largest 3 by 0,21930,541	changed=110484/110484 of colour
 fog vs fog_reference (scalar on cpu; media without)	colour	110484/110484	changed=0/110484 of colour

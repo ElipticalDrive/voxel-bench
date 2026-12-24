@@ -1,14 +1,16 @@
-//! The guard: a score is no worse than the last one recorded for the same key, with no fixed
-//! floor and no tolerance. A key is what was checked: the component, its reference, the API and
+//! The guard: a score is judged against the last one recorded for the same key, with no fixed
+//! floor and no tolerance. A worse one fails nothing: it is said, out of the test that found it
+//! ([`tell_worse`]), and may be recorded, the record's diff then saying it. What a check no
+//! longer compares fails ([`Verdict::Lost`], [`Verdict::Gone`]) until recorded anew.
+//! A key is what was checked: the component, its reference, the API and
 //! device it ran on (with the device's own name where results may differ by device in
 //! rounding), the mode of each knob declaring modes, the regions sampled, the corner cases the
 //! reference was set to (the component's policy, [`crate::Cases`]), the variant of its code
 //! that ran (what it lacks of what its ports' types declare: [`crate::check::Score::variant`]); a knob trading quality is therefore another key, and a
-//! trade never a failure. Nothing of what fed its inputs is in it: a check is its name, its
+//! trade not worse. Nothing of what fed its inputs is in it: a check is its name, its
 //! inputs the sequence the check derives from that name and the type's declared inputs
 //! ([`crate::check`]), so a provider added, changed or removed renames no key and adds none. It
-//! may change a key's score, judged against the record as any change is (worse: remade for the
-//! reason said, `multirenderer scores remake --moved`).
+//! may change a key's score, judged against the record as any change is.
 //!
 //! A score its check could not make is a failure ([`Verdict::Failed`], with the error's text)
 //! unless what it needed cannot be reached on this machine ([`crate::check::Unscored`]: not
@@ -44,7 +46,8 @@
 //! more, where a kind without steps (a wrong cell) is further off than any number of steps (a
 //! share each, of all elements compared). So an element going from a wrong cell to one
 //! rounding step off is better, from one step to three is worse; between kinds without steps
-//! no order is made. The kind `truth` ([`crate::check::TRUTH`]: the distance from the truth a
+//! no order is made. An output no longer compared, or with fewer elements compared, is lost,
+//! whatever its shares. The kind `truth` ([`crate::check::TRUTH`]: the distance from the truth a
 //! reference gives beside its contract) is judged by its largest steps alone, and is never a
 //! loss beyond a stated bound.
 
@@ -120,8 +123,11 @@ pub enum Verdict {
     Equal,
     /// Better in what is said and worse in nothing.
     Better(String),
-    /// Worse in what is said: a failure.
+    /// Worse in what is said, all compared that was: said, never a failure.
     Worse(String),
+    /// An output recorded is compared no more, or fewer of its elements are (what is worse
+    /// besides said with it): a failure until recorded anew.
+    Lost(String),
     /// Not checked: what it needs cannot be reached on this machine (a device that cannot be
     /// opened or lacks a capability the code declares): reported, not judged.
     Unchecked(String),
@@ -162,6 +168,7 @@ impl std::fmt::Display for Judged {
             Verdict::Equal => format!("{}: equal to the record", self.key),
             Verdict::Better(why) => format!("{}: better ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
             Verdict::Worse(why) => format!("{}: worse ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
+            Verdict::Lost(why) => format!("{}: compares less than recorded ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
             Verdict::Unchecked(why) => format!("{}: not checked: {why}", self.key),
             Verdict::Failed(why) => format!("{}: failed: {why}", self.key),
             Verdict::Gone => format!("{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
@@ -377,17 +384,17 @@ fn less(a: usize, n: usize, b: usize, m: usize) -> bool {
 }
 
 /// Judges score `now` against `was`, the record of its key: fewer elements compared than
-/// recorded is worse whatever their shares (lost coverage is not equal).
+/// recorded is lost coverage whatever their shares ([`Verdict::Lost`]).
 pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
     let Some(was) = was else { return Verdict::New };
-    let (mut worse, mut better) = (vec![], vec![]);
+    let (mut lost, mut worse, mut better) = (vec![], vec![], vec![]);
     for w in was {
         let Some(n) = now.iter().find(|n| n.name == w.name) else {
-            worse.push(format!("{}: no longer compared", w.name));
+            lost.push(format!("{}: no longer compared", w.name));
             continue;
         };
         if n.total < w.total {
-            worse.push(format!("{}: {} elements compared, was {}", w.name, n.total, w.total));
+            lost.push(format!("{}: {} elements compared, was {}", w.name, n.total, w.total));
         }
         if less(n.equal, n.total, w.equal, w.total) {
             worse.push(format!("{}: {} of {} equal, was {} of {}", w.name, n.equal, n.total, w.equal, w.total));
@@ -419,6 +426,9 @@ pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
     }
     for n in now.iter().filter(|n| !was.iter().any(|w| w.name == n.name)) {
         better.push(format!("{}: newly compared", n.name));
+    }
+    if !lost.is_empty() {
+        return Verdict::Lost([lost, worse].concat().join(", "));
     }
     match (worse.is_empty(), better.is_empty()) {
         (false, _) => Verdict::Worse(worse.join(", ")),
@@ -579,7 +589,7 @@ impl Records {
 
     /// The record as text, keys sorted.
     pub fn text(&self) -> String {
-        let mut s = String::from("# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.\n# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.\n");
+        let mut s = String::from("# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.\n# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.\n");
         if self.scores.values().flatten().any(|o| !o.changed.is_empty()) {
             s += CHANGED_HEAD;
         }
@@ -629,25 +639,26 @@ impl Records {
     }
 
     /// Records what was judged of the components `only` (all when none) into directory `dir`
-    /// ([`Records::take`], [`Records::write`]); the keys dropped, gone now. While one judged is
-    /// worse or failed ([`unrecordable`]) nothing is taken nor written, and those are said.
+    /// ([`Records::take`], [`Records::write`]); the keys dropped, gone now. While one judged
+    /// failed ([`unrecordable`]) nothing is taken nor written, and those are said.
     pub fn record(&mut self, judged: &[Judged], dir: &Path, only: Option<&[&str]>) -> Result<Vec<String>, String> {
         let refused = unrecordable(judged);
         if !refused.is_empty() {
-            return Err(format!("nothing recorded: {} scores worse than recorded or failed:\n{}", refused.len(), refused.join("\n")));
+            return Err(format!("nothing recorded: {} scores failed:\n{}", refused.len(), refused.join("\n")));
         }
         self.take(judged);
         self.write(dir, only)?;
         Ok(judged.iter().filter(|j| j.verdict == Verdict::Gone).map(|j| j.key.clone()).collect())
     }
 
-    /// Records the new and the better scores judged; a worse one leaves its record as it was;
-    /// a gone key is dropped, as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
+    /// Records the scores judged, the worse and those comparing less among them; a failed one
+    /// leaves its record as it was; a gone key is dropped,
+    /// as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
     /// not judged now (a device not reached here, a component not run) stay.
     pub fn take(&mut self, judged: &[Judged]) {
         for j in judged {
             match (&j.verdict, &j.now) {
-                (Verdict::New | Verdict::Better(_) | Verdict::Equal, Some(now)) => {
+                (Verdict::New | Verdict::Better(_) | Verdict::Equal | Verdict::Worse(_) | Verdict::Lost(_), Some(now)) => {
                     self.scores.insert(j.key.clone(), now.clone());
                 }
                 (Verdict::Gone | Verdict::Within(_), _) => {
@@ -713,17 +724,40 @@ pub fn unstated(lib: &crate::Library, judged: &[Judged]) -> Vec<String> {
         .collect()
 }
 
-/// What among scores judged forbids recording them: each worse or failed one, shown (a record
+/// What among scores judged forbids recording them: each failed one, shown (a record
 /// written then would keep a failure unseen, or drop the keys a failed check hides; a gone key
-/// is what recording anew is for).
+/// and one comparing less are what recording anew is for, and a worse score recorded is said
+/// by the record's diff).
 pub fn unrecordable(judged: &[Judged]) -> Vec<String> {
-    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_) | Verdict::Failed(_))).map(ToString::to_string).collect()
+    judged.iter().filter(|j| matches!(j.verdict, Verdict::Failed(_))).map(ToString::to_string).collect()
 }
 
-/// The failures among scores judged: each worse, failed or gone one, shown.
+/// The failures among scores judged: each failed, gone or comparing less than
+/// recorded, shown.
 pub fn failures(judged: &[Judged]) -> Vec<String> {
-    let failing = |v: &Verdict| matches!(v, Verdict::Worse(_) | Verdict::Failed(_) | Verdict::Gone);
+    let failing = |v: &Verdict| matches!(v, Verdict::Lost(_) | Verdict::Failed(_) | Verdict::Gone);
     judged.iter().filter(|j| failing(&j.verdict)).map(ToString::to_string).collect()
+}
+
+/// What leads each line of [`tell_worse`] (`scripts/check.py` gathers them by it).
+pub const WORSE: &str = "worse than recorded: ";
+
+/// The worse among scores judged, a line each: the key, what is worse, the score recorded and
+/// the one now. They fail nothing.
+pub fn worse(judged: &[Judged]) -> Vec<String> {
+    judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).map(|j| format!("{WORSE}{j}")).collect()
+}
+
+/// Says the worse among scores judged ([`worse`]) out of the test that judged them: written to
+/// the standard output itself, which the test harness does not capture as it does what `println!`
+/// says, so it is seen though the test passes.
+pub fn tell_worse(judged: &[Judged]) {
+    use std::io::Write;
+    let lines = worse(judged);
+    if !lines.is_empty() {
+        // From a line of its own: the harness may stand within one.
+        let _ = std::io::stdout().lock().write_all(format!("\n{}\n", lines.join("\n")).as_bytes());
+    }
 }
 
 #[cfg(test)]
@@ -780,13 +814,22 @@ mod tests {
         assert!(matches!(v, Verdict::New), "{v:?}");
     }
 
-    /// A sample with fewer elements, all of them equal, is worse than the record: lost coverage
-    /// is seen; more elements, all equal, are equal to it.
+    /// A sample with fewer elements, all of them equal, or without an output recorded, is lost
+    /// coverage, which fails where a lower share alone does not, the lower share said with it;
+    /// more elements, all equal, are equal to the record.
     #[test]
-    fn fewer_elements_compared_than_recorded_is_worse() {
+    fn fewer_elements_compared_than_recorded_fails() {
         let out = |equal, total| vec![Output { name: "out".into(), equal, total, kinds: vec![], changed: vec![] }];
         let v = judge(Some(&out(4, 4)), &out(2, 2));
-        assert!(matches!(&v, Verdict::Worse(why) if why.contains("2 elements compared, was 4")), "{v:?}");
+        assert!(matches!(&v, Verdict::Lost(why) if why.contains("2 elements compared, was 4")), "{v:?}");
+        let both = judge(Some(&out(4, 4)), &out(1, 2));
+        assert!(matches!(&both, Verdict::Lost(why) if why.contains("2 elements compared, was 4") && why.contains("1 of 2 equal")), "{both:?}");
+        let none = judge(Some(&out(4, 4)), &vec![]);
+        assert!(matches!(&none, Verdict::Lost(why) if why.contains("out: no longer compared")), "{none:?}");
+        let lower = judge(Some(&out(4, 4)), &out(3, 4));
+        assert!(matches!(lower, Verdict::Worse(_)), "{lower:?}");
+        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, unfed: None }]).len();
+        assert_eq!([v, both, none, lower].map(failing), [1, 1, 1, 0]);
         assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
         assert_eq!(judge(Some(&out(4, 4)), &out(8, 8)), Verdict::Equal);
     }

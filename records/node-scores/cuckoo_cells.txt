@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 cuckoo_cells vs cell_map (scalar on cpu)	volume.samples	12276/12276
 cuckoo_cells vs cell_map (scalar on cpu)	volume.empty	12276/12276
 cuckoo_cells vs cell_map (scalar on cpu)	volume.cursor	12276/12276

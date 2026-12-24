@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 ign_dither vs dither_reference (scalar on cpu)	dithered	16884/24552	b=3264 largest 1 by 0,3264	r=3276 largest 1 by 0,3276	g=3476 largest 1 by 0,3476
 ign_dither vs dither_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	dithered	16884/24552	b=3264 largest 1 by 0,3264	r=3276 largest 1 by 0,3276	g=3476 largest 1 by 0,3476

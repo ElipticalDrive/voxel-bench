@@ -3,6 +3,8 @@
 A test module far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
 A test process using no CPU time for MR_CHECK_HANG s (180) and not waiting for a core token is
 named, its stack shown and stopped (`hang --self-check` plants three).
+A score worse than its record fails nothing: every run judging scores says each, whole, under a
+heading of its own, though the tests passed.
 Before each step (and each stage of `component`) whose usual time passes 30 s, one line says its
 expected time (the median of its last passing runs); before one not run yet, that no estimate
 exists yet.
@@ -44,14 +46,16 @@ names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the pla
 type's context in the shipped graphs or, where that cannot show it, of the smallest other that
 can, at every placement its code offers (swaps.rs for the one name); (g) sampled graphs grown
 from it (sampled.rs for the one name, a few). The scores (d) made are its record, written by (d)
-once all of it passed (`--no-record`: not; guard.rs refuses a worse one), each key below 100 %
+once all of it passed (`--no-record`: not; a worse one too, the record's diff showing it), each key below 100 %
 of a component whose declaration states no loss (`Component::loss`; the test says
 `unstated loss:`) printed loudly, last. Nothing is built after the tests' own build: that is what
 `target/verify` holds then.
 `records`: the scan of the score records against what the checks give now, by the binary built
 with the feature `planted` as the tests build the library, every component checked: each component whose record lacks keys its checks
-give now (`no record yet`), and each failure of the guard (worse, failed, gone), per
-component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
+give now (`no record yet`), and each failure of the guard (failed, gone, comparing less than
+recorded), per component; it fails on any (record anew: `component NAME`; a gone key or one
+comparing less: `multirenderer scores record NAME`). Worse scores are said and fail nothing.
+`--self-check`: its reading of the
 binary's lines, on made lines, alone.
 `changed`: the gate chosen from the paths changed since BASE (default: the merge base with
 origin/main; `git diff --name-only BASE` and the untracked files), one line saying which and
@@ -62,7 +66,7 @@ touches, and `references` where it touches code every score hangs on); when ever
 components' own but some are named elsewhere, the fallback also runs `component NAME` for each
 and the test files naming them. Those a changed component judges (their recorded scores are
 against it) and that are not gated themselves are scored against their records in one run of
-the test of `one`, nothing recorded: one worse than recorded fails, as does one not scored, by
+the test of `one`, nothing recorded: one comparing less than recorded fails, as does one not scored, by
 name; not run where `references` is among the fallback's tests, which scores every one. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
@@ -616,6 +620,23 @@ def lead(t):
     return min(found)[1] if found else ""
 
 
+# What leads a worse score's line, said by the guard past the test harness's capture (mr-core
+# guard.rs `WORSE`).
+WORSE = "worse than recorded: "
+
+
+def worse_in(t):
+    """The scores worse than their records said in `t`, each once, whole."""
+    return list(dict.fromkeys(l.removeprefix(WORSE) for l in t.splitlines() if l.startswith(WORSE)))
+
+
+def say_worse(t):
+    """Prints the worse scores said in `t` under their own heading, if any: they fail nothing."""
+    if found := worse_in(t):
+        print(f"WORSE THAN RECORDED, failing nothing: {len(found)}")
+        print("  " + "\n  ".join(found))
+
+
 def tests(name, s, t):
     """Prints a test run's totals and failures; True if it failed."""
     p = f = i = 0
@@ -626,6 +647,7 @@ def tests(name, s, t):
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     if none:
         print(" no test ran")
+    say_worse(t)
     # A failure's captured output up to the next failure or the list of failures: its first
     # lines and, where it is longer, the panic's (a blank line inside it ends nothing).
     for m in re.finditer(r"^---- (\S+) .*?\n(.*?)(?=\n\n---- |\n\nfailures:|\Z)", t, re.M | re.S):
@@ -672,10 +694,13 @@ def one(names, alone=True, record=False, judged=False):
     # What the test printed (its scores and verdicts), then the totals and any failure.
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
     text = re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:]
+    # Its worse scores are said under their heading, by `tests`.
+    text = "\n".join(l for l in text.splitlines() if not l.startswith(WORSE))
     said = text
     if not alone and printed:
         # Its unstated losses are said last, by `component`.
-        lines = [l for l in text.splitlines() if not l.startswith(("unstated loss: ", "scored: "))]
+        lines = [l for l in text.splitlines() if not l.startswith(("unstated loss: ", "scored: "))
+                 and not (l.startswith("guard: ") and SCANNED["worse"] in l)]
         plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)$"
                            r"|^cores: |^test \S+ has been running for over"
                            + (r"|^\w+ vs \w+ \(|^\w+: \d+ known answers passed$" if judged else ""))
@@ -691,7 +716,7 @@ def one(names, alone=True, record=False, judged=False):
 
 def judged_scored(names):
     """The scores of `names`, which changed components judge, against their records (`changed`),
-    in one run, none recorded; the exit status: failed where one is worse, or one not scored."""
+    in one run, none recorded; the exit status: failed where one fails the guard, or one is not scored."""
     failed, said = one(names, alone=False, judged=True)
     scored = {l.removeprefix("scored: ") for l in said.splitlines() if l.startswith("scored: ")}
     missing = [n for n in names if n not in scored]
@@ -731,7 +756,7 @@ def planted():
 
 # What the scan of the records counts, by the guard's words for a key (mr-core guard.rs).
 SCANNED = {"no record": ": no record yet; ", "worse": ": worse (", "failed": ": failed: ",
-           "gone": ": gone: "}
+           "gone": ": gone: ", "comparing less": ": compares less than recorded ("}
 
 
 def scanned(text):
@@ -740,7 +765,7 @@ def scanned(text):
     out = collections.defaultdict(lambda: collections.defaultdict(list))
     for l in text.splitlines():
         for word, said in SCANNED.items():
-            if " vs " in l and said in l:
+            if " vs " in l and said in l and not l.startswith(WORSE):
                 key = l.split(said, 1)[0]
                 out[key.split(" vs ", 1)[0]][word].append(key)
                 break
@@ -750,7 +775,7 @@ def scanned(text):
 def compared(text):
     """How many keys the binary's lines (`multirenderer scores`) judge: each `COMPONENT vs REF
     (PLACEMENT): VERDICT` line, so that no component differing is not read as nothing scanned."""
-    return sum(1 for l in text.splitlines() if " vs " in l and "): " in l)
+    return sum(1 for l in text.splitlines() if " vs " in l and "): " in l and not l.startswith(WORSE))
 
 
 def scan_self_check():
@@ -760,17 +785,22 @@ def scan_self_check():
         "b vs b_ref (wgsl): equal to the record",
         "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
         "c vs c_ref (scalar): gone: c ran and no longer gives this key: record anew; recorded colour 1/1",
+        "e vs e_ref (scalar): compares less than recorded (colour: no longer compared); recorded colour 1/1; now -",
+        WORSE + "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
         "flagged: d vs d_ref (scalar): no reference of its type decides case x y",
         "recorded in records/node-scores",
     ])
     got = {c: dict(w) for c, w in scanned(made).items()}
     want = {"a": {"no record": ["a vs a_ref (scalar)"]},
-            "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]}}
+            "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]},
+            "e": {"comparing less": ["e vs e_ref (scalar)"]}}
     counted = compared(made)
-    print(f"records --self-check: {'ok' if got == want and counted == 5 else 'FAILED'}")
-    if got != want or counted != 5:
-        print(f" read {got}, {counted} keys compared\n wanted {want}, 5")
-    return int(got != want or counted != 5)
+    worse = worse_in(made)
+    ok = got == want and counted == 6 and worse == ["b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4"]
+    print(f"records --self-check: {'ok' if ok else 'FAILED'}")
+    if not ok:
+        print(f" read {got}, {counted} keys compared, worse {worse}\n wanted {want}, 6, the one of b")
+    return int(not ok)
 
 
 def records_scan():
@@ -783,11 +813,13 @@ def records_scan():
     for c in sorted(found):
         print(f"{c}: " + ", ".join(f"{len(k)} {w}" for w, k in found[c].items()))
     totals = collections.Counter({w: sum(len(f.get(w, [])) for f in found.values()) for w in SCANNED})
-    print(f"records: {'ok' if not found else 'FAILED'} keys-compared={compared(r.stdout)} differing-components={len(found)} "
+    failing = any(w != "worse" for f in found.values() for w in f)
+    say_worse(r.stdout)
+    print(f"records: {'FAILED' if failing or r.returncode != 0 else 'ok'} keys-compared={compared(r.stdout)} differing-components={len(found)} "
           + " ".join(f"{w.replace(' ', '-')}={n}" for w, n in totals.items()) + f" ({took()}; {logs / 'records-scan.log'})")
-    if r.returncode != 0 and not found:
+    if r.returncode != 0 and not failing:
         print("\n".join((r.stdout + r.stderr).splitlines()[-20:]))
-    return int(bool(found) or r.returncode != 0)
+    return int(failing or r.returncode != 0)
 
 
 def component(name, record):

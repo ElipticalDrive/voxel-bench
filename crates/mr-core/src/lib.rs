@@ -27,7 +27,6 @@ pub mod meta;
 pub mod model;
 mod open_calls;
 pub mod parts;
-pub mod remake;
 pub mod renderer;
 pub mod requested;
 mod scheduler;

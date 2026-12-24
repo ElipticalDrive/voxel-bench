@@ -2937,7 +2937,7 @@ mod tests {
 
     /// A setting leaving out a feature is judged as a knob's end: an output giving its input
     /// back passes by its reference there, one worse than its record against the reference
-    /// still fails; a setting of a knob alone is no end.
+    /// is still told so; a setting of a knob alone is no end.
     #[test]
     fn a_feature_left_out_is_judged_as_an_end() {
         let knob = crate::KnobDecl { name: "level", default: 1.0, ..Default::default() };

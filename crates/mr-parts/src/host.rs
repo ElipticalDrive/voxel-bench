@@ -498,7 +498,7 @@ pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
         }
         for s in check::check(lib, name, sampling) {
             match guard::within(lib, &s).1 {
-                Verdict::Failed(why) | Verdict::Worse(why) => out.failures.push(format!("{s}: {why}")),
+                Verdict::Failed(why) => out.failures.push(format!("{s}: {why}")),
                 _ => out.lines.push(s.to_string()),
             }
         }

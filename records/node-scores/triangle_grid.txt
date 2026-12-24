@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 triangle_grid vs triangle_walk (scalar on cpu; case edge closed; case overlap any; case plane miss)	query.hits	6918/12276	orientation=4079 largest 3 by 0,4018,61	weights=5055 largest 993 by 0,3676,1112,199,55,9,2,1,0,0,1	exit=3619 largest 1291 by 0,2232,1020,236,82,22,14,6,2,4,0,1	t=3619 largest 1291 by 0,2232,1020,236,82,22,14,6,2,4,0,1
 triangle_grid vs triangle_walk (scalar on cpu; triangles touching; query contacts; case edge closed; case overlap any; case plane miss)	query.hits	11569/12276	exit=243 largest 3 by 0,236,7	weights=663 largest 19 by 0,412,193,45,12,1	t=243 largest 3 by 0,236,7
 triangle_grid vs triangle_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case edge closed; case overlap any; case plane miss)	query.hits	6906/12276	orientation=4278 largest 3 by 0,3983,295	weights=4961 largest 73 by 0,3934,857,131,30,6,2,1	exit=3445 largest 1640 by 0,2358,822,152,67,26,13,3,2,0,1,1	t=3445 largest 1640 by 0,2358,822,152,67,26,13,3,2,0,1,1

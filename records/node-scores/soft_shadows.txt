@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 soft_shadows vs light_reference (scalar on cpu)	colour	80054/122760	x=22046 largest 2 by 0,22027,19	z=15955 largest 2 by 0,15945,10	y=20104 largest 2 by 0,20090,14
 soft_shadows vs light_reference (scalar on cpu; extent without)	colour	80262/122760	x=21780 largest 2 by 0,21752,28	z=16009 largest 1 by 0,16009	y=20062 largest 2 by 0,20037,25
 soft_shadows vs light_reference (scalar on cpu; footprint without)	colour	80464/122760	y=20064 largest 2 by 0,20049,15	z=15667 largest 2 by 0,15657,10	x=21913 largest 2 by 0,21894,19

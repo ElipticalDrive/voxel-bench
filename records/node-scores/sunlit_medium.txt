@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
 sunlit_medium vs sunlit_medium_reference (scalar on cpu)	colour	30985/110484	y=44738 largest 13 by 0,43760,938,33,7	z=43554 largest 10 by 0,42639,897,15,3	x=41714 largest 13 by 0,40665,992,48,9	changed=110478/110484 of colour
 sunlit_medium vs sunlit_medium_reference (scalar on cpu; media without)	colour	110484/110484	changed=0/110484 of colour

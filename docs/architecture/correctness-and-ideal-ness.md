@@ -14,11 +14,12 @@ In files of their own: [Node types and references](node-references.md) ·
 - A score says how many elements are equal and how far off the others are, in the type's own
   measure, so a wrong cell and a distance one rounding step away are told apart. No tolerance
   is fixed (owner, 2026-11-30).
-- A score is guarded against getting worse than the last one recorded, with no fixed floors.
+- A score is compared with the last one recorded for the same check, with no fixed floors.
   Some techniques and knobs lower quality in exchange for something else; that is a trade and
   is tolerated (owner, 2026-11-30). A score worse than its record fails nothing: it is
   reported as an output of the test, so that whoever runs it gets the feedback (owner,
-  2026-12-23).
+  2026-12-23). **◇** Lost coverage is no lower score: an output recorded and no longer
+  compared, or fewer elements compared than recorded, fails until recorded anew.
   - A check that makes no score where the component has code (a refusal, a failed run) is a
     failure, said with the error. Only what cannot be reached on this machine (a device that
     cannot be opened, or lacks a capability the code declares) leaves it not checked; the
@@ -29,8 +30,8 @@ In files of their own: [Node types and references](node-references.md) ·
   standard statistical practice (owner, 2026-12-01). **◇** The one number is the median with
   the range from the 5th to the 95th percentile. A new set of scores is judged against the
   recorded distribution by a two-sample rank test (Mann-Whitney), and worse is a finding; a
-  technique recorded as exact fails on any score below 100 %; a single score below everything
-  recorded is reported with its seed and is no failure by itself. A new set that is better
+  technique recorded as exact is found worse at any score below 100 %; a single score below
+  everything recorded is reported with its seed and is no failure by itself. A new set that is better
   by the same test at the same level replaces the recorded distribution, so that a later fall
   back to the old scores is found as worse; the replacement is shown when it happens (owner,
   2026-12-01).

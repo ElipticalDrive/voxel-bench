@@ -83,20 +83,14 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
   multirenderer scores [record] [COMPONENT...] [--ways=N]
                                                every node check's score (of the components named,
                                                else of all) judged against the last one recorded
-                                               for its key (records/node-scores/): worse ones and
-                                               keys a component checked no longer gives fail;
-                                               record: writes the new and better ones and drops
-                                               the gone keys, in the named components' files only;
+                                               for its key (records/node-scores/): worse ones are
+                                               said again at the end and fail nothing; failed
+                                               checks, and keys, outputs and elements no longer
+                                               compared, fail; record: writes the scores and
+                                               drops the gone keys, in the named components'
+                                               files only, unless a check failed;
                                                N: the ways of providing a type each check tries
                                                (default 64)
-  multirenderer scores remake COMPONENT... --gained=KIND | --moved=REASON
-                                               records anew each worse key whose score only gains
-                                               the kind of difference KIND (elements the record
-                                               counted equal; every recorded kind as it was);
-                                               refuses and names every other worse key; or
-                                               records anew each worse key that moved for the
-                                               reason REASON (said with each key's old and new
-                                               score), refusing all where one failed
   multirenderer fuzz [COMPONENT...] --seconds=N | --rounds=N [--seed=N] [--level=P]
                                                the node checks (every technique with a
                                                reference, or those named) fed with seeds beyond
@@ -178,8 +172,6 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--record", &["time"]),
     ("--frames=N", &["readback"]),
     ("--ways=N", &["scores"]),
-    ("--gained=KIND", &["scores"]),
-    ("--moved=REASON", &["scores"]),
     ("--seconds=N", &["fuzz"]),
     ("--rounds=N", &["fuzz"]),
     ("--seed=N", &["fuzz"]),
@@ -580,15 +572,13 @@ fn newer_source() -> Option<std::path::PathBuf> {
 }
 
 /// Every node check's score judged against the record ([`mr_core::guard`]), of the components
-/// `names` (none: every technique); `record`: the new and better ones written into it, the
-/// gone keys dropped, only the files of the components checked written. Fails when one is
-/// worse, or gone and not recorded anew. The record holds what the tests compare: written by a
+/// `names` (none: every technique); `record`: the scores written into it, the
+/// gone keys dropped, only the files of the components checked written. A worse one is said and
+/// fails nothing. Fails when a check failed, or one is gone or compares less and is not
+/// recorded anew. The record holds what the tests compare: written by a
 /// build with the feature `planted` (as the tests are built), whose library states a
-/// part more; a plain build neither judges nor drops the keys naming it. `gained`: the worse
-/// keys whose score gains that kind of difference alone remade instead ([`mr_core::remake`]),
-/// the other worse ones refused.
-fn scores(record: bool, gained: Option<&str>, moved: Option<&str>, names: &[String]) -> Result<(), String> {
-    let record = record || gained.is_some() || moved.is_some();
+/// part more; a plain build neither judges nor drops the keys naming it.
+fn scores(record: bool, names: &[String]) -> Result<(), String> {
     if record && let Some(source) = newer_source() {
         return Err(format!("this binary is older than {}: it would record the keys of another library; build it first (`scripts/check.py component NAME` does)", source.display()));
     }
@@ -637,56 +627,19 @@ fn scores(record: bool, gained: Option<&str>, moved: Option<&str>, names: &[Stri
     for u in mr_core::guard::unstated(&lib, &judged) {
         println!("{u}");
     }
-    // A key worse for a stated reason (`--moved`): its record replaced by the score now, the
-    // reason and both said; every other failure refuses it all.
-    if let Some(reason) = moved {
-        let worse = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Worse(_));
-        let failed: Vec<String> = judged.iter().filter(|j| matches!(j.verdict, mr_core::guard::Verdict::Failed(_))).map(ToString::to_string).collect();
-        if !failed.is_empty() {
-            return Err(format!("nothing remade: {} scores failed:\n{}", failed.len(), failed.join("\n")));
-        }
-        let mut n = 0;
-        for j in judged.iter().filter(|j| worse(&j.verdict)) {
-            let Some(now) = &j.now else { continue };
-            println!("moved ({reason}): {j}");
-            records.scores.insert(j.key.clone(), now.clone());
-            n += 1;
-        }
-        records.take(&judged);
-        records.write(&path, Some(&only[..]))?;
-        println!("remade {n} keys moved: {reason}");
-        return Ok(());
-    }
-    if let Some(kind) = gained {
-        let done = mr_core::remake::remake(&mut records, &judged, kind);
-        for why in &done.refused {
-            println!("refused: {why}");
-        }
-        for (component, changes) in &done.remade {
-            for (change, n) in changes {
-                println!("{component}: {n} keys: {change}");
-            }
-        }
-        let remade: usize = done.remade.values().flat_map(|c| c.values()).sum();
-        records.write(&path, Some(&only[..]))?;
-        println!("remade {remade}, refused {}, untouched {}", done.refused.len(), done.untouched);
-        return match done.refused.len() {
-            0 => Ok(()),
-            n => Err(format!("{n} worse scores refused: they gain more than `{kind}`")),
-        };
-    }
-    let dropped = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Gone);
+    mr_core::guard::tell_worse(&judged);
+    let anew = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Gone | mr_core::guard::Verdict::Lost(_));
     if record {
         for key in records.record(&judged, &path, (!names.is_empty()).then_some(&only[..]))? {
             println!("dropped (recorded anew): {key}");
         }
         println!("recorded in {}", path.display());
     }
-    let failed = |j: &&mr_core::guard::Judged| !(record && dropped(&j.verdict));
+    let failed = |j: &&mr_core::guard::Judged| !(record && anew(&j.verdict));
     let judged: Vec<mr_core::guard::Judged> = judged.iter().filter(failed).cloned().collect();
     match mr_core::guard::failures(&judged) {
         f if f.is_empty() => Ok(()),
-        f => Err(format!("{} scores worse than recorded, failed or gone", f.len())),
+        f => Err(format!("{} scores failed, gone or comparing less than recorded", f.len())),
     }
 }
 
@@ -787,20 +740,9 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("scores") => {
             let record = args.get(1).is_some_and(|a| a == "record");
-            let remake = args.get(1).is_some_and(|a| a == "remake");
-            let skip = 1 + (record || remake) as usize;
+            let skip = 1 + record as usize;
             let names: Vec<String> = args.iter().skip(skip).filter(|a| !a.starts_with("--")).cloned().collect();
-            let gained = option::<String>("gained")?;
-            let moved = option::<String>("moved")?;
-            match (remake, &gained, &moved) {
-                (true, None, None) => return Err("scores remake: --gained=KIND or --moved=REASON is required".into()),
-                (true, Some(_), Some(_)) => return Err("scores remake: --gained or --moved, not both".into()),
-                (true, _, Some(r)) if r.trim().is_empty() => return Err("scores remake: --moved needs the reason the keys moved".into()),
-                (true, _, _) if names.is_empty() => return Err("scores remake: name at least one component".into()),
-                (false, ..) if gained.is_some() || moved.is_some() => return Err("--gained, --moved: for `scores remake` alone".into()),
-                _ => {}
-            }
-            scores(record, gained.as_deref(), moved.as_deref(), &names)?
+            scores(record, &names)?
         }
         Some("fuzz") => fuzz(&args[1..])?,
         Some("builds") if args.len() == 1 => kept_builds(false)?,

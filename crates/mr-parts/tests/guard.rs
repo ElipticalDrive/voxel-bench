@@ -1,9 +1,10 @@
 //! The guard (`mr_core::guard`) at node level: a deliberately broken component, in the place
-//! of a technique under its own name, is caught as worse than the technique's recorded score,
-//! the message naming the key, both scores and the kind of difference; the unbroken technique
-//! passes; a component lossy by design scores lower without failing while no record exists,
-//! its new keys below 100 % shown only while it states no loss, then fails only once it gets
-//! worse; a component rounding otherwise than its reference beyond the bound it states is
+//! of a technique under its own name, is said worse than the technique's recorded score
+//! and fails nothing, the message naming the key, both scores and the kind of difference; the
+//! unbroken technique passes; a component lossy by design scores lower without failing while no record exists,
+//! its new keys below 100 % shown only while it states no loss, then is said worse only once it
+//! gets worse, and may be recorded so; a component rounding otherwise than its
+//! reference beyond the bound it states is
 //! measured, the excess said, never failed; a score at an end of a knob's range is judged by the loss its component
 //! states alone and never recorded, and one whose check found what remains changed where a part
 //! was withheld fails, recorded or not; a library gaining a provider renames no key and adds none
@@ -13,7 +14,7 @@
 //! library changes what is checked here, or its cost.
 
 use mr_core::check::{Sampling, check};
-use mr_core::guard::{Judged, Records, Verdict, beyond, failures, key, unstated, within};
+use mr_core::guard::{Judged, Records, Verdict, WORSE, beyond, failures, key, tell_worse, unstated, within, worse};
 use mr_core::{Component, Library, Loss};
 use mr_parts::planted::changing::{self, KEPT, ROUNDED, losing};
 
@@ -31,9 +32,9 @@ fn sampling() -> Sampling {
 }
 
 /// A broken build of a technique (its state misses every frame's changes but the first) is
-/// caught against the technique's record; the technique itself passes against it.
+/// said worse than the technique's record, failing nothing; the technique itself is equal to it.
 #[test]
-fn a_planted_wrong_component_is_caught() {
+fn a_planted_wrong_component_is_said_worse() {
     let lib = changing::library();
     let name = KEPT;
     let good = check(&lib, name, &sampling());
@@ -57,10 +58,11 @@ fn a_planted_wrong_component_is_caught() {
     for j in &judged {
         println!("broken: {j}");
     }
-    let worse = failures(&judged);
+    assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+    let worse = worse(&judged);
     assert!(!worse.is_empty(), "the broken {name} was not caught");
     for w in &worse {
-        assert!(w.starts_with(&format!("{name} vs ")), "the key is not named: {w}");
+        assert!(w.starts_with(&format!("{WORSE}{name} vs ")), "the key is not named: {w}");
         assert!(w.contains("recorded ") && w.contains("; now "), "both scores are not named: {w}");
         assert!(w.contains("equal, was") || w.contains("kind of difference") || w.contains(", was "), "the difference is not named: {w}");
     }
@@ -100,9 +102,9 @@ fn rounding_beyond_its_stated_bound_is_said_and_fails_nothing() {
 
 /// A component lossy by design (it misses every fourth frame's changes) scores lower than the
 /// technique and passes while its key has no record; recorded, it passes again; missing every
-/// second frame's changes it is worse and fails; missing none it is better and passes.
+/// second frame's changes it is said worse and fails nothing; missing none it is better.
 #[test]
-fn a_lossy_component_fails_only_when_worse_than_recorded() {
+fn a_lossy_component_is_said_worse_only_when_worse_than_recorded() {
     let lib = changing::library();
     let name = KEPT;
     let exact = check(&lib, name, &sampling());
@@ -126,17 +128,18 @@ fn a_lossy_component_fails_only_when_worse_than_recorded() {
     let said = unstated(&stating(changing::library(), name, Loss::None), &again);
     assert!(!said.is_empty() && said.iter().all(|s| s.contains(name)), "a recorded key below 100 % not shown");
     let same = records.judge(&lib, &check(&losing(|_, before| before % 4 == 3), name, &sampling()));
-    assert!(failures(&same).is_empty(), "{:?}", failures(&same));
+    assert!(failures(&same).is_empty() && worse(&same).is_empty(), "{same:?}");
     let lossier = records.judge(&lib, &check(&losing(|_, before| before % 2 == 1), name, &sampling()));
     for j in &lossier {
         println!("lossier: {j}");
     }
-    assert!(!failures(&lossier).is_empty(), "the lossier component was not caught");
+    assert!(!worse(&lossier).is_empty(), "the lossier component was not caught");
+    assert!(failures(&lossier).is_empty(), "{:?}", failures(&lossier));
     let better = records.judge(&lib, &check(&losing(|_, _| false), name, &sampling()));
     for j in &better {
         println!("lossless: {j}");
     }
-    assert!(failures(&better).is_empty());
+    assert!(failures(&better).is_empty() && worse(&better).is_empty());
     assert!(better.iter().any(|j| matches!(j.verdict, Verdict::Better(_))));
 }
 
@@ -339,11 +342,12 @@ fn a_recorded_component_giving_no_score_fails() {
     }
 }
 
-/// Scores are not recorded while one is worse than recorded or failed: those are named
-/// ([`mr_core::guard::unrecordable`]); new, equal, better, gone and unchecked ones forbid
-/// nothing.
+/// Scores are not recorded while one failed: it is named ([`mr_core::guard::unrecordable`]);
+/// new, equal, better, worse, gone and unchecked ones forbid nothing. A worse score recorded
+/// reads back, and the same check is then equal to its record; so does one comparing less, a
+/// failure until then.
 #[test]
-fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
+fn nothing_is_recorded_while_a_score_failed() {
     let lib = changing::library();
     let name = KEPT;
     let good = check(&lib, name, &sampling());
@@ -358,19 +362,62 @@ fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
     failed[0].outcome = Err(mr_core::check::Unscored::failed("planted: a refusal"));
     let refused = mr_core::guard::unrecordable(&records.judge(&lib, &failed));
     assert!(refused.len() == 1 && refused[0].starts_with(&key(&failed[0])) && refused[0].contains("planted: a refusal"), "{refused:?}");
-    let worse = records.judge(&lib, &check(&losing(|_, before| before % 2 == 1), name, &sampling()));
-    let refused = mr_core::guard::unrecordable(&worse);
-    assert!(!refused.is_empty() && refused.len() == worse.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).count(), "{refused:?}");
     // Asked to record it, the one way there is writes nothing and keeps the record; the good
     // scores it writes.
     let dir = std::env::temp_dir().join(format!("mr-guard-refused-{}", std::process::id()));
     let kept = records.scores.clone();
-    let said = records.record(&worse, &dir, Some(&[name])).expect_err("a worse score recorded");
+    let said = records.record(&records.judge(&lib, &failed), &dir, Some(&[name])).expect_err("a failed score recorded");
     assert!(said.contains(&refused[0]) && records.scores == kept && !dir.exists(), "{said}");
     let judged = records.judge(&lib, &good);
     assert_eq!(records.record(&judged, &dir, Some(&[name])), Ok(vec![]));
     assert_eq!(Records::load(&dir).unwrap().scores, kept);
+    // Worse: recorded, read back, and equal to its record then.
+    let lower = check(&losing(|_, before| before % 2 == 1), name, &sampling());
+    let judged = records.judge(&lib, &lower);
+    assert!(!worse(&judged).is_empty() && mr_core::guard::unrecordable(&judged).is_empty());
+    assert_eq!(records.record(&judged, &dir, Some(&[name])), Ok(vec![]));
+    let read = Records::load(&dir).unwrap();
+    for j in judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))) {
+        assert!(kept[&j.key] != read.scores[&j.key] && Some(&read.scores[&j.key]) == j.now.as_ref(), "{j}");
+    }
+    assert!(read.judge(&lib, &lower).iter().all(|j| matches!(j.verdict, Verdict::Equal | Verdict::Unchecked(_))));
+    // Comparing less than a record of one more output: a failure until recorded anew.
+    let mut more = read;
+    for outputs in more.scores.values_mut() {
+        let planted = mr_core::guard::Output { name: "a_planted_output".into(), ..outputs[0].clone() };
+        outputs.push(planted);
+    }
+    let judged = more.judge(&lib, &lower);
+    let less = failures(&judged);
+    assert!(!less.is_empty() && less.iter().all(|l| l.contains("a_planted_output: no longer compared")), "{less:?}");
+    assert!(worse(&judged).is_empty(), "lost coverage said as a lower score alone");
+    assert_eq!(more.record(&judged, &dir, Some(&[name])), Ok(vec![]));
+    assert!(failures(&Records::load(&dir).unwrap().judge(&lib, &lower)).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Set for the child run of [`a_worse_score_is_said_out_of_a_passing_test`].
+const WORSE_CHILD: &str = "MR_GUARD_WORSE_CHILD";
+
+/// A worse score is said out of a test that passes, its output captured by the harness as every
+/// test's is: shown by a run of this binary of its own, whose one test judges a planted worse
+/// score, prints a line (captured) and passes; the line of the worse score, from a line's start,
+/// holds the key, the score recorded and the one now.
+#[test]
+fn a_worse_score_is_said_out_of_a_passing_test() {
+    let recorded = |equal: usize| Records::parse(&format!("a vs b (x)\thits\t{equal}/4\n")).unwrap().scores.remove("a vs b (x)").unwrap();
+    if std::env::var_os(WORSE_CHILD).is_some() {
+        let (was, now) = (recorded(4), recorded(3));
+        let verdict = mr_core::guard::judge(Some(&was), &now);
+        println!("a captured line");
+        return tell_worse(&[Judged { key: "a vs b (x)".into(), now: Some(now), was: Some(was), verdict, beyond: None, unfed: None }]);
+    }
+    let this = mr_testing::test_name(module_path!(), "a_worse_score_is_said_out_of_a_passing_test");
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", this.as_str()]).env_remove("RUST_TEST_NOCAPTURE").env(WORSE_CHILD, "1").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed") && !said.contains("a captured line"), "{said}");
+    let lines: Vec<&str> = said.lines().filter(|l| l.starts_with(WORSE)).collect();
+    assert!(lines.len() == 1 && lines[0].contains("a vs b (x): worse (") && lines[0].contains("recorded hits 4/4; now hits 3/4"), "{said}");
 }
 
 /// A component the whole run does not check (a reference, found by the meaning its metadata

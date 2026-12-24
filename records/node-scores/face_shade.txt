@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 face_shade vs material_shade (scalar on cpu)	colour	61380/61380
 face_shade vs material_shade (scalar on cpu; footprint without)	colour	61380/61380
 face_shade vs material_shade (scalar on cpu; lighting without)	colour	61380/61380
