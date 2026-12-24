@@ -237,8 +237,8 @@ fn every_edge_of_the_spine_is_seen() {
         let version = e.shown().unwrap().doc.version();
         assert!(make(&mut e, &line).is_empty());
         assert_eq!((e.shown().unwrap().around.goes(&name), e.shown().unwrap().doc.version()), (mr_parts::sink::Sink::Window, version));
-        // Observed no longer, the graph is as it was.
-        make(&mut e, "undo");
+        // Observed no longer (the editor's: no edit to undo), the graph is as it was.
+        assert!(make(&mut e, &format!("observe {} {} -", edge.from, edge.to)).is_empty());
         assert_eq!(*e.shown().unwrap().doc.graph(), g);
     }
     assert!(seen >= 5 && open >= 2, "{seen} {open}");
@@ -514,15 +514,22 @@ fn paused_an_edit_waits_until_it_runs_again() {
     frame(&mut app, vec![]);
     assert!(app.editor.paused);
     let started = app.editor.shown().unwrap().session.counts().0;
-    app.editor.push(Command::parse("rename-output image picture").unwrap());
+    // An edge observed, the editor's: a program compiled anew, once it runs.
+    let g = app.editor.shown().unwrap().doc.graph().clone();
+    let edge = g.edges.iter().find(|x| gesture::handed_out(&app.editor.library, &g, &x.from).is_ok()).unwrap();
+    app.editor.push(Command::parse(&format!("show-edge {} {}", edge.from, edge.to)).unwrap());
     for _ in 0..20 {
         assert!(frame(&mut app, vec![]).iter().any(|t| t.0 == paused));
     }
+    let edges = &app.editor.shown().unwrap().doc.graph().edges;
+    let name = edges.iter().find(|x| EdgeId::of(x) == EdgeId::of(edge)).and_then(|x| x.observe.clone()).expect("observed");
     assert_eq!(app.editor.shown().unwrap().session.counts().0, started);
     assert!(given(&app, "image"));
+    let seen = |app: &App| app.editor.shown().is_some_and(|s| s.session.outputs().iter().any(|o| o.name == name || o.name.starts_with(&format!("{name}."))));
+    assert!(!seen(&app));
     // Running again, the graph as it now stands.
     app.editor.push(Command::parse("run").unwrap());
-    while !given(&app, "picture") {
+    while !seen(&app) {
         frame(&mut app, vec![]);
         assert!(t.elapsed() < Duration::from_secs(120), "not followed");
     }

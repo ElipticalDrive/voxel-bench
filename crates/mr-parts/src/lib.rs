@@ -104,6 +104,15 @@ pub fn program(name: &str) -> Option<Written> {
     programs().into_iter().find(|p| p.name == name)
 }
 
+/// The shipped program whose own file `at` is (this crate's `programs/NAME.rs`), by its path
+/// alone: nothing is read.
+pub fn program_file(at: impl AsRef<std::path::Path>) -> Option<Written> {
+    let full = |p: &std::path::Path| p.canonicalize().ok();
+    let at = full(at.as_ref())?;
+    let own = |p: &Written| full(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("programs").join(format!("{}.rs", p.name)));
+    programs().into_iter().find(|p| own(p) == Some(at.clone()))
+}
+
 /// The renderer at `at`: the name of one of [`programs`], or the path of its own file
 /// (`programs/<name>.rs`) holding the text built in; `None` where that is a file of anything
 /// else, a renderer's source not built in among them (built through its host: [`host`]), a copy

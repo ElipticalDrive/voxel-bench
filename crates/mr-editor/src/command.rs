@@ -255,7 +255,7 @@ pub fn end(word: &str) -> Result<End, String> {
     Ok(End { node: node.into(), port: port.into() })
 }
 
-fn edge(from: &str, to: &str) -> Result<EdgeId, String> {
+pub(crate) fn edge(from: &str, to: &str) -> Result<EdgeId, String> {
     Ok(EdgeId { from: end(from)?, to: end(to)? })
 }
 
@@ -276,7 +276,7 @@ fn index(word: &str) -> Result<usize, String> {
 }
 
 /// A name, or `-`: none.
-fn name(word: &str) -> Option<String> {
+pub(crate) fn name(word: &str) -> Option<String> {
     (word != "-").then(|| word.to_string())
 }
 
@@ -397,7 +397,6 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["add-gate", a, b] => Edit::AddGate { edge: edge(a, b)? },
         ["remove-gate", a, b, i] => Edit::RemoveGate { edge: edge(a, b)?, gate: index(i)? },
         ["gate-knob", a, b, i, knob, v] => Edit::SetGateKnob { edge: edge(a, b)?, gate: index(i)?, knob: s(knob), value: number(v)? },
-        ["observe", a, b, n] => Edit::Observe { edge: edge(a, b)?, name: name(n) },
         ["add-unit", n, devices] => Edit::AddUnit { name: s(n), devices: names(devices) },
         ["remove-unit", n] => Edit::RemoveUnit { name: s(n) },
         ["rename-unit", n, to] => Edit::RenameUnit { name: s(n), to: s(to) },
@@ -406,7 +405,6 @@ fn edit(words: &[&str], rest: &str) -> Result<Option<Edit>, String> {
         ["remove-input", n] => Edit::RemoveInput { name: s(n) },
         ["rename-input", n, to] => Edit::RenameInput { name: s(n), to: s(to) },
         ["input-type", n, ty] => Edit::SetInputType { name: s(n), ty: s(ty) },
-        ["input-field", n, field, v] => Edit::SetField { name: s(n), field: s(field), value: number(v)? },
         ["add-output", n, from] => Edit::AddOutput { name: s(n), from: end(from)? },
         ["remove-output", n] => Edit::RemoveOutput { name: s(n) },
         ["rename-output", n, to] => Edit::RenameOutput { name: s(n), to: s(to) },

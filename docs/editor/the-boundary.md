@@ -8,12 +8,15 @@ of a field says who sets it:
 
 | Mark | Who sets the field |
 |---|---|
-| 🔒 | the value typed, kept in the graph's text as `field=value` |
+| 🔒 | the value typed: the editor's, kept with the graph's session (`input-field INPUT FIELD VALUE`), never in the program's source |
 | ✈ | flown: follows the camera flown in the View (all graphs share one) |
 | ⛶ | follows the view: the size of the graph's first tile, once a resize rested 150 ms |
 
 A click on the mark switches between what drives the field and 🔒; the field then holds the
-value it had. At a first open, viewpoint fields are flown and size fields follow the view.
+value it had. A field's value (and a view's feature, a knob of its input) is the program's
+until one is typed: the value typed goes over it, set live on the running program as a node's
+knob is (no save, no build), and `-` takes it back to the program's. A value the program
+refuses is said as a refused knob is. At a first open, viewpoint fields are flown and size fields follow the view.
 An input that a world feeds shows `world: NAME` (the one world; choosing on it opens the 🌍 picker), the
 world's settings as rows and `paused` (P in the View holds every world's values); one world
 feeds every input of the types it offers, and the others say `fed by the same world`. An input

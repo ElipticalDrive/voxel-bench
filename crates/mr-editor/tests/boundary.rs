@@ -159,7 +159,8 @@ fn fields_are_driven_until_typed() {
     assert!(e.frame().is_empty());
     let spec = |e: &Editor, f: &str| open(e).doc.graph().inputs[0].fields.iter().find(|g| g.0 == f).unwrap().1;
     assert_eq!((spec(&e, "y") as f32, spec(&e, "w")), (eye[1] as f32, 64.0));
-    assert!(open(&e).doc.text().contains("\"w\", 64"));
+    // The editor's: kept beside the program, its source as it was.
+    assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == "w" && f.2 == 64.0), "{:?}", open(&e).around.fields);
     assert_eq!((by(&e, "y"), by(&e, "w"), by(&e, "h")), (By::Typed, By::Typed, By::View));
     assert_eq!(settled(&mut e, SIZE), moved);
     // It follows no longer; the others do.
@@ -342,9 +343,12 @@ fn inputs_nothing_feeds_or_reads_say_so() {
     let l = lines(&e, "nobodys");
     assert!(says(&l, "empty value") && says(&l, "not read: dropped when compiled"), "{l:?}");
     assert!(!says(&lines(&e, "view"), "not read: dropped when compiled"));
-    // Drawn so; a reason naming a field is on its row.
-    make(&mut e, &["input-field view fov 70", "input-field view nothing 3"]);
-    until(&mut e, SIZE, "the reason", |e| !open(e).session.reasons().is_empty());
+    // Drawn so; a field it has not is refused by the editor (the values of the fields are its
+    // own), saying so.
+    make(&mut e, &["input-field view fov 70"]);
+    e.push(Command::parse("input-field view nothing 3").unwrap());
+    let refused = e.settle();
+    assert!(refused.len() == 1 && refused[0].contains("has no field `nothing`"), "{refused:?}");
     let o = open(&e);
     let mut opened = o.doc.layout.clone();
     opened.fold(Item::Input("view".into()), false);
@@ -353,7 +357,8 @@ fn inputs_nothing_feeds_or_reads_say_so() {
     let node = |name: &str| s.nodes.iter().find(|n| n.item == Item::Input(name.into())).unwrap();
     assert!(node("nobodys").dropped && !node("view").dropped);
     let all: Vec<Line> = node("view").lines.iter().map(|l| l.0.clone()).collect();
-    assert!(row(&all, "nothing").refused.iter().any(|r| r.contains("has no field")) && row(&all, "fov").refused.is_empty());
+    assert_eq!(row(&all, "fov").value, 70.0);
+    assert!(row(&all, "fov").refused.is_empty());
 }
 
 #[test]
@@ -369,18 +374,20 @@ fn features_are_rows_of_outputs() {
     assert_eq!((r.value, r.default), (1.0, Some(0.0)));
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains(&format!("\"{on}\", 0)")), "{}", open(&e).doc.text());
+    assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == on && f.2 == 0.0), "{:?}", open(&e).around.fields);
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), on).value, 0.0);
     assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
     until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
     assert_eq!(open(&e).session.state(), State::Runs { left_out: vec![format!("{on} (image)")] });
+    // Asked again: the program running refuses it, the one compiled anew gives it.
     e.push(row(&lines(&e, "image"), on).set(Some(1.0)));
-    e.frame();
-    assert_eq!(settled(&mut e, SIZE), lit);
+    assert!(e.frame().is_empty());
+    until(&mut e, SIZE, "the frame lit", |e| e.compiled() && open(e).session.outputs()[0].words == lit);
     // Those nothing on the path gives are listed.
     let g = open(&e).doc.graph().clone();
-    make(&mut e, &[&format!("add-output seen {}", spine_ids().2)]);
+    // An output is the program's: added to its source, built once saved.
+    make(&mut e, &[&format!("add-output seen {}", spine_ids().2), "save"]);
     until(&mut e, SIZE, "the second output", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.len() == 2));
     assert_ne!(*open(&e).doc.graph(), g);
     assert!(says(&lines(&e, "seen"), &format!("{on}: does not apply here")), "{:?}", lines(&e, "seen"));
@@ -776,13 +783,14 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     // Off: rebuilt, another frame, the view's knob said so.
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
-    assert!(open(&e).doc.text().contains("\"textures\", 0)"), "{}", open(&e).doc.text());
+    assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == "textures" && f.2 == 0.0), "{:?}", open(&e).around.fields);
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
     assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
+    // Asked again: the program running refuses it, the one compiled anew gives it.
     e.push(row(&lines(&e, "image"), "textures").set(Some(1.0)));
-    e.frame();
-    assert_eq!(settled(&mut e, SIZE), lit);
+    assert!(e.frame().is_empty());
+    until(&mut e, SIZE, "the textured frame", |e| e.compiled() && open(e).session.outputs()[0].words == lit);
 }
 
 #[test]

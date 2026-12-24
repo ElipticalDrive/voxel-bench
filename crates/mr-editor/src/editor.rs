@@ -502,6 +502,7 @@ impl Editor {
             let read = self.outputs_read(i);
             let open = &mut self.graphs[i];
             open.session.show(read);
+            open.doc.beyond(&open.around);
             open.selected.retain(|s| s.is_in(open.doc.graph()));
             if open.doc.look() {
                 said.push((name.clone(), Said::new(Kind::File, "", "its source changed on disk under unsaved text: take the file's or keep yours")));
@@ -773,15 +774,14 @@ impl Editor {
         let open = &self.graphs[at];
         change.refused(open.doc.graph(), &self.library, open.session.observed())?;
         let mut change = change.clone();
-        // A field locked has the value it had, in the graph's text.
+        // A field locked has the value it had, the editor's from then on.
         if let Change::Lock { input, field, value } = &mut change {
             let spec = open.doc.graph().inputs.iter().find(|i| i.name == *input).expect("not refused");
             *value = value.or_else(|| self.outside(open).now(&self.library, spec, field));
-            let edit = Edit::SetField { name: input.clone(), field: field.clone(), value: *value };
-            self.graphs[at].doc.edit(&edit)?;
         }
         let open = &mut self.graphs[at];
         open.around.take(&change);
+        open.doc.beyond(&open.around);
         Ok(())
     }
 
@@ -1148,13 +1148,13 @@ impl Editor {
     }
 
     /// Shows what `from` hands on, named and made so by `seen`, in the view.
-    fn see(&mut self, from: &End, (name, edit): (String, Option<Edit>)) -> Result<(), String> {
+    fn see(&mut self, from: &End, (name, made): (String, Option<Command>)) -> Result<(), String> {
         let open = &self.graphs[self.find(&Which::Shown)?];
         gesture::handed_out(&self.library, open.doc.graph(), from).map_err(|no| format!("{from} cannot be shown: it {no}"))?;
-        let open = self.get(&Which::Shown)?;
-        if let Some(edit) = edit {
-            open.doc.edit(&edit)?;
+        if let Some(c) = made {
+            self.make(c)?;
         }
+        let open = self.get(&Which::Shown)?;
         // An edge observed is seen under every name its program gives it.
         let edge = open.doc.graph().edges.iter().find(|e| e.observe.as_deref() == Some(&name)).map(|e| EdgeId::of(e).to_string());
         let names = open.session.observed().iter().filter(|o| Some(&o.1) == edge.as_ref()).map(|o| o.0.clone());

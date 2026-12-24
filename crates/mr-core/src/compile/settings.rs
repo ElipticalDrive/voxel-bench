@@ -34,10 +34,15 @@ impl Program {
     ///
     /// A knob of a view input switching a feature of the switchable set ([`super::switch`])
     /// remakes nothing: the program compiled for the combination it leads to takes over, at once
-    /// where it is ready, else from the first run after it is ([`Program::switching`]).
+    /// where it is ready, else from the first run after it is ([`Program::switching`]). Any
+    /// other knob of an input node is one of its fields, set as [`Program::set_input_field`]
+    /// sets it; a part it requests, or a knob it takes, is refused as a knob of no node is.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         let switched = match self.switch_knob(node, knob, value) {
             Some(switched) => switched.map(|()| true)?,
+            None if self.giver(node).is_ok_and(|g| !crate::input::passed_over(&g.port, knob)) => {
+                self.set_input_field(node, knob, value).map(|()| true)?
+            }
             None => self.change_knob(node, knob, value).map(|()| false)?,
         };
         self.unchanged.epoch += 1;

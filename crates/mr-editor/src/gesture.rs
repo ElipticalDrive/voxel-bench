@@ -4,6 +4,8 @@
 use mr_core::{Graph, graph::{EdgeSpec, End}};
 
 use crate::{
+    boundary::Change,
+    command::{Command, Which},
     describe::Described,
     doc::{EdgeId, Edit, Item, Timing},
 };
@@ -281,8 +283,8 @@ pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
 }
 
 /// An edge seen while it runs: the name it is observed under (one derived from its ends, where
-/// it is not yet), and the edit that takes.
-pub fn observe(graph: &Graph, id: &EdgeId) -> Option<(String, Option<Edit>)> {
+/// it is not yet), and the command that takes (the editor's: observing is beyond the boundary).
+pub fn observe(graph: &Graph, id: &EdgeId) -> Option<(String, Option<Command>)> {
     let e = edge(graph, id)?;
     if let Some(name) = &e.observe {
         return Some((name.clone(), None));
@@ -292,12 +294,13 @@ pub fn observe(graph: &Graph, id: &EdgeId) -> Option<(String, Option<Edit>)> {
         false => format!("{}_{}", e.from.node, e.from.port),
     };
     let name = unique(&format!("{from}_{}", e.to.node), |n| names_values(graph, n));
-    Some((name.clone(), Some(Edit::Observe { edge: id.clone(), name: Some(name) })))
+    let observe = Change::Observe { edge: id.clone(), name: Some(name.clone()) };
+    Some((name, Some(Command::Around(Which::Shown, observe))))
 }
 
 /// What output `from` hands on, seen: by an output node it has, an edge of it, or a new output
 /// node where it has neither; as [`observe`].
-pub fn show(graph: &Graph, from: &End) -> (String, Option<Edit>) {
+pub fn show(graph: &Graph, from: &End) -> (String, Option<Command>) {
     if let Some((name, _)) = graph.outputs.iter().find(|o| o.1 == *from) {
         return (name.clone(), None);
     }
@@ -305,7 +308,7 @@ pub fn show(graph: &Graph, from: &End) -> (String, Option<Edit>) {
     let first = mine().find(|e| e.observe.is_some()).or_else(|| mine().next());
     first.and_then(|e| observe(graph, &EdgeId::of(e))).unwrap_or_else(|| {
         let name = new_output(graph, from);
-        (name.clone(), Some(Edit::AddOutput { name, from: from.clone() }))
+        (name.clone(), Some(Command::Edit(Which::Shown, Edit::AddOutput { name, from: from.clone() })))
     })
 }
 

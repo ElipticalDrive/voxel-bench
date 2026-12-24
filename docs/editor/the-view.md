@@ -28,7 +28,8 @@ it cannot be shown, and why. `save picture` writes the tile as it is shown, with
 value beside it, into `runs/`. `remove the tile` sends the output nowhere; for an observed edge
 it can also stop observing.
 
-**Observing an edge.** `show in the view` on an edge adds `observe NAME` to the graph (an edit
-like any other) and gives it a tile; what is observed takes no part in the check. On an output
+**Observing an edge.** `show in the view` on an edge observes it under a name and gives it a
+tile: the editor's (`observe A.out B.in NAME`, kept with the graph's session, never in the
+program's source), its program compiled anew by its worker of its own structure, no build; what is observed takes no part in the check. On an output
 port it uses an output node or an edge of the port that there is, and adds an output node where
 there is neither.

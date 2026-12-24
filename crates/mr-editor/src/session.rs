@@ -1,11 +1,14 @@
 //! One open graph running, in a renderer isolated by a worker process.
 //!
 //! The session follows its document ([`Session::follow`]). A change of node knobs alone goes to
-//! the running program. Any other starts a renderer of its own from the edited graph, compiling
-//! on its thread; the program running until then goes on, and is shown, until the new one gave
-//! its first frame (it is then dropped) or failed to compile (it then stays, and the reasons
-//! are kept). A knob the program refuses makes the graph compile anew, which tells the reasons
-//! where they belong. A program that failed is shown failed, and is made anew only by
+//! the running program, and so does one of an input node's fields (the editor's: it sets them
+//! as knobs of the input node; a part it requests is refused so, and compiled anew). Observing
+//! another edge compiles anew; so does any other change, starting a renderer of its own from
+//! the edited graph, compiling on its thread (of a source: its worker compiles the graph shown,
+//! [`Worker::start_graph`], in place of its structure); the program running until
+//! then goes on, and is shown, until the new one gave its first frame (it is then dropped) or
+//! failed to compile (it then stays, and the reasons are kept). A knob the program refuses
+//! makes the graph compile anew, which tells the reasons where they belong. A program that failed is shown failed, and is made anew only by
 //! [`Session::restart`] or an edit that compiles the graph anew.
 //!
 //! A program written as Rust source not built in runs in the worker of its host
@@ -43,6 +46,7 @@ use mr_parts::{
 };
 
 use crate::{
+    doc::EdgeId,
     boundary::{self, Around, Boundary, Checked, ToCheck, Values},
     describe,
     said::{Kind, Said},
@@ -898,17 +902,25 @@ pub(crate) fn diagnosed(all: &[Diagnostic]) -> Vec<Invalid> {
     all.iter().filter(|d| d.error).map(|d| Invalid::new(at(d), &d.message)).collect()
 }
 
-/// The node knobs to set to go from `a` to `b`, when nothing else differs.
+/// The knobs to set to go from `a` to `b` (of nodes, and of input nodes: their fields), when
+/// nothing else differs but which edges are observed.
 fn knobs_between(a: &Graph, b: &Graph, lib: &Library) -> Option<Vec<Knob>> {
     let bare = |g: &Graph| {
         let mut g = g.clone();
         g.nodes.iter_mut().for_each(|n| n.knobs.clear());
+        g.inputs.iter_mut().for_each(|i| i.fields.clear());
+        g.edges.iter_mut().for_each(|e| e.observe = None);
         g
     };
     if bare(a) != bare(b) {
         return None;
     }
     let mut out = vec![];
+    for (i, j) in a.inputs.iter().zip(&b.inputs) {
+        for (field, v) in j.fields.iter().filter(|f| !i.fields.contains(f)) {
+            out.push((j.name.clone(), field.clone(), *v));
+        }
+    }
     for (m, n) in a.nodes.iter().zip(&b.nodes) {
         for (knob, v) in n.knobs.iter().filter(|k| !m.knobs.contains(k)) {
             out.push((n.id.clone(), knob.clone(), *v));
@@ -997,8 +1009,19 @@ impl Session {
         let (renderer, knobs): (Box<dyn Isolated + Send>, _) = match (&self.hosted, drive.launch) {
             (Some(Hosted { host: None, .. }), _) => return,
             (Some(Hosted { host: Some(host), base, .. }), _) => {
-                let knobs = knobs_between(base, &self.graph, &self.lib).unwrap_or_default();
-                (Box::new(Worker::start(name, host::command(&host.program, &options), "")), knobs)
+                // Its structure with what the editor sets over it (the edges observed, the
+                // fields of its inputs, the knobs set live) is handed to its worker, compiled in
+                // place of the one built: no build. One it cannot be handed (what only the
+                // system sets), its own, the knobs of its nodes set on it.
+                let command = || host::command(&host.program, &options);
+                match Worker::start_graph(name, command(), "", &self.graph) {
+                    Ok(worker) => (Box::new(worker), vec![]),
+                    Err(_) => {
+                        let mut knobs = knobs_between(base, &self.graph, &self.lib).unwrap_or_default();
+                        knobs.retain(|k| !self.graph.inputs.iter().any(|i| i.name == k.0));
+                        (Box::new(Worker::start(name, command(), "")), knobs)
+                    }
+                }
             }
             (None, Launch::TestThread) => {
                 let (graph, lib) = (self.graph.clone(), self.lib.clone());
@@ -1064,6 +1087,11 @@ impl Session {
         let mut graph = reported.graph.clone();
         let mut knobs = vec![];
         for (node, knob, value) in knobs_between(&h.base, &self.graph, &self.lib).unwrap_or_default() {
+            // An input node's field is the editor's: shown over the structure, set on it again.
+            if graph.inputs.iter().any(|i| i.name == node) {
+                knobs.push((node, knob, value));
+                continue;
+            }
             let took = graph.nodes.iter_mut().find(|n| n.id == node).filter(|n| describe::knob_default(&lib, &n.component, &knob).is_some());
             match took {
                 Some(n) => {
@@ -1107,10 +1135,21 @@ impl Session {
             return;
         }
         let mut knobs = knobs_between(&self.graph, graph, &self.lib);
+        // Observing another edge takes a program compiled anew (by its worker, of its own
+        // structure: no build).
+        let observed = |g: &Graph| g.edges.iter().map(|e| (EdgeId::of(e), e.observe.clone())).collect::<Vec<_>>();
+        if observed(&self.graph) != observed(graph) {
+            knobs = None;
+        }
         self.graph = graph.clone();
         if let Some(h) = &self.hosted {
-            let Some(knobs) = knobs.as_mut() else { return };
-            knobs.retain(|k| h.base.nodes.iter().any(|n| n.id == k.0));
+            // Another structure than the one built waits for its build.
+            if knobs_between(&h.base, graph, &self.lib).is_none() {
+                return;
+            }
+            if let Some(knobs) = knobs.as_mut() {
+                knobs.retain(|k| h.base.nodes.iter().any(|n| n.id == k.0) || h.base.inputs.iter().any(|i| i.name == k.0));
+            }
         }
         match (knobs, self.next.as_mut().or(self.current.as_mut())) {
             // Set on a failed program, a knob would be refused: it is in the graph, for the
@@ -1343,11 +1382,18 @@ impl Session {
     }
 
     /// Knobs the current program refused: the graph is compiled anew with them, unless that is
-    /// under way.
+    /// under way. Of a source, a worker compiled anew would be set them and refuse them again:
+    /// they are the reasons the program does not run as shown, on their nodes.
     fn refused(&mut self, refused: Vec<(String, String)>, drive: &Drive, say: &mut Vec<Said>) {
         if !refused.is_empty() {
+            if self.hosted.is_some() {
+                for (node, why) in &refused {
+                    self.reasons.retain(|r| (&r.at, &r.reason) != (node, why));
+                    self.reasons.push(Invalid::new(node.clone(), why));
+                }
+            }
             say.extend(refused.into_iter().map(|(node, why)| Said::new(Kind::Refused, node, why)));
-            if self.next.is_none() {
+            if self.next.is_none() && self.hosted.is_none() {
                 self.compile(drive);
             }
         }

@@ -13,7 +13,7 @@ it is changed.
 code holding its values rebuilt (the node shows `◔ building` meanwhile), and the value is written
 into the graph. The remade node's state starts over, as at the first frame: the program says which
 input nodes it reads, and the worlds feeding them give their first value again (the whole
-world) in the same frame, also while paused. Nothing is compiled anew when a node's knobs are all that changed. The other
-knobs (an edge's, a gate's, an input field typed in the graph, a feature's among them) are
-edits that compile the graph anew. A change of a world, a world's setting or a compile
+world) in the same frame, also while paused. Nothing is compiled anew when a node's knobs are all that changed. An input
+node's fields and a view's features are its knobs, the editor's (see the boundary): set live
+the same way. The other knobs (an edge's, a gate's) are edits of the structure. A change of a world, a world's setting or a compile
 option also compiles anew.

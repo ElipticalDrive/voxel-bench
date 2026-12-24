@@ -103,7 +103,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `add-gate` | `A.out B.in` | add a gate to an edge |
 | `remove-gate` | `A.out B.in N` | remove gate N (counted from 0) |
 | `gate-knob` | `A.out B.in N KNOB VALUE or -` | set a gate's knob |
-| `observe` | `A.out B.in NAME or -` | observe an edge under a name (`-`: stop) |
+| `observe` | `A.out B.in NAME or -` | the editor observes an edge under a name (`-`: not observed) |
 | `add-unit` | `NAME DEV,DEV` | add a unit with its devices |
 | `remove-unit` | `UNIT` | remove a unit |
 | `rename-unit` | `UNIT NEW` | rename a unit |
@@ -112,7 +112,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `remove-input` | `INPUT` | remove an input node |
 | `rename-input` | `INPUT NEW` | rename an input node |
 | `input-type` | `INPUT TYPE` | change an input node's type |
-| `input-field` | `INPUT FIELD VALUE or -` | type a field of an input node into the graph |
+| `input-field` | `INPUT FIELD VALUE or -` | a field of an input node is the value typed, the editor's (`-`: the program's) |
 | `add-output` | `NAME A.out` | add an output node showing a port |
 | `remove-output` | `OUTPUT` | remove an output node |
 | `rename-output` | `OUTPUT NEW` | rename an output node |

@@ -26,7 +26,7 @@ use crate::{
     choose::Choice,
     command::{self, Command, Which, given, number, on_off},
     describe::{Described, FieldAbout, WorldAbout},
-    doc::{Edit, Item},
+    doc::{EdgeId, Item},
     gesture,
     values::Look,
 };
@@ -34,7 +34,7 @@ use crate::{
 /// What sets a field of an input node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
-    /// The value typed, in the graph's text.
+    /// The value typed, the editor's ([`Around::fields`]).
     Typed,
     /// The viewpoint flown.
     Flown,
@@ -53,7 +53,7 @@ impl By {
 
     pub fn doc(self) -> &'static str {
         match self {
-            By::Typed => "the value typed, kept in the graph",
+            By::Typed => "the value typed, kept with the graph by the editor",
             By::Flown => "flown: follows the camera flown in the view",
             By::View => "follows the view: the size of the tile the frames are shown in",
         }
@@ -65,6 +65,12 @@ impl By {
 pub struct Around {
     /// The fields typed though something drives them: input, field.
     pub typed: Vec<(String, String)>,
+    /// The values of input nodes' fields (and knobs) set here over what the program says:
+    /// input, field, value. Set live, as a node's knob is; never written into its source.
+    pub fields: Vec<(String, String, f64)>,
+    /// The edges observed otherwise than the program says: the edge, the name it is seen
+    /// under (`None`: not observed).
+    pub observed: Vec<(EdgeId, Option<String>)>,
     /// The world chosen: it feeds every input of the graph it can.
     pub world: Option<String>,
     /// The worlds' settings: world, setting, value.
@@ -86,7 +92,7 @@ pub struct Around {
 
 impl Default for Around {
     fn default() -> Around {
-        Around { typed: vec![], world: None, settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], options: Options::default(), check: true, reference: None }
+        Around { typed: vec![], fields: vec![], observed: vec![], world: None, settings: vec![], sinks: vec![], looks: vec![], maxima: vec![], write: vec![], options: Options::default(), check: true, reference: None }
     }
 }
 
@@ -97,6 +103,10 @@ pub enum Change {
     Lock { input: String, field: String, value: Option<f64> },
     /// A field is what drives it.
     Drive { input: String, field: String },
+    /// A field (or knob) of an input node is `value` (`None`: what its program says).
+    Field { input: String, field: String, value: Option<f64> },
+    /// An edge is observed under `name` (`None`: not observed).
+    Observe { edge: EdgeId, name: Option<String> },
     /// The one world: it feeds every input of the graph it can.
     World(String),
     /// `None`: its default.
@@ -150,6 +160,8 @@ impl Change {
             ["lock", input, field] => Change::Lock { input: s(input), field: s(field), value: None },
             ["lock", input, field, v] => Change::Lock { input: s(input), field: s(field), value: Some(given(v)?) },
             ["drive", input, field] => Change::Drive { input: s(input), field: s(field) },
+            ["input-field", input, field, v] => Change::Field { input: s(input), field: s(field), value: number(v)? },
+            ["observe", a, b, n] => Change::Observe { edge: command::edge(a, b)?, name: command::name(n) },
             ["world", world] => Change::World(s(world)),
             ["setting", world, setting, v] => Change::Setting { world: s(world), setting: s(setting), value: number(v)? },
             ["goes", output, _, ..] => Change::Goes { output: o(output), to: parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))? },
@@ -176,7 +188,7 @@ impl Change {
         };
         let names = |all: Vec<&str>| all.join(", ");
         match self {
-            Change::Lock { input: name, field, .. } => {
+            Change::Lock { input: name, field, .. } | Change::Field { input: name, field, .. } => {
                 let fields = library.fields(input(name)?);
                 let all = || names(fields.iter().map(|f| f.name.as_str()).collect());
                 fields.iter().find(|f| f.name == *field).map(drop).ok_or_else(|| format!("input node `{name}` has no field `{field}` (it has: {})", all()))
@@ -195,6 +207,13 @@ impl Change {
                 let w = library.worlds.iter().find(|w| w.name == world).ok_or_else(|| format!("no world `{world}` (there are: {})", all()))?;
                 let all = || names(w.settings.iter().map(|s| s.0).collect());
                 w.settings.iter().find(|s| s.0 == setting).map(drop).ok_or_else(|| format!("world `{world}` has no setting `{setting}` (it has: {})", all()))
+            }
+            Change::Observe { edge: id, name } => {
+                let e = graph.edges.iter().find(|e| EdgeId::of(e) == *id).ok_or(format!("no edge {id}"))?;
+                match name {
+                    Some(n) if e.observe.as_ref() != Some(n) && gesture::names_values(graph, n) => Err(format!("`{n}` names a value already")),
+                    _ => Ok(()),
+                }
             }
             Change::Goes { output: name, .. } | Change::Look { output: name, .. } => value(name),
             Change::Max { output: name, max, .. } => match max {
@@ -215,13 +234,28 @@ impl Around {
     /// Makes `change`.
     pub fn take(&mut self, change: &Change) {
         match change.clone() {
-            Change::Lock { input, field, .. } => {
+            Change::Lock { input, field, value } => {
                 let at = (input, field);
                 if !self.typed.contains(&at) {
-                    self.typed.push(at);
+                    self.typed.push(at.clone());
+                }
+                if value.is_some() {
+                    self.take(&Change::Field { input: at.0, field: at.1, value });
                 }
             }
-            Change::Drive { input, field } => self.typed.retain(|t| (&t.0, &t.1) != (&input, &field)),
+            Change::Field { input, field, value } => {
+                self.fields.retain(|f| (&f.0, &f.1) != (&input, &field));
+                self.fields.extend(value.map(|v| (input, field, v)));
+            }
+            Change::Observe { edge, name } => {
+                self.observed.retain(|o| o.0 != edge);
+                self.observed.push((edge, name));
+            }
+            // Driven again: the value typed is gone with it.
+            Change::Drive { input, field } => {
+                self.typed.retain(|t| (&t.0, &t.1) != (&input, &field));
+                self.fields.retain(|f| (&f.0, &f.1) != (&input, &field));
+            }
             Change::World(world) => self.world = Some(world),
             Change::Setting { world, setting, value } => {
                 self.settings.retain(|s| (&s.0, &s.1) != (&world, &setting));
@@ -260,6 +294,8 @@ impl Around {
     /// is not among them.
     pub fn lines(&self) -> Vec<String> {
         let mut out: Vec<String> = self.typed.iter().map(|(i, f)| format!("lock {i} {f}")).collect();
+        out.extend(self.fields.iter().map(|(i, f, v)| format!("input-field {i} {f} {v}")));
+        out.extend(self.observed.iter().map(|(e, n)| format!("observe {} {} {}", e.from, e.to, n.as_deref().unwrap_or("-"))));
         out.extend(self.world.iter().map(|w| format!("world {w}")));
         out.extend(self.settings.iter().map(|(w, s, v)| format!("setting {w} {s} {v}")));
         out.extend(self.sinks.iter().map(|(o, to)| format!("goes {} {}", command::word(o), sink(to))));
@@ -285,7 +321,12 @@ impl Around {
                 let typed: Vec<_> = self.typed.iter().filter(|t| t.0 == *a).map(|t| (b.clone(), t.1.clone())).collect();
                 self.typed.retain(|t| t.0 != *b);
                 self.typed.extend(typed);
+                let fields: Vec<_> = self.fields.iter().filter(|f| f.0 == *a).map(|f| (b.clone(), f.1.clone(), f.2)).collect();
+                self.fields.retain(|f| f.0 != *b);
+                self.fields.extend(fields);
+                self.ends_renamed(a, b);
             }
+            (Item::Node(a), Item::Node(b)) => self.ends_renamed(a, b),
             (Item::Output(a), Item::Output(b)) => {
                 let sinks: Vec<_> = self.sinks.iter().filter(|s| s.0 == *a).map(|s| (b.clone(), s.1.clone())).collect();
                 self.sinks.retain(|s| s.0 != *b);
@@ -301,6 +342,33 @@ impl Around {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The edges observed here follow node `a` renamed `b`.
+    fn ends_renamed(&mut self, a: &str, b: &str) {
+        for (e, _) in &mut self.observed {
+            for end in [&mut e.from, &mut e.to] {
+                if end.node == a {
+                    end.node = b.into();
+                }
+            }
+        }
+    }
+
+    /// `graph` with the values and observing said here over what its program says: the graph
+    /// shown and run.
+    pub fn over(&self, graph: &mut Graph) {
+        for (input, field, value) in &self.fields {
+            if let Some(i) = graph.inputs.iter_mut().find(|i| i.name == *input) {
+                i.fields.retain(|f| f.0 != *field);
+                i.fields.push((field.clone(), *value));
+            }
+        }
+        for (id, name) in &self.observed {
+            if let Some(e) = graph.edges.iter_mut().find(|e| EdgeId::of(e) == *id) {
+                e.observe.clone_from(name);
+            }
         }
     }
 
@@ -466,7 +534,7 @@ impl Row {
         let on = or_default == 1.0;
         match self.sets.clone() {
             Sets::Field { input, field, driven: true } => change(Change::Lock { input, field, value: Some(or_default) }),
-            Sets::Field { input, field, .. } => Command::Edit(Which::Shown, Edit::SetField { name: input, field, value }),
+            Sets::Field { input, field, .. } => change(Change::Field { input, field, value }),
             Sets::Setting { world, setting } => change(Change::Setting { world: world.into(), setting: setting.into(), value }),
             Sets::Hold => Command::Hold(on),
             Sets::Write(output) => change(Change::Write { output, on }),
@@ -680,6 +748,9 @@ pub(crate) struct Boundary {
     feeder: Feeder,
     /// The fields typed though something drives them.
     typed: Vec<(String, String)>,
+    /// The values of fields the editor set ([`Around::fields`]): an input given each frame is
+    /// given them, where nothing drives them.
+    fields: Vec<(String, String, f64)>,
     /// How many values the worlds gave.
     fed: u64,
     /// The number of the frame last given values (the first 1).
@@ -713,6 +784,7 @@ impl Boundary {
             sizes: mr_parts::dimensioned(&mr_parts::inputs_of(&graph)),
             feeder,
             typed: around.typed.clone(),
+            fields: around.fields.clone(),
             fed: 0,
             frames: 0,
         })
@@ -721,6 +793,7 @@ impl Boundary {
     /// Fields are typed, or driven, as `around` says from now on.
     pub fn follow(&mut self, around: &Around) {
         self.typed.clone_from(&around.typed);
+        self.fields.clone_from(&around.fields);
     }
 
     /// The values of its next frame: steered by `pose`, of `size`, and the worlds' next values
@@ -739,6 +812,10 @@ impl Boundary {
         whole.extend(self.whole.numbered(self.frames));
         for (name, set) in fields.iter_mut().chain(&mut whole) {
             set.retain(|f| !self.typed.iter().any(|t| t.0 == *name && t.1 == f.0));
+            // A field driven has no value of the editor's ([`Change::Drive`]).
+            let own = self.fields.iter().filter(|f| f.0 == *name && !set.iter().any(|s| s.0 == f.1));
+            let own: Vec<_> = own.map(|f| (f.1.clone(), f.2)).collect();
+            set.extend(own);
         }
         // An input none of whose fields is driven keeps its value in the graph, given all the
         // same: it may have been driven before.

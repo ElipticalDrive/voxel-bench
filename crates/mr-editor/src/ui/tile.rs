@@ -10,7 +10,7 @@ use super::knobs::{self, BRIGHT, DIM};
 use crate::{
     boundary::Change,
     command::{Command, Which},
-    doc::{EdgeId, Edit},
+    doc::EdgeId,
     editor::Open,
     values::{self, BELOW, Column, Legend, Look, NOT_FINITE, OVER},
 };
@@ -325,7 +325,7 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
         match edge.and_then(|of| open.doc.graph().edges.iter().find(|e| EdgeId::of(e).to_string() == *of)) {
             None => gone(ui, "remove the tile", away()),
             Some(e) => {
-                gone(ui, "remove the tile and stop observing", Command::Edit(which(), Edit::Observe { edge: EdgeId::of(e), name: None }));
+                gone(ui, "remove the tile and stop observing", around(Change::Observe { edge: EdgeId::of(e), name: None }));
                 gone(ui, "remove the tile, the edge still observed", away());
             }
         }

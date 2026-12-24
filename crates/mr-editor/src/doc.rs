@@ -356,6 +356,8 @@ pub enum Edit {
     AddGate { edge: EdgeId },
     RemoveGate { edge: EdgeId, gate: usize },
     SetGateKnob { edge: EdgeId, gate: usize, knob: String, value: Option<f64> },
+    /// The program's own statement observing an edge, of one the canvas adds ([`Edit::Insert`]):
+    /// what the editor observes is its own ([`crate::boundary::Change::Observe`]).
     Observe { edge: EdgeId, name: Option<String> },
 
     AddUnit { name: String, devices: Vec<String> },
@@ -371,6 +373,8 @@ pub enum Edit {
     /// The edges from it and the outputs of it follow.
     RenameInput { name: String, to: String },
     SetInputType { name: String, ty: String },
+    /// The program's own value of a field, of an input the canvas adds ([`Edit::Insert`]): what
+    /// the editor sets is its own ([`crate::boundary::Change::Field`]).
     SetField { name: String, field: String, value: Option<f64> },
 
     AddOutput { name: String, from: End },
@@ -698,6 +702,10 @@ pub struct Document {
     code: Option<Code>,
     /// Of a program run by its host: the canvas edited its structure since it was built.
     shaped: bool,
+    /// What the editor sets beyond the boundary ([`Document::beyond`]), and the structure shown:
+    /// its own with that over it.
+    beyond: crate::boundary::Around,
+    shown: Graph,
 }
 
 /// What of `g` a program states, its parts in an order of their own: two programs building the
@@ -949,7 +957,9 @@ impl Document {
         let (path, from) = if is_program(&path) && hosted.is_none() { (None, Some(path)) } else { (Some(path), None) };
         let stamp = hosted.as_deref().and_then(stamp);
         let code = code.map(|text| Code { saved: text.clone(), built: text.clone(), text, shipped: hosted.is_none(), stamp, ..Code::default() });
-        Ok(Document { path, from, content, hosted, source, code, ..Document::default() })
+        let mut doc = Document { path, from, content, hosted, source, code, ..Document::default() };
+        doc.reshow();
+        Ok(doc)
     }
 
     /// Of a program, its source's text.
@@ -961,7 +971,7 @@ impl Document {
     /// is a shipped program's or there is no change of the file to choose by.
     pub fn type_code(&mut self, typing: &Typing) -> Result<(), String> {
         let before = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };
-        let Some(code) = self.code.as_mut() else { return Err("it is no program: its text is graph text".into()) };
+        let Some(code) = self.code.as_mut() else { return Err("it has no source".into()) };
         if code.shipped {
             return Err(READ_ONLY.into());
         }
@@ -1090,6 +1100,7 @@ impl Document {
         let edited = std::mem::take(&mut self.shaped);
         let other = edited && structure(&graph) != structure(&self.content.graph);
         self.content.graph = graph;
+        self.reshow();
         self.builds += 1;
         if let Some(code) = self.code.as_mut() {
             code.built = text.into();
@@ -1123,8 +1134,27 @@ impl Document {
         &self.content
     }
 
+    /// The structure shown and run: its own, what the editor sets beyond the boundary over it
+    /// ([`Document::beyond`]).
     pub fn graph(&self) -> &Graph {
-        &self.content.graph
+        &self.shown
+    }
+
+    /// Takes what the editor sets beyond the boundary of its structure ([`crate::boundary::Around`]:
+    /// the values of input nodes' fields, the edges observed), shown over what the program says;
+    /// none of it is in the program's source.
+    pub fn beyond(&mut self, around: &crate::boundary::Around) {
+        if (&around.fields, &around.observed) != (&self.beyond.fields, &self.beyond.observed) {
+            (self.beyond.fields, self.beyond.observed) = (around.fields.clone(), around.observed.clone());
+            self.reshow();
+            self.version += 1;
+        }
+    }
+
+    /// Makes the structure shown anew of its own and what the editor sets.
+    fn reshow(&mut self) {
+        self.shown = self.content.graph.clone();
+        self.beyond.over(&mut self.shown);
     }
 
     /// Its program's source's text (empty: it has none).
@@ -1171,6 +1201,7 @@ impl Document {
         if to != self.content || code != self.code {
             let code = std::mem::replace(&mut self.code, code);
             self.undo.push(Step { content: std::mem::replace(&mut self.content, to), code, build: self.builds });
+            self.reshow();
             self.redo.clear();
             self.version += 1;
             self.shaped |= self.hosted.is_some();
@@ -1199,7 +1230,7 @@ impl Document {
                 _ => None,
             };
             // A node's knob is set live where the node runs (it is built); else written alone.
-            let built = |id: &String| self.graph().nodes.iter().any(|n| n.id == *id && n.places.made.is_some());
+            let built = |id: &String| self.content.graph.nodes.iter().any(|n| n.id == *id && n.places.made.is_some());
             let Some((id, knob, value)) = knob.filter(|k| built(k.0)) else {
                 let (splices, new) = self.structure_splices(&code, file, e, &mut cut)?;
                 let (text, made) = splice::made(&code.text, splices);
@@ -1254,7 +1285,7 @@ impl Document {
     /// splice adding it and where its call is in that splice's text. Refused at its line.
     fn structure_splices(&self, code: &Code, file: &Path, edit: &Edit, cut: &mut Vec<EdgeId>) -> Result<(Vec<Splice>, Option<Added>), String> {
         use mr_core::source::Places;
-        let (g, name) = (self.graph(), file.display().to_string());
+        let (g, name) = (&self.content.graph, file.display().to_string());
         let source = Text::read(&code.text).map_err(|e| format!("{name}: {e}"))?;
         let at = |(line, why): splice::Refused| format!("{name}:{line}: {why}");
         let all = || g.nodes.iter().map(|n| &n.places).chain(g.inputs.iter().map(|i| &i.places)).chain(g.edges.iter().map(|e| &e.places));
@@ -1330,6 +1361,9 @@ impl Document {
                 making(source.add_output(made, out.as_deref(), n).map_err(at)?, item(Item::Output(n.clone())), ".output(")
             }
             Edit::SetField { name: n, field, value } => {
+                if inputs(n).is_some_and(|p| p.made.is_some()) {
+                    return Err(format!("`{n}`'s fields are set by the editor beside the program (`input-field`), not in its source"));
+                }
                 let value = value.map(Value::Number);
                 Ok((source.set(input(n)?, said(inputs(n), Call::Field, field)?, Call::Field, Some(field), value.as_ref()).map_err(at)?, None))
             }
@@ -1377,6 +1411,9 @@ impl Document {
                 Ok((source.set(edge(id)?, None, Call::Knob, Some(knob), value.as_ref()).map_err(at)?, None))
             }
             Edit::Observe { edge: id, name: n } => {
+                if g.edges.iter().any(|e| EdgeId::of(e) == *id && e.places.made.is_some()) {
+                    return Err(format!("{id} is observed by the editor beside the program (`observe`), not in its source"));
+                }
                 let value = n.clone().map(Value::Word);
                 Ok((source.set(edge(id)?, None, Call::Observe, None, value.as_ref()).map_err(at)?, None))
             }
@@ -1490,6 +1527,7 @@ impl Document {
         let back = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };
         if step.build == self.builds {
             self.content = step.content;
+            self.reshow();
         }
         if let (Some(code), Some(to)) = (self.code.as_mut(), step.code) {
             // Of the same structure built, how it moved from the text built is the step's.
@@ -1525,7 +1563,8 @@ impl Document {
         };
         let rust = path.extension().is_some_and(|x| x == "rs");
         if let Some(code) = &self.code {
-            let shipped = is_shipped(&path) || (rust && mr_parts::program_at(&path).ok().flatten().is_some());
+            // By its path alone: a save reads no file here.
+            let shipped = is_shipped(&path) || mr_parts::program_file(&path).is_some();
             if shipped {
                 return Err(format!("{}: a shipped program; a copy never writes it", path.display()));
             }

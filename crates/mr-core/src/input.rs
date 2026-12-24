@@ -130,6 +130,13 @@ pub fn empty(port: &Port) -> Vec<u32> {
     (stored.upload)(&(stored.download)(&[], None, stored.held))
 }
 
+/// Whether `name`, said as a field of an input node of `port`'s type, is no field of its value
+/// ([`with_fields`]): a part it requests, or a knob of the node.
+pub(crate) fn passed_over(port: &Port, name: &str) -> bool {
+    let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
+    stated.contains(&name) || name.starts_with(crate::compile::SWITCHABLE) || declared(port).any(|k| k.name == name)
+}
+
 /// `words` (a value of `port`'s type, or its empty value when `None`) with each of `fields`
 /// set in its first element ([`crate::Field`]); a type stating no fields is given only whole.
 ///
@@ -137,10 +144,7 @@ pub fn empty(port: &Port) -> Vec<u32> {
 /// value: it requests the part ([`crate::parts`]) and is passed over here; so is a knob of the
 /// input node ([`crate::InputKnob`]).
 pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)]) -> Result<Option<Vec<u32>>, String> {
-    let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
-    let switchable = |n: &str| n.starts_with(crate::compile::SWITCHABLE);
-    let knob = |n: &str| stated.contains(&n) || switchable(n) || declared(port).any(|k| k.name == n);
-    let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !knob(n)).collect();
+    let fields: Vec<&(String, f64)> = fields.iter().filter(|(n, _)| !passed_over(port, n)).collect();
     if fields.is_empty() {
         return Ok(words);
     }

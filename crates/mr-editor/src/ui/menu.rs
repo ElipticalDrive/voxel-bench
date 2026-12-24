@@ -156,7 +156,8 @@ impl Menu {
             let r = ui.add(TextEdit::singleline(&mut self.observe).hint_text("not observed").desired_width(120.0));
             let to = self.observe.trim().to_string();
             if r.lost_focus() && !ui.input(|i| keys::CANCEL.pressed(i)) && e.observe.as_deref().unwrap_or("") != to {
-                given.edit(Edit::Observe { edge: id.clone(), name: (!to.is_empty()).then_some(to) });
+                let observe = crate::boundary::Change::Observe { edge: id.clone(), name: (!to.is_empty()).then_some(to) };
+                given.commands.push(Command::Around(Which::Shown, observe));
             }
         });
         shown(ui, library, graph, &e.from, Command::SeeEdge(id.clone()), given);

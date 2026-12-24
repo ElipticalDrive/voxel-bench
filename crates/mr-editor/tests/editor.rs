@@ -499,8 +499,10 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 #[test]
 fn the_ui_draws_and_flies_without_a_window() {
     let ctx = egui::Context::default();
-    let steps = script::parse("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen reference\nselect spine").unwrap();
-    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
+    let spine = source("spine");
+    let named = std::path::Path::new(&spine).file_stem().unwrap().to_string_lossy().into_owned();
+    let lines = format!("show text\nwait compiled\nadd-node extra some_component\nwait compiled\nopen reference\nselect {named}");
+    let mut app = App::new(&[spine], Some(Script::new(script::parse(&lines).unwrap())), Launch::TestThread);
     let t = Instant::now();
     let mut time = 0.0;
     let mut frame = |app: &mut App, events| {
@@ -514,7 +516,7 @@ fn the_ui_draws_and_flies_without_a_window() {
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
         let texts = frame(&mut app, vec![]);
         if app.editor.graphs.len() == 2 && app.editor.compiled() && texts.contains("reference (copy) · ") {
-            assert!(texts.contains("spine · image"), "{texts}");
+            assert!(texts.contains(&format!("{named} · image")), "{texts}");
             let spine = &app.editor.graphs[0].doc;
             assert!(spine.graph().nodes.iter().any(|n| n.id == "extra" && n.component == "some_component"));
             assert!(texts.contains("s.node(\"some_component\").named(\"extra\")"), "{texts}");
@@ -907,8 +909,9 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
         std::thread::sleep(Duration::from_millis(1));
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
     };
-    assert!(texts.iter().any(|t| t.0 == "`primary` has no knob `some_knob`"), "{texts:?}");
-    assert!(text(&app).contains("some_knob=3"));
+    // Of a source: its worker refused it, said at the node.
+    assert!(texts.iter().any(|t| t.0 == format!("`{prim}` has no knob `some_knob`")), "{texts:?}");
+    assert!(text(&app).contains("\"some_knob\", 3"), "{}", text(&app));
 }
 
 #[test]
@@ -1061,7 +1064,9 @@ fn built(g: &Graph) -> Graph {
         app.editor.frame();
     }
     let host = mr_parts::host::build(&path).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
-    let reported = mr_parts::host::start(&host, &mr_core::Options::default()).structure().wait().unwrap().unwrap();
+    let mut reported = mr_parts::host::start(&host, &mr_core::Options::default()).structure().wait().unwrap().unwrap();
+    // The fields of its inputs are the editor's, beside the source, laid over its structure.
+    app.editor.shown().unwrap().around.over(&mut reported.graph);
     assert_eq!(sorted(&reported.graph), sorted(&now(&app)), "{text}");
     now(&app)
 }
@@ -1648,7 +1653,8 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
     let texts = clicked(&mut app, flown[0]);
     assert_eq!((marks(&texts, "✈").len(), marks(&texts, "⛶").len()), (5, 2));
     let open = app.editor.shown().unwrap();
-    assert!(open.doc.text().contains(&format!("\"x\", {x}")) && open.around.typed == [("view".to_string(), "x".to_string())], "{}", open.doc.text());
+    let kept = open.around.fields.iter().any(|f| (f.0.as_str(), f.1.as_str(), f.2) == ("view", "x", x));
+    assert!(kept && !open.doc.dirty() && open.around.typed == [("view".to_string(), "x".to_string())], "{:?}", open.around);
     let texts = clicked(&mut app, flown[0]);
     assert_eq!(marks(&texts, "✈").len(), 6);
     assert!(app.editor.shown().unwrap().around.typed.is_empty());
@@ -2553,20 +2559,26 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
         frame(app, vec![key(egui::Key::Enter, true), key(egui::Key::Enter, false)]);
         frame(app, vec![]);
     };
-    let text = |app: &App| app.editor.shown().unwrap().doc.text();
-    let was = text(&app);
+    // The source, what the editor sets, the value shown.
+    let fov = |app: &App| {
+        let o = app.editor.shown().unwrap();
+        let shown = o.doc.graph().inputs.iter().find(|i| i.name == "view").and_then(|i| i.fields.iter().rev().find(|f| f.0 == "fov")).map(|f| f.1);
+        (o.doc.text(), o.around.fields.clone(), shown)
+    };
+    let was = fov(&app);
     typed(&mut app, "45");
-    let by_pane = text(&app);
-    assert!(by_pane.contains("\"fov\", 45"), "{by_pane}");
-    app.editor.push(Command::parse("undo").unwrap());
+    let by_pane = fov(&app);
+    assert_eq!((&by_pane.0, by_pane.2), (&was.0, Some(45.0)), "the editor's: the source as it was");
+    // Taken back: the program's value again.
+    app.editor.push(Command::parse("input-field view fov -").unwrap());
     app.editor.settle();
-    assert_eq!(text(&app), was);
-    // The same through the inspector: the same text.
+    assert_eq!(fov(&app), was);
+    // The same through the inspector: the same.
     app.editor.push(Command::parse("pick input view").unwrap());
     app.editor.push(Command::parse("dock inspector centre").unwrap());
     app.editor.settle();
     typed(&mut app, "45");
-    assert_eq!(text(&app), by_pane);
+    assert_eq!(fov(&app), by_pane);
 }
 
 /// The listed graph files are ordered by name, last change or number of nodes, up or down, as the
