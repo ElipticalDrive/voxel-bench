@@ -230,7 +230,7 @@ fn grid_decl(name: &'static str) -> FnDecl {
         reads: vec![Read::Input { input: 1, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         apis: vec![apis().0, apis().1],
-        ..FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: planted::flat }))
+        ..FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: &planted::FLAT }))
     }
 }
 

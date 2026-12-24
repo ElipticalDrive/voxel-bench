@@ -35,20 +35,20 @@ pub fn within(limit: Duration, free: impl FnOnce(), test: impl FnOnce() + Send +
 
 /// The planted flat grid stated from a size's words (width, height): one row of one index per
 /// pixel.
-pub fn flat(words: &[u32]) -> [u32; 2] {
+pub static FLAT: mr_core::Shape = mr_core::Shape::new(|words| {
     match words {
         [w, h, ..] => [w * h, 1],
         _ => [0, 1],
     }
-}
+});
 
 /// The planted frame stated from a size's words: one index per pixel, row by row.
-pub fn frame(words: &[u32]) -> [u32; 2] {
+pub static FRAME: mr_core::Shape = mr_core::Shape::new(|words| {
     match words {
         [w, h, ..] => [*w, *h],
         _ => [0, 0],
     }
-}
+});
 
 /// The number of indices of a grid of `extent`.
 fn count(extent: [u32; 2]) -> usize {
@@ -1536,7 +1536,7 @@ pub fn over_frame(name: &'static str, reads: &[usize], apis: (&'static str, &'st
         reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtOwn }).collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
         apis: vec![apis.0, apis.1],
-        ..mr_core::FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: frame }))
+        ..mr_core::FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: &FRAME }))
     }
 }
 

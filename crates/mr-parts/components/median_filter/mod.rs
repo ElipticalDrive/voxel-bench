@@ -77,7 +77,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("filtered").carries("colour")],
         knobs: crate::edges::field::knobs::MEDIAN.to_vec(),
-        functions: vec![field::window::function("median_of", camera_data::pixels, vec!["scalar", "wgsl"])],
+        functions: vec![field::window::function("median_of", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{median_of}"))],
         meta: &[("is", "technique"), ("effect", "denoising")],
         ..Component::new(

@@ -23,7 +23,7 @@ pub fn component() -> Component {
         "Samples a quad set by rays from outside it: the nearest face of those it covers each \
          meets, and its copies.",
         ports,
-        (camera_data::pixels, "scalar"),
+        (&camera_data::PIXELS, "scalar"),
         |v: &quads::Value| {
             let covered = v.iter().flat_map(|q| q.covers());
             probe::seen(covered)

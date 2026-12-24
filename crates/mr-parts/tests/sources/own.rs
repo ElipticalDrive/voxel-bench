@@ -59,7 +59,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
         knobs: vec![levels],
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("posterized", camera_data::pixels) }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("posterized", &camera_data::PIXELS) }],
         meta: &[("is", "technique"), ("effect", "posterizing")],
         ..Component::new(
             "Posterizing, each channel the nearer of the two levels around it.",

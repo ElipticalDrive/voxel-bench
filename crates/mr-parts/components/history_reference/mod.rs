@@ -47,7 +47,7 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],
-            ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
+            ..FnDecl::new("blended", Domain::Grid(Extent { input: 2, shape: &camera_data::PIXELS }))
         }],
         meta: &[("is", "reference"), ("rejection", "none")],
         known: mr_core::known_maker(known::answers),

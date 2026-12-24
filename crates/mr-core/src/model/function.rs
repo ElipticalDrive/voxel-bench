@@ -2,6 +2,23 @@
 #[cfg(doc)]
 use super::*;
 
+/// How a value's stored words give a grid's width and height: declared once, as a `static`, and
+/// the same shape is that one static. A static has one address; a function may have several (a
+/// copy in each part of the build using it), so two uses of one function need not compare equal.
+#[derive(Debug)]
+pub struct Shape(fn(&[u32]) -> [u32; 2]);
+
+impl Shape {
+    /// The shape `of` the words gives.
+    pub const fn new(of: fn(&[u32]) -> [u32; 2]) -> Shape {
+        Shape(of)
+    }
+    /// The width and height `words` state.
+    pub fn of(&self, words: &[u32]) -> [u32; 2] {
+        (self.0)(words)
+    }
+}
+
 /// The extent of a grid, stated from a value: input `input` of the function's node, whose
 /// stored words `shape` turns into the grid's width and height (its indices run row by row,
 /// `width * height` of them). The value's edge type states the shapes it gives. Two grids
@@ -12,12 +29,12 @@ pub struct Extent {
     /// The input (index among the node's inputs) whose value states the extent.
     pub input: usize,
     /// The width and height from the words of that input's stored value.
-    pub shape: fn(&[u32]) -> [u32; 2],
+    pub shape: &'static Shape,
 }
 
 impl PartialEq for Extent {
     fn eq(&self, other: &Extent) -> bool {
-        self.input == other.input && std::ptr::fn_addr_eq(self.shape, other.shape)
+        self.input == other.input && std::ptr::eq(self.shape, other.shape)
     }
 }
 

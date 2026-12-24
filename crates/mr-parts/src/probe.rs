@@ -185,9 +185,6 @@ pub fn samples<E: Meet>(set: &[E], extent: [u32; 2], rows: [u32; 2], seed: u32) 
     .collect()
 }
 
-/// The grid of a value's words, as [`Extent::shape`].
-type Shape = fn(&[u32]) -> [u32; 2];
-
 struct Node<V, E: Meet, W> {
     seed: u32,
     elements: fn(&V) -> Vec<E>,
@@ -208,7 +205,7 @@ impl<V: Any, E: Meet + 'static, W: Any + Send + Sync> DynNode for Node<V, E, W> 
 pub fn component<V: Any, E: Meet + 'static, W: Any + Send + Sync>(
     doc: &'static str,
     [set, view, samples]: [Port; 3],
-    (shape, api): (Shape, &'static str),
+    (shape, api): (&'static mr_core::Shape, &'static str),
     elements: fn(&V) -> Vec<E>,
     value: fn(Vec<E::Hit>) -> W,
 ) -> Component {
@@ -263,6 +260,7 @@ mod tests {
 
     #[test]
     fn a_planted_set_a_ray_can_meet_is_probed_by_the_shared_loop() {
+        static EIGHT: mr_core::Shape = mr_core::Shape::new(|_| [8, 8]);
         let one = samples(&[Ball([0.5; 3])], [8, 8], [0, 8], 1);
         assert_eq!(one.len(), 64);
         // Every ray aims at a point inside the box of the one ball; those its sphere meets
@@ -277,7 +275,7 @@ mod tests {
         let c = component(
             "planted",
             [Port::of::<Vec<[f32; 3]>>("balls"), Port::of::<u32>("view"), Port::of::<Vec<u32>>("hits")],
-            (|_| [8, 8], "planted_api"),
+            (&EIGHT, "planted_api"),
             |v: &Vec<[f32; 3]>| v.iter().map(|&c| Ball(c)).collect(),
             |values: Vec<u32>| values,
         );

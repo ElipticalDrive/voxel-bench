@@ -57,7 +57,7 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }, Write::Output { port: 1, how: Out::One }],
             apis: vec!["scalar"],
-            ..FnDecl::new("vignetted", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+            ..FnDecl::new("vignetted", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
         }],
         meta: &[("is", "reference"), ("effect", "vignetting")],
         known: mr_core::known_maker(known::answers),

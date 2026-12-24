@@ -11,7 +11,7 @@ use mr_core::{Access, Domain, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The function `name` of a map: its field at input 0, per index of the grid input 1 states by
 /// `shape`, its own value in, one value out; pure, in scalar code and WGSL.
-pub fn function(name: &'static str, shape: fn(&[u32]) -> [u32; 2]) -> FnDecl {
+pub fn function(name: &'static str, shape: &'static mr_core::Shape) -> FnDecl {
     FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
         writes: vec![Write::Output { port: 0, how: Out::One }],

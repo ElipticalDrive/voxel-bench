@@ -38,7 +38,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("graded").carries("colour")],
         knobs: field::matrix::KNOBS.to_vec(),
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("graded", camera_data::pixels) }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("graded", &camera_data::PIXELS) }],
         meta: &[("is", "reference"), ("effect", "grading")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

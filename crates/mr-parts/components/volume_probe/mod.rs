@@ -278,7 +278,7 @@ pub fn component() -> Component {
                 reads: vec![Read::Input { input: 0, how: Access::Calls }],
                 writes: vec![Write::Output { port, how: Out::One }],
                 apis: vec!["scalar", "wgsl"],
-                ..FnDecl::new(name, Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+                ..FnDecl::new(name, Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
             })
             .collect(),
         code: vec![

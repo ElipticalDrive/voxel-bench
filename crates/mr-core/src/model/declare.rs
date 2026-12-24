@@ -30,7 +30,7 @@ impl InPort {
         Read::Input { input: self.0, how }
     }
     /// The extent of a grid stated from its value by `shape` ([`Extent`]).
-    pub fn extent(self, shape: fn(&[u32]) -> [u32; 2]) -> Extent {
+    pub fn extent(self, shape: &'static Shape) -> Extent {
         Extent { input: self.0, shape }
     }
     /// A function's domain over the items of the set it carries ([`Domain::Items`]).

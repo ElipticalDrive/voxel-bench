@@ -98,12 +98,12 @@ const fn out(port: usize, how: Out) -> Write {
 
 /// The frame (one index per pixel, row by row) stated from input `input`, the seed's `size`.
 const fn frame_of(input: usize) -> Extent {
-    Extent { input, shape: planted::frame }
+    Extent { input, shape: &planted::FRAME }
 }
 
 /// The flat grid (one row of one index per pixel) stated from input `input`.
 const fn flat_of(input: usize) -> Extent {
-    Extent { input, shape: planted::flat }
+    Extent { input, shape: &planted::FLAT }
 }
 
 /// The two lists every shape reads.

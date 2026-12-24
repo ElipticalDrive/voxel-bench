@@ -134,7 +134,7 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("darkened", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
+            ..FnDecl::new("darkened", Domain::Grid(Extent { input: 2, shape: &camera_data::PIXELS }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("darkened", "hits"))],
         meta: &[("is", "technique"), ("effect", "occlusion")],

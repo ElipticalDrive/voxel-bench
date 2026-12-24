@@ -72,7 +72,7 @@ const fn out(port: usize, how: Out) -> Write {
 }
 
 const fn flat(input: usize) -> Extent {
-    Extent { input, shape: planted::flat }
+    Extent { input, shape: &planted::FLAT }
 }
 
 /// The seed items, the tree's root, the grid's size and the seed items again.
@@ -338,7 +338,7 @@ fn square() -> Component {
 
 /// `c` over the frame its input `input` sizes, row by row, where it was over the flat grid.
 fn over_frame(mut c: Component, input: usize) -> Component {
-    c.functions[0].domain = Domain::Grid(Extent { input, shape: planted::frame });
+    c.functions[0].domain = Domain::Grid(Extent { input, shape: &planted::FRAME });
     c
 }
 

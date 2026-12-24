@@ -34,7 +34,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],
-            ..FnDecl::new("colour", Domain::Grid(Extent { input: 0, shape: camera_data::pixels }))
+            ..FnDecl::new("colour", Domain::Grid(Extent { input: 0, shape: &camera_data::PIXELS }))
         }],
         meta: &[("is", "generator")],
         ..Component::new(

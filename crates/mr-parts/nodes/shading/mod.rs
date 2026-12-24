@@ -53,7 +53,7 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
         .collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
         apis,
-        ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+        ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
     }
 }
 

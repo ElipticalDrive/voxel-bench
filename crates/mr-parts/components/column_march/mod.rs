@@ -482,9 +482,9 @@ impl Ports {
         let hits = d.output(ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)));
         d.function(FnDecl {
             reads: vec![camera.read(Access::Calls), heightfield.read(Access::Calls), view.read(Access::AtAny)],
-            writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(camera_data::pixels)))],
+            writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(&camera_data::PIXELS)))],
             apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("hits", Domain::Grid(view.extent(camera_data::columns)))
+            ..FnDecl::new("hits", Domain::Grid(view.extent(&camera_data::COLUMNS)))
         });
         Ports { camera, heightfield, view, hits }
     }

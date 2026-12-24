@@ -61,7 +61,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("distorted").carries("colour")],
         knobs: field::knobs::RIPPLE.to_vec(),
-        functions: vec![field::window::function("distorted", camera_data::pixels, vec!["scalar"])],
+        functions: vec![field::window::function("distorted", &camera_data::PIXELS, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "distortion")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

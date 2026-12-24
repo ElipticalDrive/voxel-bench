@@ -23,7 +23,7 @@ pub fn component() -> Component {
         "Samples a block set by rays from outside it: the nearest side of a covered cell each \
          meets, and the cell's copies.",
         ports,
-        (camera_data::pixels, "scalar"),
+        (&camera_data::PIXELS, "scalar"),
         |v: &blocks::Value| probe::seen_cells(v.iter().flat_map(|b| b.covers())),
         |hits| Arc::new(Field { values: hits.into_iter().map(Sample::from).collect() }),
     )

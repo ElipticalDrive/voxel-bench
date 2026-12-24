@@ -86,7 +86,7 @@ fn over_grid(name: &'static str, inputs: Vec<Port>, reads: Vec<Read>, code: &'st
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec![native()[0]],
-            ..FnDecl::new(name, Domain::Grid(Extent { input: size, shape: planted::flat }))
+            ..FnDecl::new(name, Domain::Grid(Extent { input: size, shape: &planted::FLAT }))
         }],
         code: vec![(native()[0], code)],
         ..Component::new("A planted node over a grid.", mr_core::node_maker(move |_| new()))

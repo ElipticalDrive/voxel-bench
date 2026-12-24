@@ -72,7 +72,7 @@ pub fn component() -> Component {
             KnobDecl { name: "size", default: 256.0, doc: "the table's points (2 to 4096)", range: Some((2.0, 4096.0)), step: 1.0, spacing: mr_core::Spacing::Logarithmic, ..Default::default() },
             KnobDecl { name: "range", default: 16.0, doc: "the brightness the table reaches", ..Default::default() },
         ],
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) }],
         code: vec![("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],
         loss: mr_core::Loss::Design,

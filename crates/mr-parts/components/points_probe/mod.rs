@@ -24,7 +24,7 @@ pub fn component() -> Component {
         "Samples a point set by rays from outside it: the nearest side of a cell stood in each \
          meets, and the cell's copies.",
         ports,
-        (camera_data::pixels, "scalar"),
+        (&camera_data::PIXELS, "scalar"),
         |v: &points::Value| probe::seen_cells(v.iter().map(|p| (p.cell(), p.material))),
         |hits| Arc::new(Field { values: hits.into_iter().map(Sample::from).collect() }),
     )

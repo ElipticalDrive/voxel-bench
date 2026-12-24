@@ -20,7 +20,7 @@ pub fn component() -> Component {
     probe::component(
         "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
         ports,
-        (camera_data::pixels, "scalar"),
+        (&camera_data::PIXELS, "scalar"),
         |v: &faces::Value| probe::seen(v.iter().map(|f| (f.cell, f.normal, f.material))),
         |hits| Arc::new(Field { values: hits.into_iter().map(Sample::from).collect() }),
     )

@@ -13,7 +13,7 @@ fn same_grid(plan: &Plan, a: (usize, usize), b: (usize, usize)) -> bool {
         _ => None,
     };
     match (grid(a), grid(b)) {
-        (Some((x, s)), Some((y, t))) => std::ptr::fn_addr_eq(x, y) && s == t && s.is_some(),
+        (Some((x, s)), Some((y, t))) => std::ptr::eq(x, y) && s == t && s.is_some(),
         _ => false,
     }
 }

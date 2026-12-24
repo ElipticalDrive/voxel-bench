@@ -105,7 +105,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
-        functions: vec![field::map::function("toned", camera_data::pixels)],
+        functions: vec![field::map::function("toned", &camera_data::PIXELS)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "agx")],
         // Rounding on a GPU: 135 steps seen on NVIDIA, 143 on llvmpipe.

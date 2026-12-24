@@ -209,7 +209,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, f: FnDecl, new: impl Fn(&mr_
     }
 }
 
-const FRAME: Extent = Extent { input: 0, shape: planted::frame };
+const FRAME: Extent = Extent { input: 0, shape: &planted::FRAME };
 
 /// A function over the frame (stated from input 0) reading input 1 as `how` (none: no input).
 fn over_frame(name: &'static str, how: Option<Access>, out: Out) -> FnDecl {

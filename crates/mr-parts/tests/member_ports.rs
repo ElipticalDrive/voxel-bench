@@ -138,7 +138,7 @@ fn reader(
         reads: vec![Read::Input { input: 1, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         apis: vec![apis().0, apis().1],
-        ..FnDecl::new("read", Domain::Grid(Extent { input: 0, shape: planted::flat }))
+        ..FnDecl::new("read", Domain::Grid(Extent { input: 0, shape: &planted::FLAT }))
     };
     let new = move |k: &mr_core::Knobs| Box::new(Reader(at(k).expect("its member held"), get)) as Box<dyn DynNode>;
     component(vec![list("size"), nest("t").reads(part)], vec![list("out")], f, new, wgsl)

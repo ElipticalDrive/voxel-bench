@@ -87,7 +87,7 @@ impl Program {
             self.bring_native(slot);
         }
         let v = self.slots[slot].native.as_ref().or(self.last[slot].native.as_ref())?;
-        Some((e.shape)(&(stored.upload)(v)))
+        Some(e.shape.of(&(stored.upload)(v)))
     }
 
     /// [`Program::fitted`] for function `f` of node `n` and those compiled into it (over the

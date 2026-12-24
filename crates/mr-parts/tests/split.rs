@@ -604,7 +604,7 @@ fn seeds() -> Component {
 
 /// Over the items `in`, scattering into the grid `size` gives, as `how` into `outputs`.
 fn over_items(outputs: Vec<mr_core::Port>, how: Combine, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
-    let extent = mr_core::Extent { input: 1, shape: mr_parts::planted::flat };
+    let extent = mr_core::Extent { input: 1, shape: &mr_parts::planted::FLAT };
     let writes = (0..outputs.len()).map(|port| Write::Output { port, how: Out::Scatter(how, extent) }).collect();
     let reads = vec![Read::Input { input: 0, how: Access::AtOwn }];
     let f = FnDecl { reads, writes, pure: true, apis: vec![apis().0], ..FnDecl::new("scatter", Domain::Items { input: 0 }) };
@@ -656,7 +656,7 @@ fn items_nearest() -> Component {
 /// A function over a grid scattering nearest-wins into `mark`, with code for the host's API and
 /// the device's, so it may be asked to run on both devices of a unit.
 fn grid_nearest() -> Component {
-    let extent = mr_core::Extent { input: 1, shape: mr_parts::planted::flat };
+    let extent = mr_core::Extent { input: 1, shape: &mr_parts::planted::FLAT };
     let (host, device) = apis();
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, extent) }],

@@ -84,9 +84,9 @@ fn size_port(name: &'static str) -> Port {
 }
 
 /// The extent stated by a size's words.
-fn shape(w: &[u32]) -> [u32; 2] {
+static SHAPE: mr_core::Shape = mr_core::Shape::new(|w| {
     [w[0], w[1]]
-}
+});
 
 /// A type of open functions: a weight per count.
 trait Lookup {
@@ -180,7 +180,7 @@ fn source(out: Port, f: FnDecl, kind: u8) -> Component {
 }
 
 fn lib() -> Library {
-    let grid = Domain::Grid(Extent { input: 3, shape });
+    let grid = Domain::Grid(Extent { input: 3, shape: &SHAPE });
     let one = |port| vec![Write::Output { port, how: Out::One }];
     let size = move || source(size_port("out"), FnDecl { writes: one(0), pure: false, ..FnDecl::new("size", Domain::Once) }, 0);
     let weights = move || source(weights_port("out"), FnDecl { writes: one(0), pure: false, ..FnDecl::new("weights", Domain::Once) }, 1);

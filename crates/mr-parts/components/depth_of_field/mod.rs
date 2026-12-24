@@ -101,7 +101,7 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("blurred", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
+            ..FnDecl::new("blurred", Domain::Grid(Extent { input: 2, shape: &camera_data::PIXELS }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("blurred", "hits"))],
         meta: &[("is", "technique"), ("effect", "defocus")],

@@ -94,7 +94,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
         knobs: crate::edges::field::knobs::LEVELS.to_vec(),
-        functions: vec![field::map::function("posterized", camera_data::pixels)],
+        functions: vec![field::map::function("posterized", &camera_data::PIXELS)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::posterized}"))],
         meta: &[("is", "technique"), ("effect", "posterizing")],
         ..Component::new(

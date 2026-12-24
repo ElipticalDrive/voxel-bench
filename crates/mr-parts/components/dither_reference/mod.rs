@@ -29,7 +29,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb8>("dithered")],
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("dithered", camera_data::pixels) }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("dithered", &camera_data::PIXELS) }],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

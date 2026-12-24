@@ -46,7 +46,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view").reads(camera_data::FRAME)],
         outputs: vec![field::port::<Rgb>("grained").carries("colour")],
         knobs: crate::edges::field::knobs::GRAIN.to_vec(),
-        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::also_whole(field::map::function("grained", camera_data::pixels), 1) }],
+        functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::also_whole(field::map::function("grained", &camera_data::PIXELS), 1) }],
         meta: &[("is", "reference"), ("effect", "grain")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

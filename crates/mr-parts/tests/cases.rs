@@ -384,9 +384,9 @@ fn pick_ref_empty() -> Component {
 }
 
 /// The index item `v` lands on, of eight; its distance is the value.
-fn eight(_: &[u32]) -> [u32; 2] {
+static EIGHT: mr_core::Shape = mr_core::Shape::new(|_| {
     [8, 1]
-}
+});
 
 /// Each item lands on index `v % 8` at distance `v`, giving its own index; the nearest wins.
 struct Land;
@@ -417,7 +417,7 @@ fn $self.land(i: u32, count: u32, area: vec2<u32>, v: u32) {
 fn land() -> Component {
     let f = FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-        writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 0, shape: eight }) }],
+        writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 0, shape: &EIGHT }) }],
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("land", Domain::Items { input: 0 })
     };

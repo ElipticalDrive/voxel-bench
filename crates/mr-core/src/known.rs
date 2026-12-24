@@ -69,7 +69,7 @@ pub fn none() -> Vec<Known> {
 fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
     let Some(e) = c.functions[f].known_extent() else { return [0, 0] };
     match (inputs.get(e.input).copied().flatten(), c.inputs.get(e.input).and_then(|p| p.stored)) {
-        (Some(v), Some(stored)) => (e.shape)(&(stored.upload)(v)),
+        (Some(v), Some(stored)) => e.shape.of(&(stored.upload)(v)),
         _ => [0, 0],
     }
 }

@@ -194,7 +194,7 @@ pub fn component() -> Component {
             ],
             writes: vec![
                 Write::Output { port: 0, how: Out::Work },
-                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: camera_data::pixels }) },
+                Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: &camera_data::PIXELS }) },
             ],
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("discover", Domain::Items { input: 3 })

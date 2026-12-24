@@ -84,7 +84,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("embossed").carries("colour")],
         knobs: crate::edges::field::knobs::EMBOSS.to_vec(),
-        functions: vec![field::window::function("embossed", camera_data::pixels, vec!["scalar", "wgsl"])],
+        functions: vec![field::window::function("embossed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{embossed}"))],
         meta: &[("is", "technique"), ("effect", "embossing")],
         loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),

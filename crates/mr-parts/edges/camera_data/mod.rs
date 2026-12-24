@@ -152,15 +152,15 @@ fn download(words: &[u32], _: Option<Value>, _: u32) -> Value {
 }
 
 /// The grid of one index per pixel of the output, row by row from the top left.
-pub fn pixels(words: &[u32]) -> [u32; 2] {
+pub static PIXELS: mr_core::Shape = mr_core::Shape::new(|words| {
     let v = View::of(words);
     [v.w, v.h]
-}
+});
 
 /// The grid of one index per column of the output.
-pub fn columns(words: &[u32]) -> [u32; 2] {
+pub static COLUMNS: mr_core::Shape = mr_core::Shape::new(|words| {
     [View::of(words).w, 1]
-}
+});
 
 /// A port carrying camera data: one element of ten words (fields `x y z` the eye, `tx ty tz`
 /// the target, `w h` the output's size, `fov` the vertical field of view in degrees, `shift`

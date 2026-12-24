@@ -14,7 +14,7 @@ use mr_core::{Access, Domain, Extent, FnDecl, Io, Out, Read, Write};
 
 /// The function `name` reading the colours at input 0 at any index, per index of the grid
 /// input 1 states by `shape`, one value out; pure, in `apis`.
-pub fn function(name: &'static str, shape: fn(&[u32]) -> [u32; 2], apis: Vec<&'static str>) -> FnDecl {
+pub fn function(name: &'static str, shape: &'static mr_core::Shape, apis: Vec<&'static str>) -> FnDecl {
     FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtAny }],
         writes: vec![Write::Output { port: 0, how: Out::One }],

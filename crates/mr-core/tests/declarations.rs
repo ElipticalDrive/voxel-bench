@@ -258,7 +258,8 @@ fn user(domain: Domain, how: Out, code: &'static str, port: &'static str) -> Com
 /// open writing open functions, an item of a port's type a use takes (`collect` here).
 #[test]
 fn a_function_whose_build_lacks_an_item_is_refused_naming_it() {
-    let grid = Domain::Grid(mr_core::Extent { input: 0, shape: |_| [1, 1] });
+    static ONE: mr_core::Shape = mr_core::Shape::new(|_| [1, 1]);
+    let grid = Domain::Grid(mr_core::Extent { input: 0, shape: &ONE });
     let lib = |c: Component| {
         let c = Arc::new(c);
         Library::new(vec![("user", mr_core::component_maker(move || (*c).clone()))], vec![("passing", passing)], fusing())

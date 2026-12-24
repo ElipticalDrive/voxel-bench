@@ -80,7 +80,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view").reads(camera_data::FRAME)],
         outputs: vec![field::port::<Rgb>("grained").carries("colour")],
         knobs: crate::edges::field::knobs::GRAIN.to_vec(),
-        functions: vec![field::map::also_whole(field::map::function("grained", camera_data::pixels), 1)],
+        functions: vec![field::map::also_whole(field::map::function("grained", &camera_data::PIXELS), 1)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::grained}"))],
         meta: &[("is", "technique"), ("effect", "grain")],
         ..Component::new(

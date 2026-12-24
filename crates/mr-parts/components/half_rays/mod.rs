@@ -21,10 +21,10 @@ pub struct Node {
 }
 
 /// The grid of one index per block of 2 x 2 pixels.
-fn blocks(words: &[u32]) -> [u32; 2] {
+static BLOCKS: mr_core::Shape = mr_core::Shape::new(|words| {
     let v = View::of(words);
     [v.w.div_ceil(2), v.h.div_ceil(2)]
-}
+});
 
 /// Block `px` (pixels `2 px` to `2 px + 1` along each axis): its top left pixel cast, the hit
 /// scattered to the block's pixels in the frame; for scalar code built together (camera and
@@ -58,7 +58,7 @@ impl Node {
         let query = ray_query::input(io, 1);
         let view: &View = io.input(2);
         let mut values = vec![Hit::miss(held); view.w as usize * view.h as usize];
-        let (grid, mut landed) = (blocks(&view.words()), vec![]);
+        let (grid, mut landed) = (BLOCKS.of(&view.words()), vec![]);
         for by in 0..grid[1] {
             for bx in 0..grid[0] {
                 hits(self, [bx, by], grid, &**cam, &query, view, &mut landed, (held, held));
@@ -88,9 +88,9 @@ pub fn component() -> Component {
                 Read::Input { input: 1, how: Access::Calls },
                 Read::Input { input: 2, how: Access::AtAny },
             ],
-            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: camera_data::pixels }) }],
+            writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: &camera_data::PIXELS }) }],
             apis: vec!["scalar"],
-            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: blocks }))
+            ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: &BLOCKS }))
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "technique")],
@@ -127,7 +127,7 @@ mod tests {
         let node = Node { tmax: 1000.0, held: 0 };
         for (w, h) in [(7, 5), (8, 4), (1, 1), (3, 1), (1, 6)] {
             let view = View { w, h, ..View::EMPTY };
-            let grid = blocks(&view.words());
+            let grid = BLOCKS.of(&view.words());
             let mut out = vec![None; (w * h) as usize];
             for by in 0..grid[1] {
                 for bx in 0..grid[0] {

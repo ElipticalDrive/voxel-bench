@@ -63,7 +63,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("outlined").carries("colour")],
         knobs: crate::edges::field::knobs::OUTLINE.to_vec(),
-        functions: vec![field::window::function("outlined", camera_data::pixels, vec!["scalar", "wgsl"])],
+        functions: vec![field::window::function("outlined", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{outlined}"))],
         meta: &[("is", "technique"), ("effect", "outlining")],
         loss: mr_core::Loss::Rounding(&[("cpu", 39934), ("gpu", 66557)]),

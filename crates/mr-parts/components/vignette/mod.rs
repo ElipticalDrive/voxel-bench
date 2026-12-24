@@ -69,7 +69,7 @@ pub fn component() -> Component {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar", "wgsl"],
             dynamic: Some(VIGNETTED.1),
-            ..FnDecl::new("vignetted", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+            ..FnDecl::new("vignetted", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", VIGNETTED.0)],
         meta: &[("is", "technique"), ("effect", "vignetting")],

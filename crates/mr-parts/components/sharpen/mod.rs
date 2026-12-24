@@ -116,7 +116,7 @@ pub fn component() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("sharpened", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
+            ..FnDecl::new("sharpened", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{sharpened}"))],
         meta: &[("is", "technique"), ("effect", "sharpening")],
